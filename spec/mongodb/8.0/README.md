@@ -603,6 +603,10 @@ Use `--suite socket-calls` to check [socket and stream calls](interface.md#priva
 on a disposable IPv4 loopback pair. Only the listener's assigned
 port can be used. No URI or external database is involved.
 
+Use `run memory --offline --suite pool-settings` for the
+[client pool state machine](interface.md#borrowing-and-configuring-pooled-clients).
+The idle configuration history also runs in the local suite below.
+
 For quick iteration on C option handling, run
 `scripts/mongodb_container.sh bash scripts/test_mongodb.sh driver-model --offline --suite local`.
 It reuses registered [settings histories](interface.md#c-settings-and-owned-handles)

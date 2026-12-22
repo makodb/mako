@@ -10,6 +10,7 @@
 struct pool_observer {
     mongoc_client_pool_t *pool;
     mongoc_client_t *administrator;
+    mongoc_client_t *extra[3];
     pthread_mutex_t lock;
     pthread_cond_t change;
     bson_t topology;
@@ -518,20 +519,82 @@ static bool election_control(pool_observer_t *state, const char *uri, const bson
     return ok;
 }
 
+/* Slot 1 owns the application calls. Other clients stay checked out
+ * until their own explicit push. Never emit a pointer as an observation. */
+static bool borrower_call(pool_observer_t *state, mongoc_client_t **application, const bson_t *req) {
+    uint32_t number = positive_option(req, "poolSlot", 4);
+    mongoc_client_t **slot = number == 1 ? application : &state->extra[number - 2];
+    const char *api = text(req, "api");
+    bool ok;
+    if (!strcmp(api, "mongoc_client_pool_try_pop") && !*slot) {
+        mongoc_client_t *client = mongoc_client_pool_try_pop(state->pool);
+        if (client) {
+            if (client == *application) exit(2);
+            for (size_t i = 0; i < 3; ++i) if (client == state->extra[i]) exit(2);
+        }
+        *slot = client;
+        ok = client != NULL;
+    } else if (!strcmp(api, "mongoc_client_pool_push") && *slot) {
+        mongoc_client_pool_push(state->pool, *slot);
+        *slot = NULL;
+        ok = true;
+    } else {
+        exit(2);
+    }
+    if (number == 1) {
+        pthread_mutex_lock(&state->lock);
+        state->active = *slot != NULL;
+        pthread_mutex_unlock(&state->lock);
+    }
+    return ok;
+}
+
+static bool pool_api(pool_observer_t *state, const bson_t *req, bson_t *out) {
+    bson_error_t error = {0};
+    mongoc_server_api_t *options = read_api_options(req);
+    bool ok = mongoc_client_pool_set_server_api(state->pool, options, &error);
+    mongoc_server_api_destroy(options);
+    if (!ok) {
+        bson_t issue = BSON_INITIALIZER;
+        BSON_APPEND_BOOL(&issue, "alreadySet", error.domain == MONGOC_ERROR_POOL &&
+                         error.code == MONGOC_ERROR_POOL_API_ALREADY_SET);
+        BSON_APPEND_BOOL(&issue, "tooLate", error.domain == MONGOC_ERROR_POOL &&
+                         error.code == MONGOC_ERROR_POOL_API_TOO_LATE);
+        BSON_APPEND_UTF8(&issue, "message", error.message);
+        BSON_APPEND_DOCUMENT(out, "error", &issue);
+        bson_destroy(&issue);
+    }
+    return ok;
+}
+
 bool pool_control(pool_observer_t *state, const char *uri, mongoc_client_t **client,
                   const bson_t *req, bson_t *out) {
     const char *api = text(req, "api");
     bool ok;
-    if (!strcmp(api, "mongoc_client_pool_new_with_error")) {
+    if (!strcmp(api, "mongoc_client_pool_new_with_error") || !strcmp(api, "mongoc_client_pool_new")) {
         if (state->pool || *client) exit(2);
         bson_error_t error = {0};
         mongoc_uri_t *options = mongoc_uri_new_with_error(uri, &error);
         if (!options) exit(2);
-        state->pool = mongoc_client_pool_new_with_error(options, &error);
+        state->pool = !strcmp(api, "mongoc_client_pool_new") ? mongoc_client_pool_new(options)
+            : mongoc_client_pool_new_with_error(options, &error);
         mongoc_uri_destroy(options);
         ok = state->pool != NULL;
     } else if (!state->pool) {
         exit(2);
+    } else if (bson_has_field(req, "poolSlot")) {
+        ok = borrower_call(state, client, req);
+    } else if (!strcmp(api, "mongoc_client_pool_max_size")) {
+        mongoc_client_pool_max_size(state->pool, positive_option(req, "size", 3));
+        ok = true;
+    } else if (!strcmp(api, "mongoc_client_pool_set_server_api")) {
+        ok = pool_api(state, req, out);
+    } else if (!strcmp(api, "mongoc_client_pool_set_appname")) {
+        ok = mongoc_client_pool_set_appname(state->pool, text(req, "appName"));
+    } else if (!strcmp(api, "mongoc_client_pool_append_metadata")) {
+        const char *version = bson_has_field(req, "version") ? text(req, "version") : NULL;
+        const char *platform = bson_has_field(req, "platform") ? text(req, "platform") : NULL;
+        ok = mongoc_client_pool_append_metadata(state->pool, text(req, "name"), version, platform);
     } else if (bson_has_field(req, "electionControl")) {
         if (*client) exit(2);
         ok = election_control(state, uri, req, out);
@@ -586,6 +649,7 @@ bool pool_control(pool_observer_t *state, const char *uri, mongoc_client_t **cli
         *client = NULL;
     } else if (!strcmp(api, "mongoc_client_pool_destroy")) {
         if (*client) exit(2);
+        for (size_t i = 0; i < 3; ++i) if (state->extra[i]) exit(2);
         if (state->administrator) {
             mongoc_client_destroy(state->administrator);
             state->administrator = NULL;

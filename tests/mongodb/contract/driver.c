@@ -331,7 +331,7 @@ static bool find_modify(mongoc_collection_t *coll, const bson_t *req, const bson
     return ok;
 }
 
-static void configure_api(mongoc_client_t *client, const bson_t *req, bson_t *output) {
+mongoc_server_api_t *read_api_options(const bson_t *req) {
     bson_t config;
     subdoc(req, "serverApi", &config);
     mongoc_server_api_version_t version;
@@ -346,6 +346,12 @@ static void configure_api(mongoc_client_t *client, const bson_t *req, bson_t *ou
     if (bson_iter_init_find(&it, &config, "deprecationErrors")) {
         mongoc_server_api_deprecation_errors(api, bson_iter_bool(&it));
     }
+    bson_destroy(&config);
+    return api;
+}
+
+static void configure_api(mongoc_client_t *client, const bson_t *req, bson_t *output) {
+    mongoc_server_api_t *api = read_api_options(req);
     bson_error_t error = {0};
     bool ok = mongoc_client_set_server_api(client, api, &error);
     BSON_APPEND_BOOL(output, "success", ok);
@@ -358,7 +364,6 @@ static void configure_api(mongoc_client_t *client, const bson_t *req, bson_t *ou
         bson_destroy(&issue);
     }
     mongoc_server_api_destroy(api);
-    bson_destroy(&config);
 }
 
 static bool write_flag(const bson_t *req, const char *key) {

@@ -28,6 +28,7 @@ bool invoke_logging(mongoc_client_t *client, command_log_t *probe, const bson_t 
 void BSON_CALL capture_entry(const mongoc_structured_log_entry_t *entry, void *data);
 
 typedef struct pool_observer pool_observer_t;
+mongoc_server_api_t *read_api_options(const bson_t *req);
 pool_observer_t *pool_begin(void);
 bool pool_control(pool_observer_t *state, const char *uri, mongoc_client_t **client,
                   const bson_t *req, bson_t *out);

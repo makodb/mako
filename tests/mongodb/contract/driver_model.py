@@ -397,6 +397,8 @@ def local_plans():
             plans.append(plan)
     plans.extend(contract.compile_plans("cursor-replies"))
     plans.extend(p for p in contract.compile_plans("runner-programs") if p == runner_cases.idle_pool())
+    plans.extend(p for p in contract.compile_plans(contract.pool_settings.SUITE)
+                 if p == contract.pool_settings.metadata(borrow=False))
     local = (*bulk_handles.local(), *collection_bulk.local())
     plans.extend(plan for plan in contract.compile_plans("bulk-api") if plan in local)
     return plans

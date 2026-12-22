@@ -20,6 +20,7 @@ from mongo80 import certificate_users, client_compression, client_errors, databa
 from mongo80 import server_discovery, server_faults, server_recovery, server_routers
 from mongo80 import grid_retries, monitored_batches, private_logs, transaction_faults, transaction_writes
 from mongo80 import heartbeat_modes, heartbeat_outage, ordinary_connection, selection_logs, topology_events, topology_logs
+from mongo80 import pool_settings
 from mongo80.terms import FreshPassword, Violation
 from sources import HOME
 
@@ -243,6 +244,8 @@ def observe(binary, port, plan):
         if series:
             watch_series(series)
         return observations
+    if type(plan) is pool_settings.PoolHistory and plan == pool_settings.metadata(borrow=False):
+        return invoke_local(binary, plan)
     if any(runner_cases.NO_CHECKOUT in s.rules for s in plan.steps):
         if plan != runner_cases.idle_pool():
             raise ValueError("unreviewed idle pool")
@@ -455,6 +458,11 @@ def command_timeout(plan):
 
 
 def connection_string(port, plan, trust):
+    if type(plan) is pool_settings.PoolHistory or any("poolSlot" in s.request for s in plan.steps):
+        import contract
+        contract.check_pool_settings(plan)
+        if type(port) is not int or not 0 < port < 65536 or trust is not None:
+            raise ValueError("client pool requires one private port")
     if (type(plan) is server_faults.Native or plan.profile in (server_faults.PROFILE, server_routers.PROFILE) or
             any({"failPointControl", "defaultClient", "observeServerReplies", "poolOptions",
                  "controlFixture"}.intersection(s.request)
@@ -651,7 +659,7 @@ def invoke(binary, port, plan, *, trust=None, rtt=None):
     try:
         args = [binary, uri]
         if server_discovery.matches(plan) or type(plan) in (
-                selection_logs.Selection, topology_events.Lifecycle, heartbeat_modes.Monitor,
+                selection_logs.Selection, topology_events.Lifecycle, heartbeat_modes.Monitor, pool_settings.PoolHistory,
                 topology_logs.Journal, monitor_recovery.Recovery, primary_change.Election):
             args.append("--pool")
         elif client_errors.selected(plan, allow_peer=True):

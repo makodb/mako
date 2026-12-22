@@ -5322,6 +5322,33 @@ to the first four matching greetings during the operation. Each
 fault installation remains partial because the relay cannot attest
 to a server-side failpoint. See the [separate gate](README.md#pool-events).
 
+### Borrowing and configuring pooled clients
+
+The [pool programs](mongo80/pool_settings.py) use one private standalone
+seed and model a set of live borrower slots, a capacity, a bit recording
+any prior successful checkout and an optional Stable API declaration.
+The pool owns copies of its URI, callbacks and API options. Release
+each source object as soon as the corresponding call permits it.
+
+1. Set the [maximum](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_client_pool_max_size.rst#L11-L25)
+   before checkout. For these schedules the maximum only grows.
+   A nonblocking checkout in an unused slot succeeds exactly when
+   the number of live borrowers is below the limit. Each new handle
+   must differ from every live handle. Reject a second return.
+   Once a borrower returns, its handle can be reused. Destroy the
+   pool only when the set is empty. The test timeout bounds the
+   entire program and gives no per-call latency guarantee.
+2. A [declaration](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-client-pool.c#L671-L696)
+   made before the first checkout succeeds once. An earlier declaration
+   takes precedence over the late-setting error. Check the error domain,
+   code and a nonempty message. Neither failure changes the stored value.
+   On each application ping require a single started event, the expected
+   optional fields and success. Missing flags and explicit false differ.
+3. Apply the [application name limit](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-handshake.c#L964-L966)
+   in bytes. Exercise empty and delimited wrapper fields on the pool and
+   reject both setters through a borrowed client. Check the return values.
+   Propagation of wrapper fields to new connections needs its own check.
+
 ### Initial pool state
 
 The [unused client example](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/unified/assertNumberConnectionsCheckedOut.json#L1-L27)
