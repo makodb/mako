@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `66a049751c642479`. Regenerate with `coverage --matrix`.
+Snapshot `883b73ad69b640a7`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 144 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -31,7 +31,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | standalone | 1553 | 28 | 5416 | 6 | 1 | 5624 | 3080 | 2764 | 0 |
 | tls-files | 4 | 0 | 22 | 0 | 0 | 0 | 0 | 0 | 0 |
 | two-routers | 71 | 0 | 10 | 0 | 0 | 916 | 76 | 394 | 0 |
-| two-shards | 78 | 9 | 1972 | 0 | 0 | 249 | 0 | 178 | 0 |
+| two-shards | 90 | 9 | 1972 | 0 | 0 | 657 | 0 | 358 | 0 |
 | voters | 17 | 1 | 116 | 0 | 0 | 67 | 148 | 12 | 0 |
 
 ### Source questions
@@ -293,10 +293,10 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 2 | 0 | 0 | 22 | 0 | 0 | 0 | 0 | 23 | 2 | 95 | 21/21 |
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 22 | 5 | 0 | 0 | 0 | 0 | 76 | 0 | 0 | 14 | 0 | 114 | 0 | 160 | 10/10 |
-| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 353 | 96 | 2 | 0 | 0 | 6 | 1623 | 0 | 0 | 1090 | 45 | 3139 | 91 | 1575 | 22/22 |
+| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 353 | 96 | 2 | 0 | 0 | 6 | 1623 | 0 | 0 | 1090 | 45 | 3139 | 91 | 1647 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 16 | 0 | 0 | 0 | 0 | 0 | 40 | 0 | 0 | 14 | 0 | 54 | 16 | 141 | 15/15 |
-| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 246 | 101 | 2 | 0 | 0 | 1 | 961 | 0 | 0 | 135 | 18 | 1448 | 9 | 1447 | 6/6 |
-| `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 52 | 6 | 1 | 0 | 0 | 0 | 209 | 0 | 0 | 81 | 0 | 339 | 2 | 289 | 16/16 |
+| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 246 | 101 | 2 | 0 | 0 | 1 | 961 | 0 | 0 | 135 | 18 | 1448 | 9 | 1471 | 6/6 |
+| `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 52 | 6 | 1 | 0 | 0 | 0 | 209 | 0 | 0 | 81 | 0 | 339 | 2 | 313 | 16/16 |
 
 ### Replication Commands
 
@@ -336,7 +336,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 | Command | Status | certificate-users | configured | historical-series | log-rename | log-reopen | no-scripting | private-shutdown | replica | router | sampling | secure | secure-replica | session-store | standalone | tls-files | two-routers | two-shards | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `abortTransaction` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 31 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 30 | 0 | 94 | — |
-| `commitTransaction` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 34 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 26 | 0 | 60 | 2 | 52 | — |
+| `commitTransaction` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 34 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 26 | 0 | 60 | 2 | 88 | — |
 | `endSessions` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 85 | 4 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 30 | 0 | 123 | 0 | 0 | — |
 | `killAllSessions` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 2 | — |
 | `killAllSessionsByPattern` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 2 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 3 | 2 | 12 | — |
@@ -365,7 +365,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 | `commitReshardCollection` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | — |
 | `configureCollectionBalancing` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 4 | 4/4 |
 | `configureQueryAnalyzer` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 27 | 4 | 4 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 30 | 6 | 9 | 2/2 |
-| `enableSharding` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 91 | 0 | 91 | 5 | 20 | 1/1 |
+| `enableSharding` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 91 | 0 | 91 | 5 | 44 | 1/1 |
 | `flushRouterConfig` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 3 | — |
 | `getShardMap` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 1 | — |
 | `isdbgrid` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | 1 | 1 | — |

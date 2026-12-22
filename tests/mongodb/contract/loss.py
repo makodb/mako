@@ -56,8 +56,14 @@ def command(msg):
 class Attempts:
     """Finite, ordered client command faults. Setup requests are forwarded."""
 
-    def __init__(self, prefix, names, actions, *, overload=False, watch=False):
+    def __init__(self, prefix, names, actions, *, overload=False, watch=False, commit=False):
         commands = {"insert", "update", "delete", "findAndModify", "bulkWrite"}
+        if commit:
+            from mongo80 import transfer_loss
+            if (overload or watch or prefix or names != ["commitTransaction"] * 2
+                    or tuple(actions) not in transfer_loss.SCRIPTS):
+                raise ValueError("only the two commit attempts may be interrupted")
+            commands = {"commitTransaction"}
         if watch:
             if (overload or prefix or not 1 <= len(actions) <= 2 or names != ["getMore"] * len(actions)
                     or not all(x == "close" or type(x) is dict and "error" in x for x in actions)):

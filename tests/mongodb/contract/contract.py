@@ -43,7 +43,7 @@ from mongo80 import geo_cases
 from mongo80 import search_indexes
 from mongo80 import cluster_catalog, clustered, wildcards
 from mongo80 import collection_move, interval_moves, outage, owners, partition_batches, partition_growth, partitions
-from mongo80 import shard_statistics, shard_transactions
+from mongo80 import shard_statistics, shard_transactions, transfer_loss
 from mongo80 import collection_api
 from mongo80 import partition_atomic, partition_reduce
 from mongo80 import exhaust
@@ -379,6 +379,11 @@ def recovery_boundary(plan, index):
 
 
 @cache
+def transfer_cases():
+    return tuple(transfer_loss.histories())
+
+
+@cache
 def paired_schedules(layer):
     """Regenerate the permitted schedules once independently of the submitted plans."""
     if layer == "wire":
@@ -388,9 +393,10 @@ def paired_schedules(layer):
                 outage.loss(), outage.loss(restore=True), collection_move.move(), collection_move.move(cancel=True),
                 collection_move.move(restart=True), *interval_moves.histories(), *partition_growth.histories(),
                 partition_atomic.history(), partition_reduce.history(), partition_reduce.history(reopen=True))
-    return tuple(stable_client.ordinary([*owners.clients(), *shard_transactions.clients(), collection_move.client(),
-                                         *partition_batches.clients(), interval_moves.client(), partition_growth.client(),
-                                         partition_atomic.client(), partition_reduce.client()]))
+    regular = [*owners.clients(), *shard_transactions.clients(), collection_move.client(),
+               *partition_batches.clients(), interval_moves.client(), partition_growth.client(),
+               partition_atomic.client(), partition_reduce.client()]
+    return (*transfer_cases(), *stable_client.ordinary(regular))
 
 
 def published_collection_bulks():
@@ -621,6 +627,11 @@ def validate(plans, rules, layer="wire"):
                 published_watches = {p.name: p for p in watch_cases()}
             if plan != published_watches.get(plan.name):
                 raise ValueError(f"invalid published watch in {plan.name}")
+        transfer_faults = layer == "client" and any(
+            "transferFaults" in s.request or "hiddenCommits" in s.expect.fields
+            or "transferApplied" in s.expect.fields or transfer_loss.SOCKET in s.rules for s in plan.steps)
+        if transfer_faults and plan not in transfer_cases():
+            raise ValueError(f"invalid transfer interruption in {plan.name}")
         paired = plan.profile == replica.ROUTERS
         if paired or plan.name == replica.ROUTERS_INIT or any(
                 isinstance(s, routed_txn.SecondRouter) or "route.second" in s.rules or "routerFault" in s.request
@@ -636,7 +647,7 @@ def validate(plans, rules, layer="wire"):
                 or ("routerEvents" in s.expect.fields if layer == "client" else "recoveryToken" in s.request)
                 for s in plan.steps):
             if plan.profile == replica.SHARDS:
-                allowed = (list(stable_client.ordinary(shard_transactions.clients())) if layer == "client"
+                allowed = ([*stable_client.ordinary(shard_transactions.clients()), *transfer_cases()] if layer == "client"
                            else [*shard_transactions.histories(), *shard_transactions.recovery(),
                                  *shard_statistics.histories()])
             else:
@@ -690,7 +701,7 @@ def validate(plans, rules, layer="wire"):
                 or "closeRequest" in s.request or "closedRequest" in s.expect.fields for s in plan.steps):
             if plan not in transaction_faults.histories():
                 raise ValueError(f"invalid transaction connection loss in {plan.name}")
-        if layer == "client" and not paired and any(
+        if layer == "client" and not paired and not transfer_faults and any(
                 {"client.commit_program", "client.commit_causal", "client.commit_unsatisfied",
                  "client.txn_bulk_first", "client.txn_bulk_concern", "client.txn_shared_number",
                  "client.txn_write_program"}.intersection(s.rules) or type(plan) is transaction_writes.WriteHistory
@@ -1761,6 +1772,8 @@ def _suites():
     owners_clients = list(stable_client.ordinary(owners.clients()))
     clients.extend(owners_clients)
     shard_txn_clients = list(stable_client.ordinary(shard_transactions.clients()))
+    interrupted_transfers = transfer_loss.histories()
+    clients.extend(interrupted_transfers)
     clients.extend(shard_txn_clients)
     move_client, = stable_client.ordinary([collection_move.client()])
     clients.append(move_client)
@@ -2056,6 +2069,7 @@ def _suites():
             "owners": [*owners_wire, *owners_clients, owner_restart],
             shard_transactions.SUITE: [owners.bootstrap(), *shard_txn_wire, *shard_txn_clients],
             shard_statistics.SUITE: [owners.bootstrap(), *shard_counters],
+            transfer_loss.SUITE: [owners.bootstrap(), *interrupted_transfers],
             shard_transactions.RECOVERY: [owners.bootstrap(), *transfer_restarts],
             "collection-move": moves,
             "move-recovery": [move_restart, move_client],

@@ -296,6 +296,39 @@ the retry timeout. Check state and router pin after each terminal
 call. Destroy the session and read both balances independently.
 Run both directions with commit or abort.
 
+### Commit request and reply loss
+
+The [transfer interruptions](mongo80/transfer_loss.py) exercise the
+[C driver's retry loop](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-client-session.c#L170-L254)
+against the [transaction rules](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions/transactions.md#L335-L368).
+Use two existing balances of ten and the same transaction as the C
+transfer. Keep setup separate from the application session. A private
+relay interrupts the first commit and optionally the automatic retry.
+Each interruption either closes before forwarding the command or reads
+the complete server reply, verifies it as a separate success and closes
+before returning any bytes. The schedule is fixed before execution.
+
+| First attempt | Automatic retry | Public result | Outside balances before explicit retry |
+| --- | --- | --- | --- |
+| Request lost | Delivered | Success | 7, 13 |
+| Reply lost | Delivered | Success | 7, 13 |
+| Request lost | Request lost | Unknown | 10, 10 |
+| Request lost | Reply lost | Unknown | 7, 13 |
+| Reply lost | Request lost | Unknown | 7, 13 |
+| Reply lost | Reply lost | Unknown | 7, 13 |
+
+Repeat in each direction. For one interruption disable ordinary write
+retries. For two enable them. Require a stream failure for each
+interruption. Pair each started callback to its completion and use a
+new request id for the retry. Keep the session id, transaction number,
+autocommit flag and latest recovery token. Use majority with a ten
+second write concern timeout on every retry. Check the session's dirty
+flag. After two failures require the public failure, the unknown commit
+and retryable write labels, no transient transaction label, a cleared
+pin and the committed client state. An explicit retry must succeed.
+Read both balances again and require one transfer. The relay only
+interrupts client traffic. It never intervenes between participants.
+
 ### Transaction accounting by role
 
 The [accounting model](mongo80/shard_statistics.py) samples the

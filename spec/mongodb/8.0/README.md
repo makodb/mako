@@ -275,6 +275,11 @@ commit with the same transaction identity. Four further
 the public transaction options, collection handles, pin, callbacks
 and fresh readback in both directions.
 
+Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite transfer-loss`
+for [commit request and reply loss](interface.md#commit-request-and-reply-loss).
+Twelve scenarios exercise the public driver through a loopback relay.
+Each samples the visible balances before and after explicit retry.
+
 Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite shard-transaction-recovery`
 or use `mongodb` for the independent source check. The six
 [restart cases](interface.md#recovery-of-a-two-shard-transfer)

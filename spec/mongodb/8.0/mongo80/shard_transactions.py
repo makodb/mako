@@ -202,10 +202,10 @@ def client(commit):
     return replace(base, name="driver-participant-" + db, steps=tuple(steps), profile=replica.SHARDS)
 
 
-def client_transfer(first, commit):
+def client_transfer(first, commit, *, suffix=""):
     require(first in (routing.SHARD, owners.SHARD) and type(commit) is bool, "transfer choices")
     second = owners.SHARD if first == routing.SHARD else routing.SHARD
-    name = "pair_" + first + ("_save" if commit else "_undo")
+    name = "pair_" + first + ("_save" if commit else "_undo") + suffix
     dbs = ["route_driver_" + name + "_" + shard for shard in (first, second)]
     c = TransactionClient(name, start=False)
     committed = {}

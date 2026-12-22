@@ -116,7 +116,7 @@ def command_line():
                                           "clustered", "collection-management",
                                           "wildcards",
                                           "owners", "shard-transactions", "shard-transaction-recovery",
-                                          "shard-statistics",
+                                          "shard-statistics", "transfer-loss",
                                           "collection-move", "move-recovery", "partitions", "partition-loss",
                                           "partition-batches", "intervals", "partition-growth",
                                           "partition-atomic", "partition-results",

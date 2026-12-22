@@ -164,6 +164,23 @@ def invoke_local(binary, plan):
 
 
 def observe(binary, port, plan):
+    if any("transferFaults" in s.request for s in plan.steps):
+        from contract import transfer_cases
+        if plan not in transfer_cases():
+            raise ValueError("unreviewed transfer interruption")
+        # Do not consume the explicit session's initial transaction number
+        # through implicit sessions used by database or seed setup.
+        start, = [i for i, s in enumerate(plan.steps) if s.request["api"] == "mongoc_client_start_session"]
+        setup = ClientHistory(plan.name, plan.steps[:start], profile=plan.profile)
+        app = replace(plan, steps=plan.steps[start:])
+        results = invoke(binary, port, setup)
+        (index, call), = [(i, s) for i, s in enumerate(app.steps) if "transferFaults" in s.request]
+        attempts = loss.Attempts([], [call.command] * 2, call.request["transferFaults"], commit=True)
+        with loss.discard_first(port, "", attempts=attempts) as relay:
+            application = invoke(binary, relay.server_address[1], app)
+        application[index]["transferApplied"] = attempts.applied
+        application[index]["hiddenCommits"] = attempts.replies
+        return [*results, *application]
     if type(plan) is server_faults.Native:
         if any(server_recovery.CHECKOUT in s.rules for s in plan.steps):
             if (not server_discovery.matches(plan)
