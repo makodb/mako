@@ -91,14 +91,14 @@ for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
-On contract `e15616f7974cd1c9`, 904 of 910 ordinary 8.0 candidates and four conditional
+On contract `81b45676fb260740`, all 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
 selection and load balancer options on ordinary endpoints have an
 initial mapping. Live load balancing remains a separate profile.
-Of 8,705 individual assertion sites, 4,281 have a complete source mapping,
-463 have a partial check, 115 are open, 3,844 are gated and two explicitly
+Of 8,705 individual assertion sites, 4,390 have a complete source mapping,
+469 have a partial check, zero are open, 3,844 are gated and two explicitly
 ignore both result and error. These numbers measure traceability.
 An execution verdict belongs to a specific contract, adapter and profile.
 
@@ -135,12 +135,19 @@ An execution verdict belongs to a specific contract, adapter and profile.
    and six fault installations.
 
    All 52 ordinary [runner examples](../../spec/mongodb/8.0/interface.md#unified-runner-event-groups)
-   have a witness. Eight assertion sites remain open in that family.
-   The six unmapped ordinary cases cover background pool population
-   and interruption of checked-out connections. Use an independent
-   driver with public pool events to observe them. Keep the C
-   runner's skipped assertions visible. Neither the runner tests
-   nor an idle listener can certify live pool behavior.
+   have a witness. Sixteen assertion sites remain partial in that family.
+   All 43 ordinary discovery cases have a witness. Run the
+   [public pool suite](../../spec/mongodb/8.0/README.md#pool-events)
+   separately to observe background population, interruption, overload
+   and election events. Report the primary C checks and supplemental
+   event observations under their own driver identities. The 98 C
+   runner exclusions remain visible across all families.
+   See the [pool checkpoint](../../spec/mongodb/8.0/progress.md#public-pool-assertions).
+
+   Next, specify startup gating, counters, command selection and
+   failure effects for the test-only server failpoint profile.
+   Require a separate witness of installation and cleanup before
+   promoting any client-side injection to a server-side check.
 4. **Resolve release blockers.** Revisit mandatory source conflicts using
    pinned text or code. Preserve both directions of immediate compaction
    changes. A later successful run does not resolve

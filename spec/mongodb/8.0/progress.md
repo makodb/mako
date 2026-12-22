@@ -5160,6 +5160,32 @@ keeps the separate `script.scalar_init` question with two probes. Each
 scripting run exited 3. The successful pools only describe the six
 observer programs and their private deployment setup.
 
+### Public pool assertions
+
+At `13128c37d`, contract `81b45676fb260740` has 2,704 locked
+histories. Both manifest exports matched. All 1,372 offline checks
+passed. Of the 8,705 published assertion locations, 4,390 have complete
+mappings and 469 remain partial. Zero are open. The 3,844 gated
+assertions and two ignored assertions retain those dispositions.
+
+The [separate observer gate](README.md#pool-events) now covers 20
+programs. Six have their own source cases. Fourteen supplement precise
+locations on cases with primary C histories. The supplemental results
+retain the public observer's identity and do not change the C audit.
+
+- Memory Mako passed 25 applicable histories and 43 steps in 35.339
+  seconds. The voter bootstrap and election require durable storage.
+- Durable Mako passed 27 histories and 52 steps in 33.499 seconds.
+- Independent MongoDB validation passed 27 histories and 52 steps
+  in 51.402 seconds.
+
+Counts include private replica and voter setup. Both three-voter runs
+keep [the equal-period question](interface.md#rediscovery-after-primary-stepdown)
+as `client.pool_election` and exit 3. Each run checks the published
+overload labels, checkout pairs, clear counts, recovery writes and
+initial listener control. The public event checks leave server-side
+fault installation partial.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
