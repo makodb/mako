@@ -6235,6 +6235,38 @@ and 113/121 private peer programs. Three ordered batch cases, one
 exhaust case, three metadata cases and the legacy insert error domain
 still need review.
 
+### Recovery through a second router
+
+Contract `37bbd7bc11f91fba` added six libmongoc transfers with two
+routers and two separate voters. The first router returns a complete
+success to the relay. The relay withholds that response and denies
+that client any further access to the first address. Both Mako profiles
+passed 7/7 histories and 226/226 steps. The independent MongoDB 8.0.38
+run passed 5/7 and 212/226. After a successful recovery on the other
+router the explicit retry failed with code 251. Review of the
+transaction specification and libmongoc identified a missing contract
+obligation. A successful commit may supply a new recovery document.
+Use the last one actually delivered, even if empty.
+
+Contract `0f375709f10d56fb` requires the callback and public reply to
+agree on the token. It checks that token on the next commit. It retains
+a mandatory review of success on explicit retry after a successful
+handoff. Both Mako runs initially passed 6/26 combined transfer
+histories and 612/802 steps. Twenty histories lacked a token on
+successful commit. Mako commit `9a4b2ee0e` derives the token from saved
+transaction state. All eight selected Rust tests passed, including
+checks against supplied shard names and direct-member leakage. Both
+profiles then passed 26/26 and 802/802 in 14.661 and 14.987 seconds.
+
+The independent MongoDB run passed 23/26 and 740/802. In addition to
+one explicit retry failure, the relay rejected a misplaced write and
+one credit matched zero documents. A fresh run passed 24/26 and
+788/802. Both explicit retries after delivered automatic recovery
+failed. The other failures did not recur. The setup had a separate
+client seed each database and no causal dependency from the first
+transaction statement on both inserts. Establish that dependency
+before attributing intermittent failures to any implementation.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
