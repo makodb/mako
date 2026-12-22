@@ -5492,6 +5492,26 @@ The default deployments exclude the [pool](#public-pool-assertions),
 [server fault](#failures-after-change-stream-cursor-checkout)
 suites. Each separate verdict names its own contract and population.
 
+### Implicit sessions under installed faults
+
+Contract `e1b462c71adaccfd` at `19ed47b92` adds five
+[implicit read retries and an insert acknowledgment retry](mongo80/server_implicit.py).
+The insert takes one document. The driver writes the order flag
+itself. Check this field on each attempt, both successful callbacks,
+the labeled error on the first, the final acknowledgment and the
+single stored effect. Each read verifies the two requests, error,
+cursor result and session reuse. All 1,409 offline tests passed.
+The lock contains 3,049 histories.
+
+- Memory Mako passed 268 histories and 2,357 steps in 91.344 seconds.
+- Durable Mako passed 268 histories and 2,357 steps in 90.086 seconds.
+- Independent MongoDB validation passed 267 histories and 2,356
+  steps in 109.043 seconds. The sole failed step concerns the
+  [grouped insert counter](#retryable-writes-interrupted-at-commit).
+  All six new histories passed.
+
+The counter review prevents a clean verdict even for a passing run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
