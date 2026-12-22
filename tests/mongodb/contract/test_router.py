@@ -93,7 +93,7 @@ class RouterTests(unittest.TestCase):
         with patch.object(targets, "mongos", return_value=nullcontext(21233)) as start:
             for _ in range(2):
                 self.assertEqual(deployment.router_port, 21233)
-            start.assert_called_once_with(Path("bin/mongos"), Path("temp"), 20173)
+            start.assert_called_once_with(Path("bin/mongos"), Path("temp"), 20173, controls=False)
             deployment.stack.close()
         with patch.object(driver.subprocess, "run", return_value=Mock(returncode=5, stderr=b"")) as invoke:
             with self.assertRaisesRegex(ValueError, "adapter exited"):
