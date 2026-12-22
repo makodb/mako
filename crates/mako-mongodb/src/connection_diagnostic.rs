@@ -285,6 +285,7 @@ mod tests {
         assert!(commands.contains_key("validate"));
         assert!(commands.contains_key("validateDBMetadata"));
         assert!(commands.remove("refreshLogicalSessionCacheNow").is_some());
+        assert!(commands.remove("configureFailPoint").is_some());
         assert_eq!(ordinary, testing);
     }
 

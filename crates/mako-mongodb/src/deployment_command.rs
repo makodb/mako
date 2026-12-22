@@ -13,6 +13,7 @@ use std::collections::HashSet;
 
 mod fail_point;
 mod gated;
+pub(crate) mod test_commands;
 
 pub(crate) struct Command {
     pub name: &'static str,
@@ -104,7 +105,7 @@ impl Command {
     ) -> Result<Document> {
         let name = self.name;
         if name == "waitForFailPoint" {
-            return fail_point::execute(self, command, raw);
+            return fail_point::execute(self, command, raw, None);
         }
         if matches!(name, "getDatabaseVersion" | "getShardVersion") {
             return crate::router::version::execute(name, command, raw, sequences, member);

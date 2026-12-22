@@ -139,6 +139,10 @@ pub(crate) fn response(include_test_commands: bool) -> Document {
         commands.insert("mapReduce", member_map_reduce().clone());
     }
     if include_test_commands {
+        commands.insert(
+            "configureFailPoint",
+            crate::deployment_command::test_commands::listing(),
+        );
         commands.insert("refreshLogicalSessionCacheNow", doc! {"help": "force the logical session cache to refresh. Test command only.", "requiresAuth": false, "secondaryOk": true, "adminOnly": false, "apiVersions": [], "deprecatedApiVersions": []});
     }
     doc! {"commands":commands,"ok":1.0}

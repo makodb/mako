@@ -95,6 +95,7 @@ impl Context {
             sessions: Arc::clone(&engine.sessions),
             cursors: Arc::clone(&engine.cursors),
             parameters: Arc::clone(&engine.parameters),
+            test_commands: engine.test_commands.clone(),
         });
         // Keep the original worker available for a terminal $out or $merge.
         // A thread can attach only one worker to a given STO runtime.

@@ -298,7 +298,8 @@ fn connection(
                     connection_id,
                 ),
             };
-            if operations.stopping() {
+            if operations.stopping() || context.as_ref().is_some_and(|ctx| ctx.close_without_reply)
+            {
                 return Ok(());
             }
             if handshake && response.get_f64("ok") == Ok(1.0) {

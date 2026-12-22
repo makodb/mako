@@ -1,6 +1,5 @@
-//! Observe the registered fail points in the default Community configuration.
-//! The test-only configureFailPoint command is disabled. All counters therefore
-//! start at zero and cannot change while a client waits.
+//! Observe registered fail points. A fresh server starts with zero entries.
+//! Only the opt-in test profile can advance the failCommand counter.
 use super::*;
 use std::{sync::OnceLock, time::Duration};
 
@@ -69,7 +68,12 @@ fn parse<'a>(fields: &'a Fields<'_>, name: &str) -> Result<(&'a [u8], i64)> {
     Ok((point, count))
 }
 
-pub(super) fn execute(entry: &Command, command: &Document, raw: Option<&[u8]>) -> Result<Document> {
+pub(super) fn execute(
+    entry: &Command,
+    command: &Document,
+    raw: Option<&[u8]>,
+    enabled: Option<&test_commands::Control>,
+) -> Result<Document> {
     let request = Request::parse(command, raw, entry.name, false)?;
     let (point, count) = parse(&request.fields, entry.name)?;
     if request.help_requested()? {
@@ -92,7 +96,8 @@ pub(super) fn execute(entry: &Command, command: &Document, raw: Option<&[u8]>) -
         message.extend_from_slice(b" not found");
         return Err(Error::from_bytes(266, "FailPointSetFailed", message));
     }
-    if count <= 0 {
+    let active = enabled.filter(|_| point == b"failCommand");
+    if count <= 0 || active.is_some_and(|control| control.reached(count)) {
         return Ok(doc! {"ok":1.0});
     }
     crate::operation::set_deadline(deadline);
@@ -106,7 +111,13 @@ pub(super) fn execute(entry: &Command, command: &Document, raw: Option<&[u8]>) -
             time.saturating_duration_since(std::time::Instant::now())
                 .min(interval)
         });
-        std::thread::sleep(delay);
+        if let Some(control) = active {
+            if control.wait(count, delay)? {
+                return Ok(doc! {"ok": 1.0});
+            }
+        } else {
+            std::thread::sleep(delay);
+        }
     }
 }
 

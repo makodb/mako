@@ -2,6 +2,7 @@
 //! unsupported query shapes fail before any document mutation.
 use crate::catalog::Snapshot;
 use crate::command::{self, validate_api, validate_fields};
+use crate::deployment_command::test_commands;
 use crate::error::{Error, Result};
 use crate::hint::{Hint, ScanOrder};
 use crate::projection::Projection;
@@ -61,6 +62,7 @@ pub struct Engine {
     cursors: Arc<Mutex<Cursors>>,
     sessions: Arc<crate::session_cache::Cache>,
     parameters: Arc<crate::parameters::Parameters>,
+    test_commands: Option<Arc<test_commands::Control>>,
 }
 
 #[derive(Default)]
@@ -681,6 +683,7 @@ impl Engine {
             store,
             profiler: Arc::default(),
             sessions: crate::session_cache::Cache::new(parameters.sessions.maximum),
+            test_commands: parameters.sessions.enable_test_commands.then(Arc::default),
             parameters: Arc::new(parameters),
             cursors: Arc::default(),
         })
@@ -1009,6 +1012,7 @@ pub struct Context {
     forwarded_time: Option<bson::Timestamp>,
     pub(crate) authentication: crate::authorization::Connection,
     pub(crate) routed: bool,
+    pub(crate) close_without_reply: bool,
     embedded: Option<crate::operation::Connection>,
 }
 
@@ -1018,6 +1022,7 @@ impl Context {
         Ok(Self {
             authentication: crate::authorization::Connection::new(engine.authentication().clone()),
             routed: false,
+            close_without_reply: false,
             engine,
             worker,
             replicated: None,
@@ -1038,6 +1043,7 @@ impl Context {
         has_document_sequences: bool,
         connection_id: i64,
     ) -> Document {
+        self.close_without_reply = false;
         let embedded = match crate::operation::Connection::begin_embedded(
             &mut self.embedded,
             command,
@@ -1059,6 +1065,19 @@ impl Context {
         if self.engine.authentication().enabled {
             crate::operation::set_owner(crate::authorization::access::owner());
         }
+        let injected = if let Some(control) = &self.engine.test_commands {
+            match control.before(command, raw, has_document_sequences) {
+                Ok(test_commands::Decision::Proceed(after)) => after,
+                Ok(test_commands::Decision::Reply(reply)) => return reply,
+                Ok(test_commands::Decision::Disconnect) => {
+                    self.close_without_reply = true;
+                    return Error::new(6, "HostUnreachable", "test connection closed").response();
+                }
+                Err(error) => return error.response(),
+            }
+        } else {
+            None
+        };
         let sample = self.engine.profiler.command(command);
         let candidate = self
             .engine
@@ -1066,11 +1085,14 @@ impl Context {
             .replica
             .get()
             .and_then(|node| node.sampler.begin(command));
-        let reply = if self.engine.store.replica.get().is_some() {
+        let mut reply = if self.engine.store.replica.get().is_some() {
             self.run_member_command(command, raw, has_document_sequences, connection_id)
         } else {
             self.run_command(command, raw, has_document_sequences, connection_id)
         };
+        if let Some(injection) = injected {
+            injection.finish(&mut reply);
+        }
         if self.engine.authentication().enabled
             && command::command_name(command)
                 .is_ok_and(|name| crate::authorization::AUTH_COMMANDS.contains(&name))
