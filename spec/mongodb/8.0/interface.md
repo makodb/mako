@@ -939,8 +939,13 @@ emits key zero and the value of `x` plus one per row. Sum the emitted
 values and replace the named output. The raw command must publish
 35 for inputs 11 and 22. The C collection write command must also
 surface the injected acknowledgement failure and preserve the output.
-The [optional helpers](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/unified/runner.c#L147-L156)
-for map-reduce, deleting by name and both rename forms remain partial.
+The [C runner](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/unified/runner.c#L147-L156)
+skips the optional collection method. Exercise it once through
+[PyMongo 3.13](https://pymongo.readthedocs.io/en/3.13.0/api/pymongo/collection.html#pymongo.collection.Collection.map_reduce)
+on a fresh standalone. Require a write concern exception with
+code 79, one entry into the fault and the same stored output.
+Verify both original input rows through a separate client. These
+supplemental calls add no method to the C API.
 
 ### Global concern defaults
 

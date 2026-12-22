@@ -4,6 +4,7 @@ from contextlib import ExitStack
 from io import BytesIO
 
 import bsoncodec
+import map_observer
 import pool_target
 import rust_observer
 from mongo80 import driver_helpers, server_routers
@@ -166,18 +167,24 @@ def drop_indexes(db, req, listener):
     return observed
 
 
-def pressure(port, binary, db, req):
+def external(port, binary, db, req, *, reduction=False):
     seed(db, {req["collection"]: req["documents"]})
     control = pool_target.Control(db.client, req)
+    driver = map_observer if reduction else rust_observer
     control.enable(True)
     try:
-        operation = rust_observer.invoke(binary, port, req)
+        operation = driver.invoke(binary, port, req)
     finally:
         control.enable(False)
     collection = db[req["collection"]]
+    documents = [symbolic(row) for row in collection.find({}).sort("_id", 1)]
+    if reduction:
+        output = db[req["arguments"]["out"]["replace"]]
+        return {**control.results, "result": operation, "input": documents,
+                "output": [symbolic(row) for row in output.find().sort("_id", 1)]}
     return {**control.results, "operation": operation,
             "indexes": sorted(index["name"] for index in collection.list_indexes()),
-            "documents": [symbolic(row) for row in collection.find({}).sort("_id", 1)]}
+            "documents": documents}
 
 
 def interrupted(ports, req):
@@ -220,7 +227,7 @@ def interrupted(ports, req):
                 "documents": [symbolic(row) for row in setup[name].find().sort("_id", 1)]}
 
 
-def observe(port, plan, rust=None):
+def observe(port, plan, rust=None, legacy=None):
     if type(plan) is not driver_helpers.Program or plan not in driver_helpers.histories():
         raise ValueError("unreviewed public helper program")
     routed = plan.profile == server_routers.PROFILE
@@ -244,7 +251,9 @@ def observe(port, plan, rust=None):
                          serverSelectionTimeoutMS=10000, socketTimeoutMS=10000,
                          event_listeners=[listener], **options) as client:
             if overloaded:
-                return pressure(port, rust, client[req["database"]], req)
+                return external(port, rust, client[req["database"]], req)
+            if driver_helpers.MAP_CONCERN in step.rules:
+                return external(port, legacy, client[req["database"]], req, reduction=True)
             call = drop_indexes if step.command == "dropIndexes" else file_operation
             return call(client[req["database"]], req, listener)
     except PyMongoError as error:

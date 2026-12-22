@@ -16,6 +16,7 @@ import contract_export
 import certificate_target
 import driver
 import log_target
+import map_observer
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
 from mongo80 import driver_helpers
@@ -34,6 +35,7 @@ class Adapters(NamedTuple):
     driver: Path | None
     shell: Path | None = None
     rust: Path | None = None
+    legacy: Path | None = None
 
 
 def record(report):
@@ -110,8 +112,8 @@ def execute(target, plans, deployment, report, adapter):
                 import helper_target
                 index = 1
                 port = deployment.router_ports if plan.profile == server_routers.PROFILE else deployment.port
-                rust = adapter.rust if isinstance(adapter, Adapters) else None
-                check(step.expect, helper_target.observe(port, plan, rust), env, "helper")
+                tools = adapter if isinstance(adapter, Adapters) else Adapters(adapter)
+                check(step.expect, helper_target.observe(port, plan, tools.rust, tools.legacy), env, "helper")
                 passed.update(step.rules)
                 report["passedSteps"] += 1
             elif type(plan) is pool_events.Program:
@@ -571,7 +573,7 @@ def run(args):
         if any("api" in h.steps[0].request for h in plans):
             adapter = driver.compile_adapter(tools, args.offline)
             report["driverSHA256"] = targets.binary_id(adapter)
-        shell = rust = None
+        shell = rust = legacy = None
         if any(type(s) is shard_analysis.Analyze for h in plans for s in h.steps):
             shell = shell_client.prepare(tools, args.offline)
             report["shellSHA256"] = targets.binary_id(shell)
@@ -580,8 +582,12 @@ def run(args):
             rust = rust_observer.prepare(tools, args.offline)
             report["rustDriverSHA256"] = targets.binary_id(rust)
             report["rustDriverVersion"] = rust_observer.VERSION
-        if shell or rust:
-            adapter = Adapters(adapter, shell, rust)
+        if any(driver_helpers.MAP_CONCERN in h.steps[0].rules for h in plans):
+            legacy = map_observer.prepare(tools, args.offline)
+            report["mapHelperSHA256"] = targets.binary_id(legacy)
+            report["mapHelperVersion"] = map_observer.RELEASE["version"]
+        if shell or rust or legacy:
+            adapter = Adapters(adapter, shell, rust, legacy)
         start = time.monotonic()
         report.update(evaluate_groups(args.target, binary, groups, adapter))
     report["secondsIncludingStartup"] = round(time.monotonic() - start, 3)

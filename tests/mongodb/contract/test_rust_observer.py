@@ -81,7 +81,7 @@ class RustObserver(unittest.TestCase):
         with patch.object(helper_target.pool_target, "Control", return_value=control), \
                 patch.object(observer, "invoke", side_effect=ValueError("interrupted")):
             with self.assertRaisesRegex(ValueError, "interrupted"):
-                helper_target.pressure(1301, Path("observer"), Mock(), req)
+                helper_target.external(1301, Path("observer"), Mock(), req)
         self.assertEqual(control.enable.call_args_list, [call(True), call(False)])
 
     def test_credited_sites_and_independent_c_operations(self):

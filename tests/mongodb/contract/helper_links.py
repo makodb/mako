@@ -176,11 +176,28 @@ def interrupted(program, data):
     return primary.name, {"/operations/3/expectError": ("error", "insertOne")}
 
 
+def reduction(program, data):
+    from published_concern_errors import file_inputs
+    vector = helpers.reduction_input()
+    primary = concern_files.compile_program(vector)
+    if data is not None:
+        step, = program.steps
+        req = step.request
+        seed = {"databaseName": req["database"], "collectionName": req["collection"],
+                "documents": req["documents"]}
+        setup, call = data["tests"][program.index]["operations"]
+        if (file_inputs(data, concern_files.MAP, program.index) != vector or data["initialData"] != [seed]
+                or setup["arguments"]["failPoint"] != req["install"] or call["arguments"] != req["arguments"]
+                or call["expectError"] != {"errorCode": step.expect["result"]["writeConcern"]}):
+            raise ValueError("changed map-reduce command, inputs or error")
+    return primary.name, {"/operations/1/expectError": ("error", "mapReduce")}
+
+
 def describe(row, program, data=None):
     rule = program.steps[0].rules[0]
     reader = {helpers.DOWNLOAD: download, helpers.DISABLED: download, helpers.RENAME: rename,
               helpers.FILE_CONCERN: concern, helpers.DROP_CONCERN: concern, helpers.CAUSAL: causal,
-              helpers.PRESSURE: pressure, helpers.INTERRUPTED: interrupted}[rule]
+              helpers.PRESSURE: pressure, helpers.INTERRUPTED: interrupted, helpers.MAP_CONCERN: reduction}[rule]
     primary, operations = reader(program, data)
     topology = ("sharded" if program.profile == server_routers.PROFILE else
                 "single" if program.profile in ("standalone", fail_points.PROFILE) else "replicaset")

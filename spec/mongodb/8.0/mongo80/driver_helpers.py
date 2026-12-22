@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from . import causal_programs, concern_catalog, concern_errors, concern_files, fail_points, grid_ids
 from . import grid_retries as grid, overload, pin_faults, pin_statements, pinning, server_faults, server_retries
-from . import server_routers
+from . import map_reduce, server_routers
 from .pool_events import Check
 from .terms import Bind, Binary, Contains, IfPresent, Kind, Labels, Long, Metric, Ref, ok, require
 
@@ -18,6 +18,7 @@ DROP_CONCERN = "client.helper_drop_concern"
 CAUSAL = "client.helper_causal_drop"
 PRESSURE = "client.helper_pressure"
 INTERRUPTED = "client.helper_interrupted"
+MAP_CONCERN = "client.helper_map_concern"
 EQUALITY = "gridfs/unified/queries-use-eq"
 WRITES = "causal_consistency/causal-consistency-write-commands"
 BUCKET = ("fs.files", "fs.chunks")
@@ -209,7 +210,28 @@ def interrupted():
     return Program("helper-" + primary.name, (step,), server_routers.PROFILE, server_routers.BODY, 0)
 
 
+def reduction_input():
+    return {"suite": concern_files.MAP, "testIndex": 0, "operation": "mapReduce", "command": "mapReduce",
+            "arguments": {"map": {"$code": map_reduce.INCREMENT}, "reduce": {"$code": map_reduce.ADD},
+                          "out": {"replace": "mapreduce_out"}},
+            "concern": concern_errors.ERROR, "skip": 0}
+
+
+def reduction():
+    row = reduction_input()
+    primary = concern_files.compile_program(row)
+    req = {"database": concern_errors.DATABASE, "collection": "coll", "documents": concern_files.INPUT,
+           "install": server_retries.fail(row["command"], writeConcernError=row["concern"]),
+           "arguments": row["arguments"], "off": server_faults.OFF}
+    count = Bind("entries", Kind.NONNEGATIVE)
+    expect = {"install": ok(count=count), "off": ok(count=Metric(Ref(count.name, count.kind), 1)),
+              "result": {"writeConcern": row["concern"]["code"]}, "input": req["documents"],
+              "output": primary.steps[-1].expect.fields["rows"]}
+    return Program("helper-" + primary.name, (Check(row["command"], req, (MAP_CONCERN,), expect),),
+                   fail_points.PROFILE, concern_errors.PREFIX + row["suite"], 0)
+
+
 def histories():
     return ([download(case) for case in grid_cases()] + [rename(i) for i in (2, 5)]
             + [concern(i) for i in range(2, 6)] + [causal_drop()] + [pressure(v) for v in overload_cases()]
-            + [interrupted()])
+            + [interrupted(), reduction()])

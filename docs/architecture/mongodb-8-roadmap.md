@@ -91,14 +91,14 @@ for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
-On contract `43a3c5bf7085edd6`, all 910 ordinary 8.0 candidates and four conditional
+On contract `909169bd9582d87d`, all 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
 selection and load balancer options on ordinary endpoints have an
 initial mapping. Live load balancing remains a separate profile.
-Of 8,705 individual assertion sites, 4,848 have a complete source mapping,
-11 have a partial check, zero are open, 3,844 are gated and two explicitly
+Of 8,705 individual assertion sites, 4,849 have a complete source mapping,
+10 have a partial check, zero are open, 3,844 are gated and two explicitly
 ignore both result and error. These numbers measure traceability.
 An execution verdict belongs to a specific contract, adapter and profile.
 
@@ -142,6 +142,8 @@ An execution verdict belongs to a specific contract, adapter and profile.
    and under a write concern error. Nine more exercise the public
    Rust driver methods for single-document reads, listing index names
    and dropping indexes under [overload](../../spec/mongodb/8.0/interface.md#client-backpressure).
+   The deprecated map-reduce helper has a dedicated write concern
+   error and output check on an isolated legacy driver.
    See the [private client timing
    check](../../spec/mongodb/8.0/progress.md#private-client-timing-check)
    for the effect of shorter monitoring intervals.

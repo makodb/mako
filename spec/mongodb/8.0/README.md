@@ -289,6 +289,13 @@ It checks the error name and labels on the exception returned to
 the application by `insert_one`. Both published copies refer to the
 same [interrupted operation](interface.md#published-pin-transitions).
 
+The [map-reduce case](interface.md#write-concern-failures-at-the-client-boundary) uses the
+deprecated [PyMongo 3.13 collection method](https://pymongo.readthedocs.io/en/3.13.0/api/pymongo/collection.html#pymongo.collection.Collection.map_reduce).
+The [observer](../../../tests/mongodb/contract/map_observer.py) verifies
+the archive digest and runs the pure Python files from the zip in a
+separate interpreter with site packages disabled. This adds a single
+archive to the offline cache. No package installation is required.
+
 ### Pool events
 
 Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite pool-events`
