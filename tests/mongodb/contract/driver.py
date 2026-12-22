@@ -16,7 +16,7 @@ import loss
 import monitor_relay
 from mongo80 import monitor_recovery, primary_change, runner_callbacks, runner_cases, runner_sensitive, runner_sessions
 from mongo80.client import ClientHistory
-from mongo80 import certificate_users, client_compression, descriptions, preferred_output, replica
+from mongo80 import certificate_users, client_compression, database_api, descriptions, preferred_output, replica
 from mongo80 import server_discovery, server_faults, server_recovery, server_routers
 from mongo80 import grid_retries, monitored_batches, private_logs, transaction_faults, transaction_writes
 from mongo80 import heartbeat_modes, heartbeat_outage, ordinary_connection, selection_logs, topology_events, topology_logs
@@ -382,6 +382,7 @@ def observe(binary, port, plan):
 
 def inputs(plan):
     """Resolve accounts made by this plan only. Never put credentials in argv."""
+    database_api.authorized(plan)
     if plan.profile == replica.X509 and plan not in certificate_users.clients():
         raise ValueError("unexpected certificate account")
     passwords = {}

@@ -6669,6 +6669,33 @@ exposing concrete key values. The 8.0.38 reference predates this
 requirement. The shell histories have access control disabled and
 give no authorization credit for either version.
 
+## Direct database calls
+
+The [database helper histories](mongo80/database_api.py) each use one
+disposable application database. Create a collection and list the
+database by its exact name. Call the
+[direct drop helper](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-database.c#L320-L352)
+with the default write concern. Require one dropDatabase command,
+a true C return and no remaining name in the same filtered listing.
+
+On a separate private TLS server, use a fresh administrator to
+create a local role with read access to one collection. The
+[user helpers](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-database.c#L356-L443)
+accept either a null roles pointer, a supplied role or an explicit
+empty array. Bind a new password for each account in the input pipe.
+Require an empty monitored command for createUser. Check the supplied
+role and custom data through an administrative
+[usersInfo](https://www.mongodb.com/docs/v8.0/reference/command/usersInfo/)
+listing. Require exact membership without disclosing credentials.
+
+Reconnect as the reader and attempt to remove the first account.
+Require false, a server error with code 13 and unchanged membership.
+Reconnect as administrator, remove the first account and verify the
+survivor. Add a third account and clear the application database's
+users. Check the empty listing and reauthenticate the administrator
+on its separate database. No helper in these histories returns a
+caller-owned command reply.
+
 ## Direct collection calls
 
 The `collection-api` programs use the public functions with explicit

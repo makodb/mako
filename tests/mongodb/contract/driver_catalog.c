@@ -3,6 +3,54 @@
 #include <stdlib.h>
 #include <string.h>
 
+bool invoke_database_helper(mongoc_client_t *client, const bson_t *req, bson_t *output) {
+    const char *api = text(req, "api");
+    bool drop = !strcmp(api, "mongoc_database_drop");
+    bool add = !strcmp(api, "mongoc_database_add_user");
+    bool remove = !strcmp(api, "mongoc_database_remove_user");
+    if (!drop && !add && !remove && strcmp(api, "mongoc_database_remove_all_users")) {
+        return false;
+    }
+    const char *name = text(req, "database");
+    if (strcmp(name, drop ? "catalog_native_disposable" : "roles_users_native") ||
+        (!drop && !mongoc_uri_get_tls(mongoc_client_get_uri(client)))) {
+        exit(2);
+    }
+    bson_t cmd;
+    subdoc(req, "command", &cmd);
+    mongoc_database_t *db = mongoc_client_get_database(client, name);
+    bson_error_t error = {0};
+    bool ok;
+    if (drop) {
+        ok = mongoc_database_drop(db, &error);
+    } else if (add) {
+        bson_t roles, custom;
+        subdoc(&cmd, "roles", &roles);
+        subdoc(&cmd, "customData", &custom);
+        ok = mongoc_database_add_user(db, text(&cmd, "createUser"), text(&cmd, "pwd"),
+                                      bson_has_field(&cmd, "roles") ? &roles : NULL,
+                                      bson_has_field(&cmd, "customData") ? &custom : NULL, &error);
+        bson_destroy(&custom);
+        bson_destroy(&roles);
+    } else if (remove) {
+        ok = mongoc_database_remove_user(db, text(&cmd, "dropUser"), &error);
+    } else {
+        ok = mongoc_database_remove_all_users(db, &error);
+    }
+    mongoc_database_destroy(db);
+    bson_destroy(&cmd);
+    BSON_APPEND_BOOL(output, "success", ok);
+    if (!ok) {
+        bson_t issue = BSON_INITIALIZER;
+        BSON_APPEND_UTF8(&issue, "domain", error.domain == MONGOC_ERROR_SERVER ? "server" : "other");
+        BSON_APPEND_INT32(&issue, "code", (int32_t)error.code);
+        BSON_APPEND_UTF8(&issue, "message", error.message);
+        BSON_APPEND_DOCUMENT(output, "error", &issue);
+        bson_destroy(&issue);
+    }
+    return true;
+}
+
 static bool name_result(char **names, bson_t *output) {
     if (!names) {
         return false;

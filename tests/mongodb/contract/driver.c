@@ -429,6 +429,9 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
         invoke_bulk(client, *session, req, output);
         return;
     }
+    if (invoke_database_helper(client, req, output)) {
+        return;
+    }
     const bool database_write = !strcmp(api, "mongoc_database_write_command_with_opts");
     if (!strcmp(api, "mongoc_client_command_simple") || !strcmp(api, "mongoc_database_command_simple") ||
         database_write) {

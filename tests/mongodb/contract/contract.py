@@ -18,7 +18,7 @@ sys.path.insert(0, str(sources.SPEC))
 
 from mongo80.histories import histories, storage_histories
 from mongo80 import bit_cases, date_cases, placement_cases, projection_cases, range_cases, routing
-from mongo80 import refinement
+from mongo80 import database_api, refinement
 from mongo80 import redistribution
 from mongo80 import commit_counts, pin_statements, pinning, routed_txn, routing_admin
 from mongo80 import schema_cases
@@ -650,6 +650,7 @@ def validate(plans, rules, layer="wire"):
                                    for s in plan.steps):
             if plan not in (*routed_txn.recoveries(), *shard_transactions.recovery()):
                 raise ValueError(f"invalid router recovery schedule in {plan.name}")
+        database_helpers = layer == "client" and database_api.authorized(plan)
         paired = plan.profile == replica.ROUTERS
         if paired or plan.name == replica.ROUTERS_INIT or any(
                 isinstance(s, routed_txn.SecondRouter) or "route.second" in s.rules or "routerFault" in s.request
@@ -1067,7 +1068,12 @@ def validate(plans, rules, layer="wire"):
             if step.command in ("createUser", "updateUser", "usersInfo"):
                 setup = step.request if layer == "wire" else step.request["command"]
                 external = plan.profile == replica.X509 and "client.x509_seed" in step.rules
-                if layer == "client" and plan.profile in replica.TLS and not external:
+                if database_helpers and step.request["api"] == "mongoc_database_add_user":
+                    if type(setup.get("pwd")) is not FreshPassword or "mechanisms" in setup:
+                        raise ValueError("database helper requires a fresh disposable input")
+                    accounts.add((step.request["database"], setup["createUser"]))
+                elif layer == "client" and plan.profile in replica.TLS and not external and not (
+                        database_helpers and step.command == "usersInfo"):
                     if (step.command != "createUser" or type(setup.get("pwd")) is not FreshPassword
                             or setup.get("mechanisms") != [secure.SHA256]):
                         raise ValueError("secure credentials must use a fresh disposable input")
@@ -1775,6 +1781,8 @@ def _suites():
     clients.extend(user_clients)
     secure_clients = list(secure.clients())
     clients.extend(secure_clients)
+    database_helpers = list(database_api.histories())
+    clients.extend(database_helpers)
     cert_clients = [certificates.permissions()]
     clients.extend(cert_clients)
     shutdown_denied = lifecycle.denied()
@@ -2161,6 +2169,7 @@ def _suites():
             "roles": roles + role_clients + [role_restart],
             "users": users + user_clients + [user_restart],
             "secure": encrypted + secure_clients,
+            database_api.SUITE: database_helpers,
             "session-access": access_setup + owner_clients,
             "write-block": blocks + block_clients,
             "locks": barriers + barrier_clients,

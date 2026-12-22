@@ -897,6 +897,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite dat
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite bitwise
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite index-options
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite collection-api
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite database-api
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite index-conditions
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite views
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite facet
