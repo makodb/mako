@@ -39,20 +39,27 @@ def disposition(row, site):
     if family == "crud":
         return crud_disposition(site, audited, evidence)
     if (row["suite"].startswith("server_discovery_and_monitoring/unified/hello-")
+            or (family == "server_discovery_and_monitoring" and "applicationError" in audited)
             or row["suite"] == "server_discovery_and_monitoring/unified/connectTimeoutMS.json"):
         if event:
+            if "commandEvents" not in audited:
+                return "open", None
             return evidence("commandEvents")
+        if kind == "error" and subject in ("find", "insertMany"):
+            return evidence("applicationError")
         if kind == "outcome":
             return evidence("readback")
         if kind == "success" and subject in ("waitForEvent", "assertEventCount"):
-            if "poolClearAt" + site["path"].split("/")[-1] in audited:
+            position = site["path"].split("/")[-1]
+            if "unobservedPoolAt" + position in audited:
+                return "open", None
+            if "poolClearAt" + position in audited:
                 return evidence("socketIdentity", partial=True)
             return evidence("unknownCount" if subject == "assertEventCount" else "waitForEvent")
-        if kind == "success" and subject in ("createEntities", "insertMany", "wait"):
+        if kind == "success" and subject in ("createEntities", "insertMany", "insertOne", "wait"):
             return evidence(subject)
         if kind == "success" and subject == "failPoint":
             return evidence("faultPlacement", partial=True)
-            return evidence("unknownCount")
     if row["suite"].startswith("server_discovery_and_monitoring/unified/logging-"):
         if kind == "success" and subject in ("createEntities", "waitForEvent", "close"):
             return evidence(subject)

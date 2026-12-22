@@ -20,6 +20,13 @@ READ = "client.monitor_readback"
 READY = "client.monitor_ready"
 RECOVER = "client.monitor_later"
 ZERO = "client.monitor_zero"
+DROP = "client.application_disconnect"
+SLOW = "client.application_timeout"
+POOL = "pool-clear-application-error"
+APPLICATION = {"find-network-error": ("findNetworkErrorTest", "find", 0),
+               "insert-network-error": ("insertNetworkErrorTest", "insert", 0),
+               "find-network-timeout-error": ("findNetworkTimeoutErrorTest", "find", 250),
+               POOL: ("findNetworkErrorTest", "find", 0)}
 CASES = {(COMMAND, 0): ("commandErrorHandshakeTest", 4, {"closeConnection": False, "errorCode": 91}),
          (NETWORK, 0): ("networkErrorHandshakeTest", 2, {"closeConnection": True}),
          (TIMEOUT, 0): ("timeoutMonitorHandshakeTest", 2, {"blockConnection": True, "blockTimeMS": 1000}),
@@ -39,6 +46,8 @@ class Recovery(ClientHistory):
     connect_ms: int = 250
     heartbeat_ms: int = 500
     after_insert: bool = False
+    intercept: str = ""
+    socket_ms: int = 0
 
 
 def uri(app, connect_ms=250, heartbeat_ms=500):
@@ -54,8 +63,7 @@ def interrupt(action):
     return result
 
 
-def write(c, n, *, wait=0):
-    c.insert([{"_id": n}, {"_id": n + 1}], many=True)
+def pooled(c, rule, *, wait=0):
     call = stable_client.annotate(crud_programs.located(c.calls.pop(), DATABASE), None)
     event, = call.expect.fields["events"]
     fields = {**call.expect.fields, "events": [{**event, "operationId": Kind.INT64}], "logs": []}
@@ -63,11 +71,16 @@ def write(c, n, *, wait=0):
     if wait:
         fields["elapsedMS"] = ElapsedMillis(wait)
         request = {**request, "observeIntervalMS": wait}
-    return replace(call, request=request, expect=replace(call.expect, fields=fields), rules=(*call.rules, WRITE))
+    return replace(call, request=request, expect=replace(call.expect, fields=fields), rules=(*call.rules, rule))
 
 
-def prepare(c):
-    crud_programs.seed(c, [])
+def write(c, n, *, wait=0):
+    c.insert([{"_id": n}, {"_id": n + 1}], many=True)
+    return pooled(c, WRITE, wait=wait)
+
+
+def prepare(c, docs=()):
+    crud_programs.seed(c, docs)
     return stable_client.annotate(crud_programs.located(c.calls.pop(), DATABASE), None)
 
 
@@ -136,5 +149,53 @@ def later(suite, index):
                     connect_ms=timeout, after_insert=True)
 
 
+def failed(c, command, rule):
+    # Derive the input from a speculative operation. Discard its state
+    # because the interruption is before dispatch to the collection.
+    attempt = Client(c.name)
+    attempt.data = dict(c.data)
+    if command == "find":
+        attempt.find({"_id": 1})
+    else:
+        attempt.insert([{"_id": 3}, {"_id": 4}], many=True)
+    op = pooled(attempt, rule)
+    fields = {"success": False, "logs": [], "events": op.expect.fields["events"],
+              "error": Contains({"streamSocket": True, "message": Kind.NONEMPTY})}
+    if command == "find":
+        fields["rows"] = []
+    return replace(op, expect=Contains(fields))
+
+
+def application(suite):
+    require(suite in APPLICATION, "published application error")
+    app, command, timeout = APPLICATION[suite]
+    rule = SLOW if timeout else DROP
+    c = Client("monitor_" + suite.replace("-", "_"))
+    control = topology_events.control
+    server = {"type": Kind.NONEMPTY}
+    ready = {"descriptions": Elements(server, minimum=1, some={"type": "Standalone"})}
+    calls = [prepare(c, [{"_id": 1}, {"_id": 2}]), control("new_with_error", READY),
+             control("set_error_api", READY), control("set_apm_callbacks", READY, monitorRecovery=True),
+             control("pop", READY, ready, waitFor="topology", count=2), failed(c, command, rule)]
+    action = {"blockConnection": True, "blockTimeMS": 500} if timeout else {"closeConnection": True}
+    sockets = [{"command": command, "socket": Bind("failed", Kind.POSITIVE)}]
+    snapshot = {"applicationFaults": [interrupt(action)], "operations": sockets,
+                "unknownCount": 0 if timeout else 1}
+    if not timeout:
+        wait = {"descriptions": Elements(server, minimum=2, some={"type": "Unknown"})}
+        calls.extend([control("push", rule), control("pop", rule, wait, waitFor="unknown", count=1)])
+    if suite != POOL:
+        if timeout:
+            c.insert([{"_id": 3}])
+            calls.append(pooled(c, rule))
+        else:
+            calls.append(write(c, 5))
+        sockets.append({"command": "insert", "socket": Bind("replacement", Kind.POSITIVE, fresh=True)})
+    calls.extend([control("push", rule, snapshot, snapshotMonitor=True), control("destroy", READY), readback(c)])
+    return Recovery("driver-" + c.collection, tuple(calls), application=app, times=1, action=tuple(action.items()),
+                    intercept=command, socket_ms=timeout)
+
+
 def histories():
-    return [history(*key) for key in CASES] + [later(*key) for key in LATER]
+    return ([history(*key) for key in CASES] + [later(*key) for key in LATER]
+            + [application(suite) for suite in APPLICATION])

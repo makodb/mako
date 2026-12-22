@@ -12,11 +12,16 @@ def setup(data, suite, index, plan):
     test = data["tests"][index]
     gate = eligible(data, test)
     group = {"client": {"id": "setupClient", "useMultipleMongoses": False}}
-    initial = {"collectionName": suite, "databaseName": model.DATABASE, "documents": []}
+    collection = "find-network-error" if suite == model.POOL else suite
+    docs = plan.steps[0].request.get("documents", [])
+    initial = {"collectionName": collection, "databaseName": model.DATABASE, "documents": docs}
+    keys = {"description", "operations", "expectEvents"}
+    if suite != model.POOL:
+        keys.add("outcome")
     if (set(data) != {"description", "runOnRequirements", "schemaVersion", "createEntities", "initialData", "tests"}
             or data["createEntities"] != [group] or data["initialData"] != [initial]
             or gate["gate"] != "candidate" or "single" not in gate["ordinary"]
-            or set(test) != {"description", "operations", "expectEvents", "outcome"}):
+            or set(test) != keys):
         raise ValueError("unreviewed standalone monitor example")
     client = {"id": "client", "uriOptions": model.uri(plan.application, plan.connect_ms, plan.heartbeat_ms),
               "observeEvents": ["commandStartedEvent", "serverDescriptionChangedEvent", "poolClearedEvent"]}
@@ -24,16 +29,26 @@ def setup(data, suite, index, plan):
         client["useMultipleMongoses"] = False
     if suite == model.COMMAND and index == 0:
         client["observeEvents"].append(client["observeEvents"].pop(0))
+    if plan.intercept:
+        options = {"appname": plan.application, "retryWrites": plan.retry_writes}
+        if plan.intercept == "find":
+            options["retryReads"] = plan.retry_reads
+        if plan.socket_ms:
+            options["socketTimeoutMS"] = plan.socket_ms
+        client["uriOptions"] = options
+        if suite == model.POOL:
+            client["observeEvents"] = ["poolClearedEvent", "connectionCheckedInEvent"]
     db = {"id": "database", "client": "client", "databaseName": model.DATABASE}
-    coll = {"id": "collection", "database": "database", "collectionName": suite}
+    coll = {"id": "collection", "database": "database", "collectionName": collection}
     entities = [{"client": client}, {"database": db}, {"collection": coll}]
     create = {"name": "createEntities", "object": "testRunner", "arguments": {"entities": entities}}
     return test, create
 
 
 def fault(plan):
+    commands = [plan.intercept] if plan.intercept else ["hello", "isMaster"]
     settings = {"configureFailPoint": "failCommand", "mode": {"times": plan.times},
-                "data": {"failCommands": ["hello", "isMaster"], "appName": plan.application, **dict(plan.action)}}
+                "data": {"failCommands": commands, "appName": plan.application, **dict(plan.action)}}
     return {"name": "failPoint", "object": "testRunner", "arguments": {"client": "setupClient", "failPoint": settings}}
 
 
@@ -55,7 +70,8 @@ def write(call):
 def check_outcome(test, suite, plan):
     first, last = plan.steps[0], plan.steps[-1]
     private = first.request["collection"]
-    if first.request["command"] != {"create": private} or last.request["collection"] != private:
+    if ((not plan.intercept and first.request["command"] != {"create": private})
+            or any(s.request.get("collection", private) != private for s in plan.steps)):
         raise ValueError("wrong recovery collection")
     group, = test["expectEvents"]
     if group != {"client": "client", "eventType": "command", "events": group["events"]}:
@@ -63,11 +79,12 @@ def check_outcome(test, suite, plan):
     events = [e for s in plan.steps[1:-1] for e in s.expect.fields["events"]]
     for example, event in zip(group["events"], events, strict=True):
         expected = example["commandStartedEvent"]
+        command = event["name"]
         if (example != {"commandStartedEvent": {"command": expected["command"], "commandName": event["name"],
                                                 "databaseName": event["database"]}}
-                or expected["command"]["insert"] != suite):
-            raise ValueError("unexpected monitored insert")
-        asserted({**expected["command"], "insert": private}, event["command"], "insert", root=True)
+                or expected["command"][command] != suite):
+            raise ValueError("unexpected monitored command")
+        asserted({**expected["command"], command: private}, event["command"], command, root=True)
     expected = {"collectionName": suite, "databaseName": last.request["database"], "documents": last.expect.fields["rows"]}
     if test["outcome"] != [expected]:
         raise ValueError("incomplete recovery outcome")
@@ -141,6 +158,54 @@ def established(data, suite, index, plan):
     return checks + pool_sites(expected)
 
 
+def application(data, suite, plan):
+    test, create = setup(data, suite, 0, plan)
+    first = plan.steps[5]
+    snapshot = plan.steps[-3].expect.fields
+    if (plan.times != 1 or first.command != plan.intercept or first.expect.fields["success"]
+            or not first.expect.fields["error"].fields["streamSocket"]
+            or snapshot["applicationFaults"] != [model.interrupt(dict(plan.action))]):
+        raise ValueError("missing named application error")
+    find = first.command == "find"
+    argument = "filter" if find else "documents"
+    failed = {"name": "find" if find else "insertMany", "object": "collection",
+              "arguments": {argument: first.request[argument]}, "expectError": {"isError": True}}
+    expected = [fault(plan), create, failed]
+    checks = ["createEntities", "applicationError", "faultPlacement"]
+    if suite == model.POOL:
+        # No public libmongoc feed witnesses the CMAP waits or event order.
+        events = [CLEAR, {"connectionCheckedInEvent": {}}]
+        expected += [count_event(event, 1, wait=True) for event in events]
+        if test["expectEvents"] != [{"client": "client", "eventType": "cmap", "events": events}]:
+            raise ValueError("unreviewed CMAP order")
+    else:
+        last = plan.steps[-4]
+        before, after = snapshot["operations"]
+        if (not last.expect.fields["success"] or not after["socket"].fresh
+                or before["command"] != plan.intercept or after["command"] != last.command):
+            raise ValueError("missing connection replacement")
+        if plan.socket_ms:
+            expected.append({"name": "insertOne", "object": "collection",
+                             "arguments": {"document": last.request["document"]}})
+            checks.append("insertOne")
+        else:
+            wait = plan.steps[7]
+            if (wait.request["waitFor"] != "unknown" or wait.request["count"] != 1
+                    or wait.expect.fields["descriptions"].some != {"type": "Unknown"}):
+                raise ValueError("missing wait for Unknown")
+            expected += [count_event(UNKNOWN, 1, wait=True), count_event(CLEAR, 1, wait=True), write(last)]
+            checks += ["waitForEvent", "insertMany"]
+        count = snapshot["unknownCount"]
+        expected += [count_event(UNKNOWN, count), count_event(CLEAR, count)]
+        check_outcome(test, suite, plan)
+        checks += ["unknownCount", "commandEvents", "readback"]
+    if test["operations"] != expected:
+        raise ValueError("unexpected application error operations")
+    checks += ["unobservedPoolAt" + str(i) for i, op in enumerate(expected)
+               if op["arguments"].get("event") in (CLEAR, {"connectionCheckedInEvent": {}})]
+    return checks
+
+
 def handshakes(root):
     for suite, index in model.CASES:
         name = model.ROOT + suite
@@ -154,3 +219,9 @@ def handshakes(root):
         plan = model.later(suite, index)
         yield {"suite": name, "testIndex": index, "status": "checked", "history": plan.name,
                "assertions": established(data, suite, index, plan)}
+    for suite in model.APPLICATION:
+        name = model.ROOT + suite
+        data = json.loads((root / "src/libmongoc/tests/json" / (name + ".json")).read_text())
+        plan = model.application(suite)
+        yield {"suite": name, "testIndex": 0, "status": "checked", "history": plan.name,
+               "assertions": application(data, suite, plan)}

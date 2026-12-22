@@ -117,8 +117,11 @@ def observe(binary, port, plan):
             observed = invoke(binary, relay.server_address[1], plan)
         snapshot, = (value for step, value in zip(plan.steps[1:-1], observed, strict=True)
                      if step.request.get("snapshotMonitor"))
-        snapshot["greetingFaults"] = [relay.applied[key] for key in sorted(relay.applied)]
-        snapshot["writeConnections"] = relay.writes
+        faults = [relay.applied[key] for key in sorted(relay.applied)]
+        if plan.intercept:
+            snapshot.update(applicationFaults=faults, operations=relay.operations)
+        else:
+            snapshot.update(greetingFaults=faults, writeConnections=relay.writes)
         last, = invoke(binary, port, ClientHistory(plan.name, plan.steps[-1:]))
         return [first, *observed, last]
     if type(plan) is ordinary_connection.Connection:
@@ -295,8 +298,9 @@ def connection_string(port, plan, trust):
         seeds = f"127.0.0.1:{port}"
     pooled = type(plan) is selection_logs.Selection
     timeout = plan.selection_timeout_ms if pooled else 5000
+    socket_ms = (plan.socket_ms if type(plan) is monitor_recovery.Recovery and plan.socket_ms else wait * 1000)
     uri = (f"mongodb://{seeds}/?directConnection={direct}&retryWrites={retry}"
-           f"&retryReads={reads}&serverSelectionTimeoutMS={timeout}&socketTimeoutMS={wait * 1000}{balance}")
+           f"&retryReads={reads}&serverSelectionTimeoutMS={timeout}&socketTimeoutMS={socket_ms}{balance}")
     if pooled:
         application = None if plan.profile == replica.VOTERS else selection_logs.APPLICATION
         if (plan.profile not in selection_logs.PROFILES.values() or plan.application != application

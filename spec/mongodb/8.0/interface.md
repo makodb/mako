@@ -3771,6 +3771,24 @@ transition and the same write socket. The [C driver option reader](https://githu
 can substitute a default for zero. This finite interval cannot
 establish an unlimited timeout.
 
+### Application socket errors
+
+On an established connection, [discovery rules](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-discovery-and-monitoring/server-discovery-and-monitoring.md#L1154-L1176)
+distinguish a failed connection from a slow operation. For a disconnect
+on the first find or insert, require one change to Unknown before
+the recovery write. Keep both retries disabled. For a
+[delayed find](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/server_discovery_and_monitoring/unified/find-network-timeout-error.json#L1-L199),
+use a 250 ms socket timeout and hold the request for at least 500 ms.
+Require a stream error without a change to Unknown.
+
+In either case [libmongoc closes the affected socket](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-cluster.c#L153-L170).
+Record the command name and connection for each attempt and require
+the next insert on a different connection. Seed and read back on
+independent clients. A batch interrupted before dispatch must be
+absent. The case for pool clearing before check-in shares the failing
+find. Its two CMAP waits and event ordering remain open because
+socket replacement occurs even on an ordinary application timeout.
+
 ### Structured topology logs
 
 The [topology logger](mongo80/topology_logs.py) observes a pool

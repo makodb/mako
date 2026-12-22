@@ -1,4 +1,4 @@
-"""Bounded hello faults for one frozen application on a private standalone."""
+"""Bounded hello and application faults on a private standalone."""
 
 from contextlib import contextmanager
 import select
@@ -42,9 +42,9 @@ def identify(first, app):
         raise Violation("unregistered monitor application")
 
 
-def reserve(server, *, streaming):
+def reserve(server, *, streaming, command=""):
     with server.lock:
-        if server.issued >= server.plan.times:
+        if command != server.plan.intercept or server.issued >= server.plan.times:
             return None
         if server.plan.after_insert:
             # Begin with a streamed monitor response, never the initial
@@ -113,6 +113,12 @@ class Monitor(socketserver.BaseRequestHandler):
                     command = loss.command(request)
                     streaming = command == "hello" and bool(struct.unpack_from("<I", request, 16)[0] & 65536)
                     write = command == "insert"
+                    if self.server.plan.intercept and command in ("insert", "find"):
+                        with self.server.lock:
+                            self.server.operations.append({"command": command, "socket": ordinal})
+                        fault = reserve(self.server, streaming=False, command=command)
+                        if fault is not None and self.interrupt(request, fault):
+                            return
                     if write:
                         with self.server.lock:
                             self.server.writes.append(ordinal)
@@ -145,6 +151,7 @@ def observe(port, plan):
         relay.plan = plan
         relay.port = port
         relay.errors, relay.applied, relay.writes = [], {}, []
+        relay.operations = []
         relay.accepted = 0
         relay.issued = 0
         relay.acknowledged = False

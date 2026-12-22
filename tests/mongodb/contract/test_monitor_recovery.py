@@ -105,3 +105,47 @@ class MonitorRecovery(unittest.TestCase):
                 if r.get("history") == plan.name]
         (_, entry), = rows
         self.assertEqual([s["basis"] for s in entry["sites"] if s["status"] == "partial"], ["socketIdentity"])
+
+    def test_application_failure_touches_only_selected_command(self):
+        for suite in model.APPLICATION:
+            plan = model.application(suite)
+            relay = SimpleNamespace(plan=plan, issued=0, lock=Lock())
+            for name in ("", "hello", "insert" if plan.intercept == "find" else "find"):
+                self.assertIsNone(monitor_relay.reserve(relay, streaming=False, command=name))
+            self.assertEqual(monitor_relay.reserve(relay, streaming=False, command=plan.intercept), 1)
+            self.assertIsNone(monitor_relay.reserve(relay, streaming=False, command=plan.intercept))
+            self.assertIn("retryWrites=false", driver.connection_string(1234, plan, None))
+            with self.assertRaises(ValueError):
+                driver.connection_string(1234, replace(plan, socket_ms=1), None)
+            failure = plan.steps[5].expect.fields
+            if plan.intercept == "find":
+                self.assertEqual(failure["rows"], [])
+            with self.assertRaises(Violation):
+                check(failure["error"], {"message": "server failure", "streamSocket": False}, {})
+
+    def test_dropped_insert_preserves_only_acknowledged_batches(self):
+        plan = model.application("insert-network-error")
+        rows = [*plan.steps[0].request["documents"], *plan.steps[-4].request["documents"]]
+        check(plan.steps[-1].expect.fields["rows"], rows, {})
+        with self.assertRaises(Violation):
+            check(plan.steps[-1].expect.fields["rows"], rows + plan.steps[5].request["documents"], {})
+        fields = plan.steps[-3].expect.fields
+        with self.assertRaises(Violation):
+            check(fields["operations"], [{"command": "insert", "socket": 2}] * 2, {})
+        with self.assertRaises(Violation):
+            check(fields["unknownCount"], 0, {})
+
+    def test_established_timeout_is_not_a_server_failure(self):
+        plan = model.application("find-network-timeout-error")
+        self.assertIn("socketTimeoutMS=250", driver.connection_string(1234, plan, None))
+        fields = plan.steps[-3].expect.fields
+        with self.assertRaises(Violation):
+            check(fields["unknownCount"], 1, {})
+        with self.assertRaises(Violation):
+            check(fields["applicationFaults"], [{"elapsedMS": Long(499)}], {})
+
+    def test_missing_cmap_order_has_no_surrogate_verdict(self):
+        plan = model.application(model.POOL)
+        entry, = (a for r, a in zip(sources.rows("unified"), sources.rows("assertions"), strict=True)
+                  if r.get("history") == plan.name)
+        self.assertEqual([s["status"] for s in entry["sites"]], ["partial", "modeled", "modeled"] + ["open"] * 5)
