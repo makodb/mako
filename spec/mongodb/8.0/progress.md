@@ -5047,6 +5047,17 @@ the five retryable read examples and three
 They check the operating client's command starts and keep the
 server-side fault API outside this result.
 
+### Transactional catalog visibility
+
+Contract `5fcae7a0b50751de` (tree `84cb293a732c`) passed 1,337 offline
+tests. Independent runs of `--suite transaction-catalog` passed six
+histories and 57 steps on memory Mako, durable Mako and MongoDB 8.0.
+They include replica initialization, a locally rejected update,
+two committed catalog changes and their abort controls. A second
+C client checked visibility inside and after each transaction.
+The profile covers one writable participant with default local
+read concern.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
