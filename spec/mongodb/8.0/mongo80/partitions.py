@@ -97,7 +97,8 @@ def row(key):
     return {"_id": key, "rank": (3 * key) % 7, "label": "item" + str(key)}
 
 
-def prepare(m, *, equality, upper=20):
+def prepare(m, *, equality, upper=20, distribute=True):
+    require(type(distribute) is bool, "initial placement mode")
     db, coll = m.database, m.collection
     ns = db + "." + coll
     primary, choose = owners.assignment(db, routing.SHARD)
@@ -109,6 +110,10 @@ def prepare(m, *, equality, upper=20):
     for cut in (upper, 0):
         intervals.split(cut)
         m.steps.append(routing.admin("chunk.middle", {"split": ns, "middle": {"_id": cut}}, ok()))
+    if not distribute:
+        catalog(m, intervals)
+        resident(m, intervals)
+        return intervals
     for to in ("unregistered", owners.SHARD):
         selector, accepted = intervals.move(to, **({"point": 0} if equality else {"bounds": (0, upper)}))
         request = {"moveChunk": ns, "to": to, **selector, "_waitForDelete": True}

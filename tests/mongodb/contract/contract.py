@@ -49,6 +49,7 @@ from mongo80 import collection_move, interval_moves, outage, owners, partition_b
 from mongo80 import shard_statistics, shard_transactions, transfer_handoff, transfer_loss, transfer_restart
 from mongo80 import collection_api
 from mongo80 import partition_atomic, partition_distribution, partition_moves, partition_reduce
+from mongo80 import partition_drain
 from mongo80 import exhaust
 from mongo80 import boundaries, client_batches, client_exhaust
 from mongo80 import descriptions, client_settings, client_owners, client_modify, client_txn_opts
@@ -435,6 +436,7 @@ def replica_restarts():
             *dedicated.recovery(), dedicated_writes.recovery(), *jumbo.recovery(),
             *shard_transactions.recovery(), *interrupted_commits(),
             collection_move.move(restart=True), partition_moves.recovery(),
+            partition_drain.recovery(),
             partition_reduce.history(reopen=True))
 
 
@@ -446,6 +448,7 @@ def cluster_maintenance():
             *dedicated_ranges.histories(), *dedicated_ranges.recovery(),
             *dedicated_auto.histories(), *dedicated_auto.recovery(), partition_distribution.waiting(),
             partition_distribution.waiting(uniform=True),
+            *partition_drain.histories(), partition_drain.recovery(),
             *dedicated_writes.histories(), dedicated_writes.recovery(), transfer_handoff.bootstrap())
 
 
@@ -463,6 +466,7 @@ def paired_schedules(layer):
                 *partitions.histories(), *partition_batches.histories(), *metadata_indexes.histories(),
                 *partition_moves.histories(), partition_moves.recovery(),
                 *partition_distribution.histories(),
+                *partition_drain.histories(), partition_drain.recovery(),
                 outage.loss(), outage.loss(restore=True), collection_move.move(), collection_move.move(cancel=True),
                 collection_move.move(restart=True), *interval_moves.histories(), *partition_growth.histories(),
                 partition_atomic.history(), partition_reduce.history(), partition_reduce.history(reopen=True))
@@ -1221,6 +1225,8 @@ def validate(plans, rules, layer="wire"):
                                             or step == dedicated.completion()
                                             or step == dedicated_auto.queued_completion()
                                             or step == dedicated_auto.moved()
+                                            or partition_drain.WAIT in step.rules and step in (
+                                                partition_drain.migrated(k) for k in partition_drain.LAYOUTS)
                                             or step == jumbo.observe(True, wait=True)
                                             or "transfer.active" in step.rules
                                             or type(step) is outage.RestoreData and "outage.restore" in step.rules
@@ -1781,6 +1787,8 @@ def _suites():
     plans.extend(successive_moves)
     ownership_stats = partition_distribution.histories()
     plans.extend(ownership_stats)
+    last_ranges = partition_drain.histories()
+    plans.extend(last_ranges)
     routed_atomic = partition_atomic.history()
     plans.append(routed_atomic)
     distributed_reads = partition_reduce.history()
@@ -1859,6 +1867,8 @@ def _suites():
     storage.append(reads_restart)
     successive_restart = partition_moves.recovery()
     storage.append(successive_restart)
+    last_restart = partition_drain.recovery()
+    storage.append(last_restart)
     move_restart = collection_move.move(restart=True)
     storage.append(move_restart)
     rejoin = outage.loss(restore=True)
@@ -2338,6 +2348,7 @@ def _suites():
             "partition-growth": growth + [grown_client],
             partition_moves.SUITE: [owners.bootstrap(), *successive_moves, successive_restart],
             partition_distribution.SUITE: [owners.bootstrap(), *ownership_stats],
+            partition_drain.SUITE: [owners.bootstrap(), *last_ranges, last_restart],
             "partition-atomic": [routed_atomic, atomic_owner],
             "partition-results": [distributed_reads, reduce_client, reads_restart],
             "owner-changes": [owners.transfer(), owners.drain(), owners.drain(paused=True), owners_clients[-1]],

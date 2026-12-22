@@ -343,6 +343,37 @@ move and final conversion checks. The command must reach `completed`.
 An intermediate `pendingDataCleanup` is never a substitute. The default
 and configured schedules share the same completion predicate.
 
+For the populated default-delay case the harness allows 1,920 seconds
+after the first poll if the donor reports valid pending cleanup.
+This covers two 900-second waits plus two minutes of scheduling time.
+The balancer may [queue deletions](https://www.mongodb.com/docs/v8.0/core/sharding-balancer-administration/#asynchronous-range-migration-cleanup)
+for application and internal ranges. No new response resets the timer.
+The manual specifies a minimum delay and gives no completion deadline.
+
+### Evacuating a split collection
+
+The [three-range programs](mongo80/partition_drain.py) split at 0 and 20
+and [disable automatic merging](https://www.mongodb.com/docs/v8.0/reference/command/configureCollectionBalancing/).
+With balancing off, leave the donor with its left interval, its right
+interval, both outer intervals or the entire collection. The recipient
+owns all other intervals. Each record has the same BSON width. A manual
+move waits for physical deletion before the automatic phase begins.
+
+Start the conversion, check the outstanding primary and enable balancing.
+At every poll require three ordered placements with the original UUID.
+Each initial recipient interval must stay on the recipient. Either
+outer interval can move first. Require all three intervals on the
+recipient within a single 120-second observation window.
+
+Count only the original donor records as orphans during the delay.
+After an explicit cleanup wait, require none. Check that routed reads
+and direct recipient reads contain all eleven records once. Update a rank
+in each interval and insert one record. Require all twelve and preserve
+the original UUID and ready rank index through a database primary move.
+The restart schedule interrupts the cluster between the writes and
+the primary move. Recheck the payload and hinted reads on reopening.
+The schedules exclude overlapping writes and index builds.
+
 ### First writes with a dedicated config server
 
 The [first-write schedules](mongo80/dedicated_writes.py) distinguish
@@ -855,6 +886,10 @@ and sum their uncompressed BSON sizes with the independent
 rows after ownership changes. Match shard entries in any order with
 exact multiplicity. Under the 8.0 rule, a database primary with
 neither chunks nor orphaned rows has no entry.
+
+Run the calculation on variable widths and a control set whose labels
+have equal encoded lengths. Keep the same exact checks in both cases.
+The calculated byte totals for variable widths remain under review.
 
 * After blocking deletion, expect zero orphan counts and bytes.
   Exercise shared and sole ownership. Remeasure after updates that

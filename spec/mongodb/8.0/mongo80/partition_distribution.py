@@ -20,7 +20,7 @@ def counts(shard, owned, orphans):
                      "orphanedSizeBytes": Number(sum(map(octets, orphans)), True)})
 
 
-def inspect(m, ranges, *, retained=()):
+def inspect(m, ranges, *, retained=(), equal_sizes=False):
     require(set(ranges.shards) <= {LOCAL, EAST} and type(retained) is tuple, "one private pair")
     require(not retained or set(ranges.shards) == {EAST}, "only the last donor range may await cleanup")
     ns = m.database + "." + m.collection
@@ -33,7 +33,11 @@ def inspect(m, ranges, *, retained=()):
     stages = [{"$shardedDataDistribution": {}}, {"$match": {"ns": ns}}]
     command = {"aggregate": 1, "pipeline": stages, "cursor": {}, "$db": "admin"}
     expected = placement.cursor([Contains({"ns": ns, "shards": Bag(entries)})])
-    clauses = (TOTALS, ORPHANS) if retained else (TOTALS,)
+    if equal_sizes:
+        require(len({octets(d) for d in (*m.state.data.values(), *retained)}) == 1, "uniform BSON sizes")
+    clauses = ("distribution.uniform" if equal_sizes else TOTALS,)
+    if retained:
+        clauses += (ORPHANS,)
     m.steps.append(Step((*routing.WIRE, "stats.bson", *clauses), command, expected))
 
 

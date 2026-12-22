@@ -25,14 +25,14 @@ def physical(m, shard, indexed):
 
 
 class Transfer:
-    def __init__(self, choice):
+    def __init__(self, choice, *, name=None, distribute=True):
         require(choice in ("whole", "left", "right", "repair", "restart"), "one blocking transfer sequence")
-        name = "partition_moves_" + choice
+        name = name or "partition_moves_" + choice
         self.m = Model(name, "items", "route_" + name)
         self.ns = self.m.database + "." + self.m.collection
         self.indexed = set()
         self.map = (dedicated_ranges.single(self.m) if choice == "whole"
-                    else partitions.prepare(self.m, equality=True))
+                    else partitions.prepare(self.m, equality=True, distribute=distribute))
 
     def inspect(self):
         m = self.m

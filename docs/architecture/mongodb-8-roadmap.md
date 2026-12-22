@@ -91,7 +91,7 @@ for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
-On contract `b82b371ce659640b`, all 910 ordinary 8.0 candidates and four conditional
+On contract `81093d73db520ca9`, all 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
@@ -126,6 +126,9 @@ An execution verdict belongs to a specific contract, adapter and profile.
    Use a hinted read to check an indexed update across restart.
    Check [range deletion](../../spec/mongodb/8.0/interface.md#waiting-for-an-evacuated-range)
    on the donor with both a short interval and the default one.
+   For a [split collection](../../spec/mongodb/8.0/interface.md#evacuating-a-split-collection),
+   check all remaining intervals and preserve data on a populated recipient.
+   Track overlapping writes and index builds separately.
    For [indivisible ranges](../../spec/mongodb/8.0/interface.md#oversized-ranges-with-neighboring-records),
    check the document limit against the collection average and verify
    status under a range size change. Keep the integer field requirement
