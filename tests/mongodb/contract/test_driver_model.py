@@ -1,10 +1,14 @@
 import struct
+import subprocess
+import tempfile
 import unittest
 from dataclasses import replace
+from pathlib import Path
 from unittest.mock import patch
 
 import bsoncodec
 import contract
+import driver
 import driver_model
 from mongo80 import client_batches as model
 from mongo80 import client_settings
@@ -28,6 +32,38 @@ def observed(plan, *, count, indices=()):
 
 
 class DriverModelTests(unittest.TestCase):
+    def test_private_build_links_every_driver_source_and_stops_on_compile_failure(self):
+        for failed in (False, True):
+            linked = []
+
+            def compiler(args, *, env, check):
+                self.assertTrue(check)
+                self.assertIn("-pthread", args)
+                if "-c" in args:
+                    source = args[args.index("-c") + 1]
+                    self.assertIn("-Werror", args)
+                    self.assertIn("-I/headers", args)
+                    self.assertNotIn("-lmongoc2", args)
+                    if failed and source.name == "driver_cursor.c":
+                        raise subprocess.CalledProcessError(1, args)
+                    args[args.index("-o") + 1].write_text(source.name)
+                else:
+                    self.assertIn("-lmongoc2", args)
+                    linked.extend(p.read_text() for p in args if isinstance(p, Path) and p.suffix == ".o")
+
+            with (tempfile.TemporaryDirectory() as tmp, patch.object(driver.build_driver, "build"),
+                  patch.object(driver.subprocess, "check_output", side_effect=["-I/headers", "-lmongoc2"]),
+                  patch.object(driver.subprocess, "run", side_effect=compiler)):
+                if failed:
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        driver.compile_adapter(tmp, True)
+                    self.assertEqual(linked, [])
+                else:
+                    self.assertEqual(driver.compile_adapter(tmp, True), Path(tmp) / "driver")
+                    self.assertCountEqual(linked, [p.name for p in driver.HOME.glob("driver*.c")])
+                    self.assertEqual(linked[0], "driver.c")
+                self.assertEqual(list(Path(tmp).iterdir()), [])
+
     def test_local_profile_excludes_discovery_and_application_commands(self):
         plans = driver_model.local_plans()
         self.assertTrue(all(p in contract.compile_plans("client") for p in plans))

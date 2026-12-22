@@ -1,14 +1,15 @@
 """Compile the C adapter and exercise a history through private libmongoc clients."""
 
-from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import replace
+from pathlib import Path
 import select
 import shlex
 import socket
 import subprocess
 import tempfile
-from contextlib import contextmanager
 from urllib.parse import quote
 
 import bsoncodec
@@ -39,21 +40,35 @@ class MalformedReply(ValueError):
 def compile_adapter(directory, offline):
     build_driver.build(offline)
     env = build_driver.env()
-    flags = subprocess.check_output(
-        ["pkg-config", "--cflags", "--libs", build_driver.PKG], env=env, text=True)
+
+    def flags(option):
+        return shlex.split(subprocess.check_output(
+            ["pkg-config", option, build_driver.PKG], env=env, text=True))
+
+    cflags = ["-std=c11", "-D_POSIX_C_SOURCE=200809L", "-Wall", "-Wextra", "-Werror",
+              "-pthread", *flags("--cflags")]
     binary = Path(directory) / "driver"
-    subprocess.run([
-        "cc", "-std=c11", "-D_POSIX_C_SOURCE=200809L", "-Wall", "-Wextra", "-Werror",
+    sources = [
         HOME / "driver.c", HOME / "driver_bulk.c", HOME / "driver_session.c", HOME / "driver_stream.c",
         HOME / "driver_bulk_handles.c", HOME / "driver_collection_bulk.c", HOME / "driver_apm.c",
-        HOME / "driver_logging.c", HOME / "driver_pool.c", "-pthread",
+        HOME / "driver_logging.c", HOME / "driver_pool.c",
         HOME / "driver_cursor.c", HOME / "driver_catalog.c", HOME / "driver_grid.c", HOME / "driver_copy.c",
         HOME / "driver_grid_files.c", HOME / "driver_grid_partial.c", HOME / "driver_uri.c",
         HOME / "driver_uri_options.c", HOME / "driver_socket.c",
         HOME / "driver_description.c", HOME / "driver_settings.c", HOME / "driver_policy.c",
         HOME / "driver_owner.c", HOME / "driver_modify.c", HOME / "driver_txn_opts.c", HOME / "driver_callback.c",
-        "-o", binary, *shlex.split(flags),
-    ], check=True, env=env)
+    ]
+    # The temporary build is private to this invocation. Keep the link
+    # order stable even when translation units finish out of order.
+    with tempfile.TemporaryDirectory(dir=directory) as work:
+        def compile_unit(source):
+            obj = Path(work) / source.with_suffix(".o").name
+            subprocess.run(["cc", *cflags, "-c", source, "-o", obj], check=True, env=env)
+            return obj
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            objects = list(pool.map(compile_unit, sources))
+        subprocess.run(["cc", "-pthread", *objects, "-o", binary, *flags("--libs")], check=True, env=env)
     return binary
 
 

@@ -598,6 +598,9 @@ Use `scripts/mongodb_container.sh bash scripts/test_mongodb.sh driver-model --of
 to check the local cases and all private peers in one invocation. The
 runner compiles the contract once, verifies the entire selected manifest
 before building the adapter, then runs each program with fresh client state.
+The build uses up to four compiler processes in a private directory.
+The linker receives the objects in source order after every file compiles.
+Each run builds its own executable.
 Each suite retains its own report, history digests and review rules.
 Reports include the common preparation time. Use the printed total to
 measure the invocation. A failed suite does not suppress later suites.
