@@ -220,7 +220,7 @@ def observe(port, plan):
         relay.overlap = threading.Event()
         relay.cancel = Cancellation() if plan.cancel_check else None
         relay.barrier = (threading.Barrier(2, action=relay.overlap.set, timeout=5)
-                         if plan.intercept and plan.after_insert and not plan.cancel_check else None)
+                         if plan.intercept and plan.after_insert and not plan.retry_writes else None)
         relay.accepted = 0
         relay.issued = 0
         relay.acknowledged = False

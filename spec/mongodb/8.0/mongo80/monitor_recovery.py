@@ -27,6 +27,8 @@ PRESSURE = "client.application_handshake"
 SHUTDOWN = "client.concurrent_shutdown"
 CANCEL = "client.cancel_probe"
 CANCEL_SUITE = "cancel-server-check"
+QUEUE = "client.pool_waiters"
+QUEUE_SUITE = "pool-cleared-error"
 PAIRS = {"find-shutdown-error": ("shutdownErrorFindTest", "find"),
          "insert-shutdown-error": ("shutdownErrorInsertTest", "insert")}
 CHECKOUT = {f"backpressure-network-{failure}-fail-{topology}": (failure, topology)
@@ -58,6 +60,7 @@ class Recovery(ClientHistory):
     socket_ms: int = 0
     checkout: bool = False
     cancel_check: bool = False
+    queued: bool = False
 
 
 def uri(app, connect_ms=250, heartbeat_ms=500):
@@ -65,9 +68,9 @@ def uri(app, connect_ms=250, heartbeat_ms=500):
 
 
 def interrupt(action):
-    if action.get("closeConnection"):
-        return {"closed": True}
     result = {"code": action["errorCode"]} if "errorCode" in action else {}
+    if action.get("closeConnection"):
+        result["closed"] = True
     if "blockTimeMS" in action:
         result["elapsedMS"] = ElapsedMillis(action["blockTimeMS"])
     return result
@@ -281,9 +284,9 @@ def shutdown(suite):
                     intercept=command, after_insert=True)
 
 
-def retry_insert(c, number, previous, *, retry=False):
+def retry_insert(c, number, previous, *, retry=False, rule=CANCEL):
     c.insert([{"_id": number}])
-    call = pooled(c, CANCEL)
+    call = pooled(c, rule)
     event, = call.expect.fields["events"]
     suffix = str(number)
     attempts = [retry_writes.attempt(event, suffix=suffix, prior=previous)]
@@ -317,7 +320,39 @@ def cancel():
                     heartbeat_ms=10000, connect_ms=10000, intercept="insert", after_insert=True, cancel_check=True)
 
 
+def queue():
+    """Six borrowers compete for a single application client during recovery."""
+    c = Client("monitor_pool_cleared_error")
+    control = topology_events.control
+    action = {"closeConnection": True, "blockConnection": True, "blockTimeMS": 100}
+    server = {"type": Kind.NONEMPTY}
+    ready = {"descriptions": Elements(server, minimum=1, some={"type": "RSPrimary"})}
+    wait = {"descriptions": Elements(server, minimum=2, some={"type": "Unknown"})}
+    prior = []
+    calls = [prepare(c), control("new_with_error", READY), control("set_error_api", READY),
+             control("set_apm_callbacks", READY, monitorRecovery=True),
+             control("pop", READY, ready, waitFor="topology", count=2), retry_insert(c, 1, prior, rule=QUEUE)]
+    first = retry_insert(c, 2, prior, retry=True, rule=QUEUE)
+    # The waiting threads may acquire the client in any order. Each
+    # worker checks its own statement and acknowledgement independently.
+    queued = [retry_insert(c, n, [], rule=QUEUE) for n in range(3, 8)]
+    outcomes = [replace(q.expect, fields={k: v for k, v in q.expect.fields.items() if k != "logs"}) for q in queued]
+    fields = {**first.expect.fields, "checkoutStarts": len(queued), "queuedResults": outcomes}
+    calls.extend([replace(first, request={**first.request, "queuedCalls": [q.request for q in queued]},
+                          expect=replace(first.expect, fields=fields)),
+                  control("pop", QUEUE, wait, waitFor="unknown", count=1), retry_insert(c, 8, [], rule=QUEUE)])
+    original = Bind("original", Kind.POSITIVE)
+    replacement = Bind("replacement", Kind.POSITIVE, fresh=True)
+    sockets = [original, Ref(original.name), replacement] + [Ref(replacement.name)] * 6
+    snapshot = {"unknownCount": 1, "operations": [{"command": "insert", "socket": s} for s in sockets],
+                "applicationFaults": [interrupt(action)]}
+    calls.extend([control("push", QUEUE, snapshot, snapshotMonitor=True), control("destroy", READY), readback(c)])
+    return Recovery("driver-" + c.collection, tuple(calls), profile="replica", retry_writes=True,
+                    application="poolClearedErrorTest", times=1, action=tuple(action.items()), connect_ms=10000,
+                    heartbeat_ms=10000, intercept="insert", after_insert=True, queued=True)
+
+
 def histories():
     return ([history(*key) for key in CASES] + [later(*key) for key in LATER]
             + [application(suite) for suite in APPLICATION] + [checkout(suite) for suite in CHECKOUT]
-            + [shutdown(suite) for suite in PAIRS] + [cancel()])
+            + [shutdown(suite) for suite in PAIRS] + [cancel(), queue()])

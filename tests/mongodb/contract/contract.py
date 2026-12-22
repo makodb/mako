@@ -623,7 +623,8 @@ def validate(plans, rules, layer="wire"):
                 or "observeLifecycle" in s.request
                 or "observeHeartbeats" in s.request or "deferWait" in s.request
                 or "topologyLogs" in s.request or "ignoreMessages" in s.request or "prefixMessages" in s.request
-                or {"observeIntervalMS", "monitorRecovery", "snapshotMonitor", "pairedCall"}.intersection(s.request)
+                or {"observeIntervalMS", "monitorRecovery", "snapshotMonitor", "pairedCall",
+                    "queuedCalls"}.intersection(s.request)
                 or {"electionControl", "recordPrimary", "observeElection"}.intersection(s.request)
                 or s.request["api"].startswith(command_logs.OPTIONS) or s.request["api"] == command_logs.SET
                 or "observeLogs" in s.request or "logs" in s.expect.fields

@@ -48,7 +48,8 @@ def disposition(row, site):
         return "open", None
     if (row["suite"].startswith("server_discovery_and_monitoring/unified/hello-")
             or (family == "server_discovery_and_monitoring"
-                and {"applicationError", "handshakeLabels", "shutdownError", "cancelledBeforeRetry"}.intersection(audited))
+                and {"applicationError", "handshakeLabels", "shutdownError", "cancelledBeforeRetry",
+                     "checkoutStarts"}.intersection(audited))
             or row["suite"] == "server_discovery_and_monitoring/unified/connectTimeoutMS.json"):
         if event:
             if "commandEvents" not in audited:

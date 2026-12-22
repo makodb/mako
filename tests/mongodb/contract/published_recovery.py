@@ -18,7 +18,7 @@ def setup(data, suite, index, plan):
     docs = plan.steps[0].request.get("documents", [])
     initial = {"collectionName": collection, "databaseName": model.DATABASE, "documents": docs}
     keys = {"description", "operations", "expectEvents"}
-    if suite in model.PAIRS or suite == model.CANCEL_SUITE:
+    if suite in model.PAIRS or suite in (model.CANCEL_SUITE, model.QUEUE_SUITE):
         keys.remove("expectEvents")
     if suite != model.POOL and not plan.checkout:
         keys.add("outcome")
@@ -43,6 +43,9 @@ def setup(data, suite, index, plan):
         client["uriOptions"] = options
         if suite in model.PAIRS or suite == model.CANCEL_SUITE:
             options["heartbeatFrequencyMS"] = plan.heartbeat_ms
+            client["observeEvents"] = ["serverDescriptionChangedEvent", "poolClearedEvent"]
+        if suite == model.QUEUE_SUITE:
+            options["maxPoolSize"] = 1
             client["observeEvents"] = ["serverDescriptionChangedEvent", "poolClearedEvent"]
         if suite == model.CANCEL_SUITE:
             options["serverSelectionTimeoutMS"] = 5000
@@ -330,39 +333,66 @@ def cancel(data, plan):
             "readback", "cancelledBeforeRetry", *pool_sites(expected)]
 
 
+def queue(data, plan):
+    test, create = setup(data, model.QUEUE_SUITE, 0, plan)
+    seed, holder, wait, final, snapshot, _, last = plan.steps[5:]
+    status = snapshot.expect.fields
+    calls = [holder.request, *holder.request["queuedCalls"]]
+    results = [holder.expect, *holder.expect.fields["queuedResults"]]
+    if (not plan.queued or not plan.retry_writes or not plan.after_insert or plan.profile != "replica"
+            or plan.times != 1 or status["applicationFaults"] != [model.interrupt(dict(plan.action))]
+            or len(calls) != 6 or holder.expect.fields["checkoutStarts"] != 5
+            or not status["operations"][2]["socket"].fresh or len(status["operations"]) != 9
+            or wait.request["waitFor"] != "unknown" or wait.request["count"] != 1
+            or wait.expect.fields["descriptions"].some != {"type": "Unknown"}):
+        raise ValueError("invalid queue recovery")
+
+    def runner(op, **args):
+        return {"name": op, "object": "testRunner", "arguments": args}
+
+    def insert(request, result):
+        fields = result.fields
+        if (not fields["success"] or len(fields["events"]) != (2 if request is holder.request else 1)
+                or fields["reply"].fields["insertedId"] != request["document"]["_id"]
+                or request["collection"] != last.request["collection"]):
+            raise ValueError("unverified queued write")
+        return {"name": "insertOne", "object": "collection", "arguments": {"document": request["document"]}}
+
+    workers = ["thread" + str(i) for i in range(6)]
+    expected = [create, insert(seed.request, seed.expect), fault(plan),
+                runner("createEntities", entities=[{"thread": {"id": name}} for name in workers])]
+    expected.extend(runner("runOnThread", thread=name, operation=insert(request, result))
+                    for name, request, result in zip(workers, calls, results, strict=True))
+    expected.extend(runner("waitForThread", thread=name) for name in workers)
+    expected += [count_event(UNKNOWN, 1, wait=True), count_event(CLEAR, 1, wait=True),
+                 insert(final.request, final.expect), count_event(UNKNOWN, status["unknownCount"]), count_event(CLEAR, 1)]
+    outcome = {"collectionName": model.QUEUE_SUITE, "databaseName": last.request["database"],
+               "documents": last.expect.fields["rows"]}
+    if test["operations"] != expected or test["outcome"] != [outcome]:
+        raise ValueError("unreviewed queued inserts")
+    return ["createEntities", "insertOne", "faultPlacement", "runOnThread", "waitForThread", "checkoutStarts",
+            "waitForEvent", "unknownCount", "readback", *pool_sites(expected)]
+
+
 def handshakes(root):
-    for suite, index in model.CASES:
+    def source(suite):
         name = model.ROOT + suite
-        data = json.loads((root / "src/libmongoc/tests/json" / (name + ".json")).read_text())
-        plan = model.history(suite, index)
-        yield {"suite": name, "testIndex": index, "status": "checked", "history": plan.name,
-               "assertions": audit(data, suite, index, plan)}
-    for suite, index in model.LATER:
-        name = model.ROOT + suite
-        data = json.loads((root / "src/libmongoc/tests/json" / (name + ".json")).read_text())
-        plan = model.later(suite, index)
-        yield {"suite": name, "testIndex": index, "status": "checked", "history": plan.name,
-               "assertions": established(data, suite, index, plan)}
-    for suite in model.APPLICATION:
-        name = model.ROOT + suite
-        data = json.loads((root / "src/libmongoc/tests/json" / (name + ".json")).read_text())
-        plan = model.application(suite)
-        yield {"suite": name, "testIndex": 0, "status": "checked", "history": plan.name,
-               "assertions": application(data, suite, plan)}
-    for suite in model.CHECKOUT:
-        name = model.ROOT + suite
-        data = json.loads((root / "src/libmongoc/tests/json" / (name + ".json")).read_text())
-        plan = model.checkout(suite)
-        yield {"suite": name, "testIndex": 0, "status": "checked", "history": plan.name,
-               "assertions": checkout(data, suite, plan)}
-    for suite in model.PAIRS:
-        name = model.ROOT + suite
-        data = json.loads((root / "src/libmongoc/tests/json" / (name + ".json")).read_text())
-        plan = model.shutdown(suite)
-        yield {"suite": name, "testIndex": 0, "status": "checked", "history": plan.name,
-               "assertions": shutdown(data, suite, plan)}
-    name = model.ROOT + model.CANCEL_SUITE
-    data = json.loads((root / "src/libmongoc/tests/json" / (name + ".json")).read_text())
-    plan = model.cancel()
-    yield {"suite": name, "testIndex": 0, "status": "checked", "history": plan.name,
-           "assertions": cancel(data, plan)}
+        return json.loads((root / "src/libmongoc/tests/json" / (name + ".json")).read_text())
+
+    def record(suite, index, plan, checked):
+        return {"suite": model.ROOT + suite, "testIndex": index, "status": "checked",
+                "history": plan.name, "assertions": checked}
+
+    for cases, build, verify in ((model.CASES, model.history, audit), (model.LATER, model.later, established)):
+        for suite, index in cases:
+            plan = build(suite, index)
+            yield record(suite, index, plan, verify(source(suite), suite, index, plan))
+    for cases, build, verify in ((model.APPLICATION, model.application, application),
+                                 (model.CHECKOUT, model.checkout, checkout),
+                                 (model.PAIRS, model.shutdown, shutdown)):
+        for suite in cases:
+            plan = build(suite)
+            yield record(suite, 0, plan, verify(source(suite), suite, plan))
+    for suite, build, verify in ((model.CANCEL_SUITE, model.cancel, cancel), (model.QUEUE_SUITE, model.queue, queue)):
+        plan = build()
+        yield record(suite, 0, plan, verify(source(suite), plan))

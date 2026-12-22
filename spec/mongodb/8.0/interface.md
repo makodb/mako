@@ -3848,6 +3848,25 @@ This covers the [replica case](https://github.com/mongodb/mongo-c-driver/blob/27
 Cancellation in a routed deployment and direct observation of
 pool clearing remain open.
 
+### Waiters during a connection failure
+
+The [six-worker program](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/server_discovery_and_monitoring/unified/pool-cleared-error.json)
+limits the pool to one client. After the seed write, verify that
+an extra nonblocking checkout fails. Five workers each announce
+their call to [blocking checkout](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_client_pool_pop.rst#L14-L18)
+before the holder begins its write. Delay that write by at least
+100 ms and close the connection before dispatch. The holder must
+repeat the same numbered write once and return its client. Check
+the other five results by worker identity without prescribing
+their order of checkout.
+
+Require a single change to Unknown. Observe the seed and the failed
+attempt on one socket, followed by the retry, five waiting writes
+and a final write on its replacement. Check keys 1 through 8 with
+an independent client. The C client pool exposes blocking checkout,
+but provides no direct observation of an internal PoolClearedError
+or the number of CMAP pool-clear notifications.
+
 ### Rediscovery after primary stepdown
 
 Use three fresh voters per `primary-change` history. Start a

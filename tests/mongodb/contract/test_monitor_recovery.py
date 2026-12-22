@@ -248,3 +248,31 @@ class MonitorRecovery(unittest.TestCase):
             with self.assertRaises(Violation):
                 check(retry, {**actual(first, 2), **changed}, bindings)
         self.assertEqual(plan.steps[-1].expect.fields["rows"], [{"_id": i} for i in range(1, 4)])
+
+    def test_waiters_are_individually_accounted_for(self):
+        plan = model.queue()
+        uri = driver.connection_string(1234, plan, None)
+        self.assertIn("maxPoolSize=1", uri)
+        holder = plan.steps[6]
+        self.assertEqual(holder.request["document"], {"_id": 2})
+        self.assertEqual(len(holder.expect.fields["events"]), 2)
+        for n, (request, result) in enumerate(zip(holder.request["queuedCalls"],
+                                                   holder.expect.fields["queuedResults"], strict=True), 3):
+            self.assertEqual(request["document"], {"_id": n})
+            self.assertEqual(len(result.fields["events"]), 1)
+            self.assertEqual(result.fields["reply"].fields["insertedId"], n)
+        self.assertEqual(plan.steps[-1].expect.fields["rows"], [{"_id": i} for i in range(1, 9)])
+        altered = replace(holder, request={**holder.request, "queuedCalls": holder.request["queuedCalls"][:-1]})
+        with self.assertRaises(ValueError):
+            driver.connection_string(1234, replace(plan, steps=(*plan.steps[:6], altered, *plan.steps[7:])), None)
+
+    def test_pool_waiter_fault_and_socket_budget(self):
+        fields = model.queue().steps[-3].expect.fields
+        for action in ({"elapsedMS": Long(99), "closed": True}, {"elapsedMS": Long(100), "closed": False}):
+            with self.assertRaises(Violation):
+                check(fields["applicationFaults"], [action], {})
+        steps = [{"command": "insert", "socket": s} for s in [1, 1] + [2] * 7]
+        check(fields["operations"], steps, {})
+        for changed in (steps[:-1], [steps[0]] * 9, [*steps[:-1], steps[0]], [*steps, steps[-1]]):
+            with self.assertRaises(Violation):
+                check(fields["operations"], changed, {})

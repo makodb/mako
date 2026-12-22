@@ -164,6 +164,8 @@ typedef struct {
     bson_t *result;
     bson_t *events;
     uint32_t count;
+    bool return_client;
+    bool waiting;
     bool done;
 } borrower_t;
 
@@ -378,8 +380,17 @@ static bool wait_for_changes(pool_observer_t *state, const bson_t *request, bson
 
 static void *run_borrower(void *data) {
     borrower = data;
-    pool_statement(borrower->client, borrower->request, borrower->result);
     pool_observer_t *state = borrower->observer;
+    if (!borrower->client) {
+        pthread_mutex_lock(&state->lock);
+        borrower->waiting = true;
+        pthread_cond_broadcast(&state->change);
+        pthread_mutex_unlock(&state->lock);
+        borrower->client = mongoc_client_pool_pop(state->pool);
+        if (!borrower->client) exit(2);
+    }
+    pool_statement(borrower->client, borrower->request, borrower->result);
+    if (borrower->return_client) mongoc_client_pool_push(state->pool, borrower->client);
     pthread_mutex_lock(&state->lock);
     borrower->done = true;
     pthread_cond_broadcast(&state->change);
@@ -388,13 +399,28 @@ static void *run_borrower(void *data) {
     return NULL;
 }
 
+static void await_worker(pool_observer_t *state, bool *flag) {
+    struct timespec deadline;
+    if (clock_gettime(CLOCK_MONOTONIC, &deadline)) exit(2);
+    deadline.tv_sec += 10;
+    pthread_mutex_lock(&state->lock);
+    while (!*flag) {
+        if (pthread_cond_timedwait(&state->change, &state->lock, &deadline)) exit(2);
+    }
+    pthread_mutex_unlock(&state->lock);
+}
+
+static void same_collection(const bson_t *request, const bson_t *other) {
+    if (strcmp(text(request, "api"), text(other, "api")) ||
+        strcmp(text(request, "database"), text(other, "database")) ||
+        strcmp(text(request, "collection"), text(other, "collection"))) exit(2);
+}
+
 static void paired_calls(pool_observer_t *state, mongoc_client_t *first, const bson_t *request, bson_t *out) {
     if (!first || !state->monitor_recovery) exit(2);
     bson_t second, result = BSON_INITIALIZER, events = BSON_INITIALIZER;
     subdoc(request, "pairedCall", &second);
-    if (strcmp(text(request, "api"), text(&second, "api")) ||
-        strcmp(text(request, "database"), text(&second, "database")) ||
-        strcmp(text(request, "collection"), text(&second, "collection"))) exit(2);
+    same_collection(request, &second);
     mongoc_client_t *other = mongoc_client_pool_pop(state->pool);
     if (!other || first == other) exit(2);
     borrower_t jobs[] = {
@@ -406,14 +432,7 @@ static void paired_calls(pool_observer_t *state, mongoc_client_t *first, const b
         if (pthread_create(&threads[i], NULL, run_borrower, &jobs[i])) exit(2);
     }
     for (int i = 0; i < 2; i++) {
-        struct timespec deadline;
-        if (clock_gettime(CLOCK_MONOTONIC, &deadline)) exit(2);
-        deadline.tv_sec += 10;
-        pthread_mutex_lock(&state->lock);
-        while (!jobs[i].done) {
-            if (pthread_cond_timedwait(&state->change, &state->lock, &deadline)) exit(2);
-        }
-        pthread_mutex_unlock(&state->lock);
+        await_worker(state, &jobs[i].done);
         if (pthread_join(threads[i], NULL)) exit(2);
     }
     mongoc_client_pool_push(state->pool, other);
@@ -421,6 +440,59 @@ static void paired_calls(pool_observer_t *state, mongoc_client_t *first, const b
     bson_destroy(&events);
     bson_destroy(&result);
     bson_destroy(&second);
+}
+
+/* One client is checked out. Start five blocked checkouts before letting
+ * that borrower write. Publish results by worker index, not queue order. */
+static void queued_calls(pool_observer_t *state, mongoc_client_t *first, const bson_t *request, bson_t *out) {
+    enum { WAITERS = 5 };
+    if (!first || !state->monitor_recovery || strcmp(text(request, "api"), "mongoc_collection_insert_one")) exit(2);
+    bson_t requests, replies = BSON_INITIALIZER;
+    subdoc(request, "queuedCalls", &requests);
+    if (bson_count_keys(&requests) != WAITERS) exit(2);
+    mongoc_client_t *extra = mongoc_client_pool_try_pop(state->pool);
+    if (extra) {
+        mongoc_client_pool_push(state->pool, extra);
+        exit(2);
+    }
+    bson_t calls[WAITERS], results[WAITERS], events[WAITERS];
+    pthread_t threads[WAITERS + 1];
+    borrower_t jobs[WAITERS + 1] = {
+        {.observer = state, .client = first, .request = request, .result = out, .return_client = true},
+    };
+    for (int i = 0; i < WAITERS; i++) {
+        char buffer[16];
+        const char *key;
+        bson_uint32_to_string((uint32_t)i, &key, buffer, sizeof buffer);
+        subdoc(&requests, key, &calls[i]);
+        same_collection(request, &calls[i]);
+        bson_init(&results[i]);
+        bson_init(&events[i]);
+        jobs[i + 1] = (borrower_t){.observer = state, .request = &calls[i], .result = &results[i],
+                                   .events = &events[i], .return_client = true};
+        if (pthread_create(&threads[i + 1], NULL, run_borrower, &jobs[i + 1])) exit(2);
+    }
+    int32_t ready = 0;
+    for (int i = 1; i <= WAITERS; i++) {
+        await_worker(state, &jobs[i].waiting);
+        ready++;
+    }
+    if (pthread_create(&threads[0], NULL, run_borrower, &jobs[0])) exit(2);
+    for (int i = 0; i <= WAITERS; i++) {
+        await_worker(state, &jobs[i].done);
+        if (pthread_join(threads[i], NULL)) exit(2);
+    }
+    for (int i = 0; i < WAITERS; i++) {
+        if (!BSON_APPEND_ARRAY(&results[i], "events", &events[i])) exit(2);
+        append_event(&replies, (uint32_t)i, &results[i]);
+        bson_destroy(&events[i]);
+        bson_destroy(&results[i]);
+        bson_destroy(&calls[i]);
+    }
+    BSON_APPEND_INT32(out, "checkoutStarts", ready);
+    if (!BSON_APPEND_ARRAY(out, "queuedResults", &replies)) exit(2);
+    bson_destroy(&replies);
+    bson_destroy(&requests);
 }
 
 /* Keep the observer pool running while a separate client changes roles. */
@@ -465,6 +537,10 @@ bool pool_control(pool_observer_t *state, const char *uri, mongoc_client_t **cli
         ok = election_control(state, uri, req, out);
     } else if (bson_has_field(req, "pairedCall")) {
         paired_calls(state, *client, req, out);
+        return true;
+    } else if (bson_has_field(req, "queuedCalls")) {
+        queued_calls(state, *client, req, out);
+        *client = NULL;
         return true;
     } else if (!strcmp(api, "mongoc_client_pool_set_error_api")) {
         ok = mongoc_client_pool_set_error_api(state->pool, MONGOC_ERROR_API_VERSION_2);

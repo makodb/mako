@@ -279,6 +279,9 @@ def command_timeout(plan):
 
 
 def connection_string(port, plan, trust):
+    if any({"pairedCall", "queuedCalls"}.intersection(s.request) for s in plan.steps):
+        if type(plan) is not monitor_recovery.Recovery or plan not in monitor_recovery.histories():
+            raise ValueError("unreviewed pool borrowers")
     election = type(plan) is primary_change.Election
     if election or any({"electionControl", "recordPrimary", "observeElection"}.intersection(s.request)
                        for s in plan.steps):
@@ -343,6 +346,8 @@ def connection_string(port, plan, trust):
             raise ValueError("invalid monitor recovery options")
         if plan.checkout:
             uri += "&serverMonitoringMode=poll"
+        if plan.queued:
+            uri += "&maxPoolSize=1"
         uri += (f"&connectTimeoutMS={plan.connect_ms}&heartbeatFrequencyMS={plan.heartbeat_ms}"
                 "&appName=" + quote(plan.application, safe=""))
     if plan.profile == replica.VOTERS:
