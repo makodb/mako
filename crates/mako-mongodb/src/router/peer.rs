@@ -69,6 +69,8 @@ pub(crate) fn admit<'a>(node: &'a Node, name: &str) -> Result<Option<Admission<'
             | "changePrimary"
             | "addShard"
             | "removeShard"
+            | "transitionToDedicatedConfigServer"
+            | "transitionFromDedicatedConfigServer"
             | "moveChunk"
             | "moveRange"
             | "commitTransaction"
@@ -215,6 +217,10 @@ impl Peer {
             return Err(failed("The peer is not configured for this cluster"));
         }
         Ok(session)
+    }
+
+    pub(super) fn check_recipient(&self, local: &str) -> Result<()> {
+        self.connect(local).map(drop)
     }
 
     pub(super) fn check_empty(&self, local: &str) -> Result<()> {

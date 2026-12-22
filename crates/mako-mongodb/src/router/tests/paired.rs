@@ -218,9 +218,14 @@ fn failed_admission_and_duplicate_registration_preserve_catalog_cardinality() {
     worker.join().unwrap();
     ok(&mut router, add);
     code(&mut router, doc! {"addShard":peer,"name":"west"}, 20);
+    let before = first_batch(&mut router, "config", "shards", doc! {});
+    assert_eq!(before.len(), 2);
+    // The registered peer is now offline. Do not mark the only live
+    // member draining until the peer has been verified again.
+    code(&mut router, doc! {"transitionToDedicatedConfigServer":1}, 6);
     assert_eq!(
-        first_batch(&mut router, "config", "shards", doc! {}).len(),
-        2
+        first_batch(&mut router, "config", "shards", doc! {}),
+        before
     );
 }
 
@@ -303,6 +308,97 @@ fn remote_primary_is_transactional_and_a_missing_peer_never_falls_back_locally()
     );
     router.endpoint = Endpoint::Member;
     assert!(first_batch(&mut router, "inventory", "items", doc! {}).is_empty());
+}
+
+#[test]
+fn config_drain_preserves_the_recipient_and_revalidates_every_phase() {
+    let store = Store::in_memory_config().unwrap();
+    let mut router = context(store.clone(), true);
+    ok(&mut router, doc! {"transitionFromDedicatedConfigServer":1});
+    code(
+        &mut router,
+        doc! {"transitionToDedicatedConfigServer":1},
+        20,
+    );
+    std::thread::spawn(move || {
+        let local = "cfg/127.0.0.1:27017";
+        let peer = "data/localhost:20364";
+        let mut worker = store.attach_worker().unwrap();
+        store
+            .transaction(&mut worker, |tx| {
+                tx.register_data_shard(peer, "east")?;
+                tx.assign_database("sample", Some("config"))?;
+                assert!(tx
+                    .drain_config_shard(local, "other/localhost:12345")
+                    .is_err());
+                assert!(tx.drain_config_shard("wrong", peer).is_err());
+                Ok(())
+            })
+            .unwrap();
+        let abort: Result<()> = store.transaction(&mut worker, |tx| {
+            tx.insert("untracked", "items", &doc! {"_id":1})?;
+            assert_eq!(tx.drain_config_shard(local, peer).unwrap_err().code, 20);
+            Err(Error::bad_value("roll back local collection"))
+        });
+        assert_eq!(abort.unwrap_err().code, 2);
+        store
+            .transaction(&mut worker, |tx| {
+                let started = tx.drain_config_shard(local, peer)?;
+                assert_eq!(started["state"].as_str(), Some("started"));
+                assert_eq!(started["dbsToMove"], Bson::Array(vec!["sample".into()]));
+                assert_eq!(tx.drain_empty_shard("east", peer).unwrap_err().code, 20);
+                assert!(tx.assign_database("new", Some("config")).is_err());
+                tx.enable_database("sample", None)?;
+                assert!(tx.remote_database("sample")?.is_none());
+                let blocked = tx.drain_config_shard(local, peer)?;
+                assert_eq!(blocked["remaining"]["dbs"].as_i64(), Some(1));
+                tx.move_empty_primary("sample", "east", peer)?;
+                tx.set_balancing(false)?;
+                assert_eq!(
+                    tx.drain_config_shard(local, peer)?.get_str("state"),
+                    Ok("ongoing")
+                );
+                tx.set_balancing(true)
+            })
+            .unwrap();
+        let abort: Result<()> = store.transaction(&mut worker, |tx| {
+            assert_eq!(
+                tx.drain_config_shard(local, peer)?.get_str("state"),
+                Ok("completed")
+            );
+            assert!(tx.config_shard()?.is_none());
+            Err(Error::bad_value("roll back dedication"))
+        });
+        assert_eq!(abort.unwrap_err().code, 2);
+        store
+            .transaction(&mut worker, |tx| {
+                assert_eq!(tx.config_shard()?.unwrap().get_bool("draining"), Ok(true));
+                assert_eq!(
+                    tx.drain_config_shard(local, peer)?.get_str("state"),
+                    Ok("completed")
+                );
+                assert_eq!(tx.drain_config_shard(local, peer).unwrap_err().code, 70);
+                assert_eq!(tx.drain_empty_shard("east", peer).unwrap_err().code, 20);
+                tx.enable_database("new", None)?;
+                assert!(tx.assign_database("local_only", None).is_err());
+                assert_eq!(tx.remote_database("new")?, tx.remote_database("sample")?);
+                tx.activate_shard(local)?;
+                assert_eq!(
+                    tx.remote_database("new")?,
+                    Some(("east".into(), peer.into()))
+                );
+                tx.enable_database("restored", None)?;
+                assert!(tx.remote_database("restored")?.is_none());
+                Ok(())
+            })
+            .unwrap();
+    })
+    .join()
+    .unwrap();
+    assert_eq!(
+        first_batch(&mut router, "config", "shards", doc! {}).len(),
+        2
+    );
 }
 
 #[test]

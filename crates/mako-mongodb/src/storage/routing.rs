@@ -247,6 +247,31 @@ impl DocumentTransaction<'_> {
         )))
     }
 
+    /// Explicit enableSharding can choose a remote primary when config
+    /// only holds metadata. A local collection creation must never
+    /// silently publish a remote owner for a local write.
+    pub(crate) fn enable_database(&mut self, db: &str, primary: Option<&str>) -> Result<()> {
+        if primary.is_none() && !matches!(db, "config" | "admin" | "local") {
+            if self.known_database(db)? {
+                return Ok(());
+            }
+            if self
+                .config_shard()?
+                .is_none_or(|row| row.get_bool("draining") == Ok(true))
+            {
+                if let Some(row) = self.registered_shards()?.into_iter().find(|r| {
+                    r.get_str("_id").is_ok_and(|s| s != "config")
+                        && r.get_i32("state") == Ok(1)
+                        && r.get_bool("draining") != Ok(true)
+                }) {
+                    return self
+                        .assign_database(db, Some(row.get_str("_id").map_err(|_| invalid())?));
+                }
+            }
+        }
+        self.assign_database(db, primary)
+    }
+
     pub(crate) fn assign_database(&mut self, db: &str, primary: Option<&str>) -> Result<()> {
         if db == "config" {
             return Ok(());
@@ -265,20 +290,21 @@ impl DocumentTransaction<'_> {
         {
             return Err(Error::new(72,"InvalidOptions", format!("Database {db} could not be created :: caused by :: Cannot manually create database '{db}'")));
         }
-        let Some(config) = self.config_shard()? else {
-            return Err(no_shard(db, primary.is_some()));
-        };
         let selected = if let Some(s) = primary {
+            let shards = self.registered_shards()?;
+            if shards.is_empty() {
+                return Err(no_shard(db, true));
+            }
             if s.is_empty() {
                 return Err(Error::bad_value(format!(
                     "Database {db} could not be created :: caused by :: invalid shard name: "
                 )));
             }
             let mut match_name = None;
-            for shard in self.registered_shards()? {
+            for shard in shards {
                 let address = shard.get_str("host").map_err(|_| invalid())?;
                 let id = shard.get_str("_id").map_err(|_| invalid())?;
-                if shard.get_bool("draining") == Ok(true) {
+                if shard.get_i32("state") != Ok(1) || shard.get_bool("draining") == Ok(true) {
                     continue;
                 }
                 if s == id
@@ -299,6 +325,10 @@ impl DocumentTransaction<'_> {
                 )
             })?
         } else {
+            let config = self
+                .config_shard()?
+                .filter(|s| s.get_bool("draining") != Ok(true))
+                .ok_or_else(|| no_shard(db, false))?;
             config.get_str("_id").map_err(|_| invalid())?.to_owned()
         };
         if let Some(row) = self.get("config", "databases", &Bson::String(db.to_owned()))? {

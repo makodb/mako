@@ -47,14 +47,17 @@ impl DocumentTransaction<'_> {
         let Some(key) = first_key else {
             return Ok(None);
         };
+        Ok(Some(Self::catalog_database_name(&key)?.to_owned()))
+    }
+
+    pub(super) fn catalog_database_name(key: &[u8]) -> Result<&str> {
         let end = key[1..]
             .iter()
             .position(|byte| *byte == 0)
             .ok_or_else(|| Error::new(1, "InternalError", "invalid catalog namespace"))?
             + 1;
-        let name = std::str::from_utf8(&key[1..end])
-            .map_err(|_| Error::new(1, "InternalError", "invalid catalog namespace"))?;
-        Ok(Some(name.to_owned()))
+        std::str::from_utf8(&key[1..end])
+            .map_err(|_| Error::new(1, "InternalError", "invalid catalog namespace"))
     }
 
     fn database_size(

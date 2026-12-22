@@ -205,7 +205,9 @@ pub(crate) fn admit(
             name,
             "create" | "createIndexes" | "insert" | "update" | "findAndModify" | "findandmodify"
         )
-        && !store.read_transaction(worker, |tx| Ok(tx.config_shard()?.is_some()))?
+        && !store.read_transaction(worker, |tx| {
+            Ok(tx.config_shard()?.is_some() || tx.remote_database(db)?.is_some())
+        })?
     {
         return Err(no_shard(db, false));
     }
@@ -484,21 +486,13 @@ pub(crate) fn execute(
             store.transaction(worker, |tx| tx.activate_shard(&address))?;
         }
         "transitionToDedicatedConfigServer" => {
-            if store
-                .read_transaction(worker, |tx| tx.config_shard())?
-                .is_none()
-            {
-                return Err(Error::new(
-                    70,
-                    "ShardNotFound",
-                    "Shard config does not exist",
-                ));
-            }
-            return Err(Error::new(
-                20,
-                "IllegalOperation",
-                "Operation not allowed because it would remove the last shard",
-            ));
+            let recipient = node.shard_peer.as_ref().filter(|p| !p.config);
+            store.read_transaction(worker, |tx| {
+                tx.config_donor(&address, recipient.map(|p| p.address.as_str()))
+            })?;
+            let peer = recipient.ok_or_else(crate::storage::routing::invalid)?;
+            peer.check_recipient(&address)?;
+            return store.transaction(worker, |tx| tx.drain_config_shard(&address, &peer.address));
         }
         "flushRouterConfig" => {
             if !matches!(
@@ -529,12 +523,7 @@ pub(crate) fn execute(
                 .filter(|v| !matches!(v, Bson::Null | Bson::Undefined))
                 .map(|_| string(cmd, name, "primaryShard"))
                 .transpose()?;
-            store.transaction(worker, |tx| {
-                if primary.is_none() && tx.remote_database(db)?.is_some() {
-                    return Ok(());
-                }
-                tx.assign_database(db, primary)
-            })?;
+            store.transaction(worker, |tx| tx.enable_database(db, primary))?;
         }
         "movePrimary" | "changePrimary" => {
             let db = string(cmd, name, key)?;
