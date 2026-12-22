@@ -18,7 +18,7 @@ sys.path.insert(0, str(sources.SPEC))
 
 from mongo80.histories import histories, storage_histories
 from mongo80 import bit_cases, date_cases, placement_cases, projection_cases, range_cases, routing
-from mongo80 import client_lifetime, database_api, refinement
+from mongo80 import client_errors, client_lifetime, database_api, refinement
 from mongo80 import redistribution
 from mongo80 import commit_counts, pin_statements, pinning, routed_txn, routing_admin
 from mongo80 import schema_cases
@@ -838,8 +838,9 @@ def validate(plans, rules, layer="wire"):
             s.request["api"] in client_lifetime.APIS or "observeSelected" in s.request
             or s.request["api"] == client_lifetime.TARGET and "failPointControl" not in s.request
             for s in plan.steps)
+        error_program = layer == "client" and client_errors.selected(plan)
         if direct_client:
-            if plan not in client_lifetime.histories():
+            if not error_program and plan not in client_lifetime.histories():
                 raise ValueError(f"invalid single-client lifetime in {plan.name}")
         elif layer == "client" and any(
                 "bulkHandle" in s.request or s.request["api"] == "mongoc_client_bulkwrite_new" or
@@ -1235,6 +1236,7 @@ DRIVER_SUITES = {"insert_many": (client_batches, {"insert"}), "exhaust": (client
                  "count": (estimated, {"count"}),
                  "bulk-errors": (bulk_failures, {"bulkWrite"}),
                  "write-errors": (write_responses, {"insert", "delete", "update"}),
+                 "error-api": (client_errors, {"insert"}),
                  "silent-hints": (silent_hints, {"update", "delete", "findAndModify"}),
                  "commit": (client_commit, {"insert", "commitTransaction", "endSessions"})}
 
@@ -1880,6 +1882,8 @@ def _suites():
     clients.extend(session_clients)
     direct_clients = client_lifetime.histories()
     clients.extend(direct_clients)
+    error_clients = client_errors.histories()
+    clients.extend(error_clients)
     store_clients = list(stable_client.ordinary(session_store.clients()))
     clients.extend(store_clients)
     txn_clients = list(stable_client.ordinary(transaction_client.histories()))
@@ -2187,6 +2191,7 @@ def _suites():
             "query-settings": [shape_local] + shapes + shape_clients + [shape_restart],
             "sessions": session_wire + session_clients,
             client_lifetime.SUITE: direct_clients,
+            client_errors.SUITE: error_clients,
             "transactions": txn + txn_clients + commit_examples + txn_write_examples + txn_fault_cases,
             "transaction-faults": txn_fault_cases,
             "transaction-catalog": catalog_wire + catalog_transactions,

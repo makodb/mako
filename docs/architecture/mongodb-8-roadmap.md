@@ -91,7 +91,7 @@ for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
-On contract `90d2f45848e12d9d`, all 910 ordinary 8.0 candidates and four conditional
+On contract `c31494508995ca3b`, all 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
@@ -169,6 +169,9 @@ An execution verdict belongs to a specific contract, adapter and profile.
    Exercise [client reset and destruction](../../spec/mongodb/8.0/interface.md#client-reset-and-destruction)
    on a primary and a router. Track stale handles and the server
    sessions left for cleanup independently from the client pool.
+   Check [error API selection](../../spec/mongodb/8.0/interface.md#error-api-selection)
+   on fresh clients. Keep the conflict over the legacy insert error
+   domain on a private peer.
    All 12 GridFS bucket declarations now have a call. Test
    [caller-owned transfers](../../spec/mongodb/8.0/interface.md#transfers-on-caller-streams)
    across I/O boundaries and faults. Extend to short writes and partial

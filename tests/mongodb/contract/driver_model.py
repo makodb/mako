@@ -17,7 +17,7 @@ import driver
 import loss
 from mongo80 import bulk_failures, bulk_handles, client_batches, client_commit, client_exhaust, collection_bulk, estimated
 from mongo80 import api_peer, client_metadata, monitored_concern, private_events, silent_hints, write_responses
-from mongo80 import heartbeat_outage, private_logs, selection_outage
+from mongo80 import client_errors, heartbeat_outage, private_logs, selection_outage
 from mongo80 import implicit_reads, runner_cases
 from mongo80.terms import Contains, Violation, check
 import run as deployments
@@ -319,7 +319,7 @@ def exercise(binary, case, plan, replies):
         peer.reconnect = case.reconnect() if hasattr(case, "reconnect") else None
         peer.estimate = isinstance(case, estimated.Case)
         peer.bulk = isinstance(case, bulk_failures.Case)
-        peer.write_error = isinstance(case, write_responses.Case)
+        peer.write_error = isinstance(case, (write_responses.Case, client_errors.Case))
         peer.silent_hint = isinstance(case, silent_hints.Case)
         peer.bindings = {}
         scripted = peer.exhaust or peer.session_script or peer.visibility

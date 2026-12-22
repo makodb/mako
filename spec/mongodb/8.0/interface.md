@@ -6698,6 +6698,33 @@ exposing concrete key values. The 8.0.38 reference predates this
 requirement. The shell histories have access control disabled and
 give no authorization credit for either version.
 
+## Error API selection
+
+The [error API programs](mongo80/client_errors.py) use a fresh direct
+client. Leave its initial configuration untouched until the first
+[setter call](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-client.c#L2501-L2526).
+The initial mode is legacy. A successful selection consumes the one
+available choice, even if it selects legacy again. Reject unsupported
+values with an error log. Preserve the mode and the remaining choice
+after rejection. A second selection after success also fails and logs
+an error. No setter starts a command.
+
+Use the general command helper to send listIndexes for a reserved
+missing collection. Require the original error reply, code 26 and
+the query domain in legacy mode or the server domain in version 2.
+The [catalog cursor helper](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-collection.c#L1110-L1129)
+has a separate rule for suppressing this error. Check a subsequent
+ping on the same client.
+
+Test insert_one separately on a private peer. The script acknowledges
+the command and rejects the only item as a duplicate. Require a false
+return, code 11000, the original item index, zero insertions and no
+insertedId. The [error table](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/errors.rst#L145-L173)
+requires the command domain for version 1 and the server domain for
+version 2. The [write result fallback](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-write-command.c#L1060-L1070)
+selects the collection domain when no earlier error or override exists
+in legacy mode. Keep the documented domain under mandatory review.
+
 ## Direct database calls
 
 The [database helper histories](mongo80/database_api.py) each use one

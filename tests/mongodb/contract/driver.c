@@ -27,11 +27,15 @@ typedef struct {
 /* The library's default handler may write retry diagnostics to stdout,
  * which is reserved exclusively for framed BSON observations. */
 static _Thread_local bool warned;
+static _Thread_local bool logged_error;
 
 static void driver_log(mongoc_log_level_t level, const char *domain, const char *message, void *data) {
     (void) data;
     if (level == MONGOC_LOG_LEVEL_WARNING) {
         warned = true;
+    }
+    if (level == MONGOC_LOG_LEVEL_ERROR) {
+        logged_error = true;
     }
     fprintf(stderr, "%s %s: %s\n", mongoc_log_level_str(level), domain, message);
 }
@@ -384,7 +388,11 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
         BSON_APPEND_DOCUMENT(output, "reply", &reply);
         if (!ok) {
             bson_t issue = BSON_INITIALIZER;
-            BSON_APPEND_UTF8(&issue, "domain", error.domain == MONGOC_ERROR_COMMAND ? "command" : "other");
+            const char *domain = error.domain == MONGOC_ERROR_COMMAND ? "command" :
+                                 error.domain == MONGOC_ERROR_QUERY ? "query" :
+                                 error.domain == MONGOC_ERROR_SERVER ? "server" : "other";
+            BSON_APPEND_UTF8(&issue, "domain", domain);
+            BSON_APPEND_INT32(&issue, "code", (int32_t)error.code);
             BSON_APPEND_BOOL(&issue, "invalidArgument", error.code == MONGOC_ERROR_COMMAND_INVALID_ARG);
             BSON_APPEND_UTF8(&issue, "message", error.message);
             BSON_APPEND_DOCUMENT(output, "error", &issue);
@@ -652,6 +660,7 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
     if (!ok) {
         bson_t issue = BSON_INITIALIZER;
         const char *domain = error.domain == MONGOC_ERROR_SERVER ? "server" :
+                             error.domain == MONGOC_ERROR_COLLECTION ? "collection" :
                              error.domain == MONGOC_ERROR_COMMAND ? "command" : "other";
         BSON_APPEND_UTF8(&issue, "domain", domain);
         BSON_APPEND_INT32(&issue, "code", (int32_t) error.code);
@@ -678,12 +687,12 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
     mongoc_collection_destroy(coll);
 }
 
-static bool monitor_client(mongoc_client_t *client, monitor_t *monitor) {
+static bool monitor_client(mongoc_client_t *client, monitor_t *monitor, bool set_version) {
     mongoc_apm_callbacks_t *callbacks = mongoc_apm_callbacks_new();
     mongoc_apm_set_command_started_cb(callbacks, started);
     mongoc_apm_set_command_succeeded_cb(callbacks, succeeded);
     mongoc_apm_set_command_failed_cb(callbacks, failed);
-    bool ok = client && mongoc_client_set_error_api(client, MONGOC_ERROR_API_VERSION_2) &&
+    bool ok = client && (!set_version || mongoc_client_set_error_api(client, MONGOC_ERROR_API_VERSION_2)) &&
               mongoc_client_set_apm_callbacks(client, callbacks, monitor);
     mongoc_apm_callbacks_destroy(callbacks);
     return ok;
@@ -834,7 +843,7 @@ static bool uri_operation(actor_t *actor, const bson_t *req, bson_t *result, mon
             !bulk_handles_open(&actor->bulk) && !actor->collection_bulk &&
             !owns_namespaces(actor->settings)) {
             mongoc_client_t *next = mongoc_client_new_from_uri(actor->copy);
-            if (next && monitor_client(next, monitor)) {
+            if (next && monitor_client(next, monitor, true)) {
                 actor->borrowed = NULL;
                 monitor->events = NULL;
                 mongoc_client_destroy(actor->client);
@@ -853,7 +862,8 @@ static bool uri_operation(actor_t *actor, const bson_t *req, bson_t *result, mon
 
 int main(int argc, char **argv) {
     bool pooled = argc == 3 && !strcmp(argv[2], "--pool");
-    if (argc != 2 && !pooled) {
+    bool error_api = argc == 3 && !strcmp(argv[2], "--error-api");
+    if (argc != 2 && !pooled && !error_api) {
         return 2;
     }
     mongoc_init();
@@ -864,7 +874,7 @@ int main(int argc, char **argv) {
     monitor_t monitor = {0};
     command_probe_t probe = {0};
     command_log_t logs = {0};
-    if (!pooled && !monitor_client(actors[0].client, &monitor)) {
+    if (!pooled && !monitor_client(actors[0].client, &monitor, !error_api)) {
         return 2;
     }
     bson_reader_t *reader = bson_reader_new_from_fd(STDIN_FILENO, false);
@@ -929,7 +939,14 @@ int main(int argc, char **argv) {
         if (pooled && !pool_actor && (actor != actors + 1 ||
             (!bson_has_field(req, "defaultClient") && !bson_has_field(req, "failPointControl") &&
              !bson_has_field(req, "controlFixture")))) return 2;
-        if (pool_actor && pool_control(pool, argv[1], &actor->client, req, &result)) {
+        if (!strcmp(text(req, "api"), "mongoc_client_set_error_api")) {
+            if (!error_api || actor != actors || !actor->client || bson_count_keys(req) != 2 ||
+                !bson_iter_init_find(&it, req, "version") || !BSON_ITER_HOLDS_INT32(&it)) return 2;
+            logged_error = false;
+            bool ok = mongoc_client_set_error_api(actor->client, bson_iter_int32(&it));
+            BSON_APPEND_BOOL(&result, "success", ok);
+            BSON_APPEND_BOOL(&result, "loggedError", logged_error);
+        } else if (pool_actor && pool_control(pool, argv[1], &actor->client, req, &result)) {
             /* Pool lifecycle and publication of the initial discovery events. */
         } else if (!strcmp(text(req, "api"), "mongoc_client_destroy") ||
                    !strcmp(text(req, "api"), "mongoc_client_reset")) {
@@ -969,7 +986,7 @@ int main(int argc, char **argv) {
             } else {
                 actor->client = mongoc_client_new(argv[1]);
             }
-            if (!monitor_client(actor->client, &monitor)) return 2;
+            if (!monitor_client(actor->client, &monitor, true)) return 2;
             BSON_APPEND_BOOL(&result, "success", true);
         } else if (!strcmp(text(req, "api"), "mongoc_client_new_from_uri_with_error")) {
             if (actor->session || actor->alternate || actor->stream || actor->cursors.original || actor->cursors.copy ||
@@ -978,7 +995,7 @@ int main(int argc, char **argv) {
                 return 2;
             }
             mongoc_client_t *next = new_account_client(argv[1], req);
-            if (!monitor_client(next, &monitor)) {
+            if (!monitor_client(next, &monitor, true)) {
                 mongoc_client_destroy(next);
                 return 2;
             }

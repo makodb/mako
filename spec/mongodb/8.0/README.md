@@ -644,6 +644,11 @@ request flags and sections for unacknowledged operations. Use
 `run memory --suite silent-hints` for the corresponding
 [collection and bulk programs](interface.md#unacknowledged-index-hints).
 
+Use `driver-model --offline --suite error-api` for the
+[legacy and current write error domains](interface.md#error-api-selection)
+on a private peer. Use `run memory --suite client-errors` for the
+direct client setters and failed database commands.
+
 Use `driver-model --offline --suite write-errors` for raw collection
 write failures. Run `run memory --suite merge-collision` for the
 [database cursor and duplicate details](interface.md#raw-write-error-documents).
