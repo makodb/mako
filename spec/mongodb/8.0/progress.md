@@ -5738,6 +5738,16 @@ own API scope. Of 8,705 assertion sites, 4,846 have full source
 mappings and 13 have partial checks. The 3,844 gated sites and
 two explicitly ignored operations are unchanged.
 
+### Public exception on the pinned router
+
+Commit `ef4950e26` passed 1,437 offline checks, with contract
+`43a3c5bf7085edd6` and harness `7a03086354fd102`. Separate helper
+runs passed 66 histories and 768 steps each on Mako memory, Mako
+durable and MongoDB 8.0.38. One new transaction supplied two
+published error checks. The command event alone cannot establish
+this public exception. The full C session and server installation
+histories remain independent.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
