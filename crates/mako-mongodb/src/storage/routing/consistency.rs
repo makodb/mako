@@ -2,11 +2,13 @@
 //! here: normal routing assumes coverage and rejects malformed ranges,
 //! whereas this command must identify and return inconsistent rows.
 use super::*;
+mod indexes;
 use crate::{
     catalog::{Snapshot, SnapshotWriter},
     compare::compare_documents as compare,
     router::collection::{bound, hashed},
 };
+use indexes::CatalogCheck;
 
 struct Audit<'a> {
     ns: &'a str,
@@ -156,14 +158,19 @@ impl Audit<'_> {
         Ok(())
     }
 
-    fn local(&mut self, tx: &mut DocumentTransaction<'_>, row: &Document) -> Result<()> {
+    fn local(
+        &mut self,
+        tx: &mut DocumentTransaction<'_>,
+        row: &Document,
+    ) -> Result<Option<Collection>> {
         let (db, name) = self.ns.split_once('.').ok_or_else(invalid)?;
         let Some(meta) = tx.catalog_entry(db, name)? else {
-            return self.report(
+            self.report(
                 "MissingLocalCollection",
                 "Collection registered on the sharding catalog not found on the given shards",
                 doc! {"uuid":self.uuid,"shard":"config"},
-            );
+            )?;
+            return Ok(None);
         };
         if Bson::from(meta.uuid) != *self.uuid {
             self.report(
@@ -183,18 +190,19 @@ impl Audit<'_> {
         // An _id index is implicit and MongoDB 8 allows dropping the index
         // of a hashed shard key. All other keys need a usable prefix.
         if sharded::id_key(self.key) || hashed(self.key) {
-            return Ok(());
+            return Ok(Some(meta));
         }
         for index in &meta.indexes {
             if tx.compatible_index(index, self.key)? {
-                return Ok(());
+                return Ok(Some(meta));
             }
         }
         self.report(
             "MissingShardKeyIndex",
             "Found sharded collection without a shard key index",
             doc! {"shard":"config","shardKey":self.key},
-        )
+        )?;
+        Ok(Some(meta))
     }
 }
 
@@ -203,11 +211,11 @@ impl DocumentTransaction<'_> {
         &mut self,
         db: &str,
         collection: Option<&str>,
-        _check_indexes: bool,
-    ) -> Result<Snapshot> {
+        check_indexes: bool,
+    ) -> Result<CatalogCheck> {
         let _binary = crate::collation::Collation::default().enter();
         self.database_version(db)?;
-        let mut out = SnapshotWriter::new()?;
+        let mut check = CatalogCheck::new()?;
         let physical = if let Some(name) = collection {
             if self.physical_bucket_exists(db, name)? {
                 Some(format!("{}{name}", crate::timeseries::PREFIX))
@@ -226,8 +234,34 @@ impl DocumentTransaction<'_> {
                         && physical.as_deref().is_none_or(|target| target == name)
                 })
         })?;
+        let databases = self.routing_rows("databases", |row| {
+            db == "admin" || row.get_str("_id") == Ok(db)
+        })?;
+        let mut registered = BTreeSet::new();
+        for database in &databases {
+            let name = database.get_str("_id").map_err(|_| invalid())?;
+            registered.insert(name);
+            if database.get_str("primary").map_err(|_| invalid())? == "config"
+                || matches!(name, "admin" | "config" | "local")
+            {
+                continue;
+            }
+            // A tracked collection can legitimately reside away from the
+            // primary after moveCollection. Skip system and bucket catalogs.
+            self.visit_collections(name, |tx, coll, meta| {
+                if !coll.starts_with("system.") && physical.as_deref().is_none_or(|target| target == coll)
+                    && tx.routing_entry(name, coll)?.is_none() {
+                    check.output.push(&doc! {
+                        "type":"MisplacedCollection",
+                        "description":"Untracked collection found outside its database primary",
+                        "details":{"namespace":format!("{name}.{coll}"),"localUUID":meta.uuid,"shard":"config"}
+                    })?;
+                }
+                Ok(())
+            })?;
+        }
         if rows.is_empty() {
-            return out.finish();
+            return Ok(check);
         }
         let mut chunks: BTreeMap<[u8; 16], Vec<Document>> = BTreeMap::new();
         let mut zones: BTreeMap<String, Vec<Document>> = BTreeMap::new();
@@ -262,22 +296,36 @@ impl DocumentTransaction<'_> {
                 ns,
                 uuid: row.get("uuid").ok_or_else(invalid)?,
                 key: row.get_document("key").map_err(|_| invalid())?,
-                output: &mut out,
+                output: &mut check.output,
             };
             let bounds = chunks.get_mut(&identifier(row)?).ok_or_else(invalid)?;
-            if row.get_bool("unsplittable") == Ok(true) {
+            let unsharded = row.get_bool("unsplittable") == Ok(true);
+            let (database, _) = ns.split_once('.').ok_or_else(invalid)?;
+            if unsharded {
                 audit.tracked(bounds.len())?;
+            } else if db == "admin"
+                && !matches!(database, "admin" | "config" | "local")
+                && !registered.contains(database)
+            {
+                audit.report(
+                    "HiddenShardedCollection",
+                    "Sharded collection belongs to an unregistered database",
+                    doc! {"collection":row},
+                )?;
             }
             audit.ranges(bounds, false)?;
             audit.ranges(zones.get_mut(ns).ok_or_else(invalid)?, true)?;
-            // checkIndexes requests additional comparisons across shards.
-            // Here a shard has no peer, but checking the local shard-key
-            // index is always required, even with checkIndexes disabled.
+            // Shard-key checks are unconditional. Compare other indexes
+            // only when requested and only between actual chunk owners.
             if bounds.iter().any(|c| c.get_str("shard") == Ok("config")) {
-                audit.local(self, row)?;
+                if let Some(meta) = audit.local(self, row)? {
+                    if check_indexes && !unsharded {
+                        check.collect(self, ns, meta, bounds)?;
+                    }
+                }
             }
         }
-        out.finish()
+        Ok(check)
     }
 }
 

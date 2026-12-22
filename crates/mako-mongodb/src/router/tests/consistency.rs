@@ -226,3 +226,74 @@ fn malformed_zones_and_missing_local_data_are_reported_without_mutating_the_cata
     }
     assert_eq!(first_batch(&mut router, "config", "tags", doc! {}), before);
 }
+
+#[test]
+fn a_missing_database_hides_sharded_collections_from_regular_lookups() {
+    let (store, mut router) = setup();
+    edit(&store, |tx| {
+        tx.internal_write(|tx| {
+            assert!(tx.delete("config", "databases", &"shop".into())?);
+            Ok(())
+        })
+    });
+    let found = batch(&mut router, "admin", 1.into());
+    assert_eq!(found.len(), 2, "{found:?}");
+    for entry in found {
+        assert_eq!(entry["type"].as_str(), Some("HiddenShardedCollection"));
+        let details = &entry["details"];
+        assert_eq!(details["namespace"], details["collection"]["_id"]);
+        assert!(matches!(details["collection"]["uuid"], Bson::Binary(_)));
+        assert_eq!(details["collection"]["key"], Bson::Document(doc! {"x":1}));
+    }
+}
+
+#[test]
+fn untracked_local_collections_only_belong_on_the_primary() {
+    let (store, mut router) = setup();
+    edit(&store, |tx| {
+        tx.insert("shop", "stray", &doc! {"_id":1})?;
+        let mut db = tx.get("config", "databases", &"shop".into())?.unwrap();
+        db.insert("primary", "data");
+        tx.update_routing_row("databases", &db)
+    });
+    assert!(batch(&mut router, "shop", "a".into()).is_empty());
+    let found = batch(&mut router, "shop", "stray".into());
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0]["type"].as_str(), Some("MisplacedCollection"));
+    assert_eq!(
+        found[0]["details"]["namespace"].as_str(),
+        Some("shop.stray")
+    );
+    assert_eq!(found[0]["details"]["shard"].as_str(), Some("config"));
+    assert!(matches!(found[0]["details"]["localUUID"], Bson::Binary(_)));
+    assert_eq!(batch(&mut router, "admin", 1.into()), found);
+}
+
+#[test]
+fn only_a_requested_cross_shard_audit_requires_an_approved_peer() {
+    let (store, mut router) = setup();
+    edit(&store, |tx| {
+        let row = tx.routing_entry("shop", "a")?.unwrap();
+        let mut chunks = tx.routing_chunks(&row)?;
+        chunks[1].insert("shard", "data");
+        tx.update_routing_row("chunks", &chunks[1])?;
+        tx.internal_write(|tx| {
+            tx.insert(
+                "config",
+                "shards",
+                &doc! {"_id":"data","host":"other/localhost:27019","state":1},
+            )?;
+            Ok(())
+        })
+    });
+    assert!(batch(&mut router, "shop", "a".into()).is_empty());
+    ok(
+        &mut router,
+        doc! {"checkMetadataConsistency":"b","$db":"shop","checkIndexes":true},
+    );
+    code(
+        &mut router,
+        doc! {"checkMetadataConsistency":"a","$db":"shop","checkIndexes":true},
+        96,
+    );
+}

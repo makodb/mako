@@ -8,6 +8,8 @@ use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
 
 mod batches;
+mod catalog;
+pub(crate) use catalog::read_indexes;
 mod decision;
 pub(crate) use batches::Batch;
 pub(crate) use decision::{coordinate, internal, recover, Outcome};

@@ -173,7 +173,7 @@ impl Context {
         } else if crate::router::handles(store, name) {
             let _session_scope = crate::session_cache::Scope::new(Arc::clone(&engine.sessions));
             if name == crate::router::consistency::NAME {
-                self.metadata_consistency(command, raw, sequences)
+                self.metadata_consistency(node, command, raw, sequences)
             } else {
                 crate::router::execute(node, store, &mut self.worker, command, raw, sequences)
             }
@@ -307,6 +307,7 @@ impl Context {
 impl Context {
     fn metadata_consistency(
         &mut self,
+        node: &Node,
         command: &Document,
         raw: Option<&[u8]>,
         sequences: bool,
@@ -319,9 +320,11 @@ impl Context {
         }
         crate::operation::set_deadline(request.check_options(false, false)?);
         let scope = check.scope()?;
-        let snapshot = self.engine.store.read_transaction(&mut self.worker, |tx| {
+        let audit = self.engine.store.read_transaction(&mut self.worker, |tx| {
             tx.check_routing_catalog(check.database, scope, check.indexes)
         })?;
+        let snapshot = audit
+            .finish(|host, db, name| crate::router::peer::read_indexes(node, host, db, name))?;
         let mut cursor = Cursor {
             diagnostic: crate::cursor_diagnostic::Diagnostic::new(command),
             database: check.database.to_owned(),
