@@ -414,6 +414,35 @@ independent local reads cannot establish this
 Record the selected alternative for each passing schedule. Neither
 outcome is required to occur at a particular delay.
 
+### Known commit boundaries on durable Mako
+
+Keep the [public interruption model](mongo80/transfer_restart.py) and
+its two allowed outcomes. A supplemental storage experiment adds a
+premise about Mako's private decision record. Only an instrumented
+coordinator may establish it. The notification is a barrier on the
+commit path, never a command response. Require the exact prefix of
+the following sequence through the selected stop point.
+
+| Last notification | Durable evidence at the stop | Required balances |
+| --- | --- | --- |
+| prepared | The remote writer saved its private vote. The coordinator has no commit decision. | 10, 10 |
+| decided | The coordinator has synced the decision and its own write. Completion has yet to be sent. | 7, 13 |
+| confirmed | The participant confirmed publication. The decision record still exists. | 7, 13 |
+
+The first row uses Mako's presumed abort rule for an abandoned
+coordinator. The other rows require completion exactly once from a
+durable decision. These are implementation invariants that strengthen
+the public atomicity check under additional premises. They make no
+claim about MongoDB's internal storage protocol.
+
+Repeat with the debit on each member. Keep the coordinator blocked
+at the chosen barrier until the controller interrupts both processes.
+Reopen both using the ordinary durable executable and the same store
+paths and member addresses. Check the entire locked history, including
+the observer's majority commit, before checking the selected outcome.
+Report the initial coordinator identity and standard binary identity
+separately. Keep these runs out of ordinary deployment totals.
+
 ### Recovery of a two-shard transfer
 
 The [restart schedules](mongo80/shard_transactions.py) reuse both

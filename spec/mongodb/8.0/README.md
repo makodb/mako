@@ -299,6 +299,13 @@ the commit reply unread and stop both private voting processes
 before the router. The report records the delay and the outcome of
 each completed snapshot check in `interruptedCommits`.
 
+Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh commit-boundaries --offline`
+to exercise [known commit boundaries](interface.md#known-commit-boundaries-on-durable-mako).
+This separate test uses an instrumented coordinator for the first
+process lifetime only. It checks six schedules against locked public
+histories plus the private storage invariants. Reports go under
+`durable-boundaries` and receive no API coverage credit.
+
 ### Driver helpers
 
 Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite driver-helpers`.

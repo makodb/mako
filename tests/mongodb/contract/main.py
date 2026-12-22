@@ -47,7 +47,9 @@ def command_line():
     model.add_argument("--case", help="one driver-model case")
     run = actions.add_parser("run", help="evaluate exactly one target in a temporary directory")
     run.add_argument("target", choices=["memory", "durable", "mongodb"])
-    for action in (checks, run):
+    boundaries = actions.add_parser("commit-boundaries", help="interrupt a test coordinator at durable commit stages")
+    boundaries.add_argument("--offline", action="store_true")
+    for action in (checks, run, boundaries):
         action.add_argument("--check-jobs", type=int, choices=range(1, 9), default=offline_checks.DEFAULT_JOBS,
                             help="workers for offline tests, use 1 for serial diagnostics")
     run.add_argument("--suite", choices=["wire", "catalog", "bulk", "bulk-options", "aggregate", "client", "diagnostics", "explain",
@@ -200,12 +202,15 @@ def main():
     elif args.action == "driver-model":
         import driver_model
         driver_model.run(args)
-    elif args.action == "run":
+    elif args.action in ("run", "commit-boundaries"):
         before = contract.contract_id(), contract.harness_id()
         args.offline_checks = check(args.check_jobs)
         if before != (contract.contract_id(), contract.harness_id()):
             raise RuntimeError("specification or harness changed during the offline check")
-        import run as runner
+        if args.action == "commit-boundaries":
+            import commit_boundaries as runner
+        else:
+            import run as runner
         runner.run(args)
     else:
         check(getattr(args, "check_jobs", offline_checks.DEFAULT_JOBS))

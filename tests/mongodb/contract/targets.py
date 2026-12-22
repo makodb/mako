@@ -21,7 +21,9 @@ import transport
 from mongo80 import configured, fail_points, lifecycle, measurements, owners, replica, rotation, server_faults, server_routers
 
 
-def build_mako(memory, offline):
+def build_mako(memory, offline, *, boundaries=False):
+    if memory and boundaries:
+        raise ValueError("commit boundaries require durable storage")
     env = dict(os.environ)
     if fast := env.get("MAKO_MONGODB_FAST_TARGET_DIR"):
         env.update(CARGO_TARGET_DIR=fast, CARGO_INCREMENTAL="1",
@@ -30,7 +32,10 @@ def build_mako(memory, offline):
             "-p", "mako-mongodb"]
     if offline:
         args.append("--offline")
-    if memory:
+    if boundaries:
+        args.extend(["--features", "test-memory", "--example", "contract_commit"])
+        path = "examples/contract_commit"
+    elif memory:
         # The ephemeral test executable is identified by its binary digest.
         # Do not invalidate its Cargo cache on specification-only commits.
         env.setdefault("MAKO_MONGODB_SOURCE_REVISION", "unversioned-contract-memory")
@@ -180,13 +185,16 @@ class Deployment:
         shard_dir.mkdir(exist_ok=True)
         port = self.data_port if replica_port else available_port()
         self.endpoint = self.stack.enter_context(server(
-            self.target, self.binary, config_dir, self.profile, replica_port, peer_port=port))
+            self.target, self._config_program(replica_port), config_dir, self.profile, replica_port, peer_port=port))
         if port in (self.port, self.endpoint.router_port):
             raise RuntimeError("data member needs its own endpoint")
         self.shard = self.stack.enter_context(server(
             self.target, self.binary, shard_dir, self.profile, port, peer_port=self.port, data_member=True))
         if self.data_port != port:
             raise RuntimeError("unexpected data member endpoint")
+
+    def _config_program(self, replica_port):
+        return self.binary
 
     @property
     def data_port(self):

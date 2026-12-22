@@ -13,6 +13,18 @@ DISPATCH = "owners.dispatch_commit"
 SETTLED = "owners.settled"
 ATOMIC = "owners.atomic_recovery"
 CHOICE = "transferRecovery"
+# Additional premises for the private durable Mako experiment. None is
+# inferred from elapsed time or a request sent to an ordinary deployment.
+BOUNDARIES = ("prepared", "decided", "confirmed")
+
+
+def expected_after(notifications):
+    """Select an atomic outcome only with proof of the exact stop point."""
+    require(type(notifications) is tuple and 1 <= len(notifications) <= len(BOUNDARIES)
+            and notifications == BOUNDARIES[:len(notifications)], "ordered durable commit notifications")
+    # A private vote without a decision is abandoned under presumed abort.
+    # A durable commit is binding, even before the second owner publishes.
+    return "unchanged" if len(notifications) == 1 else "transferred"
 
 
 def resolution(shard):
