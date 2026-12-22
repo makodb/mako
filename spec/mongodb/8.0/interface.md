@@ -1197,6 +1197,33 @@ and a [cursor error document](https://github.com/mongodb/mongo-c-driver/blob/278
 An empty document from a socket timeout cannot satisfy that check.
 Release the cursor without an extra command in all three cases.
 
+### Shard loss between C cursor calls
+
+In the three later [C histories](mongo80/cursor_outage_client.py),
+complete setup and flush both before reading. Keep the owner available
+for a sorted first batch of one. Require a live ID, the document with
+key −1 and no positive partial marker. Check the same ID through
+the public getter. [Set the batch size](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_cursor_set_batch_size.rst#L18-L27)
+to ten and read it back without issuing any commands.
+
+Only after these checks pass, stop the private owner of [0, 20).
+The adapter issues one C call at a time over a private local socket
+pair. The application, router connection and cursor remain open.
+The next advance starts one getMore using the bound ID and the
+updated size. No permission field belongs on this command.
+
+Check the [continuation](https://www.mongodb.com/docs/v8.0/reference/command/getMore/#output)
+and all rows returned by subsequent calls to
+[next](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_cursor_next.rst#L20-L36)
+as a single outcome. Reuse the [wire alternatives](mongo80/cursor_outage.py)
+for a complete buffer, an authorized subset or rejection when the
+option is absent or false. In each success branch the callback and
+iteration must give the same ordered sequence, the handle must be
+zero and the cursor error check must be clean. A rejected getMore
+requires no successful reply, no rows, a diagnostic and a server
+error document. Cursor release during adapter teardown falls outside
+the observation interval.
+
 ### Index requests with an unavailable owner
 
 The [index outage histories](mongo80/index_outage.py) start with

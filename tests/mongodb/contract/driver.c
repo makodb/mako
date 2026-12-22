@@ -290,7 +290,7 @@ void collection_concern(mongoc_collection_t *coll, const bson_t *req, bson_t *ou
     bson_destroy(&option);
 }
 
-bool drain(mongoc_cursor_t *cursor, bson_t *output, bson_error_t *error) {
+bool drain_rows(mongoc_cursor_t *cursor, bson_t *output, bson_error_t *error) {
     bson_t array = BSON_INITIALIZER;
     const bson_t *row;
     uint32_t count = 0;
@@ -302,6 +302,11 @@ bool drain(mongoc_cursor_t *cursor, bson_t *output, bson_error_t *error) {
     const bson_t *error_reply = NULL;
     bool ok = !mongoc_cursor_error_document(cursor, error, &error_reply);
     if (!ok && error_reply) BSON_APPEND_DOCUMENT(output, "errorReply", error_reply);
+    return ok;
+}
+
+bool drain(mongoc_cursor_t *cursor, bson_t *output, bson_error_t *error) {
+    bool ok = drain_rows(cursor, output, error);
     mongoc_cursor_destroy(cursor);
     return ok;
 }

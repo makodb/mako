@@ -765,7 +765,8 @@ def validate(plans, rules, layer="wire"):
         discovery = layer == "client" and discovery_program(plan)
         if layer == "client" and (type(plan) in (cursor_outage_client.Program, cursor_outage_client.Iteration)
                                   or plan.name.startswith("driver-cursor_outage_")
-                                  or any(cursor_outage_client.RULES.intersection(s.rules) for s in plan.steps)):
+                                  or any(cursor_outage_client.RULES.intersection(s.rules)
+                                         or "drainRemaining" in s.request for s in plan.steps)):
             verify_cursor_outage(plan)
         watch_rules = (watch_programs.RULES | watch_resume.RULES | watch_changes.RULES | watch_catalog.RULES
                        | {watch_failures.OPEN, watch_failures.TOKEN, watch_scope.ACTOR, watch_scope.SCOPE})

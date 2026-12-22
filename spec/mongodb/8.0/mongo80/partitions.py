@@ -147,6 +147,15 @@ def histories():
     return (movement(equality=True), movement(equality=False))
 
 
+def client_ranges(upper=20):
+    ranges = Intervals(routing.SHARD)
+    ranges.split(upper)
+    ranges.split(0)
+    selector, accepted = ranges.move(owners.SHARD, bounds=(0, upper))
+    require(accepted, "the middle interval moves to the second owner")
+    return ranges, selector
+
+
 def client_setup(c, db, upper=20):
     ns = db + "." + c.collection
     _, select = owners.assignment(db, routing.SHARD)
@@ -154,10 +163,10 @@ def client_setup(c, db, upper=20):
     c.insert([row(k) for k in (-1, 0, 1, upper)], many=True)
     calls.extend(owners.in_database(c.calls, db))
     c.calls.clear()
+    _, selector = client_ranges(upper)
     commands = [{"balancerStop": 1}, {"shardCollection": ns, "key": {"_id": 1}},
                 {"split": ns, "middle": {"_id": upper}}, {"split": ns, "middle": {"_id": 0}},
-                {"moveChunk": ns, "bounds": [{"_id": 0}, {"_id": upper}], "to": owners.SHARD,
-                 "_waitForDelete": True}]
+                {"moveChunk": ns, **selector, "to": owners.SHARD, "_waitForDelete": True}]
     setup = [routing.admin("client.partition", cmd, ok()) for cmd in commands]
     calls.extend(simple_commands("split", "client.partition", setup).steps)
     return calls

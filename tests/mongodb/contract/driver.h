@@ -119,6 +119,7 @@ bool driver_uri_option(mongoc_uri_t *uri, const bson_t *req, bson_t *out);
 void subdoc(const bson_t *req, const char *name, bson_t *out);
 void collection_concern(mongoc_collection_t *coll, const bson_t *req, bson_t *out);
 void owner_preference(mongoc_collection_t *coll, mongoc_database_t *db, const bson_t *req);
+bool drain_rows(mongoc_cursor_t *cursor, bson_t *output, bson_error_t *error);
 bool drain(mongoc_cursor_t *cursor, bson_t *output, bson_error_t *error);
 bool invoke_database_helper(mongoc_client_t *client, const bson_t *req, bson_t *output);
 bool invoke_catalog(mongoc_client_t *client, mongoc_collection_t *coll, const bson_t *req,

@@ -56,6 +56,14 @@ bool invoke_cursor(mongoc_client_t *client, cursor_pair_t *pair, uint32_t select
         mongoc_cursor_get_host(*cursor, &host);
         BSON_APPEND_UTF8(out, "host", host.host_and_port);
     } else if (!strcmp(api, "mongoc_cursor_next")) {
+        if (bson_has_field(req, "drainRemaining")) {
+            /* Leave cursor release to actor teardown after recording this call. */
+            bson_error_t error = {0};
+            bool ok = drain_rows(*cursor, out, &error);
+            BSON_APPEND_BOOL(out, "success", ok);
+            if (!ok) BSON_APPEND_UTF8(out, "message", error.message);
+            return true;
+        }
         const bson_t *row = NULL;
         bool advanced = mongoc_cursor_next(*cursor, &row);
         BSON_APPEND_BOOL(out, "advanced", advanced);

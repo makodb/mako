@@ -8,6 +8,7 @@ import shlex
 import socket
 import subprocess
 import tempfile
+from contextlib import contextmanager
 from urllib.parse import quote
 
 import bsoncodec
@@ -509,6 +510,8 @@ def connection_string(port, plan, trust):
             raise ValueError("one private router port required")
         return (f"mongodb://127.0.0.1:{port}/?directConnection=false&retryWrites=false&retryReads=false"
                 f"&serverSelectionTimeoutMS=5000&socketTimeoutMS={command_timeout(plan) * 1000}")
+    if any("drainRemaining" in s.request for s in plan.steps):
+        raise ValueError("unregistered C cursor drain")
     contract.check_socket_timeouts(plan)
     contract.check_topology_snapshots(plan)
     if type(plan) is socket_timeouts.Program and (type(port) is not int or not 0 < port < 65536 or trust is not None):
@@ -709,7 +712,65 @@ def after_rtt(args, env, calls, rtt, timeout, *, prefix=4):
     return subprocess.CompletedProcess(args, child.returncode, stdout, stderr)
 
 
+def cursor_reply(channel, index):
+    import wire
+    try:
+        size = wire.read_exact(channel, 4)
+        length = int.from_bytes(size, "little", signed=True)
+        if not 5 <= length <= 16 * 1024 * 1024:
+            raise ValueError("invalid C cursor output size")
+        return bsoncodec.decode(size + wire.read_exact(channel, length - 4))
+    except (ValueError, Violation, OSError) as error:
+        raise MalformedReply(index, error) from error
+
+
+@contextmanager
+def live_cursor(binary, port, plan):
+    """Submit one C call at a time. The caller verifies each reply before sending the next."""
+    if not cursor_outage_client.between_calls(plan):
+        raise ValueError("a registered interruption between C calls is required")
+    uri = connection_string(port, plan, None)
+    requests = list(inputs(plan))
+    wait = command_timeout(plan) + 25
+    channel, peer = socket.socketpair()
+    with channel, peer, tempfile.TemporaryFile() as errors, subprocess.Popen(
+            [binary, uri], env=build_driver.env(), stdin=peer, stdout=peer, stderr=errors) as child:
+        peer.close()
+        channel.settimeout(wait)
+        sent = 0
+
+        def advance():
+            nonlocal sent
+            if sent == len(requests):
+                raise ValueError("unexpected extra C cursor call")
+            step = plan.steps[sent]
+            channel.sendall(requests[sent])
+            sent += 1
+            result = cursor_reply(channel, sent)
+            return project_observations(plan, [step], [result])[0]
+
+        try:
+            yield advance
+            if sent != len(requests):
+                raise ValueError("unfinished C cursor application")
+            channel.shutdown(socket.SHUT_WR)
+            if channel.recv(1):
+                raise ValueError("unexpected extra C cursor output")
+            if child.wait(timeout=wait):
+                errors.seek(0)
+                detail = errors.read(800).decode(errors="replace")
+                raise ValueError(f"C cursor application exited {child.returncode} {detail}")
+        except subprocess.TimeoutExpired as error:
+            raise ValueError("C cursor application did not terminate") from error
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+
+
 def invoke(binary, port, plan, *, trust=None, rtt=None):
+    if cursor_outage_client.between_calls(plan):
+        raise ValueError("a live cursor requires call-by-call execution")
     uri = connection_string(port, plan, trust)
     if type(plan) in (monitor_recovery.Recovery, primary_change.Election):
         # The first and last calls run on independent, unmodified clients.
@@ -772,6 +833,9 @@ def decode_results(data, count):
 def project_observations(plan, steps, observations):
     terminal = []
     for step, result in zip(steps, observations, strict=True):
+        if cursor_outage_client.RESUME in step.rules:
+            result["outcome"] = {k: result.pop(k) for k in (
+                "success", "rows", "message", "errorReply", "serverReplies") if k in result}
         if type(plan) is topology_logs.Journal or server_discovery.HEARTBEAT in step.rules:
             project_topology(step, result)
         if "observeCleanup" in step.request:

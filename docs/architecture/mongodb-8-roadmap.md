@@ -91,7 +91,7 @@ for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
-On contract `4fb7ad8cb038ad79`, all 910 ordinary 8.0 candidates and four conditional
+On contract `63f7a7ed12ad1001`, all 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
@@ -159,7 +159,10 @@ An execution verdict belongs to a specific contract, adapter and profile.
    during initial and subsequent loss. Distinguish complete buffered
    replies from incomplete batches. Check [C client iteration](../../spec/mongodb/8.0/interface.md#c-driver-iteration-with-a-missing-owner)
    with a missing owner, including omission and explicit denial.
-   Keep loss between C cursor calls separate.
+   For [loss between C cursor calls](../../spec/mongodb/8.0/interface.md#shard-loss-between-c-cursor-calls),
+   check the healthy first batch and new batch size before stopping
+   the second member. Verify both the monitored reply and the rows
+   returned by iteration against a single allowed outcome.
    The two-address profile exercises all 66 ordinary pinning programs
    with one transaction participant. The separate
    [router fault suite](../../spec/mongodb/8.0/README.md#router-faults)

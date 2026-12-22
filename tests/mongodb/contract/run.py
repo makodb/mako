@@ -161,7 +161,8 @@ def cursor_clients(plan, deployment):
     setup, flush, application = cursor_outage_client.segments(plan)
     yield deployment.router_port, setup
     yield deployment.data_port, flush
-    deployment.transition_data(restore=False)
+    if not cursor_outage_client.between_calls(application):
+        deployment.transition_data(restore=False)
     yield deployment.router_port, application
 
 
@@ -213,6 +214,15 @@ def execute(target, plans, deployment, report, adapter):
                     start = index + 1
                     index = start
                     try:
+                        if cursor_outage_client.between_calls(segment):
+                            with driver.live_cursor(native, port, segment) as advance:
+                                for index, step in enumerate(segment.steps, start):
+                                    if cursor_outage_client.RESUME in step.rules:
+                                        deployment.transition_data(restore=False)
+                                    actual = advance()
+                                    check_public_result(plan, index, step, actual, env, report, passed)
+                                    report["passedSteps"] += 1
+                            continue
                         observed = driver.invoke(native, port, segment)
                     except driver.MalformedReply as error:
                         raise driver.MalformedReply(start - 1 + error.index, error) from error
