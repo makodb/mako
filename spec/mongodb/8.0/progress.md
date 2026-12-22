@@ -6912,6 +6912,82 @@ All 286 TLS steps and 234 raw socket steps passed with libmongoc
 review. These cases count only toward local driver coverage.
 The offline run passed 1,624 checks.
 
+### Full checkpoint with manual range retention
+
+Commit `9d0df0b88` ran contract `175a90f1ab9d2536` with 3,814 histories
+and harness `8b044aa8fa87a7e5`. Six offline workers passed 1,634 checks
+in 282 modules in 11.726 to 12.797 seconds. All three deployments passed
+the ten exact examples. Timing includes startup and excludes offline
+checks and compilation.
+
+| Deployment | Passed histories | Passed steps | Seconds | Additional bootstraps |
+| --- | --- | --- | --- | --- |
+| Memory Mako | 2,924 / 2,924 | 30,168 / 30,168 | 910.873 | 213 |
+| Durable Mako | 3,073 / 3,073 | 33,630 / 33,630 | 910.932 | 268 |
+| MongoDB 8.0.38 | 2,939 / 3,073 | 33,156 / 33,630 | 1,348.037 | 268 |
+
+Memory excluded 94 histories and kept 74 mandatory and 19 additional
+reviews open. Each persistent target kept 76 mandatory and 20 additional
+reviews. The MongoDB audit failed 134 histories under 68 mandatory
+rules and did not reach a further 340 steps. The primary sync source
+converged in this run. Its earlier timing failure remains under review.
+Each deployment was checked against the frozen contract independently.
+
+Libmongoc 2.6.1 passed 516/569 programs in 41.370 seconds, with one
+20.013 second preparation. Local helpers passed 18/18, URI parsing
+277/313, URI settings 88/88, sockets 8/8, TLS 8/8 and private peers
+117/134. All 18 commit interruption schedules passed in 7.121 seconds.
+
+### Private certificates and migration controls
+
+Commit `7175f9c04` added six TLS override programs on top of the earlier
+X.509 logins. Each deployment passed all 12 histories and 87 steps on
+`dfb6f70aae7a0362`. The client and pool setters now have direct
+witnesses. Deployment programs cover 511 of 769 public declarations.
+
+On `5488c923df39d084`, memory passed 8/8 histories and 468/468 steps for
+paused migrations. Durable storage and MongoDB passed 10/10 histories
+and 613/613 steps including restart. Each pause lasted through at least
+one observed balancer round before any release.
+
+On `175a90f1ab9d2536`, both Mako backends initially passed 9/16
+manual cleanup histories and 443/648 steps. The first retention fix
+reached 14/16 and exposed a cleanup check that rejected shared
+ownership. Commit `9d0df0b88` validates mixed ownership, stores the
+individual deletion deadline at publication and preserves earlier
+tasks through a subsequent blocking move. Memory passed 16/16 and
+648/648 in 15.509 seconds, durable storage in 15.495 seconds and
+MongoDB in 25.193 seconds. All 34 focused Rust tests and lint passed.
+Successive blocking move checks still passed 8/8 in memory and 10/10
+on disk.
+
+### Migration permission and driver observations
+
+Contract `cc75f0f2920089f9` added ten manual admission histories with
+1,637 offline checks across the full contract. Before the permission fix,
+memory passed 13/18 histories and 379/461 steps. Durable storage passed
+14/20 and 447/544. Commit `0619b4dd8` checks permission before copying
+and again at publication. All 35 focused Rust tests and lint passed.
+Memory passed 18/18 and 461/461 in 0.566 seconds. Durable storage passed
+20/20 and 544/544 in 0.681 seconds. MongoDB passed 18/20 and 526/544
+in 12.775 seconds. Both explicit false throttle cases with a write
+concern succeeded. The [documented condition](https://www.mongodb.com/docs/v8.0/reference/command/moveChunk/)
+remains required and under review in `9de9df37225a4ebf`.
+
+Contract `ef19e2ad00ed6771` checked a 100 ms read timeout against an
+awaitable 700 ms hello, explicit restoration and checkout of the same
+borrower. All deployments passed 4/4 histories and 34/34 steps.
+Contract `a437f16cc6b16e26` checked exact C error-label lookups on
+interrupted statements. Each deployment passed 3/3 and 48/48.
+
+Contract `99b6f1d8056d22df` contains 3,831 histories and 1,646 offline
+tests. Deployment plans exercise 519 of 769 public C declarations. The
+six topology description calls now have checks spanning two retained
+descriptions and their release. Memory passed 3/3 histories and 28/28
+steps in 0.690 seconds. Durable storage and MongoDB each passed 5/5 and
+45/45, including discovery of three voters, in 2.486 and 26.660 seconds
+respectively.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

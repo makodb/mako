@@ -86,7 +86,7 @@ describe the implementation we inherited. They carry no conformance credit.
 
 ## Current review cycle
 
-Use the [full checkpoint with shard distribution](../../spec/mongodb/8.0/progress.md#full-checkpoint-with-shard-distribution)
+Use the [full checkpoint with manual range retention](../../spec/mongodb/8.0/progress.md#full-checkpoint-with-manual-range-retention)
 for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
