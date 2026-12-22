@@ -3,7 +3,8 @@
 from dataclasses import replace
 
 from . import owners, replica, routing, shard_transactions as tx, transactions
-from .terms import Bind, Contains, Increment, Kind, Long, Metric, Ref, Step, ok, require
+from .commit_counts import CATEGORIES, categories, counter
+from .terms import Contains, Kind, Long, Metric, Ref, Step, ok, require
 
 
 SUITE = "shard-statistics"
@@ -20,12 +21,6 @@ CASES = {
     "twoPhaseCommit": (True, True),
     "abort": (True, True),
 }
-CATEGORIES = ("noShards", "singleShard", "singleWriteShard", "readOnly", "twoPhaseCommit", "recoverWithToken")
-
-
-def counter(name, baseline, amount):
-    require(type(amount) is int and amount >= 0 and (not baseline or not amount), "counter delta")
-    return Bind(name, Kind.COUNTER) if baseline else Increment(Ref(name, Kind.COUNTER), amount)
 
 
 def status(rules, fields, shard=None):
@@ -53,14 +48,8 @@ def router(contacted=0, outcome=None):
         fields["totalRequestsTargeted"] = counter("requests", baseline, contacted)
     else:
         fields["totalRequestsTargeted"] = Metric(Ref("requests", Kind.COUNTER))
-    types = {}
-    for name in CATEGORIES:
-        chosen = int(name == outcome)
-        elapsed = (Metric(Ref(name + "Micros", Kind.COUNTER)) if chosen else
-                   counter(name + "Micros", baseline, 0))
-        summary = {k: counter(name + k, baseline, chosen) for k in ("initiated", "successful")}
-        types[name] = Contains({**summary, "successfulDurationMicros": elapsed})
-    return status((LIFETIME, TYPES), {**fields, "commitTypes": Contains(types)})
+    types = categories(baseline, outcome if commit else None)
+    return status((LIFETIME, TYPES), {**fields, "commitTypes": types})
 
 
 def member(shard, outcome=None):

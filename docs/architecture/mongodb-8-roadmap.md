@@ -91,7 +91,7 @@ for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
-On contract `b38f3b4bd55a8d97`, all 910 ordinary 8.0 candidates and four conditional
+On contract `fab7aeebdc9c10dc`, all 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
@@ -131,7 +131,9 @@ An execution verdict belongs to a specific contract, adapter and profile.
    and watch the pinned router and saved recovery token.
    The [paired restart schedules](../../spec/mongodb/8.0/interface.md#recovery-of-a-two-shard-transfer)
    cover an open transaction, abort and commit, followed in the
-   committed case by an explicit retry. The
+   committed case by an explicit retry. Check
+   [recovery counts](../../spec/mongodb/8.0/interface.md#commit-recovery-on-another-router)
+   after restart and on a second live router. The
    [commit interruption suite](../../spec/mongodb/8.0/interface.md#commit-request-and-reply-loss)
    covers request and reply loss on the client connection. Six
    [restart schedules](../../spec/mongodb/8.0/interface.md#interrupting-a-two-shard-commit)

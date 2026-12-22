@@ -20,7 +20,7 @@ from mongo80.histories import histories, storage_histories
 from mongo80 import bit_cases, date_cases, placement_cases, projection_cases, range_cases, routing
 from mongo80 import refinement
 from mongo80 import redistribution
-from mongo80 import pin_statements, pinning, routed_txn, routing_admin
+from mongo80 import commit_counts, pin_statements, pinning, routed_txn, routing_admin
 from mongo80 import schema_cases
 from mongo80 import fulltext_cases
 from mongo80 import map_reduce
@@ -646,13 +646,17 @@ def validate(plans, rules, layer="wire"):
                                     or transfer_restart.DISPATCH in s.rules for s in plan.steps):
             if plan not in interrupted_commits():
                 raise ValueError(f"invalid interrupted commit schedule in {plan.name}")
+        if layer == "wire" and any(commit_counts.RECOVER in s.rules or routed_txn.RECOVER in s.rules
+                                   for s in plan.steps):
+            if plan not in (*routed_txn.recoveries(), *shard_transactions.recovery()):
+                raise ValueError(f"invalid router recovery schedule in {plan.name}")
         paired = plan.profile == replica.ROUTERS
         if paired or plan.name == replica.ROUTERS_INIT or any(
                 isinstance(s, routed_txn.SecondRouter) or "route.second" in s.rules or "routerFault" in s.request
                 for s in plan.steps):
             if paired_plans is None:
                 allowed = ((*routed_txn.clients(True), *pinning_cases(), *pooled_clients(replica.ROUTERS))
-                           if layer == "client" else (routed_txn.bootstrap(),))
+                           if layer == "client" else (routed_txn.bootstrap(), *routed_txn.recoveries()))
                 paired_plans = {p.name: p for p in allowed}
             if plan != paired_plans.get(plan.name):
                 raise ValueError(f"invalid two-router schedule in {plan.name}")
@@ -1543,6 +1547,8 @@ def _suites():
     router_transactions = list(routed_txn.histories())
     plans.extend(router_transactions)
     plans.append(routed_txn.bootstrap())
+    router_recovery = list(routed_txn.recoveries())
+    plans.extend(router_recovery)
     maintenance_wire = list(maintenance.histories())
     plans.extend(maintenance_wire)
     plans.extend(placement)
@@ -2136,6 +2142,7 @@ def _suites():
             "router": routed + route_clients,
             "router-transactions": router_transactions + router_transaction_clients,
             "two-routers": [routed_txn.bootstrap(), *paired_router_clients],
+            routed_txn.HANDOFF: [routed_txn.bootstrap(), *router_recovery],
             "pinning": [routed_txn.bootstrap(), *pins],
             "routing-admin": routing_admin_wire + routing_admin_clients,
             "redistribution": changes, "unsharding": [h for h in changes if unshards(h)],

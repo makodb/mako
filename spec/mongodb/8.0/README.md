@@ -259,6 +259,12 @@ for [router and primary counters](interface.md#transaction-accounting-by-role).
 The cases distinguish contact from commit participation and separate
 preparation from execution of the statements.
 
+Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite router-recovery`
+to check [commit recovery](interface.md#commit-recovery-on-another-router)
+in both directions with two live routers. The persistent
+`shard-transaction-recovery` suite also checks the recovery counters
+on a replacement router after an acknowledged transfer.
+
 Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite shard-transactions`.
 Use `durable` or `mongodb` for separate checks. A config shard,
 one private data member and a router share one deployment. Four

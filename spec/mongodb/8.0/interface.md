@@ -359,6 +359,28 @@ At each such sample require no pending prepare and no new prepared
 abort. The model does not require a particular duration, coordinator
 selection or an opportunity to observe the prepared state in flight.
 
+### Commit recovery on another router
+
+After an acknowledged write transaction, explicitly retry its commit
+on the other private router. The [four wire schedules](mongo80/routed_txn.py)
+cover both directions with and without a leading read. Retain the
+session, transaction number and last opaque token. Apply the
+[retry concern](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions/transactions.md#L359-L368)
+with majority acknowledgment and a timeout of 10,000 ms. Require
+success and exactly the original committed contents on each router.
+This exercises a change of destination permitted on
+[commit retry](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions/transactions.md#L665-L672).
+Both routers remain live.
+
+Sample [commitTypes](https://www.mongodb.com/docs/v8.0/reference/command/serverStatus/#mongodb-serverstatus-serverstatus.transactions.commitTypes)
+after the first commit and again after recovery. Bind each listener's
+own counters. Only the receiving router may count one new initiation
+and success under `recoverWithToken`. Its cumulative successful time
+may stay level or increase. Require every other value to remain fixed.
+Apply the same rule to an explicit retry of a two-writer transfer after
+process restart. Take a new baseline on the replacement router before
+the retry. No counters carry across the restart.
+
 ### Interrupting a two-shard commit
 
 The [interruption schedules](mongo80/transfer_restart.py) put a private

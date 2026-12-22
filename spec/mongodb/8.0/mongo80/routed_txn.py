@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, replace
 
-from . import replica, routing, stable_client, transactions
+from . import commit_counts, replica, routing, stable_client, transactions
 from .client import Client
 from .commit_programs import Commits, replace_event
 from .terms import Bind, Contains, Kind, Long, Ref, Step, require
@@ -16,6 +16,8 @@ SAVE = "client.router_token"
 RELEASE = "client.router_finish"
 RULES = frozenset((TOKEN, SEND, PIN, OWNER, SAVE, RELEASE))
 SERVER = Ref("selectedRouter", Kind.POSITIVE)
+RECOVER = "route.recover_elsewhere"
+HANDOFF = "router-recovery"
 
 
 @dataclass(frozen=True)
@@ -30,9 +32,9 @@ def bootstrap():
     return replace(first, name=replica.ROUTERS_INIT, profile=replica.ROUTERS, steps=first.steps + extra)
 
 
-def wire(commit, read_first):
+def wire(commit, read_first, *, label=""):
     """One nonempty transaction, tracking each returned token in order."""
-    suffix = ("publish" if commit else "discard") + ("_read" if read_first else "_write")
+    suffix = label + ("publish" if commit else "discard") + ("_read" if read_first else "_write")
     m = transactions.Transactions("route_" + suffix)
     name = "route_txn_" + suffix
     m.issue({"insert": name, "documents": [{"_id": 1}]})
@@ -58,6 +60,29 @@ def wire(commit, read_first):
 
 def histories():
     return tuple(wire(commit, read_first) for commit in (True, False) for read_first in (True, False))
+
+
+def recovery(second, read_first):
+    """Only a repeated commit changes routers. Check both sets of counters."""
+    require(type(second) is bool and type(read_first) is bool, "router and opening statement")
+    plan = wire(True, read_first, label="recover_" + ("second_" if second else "first_"))
+    *body, commit, read, end = plan.steps
+    require(commit.command == "commitTransaction" and read.command == "find"
+            and end.command == "endSessions", "acknowledged transaction with outside read")
+    request = {**commit.request, "writeConcern": {"w": "majority", "wtimeout": 10000}}
+    retry = replace(commit, request=request, rules=(*commit.rules, RECOVER))
+
+    def at(step, other=False):
+        return SecondRouter(**vars(step)) if second != other else step
+
+    steps = [at(s) for s in (*body, commit, read, commit_counts.recovery(True, original=True))]
+    steps.extend(at(s, True) for s in (commit_counts.recovery(True), retry, commit_counts.recovery(False), read))
+    steps.extend((at(commit_counts.recovery(False, original=True)), at(end, True)))
+    return replace(plan, steps=tuple(steps), profile=replica.ROUTERS)
+
+
+def recoveries():
+    return tuple(recovery(second, read) for second in (False, True) for read in (False, True))
 
 
 def owner(c, pinned):

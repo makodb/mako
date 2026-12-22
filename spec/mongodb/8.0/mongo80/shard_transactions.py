@@ -3,7 +3,7 @@
 from copy import deepcopy
 from dataclasses import replace
 
-from . import owners, replica, routed_txn, routing, transactions
+from . import commit_counts, owners, replica, routed_txn, routing, transactions
 from .client import Client, simple_commands
 from .model import Model
 from .terms import Bind, Kind, Ref, require
@@ -163,7 +163,11 @@ def transfer(first, commit, *, restart=False):
     if commit:
         retry = {**terminal.request, "writeConcern": {"w": "majority", "wtimeout": 10000}}
         rules = (*terminal.rules, REPEAT) + ((RETRY,) if restart else ())
+        if restart:
+            m.steps.append(commit_counts.recovery(True))
         m.steps.append(replace(terminal, rules=rules, request=retry))
+        if restart:
+            m.steps.append(commit_counts.recovery(False))
         for name, shard in shards.items():
             outside(m, name, direct=True, shard=shard)
     if restart:

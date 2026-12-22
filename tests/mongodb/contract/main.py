@@ -139,6 +139,7 @@ def command_line():
                                           "logout",
                                           "encrypted-metadata",
                                           "router-options", "router-transactions", "two-routers", "pinning",
+                                          "router-recovery",
                                           "inspection",
                                           "renames",
                                           "engine-options",
