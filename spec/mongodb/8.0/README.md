@@ -230,10 +230,15 @@ Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suit
 Select `durable` or `mongodb` independently. This [handshake
 test](interface.md#installed-discovery-faults) starts a private control
 client and an application pool. The application name selects only
-the pool. Cases cover a standalone, one replica member and one
-router. The last two reuse the corresponding private bootstrap.
-The seven private peer scripts remain available under `driver-model`
-for isolated checks of callback delivery and logging.
+the pool in the named cases. An insert failure during cancellation
+uses the source's unfiltered command on a private member. Cases
+cover a standalone, one replica member and one router. The last two
+reuse the corresponding private bootstrap. The seven private peer
+scripts remain available under `driver-model` for isolated checks
+of callback delivery and logging. The 19 [installed recovery
+controls](interface.md#installed-recovery-controls) cover handshake,
+monitor and application errors. The default suite retains the
+independent relay histories.
 
 ### Pool events
 

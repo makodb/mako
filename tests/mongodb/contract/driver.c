@@ -858,7 +858,8 @@ int main(int argc, char **argv) {
         }
         const bool pool_actor = pooled && actor == actors;
         if (pooled && !pool_actor && (actor != actors + 1 ||
-            (!bson_has_field(req, "defaultClient") && !bson_has_field(req, "failPointControl")))) return 2;
+            (!bson_has_field(req, "defaultClient") && !bson_has_field(req, "failPointControl") &&
+             !bson_has_field(req, "controlFixture")))) return 2;
         if (pool_actor && pool_control(pool, argv[1], &actor->client, req, &result)) {
             /* Pool lifecycle and publication of the initial discovery events. */
         } else if (!strcmp(text(req, "api"), "mongoc_client_new")) {
@@ -919,7 +920,9 @@ int main(int argc, char **argv) {
             invoke_selected(actor, req, &result);
         }
         monitor.events = NULL;
-        if (pool_actor) pool_collect(pool, req, &events, &result);
+        if (pool_actor || (pooled && bson_has_field(req, "observeIntervalMS"))) {
+            pool_collect(pool, req, &events, &result);
+        }
         if (logs.messages) {
             BSON_APPEND_ARRAY(&result, "logs", &messages);
             logs.messages = NULL;

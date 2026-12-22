@@ -3746,6 +3746,43 @@ Destroy the pool before disabling the point on the control client.
 For entry counts `a` at installation and `b` at disable, require
 integers with `0 ≤ a < b`. The monitor can run again before teardown.
 
+### Installed recovery controls
+
+The [private recovery programs](mongo80/server_recovery.py) use the
+same operation inputs, public calls, callbacks and readback as the
+[relay histories](mongo80/monitor_recovery.py). Derive each control
+from its application, interruption and attempt schedule. Reconcile
+the document, owner and position with the [original C examples](https://github.com/mongodb/mongo-c-driver/tree/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/server_discovery_and_monitoring/unified).
+Use the setup client to prepare the collection and install the fault
+on admin. Destroy the application pool, disable the point, inspect
+the counter and read the collection on that same setup client.
+Keep setup and readback outside the application callback stream.
+
+- For three initial monitor failures and four application command
+  failures, install before creating the named pool. Require the
+  specified unknown or healthy descriptions, native errors, recovery
+  operations and acknowledgments. A failed insert leaves no stored
+  document. An application read timeout leaves the description usable.
+- For four checks on an established monitor, install after the first
+  write. In the [zero timeout case](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/server_discovery_and_monitoring/unified/connectTimeoutMS.json#L1-L221),
+  start the measured 750 ms wait after installation. Require one or
+  two entries before teardown, no unknown transition and a second
+  successful write. The other checks wait for an unknown description
+  before the next write.
+- For four polling cases, wait for discovery before enabling the
+  handshake failure. Require one interrupted application handshake,
+  both overload labels and no dispatched insert.
+- For two simultaneous shutdown failures, a cancellation and a
+  queue of borrowers, arm after the first insert. Check individual
+  application results, retry identities, description counts and all
+  final documents. The [cancellation example](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/server_discovery_and_monitoring/unified/cancel-server-check.json#L87-L101)
+  selects the command without an application filter.
+
+Require exactly the scheduled number of entries except for the
+bounded zero timeout case. Keep socket identities, relay delays,
+overlap and cancellation timing on the separate transport histories.
+No pool event follows solely from a server counter.
+
 ### Pinned router faults
 
 The [targeted operation](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/unified-test-format/unified-test-format.md#L2037-L2063)

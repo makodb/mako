@@ -153,7 +153,8 @@ class MonitorRecovery(unittest.TestCase):
         for site in entry["sites"][-5:]:
             self.assertEqual(obligations.disposition(primary, site), ("open", None))
             self.assertEqual(site["observerHistory"], row["poolObserver"]["history"])
-        self.assertEqual([s["status"] for s in entry["sites"]], ["partial"] + ["modeled"] * 7)
+        self.assertEqual([s["status"] for s in entry["sites"]], ["modeled"] * 8)
+        self.assertEqual(entry["sites"][0]["serverHistory"], "native-" + plan.name)
 
     def test_checkout_failure_follows_discovery_and_requires_both_error_labels(self):
         for suite in model.CHECKOUT:

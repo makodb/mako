@@ -91,14 +91,14 @@ for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
-On contract `5ffb9f8138fa2c48`, all 910 ordinary 8.0 candidates and four conditional
+On contract `cd3467da0e38d1b5`, all 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
 selection and load balancer options on ordinary endpoints have an
 initial mapping. Live load balancing remains a separate profile.
-Of 8,705 individual assertion sites, 4,739 have a complete source mapping,
-120 have a partial check, zero are open, 3,844 are gated and two explicitly
+Of 8,705 individual assertion sites, 4,758 have a complete source mapping,
+101 have a partial check, zero are open, 3,844 are gated and two explicitly
 ignore both result and error. These numbers measure traceability.
 An execution verdict belongs to a specific contract, adapter and profile.
 
@@ -151,6 +151,10 @@ An execution verdict belongs to a specific contract, adapter and profile.
    separately for the initial handshake. Four selection failures and
    three failed heartbeats require the published application filter,
    a rise in the server counter and cleanup after pool destruction.
+   The 19 [recovery programs](../../spec/mongodb/8.0/interface.md#installed-recovery-controls)
+   also check the point placement, entry counts and stored documents.
+   Keep the independent relay and event observers for transport and
+   pool assertions.
 
    The [test-only server controls](../../spec/mongodb/8.0/progress.md#private-server-test-controls)
    have independent startup, counter, selection and failure checks.

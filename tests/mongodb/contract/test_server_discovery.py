@@ -10,21 +10,22 @@ import native_links
 import obligations
 import run
 import sources
-from mongo80 import fail_points, server_discovery as model, server_faults, server_routers
+from mongo80 import fail_points, server_discovery as model, server_faults, server_recovery, server_routers
 from mongo80.terms import Long, Violation, check
 
 
 class DiscoveryControls(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.programs = contract.compile_plans(model.SUITE)
+        cls.suite = contract.compile_plans(model.SUITE)
+        cls.programs = [p for p in cls.suite if (p.suite, p.index) in model.CASES]
 
     def test_source_control_and_app_share_the_same_seed_and_distinct_clients(self):
         self.assertEqual(len(self.programs), 7)
         mapped = {(r["suite"], r["testIndex"]): r for r in sources.rows("unified")
                   if native_links.family(r) is model}
         self.assertEqual(set(mapped), native_links.discovery().keys())
-        for p in self.programs:
+        for p in self.suite:
             row = mapped[p.suite + ".json", p.index]
             self.assertEqual(row["serverFault"]["history"], p.name)
             primary = dict(row)
@@ -32,6 +33,8 @@ class DiscoveryControls(unittest.TestCase):
             source = {"kind": "success", "subject": "failPoint", "path": row["serverFault"]["path"]}
             self.assertEqual(obligations.disposition(primary, source), ("partial", "faultPlacement"))
             self.assertEqual(row["operations"][p.position], "failPoint")
+            if (p.suite, p.index) in server_recovery.CASES:
+                continue
             self.assertEqual(p.steps[0], replace(server_faults.actor(), rules=p.steps[0].rules))
             install, disable = (s for s in p.steps if model.CONTROL in s.rules)
             self.assertEqual(install, p.steps[5])
@@ -56,16 +59,57 @@ class DiscoveryControls(unittest.TestCase):
                 self.assertEqual(options["heartbeatFrequencyMS"], ["500"])
 
     def test_exact_profile_and_preflight_required_even_for_one_case(self):
-        for p in self.programs:
+        for p in self.suite:
             expected = {server_faults.PROFILE: [server_faults.bootstrap()],
                         server_routers.PROFILE: [server_routers.bootstrap()], fail_points.PROFILE: []}
             self.assertEqual(run.selected(model.SUITE, p.name), [*expected[p.profile], p])
             with self.assertRaisesRegex(ValueError, "unreviewed server fault"):
                 driver.connection_string(27131, replace(p, steps=p.steps[:-1]), None)
             with self.assertRaisesRegex(ValueError, "unreviewed server fault"):
-                driver.connection_string(27131, replace(p, retry_writes=True), None)
+                driver.connection_string(27131, replace(p, retry_writes=not p.retry_writes), None)
         groups = list(run.deployments(run.selected(model.SUITE, None)))
-        self.assertEqual(sum(len(group) for _, group in groups), len(self.programs) + 2)
+        self.assertEqual(sum(len(group) for _, group in groups), len(self.suite) + 2)
+
+    def test_recovery_lifetime_preserves_public_observations_without_a_relay(self):
+        cases = server_recovery.CASES
+        self.assertEqual(len(cases), 19)
+        for p in self.suite:
+            if (p.suite, p.index) not in cases:
+                continue
+            source = cases[p.suite, p.index]
+            steps = p.steps
+            arm, off = [i for i, s in enumerate(steps) if s.request.get("failPointControl")]
+            self.assertEqual((steps[1].command, steps[-1].command), (source.steps[0].command, "find"))
+            for i in (1, arm, off, len(steps) - 1):
+                self.assertEqual(steps[i].request["clientSlot"], 1)
+            self.assertEqual(steps[-1].expect, source.steps[-1].expect)
+            self.assertEqual(off, len(steps) - 2)
+            self.assertEqual(steps[off - 1].request["api"], "mongoc_client_pool_destroy")
+            if source.after_insert:
+                self.assertEqual(steps[arm - 1].command, "insert")
+            elif source.checkout:
+                self.assertEqual(steps[arm - 1].request["api"], "mongoc_client_pool_pop")
+            else:
+                self.assertEqual(steps[arm + 1].request["api"], "mongoc_client_pool_new_with_error")
+            snapshot, = (s for s in steps if s.request.get("snapshotMonitor"))
+            self.assertEqual(snapshot.expect.fields,
+                             {k: v for k, v in source.steps[-3].expect.fields.items() if k not in server_recovery.RELAY})
+            query = parse_qs(urlparse(driver.connection_string(27131, p, None)).query)
+            self.assertEqual(query["retryWrites"], [str(source.retry_writes).lower()])
+            self.assertEqual(query["appName"], [source.application])
+            self.assertEqual("maxPoolSize" in query, source.queued)
+            self.assertEqual("serverMonitoringMode" in query, source.checkout)
+            self.assertEqual("socketTimeoutMS" in query, bool(source.socket_ms))
+            env = {server_faults.BASE: 2}
+            count = steps[off].expect.fields["reply"].fields["count"]
+            check(count, 2 + source.times, env)
+            for wrong in (2, 3 + source.times):
+                with self.assertRaises(Violation):
+                    check(count, wrong, env)
+            if source.connect_ms == 0:
+                self.assertEqual(steps[arm].request["observeIntervalMS"], 750)
+                self.assertNotIn("observeIntervalMS", steps[arm - 1].request)
+                check(count, 3, env)
 
     def test_unbounded_monitor_counts_still_require_one_new_entry(self):
         install, disable = (s for s in self.programs[0].steps if model.CONTROL in s.rules)

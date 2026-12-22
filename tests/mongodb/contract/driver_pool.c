@@ -607,6 +607,12 @@ void pool_collect(pool_observer_t *state, const bson_t *request, bson_t *events,
         if (!state->monitor_recovery) exit(2);
         int64_t elapsed = observe_interval(state, positive_option(request, "observeIntervalMS", 2000));
         BSON_APPEND_INT64(result, "elapsedMS", elapsed);
+        if (bson_has_field(request, "failPointControl")) {
+            /* The timed wait belongs to the controller. Keep the application's
+             * events and logs until the next application call. */
+            pthread_mutex_unlock(&state->lock);
+            return;
+        }
     }
     if (!bson_concat(events, &state->started)) exit(2);
     bson_reinit(&state->started);

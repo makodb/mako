@@ -386,7 +386,8 @@ def command_timeout(plan):
 
 def connection_string(port, plan, trust):
     if (type(plan) is server_faults.Native or plan.profile in (server_faults.PROFILE, server_routers.PROFILE) or
-            any({"failPointControl", "defaultClient", "observeServerReplies", "poolOptions"}.intersection(s.request)
+            any({"failPointControl", "defaultClient", "observeServerReplies", "poolOptions",
+                 "controlFixture"}.intersection(s.request)
                 or s.command == "configureFailPoint" for s in plan.steps)):
         import contract
         import contract_export
@@ -405,10 +406,11 @@ def connection_string(port, plan, trust):
                 port = port[0]
             if type(port) is not int or not 0 < port < 65536:
                 raise ValueError("discovery needs a private port")
-            options = plan.steps[1].request["poolOptions"]
+            options, = (s.request["poolOptions"] for s in plan.steps if "poolOptions" in s.request)
+            options = {"retryWrites": plan.retry_writes, "retryReads": plan.retry_reads, **options}
             encoded = "&".join(k + "=" + (str(v).lower() if type(v) is bool else quote(str(v), safe=""))
                                for k, v in options.items())
-            return f"mongodb://127.0.0.1:{port}/?retryWrites=false&retryReads=false&{encoded}"
+            return f"mongodb://127.0.0.1:{port}/?{encoded}"
     if any({"pairedCall", "queuedCalls"}.intersection(s.request) for s in plan.steps):
         if type(plan) is not monitor_recovery.Recovery or plan not in monitor_recovery.histories():
             raise ValueError("unreviewed pool borrowers")
@@ -581,7 +583,8 @@ def invoke(binary, port, plan, *, trust=None, rtt=None):
                 topology_logs.Journal, monitor_recovery.Recovery, primary_change.Election):
             args.append("--pool")
         env = build_driver.env()
-        if type(plan) in (heartbeat_modes.Monitor, monitor_recovery.Recovery, primary_change.Election):
+        if server_discovery.matches(plan) or type(plan) in (
+                heartbeat_modes.Monitor, monitor_recovery.Recovery, primary_change.Election):
             # The published cases require a non-serverless process.
             for key in ("AWS_EXECUTION_ENV", "AWS_LAMBDA_RUNTIME_API", "VERCEL", "FUNCTIONS_WORKER_RUNTIME", "K_SERVICE"):
                 env.pop(key, None)

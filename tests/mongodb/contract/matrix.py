@@ -346,7 +346,7 @@ def markdown(report):
            "transactions on two private routers. Two equivalent runner examples share declared histories.")
     yield ""
     yield (f"The [discovery fault suite](README.md#discovery-faults) runs {len(report['discoveryFaults'])} "
-           "pool programs with a separate control client. Each checks that at least one handshake hit the fault.")
+           "pool programs with a separate control client. Each checks installation, entry counts and cleanup.")
     yield ""
     yield (f"The separate [pool event suite](README.md#pool-events) covers {len(report['poolEvents'])} "
            "published cases with a second driver. Run it explicitly. The default deployment "

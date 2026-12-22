@@ -3,7 +3,7 @@
 from dataclasses import replace
 
 from . import fail_points, heartbeat_outage, replica, selection_logs, selection_outage, server_faults, server_routers
-from . import topology_logs
+from . import server_recovery, topology_logs
 from .terms import Advanced, Bind, Kind, Ref, require
 
 
@@ -19,7 +19,15 @@ CASES = {(selection_logs.ROOT + c.suite, c.index): c for c in selection_outage.C
 CASES.update({(topology_logs.ROOT + c.suite, 2): c for c in heartbeat_outage.CASES})
 
 
+def profile(key):
+    if key in server_recovery.CASES:
+        return server_recovery.profile(server_recovery.CASES[key])
+    return PROFILES[CASES[key].suite]
+
+
 def compile_program(suite, index):
+    if (suite, index) in server_recovery.CASES:
+        return server_recovery.compile_program(suite, index)
     case = CASES[suite, index]
     plan, _ = case.compile()
     heartbeat = type(case) is heartbeat_outage.Case
@@ -56,9 +64,12 @@ def compile_program(suite, index):
 
 
 def histories():
-    for key in CASES:
+    for key in (*CASES, *server_recovery.CASES):
         yield compile_program(*key)
 
 
 def matches(program):
-    return type(program) is server_faults.Native and (program.suite, program.index) in CASES
+    if type(program) is not server_faults.Native:
+        return False
+    key = program.suite, program.index
+    return key in CASES or key in server_recovery.CASES
