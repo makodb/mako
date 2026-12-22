@@ -1831,7 +1831,7 @@ def _suites():
             "engine-options": [*engine_options_wire, *engine_options_clients, engine_options_restart],
             "ttl-removal": [removal],
             "series-routing": routed_series + routed_series_clients,
-            "voters": voter_wire + voter_clients,
+            "voters": voter_wire + voter_clients + [p for p in selection_messages if p.profile == replica.VOTERS],
             "no-scripting": disabled_wire + disabled_clients,
             "proximity": proximity_wire + proximity_clients + [proximity_restart],
             "regions": regions_wire + regions_clients + [regions_restart],
