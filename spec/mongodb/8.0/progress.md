@@ -7163,6 +7163,24 @@ the independent MongoDB 8.0.38 audit 19.359. These schedules do not
 force every legal continuation. The offline counterexamples check
 the distinction between buffered, partial and rejected replies.
 
+### Faster offline iteration
+
+Commits `7f0a78183` and `2f0d8e6fc` retain full verification before
+a deployment and let `check --module` select a diagnostic subset by
+exact name. Under `63f7a7ed12ad1001`, digest verification for all
+3,893 histories after compilation took 3.097 seconds in a sample run.
+The previous sample took 7.119 seconds. Four router option tests
+completed in 1.478 seconds including Python startup. The two cursor
+outage modules passed 13 tests in 12.158 seconds including startup.
+Tests that use the whole registry still incur compilation time.
+
+The parallel C adapter build produced the same 350,744 bytes as the
+serial compiler invocation. The paired local timings were 0.753 and
+2.485 seconds. With this build path, 1,690 offline tests passed in
+9.604 seconds using six workers and 58.102 seconds serially. Separate
+preparation took 10.810 and 11.147 seconds. These timings exclude
+container startup and vary with host load.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
