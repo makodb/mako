@@ -108,7 +108,13 @@ impl DocumentTransaction<'_> {
     ) -> Result<Migration> {
         let lower = map.point(index, "min")?.clone();
         let upper = map.point(index, "max")?.clone();
-        self.prepare_slice(s, map, index, lower, upper)
+        let migration = self.prepare_slice(s, map, index, lower, upper)?;
+        // moveChunk requires pre-existing indexes. moveRange can build
+        // them when creating the collection on a fresh recipient.
+        if migration.copy.needs_initial_indexes() {
+            return Err(unsupported());
+        }
+        Ok(migration)
     }
 
     /// The bounded copy is below the default range-size threshold. A
@@ -173,9 +179,6 @@ impl DocumentTransaction<'_> {
             return Err(unsupported());
         }
         let (previous, rows) = self.range_contents(s, &map, index, &lower, &upper)?;
-        if previous.is_empty() && !meta.indexes.is_empty() {
-            return Err(unsupported());
-        }
         Ok(Migration {
             copy: Image::transfer(map.ns()?, &meta, previous, rows)?,
             map,

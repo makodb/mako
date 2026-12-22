@@ -68,6 +68,10 @@ impl Image {
         })
     }
 
+    pub(in crate::storage::routing) fn needs_initial_indexes(&self) -> bool {
+        self.previous.is_empty() && !self.indexes.is_empty()
+    }
+
     pub(crate) fn document(&self) -> Result<Document> {
         let documents = self
             .rows

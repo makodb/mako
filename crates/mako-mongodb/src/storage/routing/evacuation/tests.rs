@@ -325,6 +325,60 @@ fn receiver_rejects_a_name_collision_and_an_altered_retry() -> Result<()> {
 }
 
 #[test]
+fn first_manual_interval_carries_indexes_and_rechecks_their_identity() -> Result<()> {
+    let store = Store::in_memory_config()?;
+    let mut worker = store.attach_worker()?;
+    let source = movement::Source {
+        db: "shop",
+        coll: "items",
+        owner: "east",
+        peer: PEER,
+    };
+    let index = crate::index_spec::normalize(&doc! {"name":"values","key":{"value":1}})?;
+    store.transaction(&mut worker, |tx| {
+        setup(tx)?;
+        tx.build_placement_index("shop", "items", &index)
+    })?;
+    let prepare = |tx: &mut DocumentTransaction<'_>, lower: i32, upper: i32| {
+        let map = ChunkMap::load(tx, "shop.items", false)?;
+        tx.prepare_interval(
+            &source,
+            map,
+            Some(&doc! {"_id":lower}),
+            Some(&doc! {"_id":upper}),
+        )
+    };
+    let migration = store.read_transaction(&mut worker, |tx| {
+        let map = ChunkMap::load(tx, "shop.items", false)?;
+        assert!(matches!(tx.prepare_range(&source, map, 0), Err(e) if e.code == 115));
+        let empty = prepare(tx, 0, 4)?;
+        assert!(empty.copy.rows.is_empty());
+        let selected = prepare(tx, 4, 5)?;
+        assert_eq!(selected.copy.rows.len(), 1);
+        assert_eq!(selected.copy.indexes, empty.copy.indexes);
+        assert_eq!(selected.copy.indexes, [index]);
+        Ok(selected)
+    })?;
+    let second = crate::index_spec::normalize(&doc! {"name":"extra","key":{"other":-1}})?;
+    store.transaction(&mut worker, |tx| {
+        tx.build_placement_index("shop", "items", &second)
+    })?;
+    let stale = store.transaction(&mut worker, |tx| {
+        tx.publish_range(&source, &migration, None)
+    });
+    assert_eq!(stale.unwrap_err().code, 117);
+    store.transaction(&mut worker, |tx| {
+        assert_eq!(ChunkMap::load(tx, "shop.items", false)?.chunks.len(), 1);
+        assert_eq!(tx.bounded_rows("shop", "items")?.len(), 3);
+        let retry = prepare(tx, 4, 5)?;
+        assert_eq!(retry.copy.indexes.len(), 2);
+        tx.publish_range(&source, &retry, None)?;
+        assert_eq!(tx.bounded_rows("shop", "items")?.len(), 2);
+        Ok(())
+    })
+}
+
+#[test]
 fn manual_permission_is_checked_before_copy_and_at_publication() -> Result<()> {
     use crate::router::balancing::Change;
 
