@@ -86,17 +86,18 @@ describe the implementation we inherited. They carry no conformance credit.
 
 ## Current review cycle
 
-Use the [full checkpoint through router pinning](../../spec/mongodb/8.0/progress.md#full-checkpoint-through-router-pinning)
+Use the [full checkpoint through change streams and metadata diagnostics](../../spec/mongodb/8.0/progress.md#full-checkpoint-through-change-streams-and-metadata-diagnostics)
 for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
-On contract `848f8ab40ebfe8a7`, 688 of 910 ordinary 8.0 candidates and four conditional
+On contract `3147d068a64c1a81`, 745 of 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
-sessions, retryable reads and writes, backpressure, transactions and read/write concerns
+sessions, retryable reads and writes, backpressure, transactions, change
+streams and read/write concerns
 have an initial mapping.
-Of 8,705 individual assertion sites, 3,121 have a complete source mapping,
-356 have a partial check, 1,382 are open, 3,844 are gated and two explicitly
+Of 8,705 individual assertion sites, 3,423 have a complete source mapping,
+377 have a partial check, 1,059 are open, 3,844 are gated and two explicitly
 ignore both result and error. These numbers measure traceability.
 An execution verdict belongs to a specific contract, adapter and profile.
 
@@ -109,9 +110,13 @@ An execution verdict belongs to a specific contract, adapter and profile.
 2. **Track state across calls.** Extend change stream resumption, cursor
    ownership, router selection, [backpressure](../../spec/mongodb/8.0/interface.md#client-backpressure)
    and [transaction pinning](../../spec/mongodb/8.0/interface.md#published-pin-transitions).
-   The two-address profile now exercises all 66 ordinary pinning programs.
-   It uses one transaction participant. Multiple participants, server fault
+   The two-address profile exercises all 66 ordinary pinning programs
+   with one transaction participant. Multiple participants, server fault
    installation and independent router loss still need dedicated histories.
+   The 67 ordinary change stream cases include resumption, document paths,
+   catalog notifications and a routed shardCollection event. Of 537
+   assertion sites, 21 remain partial and 154 are gated. Extend fault
+   installation, cross-shard ordering and recovery at topology changes.
    Separate pre-dispatch failure, reply loss after execution and an error
    in an otherwise successful reply. Check the recovered state in each
    applicable profile. A relay tests a fault at the client boundary.
@@ -122,8 +127,8 @@ An execution verdict belongs to a specific contract, adapter and profile.
    Keep missing optional helpers, unavailable event streams and gated
    deployments visible.
 
-   At this checkpoint 222 ordinary cases still need a witness. These
-   comprise 58 logging and monitoring cases, 57 change streams, 52 unified
+   At this checkpoint 165 ordinary cases still need a witness. These
+   comprise 58 logging and monitoring cases, 52 unified
    runner cases, 43 server discovery and monitoring cases, ten server
    selection cases and two load balancer cases. A runner conformance test
    can validate the test harness without establishing a server guarantee.
@@ -131,7 +136,10 @@ An execution verdict belongs to a specific contract, adapter and profile.
    pinned text or code. Preserve both directions of immediate compaction
    changes. A later successful run does not resolve
    ambiguous timing. Publish new full checks with outstanding issues by
-   profile before making a release decision.
+   profile before making a release decision. The metadata diagnostic
+   model covers 13 of 18 published inconsistency types with offline
+   catalogs. Keep the five other types and live damaged-catalog
+   fixtures visible as separate work.
 
 ## Working cadence
 

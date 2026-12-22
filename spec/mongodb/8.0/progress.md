@@ -4629,6 +4629,51 @@ checks resuming after the event and suppression on an ordinary watch.
 A wider Rust test exposed an existing failure of checkMetadataConsistency
 on a damaged routing table, reproduced at the preceding commit.
 
+### Full checkpoint through change streams and metadata diagnostics
+
+Contract `3147d068a64c1a81` at `0f14f6ffc` pins 1,331 documents and
+libmongoc 2.6.1. The offline model classifies 13 of 18 published
+inconsistency types. Five still need models. The deployment case checks
+a healthy catalog. The damaged catalogs are synthetic inputs to the
+offline model and targeted Rust tests.
+
+Router diagnostics and their own cursors stay local when the catalog
+cannot route ordinary reads. Owner and session checks still apply.
+Nested overlaps preserve the greatest upper bound seen so far. The 47
+focused Rust tests passed, including the previously failing damaged
+catalog case. The full runs used tree `9e6517669b01` and adapter
+`520144406447d1fe`. The sole difference from `adbcf1396` is a test fixture
+that creates the third chunk through a split. No profile was blocked.
+
+- Memory passed 2,509 applicable histories and 20,563 steps in
+  415.989 seconds. There were 49 exclusions, 160 extra bootstraps,
+  65 mandatory rules under review and 19 other questions.
+- Durable Mako passed 2,573 histories and 21,513 steps in 431.864
+  seconds. There were 175 extra bootstraps, 66 mandatory rules under
+  review and 20 other questions.
+- MongoDB 8.0.38 passed 2,454 of 2,573 histories and 21,185 of
+  21,513 steps in 671.781 seconds. All 119 failures involve at least
+  one of 61 mandatory rules under review. The remaining 209 dependent
+  steps could not run. There were 175 extra bootstraps, 66 mandatory
+  rules under review and 20 other questions.
+- The C driver ran 114 programs in 19.437 seconds, including 12.383
+  seconds of shared preparation. All 16 local programs and 91 of 98
+  private peer cases passed. Seven failures cover ordered batch
+  termination, the exhaust flag and three metadata obligations.
+
+Both Mako profiles retain the source review gate. The 745 ordinary
+cases with a named history and four conditional cases include 67
+ordinary change stream cases. The 8,705 assertion sites include
+3,423 modeled, 377 partial, 1,059 open, 3,844 gated and two ignored.
+
+### Duplicate monitoring sources
+
+Contract `a5a7742fdfd7ab98` checks byte equality before linking 16
+republished monitoring cases to existing histories. This adds 72
+modeled assertions and one partial assertion for the installation
+of a server fault. The read and peer programs retain their original
+execution boundaries. All 1,236 offline checks passed.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
