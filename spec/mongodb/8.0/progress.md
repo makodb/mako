@@ -7131,6 +7131,22 @@ running 70/70 tests in 2.59 seconds after compilation. Its list
 contributes to the harness digest. These Rust checks provide no
 interface verdict. The offline gate passed 1,675 checks.
 
+### A missing owner before C cursor iteration
+
+Commit `ae89d66dd` specified three libmongoc schedules. The first
+run stopped at the direct flush in all three. A standalone command
+helper incorrectly prohibited a read preference on a direct replica
+connection. Commit `9d9a33ffb` applied the [single topology rule](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-selection/server-selection.md#L794-L810)
+and the pinned C command assembly rules. The caller supplies a bare
+command and the monitor must observe the driver's preference.
+
+On `4fb7ad8cb038ad79`, all 1,681 offline tests passed. The six
+histories including bootstraps passed all 101 steps per deployment.
+Memory took 0.290 seconds, durable storage 0.283 and the independent
+MongoDB 8.0.38 audit 19.153. The three programs cover omission,
+explicit denial and permission for partial results. Only the last
+permits iteration through both marked batches.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
