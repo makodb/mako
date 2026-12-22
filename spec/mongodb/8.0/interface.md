@@ -4637,9 +4637,15 @@ command. Require a local failure with a message, domain and code.
 
 For the five installation assertions, run the [control programs](mongo80/server_log_controls.py)
 on separate private standalone processes. Preserve each published
-control document and application name. Match the command filter with
-a single numeric placeholder and no other arguments. This probe
-contains no user, credentials, mechanism or conversation data.
+control document and application name. Preserve command field order,
+names and BSON types, including the required
+[user](https://www.mongodb.com/docs/v8.0/reference/command/createUser/)
+and [update target](https://www.mongodb.com/docs/v8.0/reference/command/updateUser/)
+strings. Use an inert subject and encoded marker, conversation zero
+and a role-free disposable account with a runtime-only password.
+No credential appears in a history or report. These command shapes
+come from the network error examples. A command name alone lacks
+the required arguments and need not reach the configured failure.
 Require a redacted start, a socket failure for the same request ID
 and one additional server entry at cleanup. Keep the operation and
 structured log assertions on the marker-bearing peer programs.

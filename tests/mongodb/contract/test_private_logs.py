@@ -5,9 +5,10 @@ from urllib.parse import parse_qs, urlparse
 import contract
 import contract_export
 import driver
+import native_links
 import sources
 from mongo80 import command_logs, private_logs, server_log_controls
-from mongo80.terms import Long, Unsupported, Violation, check
+from mongo80.terms import FreshPassword, Long, Unsupported, Violation, check
 
 
 class PrivateLogs(unittest.TestCase):
@@ -19,7 +20,16 @@ class PrivateLogs(unittest.TestCase):
             command = server_log_controls.CASES[p.index]
             self.assertTrue(owner.request["defaultClient"])
             self.assertEqual([s.request["clientSlot"] for s in (arm, off)], [1, 1])
-            self.assertEqual(probe.request["command"], {command: 1})
+            body = probe.request["command"]
+            self.assertEqual(next(iter(body)), command)
+            if command in ("createUser", "updateUser"):
+                self.assertEqual(body, {command: "filter_probe", "pwd": FreshPassword(), "roles": []})
+            elif command == "authenticate":
+                self.assertEqual(body, {command: 1, "mechanism": "MONGODB-X509", "user": "CN=contract"})
+            else:
+                import base64
+                self.assertEqual(base64.b64decode(body["payload"]), b"inert")
+                self.assertEqual(body.get("conversationId"), 0 if command == "saslContinue" else None)
             settings = arm.request["command"]["data"]
             self.assertEqual(settings["failCommands"], [command])
             self.assertIs(settings["closeConnection"], True)
@@ -36,6 +46,23 @@ class PrivateLogs(unittest.TestCase):
             changed = replace(probe, request={**probe.request, "command": {command: "different"}})
             with self.assertRaisesRegex(ValueError, "unreviewed server fault"):
                 driver.connection_string(27131, replace(p, steps=(owner, arm, changed, off)), None)
+
+    def test_log_controls_reject_incomplete_or_retyped_arguments(self):
+        for p in server_log_controls.histories():
+            command = server_log_controls.CASES[p.index]
+            body = dict(p.steps[2].request["command"])
+            if "pwd" in body:
+                body["pwd"] = "example"
+            op = {"name": "runCommand", "object": "database", "expectError": {"isClientError": True},
+                  "arguments": {"commandName": command, "command": body}}
+            native_links.log_probe(op, p)
+            op["arguments"]["command"] = {command: 1}
+            with self.assertRaises((KeyError, ValueError)):
+                native_links.log_probe(op, p)
+            if "conversationId" in body:
+                op["arguments"]["command"] = dict(body, conversationId=False)
+                with self.assertRaises(ValueError):
+                    native_links.log_probe(op, p)
 
     def test_peer_only_and_gate_assignments(self):
         names = {c.name for c in private_logs.CASES}

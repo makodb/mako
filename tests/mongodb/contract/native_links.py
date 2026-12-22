@@ -1,12 +1,14 @@
 """Check the extra server witness against the same published case as the C program."""
 
 import json
+from base64 import b64decode
 from functools import cache
 
 from mongo80 import concern_errors, concern_files, fail_points, grid_retries, overload, overload_txn
 from mongo80 import runner_watches, server_log_controls, server_watch, watch_programs, watch_resume
 from mongo80 import pinning, server_commit, server_crud, server_discovery, server_implicit, server_recovery, server_routers
 from mongo80 import retry_client_bulk, retry_writes, server_concern, server_faults as model, server_retries, server_writes
+from mongo80.terms import FreshPassword
 
 
 @cache
@@ -121,6 +123,32 @@ def binding(row):
             "path": f"/tests/{row['testIndex']}/operations/{ops.index(op)}"}
 
 
+def log_probe(op, program):
+    """Audit the published argument types before replacing opaque values."""
+    command = server_log_controls.CASES[program.index]
+    args = op["arguments"]
+    body = dict(args["command"])
+    if (args["commandName"] != command or next(iter(body)) != command
+            or op["object"] != "database" or op["name"] != "runCommand"
+            or op["expectError"] != {"isClientError": True}):
+        raise ValueError("unexpected log control operation")
+    if command == "authenticate":
+        if not body["user"].startswith("CN="):
+            raise ValueError("expected a subject name")
+        body["user"] = "CN=contract"
+    elif command in ("saslStart", "saslContinue"):
+        if not b64decode(body["payload"], validate=True):
+            raise ValueError("expected a nonempty encoded test marker")
+        body["payload"] = "aW5lcnQ="
+    else:
+        if any(type(body[k]) is not str or not body[k] for k in (command, "pwd")):
+            raise ValueError("missing user or password marker")
+        body[command], body["pwd"] = "filter_probe", FreshPassword()
+    probe = program.steps[2].request["command"]
+    if list(body.items()) != list(probe.items()) or any(type(body[k]) is not type(probe[k]) for k in body):
+        raise ValueError("published filter probe changed")
+
+
 def describe(row, program, data=None):
     link = binding(row)
     standalone = row["suite"].startswith((concern_errors.PREFIX, server_crud.PREFIX, server_log_controls.SUITE))
@@ -147,6 +175,9 @@ def describe(row, program, data=None):
             or disable.request["command"] != model.disable(install.request["command"])):
         raise ValueError("server control must disable on the designated client")
     if data is not None:
+        if suite == server_log_controls.SUITE:
+            _, source_probe = data["tests"][program.index]["operations"]
+            log_probe(source_probe, program)
         if suite.startswith(server_crud.PREFIX):
             database, options = server_crud.setup(suite.removeprefix(server_crud.PREFIX))
             client, = [e["client"] for e in data["createEntities"] if "client" in e]
