@@ -1,4 +1,4 @@
-from contextlib import nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
 import signal
@@ -20,6 +20,7 @@ def deployment(target="durable"):
     pair = targets.Deployment(target, Path("ordinary"), Path("private"), replica.SHARDS)
     pair.endpoint = targets.Endpoint(Mock(), 30001, router_port=30002)
     pair.shard = targets.Endpoint(Mock(), 30003)
+    pair.shard_stack = pair.stack.enter_context(ExitStack())
     for p in (pair.endpoint, pair.shard):
         p.proc.poll.return_value = None
         def wait(timeout, proc=p.proc):
@@ -94,6 +95,24 @@ class OneMemberRestart(unittest.TestCase):
                                       replica.SHARDS, killed.port))
                     self.assertEqual(start.call_args.kwargs.get("data_member", False), data)
                     self.assertEqual(start.call_args.kwargs["peer_port"], survivor.port)
+
+    def test_mongos_drains_with_the_replacement_data_member_still_available(self):
+        events = []
+        pair = deployment("mongodb")
+        pair.router_stack = pair.stack.enter_context(ExitStack())
+        pair.router_stack.callback(events.append, "router")
+
+        @contextmanager
+        def replacement(*args, **kwargs):
+            try:
+                yield targets.Endpoint(Mock(), 30003)
+            finally:
+                events.append("data")
+
+        with pair.stack, patch.object(targets, "server", replacement):
+            pair.reopen_member("data")
+            self.assertEqual(events, [])
+        self.assertEqual(events, ["router", "data"])
 
     def test_fail_closed_before_kill_and_before_continuing(self):
         for which in ("other", "both", None):

@@ -188,7 +188,10 @@ class Deployment:
             self.target, self._config_program(replica_port), config_dir, self.profile, replica_port, peer_port=port))
         if port in (self.port, self.endpoint.router_port):
             raise RuntimeError("data member needs its own endpoint")
-        self.shard = self.stack.enter_context(server(
+        # Keep every lifetime of the data member below the router in the
+        # shutdown stack, even when only that member is replaced.
+        self.shard_stack = self.stack.enter_context(ExitStack())
+        self.shard = self.shard_stack.enter_context(server(
             self.target, self.binary, shard_dir, self.profile, port, peer_port=self.port, data_member=True))
         if self.data_port != port:
             raise RuntimeError("unexpected data member endpoint")
@@ -268,7 +271,7 @@ class Deployment:
             raise ValueError("data member recovery requires an interrupted persistent process")
         port = self.data_port
         try:
-            self.shard = self.stack.enter_context(server(
+            self.shard = self.shard_stack.enter_context(server(
                 self.target, self.binary, self.data / "shard", self.profile, port,
                 peer_port=self.port, data_member=True))
         except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as error:

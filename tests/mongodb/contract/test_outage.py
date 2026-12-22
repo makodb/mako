@@ -80,6 +80,7 @@ class OutageTests(unittest.TestCase):
         deployment = targets.Deployment("durable", Path("member"), Path("stores"), replica.SHARDS)
         deployment.endpoint = targets.Endpoint(Mock(), 22051, router_port=22052)
         deployment.shard = targets.Endpoint(Mock(), 22053)
+        deployment.shard_stack = deployment.stack.enter_context(targets.ExitStack())
         proc = deployment.shard.proc
         proc.poll.side_effect = (None, -signal.SIGKILL)
         proc.wait.return_value = -signal.SIGKILL
