@@ -5549,6 +5549,24 @@ on each independent target. Memory Mako took 8.881 seconds, durable
 Mako 8.406 seconds and MongoDB 17.664 seconds. No profile was blocked.
 Keep the optional connection identifier checks separate.
 
+### Recovery with installed discovery faults
+
+The [19 recovery histories](mongo80/server_recovery.py) at
+`03fe8782f` added monitor, application and concurrent operations.
+The first polling adapter could install the fault before the
+driver's separate round-trip monitor connected. At `12e06e005`,
+contract `fc66fce1195b3ba7` requires proof of the initial poll
+before installation. The four polling programs use a passive
+observer, require exactly three application sockets and retain
+the one-entry requirement. The lock contains 3,075 histories.
+All 1,415 offline tests passed.
+
+The entire `discovery-faults` suite passed 28 histories and 387
+steps per target. Memory Mako took 36.336 seconds, durable Mako
+34.710 seconds and independent MongoDB validation 56.922 seconds.
+The separate CMAP, timing and socket assertions retain their
+own witnesses and limitations.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
