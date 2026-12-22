@@ -52,6 +52,7 @@ pub(crate) use deletion::DeleteCursor;
 mod collection_validation;
 mod index_build;
 mod index_drop;
+pub(crate) use index_drop::DropScope;
 mod index_modify;
 #[cfg(test)]
 mod index_multikey;

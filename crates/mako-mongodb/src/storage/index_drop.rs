@@ -3,6 +3,65 @@
 use super::*;
 use crate::index_command::Selection;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum DropScope {
+    Both,
+    Local,
+    Peer,
+}
+
+fn inconsistent() -> Error {
+    Error::unsupported("Paired index removal requires compatible ready catalogs")
+}
+
+/// Only the selected index may be missing. In particular, a key must
+/// identify exactly one definition in the union of the two catalogs.
+fn drop_scope(
+    local: &BTreeMap<String, Document>,
+    peer: &BTreeMap<String, Document>,
+    selection: &Selection,
+) -> Result<DropScope> {
+    if local == peer {
+        return Ok(DropScope::Both);
+    }
+    let (full, partial, scope) = if local.len() > peer.len() {
+        (local, peer, DropScope::Local)
+    } else {
+        (peer, local, DropScope::Peer)
+    };
+    if full.len() != partial.len() + 1
+        || !partial
+            .iter()
+            .all(|(name, spec)| full.get(name) == Some(spec))
+    {
+        return Err(inconsistent());
+    }
+    let (name, spec) = full
+        .iter()
+        .find(|(n, _)| !partial.contains_key(*n))
+        .ok_or_else(inconsistent)?;
+    if name == "_id_"
+        || name == "*"
+        || spec.get_str("name") != Ok(name.as_str())
+        || !routing::evacuation::supported_index(spec)
+    {
+        return Err(inconsistent());
+    }
+    match selection {
+        Selection::Name(selected) if selected == name => {}
+        Selection::Key(selected) => {
+            for (other, definition) in full {
+                let key = definition.get_document("key").map_err(|_| inconsistent())?;
+                if crate::compare::compare_documents(selected, key)?.is_eq() != (name == other) {
+                    return Err(inconsistent());
+                }
+            }
+        }
+        _ => return Err(inconsistent()),
+    }
+    Ok(scope)
+}
+
 fn names(metadata: &Collection, selection: &Selection) -> Result<Vec<String>> {
     Ok(match selection {
         Selection::Name(name) => vec![name.clone()],
@@ -101,34 +160,31 @@ fn ready_indexes(
 }
 
 impl DocumentTransaction<'_> {
-    /// Validate the same ordinary ready catalog on both owners in the
-    /// transaction that resolves the selection and changes this catalog.
+    /// Resolve the owners in the same transaction as any local removal.
     pub(crate) fn verify_drop_catalog(
         &mut self,
         db: &str,
         coll: &str,
         uuid: bson::Uuid,
         peer: &BTreeMap<String, Document>,
-    ) -> Result<()> {
-        let matches = self.lookup_collection(db, coll)?.is_some_and(|meta| {
-            meta.uuid == uuid
-                && peer.len() == meta.indexes.len() + 1
-                && peer.get("_id_") == Some(&meta.identifier_spec())
-                && meta.indexes.iter().all(|index| {
-                    index.build.is_none()
-                        && routing::evacuation::supported_index(&index.spec)
-                        && index
-                            .spec
-                            .get_str("name")
-                            .is_ok_and(|name| peer.get(name) == Some(&index.information()))
-                })
-        });
-        if !matches {
-            return Err(Error::unsupported(
-                "Paired index removal requires matching ready catalogs",
-            ));
+        selection: &Selection,
+    ) -> Result<DropScope> {
+        let meta = self.lookup_collection(db, coll)?.ok_or_else(inconsistent)?;
+        let primary = meta.identifier_spec();
+        if meta.uuid != uuid || peer.get("_id_") != Some(&primary) {
+            return Err(inconsistent());
         }
-        Ok(())
+        let mut local = BTreeMap::from([("_id_".into(), primary)]);
+        for index in &meta.indexes {
+            let name = index.spec.get_str("name").map_err(|_| inconsistent())?;
+            if index.build.is_some()
+                || !routing::evacuation::supported_index(&index.spec)
+                || local.insert(name.into(), index.information()).is_some()
+            {
+                return Err(inconsistent());
+            }
+        }
+        drop_scope(&local, peer, selection)
     }
 
     /// The outer result controls transaction commit. The inner result is the
@@ -297,20 +353,73 @@ mod tests {
                 ("_id_".to_owned(), meta.identifier_spec()),
                 ("k".to_owned(), meta.indexes[0].information()),
             ]);
-            tx.verify_drop_catalog("db", "rows", meta.uuid, &peer)?;
+            let selection = Selection::Name("k".into());
+            assert_eq!(
+                tx.verify_drop_catalog("db", "rows", meta.uuid, &peer, &selection)?,
+                DropScope::Both
+            );
             assert!(tx
-                .verify_drop_catalog("db", "rows", bson::Uuid::new(), &peer)
+                .verify_drop_catalog("db", "rows", bson::Uuid::new(), &peer, &selection)
                 .is_err());
             peer.get_mut("k").unwrap().insert("key", doc! {"k":-1});
             assert!(tx
-                .verify_drop_catalog("db", "rows", meta.uuid, &peer)
+                .verify_drop_catalog("db", "rows", meta.uuid, &peer, &selection)
                 .is_err());
             peer.remove("k");
+            assert_eq!(
+                tx.verify_drop_catalog("db", "rows", meta.uuid, &peer, &selection)?,
+                DropScope::Local
+            );
             assert!(tx
-                .verify_drop_catalog("db", "rows", meta.uuid, &peer)
+                .verify_drop_catalog(
+                    "db",
+                    "rows",
+                    meta.uuid,
+                    &peer,
+                    &Selection::Name("missing".into())
+                )
                 .is_err());
             Ok(())
         })
+    }
+
+    #[test]
+    fn the_only_missing_definition_must_be_the_single_selected_index() -> Result<()> {
+        let base = crate::index_spec::normalize(&doc! {"name":"a","key":{"a":1}})?;
+        let chosen = crate::index_spec::normalize(&doc! {"name":"k","key":{"k":1}})?;
+        let partial = BTreeMap::from([("a".to_owned(), base)]);
+        let mut full = partial.clone();
+        full.insert("k".to_owned(), chosen);
+        for selection in [
+            Selection::Name("k".into()),
+            Selection::Key(doc! {"k":1_i64}),
+        ] {
+            assert_eq!(drop_scope(&partial, &full, &selection)?, DropScope::Peer);
+            assert_eq!(drop_scope(&full, &partial, &selection)?, DropScope::Local);
+            assert_eq!(drop_scope(&full, &full, &selection)?, DropScope::Both);
+            assert!(drop_scope(&BTreeMap::new(), &full, &selection).is_err());
+            let mut conflict = partial.clone();
+            conflict.get_mut("a").unwrap().insert("key", doc! {"a":-1});
+            assert!(drop_scope(&full, &conflict, &selection).is_err());
+        }
+        for selection in [
+            Selection::Name("a".into()),
+            Selection::Name("*".into()),
+            Selection::Key(doc! {"a":1}),
+            Selection::Key(doc! {"k":-1}),
+            Selection::Names(vec!["k".into()]),
+            Selection::Names(vec!["k".into(), "a".into()]),
+        ] {
+            assert!(drop_scope(&partial, &full, &selection).is_err());
+            assert!(drop_scope(&full, &partial, &selection).is_err());
+        }
+        let mut ambiguous = partial.clone();
+        ambiguous.get_mut("a").unwrap().insert("key", doc! {"k":1});
+        full.insert("a".into(), ambiguous["a"].clone());
+        assert!(drop_scope(&full, &ambiguous, &Selection::Key(doc! {"k":1})).is_err());
+        full.get_mut("k").unwrap().insert("unique", true);
+        assert!(drop_scope(&full, &ambiguous, &Selection::Name("k".into())).is_err());
+        Ok(())
     }
 
     #[test]

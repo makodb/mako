@@ -3,10 +3,9 @@
 use super::*;
 use crate::{
     index_command::{Create, Drop},
-    storage::routing::evacuation::supported_index,
+    storage::{routing::evacuation::supported_index, DropScope},
 };
 use bson::Uuid;
-use std::collections::BTreeMap;
 
 pub(crate) enum IndexChange<'a> {
     Create(&'a Create),
@@ -83,21 +82,18 @@ fn combined(
     reply
 }
 
+fn single(owner: &str, reply: Document) -> Document {
+    let mut result = reply.clone();
+    result.insert("raw", doc! {owner:reply});
+    result
+}
+
 impl IndexChange<'_> {
-    fn apply(
-        &self,
-        store: &Store,
-        worker: &mut Worker,
-        db: &str,
-        verified: Option<(Uuid, &BTreeMap<String, Document>)>,
-    ) -> Result<Document> {
+    fn local(&self, store: &Store, worker: &mut Worker, db: &str) -> Result<Document> {
         match self {
             Self::Create(request) => store.create_indexes_command(worker, db, request),
             Self::Drop(request) => store.transaction(worker, |tx| {
                 tx.require_routed_database(db)?;
-                if let Some((uuid, peer)) = verified {
-                    tx.verify_drop_catalog(db, &request.collection, uuid, peer)?;
-                }
                 tx.drop_indexes(db, &request.collection, &request.selection)
             })?,
         }
@@ -121,7 +117,7 @@ impl IndexChange<'_> {
             None
         };
         let Some((address, uuid)) = paired else {
-            return self.apply(store, worker, db, None);
+            return self.local(store, worker, db);
         };
         if let Self::Create(request) = self {
             validate(request, command)?;
@@ -135,19 +131,31 @@ impl IndexChange<'_> {
         if session.identity(db, coll)? != Some(uuid) {
             return Err(conflict());
         }
-        let peer_catalog = if matches!(self, Self::Drop(_)) {
-            Some(session.indexes(db, coll, 101)?)
-        } else {
-            None
-        };
         node.check_writable_term()?;
         node.check_user_write()?;
-        let first = self.apply(
-            store,
-            worker,
-            db,
-            peer_catalog.as_ref().map(|catalog| (uuid, catalog)),
-        )?;
+        let first = if let Self::Drop(request) = self {
+            let peer = session.indexes(db, coll, 101)?;
+            node.check_writable_term()?;
+            node.check_user_write()?;
+            // A previous build or removal may have reached only one owner.
+            // Do not issue a second removal on a verified absent definition.
+            let dropped = store.transaction(worker, |tx| {
+                tx.require_routed_database(db)?;
+                let scope = tx.verify_drop_catalog(db, coll, uuid, &peer, &request.selection)?;
+                if scope == DropScope::Peer {
+                    return Ok(None);
+                }
+                let reply = tx.drop_indexes(db, coll, &request.selection)??;
+                Ok(Some((scope, reply)))
+            })?;
+            match dropped {
+                Some((DropScope::Local, reply)) => return Ok(single(&local, reply)),
+                Some((_, reply)) => Some(reply),
+                None => None,
+            }
+        } else {
+            Some(self.local(store, worker, db)?)
+        };
         let second = (|| {
             node.check_writable_term()?;
             node.check_user_write()?;
@@ -162,7 +170,10 @@ impl IndexChange<'_> {
             }
             Ok(result)
         })();
-        Ok(combined((&local, first), (&address, second)))
+        match first {
+            Some(reply) => Ok(combined((&local, reply), (&address, second))),
+            None => second.map(|reply| single(&address, reply)),
+        }
     }
 }
 
@@ -216,6 +227,21 @@ mod tests {
                     1.0
                 })
             );
+        }
+    }
+
+    #[test]
+    fn a_partial_removal_reports_only_the_owner_that_was_contacted() {
+        for reply in [
+            doc! {"ok":1.0,"nIndexesWas":3},
+            doc! {"ok":0.0,"code":27,"errmsg":"missing"},
+            doc! {"ok":1,"writeConcernError":{"code":64}},
+        ] {
+            let result = single("east", reply.clone());
+            assert_eq!(result.get_document("raw"), Ok(&doc! {"east":&reply}));
+            for (field, value) in &reply {
+                assert_eq!(result.get(field.as_str().unwrap()), Some(value));
+            }
         }
     }
 
