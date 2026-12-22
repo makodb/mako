@@ -4476,6 +4476,23 @@ tests. Memory passed 55/55 histories and 694/694 steps. Durable storage
 passed 55/55 and 694/694. MongoDB 8.0.38 passed 55/55 and 694/694.
 Twelve ordinary transaction programs still need bulk API checks.
 
+### All ordinary transaction programs
+
+Contract `848f8ab40ebfe8a7` at `ebaae11b7` maps all 91 ordinary pinned
+transaction cases to a named witness. The family has 609 modeled and
+74 partial assertion sites. The last 12 programs exercise collection
+and client bulk APIs on two private routers. The [pinning profile](interface.md#published-pin-transitions)
+has 66 programs plus the config and router setup. It passed 1,205 offline
+tests. The memory run passed 67/67 histories and 877/877 steps. The
+durable run passed 67/67 and 877/877. The independent MongoDB 8.0.38
+run passed 67/67 and 877/877.
+
+The coverage ledger counts 688 ordinary cases and four conditional
+cases with witnesses. Outstanding transaction work includes genuine
+server failpoints, label assignment, cross-process recovery and
+multiple participating shards. A source mapping remains distinct
+from a passing implementation check.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
