@@ -86,7 +86,7 @@ describe the implementation we inherited. They carry no conformance credit.
 
 ## Current review cycle
 
-Use the [full checkpoint with connection lifecycle checks](../../spec/mongodb/8.0/progress.md#full-checkpoint-with-connection-lifecycle-checks)
+Use the [full checkpoint with parallel offline checks](../../spec/mongodb/8.0/progress.md#full-checkpoint-with-parallel-offline-checks)
 for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
@@ -289,8 +289,10 @@ on their original profile so that a new assumption cannot change them.
    recovery open until separately modeled.
 4. **Transaction participants.** Start with [one remote participant](../../spec/mongodb/8.0/interface.md#transactions-on-the-second-shard).
    Require private reads, committed placement, abort and a new
-   transaction on the same session. Then add one writer per shard,
-   explicit abort and a durable commit decision. Exercise participant
+   transaction on the same session. Then test a snapshot with one
+   writer and a second reader, including an outside write before the
+   second read. Add one writer per shard, explicit abort and a durable
+   commit decision. Exercise participant
    interruption and repeated completion before claiming recovery.
 
 For each step first specify observable transitions and counterexamples.
@@ -298,11 +300,12 @@ Run source, model and independent target gates before assigning credit.
 A catalog entry establishes membership only. Claim data placement or
 movement only after the corresponding data checks pass.
 
-The first bounded cases for all three steps are executable. See
+The first bounded cases for all four steps are executable. See
 [membership and placement](../../spec/mongodb/8.0/interface.md#second-shard-membership),
 [collection moves](../../spec/mongodb/8.0/interface.md#unsharded-collection-movement),
-[range migration](../../spec/mongodb/8.0/interface.md#one-interior-chunk-on-a-second-member)
-and [loss of an owner](../../spec/mongodb/8.0/interface.md#one-unavailable-range-owner).
+[range migration](../../spec/mongodb/8.0/interface.md#one-interior-chunk-on-a-second-member),
+[loss of an owner](../../spec/mongodb/8.0/interface.md#one-unavailable-range-owner)
+and [one remote participant](../../spec/mongodb/8.0/progress.md#one-remote-participant).
 Keep the next checks separate. Specify mixed-owner write batches with
 ordered errors, range selection by endpoints, loss between cursor
 batches, repeated movement, recovery during handoff and C driver

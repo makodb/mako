@@ -5780,6 +5780,55 @@ source mapping. This measures traceability for the pinned examples.
 It grants no additional C API support, topology coverage or release
 approval.
 
+### Full checkpoint with parallel offline checks
+
+Commit `ddec71b7c` froze 3,142 histories on contract `b31155a1f0cfb302`
+and harness `d50b21f4c1bc71b1`. Each default run passed 1,449 offline
+tests from 247 modules using six workers in 9.573 to 10.588 seconds.
+All ten literal examples matched on each target. The times in the table
+include deployment startup and exclude offline tests and builds.
+Specialist suites have separate results.
+
+| Deployment | Passed histories | Passed steps | Seconds | Additional bootstraps |
+| --- | --- | --- | --- | --- |
+| Memory Mako | 2,669 / 2,669 | 22,104 / 22,104 | 460.861 | 160 |
+| Durable Mako | 2,742 / 2,742 | 23,134 / 23,134 | 477.266 | 177 |
+| MongoDB 8.0.38 | 2,617 / 2,742 | 22,742 / 23,134 | 671.784 | 177 |
+
+Memory excludes 56 histories and retains 67 mandatory reviews and
+19 other questions. Durable Mako and MongoDB each retain 69 mandatory
+reviews and 20 other questions. All 125 failing MongoDB histories
+involve 62 mandatory reviews. The additional 267 steps depended on
+failed prerequisites. Both Mako verdicts still require source review.
+
+The independent C driver gate took 30.313 seconds including 14.355
+seconds of preparation. Libmongoc 2.6.1 passed 17/17 local and
+112/119 private peer programs. The seven failures involve three
+ordered batch cases, one exhaust case and three metadata cases.
+
+### One remote participant
+
+Contract `46fb0bebc3f24358` at `061dfc920` has 3,148 locked histories
+and passed 1,453 offline checks. Four wire histories and two C
+programs exercise the
+[second shard](interface.md#transactions-on-the-second-shard).
+Each deployment also ran the cluster bootstrap. MongoDB 8.0.38
+passed 7/7 histories and 166/166 steps in 4.206 seconds.
+
+In Mako the router initially rejected remote transactions at admission.
+Commit `159e68209` retains the remote participant with its session,
+rechecks placement at commit and forwards the original acknowledgment.
+The memory run passed 7/7 histories and 166/166 steps in 0.750 seconds.
+Durable Mako passed 7/7 and 166/166 in 0.830 seconds. Clippy and ten
+focused unit tests passed. They cover a missing member, a changed
+owner and rejection of an attempt to redirect a write by token.
+
+In memory, `router-transactions` passed 7/7 histories and 78/78
+steps. The `owners` run passed 13/13 histories and 179/179 steps.
+It retains the mandatory review of `owners.wait_balancer`.
+Multiple participants, interrupted publication and recovery after
+router loss require separate evidence.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
