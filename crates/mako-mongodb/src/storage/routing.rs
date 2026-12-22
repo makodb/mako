@@ -8,6 +8,7 @@ mod chunks;
 mod consistency;
 mod distribution;
 mod history;
+mod jumbo;
 pub(crate) mod movement;
 mod owners;
 pub(crate) mod partition;

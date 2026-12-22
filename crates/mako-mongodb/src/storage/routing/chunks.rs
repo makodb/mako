@@ -102,9 +102,17 @@ impl DocumentTransaction<'_> {
     }
 
     pub(crate) fn clear_jumbo(&mut self, map: &mut ChunkMap, i: usize) -> Result<()> {
+        self.set_jumbo(map, i, false)
+    }
+
+    pub(super) fn set_jumbo(&mut self, map: &mut ChunkMap, i: usize, marked: bool) -> Result<()> {
         let mut chunk = map.chunks.get(i).ok_or_else(invalid)?.clone();
-        if chunk.get_bool("jumbo") == Ok(true) {
-            chunk.remove("jumbo");
+        if (chunk.get_bool("jumbo") == Ok(true)) != marked {
+            if marked {
+                chunk.insert("jumbo", true);
+            } else {
+                chunk.remove("jumbo");
+            }
             chunk.insert("lastmod", map.bump()?);
             self.update_routing_row("chunks", &chunk)?;
         }

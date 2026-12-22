@@ -11,6 +11,7 @@ struct Plan {
     edits: Edits,
 }
 enum Edits {
+    MarkJumbo(usize),
     Split(BTreeMap<usize, Vec<Document>>),
     Defragment(Vec<(usize, usize)>),
     Automatic(Vec<(usize, usize)>),
@@ -66,6 +67,7 @@ impl DocumentTransaction<'_> {
         if rows.is_empty() {
             return Ok(Vec::new());
         }
+        let may_migrate = self.can_balance_to_peer()?;
         // Group both catalogs once per round. Idle collections require no
         // extra scans, write transactions or replicated metadata changes.
         let mut chunks = BTreeMap::new();
@@ -88,10 +90,25 @@ impl DocumentTransaction<'_> {
             let zones = sorted_ranges(ranges.remove(ns).unwrap_or_default())?;
             let defrag = row.get_bool("defragmentCollection") == Ok(true);
             let eligible = auto && parts.len() > 1 && row.get_bool("enableAutoMerge") != Ok(false);
-            if !defrag && !eligible && zones.is_empty() {
+            let check_size = may_migrate
+                && zones.is_empty()
+                && !defrag
+                && parts.iter().all(|p| p.get_str("shard") == Ok("config"))
+                && parts.iter().any(|p| p.get_bool("jumbo") != Ok(true));
+            if !defrag && !eligible && zones.is_empty() && !check_size {
                 continue;
             }
             let map = ChunkMap::from_sorted(row, sorted_ranges(parts)?)?;
+            if check_size {
+                if let Some(i) = self.indivisible_imbalance(&map)? {
+                    plans.push(Plan {
+                        map,
+                        zones,
+                        edits: Edits::MarkJumbo(i),
+                    });
+                    continue;
+                }
+            }
             let edges = ZoneEdges::new(&map, &zones)?;
             let edits = if defrag {
                 let merges = if map.row.get_str("defragmentationPhase") == Ok("finished")
@@ -134,6 +151,12 @@ impl DocumentTransaction<'_> {
             return Ok(());
         }
         match edits {
+            Edits::MarkJumbo(index) => {
+                // Data can change without advancing a chunk version.
+                if self.can_balance_to_peer()? && self.indivisible_imbalance(&map)? == Some(index) {
+                    self.set_jumbo(&mut map, index, true)?;
+                }
+            }
             Edits::Split(cuts) => {
                 for (i, points) in cuts {
                     self.split_at(&mut map, i, &points)?;
@@ -269,6 +292,105 @@ mod tests {
 
     use super::*;
     use crate::router::{collection::ShardCollection, zone::Change};
+
+    #[test]
+    fn pending_jumbo_plan_rechecks_size_key_and_available_destination() -> Result<()> {
+        let store = Store::in_memory_config()?;
+        let mut worker = store.attach_worker()?;
+        let ns = "shop.stock";
+        let limits = Limits::default();
+        let addr = "cfg/localhost:1";
+        let plans = |worker: &mut _| store.read_transaction(worker, |tx| tx.round_plans(&limits));
+        let candidate = |worker: &mut _| -> Result<Plan> {
+            let mut entries = plans(worker)?;
+            assert_eq!(entries.len(), 1);
+            let plan = entries.pop().unwrap();
+            assert!(matches!(plan.edits, Edits::MarkJumbo(1)));
+            Ok(plan)
+        };
+        let marked = |worker: &mut _| {
+            store.read_transaction(worker, |tx| {
+                let map = ChunkMap::load(tx, ns, false)?;
+                assert_eq!(map.chunks.len(), 2);
+                assert_ne!(map.chunks[0].get_bool("jumbo"), Ok(true));
+                Ok((map.chunks[1].get_bool("jumbo") == Ok(true), map.version))
+            })
+        };
+        let item = |id| doc! {"_id":id, "x":7, "payload":"b".repeat(1024*1024)};
+        store.transaction(&mut worker, |tx| {
+            tx.init_router(addr)?;
+            tx.activate_shard(addr)?;
+            tx.shard_collection(&ShardCollection::parse(
+                &doc! {"shardCollection":ns,"key":{"x":1}},
+                "shardCollection",
+            )?)?;
+            tx.collection_balancing(&crate::router::balancing::Change::parse(
+                "configureCollectionBalancing",
+                &doc! {"configureCollectionBalancing":ns,"chunkSize":1,"enableAutoMerger":false},
+            )?)?;
+            let mut map = ChunkMap::load(tx, ns, false)?;
+            tx.split_chunk(&mut map, 0, doc! {"x":7})?;
+            for id in 0..3 {
+                tx.insert("shop", "stock", &item(id))?;
+            }
+            Ok(())
+        })?;
+        assert!(plans(&mut worker)?.is_empty());
+        store.transaction(&mut worker, |tx| {
+            tx.register_data_shard("data/localhost:2", "east")
+        })?;
+        let prior = marked(&mut worker)?;
+        assert!(!prior.0);
+        // A concurrent delete invalidates the byte threshold, even though
+        // the UUID, boundaries and chunk version have not changed.
+        let large = candidate(&mut worker)?;
+        store.transaction(&mut worker, |tx| {
+            tx.delete("shop", "stock", &Bson::Int32(0))
+        })?;
+        store.transaction(&mut worker, |tx| tx.apply_placement(large))?;
+        assert_eq!(marked(&mut worker)?, prior);
+        assert!(plans(&mut worker)?.is_empty());
+        store.transaction(&mut worker, |tx| tx.insert("shop", "stock", &item(0)))?;
+        let same_key = candidate(&mut worker)?;
+        store.transaction(&mut worker, |tx| {
+            tx.insert("shop", "stock", &doc! {"_id":4,"x":8})
+        })?;
+        store.transaction(&mut worker, |tx| tx.apply_placement(same_key))?;
+        assert_eq!(marked(&mut worker)?, prior);
+        assert!(plans(&mut worker)?.is_empty());
+        store.transaction(&mut worker, |tx| {
+            tx.delete("shop", "stock", &Bson::Int32(4))
+        })?;
+        let active = candidate(&mut worker)?;
+        store.transaction(&mut worker, |tx| tx.set_balancing(false))?;
+        store.transaction(&mut worker, |tx| tx.apply_placement(active))?;
+        assert_eq!(marked(&mut worker)?, prior);
+        store.transaction(&mut worker, |tx| tx.set_balancing(true))?;
+        assert!(store.balance_round(&mut worker, addr, &limits)?);
+        let changed = marked(&mut worker)?;
+        assert!(changed.0);
+        assert_eq!(changed.1.increment, prior.1.increment + 1);
+        assert!(plans(&mut worker)?.is_empty());
+        store.transaction(&mut worker, |tx| {
+            let mut map = ChunkMap::load(tx, ns, false)?;
+            tx.clear_jumbo(&mut map, 1)
+        })?;
+        let pending = candidate(&mut worker)?;
+        let cleared = marked(&mut worker)?;
+        assert_eq!(cleared.1.increment, changed.1.increment + 1);
+        assert!(!cleared.0);
+        store.transaction(&mut worker, |tx| {
+            let mut shard = tx
+                .get("config", "shards", &Bson::String("east".to_owned()))?
+                .unwrap();
+            shard.insert("draining", true);
+            tx.update_routing_row("shards", &shard)
+        })?;
+        store.transaction(&mut worker, |tx| tx.apply_placement(pending))?;
+        assert_eq!(marked(&mut worker)?, cleared);
+        assert!(plans(&mut worker)?.is_empty());
+        Ok(())
+    }
 
     #[test]
     fn stale_balance_plans_cannot_overwrite_new_chunks_or_removed_zones() -> Result<()> {

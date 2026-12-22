@@ -6,7 +6,7 @@ fn unsharded(message: impl Into<String>) -> Error {
     Error::new(118, "NamespaceNotSharded", message)
 }
 
-fn max_bytes(row: &Document) -> i64 {
+pub(super) fn max_bytes(row: &Document) -> i64 {
     row.get_i64("maxChunkSizeBytes")
         .unwrap_or(128 * 1024 * 1024)
 }
