@@ -6169,6 +6169,26 @@ The private peer passed the version 2 duplicate-key case. Libmongoc
 documented command domain. This separate conflict concerns a C call
 on a generated response. It carries no deployment verdict.
 
+### A single voter interrupted during commit
+
+Commit `46dd5e049` froze twelve [single voter schedules](interface.md#interrupting-a-single-voter)
+in contract `5a4ce155952c7513`. Two seeds reproduced 3,245 histories.
+The source gate verified 1,906 source bounds. Each deployment has a
+fresh bootstrap, takes both direct process IDs, interrupts the named
+voter after dispatch and checks the continuing peer's original ID.
+The losing voter must have a new ID. The final snapshot must agree
+on both balances and commit with majority write concern.
+
+The initial MongoDB source check completed all 708 public steps
+but failed six shutdowns. After replacement, the data voter was
+stopping ahead of the private router. Commit `6ea4726fa` keeps all
+data process lifetimes beneath that router in the shutdown order.
+The reruns on harness `65efd28a68723e0b` passed all 1,513 offline tests.
+Durable Mako passed 24/24 histories and 708/708 steps in 0.813
+seconds. MongoDB 8.0.38 passed 24/24 histories and 708/708 steps in
+12.857 seconds. Both runs completed cleanup. The delays provide no
+evidence of where the commit stopped.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
