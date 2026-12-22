@@ -5470,6 +5470,28 @@ to the first four matching greetings during the operation. Each
 fault installation remains partial because the relay cannot attest
 to a server-side failpoint. See the [separate gate](README.md#pool-events).
 
+### Socket timeout restoration
+
+The [timeout programs](mongo80/socket_timeouts.py) start with a private
+standalone, a ten-second URI timeout and application retries disabled.
+Read the topology version from an explicit `hello`. Use only the bound
+process identifier and counter in later [awaitable calls](https://specifications.readthedocs.io/en/latest/server-discovery-and-monitoring/server-monitoring/).
+The topology must stay stable throughout.
+
+* Use the [C setter](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_client_set_sockettimeoutms.rst#L10-L22)
+  to set a 100 ms timeout. Either wait immediately or replace that
+  setting before the next I/O. The short read of a 700 ms await must
+  fail with a stream socket error. Require at least 90 ms on a monotonic
+  clock and exactly one application command event.
+* On a single client set a 3,000 ms timeout. On a pool of capacity
+  one, return the borrower and verify that the next checkout reuses
+  its address. Keep the address private. Issue no further setter on
+  that borrower. The [pool must restore its URI setting](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/test-mongoc-client-pool.c#L437-L460).
+* A subsequent 700 ms await must succeed after at least 690 ms and
+  return the same topology version. The timing tolerance covers timer
+  granularity. This is a bounded check of effective timeout behavior.
+  It cannot establish the exact stored value or an upper latency limit.
+
 ### Borrowing and configuring pooled clients
 
 The [pool programs](mongo80/pool_settings.py) use one private standalone

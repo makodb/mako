@@ -59,7 +59,7 @@ from mongo80 import apm, client_metadata, monitored_concern, monitored_reads, mo
 from mongo80 import command_logs, discovery_logs, monitored_batches, private_logs, selection_logs
 from mongo80 import heartbeat_modes, heartbeat_outage, ordinary_connection, selection_outage, topology_events, topology_logs
 from mongo80 import monitor_recovery, pool_events, pool_faults, primary_change, runner_callbacks, runner_cases, runner_retries
-from mongo80 import pool_settings
+from mongo80 import pool_settings, socket_timeouts
 from mongo80 import runner_crud, runner_sensitive, runner_sessions, runner_transactions, runner_watches
 from mongo80 import implicit_reads
 from mongo80 import commit_programs, transaction_catalog, transaction_faults, transaction_writes
@@ -591,7 +591,8 @@ def selection_cases():
 def pooled_clients(profile=None):
     candidates = (*selection_cases(), *topology_events.histories(), *heartbeat_modes.histories(),
                   *topology_logs.histories(), *monitor_recovery.histories(), *primary_change.histories(),
-                  *pool_settings.histories(), *(p for p in certificate_users.settings() if p.pooled))
+                  *pool_settings.histories(), *(p for p in certificate_users.settings() if p.pooled),
+                  *(p for p in socket_timeouts.histories() if p.pooled))
     return [p for p in candidates if profile is None or p.profile == profile]
 
 
@@ -603,7 +604,21 @@ def check_certificate_client(plan):
         raise ValueError("unexpected certificate identity or deployment")
 
 
+def check_socket_timeouts(plan):
+    import contract_export
+    probes = type(plan) is socket_timeouts.Program or any(
+        s.request.get("api") == socket_timeouts.SETTER or {"socketProbe", "checkReturn"}.intersection(s.request)
+        for s in plan.steps)
+    if probes:
+        expected = next((p for p in socket_timeouts.histories() if p.name == plan.name), None)
+        if expected is None or contract_export.canonical(contract_export.term(plan)) != contract_export.canonical(
+                contract_export.term(expected)):
+            raise ValueError("unregistered socket timeout program")
+
+
 def check_pool_settings(plan):
+    if type(plan) is socket_timeouts.Program:
+        return check_socket_timeouts(plan)
     # Native equality would permit True in place of an int32 slot or size.
     import contract_export
     reference = next((p for p in pool_settings.histories() if p.name == plan.name), None)
@@ -835,6 +850,8 @@ def validate(plans, rules, layer="wire"):
                 rejections = {p.name: p for p in snapshot_rejections()}
             if plan != rejections.get(plan.name):
                 raise ValueError(f"invalid snapshot rejection in {plan.name}")
+        if layer == "client":
+            check_socket_timeouts(plan)
         if layer == "client" and (type(plan) is pool_settings.PoolHistory
                                   or any("poolSlot" in s.request for s in plan.steps)):
             check_pool_settings(plan)
@@ -2001,6 +2018,8 @@ def _suites():
     clients.extend(monitor_recoveries)
     pool_profiles = pool_settings.histories()
     clients.extend(pool_profiles)
+    socket_profiles = socket_timeouts.histories()
+    clients.extend(socket_profiles)
     elections = primary_change.histories()
     clients.extend(elections)
     runner_programs = [*runner_cases.histories(), *runner_reads(), *runner_sessions.histories(),
@@ -2507,6 +2526,7 @@ def _suites():
             "topology-logs": topology_messages,
             "monitor-recovery": monitor_recoveries,
             pool_settings.SUITE: pool_profiles,
+            socket_timeouts.SUITE: socket_profiles,
             "primary-change": elections,
             "runner-programs": runner_programs,
             "runner-crud": runner_crud_plans,

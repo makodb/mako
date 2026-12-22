@@ -11,6 +11,7 @@ struct pool_observer {
     mongoc_client_pool_t *pool;
     mongoc_client_t *administrator;
     mongoc_client_t *extra[3];
+    uintptr_t returned_application;
     pthread_mutex_t lock;
     pthread_cond_t change;
     bson_t topology;
@@ -523,7 +524,7 @@ static bool election_control(pool_observer_t *state, const char *uri, const bson
 
 /* Slot 1 owns the application calls. Other clients stay checked out
  * until their own explicit push. Never emit a pointer as an observation. */
-static bool borrower_call(pool_observer_t *state, mongoc_client_t **application, const bson_t *req) {
+static bool borrower_call(pool_observer_t *state, mongoc_client_t **application, const bson_t *req, bson_t *out) {
     uint32_t number = positive_option(req, "poolSlot", 4);
     mongoc_client_t **slot = number == 1 ? application : &state->extra[number - 2];
     const char *api = text(req, "api");
@@ -536,7 +537,13 @@ static bool borrower_call(pool_observer_t *state, mongoc_client_t **application,
         }
         *slot = client;
         ok = client != NULL;
+        if (bson_has_field(req, "checkReturn")) {
+            if (number != 1 || !state->returned_application) exit(2);
+            BSON_APPEND_BOOL(out, "sameClient", (uintptr_t)client == state->returned_application);
+        }
+        if (number == 1) state->returned_application = 0;
     } else if (!strcmp(api, "mongoc_client_pool_push") && *slot) {
+        if (number == 1) state->returned_application = (uintptr_t)*slot;
         mongoc_client_pool_push(state->pool, *slot);
         *slot = NULL;
         ok = true;
@@ -598,7 +605,7 @@ bool pool_control(pool_observer_t *state, const char *uri, mongoc_client_t **cli
         state->active = ok;
         pthread_mutex_unlock(&state->lock);
     } else if (bson_has_field(req, "poolSlot")) {
-        ok = borrower_call(state, client, req);
+        ok = borrower_call(state, client, req, out);
     } else if (!strcmp(api, "mongoc_client_pool_max_size")) {
         mongoc_client_pool_max_size(state->pool, positive_option(req, "size", 3));
         ok = true;

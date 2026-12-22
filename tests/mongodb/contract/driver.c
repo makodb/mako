@@ -761,6 +761,9 @@ typedef struct {
     mongoc_client_session_t *alternate;
     uint32_t fault_server;
     bool saved_time;
+    bool have_topology;
+    bson_oid_t topology_process;
+    int64_t topology_counter;
     uint32_t saved_seconds, saved_increment;
     mongoc_change_stream_t *stream;
     cursor_pair_t cursors;
@@ -797,7 +800,73 @@ static void targeted_control(actor_t *actor, const bson_t *req, bson_t *result) 
     if (disable && success) actor->fault_server = 0;
 }
 
+/* The first application hello supplies this run's opaque version. Only
+ * the two typed fields are carried to subsequent waits on this endpoint. */
+static void socket_probe(actor_t *actor, const bson_t *req, bson_t *result) {
+    const char *mode = text(req, "socketProbe");
+    bool bind = !strcmp(mode, "bind");
+    if ((!bind && strcmp(mode, "await")) || bind == actor->have_topology ||
+        strcmp(text(req, "database"), "admin") ||
+        strcmp(text(req, "api"), "mongoc_client_command_simple")) exit(2);
+    bson_t view, cmd, reply;
+    subdoc(req, "command", &view);
+    bson_iter_t it;
+    if (bson_count_keys(&view) != (bind ? 1u : 2u) ||
+        !bson_iter_init_find(&it, &view, "hello") || !BSON_ITER_HOLDS_INT32(&it) ||
+        bson_iter_int32(&it) != 1) exit(2);
+    bson_copy_to(&view, &cmd);
+    bson_destroy(&view);
+    if (!bind) {
+        if (!bson_iter_init_find(&it, &cmd, "maxAwaitTimeMS") || !BSON_ITER_HOLDS_INT64(&it) ||
+            bson_iter_int64(&it) < 1 || bson_iter_int64(&it) > 1000) exit(2);
+        bson_t version;
+        BSON_APPEND_DOCUMENT_BEGIN(&cmd, "topologyVersion", &version);
+        BSON_APPEND_OID(&version, "processId", &actor->topology_process);
+        BSON_APPEND_INT64(&version, "counter", actor->topology_counter);
+        bson_append_document_end(&cmd, &version);
+    }
+    bson_error_t error = {0};
+    int64_t start = bson_get_monotonic_time();
+    bool ok = mongoc_client_command_simple(actor->client, "admin", &cmd, NULL, &reply, &error);
+    BSON_APPEND_INT64(result, "elapsedMS", (bson_get_monotonic_time() - start) / 1000);
+    BSON_APPEND_BOOL(result, "success", ok);
+    if (ok) {
+        BSON_APPEND_DOCUMENT(result, "reply", &reply);
+        if (bind) {
+            bson_t version;
+            subdoc(&reply, "topologyVersion", &version);
+            if (!bson_iter_init_find(&it, &version, "processId") || !BSON_ITER_HOLDS_OID(&it)) exit(2);
+            actor->topology_process = *bson_iter_oid(&it);
+            if (!bson_iter_init_find(&it, &version, "counter") || !BSON_ITER_HOLDS_INT64(&it)) exit(2);
+            actor->topology_counter = bson_iter_int64(&it);
+            actor->have_topology = true;
+            bson_destroy(&version);
+        }
+    } else {
+        bson_t issue;
+        BSON_APPEND_DOCUMENT_BEGIN(result, "error", &issue);
+        BSON_APPEND_BOOL(&issue, "streamSocket",
+                         error.domain == MONGOC_ERROR_STREAM && error.code == MONGOC_ERROR_STREAM_SOCKET);
+        BSON_APPEND_UTF8(&issue, "message", error.message);
+        bson_append_document_end(result, &issue);
+    }
+    bson_destroy(&reply);
+    bson_destroy(&cmd);
+}
+
 static void invoke_selected(actor_t *actor, const bson_t *req, bson_t *result) {
+    if (bson_has_field(req, "socketProbe")) {
+        socket_probe(actor, req, result);
+        return;
+    }
+    if (!strcmp(text(req, "api"), "mongoc_client_set_sockettimeoutms")) {
+        bson_iter_t it;
+        if (!actor->have_topology || !bson_iter_init_find(&it, req, "socketMS") ||
+            !BSON_ITER_HOLDS_INT32(&it) || bson_iter_int32(&it) < 1 || bson_iter_int32(&it) > 5000) exit(2);
+        mongoc_client_set_sockettimeoutms(actor->client, bson_iter_int32(&it));
+        BSON_APPEND_BOOL(result, "success", true);
+        return;
+    }
     if (!strcmp(text(req, "api"), "mongoc_client_command_simple_with_server_id") &&
         bson_has_field(req, "failPointControl")) {
         targeted_control(actor, req, result);

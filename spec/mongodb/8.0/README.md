@@ -610,6 +610,8 @@ tests progress and bounded failure, then removes the files on exit.
 Use `run memory --offline --suite pool-settings` for the
 [client pool state machine](interface.md#borrowing-and-configuring-pooled-clients).
 The idle configuration history also runs in the local suite below.
+Use `--suite socket-timeouts` for [read timeout overrides and pool restoration](interface.md#socket-timeout-restoration)
+on a private standalone.
 
 For quick iteration on C option handling, run
 `scripts/mongodb_container.sh bash scripts/test_mongodb.sh driver-model --offline --suite local`.

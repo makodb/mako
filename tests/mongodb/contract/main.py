@@ -69,7 +69,7 @@ def command_line():
                                           "discovery-logs",
                                           "selection-logs",
                                           "ordinary-connection",
-                                          "topology-events", "pool-settings",
+                                          "topology-events", "pool-settings", "socket-timeouts",
                                           "heartbeat-modes",
                                           "topology-logs",
                                           "monitor-recovery", "pool-events", "failpoints", "server-faults", "router-faults",
