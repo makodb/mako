@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from .client import Client
+from .client import Call, Client
 from .commit_programs import Commits, replace_event
 from .stable_client import ordinary
 from .terms import Contains, Kind, Labels, require
@@ -13,6 +13,8 @@ TRANSIENT = "TransientTransactionError"
 NORETRY = "client.txn_statement_loss"
 CLOSE = "client.txn_close"
 DIRTY = "client.txn_dirty"
+LABEL = "client.txn_label"
+HAS_LABEL = "mongoc_error_has_label"
 CASES = {"insert": ("retryable-writes", 1), "find": ("do-not-retry-read-in-transaction", 0)}
 
 
@@ -38,6 +40,13 @@ def interrupted(command):
         result.update(rows=[], errorReply=Contains({"errorLabels": Labels((TRANSIENT,))}))
     Client.call(c, api, args, ("client.txn_first", CLOSE, NORETRY), [fields],
                 success=False, absent=("writeConcern", "readConcern"), **result)
+    negatives = ("TransientTransaction", TRANSIENT.lower())
+    if command == "insert":
+        negatives += ("RetryableWriteError", "UnknownTransactionCommitResult")
+    for label in (TRANSIENT, *negatives, TRANSIENT):
+        request = {"api": HAS_LABEL, "label": label}
+        expected = Contains({"value": label == TRANSIENT, "events": []}, ("error", "reply"))
+        c.calls.append(Call((LABEL,), None, request, expected))
     # The first statement consumed the start flag even though delivery failed.
     c.empty = False
     c.state = State.IN_PROGRESS

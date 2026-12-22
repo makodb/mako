@@ -993,6 +993,7 @@ int main(int argc, char **argv) {
     bson_reader_t *reader = bson_reader_new_from_fd(STDIN_FILENO, false);
     bool eof;
     bool closed = false;
+    bson_t *label_reply = NULL;
     const bson_t *req;
     while ((req = bson_reader_read(reader, &eof))) {
         if (closed) return 2;
@@ -1052,7 +1053,15 @@ int main(int argc, char **argv) {
         if (pooled && !pool_actor && (actor != actors + 1 ||
             (!bson_has_field(req, "defaultClient") && !bson_has_field(req, "failPointControl") &&
              !bson_has_field(req, "controlFixture")))) return 2;
-        if (!strcmp(text(req, "api"), "mongoc_client_set_ssl_opts")) {
+        const bool inspect_label = !strcmp(text(req, "api"), "mongoc_error_has_label");
+        if (!inspect_label && label_reply) {
+            bson_destroy(label_reply);
+            label_reply = NULL;
+        }
+        if (inspect_label) {
+            if (pooled || actor != actors || !label_reply || bson_count_keys(req) != 2) return 2;
+            BSON_APPEND_BOOL(&result, "value", mongoc_error_has_label(label_reply, text(req, "label")));
+        } else if (!strcmp(text(req, "api"), "mongoc_client_set_ssl_opts")) {
             if (!x509_client || actor != actors || !actor->client) return 2;
             private_certificate(actor->client, NULL);
             x509_client = false;
@@ -1140,6 +1149,15 @@ int main(int argc, char **argv) {
                    !invoke_cursor(actor->client, &actor->cursors, actor->descriptions.id, req, &result)) {
             invoke_selected(actor, req, &result);
         }
+        /* Keep a copy of the interrupted operation's BSON for adjacent label lookups. */
+        if (bson_has_field(req, "closeRequest")) {
+            const char *op = text(req, "closeRequest");
+            if (pooled || actor != actors || label_reply || (strcmp(op, "find") && strcmp(op, "insert"))) return 2;
+            bson_t error;
+            subdoc(&result, !strcmp(op, "find") ? "errorReply" : "reply", &error);
+            label_reply = bson_copy(&error);
+            bson_destroy(&error);
+        }
         monitor.events = NULL;
         if (pool_actor || (pooled && bson_has_field(req, "observeIntervalMS"))) {
             pool_collect(pool, req, &events, &result);
@@ -1188,6 +1206,7 @@ int main(int argc, char **argv) {
         bson_destroy(&result);
     }
     bson_reader_destroy(reader);
+    bson_destroy(label_reply);
     if (pooled) pool_finish(pool);
     if (logs.options) {
         mongoc_structured_log_opts_destroy(logs.options);

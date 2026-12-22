@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `ef19e2ad00ed6771`. Regenerate with `coverage --matrix`.
+Snapshot `a437f16cc6b16e26`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 146 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -22,7 +22,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | log-reopen | 2 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 0 |
 | no-scripting | 7 | 0 | 19 | 0 | 0 | 6 | 0 | 6 | 0 |
 | private-shutdown | 4 | 1 | 9 | 0 | 0 | 0 | 0 | 0 | 0 |
-| replica | 689 | 4 | 1980 | 0 | 9 | 4213 | 765 | 2284 | 20 |
+| replica | 689 | 4 | 1980 | 0 | 9 | 4223 | 765 | 2284 | 20 |
 | router | 127 | 0 | 912 | 0 | 0 | 421 | 24 | 196 | 0 |
 | sampling | 3 | 0 | 33 | 0 | 0 | 0 | 0 | 0 | 0 |
 | secure | 19 | 0 | 30 | 0 | 0 | 210 | 0 | 170 | 0 |
@@ -642,7 +642,7 @@ Each explicitly modeled call counts once, even if the driver rejects it locally 
 | `mongoc-collection.h` | 43 | 0 |
 | `mongoc-cursor.h` | 18 | 2 |
 | `mongoc-database.h` | 26 | 0 |
-| `mongoc-error.h` | 0 | 1 |
+| `mongoc-error.h` | 1 | 0 |
 | `mongoc-find-and-modify.h` | 16 | 0 |
 | `mongoc-gridfs-bucket.h` | 12 | 0 |
 | `mongoc-gridfs-file-list.h` | 3 | 0 |

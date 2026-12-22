@@ -2621,6 +2621,12 @@ upstream. Require evidence of the intercepted request, exactly one start
 event for that statement and a failed C call with a socket error. Check
 `TransientTransactionError` on the insert reply or cursor error document.
 A write inside the transaction cannot add `RetryableWriteError` here.
+Use [mongoc_error_has_label](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_error_has_label.rst)
+on a copy of that same error document. Require an exact positive lookup,
+reject a prefix and a lowercase spelling, then repeat the positive lookup.
+For the failed insert also reject the retryable write and unknown commit
+labels. Each lookup is local and must emit no command. Release the copy
+before the next unrelated call.
 The read case ends its published observation window before abort. Both
 schedules then check abort on the original session and empty readback.
 

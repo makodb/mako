@@ -91,7 +91,7 @@ for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
-On contract `ef19e2ad00ed6771`, all 910 ordinary 8.0 candidates and four conditional
+On contract `a437f16cc6b16e26`, all 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
@@ -148,6 +148,9 @@ An execution verdict belongs to a specific contract, adapter and profile.
    links 64 targeted operations to 62 distinct transactions.
    A separate [application exception check](../../spec/mongodb/8.0/interface.md#published-pin-transitions)
    covers the interrupted insert in both the transaction and runner suites.
+   Check the [C error label lookup](../../spec/mongodb/8.0/interface.md#interrupted-first-statements)
+   on both interrupted first statements, including partial names and
+   repeat lookups on the same reply.
    The [shared snapshot checks](../../spec/mongodb/8.0/interface.md#a-snapshot-across-two-primary-shards)
    cover two participants with at most one writer. The
    [two-writer checks](../../spec/mongodb/8.0/interface.md#a-transfer-with-two-writers)

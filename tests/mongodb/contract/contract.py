@@ -826,7 +826,8 @@ def validate(plans, rules, layer="wire"):
             if plan != acknowledgements.get(plan.name):
                 raise ValueError(f"invalid write concern error program in {plan.name}")
         if layer == "client" and any(
-                {transaction_faults.CLOSE, transaction_faults.NORETRY, transaction_faults.DIRTY}.intersection(s.rules)
+                {transaction_faults.CLOSE, transaction_faults.NORETRY, transaction_faults.DIRTY,
+                 transaction_faults.LABEL}.intersection(s.rules) or s.request.get("api") == transaction_faults.HAS_LABEL
                 or "closeRequest" in s.request or "closedRequest" in s.expect.fields for s in plan.steps):
             if plan not in transaction_faults.histories():
                 raise ValueError(f"invalid transaction connection loss in {plan.name}")

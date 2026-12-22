@@ -58,6 +58,35 @@ class InterruptedTransaction(unittest.TestCase):
                 with self.assertRaises(Violation):
                     check(labels, [model.TRANSIENT, "RetryableWriteError"], {})
 
+    def test_label_lookup_is_exact_repeatable_and_event_free(self):
+        for plan in model.histories():
+            first, = (i for i, step in enumerate(plan.steps) if model.CLOSE in step.rules)
+            labels = [model.TRANSIENT, "TransientTransaction", model.TRANSIENT.lower()]
+            if plan.steps[first].command == "insert":
+                labels += ["RetryableWriteError", "UnknownTransactionCommitResult"]
+            labels.append(model.TRANSIENT)
+            calls = [step for step in plan.steps if step.request["api"] == model.HAS_LABEL]
+            self.assertEqual(calls, list(plan.steps[first + 1:first + 1 + len(labels)]))
+            self.assertEqual([s.request for s in calls], [{"api": model.HAS_LABEL, "label": s} for s in labels])
+            for step, label in zip(calls, labels):
+                value = label == model.TRANSIENT
+                check(step.expect, {"value": value, "events": []}, {})
+                for invalid in ({"value": not value}, {"events": [{}]}, {"reply": {}}):
+                    with self.assertRaises(Violation):
+                        check(step.expect, {"value": value, "events": [], **invalid}, {})
+
+    def test_label_lookup_rejects_transplanted_or_supplied_replies(self):
+        for plan in model.histories():
+            i = next(i for i, step in enumerate(plan.steps) if step.request["api"] == model.HAS_LABEL)
+            step = plan.steps[i]
+            injected = replace(step, request={**step.request, "reply": {"errorLabels": [model.TRANSIENT]}})
+            for steps in ((step,) + plan.steps, plan.steps[:i] + (injected,) + plan.steps[i + 1:]):
+                altered = replace(plan, steps=steps)
+                with self.assertRaises(ValueError):
+                    contract.validate([altered], contract.rulebook(), "client")
+                with self.assertRaisesRegex(ValueError, "unexpected transaction error-label"):
+                    list(driver.inputs(altered))
+
     def test_fault_requires_exact_schedule_and_profile(self):
         for entry in model.histories():
             for plan in (replace(entry, profile="standalone"), replace(entry, retry_reads=False),

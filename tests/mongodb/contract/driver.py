@@ -453,6 +453,9 @@ def inputs(plan):
     database_api.authorized(plan)
     client_errors.selected(plan, allow_peer=True)
     certificate_options(plan)
+    if any(s.request.get("api") == transaction_faults.HAS_LABEL for s in plan.steps):
+        if plan not in transaction_faults.histories():
+            raise ValueError("unexpected transaction error-label call")
     passwords = {}
     for step in plan.steps:
         request = bsoncodec.prepare_request(step.request)
