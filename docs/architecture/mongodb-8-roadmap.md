@@ -86,7 +86,7 @@ describe the implementation we inherited. They carry no conformance credit.
 
 ## Current review cycle
 
-Use the [full checkpoint with config shard conversion](../../spec/mongodb/8.0/progress.md#full-checkpoint-with-config-shard-conversion)
+Use the [full checkpoint with paired index diagnostics](../../spec/mongodb/8.0/progress.md#full-checkpoint-with-paired-index-diagnostics)
 for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.

@@ -6683,6 +6683,51 @@ response. Repeated polls cannot reset the clock. The run on contract
 1,236.71 seconds with MongoDB 8.0.38. An outstanding cleanup never
 satisfies completion.
 
+### Full checkpoint with paired index diagnostics
+
+Commit `15c0a9256` used contract `5a182a6ba33b49e0` with 3,740
+locked histories and harness `aeb4aa66d76f3c33`. Each deployment
+passed 1,581 offline tests from 272 modules in 10.46 to 11.30
+seconds on six workers. All ten literal examples matched per target.
+The table includes deployment startup and excludes builds and offline tests.
+
+| Deployment | Passed histories | Passed steps | Seconds | Additional bootstraps |
+| --- | --- | --- | --- | --- |
+| Memory Mako | 2,840 / 2,840 | 27,239 / 27,239 | 486.796 | 180 |
+| Durable Mako | 2,975 / 2,975 | 30,063 / 30,063 | 600.771 | 228 |
+| MongoDB 8.0.38 | 2,844 / 2,975 | 29,635 / 30,063 | 1,570.894 | 228 |
+
+Memory excluded 87 histories and retained 72 mandatory and 19
+additional reviews. The persistent profiles retained 74 mandatory
+and 20 additional reviews. Every one of the 131 failures on MongoDB
+intersects one of 67 mandatory rules. Another 297 steps were not
+reached. The three additional failures since the previous full source
+run concern a lock mode, a recovered commit counter and the type of
+the jumbo threshold size. Keep the source questions open even when
+timing changes a later result.
+
+Libmongoc 2.6.1 passed 499/552 programs in 42.39 seconds including
+22.40 seconds of preparation. Local helpers passed 17/17, URI parsing
+277/313, URI settings 88/88 and private peers 117/134.
+The [source reviews](coverage.md#published-assertions) and all 53
+open C programs still block a clean compatibility claim.
+
+### Overlapping long waits in Mako
+
+On commit `2594d30e3`, contract `adcc4d57c87856c8` and harness
+`60be23b5a353310b`, the full memory run passed 2,844 histories and
+27,350 steps in 300.585 seconds. Durable passed 2,983 histories and
+30,299 steps in 315.927 seconds. Both passed 1,590 offline tests and
+the ten literal examples. Memory retained 73 mandatory and 19
+additional reviews. Durable retained 75 mandatory and 20 additional
+reviews.
+
+The earlier durable schedule needed two waves for eight five-minute
+waits. The new schedule can overlap all eight and run background
+expiration checks in isolated processes. The MongoDB deployment
+retains six workers and starts the long cleanup paths first. The two
+snapshots also differ in coverage. The timings describe these runs only.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
