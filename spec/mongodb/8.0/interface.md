@@ -320,6 +320,29 @@ selects ranks of at least five. The matching identifiers in order are
 The domain excludes concurrent builds, overlapping writes, zones
 and a recipient already holding a range of this namespace.
 
+### Waiting for an evacuated range
+
+Keep the default conversion separate from the
+[short deletion schedule](mongo80/dedicated_auto.py). On the disposable
+config shard primary read the [default delay](https://www.mongodb.com/docs/v8.0/reference/parameters/#mongodb-parameter-param.orphanCleanupDelaySecs)
+of 900 seconds. Set it to 15 seconds and read it back before starting
+the balancer. Read the donor's `hello.localTime` just before enabling
+balancing. No application cursor is open on the range.
+
+Once the sole chunk belongs to east, raise the delay to 240 seconds
+on the donor. Without a stepdown a change affects new deletion tasks
+only. Issue [cleanupOrphaned](https://www.mongodb.com/docs/v8.0/reference/command/cleanupOrphaned/)
+on that primary for the whole namespace. This command waits for cleanup.
+Require success and at least 15 seconds between the first clock sample
+and a new one after the reply. The interval includes migration and
+therefore gives only a lower bound on the entire operation.
+Allow 120 seconds for the wait command as a test budget.
+
+Restore 15 seconds on the private donor, then run all payload, primary
+move and final conversion checks. The command must reach `completed`.
+An intermediate `pendingDataCleanup` is never a substitute. The default
+and configured schedules share the same completion predicate.
+
 ### First writes with a dedicated config server
 
 The [first-write schedules](mongo80/dedicated_writes.py) distinguish

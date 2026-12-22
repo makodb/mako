@@ -1474,7 +1474,8 @@ def public_programs(rules, suite, programs):
 
 def long_replacement(plan):
     if any(dedicated_auto.WAIT in s.rules for s in plan.steps):
-        return any("dedicated.complete" in s.rules for s in plan.steps)
+        return (any("dedicated.complete" in s.rules for s in plan.steps)
+                and not any(dedicated_auto.CLOCK in s.rules for s in plan.steps))
     return unshards(plan) or any({"reshape.clock", "transfer.clock", "client.transfer"}.intersection(s.rules)
                                  for s in plan.steps)
 

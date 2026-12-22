@@ -4,7 +4,7 @@ from dataclasses import replace
 
 from . import dedicated, dedicated_ranges, metadata_cluster, metadata_indexes, owners, partitions, placement, replica, routing
 from .model import Model
-from .terms import Bag, Contains, History, IfPresent, Kind, Ref, Step, ok, require
+from .terms import Bag, Bind, Contains, History, IfPresent, Kind, Number, Ref, Step, WallDelay, ok, require
 
 
 SUITE = "dedicated-auto"
@@ -14,6 +14,10 @@ DATA = "dedicated.migrated_data"
 INDEX = "dedicated.range_indexes"
 RANK = metadata_cluster.Index("rank_asc", "rank")
 TTL = metadata_indexes.SHORT
+DELAY = "orphanCleanupDelaySecs"
+SECONDS = 15
+CLOCK = "dedicated.deletion_clock"
+ORPHANS = "dedicated.orphans"
 
 
 def identity(m, shard):
@@ -28,6 +32,29 @@ def moved():
     query = {"find": "chunks", "filter": {"uuid": UUID}, "projection": {"_id": 0, "shard": 1}, "$db": "config"}
     return Step((*routing.WIRE, WAIT), query, placement.cursor([{"shard": owners.SHARD}], "config.chunks"),
                 pending=placement.cursor([{"shard": routing.SHARD}], "config.chunks"))
+
+
+def parameter(seconds, *, change):
+    require(type(change) is bool and type(seconds) is int and seconds in (15, 240, 900), "private delay setting")
+    rule = "dedicated.deletion_delay"
+    if change:
+        yield routing.admin(rule, {"setParameter": 1, DELAY: seconds}, ok(), member=True)
+    yield routing.admin(rule, {"getParameter": 1, DELAY: 1}, ok(**{DELAY: Number(seconds, True)}), member=True)
+
+
+def donor_clock(*, before):
+    start = Bind("beforeMigration", Kind.WALL_TIME)
+    when = start if before else WallDelay(Ref(start.name, start.kind), SECONDS * 1000)
+    return routing.admin(CLOCK, {"hello": 1}, ok(localTime=when), member=True)
+
+
+def cleanup(ns):
+    # A later change may only affect newly created tasks. The old range
+    # must become clean within the harness budget without a stepdown.
+    yield from parameter(240, change=True)
+    yield routing.admin(ORPHANS, {"cleanupOrphaned": ns}, ok(), member=True)
+    yield donor_clock(before=False)
+    yield from parameter(SECONDS, change=True)
 
 
 def data(m, request):
@@ -75,7 +102,7 @@ def verify(m, ranges, indexed):
 
 
 def program(phase, *, indexed=False):
-    require(type(indexed) is bool and (phase in ("move", "restart") or phase == "complete" and not indexed),
+    require(type(indexed) is bool and (phase in ("move", "restart") or phase in ("complete", "cleanup") and not indexed),
             "one evacuation schedule")
     name = "dedicated_auto_" + phase + ("_indexed" if indexed else "")
     m = Model(name, "items", "route_" + name)
@@ -84,10 +111,16 @@ def program(phase, *, indexed=False):
     if indexed:
         build(m)
         check_indexes(m, routing.SHARD)
+    if phase == "cleanup":
+        m.steps.extend((*parameter(900, change=False), *parameter(SECONDS, change=True)))
     m.steps.extend((identity(m, routing.SHARD), dedicated_ranges.start(db), dedicated.listing("draining"),
-                    *dedicated_ranges.pending(db), routing.admin("balance.toggle", {"balancerStart": 1}, ok()),
-                    moved()))
+                    *dedicated_ranges.pending(db)))
+    if phase == "cleanup":
+        m.steps.append(donor_clock(before=True))
+    m.steps.extend((routing.admin("balance.toggle", {"balancerStart": 1}, ok()), moved()))
     ranges.move(owners.SHARD, point=0)
+    if phase == "cleanup":
+        m.steps.extend(cleanup(db + "." + m.collection))
     verify(m, ranges, indexed)
     data(m, {"update": m.collection, "updates": [{"q": {"_id": 0}, "u": {"$inc": {"rank": 9}}}]})
     if phase == "restart":
@@ -99,7 +132,7 @@ def program(phase, *, indexed=False):
                     owners.primary_row(db, owners.SHARD)))
     data(m, {"insert": m.collection, "documents": [partitions.row(11)]})
     verify(m, ranges, indexed)
-    if phase == "complete":
+    if phase in ("complete", "cleanup"):
         m.steps.extend((dedicated.completion(), dedicated.listing("only"), dedicated.catalog(),
                         owners.primary_row(db, owners.SHARD)))
         verify(m, ranges, indexed)
@@ -107,7 +140,7 @@ def program(phase, *, indexed=False):
 
 
 def histories():
-    return (program("move"), program("complete"), program("move", indexed=True))
+    return (program("move"), program("complete"), program("move", indexed=True), program("cleanup"))
 
 
 def recovery():

@@ -174,12 +174,13 @@ def completion(connection, number, step):
     # The documented minimum for automatic resharding exceeds ordinary
     # socket budgets. An expired transport deadline is always a failure.
     outage = bool({"outage.required", "outage.partial", "outage.restore"}.intersection(step.rules))
-    if not outage and step.command not in ("reshardCollection", "unshardCollection", "commitReshardCollection",
+    waiting = outage or dedicated_auto.ORPHANS in step.rules
+    if not waiting and step.command not in ("reshardCollection", "unshardCollection", "commitReshardCollection",
                              "abortReshardCollection", "moveCollection", "abortUnshardCollection"):
         return receive(connection, number)
     previous = connection.gettimeout()
     try:
-        connection.settimeout(120 if outage else 600)
+        connection.settimeout(120 if waiting else 600)
         return receive(connection, number)
     finally:
         connection.settimeout(previous)
@@ -249,7 +250,10 @@ def exchange(connection, number, step, env, *, workload=None, moving=None):
                 if "owners.complete" in step.rules:
                     raise TimeoutError("empty shard did not finish draining within 30 seconds")
                 if "dedicated.complete" in step.rules:
-                    raise TimeoutError(f"config shard did not finish draining within {window} seconds")
+                    pending = value.get("pendingRangeDeletions")
+                    occupied = bool(value.get("firstNonEmptyCollection"))
+                    raise TimeoutError(f"config shard did not finish draining within {window} seconds "
+                                       f"(state={value['state']}, deletions={pending}, nonempty={occupied})")
                 if "transfer.active" in step.rules:
                     raise TimeoutError("no live collection move on the private router within 30 seconds")
                 if "reshape.observe" in step.rules:

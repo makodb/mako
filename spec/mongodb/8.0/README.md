@@ -1232,6 +1232,9 @@ without waiting for final range deletion. Select `--case dedicated_auto_move_ind
 to include index definitions and hinted reads or `--case dedicated_auto_restart_indexed`
 to cover those checks across restart. The full suite also requires
 conversion to finish after any pending cleanup.
+Use `--case dedicated_auto_cleanup` for a [shorter deletion interval](interface.md#waiting-for-an-evacuated-range)
+with an explicit wait on the donor. This case also runs in the fast suite.
+Use `--case dedicated_auto_complete` to retain the default delay.
 Use `dedicated-writes` to check the [address map and first assignments](interface.md#first-writes-with-a-dedicated-config-server)
 when config stores only cluster metadata.
 Use `jumbo` to [mark, clear and relabel an indivisible range](interface.md#clearing-an-indivisible-range)

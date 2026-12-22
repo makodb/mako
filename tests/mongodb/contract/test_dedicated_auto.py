@@ -6,7 +6,7 @@ import contract
 import run
 import wire
 from mongo80 import dedicated, dedicated_auto as model, owners, replica
-from mongo80.terms import Binary, Long, Unsupported, Violation, check
+from mongo80.terms import Binary, Long, Millis, Unsupported, Violation, check
 
 
 class AutomaticDrainTests(unittest.TestCase):
@@ -55,7 +55,7 @@ class AutomaticDrainTests(unittest.TestCase):
             rows = plan.steps[-1].expect.fields["cursor"].fields["firstBatch"]
             self.assertEqual([r["_id"] for r in rows], [-7, 0, 4, 11, 20])
             self.assertEqual(rows[1]["rank"], 9)
-            self.assertEqual(contract.long_replacement(plan), dedicated.completion() in plan.steps)
+            self.assertEqual(contract.long_replacement(plan), plan.name == "dedicated_auto_complete")
         restart, _ = model.recovery()
         at, = [i for i, s in enumerate(restart.steps) if s.reopen_before]
         self.assertEqual(restart.steps[at].preserve, (model.UUID.name,))
@@ -100,6 +100,39 @@ class AutomaticDrainTests(unittest.TestCase):
                             listing(primary, expiry, {**rank, "expireAfterSeconds": 60})):
                 with self.assertRaises(Violation):
                     check(step.expect, altered, {})
+
+    def test_donor_wait_observes_the_delay_at_creation(self):
+        plan = model.program("cleanup")
+        setup, read, increase, revert = [s for s in plan.steps if s.command == "getParameter"]
+        for s, seconds in zip((setup, read, increase, revert), (900, 15, 240, 15), strict=True):
+            self.assertTrue(s.on_member)
+            check(s.expect, {"ok": 1, model.DELAY: seconds}, {})
+            with self.assertRaises(Violation):
+                check(s.expect, {"ok": 1, model.DELAY: seconds + 1}, {})
+        start, end = [s for s in plan.steps if model.CLOCK in s.rules]
+        barrier, = [s for s in plan.steps if model.ORPHANS in s.rules]
+        self.assertTrue(start.on_member and end.on_member and barrier.on_member)
+        self.assertEqual(barrier.command, "cleanupOrphaned")
+        commands = [s.command for s in plan.steps]
+        i = commands.index("balancerStart")
+        self.assertEqual(plan.steps[i-1], start)
+        self.assertEqual(plan.steps[i+1], model.moved())
+        self.assertEqual(plan.steps[i+3:i+6], (increase, barrier, end))
+        env = {}
+        check(start.expect, {"ok": 1, "localTime": Millis(1000)}, env)
+        with self.assertRaises(Violation):
+            check(end.expect, {"ok": 1, "localTime": Millis(15999)}, env)
+        check(end.expect, {"ok": 1, "localTime": Millis(16000)}, env)
+        with self.assertRaises(Unsupported):
+            list(model.parameter(0, change=True))
+
+    def test_cleanup_timeout_restores_the_connection_budget_even_on_failure(self):
+        connection = unittest.mock.Mock()
+        connection.gettimeout.return_value = 10
+        step, = [s for s in model.program("cleanup").steps if model.ORPHANS in s.rules]
+        with patch("wire.receive", side_effect=TimeoutError), self.assertRaises(TimeoutError):
+            wire.completion(connection, 42, step)
+        self.assertEqual([c.args for c in connection.settimeout.call_args_list], [(120,), (10,)])
 
     def test_hinted_range_contains_modified_and_new_keys_across_restart(self):
         _, plan = model.recovery()
