@@ -6642,6 +6642,25 @@ Keep `client.socket_pair` under mandatory source review because
 of the positive deadline units. No local program adds deployment
 coverage or resolves a URI or private peer discrepancy.
 
+### Config drain with remaining ranges
+
+Contract `adcc4d57c87856c8` has 3,752 histories and 1,589 offline tests.
+The initial Mako check failed both new programs at drain initiation
+with error 20. Mako now separates sharded and unsharded responsibilities,
+validates physical identity and counts jumbo chunks only on the donor.
+Seven focused Rust tests and Clippy passed.
+
+In [these schedules](interface.md#sharded-ranges-during-config-conversion)
+the application had one or three chunks before the drain. Memory passed
+4/4 histories and 111/111 steps in 0.49 seconds. Durable passed 8/8
+and 236/236 in 0.53 seconds. MongoDB 8.0.38 independently passed 6/8
+and 234/236 in 8.30 seconds. Its two final status replies carried the
+expected reason but a double chunk size. Keep the documented integer
+requirement under `dedicated.range_size` review. The three-chunk
+programs end with the balancer stopped. The one-chunk programs drop
+the disposable collection before moving the primary. Automatic range
+migration is still open.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
