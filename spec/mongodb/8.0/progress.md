@@ -5959,6 +5959,28 @@ restart history. Durable Mako passed 64/64 and 898/898 in 14.981 seconds.
 MongoDB 8.0.38 passed 64/64 and 898/898 in 19.671 seconds. The partial
 I/O and short write cases still need coverage.
 
+### Transaction accounting
+
+Contract `66a049751c642479` at `0e465136f` added ten router histories
+sampling two member endpoints. The initial Mako runs passed setup and
+stopped at the missing contacted participant counter in each case.
+Each passed 168/324 steps. MongoDB 8.0.38 passed all 11 histories and
+324 steps independently in 5.782 seconds.
+
+Implementation `33e76e2b2` maintains separate router and member lifetimes,
+tracks participant enrollment, records commit attempts and elapsed time
+by class and counts entry into and resolution of the prepared state.
+Each Mako profile passed all 11 histories and 324 steps in the frozen
+suite. Execution took 1.990 seconds in memory and 2.409 seconds in the
+durable profile. All runs passed 1,476 offline tests. The implementation
+also passed 21 focused Rust tests, formatting and crate Clippy checks.
+The memory regression passed 21/21 transaction histories and 572/572
+steps. Durable restart coverage passed 12/12 and 336/336.
+
+The checks do not establish commit request totals after completion,
+recovery classification, empty transactions, abort cause breakdowns or
+the lifetime of a prepared vote recovered on another process.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
