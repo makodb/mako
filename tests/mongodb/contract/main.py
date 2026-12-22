@@ -122,7 +122,7 @@ def command_line():
                                           "owners", "shard-transactions", "shard-transaction-recovery",
                                           "shard-statistics", "transfer-loss", "transfer-handoff", "transfer-clients",
                                           "transfer-restart", "transfer-member-restart",
-                                          "collection-move", "move-recovery", "partitions", "partition-loss",
+                                          "collection-move", "move-recovery", "partitions", "partition-loss", "metadata-indexes",
                                           "partition-batches", "intervals", "partition-growth",
                                           "partition-atomic", "partition-results",
                                           "owner-changes", "dedicated-config", "dedicated-load", "dedicated-writes", "jumbo",

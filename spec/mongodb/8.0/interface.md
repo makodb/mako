@@ -1033,12 +1033,46 @@ than one chunk, report
 [TrackedUnshardedCollectionHasMultipleChunks](https://www.mongodb.com/docs/v8.0/reference/inconsistency-type/trackedunshardedcollectionhasmultiplechunks/)
 with the UUID and actual count. Both cases require a result cursor.
 
-The [field inventory](inventory/inconsistencies.jsonl) links 18 result
-formats and their definitions. Thirteen have synthetic state checks.
-The wire and C placement histories exercise healthy metadata. Deliberately
-altered metadata is confined to offline fixtures and isolated in-memory
-Rust tests. Cross-shard index and option differences, hidden and misplaced
-collections and shard-local routing cache gaps remain open.
+The [field inventory](inventory/inconsistencies.jsonl) links all 18 result
+formats to definitions. Thirteen have single-shard synthetic state
+checks. The [distributed model](mongo80/metadata_cluster.py) adds five
+more. A sharded namespace without a database registration is
+[hidden](https://www.mongodb.com/docs/v8.0/reference/inconsistency-type/hiddenshardedcollection/).
+Report its catalog identity and key. A missing local routing entry must
+identify the owning shard and collection UUID. An unsharded collection
+off its primary is [misplaced](https://www.mongodb.com/docs/v8.0/reference/inconsistency-type/misplacedcollection/)
+unless it has been moved there. Report the local UUID. For the
+[option mismatch](https://www.mongodb.com/docs/v8.0/reference/inconsistency-type/collectionoptionsmismatch/)
+fixture, group members, including a separate config server, by their
+boolean capped setting. None of these damaged states is created by
+writing config metadata on a live deployment.
+
+### Cross-shard index diagnostics
+
+The [index schedules](mongo80/metadata_indexes.py) move a populated
+interval between two fresh single-member shards. Stop the balancer
+before the move. Use local public index commands on each private
+member to create the [documented intermediate states](https://www.mongodb.com/docs/v8.0/tutorial/manage-indexes/#find-inconsistent-indexes-across-shards)
+of a rolling index build. The fixture is quiescent. Each build
+finishes before the next action. No user document has the expiry
+field. Check the local index inventory after each change.
+
+* Compute the union of names across shards owning at least one chunk.
+  Return one [InconsistentIndex](https://www.mongodb.com/docs/v8.0/reference/inconsistency-type/inconsistentindex/)
+  per inconsistent name when `checkIndexes` is true. Require the
+  namespace, index name, set of missing owners and a list of differing
+  properties. The TTL example selects both distinct integer
+  `expireAfterSeconds` values as key and value pairs. Array order is
+  immaterial. Multiplicity matters.
+* Check a missing secondary index in both directions, with and without
+  the TTL conflict. Check collection, database and cluster scope.
+  Default and explicit false skip cross-shard index comparison.
+* Build the missing index. When TTL values differ, drop the longer
+  one, observe the missing copy, and rebuild it with the shorter TTL.
+  All three scopes must be clean. Recheck data placement and chunk
+  boundaries. The selected domain uses ordinary ascending indexes
+  and TTL values present on both copies. Other index property
+  conflicts and live catalog corruption require separate coverage.
 
 ### Shard key refinement
 

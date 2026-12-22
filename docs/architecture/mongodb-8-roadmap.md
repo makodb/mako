@@ -91,7 +91,7 @@ for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
-On contract `21931a4fca49d251`, all 910 ordinary 8.0 candidates and four conditional
+On contract `5a182a6ba33b49e0`, all 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
@@ -282,9 +282,10 @@ An execution verdict belongs to a specific contract, adapter and profile.
    changes. A later successful run does not resolve
    ambiguous timing. Publish new full checks with outstanding issues by
    profile before making a release decision. The metadata diagnostic
-   model covers 13 of 18 published inconsistency types with offline
-   catalogs. Keep the five other types and live damaged-catalog
-   fixtures visible as separate work.
+   model covers all 18 published inconsistency types with offline
+   catalogs. Use [cross-shard index checks](../../spec/mongodb/8.0/interface.md#cross-shard-index-diagnostics)
+   for ordinary index differences and repairs. Track live verification
+   of each diagnostic separately from offline examples.
 
 ## Working cadence
 

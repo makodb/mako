@@ -34,8 +34,8 @@ class MetadataChecks(unittest.TestCase):
                 self.assertEqual(set(fields), set(rows[kind]["fields"]), kind)
                 self.assertEqual(rows[kind]["status"], "offline")
                 seen.add(kind)
-        self.assertEqual(seen, model.MODELED)
-        self.assertEqual(set(rows) - seen, model.OPEN)
+        self.assertEqual(seen, model.LOCAL)
+        self.assertEqual(set(rows) - model.MODELED, model.OPEN)
         self.assertEqual(len(rows), 18)
 
     def test_no_data_shard_selection_needed_for_missing_or_multiple_chunks(self):

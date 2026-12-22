@@ -269,8 +269,9 @@ def markdown(report):
         yield from table(["Command", "Status", *profiles, "OK", "Error", "C events", "Options"], entries)
     yield "## Sharding metadata diagnostics"
     yield ""
-    yield "The live checkMetadataConsistency programs expect a healthy catalog."
-    yield "Offline checks use synthetic catalog states. A damaged deployment needs separate evidence."
+    yield ("Every type has an offline catalog fixture. The separate `metadata-indexes` suite "
+           "uses public index commands to exercise InconsistentIndex on two private shards. "
+           "No other damaged catalog has deployment credit.")
     yield ""
     yield from table(["Result type", "Condition", "Documented detail fields"], [
         [f"`{r['type']}`", r["status"], ", ".join(f"`{f}`" for f in r["fields"])]

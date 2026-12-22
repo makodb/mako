@@ -1000,6 +1000,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite ow
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite owner-changes
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite dedicated-config --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite dedicated-load --offline
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite metadata-indexes --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite dedicated-writes --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite jumbo --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite collection-move --case move_cancel
@@ -1224,6 +1225,8 @@ The durable suite also flushes and restarts the two members on either side of a 
 The `collection-move` and `move-recovery` suites
 exercise cancellation, timed completion, a C client and persistence.
 Run `partitions` for blocking migrations, owner checks and cursor reads.
+Run `metadata-indexes` for [cross-shard index diagnostics](interface.md#cross-shard-index-diagnostics)
+and repair on fresh private members.
 Run `partition-growth` for [distributed reads after additional writes](interface.md#growth-after-a-range-move)
 on both owners, including large payloads and a C driver cursor.
 Run `partition-atomic` for [targeted findAndModify operations](interface.md#atomic-writes-on-a-range-owner)

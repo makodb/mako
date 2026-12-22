@@ -2,19 +2,20 @@
 
 from dataclasses import dataclass
 
+from . import metadata_cluster
 from .terms import Binary, BsonLimit, Contains, Kind, Number, require
 
 
 MIN, MAX = BsonLimit.MIN_KEY, BsonLimit.MAX_KEY
-MODELED = frozenset({
+LOCAL = frozenset({
     "CollectionUUIDMismatch", "CorruptedChunkShardKey", "CorruptedZoneShardKey",
     "MissingLocalCollection", "MissingRoutingTable", "MissingShardKeyIndex",
     "RoutingTableMissingMaxKey", "RoutingTableMissingMinKey", "RoutingTableRangeGap",
     "RoutingTableRangeOverlap", "TrackedUnshardedCollectionHasInvalidKey",
     "TrackedUnshardedCollectionHasMultipleChunks", "ZonesRangeOverlap",
 })
-OPEN = frozenset({"CollectionOptionsMismatch", "HiddenShardedCollection", "InconsistentIndex",
-                  "MisplacedCollection", "ShardMissingCollectionRoutingInfo"})
+MODELED = LOCAL | metadata_cluster.MODELED
+OPEN = frozenset()
 
 
 @dataclass(frozen=True)
@@ -58,7 +59,7 @@ def findings(state):
     key = {state.field: 1}
 
     def report(kind, **fields):
-        require(kind in MODELED, "unknown metadata diagnostic")
+        require(kind in LOCAL, "unknown single-shard diagnostic")
         result.append(Contains({"type": kind, "description": Kind.NONEMPTY,
                                 "details": Contains({"namespace": state.namespace, **fields})}))
 

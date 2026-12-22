@@ -19,7 +19,7 @@ sys.path.insert(0, str(sources.SPEC))
 from mongo80.histories import histories, storage_histories
 from mongo80 import bit_cases, date_cases, placement_cases, projection_cases, range_cases, routing
 from mongo80 import client_errors, client_lifetime, database_api, refinement
-from mongo80 import dedicated, dedicated_load, dedicated_writes, jumbo, redistribution
+from mongo80 import dedicated, dedicated_load, dedicated_writes, jumbo, metadata_indexes, redistribution
 from mongo80 import commit_counts, pin_statements, pinning, routed_txn, routing_admin
 from mongo80 import schema_cases
 from mongo80 import fulltext_cases
@@ -419,7 +419,7 @@ def paired_schedules(layer):
                 *jumbo.recovery(),
                 *shard_transactions.histories(),
                 *shard_transactions.recovery(), *shard_statistics.histories(), *interrupted_commits(),
-                *partitions.histories(), *partition_batches.histories(),
+                *partitions.histories(), *partition_batches.histories(), *metadata_indexes.histories(),
                 outage.loss(), outage.loss(restore=True), collection_move.move(), collection_move.move(cancel=True),
                 collection_move.move(restart=True), *interval_moves.histories(), *partition_growth.histories(),
                 partition_atomic.history(), partition_reduce.history(), partition_reduce.history(reopen=True))
@@ -1720,6 +1720,8 @@ def _suites():
     plans.extend(moves)
     split_owners = partitions.histories()
     plans.extend(split_owners)
+    index_diagnostics = metadata_indexes.histories()
+    plans.extend(index_diagnostics)
     mixed = partition_batches.histories()
     plans.extend(mixed)
     growth = partition_growth.histories()
@@ -2263,6 +2265,7 @@ def _suites():
             "collection-move": moves,
             "move-recovery": [move_restart, move_client],
             "partitions": list(split_owners),
+            metadata_indexes.SUITE: [owners.bootstrap(), *index_diagnostics],
             "partition-loss": [loss, rejoin],
             "partition-batches": mixed + mixed_clients,
             "intervals": intervals + [interval_client],
