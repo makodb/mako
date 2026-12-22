@@ -5598,6 +5598,16 @@ fault eligibility in the sources. These probes do not execute any
 account operation from the example scripts. The independent driver
 redaction checks remain separate.
 
+### Pool lifecycle and metadata
+
+On contract `329711badd188fba`, code `116132a76`, the pool event
+suite passed 27 histories and 45 steps in memory, and 29 histories
+and 54 steps on each of durable Mako and MongoDB. The latter runs
+retain the election source question. The two new programs require
+connection creation and readiness, then check the socket identifier
+for checkout and return through the metadata append. The dedicated
+C metadata checks remain independent.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
