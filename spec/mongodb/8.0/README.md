@@ -673,6 +673,11 @@ on clean files. Both calls have a mandatory review. The separate
 `grid-streams` deployment suite checks stream ownership, vector I/O
 and persisted data on direct and buffered handles.
 
+Use `driver-model --offline --suite grid-write` for one full transfer
+and three positive short writes. Use `run memory --suite grid-partial`
+for [source and destination errors](interface.md#partial-transfers-on-caller-streams)
+after a prefix. The adapter uses bounded memory for these caller streams.
+
 Use `driver-model --offline --suite error-api` for the
 [legacy and current write error domains](interface.md#error-api-selection)
 on a private peer. Use `run memory --suite client-errors` for the
@@ -882,6 +887,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite gri
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite grid-files --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite grid-edits --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite grid-streams --offline
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite grid-partial --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite grid-ids --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite grid-retries --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite node-admin --offline

@@ -5800,8 +5800,33 @@ The last case first attempts to download an absent file, then supplies
 an unreadable stream. Require an abort scoped to that file and verify
 both collections are empty before retrying the upload. Supply an
 unwritable destination and check that another download succeeds. These
-faults precede the first successful byte. Partial I/O errors and short
-destination writes remain open.
+faults precede the first successful byte.
+
+### Partial transfers on caller streams
+
+The [partial transfer model](mongo80/grid_partial.py) supplies the
+[C stream callbacks](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-stream.h#L34-L51)
+with bounded arrays. No callback contacts a server. Track the bytes
+accepted, error, positive short write, close and destroy independently.
+Encode byte `i` as `(i + floor(i / 256)) mod 256` to distinguish blocks.
+
+For a 1,025-byte upload with 128-byte chunks, let the source deliver
+`p` bytes and then fail. Exercise `p` in 1, 128, 129, 513 and 1,025.
+Require `floor(p / 128)` inserts and one delete for that file id.
+Preserve an unrelated file and its chunks. The metadata and chunks
+for the failed upload must be absent. Reuse the id and check all bytes
+after retry. This [abort obligation](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/gridfs/gridfs-spec.md#L556-L579)
+applies to a source read error. A server write failure has a separate
+rule prohibiting cleanup of orphaned chunks.
+
+On download, accept 256, 512 or 1,024 bytes and fail the next write.
+Require a stream error, the exact prefix, no implicit close or destruction,
+and a successful read through a fresh handle. A separate private peer
+supplies intact files and tests a positive [short write](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_stream_write.rst#L29-L34)
+on the first call. The destination accepts all subsequent writes.
+The [full contents requirement](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_gridfs_bucket_download_to_stream.rst#L25-L38)
+remains mandatory because the [download loop](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-gridfs-bucket.c#L428-L461)
+checks only for a negative count.
 
 ### Metadata retries and file revisions
 

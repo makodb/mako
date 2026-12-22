@@ -149,6 +149,10 @@ bool invoke_grid(mongoc_client_t *client, grid_state_t *grid, const bson_t *req,
         ok = invoke_file_stream(grid, req, output);
     } else if (!grid->bucket) {
         ok = false;
+    } else if (bson_has_field(req, "sourcePrefix") || bson_has_field(req, "destinationLimit") ||
+               bson_has_field(req, "firstWrite")) {
+        if (grid->stream || grid->caller.handle) exit(2);
+        ok = invoke_partial(grid, req, output, &err);
     } else if (!strcmp(api, "mongoc_stream_file_new") || grid->caller.handle) {
         if (grid->stream) exit(2);
         ok = invoke_copy(grid, req, output, &err);

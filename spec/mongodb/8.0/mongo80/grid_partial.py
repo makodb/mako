@@ -1,0 +1,109 @@
+"""GridFS I/O failures after data transfer, with caller-supplied streams."""
+
+from dataclasses import dataclass
+
+from . import estimated, grid_removal, grid_retries, stable_client
+from .client import Call, ClientHistory, event
+from .grid_client import Bucket, chunk_delete, exact, issue
+from .gridfs import File, oid
+from .terms import Binary, Contains, Long, require
+
+
+SUITE = "grid-partial"
+PREFIX = "driver-grid_partial_"
+READ_LIMITS = (1, 128, 129, 513, 1025)
+WRITE_LIMITS = (256, 512, 1024)
+APIS = ("mongoc_gridfs_bucket_new", "mongoc_gridfs_bucket_download_to_stream", "mongoc_gridfs_bucket_destroy")
+
+
+def sample(length):
+    # Distinct blocks make a repeated or dropped 256-byte block observable.
+    data = bytes((i + i // 256) % 256 for i in range(length))
+    return File(oid(77), "partial.bin", data, 128, {"version": 1})
+
+
+def queries(owner, file):
+    return [{"find": owner.files, "filter": exact("_id", file)},
+            {"find": owner.chunks, "filter": exact("files_id", file), "sort": {"n": 1}}]
+
+
+def seen(data, *, error=False, short=False):
+    result = {"count": Long(len(data)), "data": Binary(data), "closed": False,
+              "destroyed": False, "ioError": error, "shortWrite": short}
+    if error:
+        result["error"] = issue("stream")
+    return result
+
+
+def programs():
+    control = File(oid(88), "unrelated", b"control", 4, {})
+    file = sample(1025)
+    for length in READ_LIMITS:
+        owner = Bucket(f"grid_partial_read_{length}")
+        owner.upload(control)
+        prefix = file.data[:length]
+        # Full chunks have already reached the server. The buffered tail
+        # is discarded by abort, never presented as a final short chunk.
+        events = [owner.part(p) for p in file.chunks()[:length // file.size]]
+        events.append(chunk_delete(owner.chunks, file))
+        owner.call("gridfs_bucket_upload_from_stream_with_id", "prefix_read", events,
+                   id=file.id, filename=file.filename, opts={"chunkSizeBytes": file.size, "metadata": file.metadata},
+                   sourcePrefix=Binary(prefix), success=False, result=seen(prefix, error=True), absent=("id",))
+        owner.inspect(file, empty=True)
+        owner.download(control)
+        owner.upload(file)
+        owner.inspect(file)
+        owner.download(file)
+        yield owner.finish()
+    for length in WRITE_LIMITS:
+        owner = Bucket(f"grid_partial_write_{length}")
+        owner.upload(file)
+        owner.call("gridfs_bucket_download_to_stream", "prefix_write", queries(owner, file), id=file.id,
+                   destinationLimit=length, success=False, result=seen(file.data[:length], error=True))
+        owner.inspect(file)
+        owner.download(file)
+        yield owner.finish()
+
+
+def histories():
+    return tuple(stable_client.ordinary(programs()))
+
+
+@dataclass(frozen=True)
+class Case:
+    length: int
+    first: int
+
+    def __post_init__(self):
+        require(type(self.length) is int and type(self.first) is int and 0 < self.length <= 1025
+                and 0 <= self.first < min(256, self.length), "positive short count or zero for control")
+
+    @property
+    def name(self):
+        return f"peer_grid_write_{self.length}_{self.first}"
+
+    @property
+    def rules(self):
+        return ("client.grid_short_write" if self.first else "client.grid_full_write",)
+
+    def hello(self):
+        return estimated.Case(False).hello()
+
+    def compile(self):
+        owner = Bucket(self.name)
+        file = sample(self.length)
+        records, chunks = grid_retries.documents(((file, 100),))
+        events = [event(cmd, ("lsid", "txnNumber")) for cmd in queries(owner, file)]
+
+        def local(request):
+            return Call(self.rules, None, request, Contains({"success": True, "events": []}, ("error",)))
+
+        outcome = {**seen(file.data, short=bool(self.first)), "success": True, "events": events}
+        transfer = {"api": APIS[1], "id": file.id, "firstWrite": self.first}
+        plan = ClientHistory(self.name, (local(owner.calls[0].request),
+                                         Call(self.rules, "find", transfer, Contains(outcome, ("error",))),
+                                         local({"api": APIS[2]})))
+        return plan, (grid_removal.batch(owner.files, records), grid_removal.batch(owner.chunks, chunks))
+
+
+CASES = (Case(513, 0), Case(5, 2), Case(257, 255), Case(513, 1))

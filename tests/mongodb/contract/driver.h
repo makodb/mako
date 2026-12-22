@@ -102,6 +102,7 @@ typedef struct {
 
 void destroy_caller(caller_stream_t *caller);
 bool invoke_copy(grid_state_t *grid, const bson_t *req, bson_t *out, bson_error_t *err);
+bool invoke_partial(grid_state_t *grid, const bson_t *req, bson_t *out, bson_error_t *err);
 bool invoke_file_api(grid_state_t *grid, const bson_t *req, bson_t *out, bson_error_t *err);
 bool invoke_file_stream(grid_state_t *grid, const bson_t *req, bson_t *out);
 bool invoke_grid(mongoc_client_t *client, grid_state_t *grid, const bson_t *req, bson_t *output);
