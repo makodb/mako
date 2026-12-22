@@ -4530,6 +4530,22 @@ memory passed 11/11 histories and 96/96 steps. Durable Mako passed
 This covers collection comments, projected insert events, document
 timestamps and cursor cleanup.
 
+### Watch rejection and exact nested fields
+
+`19539715c` specifies two opening failures and one token failure during
+iteration. The initial watch audit allowed extra nested fields. That
+was insufficient for the published empty cursor. The corrected
+[watch rules](interface.md#published-watch-programs) in `0ecd4a0aa`
+require exact nested fields in the audited commands and results.
+
+Contract `df23c10ab038dffa` passed 1,210 offline tests. The 13 published
+programs cover 41 modeled sites. With one replica bootstrap, memory
+passed 14/14 histories and 116/116 steps. Durable storage passed 14/14
+and 116/116. MongoDB 8.0.38 independently passed 14/14 and 116/116.
+These results supersede the earlier watch counts. Review other families
+that use a partial-field implication helper before crediting them
+with full nested document matching.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
