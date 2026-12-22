@@ -6842,6 +6842,60 @@ histories and 27,269/27,269 steps in 256.902 seconds in memory and 273.482
 seconds with durable storage. Each used 165 additional bootstraps and left
 73 mandatory and 17 additional reviews open.
 
+### Full checkpoint with shard distribution
+
+Commit `99da3a442` ran contract `fb89e086d164cdcb` with 3,769 histories
+and harness `f56bf1327d9e63d2`. The six offline workers passed 1,609 checks
+across 277 modules in 9.89 to 12.36 seconds. All three deployments passed
+the ten literal examples. The table includes startup and excludes compilation
+and offline checks.
+
+| Deployment | Passed histories | Passed steps | Seconds | Additional bootstraps |
+| --- | --- | --- | --- | --- |
+| Memory Mako | 2,872 / 2,872 | 28,232 / 28,232 | 910.793 | 196 |
+| Durable Mako | 3,017 / 3,017 | 31,420 / 31,420 | 910.593 | 249 |
+| MongoDB 8.0.38 | 2,882 / 3,017 | 30,944 / 31,420 | 1,305.505 | 249 |
+
+Memory excluded 92 histories and kept 74 mandatory and 19 additional
+reviews open. The persistent deployments each kept 76 mandatory and 20
+additional reviews. MongoDB had 135 failures spanning 69 mandatory rules
+and 341 unreached steps. The three variable-width distribution cases
+remain open. The primary sync source did not converge within 30 seconds.
+Both default-delay cleanup cases passed, including all 60 steps of an
+independent focused run in 1,203.991 seconds. The budget now allows two
+sequential deletion queues on a populated config shard.
+
+Libmongoc 2.6.1 passed 507/560 programs in 38.032 seconds, including
+17.533 seconds of preparation. Local helpers passed 17/17, URI parsing
+277/313, URI settings 88/88, sockets 8/8 and private peers 117/134.
+All 18 commit interruption schedules passed in 7.043 seconds.
+
+### Measuring shard distribution
+
+Commits `55fba82fe` and `2579bd9bf` added three
+variable-width cases and three equal-width controls. Each Mako deployment
+initially passed 6/12 histories and 213/289 steps. Commit `99da3a442`
+measures live BSON on each approved member and retained records on the
+donor. It checks identity and placement around the remote read, without
+a distributed atomic snapshot. Both Mako runs passed 12/12 histories and
+289/289 steps. The 44 focused Rust tests and package lint passed.
+MongoDB passed 9/12 and 241/289. The published size definition still
+needs review for unequal document lengths.
+
+### Split collections and pools
+
+Contract `b82b371ce659640b` added 12 pool programs covering admission,
+copied declarations and borrower settings. Each deployment passed all 189
+steps. Contract `81093d73db520ca9` added automatic evacuation of split
+collections, including indexed, timed deletion and restart cases. The
+first indexed Mako run stopped at step 58. Commit `35f5adc37` moves one
+interval per round, preserves earlier recipient ranges and retains each
+donor range separately until reclamation. The 46 focused Rust tests and
+package lint passed. Memory passed 10/10 histories and 579/579 steps.
+Durable storage and MongoDB each passed 12/12 and 708/708. The scope is
+still one approved pair, ascending integer keys, at most 256 records and
+intervals, 4 MiB and no concurrent writes during migration.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
