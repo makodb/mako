@@ -5068,6 +5068,15 @@ boundaries with single-document batches. The three source collections
 are created before opening each stream. Faults were placed at
 the relay.
 
+### Runner CRUD results
+
+Contract `479c18887e88c91f` (tree `bfcccff99f90`) passed 1,344
+offline tests. Each independent `--suite runner-crud` run passed
+seven histories and 51 steps. These include [five runner examples](interface.md#runner-crud-results)
+and two replica bootstraps. The unordered duplicate case permits
+either duplicate input to incur the error, requires the third insert
+to survive and checks the collection after the write.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
