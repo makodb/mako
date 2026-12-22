@@ -737,7 +737,14 @@ int main(int argc, char **argv) {
             probe.starts = probe.count = 0;
             probe.host = mongoc_uri_get_hosts(mongoc_client_get_uri(actor->client));
         }
-        if (!strcmp(text(req, "api"), "mongoc_client_new_from_uri_with_error")) {
+        if (!strcmp(text(req, "api"), "mongoc_client_new")) {
+            if (actor != actors + 1 || actor->client || bson_count_keys(req) != 2) {
+                return 2;
+            }
+            actor->client = mongoc_client_new(argv[1]);
+            if (!monitor_client(actor->client, &monitor)) return 2;
+            BSON_APPEND_BOOL(&result, "success", true);
+        } else if (!strcmp(text(req, "api"), "mongoc_client_new_from_uri_with_error")) {
             if (actor->session || actor->alternate || actor->stream || actor->cursors.original || actor->cursors.copy ||
                 actor->grid.bucket || actor->grid.legacy || bulk_handles_open(&actor->bulk) || actor->collection_bulk ||
                 owns_namespaces(actor->settings)) {
@@ -784,7 +791,14 @@ int main(int argc, char **argv) {
             monitor.metadata = NULL;
         }
         bson_destroy(&metadata);
-        BSON_APPEND_ARRAY(&result, "events", &events);
+        if (bson_has_field(req, "iterateWatch")) {
+            bson_t empty = BSON_INITIALIZER;
+            BSON_APPEND_ARRAY(&result, "continuations", &events);
+            BSON_APPEND_ARRAY(&result, "events", &empty);
+            bson_destroy(&empty);
+        } else {
+            BSON_APPEND_ARRAY(&result, "events", &events);
+        }
         if (fwrite(bson_get_data(&result), 1, result.len, stdout) != result.len || fflush(stdout)) {
             return 2;
         }

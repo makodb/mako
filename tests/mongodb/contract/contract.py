@@ -93,7 +93,7 @@ from mongo80 import array_cases, bucket_cases, join_cases, numeric_cases, object
 from mongo80 import defaults, interrupt, locks, plan_cache, query_settings, role_cases, secure, topology, user_cases
 from mongo80 import causal, causal_client, causal_programs, snapshot, snapshot_client, stable_client
 from mongo80 import snapshot_errors, snapshot_programs
-from mongo80 import stream_catalog, stream_client, streams, watch_failures, watch_programs
+from mongo80 import stream_catalog, stream_client, streams, watch_failures, watch_programs, watch_scope
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import concerns, replica, retry, retry_client, session_access, session_client, sessions
 from mongo80 import session_store
@@ -441,6 +441,7 @@ def pinning_cases():
 def watch_cases():
     programs = [watch_programs.compile_program(row)[0] for row in sources.rows("watch_programs")]
     programs.extend(watch_failures.compile_program(row)[0] for row in sources.rows("watch_failures"))
+    programs.extend(watch_scope.compile_program(row)[0] for row in sources.rows("watch_scope"))
     return list(stable_client.ordinary(programs))
 
 
@@ -478,9 +479,12 @@ def validate(plans, rules, layer="wire"):
         if not plan.steps or plan.name in names:
             raise ValueError(f"duplicate or empty history {plan.name}")
         names.add(plan.name)
-        if layer == "client" and (plan.name.startswith("driver-stream_published_")
-                                  or any((watch_programs.RULES | {watch_failures.OPEN, watch_failures.TOKEN})
-                                         .intersection(s.rules) for s in plan.steps)):
+        watch_rules = watch_programs.RULES | {watch_failures.OPEN, watch_failures.TOKEN,
+                                             watch_scope.ACTOR, watch_scope.SCOPE}
+        watch = layer == "client" and (plan.name.startswith("driver-stream_published_")
+                                       or any(watch_rules.intersection(s.rules) or "iterateWatch" in s.request
+                                              or s.request.get("api") == "mongoc_client_new" for s in plan.steps))
+        if watch:
             if published_watches is None:
                 published_watches = {p.name: p for p in watch_cases()}
             if plan != published_watches.get(plan.name):
@@ -810,7 +814,10 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError("invalid config member request")
             if layer == "client" and "clientSlot" in step.request:
                 slot = step.request["clientSlot"]
-                if (plan.profile != replica.SECURE or type(slot) is not int or slot not in (1, 2)
+                if watch:
+                    if type(slot) is not int or slot != 1 or watch_scope.ACTOR not in step.rules:
+                        raise ValueError(f"invalid watch writer in {plan.name}")
+                elif (plan.profile != replica.SECURE or type(slot) is not int or slot not in (1, 2)
                         or (step.request["api"] == secure.OPEN) != (slot not in logins)):
                     raise ValueError(f"invalid client slot in {plan.name}")
             if plan.profile in replica.TLS and layer == "wire" and step.reopen_before:

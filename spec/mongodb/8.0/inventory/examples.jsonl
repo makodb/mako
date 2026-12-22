@@ -534,6 +534,13 @@
 {"suite": "change_streams/unified/change-streams-errors", "testIndex": 0, "status": "checked", "history": "driver-stream_published_errors_0", "assertions": ["serverError"]}
 {"suite": "change_streams/unified/change-streams-errors", "testIndex": 1, "status": "checked", "history": "driver-stream_published_errors_1", "assertions": ["serverError", "startedFields"]}
 {"suite": "change_streams/unified/change-streams", "testIndex": 11, "status": "checked", "history": "driver-stream_published_base_11", "assertions": ["operationStatus", "serverError"]}
+{"suite": "change_streams/unified/change-streams", "testIndex": 13, "status": "checked", "history": "driver-stream_published_base_13", "assertions": ["operationStatus", "resultFields", "startedFields"]}
+{"suite": "change_streams/unified/change-streams", "testIndex": 14, "status": "checked", "history": "driver-stream_published_base_14", "assertions": ["operationStatus", "resultFields"]}
+{"suite": "change_streams/unified/change-streams", "testIndex": 15, "status": "checked", "history": "driver-stream_published_base_15", "assertions": ["operationStatus", "resultFields", "startedFields"]}
+{"suite": "change_streams/unified/change-streams", "testIndex": 16, "status": "checked", "history": "driver-stream_published_base_16", "assertions": ["operationStatus", "resultFields", "startedFields"]}
+{"suite": "change_streams/unified/change-streams", "testIndex": 17, "status": "checked", "history": "driver-stream_published_base_17", "assertions": ["operationStatus", "resultFields", "startedFields"]}
+{"suite": "change_streams/unified/change-streams", "testIndex": 18, "status": "checked", "history": "driver-stream_published_base_18", "assertions": ["operationStatus", "resultFields", "startedFields"]}
+{"suite": "change_streams/unified/change-streams-errors", "testIndex": 2, "status": "checked", "history": "driver-stream_published_errors_2", "assertions": ["operationStatus", "serverError"]}
 {"suite": "read_write_concern/write-concern-errors/db-coll-management", "testIndex": 0, "status": "checked", "history": "driver-ack_catalog_db_0", "assertions": ["injectConcern", "concernCode", "catalogSetup"]}
 {"suite": "read_write_concern/write-concern-errors/db-coll-management", "testIndex": 1, "status": "checked", "history": "driver-ack_catalog_db_1", "assertions": ["injectConcern", "concernCode"]}
 {"suite": "read_write_concern/write-concern-errors/db-coll-management", "testIndex": 2, "status": "checked", "history": "driver-ack_catalog_db_2", "assertions": ["injectConcern", "concernCode", "catalogSetup"]}

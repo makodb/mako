@@ -106,15 +106,19 @@ def audit_started(test, calls, coll):
         observed = observed[:len(group["events"])]
     for entry, event in zip(group["events"], observed, strict=True):
         start = entry["commandStartedEvent"]
+        db = "admin" if event["database"] == "admin" else DB
         if (set(entry) != {"commandStartedEvent"} or set(start) - {"commandName", "databaseName", "command"}
                 or start.get("commandName", event["name"]) != event["name"]
-                or start.get("databaseName", DB) != DB or event["database"] != "contract"):
+                or start.get("databaseName", db) != db or event["database"] not in ("admin", "contract")):
             raise ValueError("unexpected watch event identity")
         expected = deepcopy(start["command"])
         key = "collection" if event["name"] == "getMore" else event["name"]
-        if expected[key] != COLL:
+        if key == "aggregate" and type(expected[key]) is int and expected[key] == 1:
+            pass
+        elif expected[key] != COLL:
             raise ValueError("different watched namespace")
-        expected[key] = coll
+        else:
+            expected[key] = coll
         actual = event["command"]
         if key == "collection":
             cursor, = calls[0].expect.fields["batches"]
