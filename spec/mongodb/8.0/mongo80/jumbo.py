@@ -1,0 +1,84 @@
+"""Observe a labeled, indivisible chunk before and after clearing its flag."""
+
+from dataclasses import replace
+
+from . import owners, partitions, placement, ranges, replica, routing
+from .model import Model
+from .terms import Bind, History, IfPresent, Kind, Ref, RepeatedText, Step, fail, ok, require
+
+
+SUITE = "jumbo"
+WAIT = "jumbo.await"
+MIB = 1024 * 1024
+KEY = 4
+UUID = Ref("jumboCollection", Kind.UUID)
+
+
+def data():
+    # The payload alone puts the collection over the migration threshold.
+    return [{"_id": i, "code": KEY, "payload": RepeatedText(chr(ord("A") + i), MIB // 4)}
+            for i in range(16)]
+
+
+def flag(marked):
+    row = {"min": ranges.point(KEY), "max": ranges.point(KEY + 1),
+           "shard": routing.SHARD, "jumbo": True if marked else IfPresent(False)}
+    return placement.cursor([row], "config.chunks")
+
+
+def observe(marked, *, wait=False):
+    require(type(marked) is bool and (marked or not wait), "wait only for the balancer to set the label")
+    query = {"find": "chunks", "filter": {"uuid": UUID, "min.code": KEY},
+             "projection": {"_id": 0, "min": 1, "max": 1, "shard": 1, "jumbo": 1}, "$db": "config"}
+    rule = WAIT if wait else "jumbo.observe"
+    return Step((*routing.WIRE, rule), query, flag(marked), pending=flag(False) if wait else None)
+
+
+def clear(ns, selector):
+    require(selector in ("bounds", "find"), "one range selector")
+    bounds = ranges.bounds(KEY, KEY + 1)
+    exact, point = {"bounds": bounds}, {"find": ranges.point(KEY)}
+    request = {"clearJumboFlag": ns}
+    yield routing.admin("balance.toggle", {"balancerStart": 1}, ok())
+    yield observe(True, wait=True)
+    yield routing.admin("chunk.quiesce", {"balancerStop": 1}, ok())
+    yield observe(True)
+    if selector == "bounds":
+        yield routing.admin("chunk.clear_bounds", {**request, "bounds": ranges.bounds(KEY, KEY + 2)}, fail())
+    else:
+        yield routing.admin("chunk.clear_select", {**request, **point, **exact}, fail())
+    yield observe(True)
+    yield routing.admin("jumbo.clear", {**request, **(exact if selector == "bounds" else point)}, ok())
+    yield observe(False)
+
+
+def program(selector):
+    name = "jumbo_" + selector
+    m = Model(name, "items", "route_" + name)
+    ns = m.database + "." + m.collection
+    _, choose = owners.assignment(m.database, routing.SHARD)
+    m.steps.extend((choose, routing.admin("chunk.quiesce", {"balancerStop": 1}, ok())))
+    m.steps.append(Step((*routing.WIRE, "catalog.create"), {"create": m.collection, "$db": m.database}, ok()))
+    m.steps.append(routing.admin("placement.automatic", {"shardCollection": ns, "key": placement.RANGE}, ok()))
+    command = {"configureCollectionBalancing": ns, "chunkSize": 1, "enableAutoMerger": False}
+    m.steps.append(routing.admin("placement.configure", command, ok()))
+    for cut in (KEY, KEY + 1):
+        m.steps.append(routing.admin("chunk.middle", {"split": ns, "middle": ranges.point(cut)}, ok()))
+    partitions.read_config(m, "collections", {"_id": ns}, {"uuid": 1}, [{"uuid": Bind(UUID.name, UUID.kind)}])
+    m.issue({"insert": m.collection, "documents": data()}, sequence="documents")
+    m.steps.append(observe(False))
+    m.steps.extend(clear(ns, selector))
+    if selector == "find":
+        # The same documents still prevent splitting when the next move is attempted.
+        m.steps.extend(clear(ns, "bounds"))
+    m.issue({"find": m.collection, "sort": {"_id": 1}})
+    read = m.steps[-1]
+    roles = (*routing.WIRE, "jumbo.contents")
+    m.steps[-1] = replace(read, rules=(*read.rules, "jumbo.contents"))
+    m.steps.append(replace(read, rules=roles, on_member=True))
+    m.steps.append(owners.DataStep(roles, read.request, placement.cursor([], ns)))
+    return History(name, m.finish().steps, replica.SHARDS)
+
+
+def histories():
+    return [program("bounds"), program("find")]

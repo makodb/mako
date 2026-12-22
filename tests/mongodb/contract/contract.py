@@ -19,7 +19,7 @@ sys.path.insert(0, str(sources.SPEC))
 from mongo80.histories import histories, storage_histories
 from mongo80 import bit_cases, date_cases, placement_cases, projection_cases, range_cases, routing
 from mongo80 import client_errors, client_lifetime, database_api, refinement
-from mongo80 import dedicated, dedicated_writes, redistribution
+from mongo80 import dedicated, dedicated_writes, jumbo, redistribution
 from mongo80 import commit_counts, pin_statements, pinning, routed_txn, routing_admin
 from mongo80 import schema_cases
 from mongo80 import fulltext_cases
@@ -405,7 +405,7 @@ def paired_schedules(layer):
     """Regenerate the permitted schedules once independently of the submitted plans."""
     if layer == "wire":
         return (*owners.histories(), owners.recovery(), *dedicated.histories(), *dedicated.recovery(),
-                *dedicated_writes.histories(), dedicated_writes.recovery(),
+                *dedicated_writes.histories(), dedicated_writes.recovery(), *jumbo.histories(),
                 *shard_transactions.histories(),
                 *shard_transactions.recovery(), *shard_statistics.histories(), *interrupted_commits(),
                 *partitions.histories(), *partition_batches.histories(),
@@ -1161,6 +1161,7 @@ def validate(plans, rules, layer="wire"):
                     if plan.profile == replica.SHARDS and plan.name != replica.SHARDS_INIT:
                         if not wait or not (("owners.complete" in step.rules and step.pending == owners.ongoing())
                                             or ("dedicated.complete" in step.rules and step.pending == dedicated.ongoing())
+                                            or step == jumbo.observe(True, wait=True)
                                             or "transfer.active" in step.rules
                                             or type(step) is outage.RestoreData and "outage.restore" in step.rules
                                             or {transfer_restart.SETTLED, transfer_restart.SETTLED_ONE}.intersection(step.rules)
@@ -1651,6 +1652,8 @@ def _suites():
     plans.extend(conversions)
     first_writes = dedicated_writes.histories()
     plans.extend(first_writes)
+    jumbo_wire = jumbo.histories()
+    plans.extend(jumbo_wire)
     two_routers = transfer_handoff.bootstrap()
     plans.append(two_routers)
     shard_txn_wire = shard_transactions.histories()
@@ -2182,6 +2185,7 @@ def _suites():
             "owners": [*owners_wire, *owners_clients, owner_restart],
             dedicated.SUITE: [owners.bootstrap(), *conversions, *conversion_restarts],
             dedicated_writes.SUITE: [owners.bootstrap(), *first_writes, first_restart],
+            jumbo.SUITE: [owners.bootstrap(), *jumbo_wire],
             shard_transactions.SUITE: [owners.bootstrap(), *shard_txn_wire, *shard_txn_clients],
             shard_statistics.SUITE: [owners.bootstrap(), *shard_counters],
             transfer_loss.SUITE: [owners.bootstrap(), *interrupted_transfers],

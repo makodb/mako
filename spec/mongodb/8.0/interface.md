@@ -902,9 +902,41 @@ membership changes, exact removal, splitting, merging and final reads.
 
 Only the no-neighbor case of `mergeAllChunksOnShard` is included.
 The [mergeability conditions](https://www.mongodb.com/docs/v8.0/reference/command/mergeAllChunksOnShard/)
-also depend on migration history. Actual eligible coalescing, positive
+also depend on migration history. Actual eligible coalescing, hashed
 jumbo clearing, compound keys, reassignment, zone setup before sharding,
 multiple localities and automatic migration remain open.
+
+### Clearing an indivisible range
+
+The [two-shard schedules](mongo80/jumbo.py) start on fresh clusters with
+no zones. Stop balancing and disable automatic merging on a new ranged
+collection. Choose a 1 MiB range size and split at 4 and 5. Put sixteen
+distinct documents with the same shard key 4 into the middle interval.
+Their payloads alone total 4 MiB. The other shard is empty. The difference
+exceeds the [three-range migration threshold](https://www.mongodb.com/docs/v8.0/core/sharding-balancer-administration/#migration-thresholds).
+The default document count limit is exceeded and the records cannot
+be separated by a shard key split.
+
+1. Bind the collection UUID. Identify the interval by UUID and lower
+   boundary. Require the original owner and exact upper endpoint on each
+   observation. Start the balancer and wait for a jumbo label.
+2. Stop balancing and require the label again. Reject either nonmatching
+   bounds or simultaneous selectors and confirm the label survives.
+3. [Clear the label](https://www.mongodb.com/docs/v8.0/reference/command/clearJumboFlag/)
+   by exact bounds or by equality at the inclusive lower endpoint. Check
+   the unmarked interval before any further balancing. In the equality
+   case, restart balancing with the same data. Require the label to
+   [return on another migration attempt](https://www.mongodb.com/docs/v8.0/tutorial/clear-jumbo-flag/)
+   before clearing by bounds.
+4. Read every document including its payload from the router and the owner.
+   The other shard must have no copies.
+
+The private observation uses the boolean `jumbo` in `config.chunks`.
+Absent or false indicates an unmarked range. The manual describes the
+label in shell status and the UUID join in the catalog. The representation
+of the flag is a diagnostic assumption of this profile. No schedule writes
+config metadata directly. A 120-second timeout stops the observation with
+no credit for a successful clear. It imposes no server timing requirement.
 
 ### Metadata consistency diagnostics
 

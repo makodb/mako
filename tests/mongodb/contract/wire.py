@@ -7,7 +7,7 @@ import time
 
 from bsoncodec import cstring, decode, encode, i32, prepare_request
 from message_codec import MAX_FRAME, OP_COMPRESSED, OP_MSG, unwrap, wrap
-from mongo80 import boundaries, exhaust, retention
+from mongo80 import boundaries, exhaust, jumbo, retention
 from mongo80.legacy_hello import Greeting
 from mongo80.terms import Violation, check, resolve
 from mongo80.wire_compression import Packet
@@ -193,12 +193,12 @@ def observe(connection, number, step, env):
 def exchange(connection, number, step, env, *, workload=None, moving=None):
     if moving is not None and not {"transfer.active", "transfer.online", "transfer.abort"}.intersection(step.rules):
         raise ValueError("unexpected concurrent collection move")
-    expiry = bool({"expiry.await", "sampler.purge", *retention.WAITS}.intersection(step.rules))
+    slow = bool({"expiry.await", "sampler.purge", jumbo.WAIT, *retention.WAITS}.intersection(step.rules))
     if workload is not None:
         expected = "find" if "sampler.read" in step.rules else "update" if "sampler.write" in step.rules else None
         if workload.command != expected or workload.pending or not workload.expect or not step.pending:
             raise ValueError("expected the checked sampler workload immediately before the wait")
-    deadline = time.monotonic() + (120 if expiry else 30) if step.pending else None
+    deadline = time.monotonic() + (120 if slow else 30) if step.pending else None
     while True:
         if moving is not None and select.select([moving], [], [], 0)[0]:
             raise Violation("collection move replied or closed before the scheduled operation")
@@ -218,13 +218,15 @@ def exchange(connection, number, step, env, *, workload=None, moving=None):
             except Violation:
                 raise error from None
             if time.monotonic() >= deadline:
+                if jumbo.WAIT in step.rules:
+                    raise TimeoutError("no jumbo label on the populated interval within 120 seconds")
                 if retention.WAITS.intersection(step.rules):
                     raise TimeoutError("no completed TTL removal within the observation window")
                 if "sampler.purge" in step.rules:
                     raise TimeoutError("no completed sample purge within the test window")
                 if workload is not None or "sampler.ready" in step.rules:
                     raise TimeoutError("no active analyzer or stored sample within the 30 second workload window")
-                if expiry:
+                if slow:
                     raise TimeoutError("no completed pre-image purge within the test window")
                 if "session.sync" in step.rules:
                     raise TimeoutError("no synchronized session within the 30 second test window")
@@ -249,7 +251,7 @@ def exchange(connection, number, step, env, *, workload=None, moving=None):
                 if step.command == "currentOp":
                     raise TimeoutError("no active insert in the private namespace within 30 seconds")
                 raise TimeoutError("no writable primary within 30 seconds")
-            time.sleep(0.5 if expiry else 0.2 if workload is not None else 0.05)
+            time.sleep(0.5 if slow else 0.2 if workload is not None else 0.05)
             if workload is not None:
                 check(workload.expect, observe(connection, number - 1, workload, env), env, "sampler workload")
     if step.review:
