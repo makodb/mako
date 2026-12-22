@@ -7214,6 +7214,57 @@ Its new digest begins `f7403a898f1b4a98`. Memory verified the new
 preflight before passing 12/12 cursor outage histories and 203/203
 steps in 0.395 seconds.
 
+### Full checkpoint with paired indexes and shard outages
+
+Commit `51627ec3a` froze 3,893 histories under contract
+`63f7a7ed12ad1001` with harness `128e2a422e3cc89d`. The six offline
+workers passed all 1,685 tests in 294 modules in 11.883 to 13.523
+seconds. Each deployment passed ten exact published example checks.
+The three runs were independent. Times cover deployment startup and
+execution, excluding offline checks and compilation.
+
+| Deployment | Passed histories | Passed steps | Seconds | Additional bootstraps |
+| --- | --- | --- | --- | --- |
+| Memory Mako | 3,044 / 3,044 | 32,950 / 32,950 | 911.370 | 264 |
+| Durable Mako | 3,212 / 3,212 | 37,074 / 37,074 | 910.935 | 328 |
+| MongoDB 8.0.38 | 3,066 / 3,212 | 36,458 / 37,074 | 1,413.161 | 328 |
+
+Memory excluded 104 histories. It retains 77 mandatory and 19 other
+rules under review. Each persistent profile retains 79 mandatory
+and 20 other rules under review. No histories were blocked.
+
+The MongoDB audit failed 146 histories involving 71 mandatory rules
+and left 470 later steps unreached. Eight new failures concern the
+success reply for removing a partially installed index. All 32
+catalog diagnostics passed without verdict credit. A previously
+failing lock report passed this time. The timing question remains
+open. Every failure had a named review obligation.
+
+The C driver check passed 516/569 programs in 41.739 seconds with one
+preparation of 20.193 seconds. The separate durable coordinator check
+passed all 18 commit interruption schedules in 7.109 seconds.
+
+### Checks after the full checkpoint
+
+Contract `04eb770d7eb64168` retains every digest above and adds ten
+local C driver histories. Its harness includes the release preflight
+and offline preparation improvements. The [driver audit](#private-logging-configuration)
+covers the additional histories. The seven deployment command logging
+programs passed 145/145 steps on each target. Each recorded the
+independent runtime check. Execution took 0.272 seconds in memory,
+0.183 on durable storage and 1.013 on MongoDB 8.0.38.
+
+The serial offline gate passed 1,696 tests in 58.772 seconds after
+11.196 seconds of preparation. The reviewed Rust list passed 70/70
+in 2.70 seconds after compilation. Fresh exports reproduced both the
+3,903 history digests and the coverage matrix.
+
+The fast memory run passed 2,980/2,980 histories, 32,276/32,276 steps
+and 10/10 exact examples in 150.890 seconds. Preparation took 10.227
+seconds and the six offline workers took 8.546 seconds. This run
+excludes the [long schedules](../../../docs/architecture/mongodb-8-roadmap.md#working-cadence)
+and still reports pending source review.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
