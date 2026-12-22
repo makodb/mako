@@ -1350,6 +1350,21 @@ against the independent writer's generated identifiers and insert order.
 Server failpoint timing and generation of error labels remain separate
 obligations.
 
+For the [document change examples](mongo80/watch_changes.py), derive
+the event from the old document and the requested operation. Preserve
+the generated identity through updates, replacements and deletion.
+Resolve an [ambiguous path](https://www.mongodb.com/docs/v8.0/reference/change-events/update/)
+in the original containers. An array index is an int32. A numeric
+document key stays a string even when preceded by an array index.
+Constrain the complete nested update description. Check the stored
+document again after consuming the stream.
+
+The [general rule for truncation](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/change-streams/change-streams.md#L274-L289)
+allows either an array replacement or a reported length change.
+The [published prefix example](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/change_streams/unified/change-streams.json#L112-L194)
+selects the latter. Its pipeline preserves the first two elements
+unchanged. This narrower assertion applies to that example only.
+
 For a [database or deployment watch](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/change-streams/change-streams.md#L629-L667)
 use the collectionless aggregate argument 1. The deployment watch
 runs on admin with `allChangesForCluster`. Require a cursor namespace

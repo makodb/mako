@@ -64,9 +64,15 @@ def exact_children(expected, actual, path, *, root=True):
             return  # The value predicate is checked by the caller.
         if root and type(actual) is Contains:
             actual = actual.fields
-        if type(actual) is not dict or not root and set(expected) != set(actual):
+        if type(actual) is not dict or not root and set(actual) - set(expected):
             raise ValueError(f"{path} must constrain every nested document field")
         for key, value in expected.items():
+            if key not in actual and (value == {"$$exists": False} or
+                                      type(value) is dict and set(value) == {"$$unsetOrMatches"}):
+                if not root:
+                    continue  # The nested dict prohibits the field.
+            if key not in actual:
+                raise ValueError(f"{path}.{key} must constrain every nested document field")
             exact_children(value, actual[key], path + "." + key, root=False)
     if type(expected) is list:
         for i, (item, pattern) in enumerate(zip(expected, actual, strict=True)):

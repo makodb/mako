@@ -926,6 +926,7 @@ def inventory(offline, write):
         import published_pin_statements
         import published_watches
         import published_watch_scope
+        import published_watch_changes
         import published_causal
         import published_snapshot
         import published_snapshot_errors
@@ -980,6 +981,7 @@ def inventory(offline, write):
         watch_failures = list(vectors(published_watches, extractor="errors"))
         watch_scope = list(vectors(published_watch_scope))
         watch_resume = list(vectors(published_watch_scope, extractor="resumes"))
+        watch_changes = list(vectors(published_watch_changes))
         concern_catalog = list(vectors(published_concern_errors, extractor="catalog_examples"))
         concern_files = list(vectors(published_concern_errors, extractor="file_examples"))
         audited.extend(published_txn_faults.extract(root))
@@ -1048,6 +1050,7 @@ def inventory(offline, write):
                    "watch_failures": watch_failures,
                    "watch_scope": watch_scope,
                    "watch_resume": watch_resume,
+                   "watch_changes": watch_changes,
                    "concern_catalog": concern_catalog,
                    "concern_files": concern_files,
                    "update_programs": update_inputs,

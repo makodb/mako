@@ -13,6 +13,8 @@ SCOPE = "client.watch_scope"
 GLOBAL = {"globalCollection0": (0, 0), "globalDb1Collection0": (1, 0), "globalDb0Collection1": (0, 1)}
 SCOPES = {"collection0": "collection", "database0": "database", "client0": "client"}
 FILTER = [{"$match": {"fullDocument.z": 3}}]
+EXCLUDE_CREATE = [{"$match": {"operationType": {"$ne": "create"}}}]
+EXPANSION = "client.watch_expansion"
 
 
 def address(c, target):
@@ -25,18 +27,26 @@ def writer(c):
                         Contains({"success": True, "events": []}, ("error",))))
 
 
-def opening(c, pipeline, scope):
-    require(pipeline in ([], FILTER, watch_failures.REMOVE), "reviewed change-stream stages")
+def opening(c, pipeline, scope, *, expanded=None, check_omission=False):
+    require(pipeline in ([], FILTER, watch_failures.REMOVE, EXCLUDE_CREATE), "reviewed change-stream stages")
+    require(expanded is None or expanded is True, "omitted or enabled expansion")
     index = len(c.calls)
     c.offsets.append(index)
     c.watch(pipeline, scope=scope)
     call = c.calls[index]
     started, = call.expect.fields["events"]
     body = started["command"]
-    event0 = {**started, "command": replace(body, fields={**body.fields, "cursor": {}})}
-    outcome = replace(call.expect, fields={**call.expect.fields, "events": [event0]})
+    fields = {**body.fields, "cursor": {}}
     opts = dict(call.request["opts"])
     del opts["batchSize"]
+    if expanded:
+        opts["showExpandedEvents"] = True
+        stage, *rest = fields["pipeline"]
+        fields["pipeline"] = [{"$changeStream": {**stage["$changeStream"], "showExpandedEvents": True}}, *rest]
+    if expanded or check_omission:
+        call = replace(call, rules=(*call.rules, EXPANSION))
+    event0 = {**started, "command": replace(body, fields=fields)}
+    outcome = replace(call.expect, fields={**call.expect.fields, "events": [event0]})
     c.calls[index] = replace(call, request={**call.request, "opts": opts}, expect=outcome)
     c.batch_size = 0  # No explicit limit on getMore either.
 
