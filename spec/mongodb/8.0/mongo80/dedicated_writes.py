@@ -1,0 +1,96 @@
+"""First assignments on a router whose config server holds no application data."""
+
+from dataclasses import replace
+
+from . import dedicated, owners, replica, routing
+from .model import Model
+from .terms import AddressMap, Bag, Contains, History, IfPresent, Long, NamedEntry, Number, Step, ok, require
+
+
+SUITE = "dedicated-writes"
+FIRST = ("insert", "update", "findAndModify", "create", "createIndexes")
+
+
+def mapping():
+    def inverse(config, data):
+        return AddressMap((NamedEntry(config, routing.SHARD), NamedEntry(data, owners.SHARD)))
+
+    addresses = {routing.SHARD: routing.CONFIG, owners.SHARD: owners.ADDRESS}
+    return routing.admin("dedicated.mapping", {"getShardMap": 1},
+                         ok(map=addresses, hosts=inverse(replica.MEMBER, owners.HOST),
+                            connStrings=inverse(routing.CONFIG, owners.ADDRESS)))
+
+
+def empty_config():
+    request = {dedicated.COMMAND: 1}
+    start = ok(state="started", shard=routing.SHARD, dbsToMove=IfPresent([]), collectionsToMove=IfPresent([]))
+    finish = routing.admin("dedicated.complete", request, ok(state="completed", shard=routing.SHARD))
+    return (routing.admin("dedicated.start", request, start), replace(finish, pending=dedicated.ongoing()),
+            dedicated.listing("only"))
+
+
+def absent(db):
+    cursor = Contains({"ns": "config.databases", "id": Long(0), "firstBatch": []})
+    return Step((*routing.WIRE, "dedicated.unassigned"), owners.primary_row(db, owners.SHARD).request,
+                ok(cursor=cursor))
+
+
+def create(m, indexes):
+    request = {"create": m.collection}
+    result = ok()
+    secondary = {"name": "v_1", "key": {"v": 1}}
+    if indexes:
+        request = {"createIndexes": m.collection, "indexes": [secondary]}
+        result = ok(createdCollectionAutomatically=IfPresent(True), numIndexesAfter=IfPresent(Number(2, True)))
+    rules = (*routing.WIRE, "dedicated.create")
+    yield Step(rules, {**request, "$db": m.database}, result)
+    yield owners.primary_row(m.database, owners.SHARD)
+    rows = [Contains({"name": "_id_", "key": {"_id": 1}})]
+    if indexes:
+        rows.append(Contains(secondary))
+    cursor = Contains({"ns": m.database + "." + m.collection, "id": Long(0), "firstBatch": Bag(rows)})
+    yield Step(rules, {"listIndexes": m.collection, "$db": m.database}, ok(cursor=cursor))
+
+
+def first_write(command, *, reopen=False):
+    require(command in FIRST and (not reopen or command == "insert"), "selected first write")
+    name = "dedicated_first_" + ("restart" if reopen else command)
+    m = Model(name, "items", "route_" + name)
+    steps = [*empty_config(), absent(m.database)]
+    owners.route(m, {"find": m.collection, "filter": {}})
+    steps.extend((m.steps.pop(), absent(m.database)))
+    if command in ("create", "createIndexes"):
+        steps.extend(create(m, command == "createIndexes"))
+
+    selector = {"_id": 1}
+    update = {"$set": {"v": 7}}
+    if command == "update":
+        m.issue({"update": m.collection, "updates": [{"q": selector, "u": update, "upsert": True}]},
+                sequence="updates")
+    elif command == "findAndModify":
+        m.issue({"findAndModify": m.collection, "query": selector, "update": update, "upsert": True, "new": True})
+    else:
+        m.issue({"insert": m.collection, "documents": [{**selector, "v": 7}]}, sequence="documents")
+    step = m.steps.pop()
+    rule = "owners.route" if command in ("create", "createIndexes") else "dedicated.first"
+    steps.extend((replace(step, rules=(*step.rules, rule)), owners.primary_row(m.database, owners.SHARD),
+                  *dedicated.read(m)))
+    if reopen:
+        steps.extend(dedicated.restart("only"))
+        steps.extend((owners.primary_row(m.database, owners.SHARD), *dedicated.read(m)))
+    steps.extend((routing.admin("dedicated.restore", {"transitionFromDedicatedConfigServer": 1}, ok()),
+                  dedicated.listing("restore"), owners.primary_row(m.database, owners.SHARD), *dedicated.read(m)))
+    # Both members can now be inspected. Check the newly restored config
+    # shard separately to exclude a second physical copy.
+    _, local = owners.resident(m, owners.SHARD)
+    steps.append(local)
+    return History(name, tuple(steps), replica.SHARDS)
+
+
+def histories():
+    return [History("dedicated_map", (*empty_config(), mapping()), replica.SHARDS),
+            *(first_write(cmd) for cmd in FIRST)]
+
+
+def recovery():
+    return first_write("insert", reopen=True)

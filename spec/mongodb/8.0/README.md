@@ -984,6 +984,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite own
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite owners --case owners_restart
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite owner-changes
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite dedicated-config --offline
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite dedicated-writes --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite collection-move --case move_cancel
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite collection-move
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite move-recovery
@@ -1195,6 +1196,8 @@ Run `owners` for placement and `owner-changes` for empty primary moves
 and shard draining. Use `dedicated-config` to [convert and restore a config shard](interface.md#conversion-to-a-dedicated-config-server)
 with another shard holding the application data. Durable runs also
 interrupt the drain and reopen the dedicated deployment.
+Use `dedicated-writes` to check the [address map and first assignments](interface.md#first-writes-with-a-dedicated-config-server)
+when config stores only cluster metadata.
 The `collection-move` and `move-recovery` suites
 exercise cancellation, timed completion, a C client and persistence.
 Run `partitions` for blocking migrations, owner checks and cursor reads.

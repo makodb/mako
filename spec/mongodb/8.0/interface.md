@@ -214,6 +214,30 @@ Check the phase, peer identity and application rows before another
 membership change. Migration of populated ranges during conversion,
 failover and concurrent admission remain outside these four schedules.
 
+### First writes with a dedicated config server
+
+The [first-write schedules](mongo80/dedicated_writes.py) distinguish
+two catalogs. After conversion the only application shard is east.
+[getShardMap](https://www.mongodb.com/docs/v8.0/reference/command/getShardMap/)
+still includes the config server. Require a reversible mapping between
+each name, its one-member connection string and its host. All addresses
+come from the private deployment. Reject duplicate or unrecognized keys.
+
+Use a fresh database with no explicit primary selection. Check its
+absence in `config.databases` before and after a read. Then exercise
+one of five [creation paths](https://www.mongodb.com/docs/v8.0/core/databases-and-collections/).
+The first three store the same document by insert, update with upsert
+or findAndModify with upsert. The other two begin with collection
+creation or an [index build](https://www.mongodb.com/docs/v8.0/reference/command/createIndexes/).
+Require the correct indexes before inserting data. Check the
+[primary assignment](https://www.mongodb.com/docs/v8.0/core/sharded-cluster-shards/#primary-shard)
+immediately after the first mutation. Require the exact row through
+the router and directly on east, including after config reactivation.
+At that point verify the absence of a local copy on config. The
+durable variant interrupts both primaries after the first insert and
+flushes, before restoration. This model makes no claim about choosing
+among multiple eligible primaries.
+
 ### Transactions on the second shard
 
 The [remote transaction schedules](mongo80/shard_transactions.py)

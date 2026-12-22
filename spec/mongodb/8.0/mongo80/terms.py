@@ -381,6 +381,12 @@ class NamedEntry:
 
 
 @dataclass(frozen=True)
+class AddressMap:
+    """An exact document keyed by distinct bound deployment addresses."""
+    entries: tuple[NamedEntry, ...]
+
+
+@dataclass(frozen=True)
 class ShardResult:
     """One shard response indexed by a nonempty shard label and the private member."""
     member: Ref
@@ -659,11 +665,17 @@ def _match(pattern, value, env, path):
         if (pattern.name in names) != pattern.present:
             raise Violation(f"{path} unexpected membership for {pattern.name}")
         return
-    if type(pattern) is NamedEntry:
-        key = resolve(pattern.key, env)
-        if not Kind.NONEMPTY.accepts(key):
-            raise Violation(f"{path} expected a nonempty member address")
-        return _match({key: pattern.value}, value, env, path)
+    if type(pattern) in (NamedEntry, AddressMap):
+        entries = (pattern,) if type(pattern) is NamedEntry else pattern.entries
+        addresses = {}
+        for entry in entries:
+            key = resolve(entry.key, env)
+            if not Kind.NONEMPTY.accepts(key):
+                raise Violation(f"{path} expected a nonempty member address")
+            if key in addresses:
+                raise Violation(f"{path} repeated member address")
+            addresses[key] = entry.value
+        return _match(addresses, value, env, path)
     if type(pattern) is WallFloor:
         earlier = [resolve(bound, env) for bound in pattern.bounds]
         if (Kind.WALL_TIME.accepts(value) and
