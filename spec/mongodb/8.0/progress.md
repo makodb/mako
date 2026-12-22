@@ -5316,6 +5316,29 @@ The server fixture includes both successful command callbacks
 and C acknowledgment errors. Verify postconditions with a fresh
 read where required, including the file after a metadata error.
 
+### Native retryable write attempts
+
+Contract `2855269160dea0cc` at `01464036f` covers 13 retryable
+write installations, including two labeled failures, a disabled
+retry, application-level bulk errors and repeated acknowledgments.
+1,393 offline checks passed. Both exports agreed on 2,912 histories.
+The site inventory has 4,583 complete and 276 partial mappings.
+
+The first model `139cb79a5ae4d9b7` enabled the collection bulk
+fault before the initial insert. The independent check failed on
+setup. The unified runner requires the published initial documents
+before the first operation. Load them with a separate majority
+client. Check the first eligible command explicitly.
+
+Tree `be17e7e41d80` passed 194 histories and 1,560 steps per target.
+
+- Memory Mako took 56.689 seconds.
+- Durable Mako took 54.517 seconds.
+- Independent MongoDB validation took 71.440 seconds.
+
+These checks cover the named `failCommand` inputs. The separate
+transactional write fault and lost-reply controls remain open.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
