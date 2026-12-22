@@ -943,6 +943,7 @@ def inventory(offline, write):
         import published_api
         import published_monitor
         import published_logs
+        import published_selection
         import published_management
         import published_grid_ids
         import published_grid_retries
@@ -995,6 +996,7 @@ def inventory(offline, write):
         monitored_writes = list(vectors(published_monitor, extractor="writes"))
         monitored_batches = list(vectors(published_monitor, extractor="commands"))
         command_logs = list(vectors(published_logs))
+        selection_logs = list(vectors(published_selection))
         discovery_logs = list(vectors(published_logs, extractor="discovery"))
         audited.extend(published_logs.redaction(root))
         audited.extend(published_logs.driver_identifiers(root))
@@ -1074,6 +1076,7 @@ def inventory(offline, write):
                    "monitored_writes": monitored_writes,
                    "monitored_batches": monitored_batches,
                    "command_logs": command_logs,
+                   "selection_logs": selection_logs,
                    "discovery_logs": discovery_logs,
                    "causal_programs": causal_inputs,
                    "snapshot_programs": snapshot_inputs,

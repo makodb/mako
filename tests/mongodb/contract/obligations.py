@@ -232,6 +232,15 @@ def disposition(row, site):
             return evidence("commandEvents")
         if kind in ("success", "result"):
             return evidence("commandResults")
+    if row["suite"].startswith("server_selection/logging/"):
+        if kind in ("expectLogMessages", "messages"):
+            return evidence("selectionLogs")
+        if kind == "success" and subject == "failPoint":
+            return evidence("faultPlacement", partial=True)
+        if kind == "success" and subject == "waitForEvent":
+            return evidence("descriptionChanged")
+        if kind in ("success", "error"):
+            return evidence("operationStatus")
     if row["suite"].startswith("command-logging-and-monitoring/logging/"):
         if kind in ("expectLogMessages", "messages"):
             if "optionalDriverId" in audited:

@@ -431,6 +431,16 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
     const char *db = bson_has_field(req, "database") ? text(req, "database") : "contract";
     mongoc_collection_t *coll = mongoc_client_get_collection(client, db, text(req, "collection"));
     collection_concern(coll, req, output);
+    if (bson_has_field(req, "secondaryTag")) {
+        bson_t tag;
+        subdoc(req, "secondaryTag", &tag);
+        mongoc_read_prefs_t *prefs = mongoc_read_prefs_new(MONGOC_READ_SECONDARY);
+        mongoc_read_prefs_add_tag(prefs, &tag);
+        if (!mongoc_read_prefs_is_valid(prefs)) exit(2);
+        mongoc_collection_set_read_prefs(coll, prefs);
+        mongoc_read_prefs_destroy(prefs);
+        bson_destroy(&tag);
+    }
     if (bson_has_field(req, "collectionReadConcern")) {
         mongoc_read_concern_t *rc = mongoc_read_concern_new();
         if (!mongoc_read_concern_set_level(rc, text(req, "collectionReadConcern"))) {
@@ -546,6 +556,10 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
         BSON_APPEND_BOOL(&issue, "streamSocket", error.domain == MONGOC_ERROR_STREAM &&
                          error.code == MONGOC_ERROR_STREAM_SOCKET);
         BSON_APPEND_BOOL(&issue, "writeConcern", error.domain == MONGOC_ERROR_WRITE_CONCERN);
+        if (bson_has_field(req, "selectionCheck")) {
+            BSON_APPEND_BOOL(&issue, "selectionFailure", error.domain == MONGOC_ERROR_SERVER_SELECTION &&
+                                                        error.code == MONGOC_ERROR_SERVER_SELECTION_FAILURE);
+        }
         BSON_APPEND_UTF8(&issue, "message", error.message);
         BSON_APPEND_DOCUMENT(output, "error", &issue);
         bson_destroy(&issue);
@@ -690,17 +704,19 @@ static bool uri_operation(actor_t *actor, const bson_t *req, bson_t *result, mon
 }
 
 int main(int argc, char **argv) {
-    if (argc != 2) {
+    bool pooled = argc == 3 && !strcmp(argv[2], "--pool");
+    if (argc != 2 && !pooled) {
         return 2;
     }
     mongoc_init();
     mongoc_log_set_handler(driver_log, NULL);
     actor_t actors[3] = {0};
-    actors[0].client = mongoc_client_new(argv[1]);
+    pool_observer_t *pool = pooled ? pool_begin() : NULL;
+    if (!pooled) actors[0].client = mongoc_client_new(argv[1]);
     monitor_t monitor = {0};
     command_probe_t probe = {0};
     command_log_t logs = {0};
-    if (!monitor_client(actors[0].client, &monitor)) {
+    if (!pooled && !monitor_client(actors[0].client, &monitor)) {
         return 2;
     }
     bson_reader_t *reader = bson_reader_new_from_fd(STDIN_FILENO, false);
@@ -751,7 +767,9 @@ int main(int argc, char **argv) {
             probe.starts = probe.count = 0;
             probe.host = mongoc_uri_get_hosts(mongoc_client_get_uri(actor->client));
         }
-        if (!strcmp(text(req, "api"), "mongoc_client_new")) {
+        if (pooled && pool_control(pool, argv[1], &actor->client, req, &result)) {
+            /* Pool lifecycle and publication of the initial discovery events. */
+        } else if (!strcmp(text(req, "api"), "mongoc_client_new")) {
             if (actor != actors + 1 || actor->client || bson_count_keys(req) != 2) {
                 return 2;
             }
@@ -793,6 +811,7 @@ int main(int argc, char **argv) {
             invoke_selected(actor, req, &result);
         }
         monitor.events = NULL;
+        if (pooled) pool_collect(pool, &events, &result);
         if (logs.messages) {
             BSON_APPEND_ARRAY(&result, "logs", &messages);
             logs.messages = NULL;
@@ -831,6 +850,7 @@ int main(int argc, char **argv) {
         bson_destroy(&result);
     }
     bson_reader_destroy(reader);
+    if (pooled) pool_finish(pool);
     if (logs.options) {
         mongoc_structured_log_opts_destroy(logs.options);
         return 2;

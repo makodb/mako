@@ -3708,6 +3708,36 @@ Connection use is partial evidence for two pool lifecycle waits.
 Neither a successful heartbeat nor a successful ping proves delivery
 of connection-created and connection-ready events to a pool observer.
 
+### Server selection logs
+
+The [pool model](mongo80/selection_logs.py) borrows one client from a
+[fresh pool](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-client-pool.c#L576-L644)
+after installing both observers. The adapter copies each public
+description inside its callback. A monotonic ten-second harness deadline
+bounds discovery. Reaching it without the required events fails the
+history. The [published cases](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/server_selection/logging/)
+require two topology changes for a standalone or one router and four
+for the three-member set. Require evidence of a writable server before
+issuing the application operation. The pool returns the client and
+shuts down its monitors before the callback storage is released.
+
+Each successful selection produces two debug entries. Check the
+[message fields](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-selection/server-selection.md#L982-L1083)
+including operation, selector, topology and selected host and port.
+Bind the operation identifier from the command-started callback and
+require that same identifier in both messages. Check the generated
+ObjectId and the public result independently for the insert, collection
+bulk and client bulk interfaces.
+
+The [tagged secondary read](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/server_selection/logging/replica-set.json#L137-L228)
+has no eligible member. Require an initial debug entry, one
+informational wait with remaining time, then a debug failure. Every
+entry must retain the secondary mode and requested tag set. A
+[selection timeout](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-topology.c#L1360-L1427)
+must expose the public selection error and yield no command callback
+or rows. The two-second client timeout is independent of the harness
+deadline.
+
 ### Private log redaction
 
 The [published redaction suite](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/command-logging-and-monitoring/logging/redacted-commands.json)

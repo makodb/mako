@@ -11,6 +11,7 @@ import client_frames
 import loss
 from mongo80 import certificate_users, client_compression, descriptions, preferred_output, replica
 from mongo80 import grid_retries, monitored_batches, private_logs, transaction_faults, transaction_writes
+from mongo80 import selection_logs
 from mongo80.terms import FreshPassword, Violation
 from sources import HOME
 
@@ -33,7 +34,7 @@ def compile_adapter(directory, offline):
         "cc", "-std=c11", "-D_POSIX_C_SOURCE=200809L", "-Wall", "-Wextra", "-Werror",
         HOME / "driver.c", HOME / "driver_bulk.c", HOME / "driver_session.c", HOME / "driver_stream.c",
         HOME / "driver_bulk_handles.c", HOME / "driver_collection_bulk.c", HOME / "driver_apm.c",
-        HOME / "driver_logging.c",
+        HOME / "driver_logging.c", HOME / "driver_pool.c", "-pthread",
         HOME / "driver_cursor.c", HOME / "driver_catalog.c", HOME / "driver_grid.c",
         HOME / "driver_description.c", HOME / "driver_settings.c", HOME / "driver_policy.c",
         HOME / "driver_owner.c", HOME / "driver_modify.c", HOME / "driver_txn_opts.c", HOME / "driver_callback.c",
@@ -253,8 +254,18 @@ def connection_string(port, plan, trust):
         seeds = ",".join(f"127.0.0.1:{p}" for p in port)
     else:
         seeds = f"127.0.0.1:{port}"
+    pooled = type(plan) is selection_logs.Selection
+    timeout = plan.selection_timeout_ms if pooled else 5000
     uri = (f"mongodb://{seeds}/?directConnection={direct}&retryWrites={retry}"
-           f"&retryReads={reads}&serverSelectionTimeoutMS=5000&socketTimeoutMS={wait * 1000}")
+           f"&retryReads={reads}&serverSelectionTimeoutMS={timeout}&socketTimeoutMS={wait * 1000}")
+    if pooled:
+        application = None if plan.profile == replica.VOTERS else selection_logs.APPLICATION
+        if (plan.profile not in selection_logs.PROFILES.values() or plan.application != application
+                or plan.retry_reads or plan.retry_writes or timeout != 2000 or plan.heartbeat_ms != 500):
+            raise ValueError("invalid pooled selection profile")
+        uri += f"&heartbeatFrequencyMS={plan.heartbeat_ms}"
+        if application:
+            uri += "&appName=" + quote(application, safe="")
     if plan.profile == replica.VOTERS:
         uri += f"&replicaSet={replica.SET_NAME}"
     if type(plan) is monitored_batches.ClientDefault:
@@ -306,7 +317,10 @@ def invoke(binary, port, plan, *, trust=None):
     wait = command_timeout(plan)
     batch = b"".join(inputs(plan))
     try:
-        result = subprocess.run([binary, uri], env=build_driver.env(), input=batch,
+        args = [binary, uri]
+        if type(plan) is selection_logs.Selection:
+            args.append("--pool")
+        result = subprocess.run(args, env=build_driver.env(), input=batch,
                                 capture_output=True, timeout=wait + 25)
     except subprocess.TimeoutExpired as error:
         raise ValueError(f"libmongoc adapter did not respond within {wait + 25} seconds") from error

@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `7d725cd8ad936830`. Regenerate with `coverage --matrix`.
+Snapshot `83b5f2b9df1ff75f`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 144 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -23,16 +23,16 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | no-scripting | 7 | 0 | 19 | 0 | 0 | 6 | 0 | 6 | 0 |
 | private-shutdown | 4 | 1 | 9 | 0 | 0 | 0 | 0 | 0 | 0 |
 | replica | 617 | 4 | 1550 | 0 | 9 | 3945 | 765 | 2156 | 20 |
-| router | 117 | 0 | 911 | 0 | 0 | 367 | 0 | 185 | 0 |
+| router | 118 | 0 | 911 | 0 | 0 | 375 | 12 | 186 | 0 |
 | sampling | 3 | 0 | 33 | 0 | 0 | 0 | 0 | 0 | 0 |
 | secure | 18 | 0 | 30 | 0 | 0 | 189 | 0 | 153 | 0 |
 | secure-replica | 25 | 0 | 2 | 0 | 0 | 669 | 0 | 456 | 0 |
 | session-store | 10 | 1 | 44 | 0 | 0 | 36 | 0 | 16 | 0 |
-| standalone | 1484 | 28 | 5397 | 6 | 1 | 4992 | 2410 | 2500 | 0 |
+| standalone | 1487 | 28 | 5397 | 6 | 1 | 5019 | 2446 | 2503 | 0 |
 | tls-files | 4 | 0 | 22 | 0 | 0 | 0 | 0 | 0 | 0 |
 | two-routers | 69 | 0 | 10 | 0 | 0 | 903 | 0 | 394 | 0 |
 | two-shards | 42 | 3 | 1034 | 0 | 0 | 99 | 0 | 120 | 0 |
-| voters | 10 | 1 | 116 | 0 | 0 | 3 | 0 | 3 | 0 |
+| voters | 12 | 1 | 116 | 0 | 0 | 19 | 30 | 4 | 0 |
 
 ### Source questions
 
@@ -287,11 +287,11 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 
 | Command | Status | certificate-users | configured | historical-series | log-rename | log-reopen | no-scripting | private-shutdown | replica | router | sampling | secure | secure-replica | session-store | standalone | tls-files | two-routers | two-shards | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 2 | 0 | 0 | 22 | 0 | 0 | 0 | 0 | 23 | 2 | 94 | 21/21 |
+| `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 2 | 0 | 0 | 22 | 0 | 0 | 0 | 0 | 23 | 2 | 95 | 21/21 |
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 22 | 5 | 0 | 0 | 0 | 0 | 76 | 0 | 0 | 14 | 0 | 114 | 0 | 152 | 10/10 |
 | `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 243 | 96 | 2 | 0 | 0 | 6 | 1614 | 0 | 0 | 534 | 45 | 2465 | 90 | 1450 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 | 40 | 0 | 0 | 14 | 0 | 48 | 16 | 136 | 15/15 |
-| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 219 | 101 | 2 | 0 | 0 | 1 | 955 | 0 | 0 | 71 | 18 | 1351 | 9 | 1296 | 6/6 |
+| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 219 | 101 | 2 | 0 | 0 | 1 | 955 | 0 | 0 | 71 | 18 | 1351 | 9 | 1300 | 6/6 |
 | `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 46 | 6 | 1 | 0 | 0 | 0 | 206 | 0 | 0 | 35 | 0 | 285 | 1 | 276 | 16/16 |
 
 ### Replication Commands
@@ -503,12 +503,12 @@ The 435 unified files contain 1629 cases and 3890 operation nodes, including cal
 | retryable_reads | 68 | 36 | 32 | 0 | 0 | 0 | 21 | 36 | 36 |
 | retryable_writes | 77 | 54 | 20 | 3 | 0 | 0 | 0 | 54 | 54 |
 | server_discovery_and_monitoring | 54 | 43 | 9 | 2 | 0 | 0 | 48 | 0 | 0 |
-| server_selection | 11 | 10 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
+| server_selection | 11 | 10 | 1 | 0 | 0 | 0 | 0 | 6 | 6 |
 | sessions | 31 | 28 | 0 | 3 | 0 | 0 | 2 | 28 | 28 |
 | transactions | 93 | 91 | 0 | 0 | 0 | 2 | 0 | 91 | 91 |
 | unified | 62 | 52 | 4 | 5 | 0 | 1 | 4 | 0 | 0 |
 | versioned_api | 41 | 37 | 4 | 0 | 0 | 0 | 0 | 41 | 41 |
-| Total | 1629 | 910 | 523 | 188 | 0 | 8 | 98 | 807 | 807 |
+| Total | 1629 | 910 | 523 | 188 | 0 | 8 | 98 | 813 | 813 |
 
 The [C runner exclusions](README.md#c-runner-exclusions) are an independent column. Of 69 static selectors, 2 repeat an earlier entry and 3 have no match in this corpus. The rest cover 98 cases, including 81 ordinary candidates and 38 cases with a named contract history. A runner exclusion leaves the contract obligation in place.
 
@@ -518,16 +518,16 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 
 | Kind | Sites | Modeled | Partial | Open | Gated | Ignored |
 |---|---|---|---|---|---|---|
-| success | 2269 | 660 | 337 | 336 | 936 | 0 |
+| success | 2269 | 671 | 337 | 325 | 936 | 0 |
 | result | 921 | 444 | 22 | 42 | 413 | 0 |
-| error | 698 | 296 | 17 | 33 | 352 | 0 |
+| error | 698 | 297 | 17 | 32 | 352 | 0 |
 | ignored | 2 | 0 | 0 | 0 | 0 | 2 |
 | eventGroups | 1201 | 600 | 4 | 75 | 522 | 0 |
 | events | 2953 | 1318 | 4 | 181 | 1450 | 0 |
-| expectLogMessages | 50 | 23 | 2 | 19 | 6 | 0 |
-| messages | 144 | 56 | 4 | 63 | 21 | 0 |
+| expectLogMessages | 50 | 29 | 2 | 13 | 6 | 0 |
+| messages | 144 | 69 | 4 | 50 | 21 | 0 |
 | outcome | 467 | 282 | 1 | 40 | 144 | 0 |
-| Total | 8705 | 3679 | 391 | 789 | 3844 | 2 |
+| Total | 8705 | 3710 | 391 | 758 | 3844 | 2 |
 
 | Suite group | Sites | Modeled | Partial | Open | Gated | Ignored |
 |---|---|---|---|---|---|---|
@@ -548,12 +548,12 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 | retryable_reads | 618 | 147 | 55 | 0 | 416 | 0 |
 | retryable_writes | 497 | 173 | 47 | 0 | 277 | 0 |
 | server_discovery_and_monitoring | 534 | 0 | 0 | 431 | 103 | 0 |
-| server_selection | 64 | 0 | 0 | 59 | 5 | 0 |
+| server_selection | 64 | 31 | 0 | 28 | 5 | 0 |
 | sessions | 191 | 177 | 11 | 0 | 3 | 0 |
 | transactions | 715 | 609 | 74 | 0 | 32 | 0 |
 | unified | 312 | 0 | 0 | 290 | 21 | 1 |
 | versioned_api | 145 | 145 | 0 | 0 | 0 | 0 |
-| Total | 8705 | 3679 | 391 | 789 | 3844 | 2 |
+| Total | 8705 | 3710 | 391 | 758 | 3844 | 2 |
 
 ## C driver entry points
 
@@ -585,7 +585,7 @@ Each explicitly modeled call counts once, even if the driver rejects it locally 
 | `mongoc-bulk-operation.h` | 31 | 0 |
 | `mongoc-bulkwrite.h` | 68 | 0 |
 | `mongoc-change-stream.h` | 4 | 0 |
-| `mongoc-client-pool.h` | 0 | 16 |
+| `mongoc-client-pool.h` | 7 | 9 |
 | `mongoc-client-session.h` | 41 | 0 |
 | `mongoc-client-side-encryption.h` | 0 | 114 |
 | `mongoc-client.h` | 29 | 16 |

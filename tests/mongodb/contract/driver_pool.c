@@ -1,0 +1,209 @@
+/* Public pooled-client observations. Monitoring threads only own values
+ * during callbacks, so copy the selected fields before signalling a wait. */
+#include "driver.h"
+#include <errno.h>
+#include <pthread.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+struct pool_observer {
+    mongoc_client_pool_t *pool;
+    pthread_mutex_t lock;
+    pthread_cond_t change;
+    bson_t topology;
+    bson_t servers;
+    bson_t messages;
+    bson_t started;
+    uint32_t transitions;
+    uint32_t descriptions;
+    uint32_t unknown;
+    uint32_t commands;
+    bool active;
+    command_log_t logs;
+};
+
+pool_observer_t *pool_begin(void) {
+    void *storage = NULL;
+    if (posix_memalign(&storage, _Alignof(pool_observer_t), sizeof(pool_observer_t))) exit(2);
+    pool_observer_t *state = storage;
+    memset(state, 0, sizeof *state);
+    pthread_condattr_t attr;
+    if (pthread_mutex_init(&state->lock, NULL) || pthread_condattr_init(&attr) ||
+        pthread_condattr_setclock(&attr, CLOCK_MONOTONIC) || pthread_cond_init(&state->change, &attr)) exit(2);
+    pthread_condattr_destroy(&attr);
+    bson_init(&state->topology);
+    bson_init(&state->servers);
+    bson_init(&state->messages);
+    bson_init(&state->started);
+    state->logs.messages = &state->messages;
+    return state;
+}
+
+void pool_finish(pool_observer_t *state) {
+    if (state->pool || state->active) exit(2);
+    bson_destroy(&state->topology);
+    bson_destroy(&state->servers);
+    bson_destroy(&state->messages);
+    bson_destroy(&state->started);
+    pthread_cond_destroy(&state->change);
+    pthread_mutex_destroy(&state->lock);
+    free(state);
+}
+
+static void append_event(bson_t *array, uint32_t index, const bson_t *row) {
+    char buffer[16];
+    const char *key;
+    bson_uint32_to_string(index, &key, buffer, sizeof buffer);
+    if (!BSON_APPEND_DOCUMENT(array, key, row)) exit(2);
+}
+
+static void topology_changed(const mongoc_apm_topology_changed_t *event) {
+    pool_observer_t *state = mongoc_apm_topology_changed_get_context(event);
+    const mongoc_topology_description_t *next = mongoc_apm_topology_changed_get_new_description(event);
+    bson_t value = BSON_INITIALIZER;
+    BSON_APPEND_UTF8(&value, "type", mongoc_topology_description_type(next));
+    pthread_mutex_lock(&state->lock);
+    append_event(&state->topology, state->transitions++, &value);
+    pthread_cond_signal(&state->change);
+    pthread_mutex_unlock(&state->lock);
+    bson_destroy(&value);
+}
+
+static void server_changed(const mongoc_apm_server_changed_t *event) {
+    pool_observer_t *state = mongoc_apm_server_changed_get_context(event);
+    const char *type = mongoc_server_description_type(mongoc_apm_server_changed_get_new_description(event));
+    bson_t value = BSON_INITIALIZER;
+    BSON_APPEND_UTF8(&value, "type", type);
+    pthread_mutex_lock(&state->lock);
+    append_event(&state->servers, state->descriptions++, &value);
+    if (!strcmp(type, "Unknown")) state->unknown++;
+    pthread_cond_signal(&state->change);
+    pthread_mutex_unlock(&state->lock);
+    bson_destroy(&value);
+}
+
+static void command_started(const mongoc_apm_command_started_t *event) {
+    pool_observer_t *state = mongoc_apm_command_started_get_context(event);
+    pthread_mutex_lock(&state->lock);
+    if (state->active) {
+        bson_t command = BSON_INITIALIZER;
+        BSON_APPEND_UTF8(&command, "name", mongoc_apm_command_started_get_command_name(event));
+        BSON_APPEND_UTF8(&command, "database", mongoc_apm_command_started_get_database_name(event));
+        BSON_APPEND_INT64(&command, "operationId", mongoc_apm_command_started_get_operation_id(event));
+        BSON_APPEND_DOCUMENT(&command, "command", mongoc_apm_command_started_get_command(event));
+        append_event(&state->started, state->commands++, &command);
+        bson_destroy(&command);
+    }
+    pthread_mutex_unlock(&state->lock);
+}
+
+static void BSON_CALL selection_message(const mongoc_structured_log_entry_t *entry, void *data) {
+    pool_observer_t *state = data;
+    if (mongoc_structured_log_entry_get_component(entry) != MONGOC_STRUCTURED_LOG_COMPONENT_SERVER_SELECTION) return;
+    pthread_mutex_lock(&state->lock);
+    if (state->active) capture_entry(entry, &state->logs);
+    pthread_mutex_unlock(&state->lock);
+}
+
+static bool callbacks(pool_observer_t *state) {
+    mongoc_apm_callbacks_t *table = mongoc_apm_callbacks_new();
+    mongoc_apm_set_topology_changed_cb(table, topology_changed);
+    mongoc_apm_set_server_changed_cb(table, server_changed);
+    mongoc_apm_set_command_started_cb(table, command_started);
+    bool ok = mongoc_client_pool_set_apm_callbacks(state->pool, table, state);
+    mongoc_apm_callbacks_destroy(table);
+    return ok;
+}
+
+static bool logger(pool_observer_t *state) {
+    mongoc_structured_log_opts_t *opts = mongoc_structured_log_opts_new();
+    mongoc_structured_log_opts_set_handler(opts, selection_message, state);
+    bool ok = mongoc_structured_log_opts_set_max_level_for_all_components(opts, MONGOC_STRUCTURED_LOG_LEVEL_EMERGENCY)
+              && mongoc_structured_log_opts_set_max_level_for_component(
+                     opts, MONGOC_STRUCTURED_LOG_COMPONENT_SERVER_SELECTION, MONGOC_STRUCTURED_LOG_LEVEL_DEBUG)
+              && mongoc_structured_log_opts_set_max_document_length(opts, 16384)
+              && mongoc_client_pool_set_structured_log_opts(state->pool, opts);
+    mongoc_structured_log_opts_destroy(opts);
+    return ok;
+}
+
+static bool wait_for_changes(pool_observer_t *state, const bson_t *request, bson_t *result) {
+    bson_iter_t it;
+    if (!bson_iter_init_find(&it, request, "count") || !BSON_ITER_HOLDS_INT32(&it) ||
+        bson_iter_int32(&it) < 1 || bson_iter_int32(&it) > 10) exit(2);
+    const uint32_t count = (uint32_t)bson_iter_int32(&it);
+    const char *name = text(request, "waitFor");
+    const uint32_t *value = NULL;
+    if (!strcmp(name, "topology")) value = &state->transitions;
+    else if (!strcmp(name, "unknown")) value = &state->unknown;
+    else exit(2);
+    struct timespec deadline;
+    if (clock_gettime(CLOCK_MONOTONIC, &deadline)) exit(2);
+    deadline.tv_sec += 10;
+    pthread_mutex_lock(&state->lock);
+    while (*value < count) {
+        int rc = pthread_cond_timedwait(&state->change, &state->lock, &deadline);
+        if (rc == ETIMEDOUT) break;
+        if (rc) exit(2);
+    }
+    const bool ready = *value >= count;
+    BSON_APPEND_ARRAY(result, "topologies", &state->topology);
+    BSON_APPEND_ARRAY(result, "descriptions", &state->servers);
+    state->active = true;
+    pthread_mutex_unlock(&state->lock);
+    return ready;
+}
+
+bool pool_control(pool_observer_t *state, const char *uri, mongoc_client_t **client,
+                  const bson_t *req, bson_t *out) {
+    const char *api = text(req, "api");
+    bool ok;
+    if (!strcmp(api, "mongoc_client_pool_new_with_error")) {
+        if (state->pool || *client) exit(2);
+        bson_error_t error = {0};
+        mongoc_uri_t *options = mongoc_uri_new_with_error(uri, &error);
+        if (!options) exit(2);
+        state->pool = mongoc_client_pool_new_with_error(options, &error);
+        mongoc_uri_destroy(options);
+        ok = state->pool != NULL;
+    } else if (!state->pool) {
+        exit(2);
+    } else if (!strcmp(api, "mongoc_client_pool_set_error_api")) {
+        ok = mongoc_client_pool_set_error_api(state->pool, MONGOC_ERROR_API_VERSION_2);
+    } else if (!strcmp(api, "mongoc_client_pool_set_apm_callbacks")) {
+        ok = callbacks(state);
+    } else if (!strcmp(api, "mongoc_client_pool_set_structured_log_opts")) {
+        ok = logger(state);
+    } else if (!strcmp(api, "mongoc_client_pool_pop")) {
+        if (*client) exit(2);
+        *client = mongoc_client_pool_pop(state->pool);
+        ok = *client && wait_for_changes(state, req, out);
+    } else if (!strcmp(api, "mongoc_client_pool_push")) {
+        if (!*client) exit(2);
+        pthread_mutex_lock(&state->lock);
+        state->active = false;
+        pthread_mutex_unlock(&state->lock);
+        mongoc_client_pool_push(state->pool, *client);
+        *client = NULL;
+        ok = true;
+    } else if (!strcmp(api, "mongoc_client_pool_destroy")) {
+        if (*client) exit(2);
+        mongoc_client_pool_destroy(state->pool);
+        state->pool = NULL;
+        ok = true;
+    } else {
+        return false;
+    }
+    BSON_APPEND_BOOL(out, "success", ok);
+    return true;
+}
+
+void pool_collect(pool_observer_t *state, bson_t *events, bson_t *result) {
+    pthread_mutex_lock(&state->lock);
+    if (!bson_concat(events, &state->started) || !BSON_APPEND_ARRAY(result, "logs", &state->messages)) exit(2);
+    bson_reinit(&state->started);
+    bson_reinit(&state->messages);
+    state->commands = state->logs.count = 0;
+    pthread_mutex_unlock(&state->lock);
+}

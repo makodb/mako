@@ -16,7 +16,7 @@ static void parse_document(const bson_t *data, const char *key, bson_t *parsed) 
     }
 }
 
-static void BSON_CALL capture_entry(const mongoc_structured_log_entry_t *entry, void *data) {
+void BSON_CALL capture_entry(const mongoc_structured_log_entry_t *entry, void *data) {
     command_log_t *probe = data;
     if (!probe->messages) return;
     char key[16];
