@@ -95,6 +95,11 @@ impl Activity {
         self.phase = Phase::Idle;
     }
 
+    pub(crate) fn commit_prepared(mut self, report: Document) {
+        self.activate();
+        self.commit(true, report);
+    }
+
     pub(crate) fn commit(mut self, changed: bool, report: Document) {
         debug_assert!(matches!(self.phase, Phase::Active));
         let mut s = self.metrics.lock();

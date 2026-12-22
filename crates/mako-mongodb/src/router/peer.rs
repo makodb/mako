@@ -8,7 +8,9 @@ use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
 
 mod batches;
+mod decision;
 pub(crate) use batches::Batch;
+pub(crate) use decision::{coordinate, internal, recover, Outcome};
 mod ranges;
 mod transaction;
 pub(crate) use transaction::Route as TransactionRoute;
@@ -20,6 +22,7 @@ pub(crate) struct Peer {
     pub(crate) address: String,
     socket: SocketAddr,
     changes: RwLock<()>,
+    decisions: decision::Decisions,
     transfer: transfer::Transfer,
 }
 
@@ -62,7 +65,13 @@ pub(crate) fn admit<'a>(node: &'a Node, name: &str) -> Result<Option<Admission<'
     }
     let guard = if matches!(
         name,
-        "movePrimary" | "changePrimary" | "addShard" | "removeShard" | "moveChunk" | "moveRange"
+        "movePrimary"
+            | "changePrimary"
+            | "addShard"
+            | "removeShard"
+            | "moveChunk"
+            | "moveRange"
+            | "commitTransaction"
     ) {
         Admission::Change {
             _guard: acquire(|| peer.changes.try_write())?,
@@ -146,6 +155,7 @@ impl Peer {
             address: address.to_owned(),
             socket: SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
             changes: RwLock::new(()),
+            decisions: decision::Decisions::default(),
             transfer: transfer::Transfer::default(),
         })
     }

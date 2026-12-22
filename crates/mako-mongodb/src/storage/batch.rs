@@ -169,7 +169,7 @@ impl Store {
     // gate. Reads of unrelated documents are allowed to go stale under
     // snapshot isolation. Changes to catalog identities must never turn a
     // commit into writes to a dropped generation or an incomplete index.
-    fn check_batch(&self, worker: &mut Worker, pending: &Pending) -> Result<()> {
+    pub(super) fn check_batch(&self, worker: &mut Worker, pending: &Pending) -> Result<()> {
         let view = &pending.view;
         let mut tx = worker.begin_snapshot_read()?;
         tx.replace_read_snapshot(Some(view.snapshot.clone()))?;
@@ -239,18 +239,7 @@ impl Store {
         let buckets = pending.buckets;
         let result = self.transaction_under_gate(worker, &mut gate, move |tx| {
             for (key, value) in pending.view.writes {
-                crate::session_cache::check_interrupt()?;
-                match value {
-                    Some(value) if key.as_slice() == record_sequence::KEY => {
-                        tx.publish_sequence(&value)?
-                    }
-                    Some(_) if key.first() == Some(&COLLECTION_REVISION_KIND) => {
-                        tx.inner
-                            .put(tx.table, &key, &tx.inner.position().index.to_le_bytes())?
-                    }
-                    Some(value) => tx.inner.put(tx.table, &key, &value)?,
-                    None => tx.inner.delete(tx.table, &key)?,
-                }
+                tx.publish_batch_key(&key, value.as_deref())?;
             }
             tx.cache_invalidations = pending.cache_invalidations;
             tx.journal.entries = pending.entries;
@@ -270,6 +259,22 @@ impl Store {
             }
         }
         Ok(result)
+    }
+}
+
+impl DocumentTransaction<'_> {
+    pub(super) fn publish_batch_key(&mut self, key: &[u8], value: Option<&[u8]>) -> Result<()> {
+        crate::session_cache::check_interrupt()?;
+        match value {
+            Some(value) if key == record_sequence::KEY => self.publish_sequence(value)?,
+            Some(_) if key.first() == Some(&COLLECTION_REVISION_KIND) => {
+                self.inner
+                    .put(self.table, key, &self.inner.position().index.to_le_bytes())?
+            }
+            Some(value) => self.inner.put(self.table, key, value)?,
+            None => self.inner.delete(self.table, key)?,
+        }
+        Ok(())
     }
 }
 

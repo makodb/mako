@@ -260,6 +260,35 @@ impl Participant {
         self.state = State::Open(open);
     }
 
+    /// A prepare is admitted only for an existing member transaction.
+    /// Its private view must never be re-created from the prepare request.
+    pub(crate) fn prepare(&mut self, number: i64) -> Result<Open> {
+        self.expire();
+        if self.highest != Some(number)
+            || !matches!(&self.state, State::Open(open) if open.route.is_none() && open.level == "snapshot")
+        {
+            return Err(Error::new(
+                251,
+                "NoSuchTransaction",
+                "Missing snapshot participant",
+            ));
+        }
+        let State::Open(open) = std::mem::replace(&mut self.state, State::Aborted) else {
+            unreachable!()
+        };
+        Ok(open)
+    }
+
+    pub(crate) fn resolve(&mut self, number: i64, commit: bool) {
+        if self.highest == Some(number) {
+            self.state = if commit {
+                State::Committed
+            } else {
+                State::Aborted
+            };
+        }
+    }
+
     pub(crate) fn committed(&mut self) {
         self.state = State::Committed;
     }

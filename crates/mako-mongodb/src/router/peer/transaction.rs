@@ -152,18 +152,25 @@ impl Route {
                 | "create"
                 | "createIndexes"
         );
+        let second_writer = if self.selected {
+            local_changes
+        } else {
+            self.wrote
+        };
         if write
-            && (if self.selected {
-                local_changes
-            } else {
-                self.wrote
-            })
+            && second_writer
+            && (self.remote_at.is_none()
+                || matches!(name, "create" | "createIndexes" | "bulkWrite"))
         {
             return Err(Error::unsupported(
-                "A second writer requires a distributed commit decision",
+                "Two writers require a shared snapshot and ordinary existing collections",
             ));
         }
         Ok(self.selected)
+    }
+
+    pub(crate) fn distributed_commit(&self, local_changes: bool) -> bool {
+        local_changes && self.wrote
     }
 
     /// Called under the router's placement guard. No catalog transaction is
@@ -272,7 +279,7 @@ mod tests {
     }
 
     #[test]
-    fn transaction_route_blocks_a_second_writer_but_keeps_the_first_token() {
+    fn transaction_route_requires_a_shared_snapshot_and_preserves_the_first_writer() {
         let other = || Route {
             owner: Some(("east".into(), "rs/localhost:8001".into())),
             selected: true,
@@ -288,7 +295,8 @@ mod tests {
         };
         route.extend(other()).unwrap();
         assert!(route.forward("find", true).unwrap());
-        assert!(route.forward("insert", true).is_err());
+        assert!(route.forward("insert", true).unwrap());
+        assert!(route.forward("create", true).is_err());
         assert_eq!(route.token("find", true), doc! {"recoveryShardId":"config"});
         let mut route = other();
         route.remote_at = Some(Timestamp {
@@ -299,7 +307,9 @@ mod tests {
         let token = route.token("insert", false);
         route.extend(Route::default()).unwrap();
         assert!(!route.forward("find", false).unwrap());
-        assert!(route.forward("delete", false).is_err());
+        assert!(!route.forward("delete", false).unwrap());
+        assert!(route.distributed_commit(true));
+        assert!(!route.distributed_commit(false));
         assert_eq!(route.token("find", false), token);
         assert!(route.forward("abortTransaction", false).unwrap());
         assert!(route.forward("commitTransaction", false).unwrap());

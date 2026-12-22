@@ -29,6 +29,7 @@ use backend::{Database, Transaction};
 pub(crate) mod backup;
 pub(crate) mod batch;
 mod capped;
+pub(crate) mod distributed;
 pub(crate) use capped::TailInfo;
 pub(crate) mod capped_conversion;
 mod capped_notify;
@@ -458,6 +459,21 @@ impl Store {
             if let Err(error) = crate::session_cache::check_interrupt() {
                 transaction.inner.rollback();
                 return Err(error);
+            }
+            // A durable prepare survives the document locks owned by its
+            // session. The only publisher allowed to write through this
+            // fence removes the prepare in the same storage transaction.
+            if !staged
+                && transaction.inner.logical_write
+                && self
+                    .replica
+                    .get()
+                    .and_then(|node| node.shard_peer.as_ref())
+                    .is_some_and(|p| p.config)
+                && transaction.prepared_transaction()?.is_some()
+            {
+                transaction.inner.rollback();
+                return Err(distributed::busy());
             }
             if transaction.journal.requires_primary() {
                 if let Some(node) = self.replica.get() {

@@ -59,10 +59,18 @@ impl Context {
             }
         }
         let _member = crate::replica::Scope::enter(node);
+        if let Some(reply) =
+            crate::router::peer::internal(node, store, &mut self.worker, name, command)
+        {
+            return reply.unwrap_or_else(|err| err.response());
+        }
         let _admission = match crate::router::peer::admit(node, name) {
             Ok(guard) => guard,
             Err(error) => return error.response(),
         };
+        if let Err(error) = crate::router::peer::recover(node, store, &mut self.worker, name) {
+            return error.response();
+        }
         let forwarded = crate::router::metadata::forward(name, command, raw);
         let (command, raw) = match &forwarded {
             Ok(Some(body)) => (&body.command, body.raw.as_deref()),

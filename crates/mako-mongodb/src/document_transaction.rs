@@ -308,6 +308,35 @@ impl Context {
                     route.abort(node, command);
                 })?;
             if forward {
+                if name == "commitTransaction" && route.distributed_commit(changed) {
+                    if command.contains_key("commitTimestamp") {
+                        route.abort(node, command);
+                        return Err(invalid(
+                            "A router chooses the commit time for distributed writes",
+                        ));
+                    }
+                    let report = active
+                        .pending
+                        .commit_report(node.effective_write(command)?)?;
+                    let outcome = crate::router::peer::coordinate(
+                        node,
+                        store,
+                        &mut self.worker,
+                        attempt,
+                        active.pending,
+                    )?;
+                    owner.committed();
+                    active.activity.commit(true, report);
+                    if outcome == crate::router::peer::Outcome::AwaitingConfirmation {
+                        return Err(Error::new(
+                            6,
+                            "HostUnreachable",
+                            "Waiting for the transaction participant to confirm completion",
+                        )
+                        .with_details(doc! {"errorLabels":["UnknownTransactionCommitResult"]}));
+                    }
+                    return Ok(NumberedReply::Local(doc! {"ok":1.0}));
+                }
                 let report = (name == "commitTransaction")
                     .then(|| active.pending.commit_report(node.effective_write(command)?))
                     .transpose()?;
