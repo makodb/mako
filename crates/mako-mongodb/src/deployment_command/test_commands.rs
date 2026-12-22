@@ -146,7 +146,7 @@ impl Selection {
         }))
     }
 
-    fn matches(&self, name: &str, app: Option<&str>) -> bool {
+    fn matches(&self, name: &str, app: Option<&str>, command: &Document) -> bool {
         self.names.iter().any(|key| key == name)
             && self
                 .app
@@ -155,6 +155,7 @@ impl Selection {
             && (self.action.close
                 || self.action.error.is_some()
                 || self.action.concern.is_none()
+                || writes_output(name, command)
                 || matches!(
                     name,
                     "insert"
@@ -176,6 +177,27 @@ impl Selection {
                         | "updateUser"
                         | "dropUser"
                 ))
+    }
+}
+
+// A write concern only applies to the output variant of these commands.
+// Decide before consuming a skip or an entry in a finite fault schedule.
+fn writes_output(name: &str, command: &Document) -> bool {
+    use crate::document::map_reduce::Output;
+    match name {
+        "aggregate" => {
+            command.get_bool("explain") != Ok(true)
+                && command
+                    .get_array("pipeline")
+                    .ok()
+                    .and_then(|stages| stages.last()?.as_document())
+                    .is_some_and(|stage| stage.contains_key("$out") || stage.contains_key("$merge"))
+        }
+        "mapReduce" | "mapreduce" => command.get("out").is_some_and(|out| {
+            let db = command.get_str("$db").unwrap_or_default();
+            matches!(Output::parse(out, db), Ok(Output::Collection { .. }))
+        }),
+        _ => false,
     }
 }
 
@@ -285,12 +307,13 @@ impl Control {
         Ok(doc! {"ok": 1.0, "count": state.count})
     }
 
-    fn select(&self, name: &str, app: Option<&str>) -> Result<Option<Arc<Action>>> {
+    fn select(&self, command: &Document, app: Option<&str>) -> Result<Option<Arc<Action>>> {
+        let name = crate::command::command_name(command)?;
         let mut state = self.state.lock().map_err(|_| poisoned())?;
         let Some(point) = &mut state.active else {
             return Ok(None);
         };
-        if !point.matches(name, app) {
+        if !point.matches(name, app, command) {
             return Ok(None);
         }
         if point.skip > 0 {
@@ -340,7 +363,7 @@ impl Control {
                 .get_str("name")
                 .ok()
         });
-        match self.select(name, app)? {
+        match self.select(command, app)? {
             Some(action) => action.apply(command),
             None => Ok(Decision::Proceed(None)),
         }

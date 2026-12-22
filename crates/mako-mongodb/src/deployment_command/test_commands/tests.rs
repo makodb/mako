@@ -57,12 +57,27 @@ fn install_is_atomic_and_invalid_replacements_do_not_change_the_remaining_action
     ] {
         assert!(point.configure(&invalid, None, false).is_err());
     }
-    assert!(point.select("find", None).unwrap().is_none());
-    assert!(point.select("find", Some("second")).unwrap().is_none());
-    assert!(point.select("ping", Some("worker")).unwrap().is_none());
-    let first = point.select("find", Some("worker")).unwrap().unwrap();
+    assert!(point
+        .select(&doc! {"find": "items"}, None)
+        .unwrap()
+        .is_none());
+    assert!(point
+        .select(&doc! {"find": "items"}, Some("second"))
+        .unwrap()
+        .is_none());
+    assert!(point
+        .select(&doc! {"ping": 1}, Some("worker"))
+        .unwrap()
+        .is_none());
+    let first = point
+        .select(&doc! {"find": "items"}, Some("worker"))
+        .unwrap()
+        .unwrap();
     assert_eq!(first.error, Some(2));
-    assert!(point.select("find", Some("worker")).unwrap().is_none());
+    assert!(point
+        .select(&doc! {"find": "items"}, Some("worker"))
+        .unwrap()
+        .is_none());
     assert!(point.reached(1));
     assert!(!point.reached(2));
 }
@@ -81,7 +96,12 @@ fn concurrent_clients_spend_each_entry_once_and_wake_the_waiter() {
             .map(|_| {
                 threads.spawn(|| {
                     (0..50)
-                        .filter(|_| control.select("insert", None).unwrap().is_some())
+                        .filter(|_| {
+                            control
+                                .select(&doc! {"insert": "items"}, None)
+                                .unwrap()
+                                .is_some()
+                        })
                         .count()
                 })
             })
@@ -109,7 +129,10 @@ fn selected_action_is_stable_while_the_next_generation_is_installed() {
         doc! {"failCommands":["insert"],"writeConcernError":{"code":91}, "errorLabels":[]},
     );
     control.configure(&first, None, false).unwrap();
-    let pending = control.select("insert", None).unwrap().unwrap();
+    let pending = control
+        .select(&doc! {"insert": "items"}, None)
+        .unwrap()
+        .unwrap();
     let second = config(
         "alwaysOn".into(),
         doc! {"failCommands":["insert"],"errorCode":2, "closeConnection":true},
@@ -118,9 +141,55 @@ fn selected_action_is_stable_while_the_next_generation_is_installed() {
     let mut reply = doc! {"ok":1.0,"n":1, "errorLabels":["old"]};
     pending.finish(&mut reply);
     assert_eq!(reply, doc! {"ok":1.0,"n":1,"writeConcernError":{"code":91}});
-    let current = control.select("insert", None).unwrap().unwrap();
+    let current = control
+        .select(&doc! {"insert": "items"}, None)
+        .unwrap()
+        .unwrap();
     assert!(matches!(
         current.apply(&doc! {}).unwrap(),
         Decision::Disconnect
     ));
+}
+
+#[test]
+fn write_concern_faults_require_a_collection_output_before_consuming_a_skip_or_entry() {
+    let control = Control::default();
+    let configure = config(
+        bson::bson!({"skip": 1}),
+        doc! {"failCommands": ["aggregate", "mapReduce", "mapreduce"],
+        "writeConcernError": {"code": 79, "errmsg": "acknowledgment"}},
+    );
+    control.configure(&configure, None, false).unwrap();
+    for read in [
+        doc! {"aggregate": "items", "pipeline": [], "$db": "db"},
+        doc! {"aggregate": "items", "pipeline": [{"$match": {"x": 1}}], "$db": "db"},
+        doc! {"aggregate": "items", "pipeline": [{"$out": "tmp"}], "explain": true, "$db": "db"},
+        doc! {"mapReduce": "items", "out": {"inline": 1}, "$db": "db"},
+    ] {
+        assert!(control.select(&read, None).unwrap().is_none());
+    }
+    let skipped = doc! {"aggregate": "items", "pipeline": [{"$out": "tmp"}], "$db": "db"};
+    assert!(control.select(&skipped, None).unwrap().is_none());
+    assert!(!control.reached(1));
+    for write in [
+        skipped,
+        doc! {"aggregate": "items", "pipeline": [{"$match": {}}, {"$merge": "tmp"}], "$db": "db"},
+        doc! {"mapReduce": "items", "out": "tmp", "$db": "db"},
+        doc! {"mapreduce": "items", "out": {"replace": "tmp"}, "$db": "db"},
+        doc! {"mapReduce": "items", "out": {"merge": "tmp"}, "$db": "db"},
+        doc! {"mapReduce": "items", "out": {"reduce": "tmp"}, "$db": "db"},
+    ] {
+        let action = control.select(&write, None).unwrap().expect("output write");
+        let mut reply = doc! {"ok": 1.0};
+        action.finish(&mut reply);
+        assert_eq!(
+            reply
+                .get_document("writeConcernError")
+                .unwrap()
+                .get_i32("code"),
+            Ok(79)
+        );
+    }
+    assert!(control.reached(6));
+    assert!(!control.reached(7));
 }
