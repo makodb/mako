@@ -1006,17 +1006,25 @@ def _match(pattern, value, env, path):
     elif type(pattern) is Bag and type(value) is list:
         remaining = list(value)
         for member in pattern.members:
+            # A named shard can identify the failed metric even when the
+            # result is unordered. Never use a partial match for acceptance.
+            shard = member.fields.get("shardName") if type(member) is Contains else None
+            diagnostics = []
             for i, actual in enumerate(remaining):
                 trial = dict(env)
                 try:
                     _match(member, actual, trial, path)
-                except Violation:
+                except Violation as exc:
+                    if type(shard) is str and type(actual) is dict and actual.get("shardName") == shard:
+                        diagnostics.append(str(exc))
                     continue
                 if trial != env:
                     raise Violation(f"{path} cannot bind a value in an unordered result")
                 remaining.pop(i)
                 break
             else:
+                if len(diagnostics) == 1:
+                    raise Violation(f"shard {shard!r} failed {diagnostics[0]}")
                 raise Violation(f"{path} missing member {member!r}")
         if remaining:
             raise Violation(f"{path} extra members {remaining!r}")

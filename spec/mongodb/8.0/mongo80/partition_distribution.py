@@ -37,14 +37,31 @@ def inspect(m, ranges, *, retained=()):
     m.steps.append(Step((*routing.WIRE, "stats.bson", *clauses), command, expected))
 
 
-def program(layout):
+def equalize(m):
+    """Give every record the same encoded width, including multibyte text."""
+    for k in sorted(m.state.data):
+        partitions.issue(m, {"update": m.collection, "updates": [{"q": {"_id": k},
+                            "u": {"$set": {"label": "雪x"}}}]})
+    require(len({octets(d) for d in m.state.data.values()}) == 1, "equal BSON record sizes")
+
+
+def new_row(k, uniform):
+    doc = partitions.row(k)
+    return {**doc, "label": "雪z"} if uniform else doc
+
+
+def program(layout, *, uniform=False):
     require(layout in ("shared", "sole"), "one stable placement after donor deletion")
-    name = "partition_distribution_" + layout
+    require(type(uniform) is bool, "fixed or variable record widths")
+    name = "partition_distribution_" + layout + ("_fixed" if uniform else "")
     m = Model(name, "items", "route_" + name)
     if layout == "shared":
         ranges = partitions.prepare(m, equality=False)
     else:
         ranges = dedicated_ranges.single(m)
+    if uniform:
+        equalize(m)
+    if layout == "sole":
         inspect(m, ranges)
         ranges.move(EAST, point=0)
         cmd = {"moveChunk": m.database + "." + m.collection, "find": {"_id": 0},
@@ -53,11 +70,12 @@ def program(layout):
         partitions.catalog(m, ranges)
     inspect(m, ranges)
     for k in (4, 20):
+        label = "雪y" if uniform else "new label " + str(k) + " 雪"
         partitions.issue(m, {"update": m.collection, "updates": [{"q": {"_id": k},
-                            "u": {"$set": {"label": "new label " + str(k) + " 雪"}}}]})
+                            "u": {"$set": {"label": label}}}]})
         inspect(m, ranges)
     for k in (-19, 7):
-        partitions.issue(m, {"insert": m.collection, "documents": [partitions.row(k)]})
+        partitions.issue(m, {"insert": m.collection, "documents": [new_row(k, uniform)]})
         inspect(m, ranges)
     partitions.issue(m, {"delete": m.collection, "deletes": [{"q": {"_id": 0}, "limit": 1}]})
     inspect(m, ranges)
@@ -69,10 +87,13 @@ def program(layout):
     return History(name, m.finish().steps, replica.SHARDS)
 
 
-def waiting():
-    name = "partition_distribution_retained"
+def waiting(*, uniform=False):
+    require(type(uniform) is bool, "fixed or variable record widths")
+    name = "partition_distribution_retained" + ("_fixed" if uniform else "")
     m = Model(name, "items", "route_" + name)
     ranges = dedicated_ranges.single(m)
+    if uniform:
+        equalize(m)
     retained = tuple(m.state.data.values())
     inspect(m, ranges)
     before = Bind("beforeDrain", Kind.WALL_TIME)
@@ -83,7 +104,7 @@ def waiting():
     ranges.move(EAST, point=0)
     inspect(m, ranges, retained=retained)
     # Only the recipient should gain the new row or change logical size.
-    dedicated_auto.data(m, {"insert": m.collection, "documents": [partitions.row(11)]})
+    dedicated_auto.data(m, {"insert": m.collection, "documents": [new_row(11, uniform)]})
     inspect(m, ranges, retained=retained)
     m.steps.append(routing.admin(CLOCK, {"hello": 1}, ok(localTime=after), member=True))
     dedicated_auto.verify(m, ranges, False)
@@ -91,4 +112,5 @@ def waiting():
 
 
 def histories():
-    return [program("shared"), program("sole"), waiting()]
+    return [program("shared"), program("sole"), waiting(), program("shared", uniform=True),
+            program("sole", uniform=True), waiting(uniform=True)]

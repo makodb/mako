@@ -18,6 +18,19 @@ def records(plan):
 
 
 class PhysicalDistributionTests(unittest.TestCase):
+    def test_equal_width_control_includes_all_five_metrics(self):
+        size = model.octets(model.new_row(1, True))
+        for plan in model.histories():
+            if not plan.name.endswith("_fixed"):
+                continue
+            self.assertGreater(len(records(plan)), 2)
+            for observation in records(plan):
+                for data in observation.values():
+                    self.assertEqual(data["ownedSizeBytes"], size * data["numOwnedDocuments"])
+                    self.assertEqual(data["orphanedSizeBytes"], size * data["numOrphanedDocs"])
+        with self.assertRaises(Unsupported):
+            model.waiting(uniform=1)
+
     def test_each_change_affects_only_the_current_owner(self):
         before, east, west, extra_west, extra_east, last = records(model.program("shared"))
         self.assertEqual(before["east"]["numOwnedDocuments"], 6)
@@ -57,6 +70,11 @@ class PhysicalDistributionTests(unittest.TestCase):
                                         "firstBatch": [{"ns": row.fields["ns"], "shards": list(shards)}]}}
 
         check(one.expect, reply(recipient, donor), {})
+        with self.assertRaisesRegex(Violation, "shard 'east' failed .*ownedSizeBytes"):
+            check(one.expect, reply({**recipient, "ownedSizeBytes": 0}, donor), {})
+        with self.assertRaisesRegex(Violation, "missing member"):
+            check(one.expect, reply(recipient, {**donor, "numOrphanedDocs": 0},
+                                    {**donor, "orphanedSizeBytes": 0}), {})
         for invalid in (reply(recipient), reply(donor, donor),
                         reply({**donor, "numOrphanedDocs": 0}, recipient),
                         reply(donor, {**recipient, "ownedSizeBytes": 0}),

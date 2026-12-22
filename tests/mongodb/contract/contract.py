@@ -444,6 +444,7 @@ def cluster_maintenance():
             *dedicated_load.histories(), *dedicated_load.recovery(),
             *dedicated_ranges.histories(), *dedicated_ranges.recovery(),
             *dedicated_auto.histories(), *dedicated_auto.recovery(), partition_distribution.waiting(),
+            partition_distribution.waiting(uniform=True),
             *dedicated_writes.histories(), dedicated_writes.recovery(), transfer_handoff.bootstrap())
 
 
