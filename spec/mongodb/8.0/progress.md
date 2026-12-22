@@ -7095,6 +7095,19 @@ seconds. Durable storage passed 16/16 and 482/482 in 0.712 seconds.
 The existing removal suite still passed 26/26 and 28/28 respectively.
 The combined status remains under review.
 
+### Index commands with an owner offline
+
+Commit `045e77e31` froze contract `26d478cd3615d126`. Each deployment
+passed 1,669 offline checks. Memory passed 4/4 histories and 96/96
+steps in 0.386 seconds for routed builds and drops after stopping the
+second member. Durable storage passed 8/8 and 223/223 in 0.518 seconds,
+MongoDB 8.0.38 passed 8/8 and 223/223 in 21.017 seconds. The persistent
+cases reopened the same voter, checked the flushed catalog before
+repair, restored any missing definition and verified placement and
+all rows. The surviving owner's targeted index could be present or
+absent. The unrelated index was required throughout. A stop after
+dispatch is outside this schedule.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
