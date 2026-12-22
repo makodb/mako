@@ -4674,6 +4674,19 @@ modeled assertions and one partial assertion for the installation
 of a server fault. The read and peer programs retain their original
 execution boundaries. All 1,236 offline checks passed.
 
+### Public monitored collection writes
+
+Contract `66ee41966b23c0fc` at `3b3f61b35` adds 13 acknowledged write
+programs and 52 source assertions, including six writes rejected at
+item level. The callback batch and public cursor must agree on the
+selected document after an unsorted single update or delete. The
+1,242 offline tests passed. Memory passed 13 histories and 130 steps
+in 0.378 s. Durable passed 13 histories and 130 steps in 0.319 s.
+MongoDB 8.0.38 passed 13 histories and 130 steps in 1.111 s.
+There are now 774 ordinary cases with histories and four conditional
+cases. Of 8,705 assertion sites, 3,547 are modeled, 378 partial,
+934 open, 3,844 gated and two ignored.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
