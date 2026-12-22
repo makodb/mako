@@ -5339,6 +5339,28 @@ Tree `be17e7e41d80` passed 194 histories and 1,560 steps per target.
 These checks cover the named `failCommand` inputs. The separate
 transactional write fault and lost-reply controls remain open.
 
+### Native change stream controls
+
+Contract `e56340700b218978` at `de03f5742` includes six published
+change stream examples and the runner's two-connection-loss case.
+The stable exports agree on 2,919 histories and all 1,395 offline
+checks passed. The assertion inventory now records 4,590 complete
+source mappings and 269 partial ones.
+
+On tree `19b02f1b76c4`, each target passed the expanded
+[server-faults](README.md#server-faults) group of 201 histories
+and 1,669 steps.
+
+- Memory Mako took 56.674 seconds.
+- Durable Mako took 54.438 seconds.
+- Independent MongoDB validation took 70.922 seconds.
+
+The selected controller is the source's writer or application
+client. Success requires the server's entry count, cached token
+links, reopen sequence and delivered events. Among the 537 change
+stream sites 368 are modeled, 154 are gated and 15 require targeted
+failure after cursor checkout.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
