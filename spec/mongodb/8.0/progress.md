@@ -5058,6 +5058,16 @@ C client checked visibility inside and after each transaction.
 The profile covers one writable participant with default local
 read concern.
 
+### Three-namespace runner watches
+
+On contract `0e5d36ca5e412cfe` (tree `3f0c9ed5d8e9`), all 1,340
+offline tests passed. The independent `--suite watch-programs` runs
+passed 61 histories and 695 steps on each target. These include
+cluster delivery across two databases and two consecutive resume
+boundaries with single-document batches. The three source collections
+are created before opening each stream. Faults were placed at
+the relay.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
