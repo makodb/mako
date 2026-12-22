@@ -1310,6 +1310,7 @@ Use `--suite index-outage` for [index requests with an unavailable owner](interf
 including repair and removal after the original voter returns.
 Use `--suite cursor-outage` to check [batched reads during shard loss](interface.md#cursor-batches-during-shard-loss)
 before a find or between find and getMore.
+Use `--suite cursor-outage-client` for [libmongoc iteration with an unavailable owner](interface.md#c-driver-iteration-with-a-missing-owner).
 
 The [query-analyzer suite](mongo80/query_analyzer.py) checks configuration,
 empty listings, catalog changes and role boundaries. The separate

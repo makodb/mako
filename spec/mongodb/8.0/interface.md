@@ -1168,6 +1168,30 @@ for the life of that cursor.
 The last case checks the observable result. A complete buffered
 continuation establishes no new contact with the unavailable shard.
 
+### C driver iteration with a missing owner
+
+The [client histories](mongo80/cursor_outage_client.py) use separate
+clients for routed setup, a direct flush of the second owner and
+application iteration on the router. Validate all setup calls and the
+flush before stopping the data process. Keep retries disabled. Open
+one [find cursor](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_collection_find_with_opts.rst#L111-L130)
+with batch size two. Require no command and a zero ID before the first
+advance.
+
+With partial results enabled, check the three available documents
+across two batches. Copy the [successful reply](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_apm_command_succeeded_get_reply.rst#L11-L25)
+during each callback. Require the marker inside both cursor documents.
+Bind the first server ID, match it to the cursor getter and getMore
+command, and require zero after the final batch. The second row comes
+from the buffer without a command. No permission field may appear
+on getMore.
+
+With the option absent or explicitly false, require the exact find
+policy, a failed first advance with no row, no command success callback
+and a [cursor error document](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_cursor_error_document.rst#L23-L40).
+An empty document from a socket timeout cannot satisfy that check.
+Release the cursor without an extra command in all three cases.
+
 ### Index requests with an unavailable owner
 
 The [index outage histories](mongo80/index_outage.py) start with
@@ -1593,7 +1617,8 @@ and the continuation must contain their full expected rows. Neither
 cursor document may indicate a partial result. Under the C driver,
 require omission by default, exact forwarding of explicit flags on
 find, and omission on getMore. [Separate wire histories](#cursor-batches-during-shard-loss)
-cover member loss. C driver iteration during loss remains open.
+cover member loss. [Client checks](#c-driver-iteration-with-a-missing-owner)
+cover iteration with the second owner down before the find.
 
 ## Three voting members
 

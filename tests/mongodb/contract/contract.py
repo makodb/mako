@@ -51,6 +51,7 @@ from mongo80 import collection_api
 from mongo80 import partition_atomic, partition_distribution, partition_moves, partition_reduce
 from mongo80 import partition_admission, partition_cleanup, partition_drain, partition_indexes, partition_pause
 from mongo80 import index_cleanup, index_outage, index_removal, owner_indexes
+from mongo80 import cursor_outage_client
 from mongo80 import exhaust
 from mongo80 import boundaries, client_batches, client_exhaust
 from mongo80 import descriptions, client_settings, client_owners, client_modify, client_txn_opts
@@ -486,7 +487,7 @@ def paired_schedules(layer):
     regular = [*owners.clients(), *shard_transactions.clients(), collection_move.client(),
                *partition_batches.clients(), interval_moves.client(), partition_growth.client(),
                partition_atomic.client(), partition_reduce.client(), owner_indexes.client(), index_removal.client()]
-    return (*transfer_cases(), *stable_client.ordinary(regular))
+    return (*transfer_cases(), *cursor_outage_client.histories(), *stable_client.ordinary(regular))
 
 
 def published_collection_bulks():
@@ -718,6 +719,15 @@ def concern_error_cases():
     return list(stable_client.ordinary(programs))
 
 
+def verify_cursor_outage(plan, *, iteration=False):
+    from contract_export import canonical, term
+    expected = next((p for p in cursor_outage_client.histories() if p.name == plan.name), None)
+    if expected is not None and iteration:
+        expected = cursor_outage_client.segments(expected)[2]
+    if expected is None or canonical(term(plan)) != canonical(term(expected)):
+        raise ValueError("invalid C cursor outage schedule")
+
+
 def discovery_program(plan):
     if not (plan.name.startswith("driver-discovery-") or any(
             discovery_callbacks.RULES.intersection(s.rules) or "closeHello" in s.request
@@ -753,6 +763,10 @@ def validate(plans, rules, layer="wire"):
             raise ValueError(f"duplicate or empty history {plan.name}")
         names.add(plan.name)
         discovery = layer == "client" and discovery_program(plan)
+        if layer == "client" and (type(plan) in (cursor_outage_client.Program, cursor_outage_client.Iteration)
+                                  or plan.name.startswith("driver-cursor_outage_")
+                                  or any(cursor_outage_client.RULES.intersection(s.rules) for s in plan.steps)):
+            verify_cursor_outage(plan)
         watch_rules = (watch_programs.RULES | watch_resume.RULES | watch_changes.RULES | watch_catalog.RULES
                        | {watch_failures.OPEN, watch_failures.TOKEN, watch_scope.ACTOR, watch_scope.SCOPE})
         catalog_txn = layer == "client" and (plan.name.startswith("driver-txn_runner_catalog_") or any(
@@ -2134,6 +2148,8 @@ def _suites():
     move_client, = stable_client.ordinary([collection_move.client()])
     clients.append(move_client)
     mixed_clients = list(stable_client.ordinary(partition_batches.clients()))
+    interrupted_cursors = cursor_outage_client.histories()
+    clients.extend(interrupted_cursors)
     clients.extend(mixed_clients)
     grown_client, = stable_client.ordinary([partition_growth.client()])
     clients.append(grown_client)
@@ -2459,6 +2475,7 @@ def _suites():
             metadata_indexes.SUITE: [owners.bootstrap(), *index_diagnostics],
             "partition-loss": [loss, rejoin],
             cursor_outage.SUITE: [owners.bootstrap(), *cursor_losses, cursor_rejoin],
+            cursor_outage_client.SUITE: [owners.bootstrap(), *interrupted_cursors],
             "partition-batches": mixed + mixed_clients,
             "intervals": intervals + [interval_client],
             "partition-growth": growth + [grown_client],

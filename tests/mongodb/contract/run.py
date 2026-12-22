@@ -20,6 +20,7 @@ import map_observer
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
 from mongo80 import driver_helpers, index_cleanup, retention, transfer_handoff, transfer_restart
+from mongo80 import cursor_outage_client
 from mongo80.client import PublishedCall
 from mongo80.terms import InterruptCommit, ProcessExit, Violation, check, fail
 from sources import CACHE
@@ -150,6 +151,20 @@ def check_cleanup(connection, deployment, plan, index, env):
         raise Violation(f"{error} (command error {reply.get('code')!r}), {detail}") from error
 
 
+def cursor_clients(plan, deployment):
+    """Resume only after each preceding segment has passed its assertions."""
+    contract.verify_cursor_outage(plan)
+    ports = (deployment.port, deployment.router_port, deployment.data_port)
+    if (deployment.profile != replica.SHARDS or len(set(ports)) != 3 or
+            any(type(p) is not int or not 0 < p < 65536 for p in ports)):
+        raise ValueError("cursor outage needs three distinct private endpoints")
+    setup, flush, application = cursor_outage_client.segments(plan)
+    yield deployment.router_port, setup
+    yield deployment.data_port, flush
+    deployment.transition_data(restore=False)
+    yield deployment.router_port, application
+
+
 def execute(target, plans, deployment, report, adapter):
     passed = Counter(report.get("passingWitnesses", {}))
     failures = report["failures"]
@@ -191,6 +206,19 @@ def execute(target, plans, deployment, report, adapter):
                 check(step.expect, pool_target.observe(port, plan), env, "pool")
                 passed.update(step.rules)
                 report["passedSteps"] += 1
+            elif type(plan) is cursor_outage_client.Program:
+                native = adapter.driver if isinstance(adapter, Adapters) else adapter
+                for port, segment in cursor_clients(plan, deployment):
+                    step = segment.steps[0]
+                    start = index + 1
+                    index = start
+                    try:
+                        observed = driver.invoke(native, port, segment)
+                    except driver.MalformedReply as error:
+                        raise driver.MalformedReply(start - 1 + error.index, error) from error
+                    for index, (step, actual) in enumerate(zip(segment.steps, observed, strict=True), start):
+                        check_public_result(plan, index, step, actual, env, report, passed)
+                        report["passedSteps"] += 1
             elif "api" in step.request:
                 if logging:
                     before = log_target.prepare(deployment, step)

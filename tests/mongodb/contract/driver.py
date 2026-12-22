@@ -22,6 +22,7 @@ from mongo80 import server_discovery, server_faults, server_recovery, server_rou
 from mongo80 import grid_retries, monitored_batches, private_logs, transaction_faults, transaction_writes
 from mongo80 import heartbeat_modes, heartbeat_outage, ordinary_connection, selection_logs, topology_events, topology_logs
 from mongo80 import pool_settings, socket_timeouts, topology_snapshots
+from mongo80 import cursor_outage_client
 from mongo80.terms import FreshPassword, Violation
 from sources import HOME
 
@@ -489,6 +490,8 @@ def inputs(plan):
 
 
 def command_timeout(plan):
+    if type(plan) is cursor_outage_client.Iteration:
+        return 120
     if type(plan) is primary_change.Election:
         return 60
     return 600 if any("client.unshard" in s.rules and s.command == "unshardCollection"
@@ -498,6 +501,14 @@ def command_timeout(plan):
 
 def connection_string(port, plan, trust):
     import contract
+    if type(plan) is cursor_outage_client.Program:
+        raise ValueError("the outage requires separate setup, flush and iteration clients")
+    if type(plan) is cursor_outage_client.Iteration:
+        contract.verify_cursor_outage(plan, iteration=True)
+        if type(port) is not int or not 0 < port < 65536 or trust is not None:
+            raise ValueError("one private router port required")
+        return (f"mongodb://127.0.0.1:{port}/?directConnection=false&retryWrites=false&retryReads=false"
+                f"&serverSelectionTimeoutMS=5000&socketTimeoutMS={command_timeout(plan) * 1000}")
     contract.check_socket_timeouts(plan)
     contract.check_topology_snapshots(plan)
     if type(plan) is socket_timeouts.Program and (type(port) is not int or not 0 < port < 65536 or trust is not None):
