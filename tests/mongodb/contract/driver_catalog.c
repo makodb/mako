@@ -47,17 +47,64 @@ static bool create_indexes(mongoc_collection_t *coll, const bson_t *req, const b
     return ok;
 }
 
+static bool submit_models(mongoc_collection_t *coll, settings_slot_t slots[2], const bson_t *req,
+                          const bson_t *opts, bson_t *output, bson_error_t *error) {
+    bson_t ids, reply;
+    subdoc(req, "modelSlots", &ids);
+    mongoc_index_model_t *models[2];
+    size_t count = 0;
+    bson_iter_t it;
+    if (!bson_iter_init(&it, &ids)) exit(2);
+    while (bson_iter_next(&it)) {
+        if (!BSON_ITER_HOLDS_INT32(&it) || count == 2) exit(2);
+        int32_t slot = bson_iter_int32(&it);
+        if (slot < 0 || slot > 1 || !slots[slot].index_model) exit(2);
+        if (count && models[0] == slots[slot].index_model) exit(2);
+        models[count++] = slots[slot].index_model;
+    }
+    if (!count) exit(2);
+    bool ok = mongoc_collection_create_indexes_with_opts(coll, models, count, opts, &reply, error);
+    BSON_APPEND_DOCUMENT(output, "reply", &reply);
+    bson_destroy(&reply);
+    bson_destroy(&ids);
+    return ok;
+}
+
 bool invoke_catalog(mongoc_client_t *client, mongoc_collection_t *coll, const bson_t *req,
-                    const bson_t *opts, bson_t *output, bson_error_t *error, bool *ok) {
+                    const bson_t *opts, bson_t *output, bson_error_t *error, bool *ok,
+                    settings_slot_t slots[2]) {
     const char *api = text(req, "api");
-    if (!strcmp(api, "mongoc_collection_rename_with_opts")) {
+    if (!strcmp(api, "mongoc_index_model_new")) {
+        settings_slot_t *slot = requested_slot(slots, req, "modelSlot");
+        if (slot->index_model) exit(2);
+        bson_t keys, options;
+        subdoc(req, "keys", &keys);
+        subdoc(req, "options", &options);
+        // Destroy owned inputs before a later call uses the retained model.
+        bson_t *k = bson_copy(&keys);
+        bson_t *o = bson_has_field(req, "options") ? bson_copy(&options) : NULL;
+        slot->index_model = mongoc_index_model_new(k, o);
+        bson_destroy(o);
+        bson_destroy(k);
+        bson_destroy(&options);
+        bson_destroy(&keys);
+        *ok = slot->index_model != NULL;
+    } else if (!strcmp(api, "mongoc_index_model_destroy")) {
+        settings_slot_t *slot = requested_slot(slots, req, "modelSlot");
+        if (!slot->index_model) exit(2);
+        mongoc_index_model_destroy(slot->index_model);
+        slot->index_model = NULL;
+        *ok = true;
+    } else if (!strcmp(api, "mongoc_collection_rename_with_opts") || !strcmp(api, "mongoc_collection_rename")) {
         const char *database = bson_has_field(req, "newDatabase") ? text(req, "newDatabase") : NULL;
         bson_iter_t it;
         if (!bson_iter_init_find(&it, req, "dropTarget") || !BSON_ITER_HOLDS_BOOL(&it)) {
             exit(2);
         }
-        *ok = mongoc_collection_rename_with_opts(coll, database, text(req, "newName"), bson_iter_bool(&it),
-                                                 opts, error);
+        *ok = !strcmp(api, "mongoc_collection_rename")
+            ? mongoc_collection_rename(coll, database, text(req, "newName"), bson_iter_bool(&it), error)
+            : mongoc_collection_rename_with_opts(coll, database, text(req, "newName"), bson_iter_bool(&it),
+                                                  opts, error);
         BSON_APPEND_UTF8(output, "name", mongoc_collection_get_name(coll));
         if (*ok) {
             // Exercise the updated handle before the adapter releases it.
@@ -82,7 +129,12 @@ bool invoke_catalog(mongoc_client_t *client, mongoc_collection_t *coll, const bs
         }
         bson_destroy(&keys);
     } else if (!strcmp(api, "mongoc_collection_create_indexes_with_opts")) {
-        *ok = create_indexes(coll, req, opts, output, error);
+        *ok = bson_has_field(req, "modelSlots") ? submit_models(coll, slots, req, opts, output, error)
+                                               : create_indexes(coll, req, opts, output, error);
+    } else if (!strcmp(api, "mongoc_collection_drop")) {
+        *ok = mongoc_collection_drop(coll, error);
+    } else if (!strcmp(api, "mongoc_collection_drop_index")) {
+        *ok = mongoc_collection_drop_index(coll, text(req, "index"), error);
     } else if (!strcmp(api, "mongoc_collection_drop_index_with_opts")) {
         *ok = mongoc_collection_drop_index_with_opts(coll, text(req, "index"), opts, error);
     } else if (!strcmp(api, "mongoc_collection_drop_with_opts")) {
@@ -114,7 +166,7 @@ bool invoke_catalog(mongoc_client_t *client, mongoc_collection_t *coll, const bs
             bson_destroy(&reply);
             bson_destroy(&command);
         } else if (!strcmp(api, "mongoc_database_aggregate")) {
-            aggregate_preference(NULL, db, req);
+            owner_preference(NULL, db, req);
             bson_t pipeline;
             subdoc(req, "pipeline", &pipeline);
             *ok = drain(mongoc_database_aggregate(db, &pipeline, opts, NULL), output, error);

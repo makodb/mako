@@ -39,6 +39,7 @@ typedef struct {
     bool initialized;
     mongoc_server_api_t *server_api;
     mongoc_find_and_modify_opts_t *modify;
+    mongoc_index_model_t *index_model;
     mongoc_transaction_opt_t *txn;
     mongoc_session_opt_t *session_opts;
     mongoc_read_concern_t *read;
@@ -93,10 +94,11 @@ void destroy_grid(grid_state_t *grid);
 const char *text(const bson_t *req, const char *name);
 void subdoc(const bson_t *req, const char *name, bson_t *out);
 void collection_concern(mongoc_collection_t *coll, const bson_t *req, bson_t *out);
-void aggregate_preference(mongoc_collection_t *coll, mongoc_database_t *db, const bson_t *req);
+void owner_preference(mongoc_collection_t *coll, mongoc_database_t *db, const bson_t *req);
 bool drain(mongoc_cursor_t *cursor, bson_t *output, bson_error_t *error);
 bool invoke_catalog(mongoc_client_t *client, mongoc_collection_t *coll, const bson_t *req,
-                    const bson_t *opts, bson_t *output, bson_error_t *error, bool *ok);
+                    const bson_t *opts, bson_t *output, bson_error_t *error, bool *ok,
+                    settings_slot_t slots[2]);
 void invoke_bulk(mongoc_client_t *client, mongoc_client_session_t *session,
                  const bson_t *req, bson_t *output);
 

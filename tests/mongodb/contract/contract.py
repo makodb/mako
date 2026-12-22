@@ -44,6 +44,7 @@ from mongo80 import search_indexes
 from mongo80 import cluster_catalog, clustered, wildcards
 from mongo80 import collection_move, interval_moves, outage, owners, partition_batches, partition_growth, partitions
 from mongo80 import shard_transactions
+from mongo80 import collection_api
 from mongo80 import partition_atomic, partition_reduce
 from mongo80 import exhaust
 from mongo80 import boundaries, client_batches, client_exhaust
@@ -787,6 +788,11 @@ def validate(plans, rules, layer="wire"):
             if plan not in (client_settings.histories() + client_owners.histories() +
                             client_modify.histories() + client_txn_opts.histories()):
                 raise ValueError(f"invalid settings lifetime in {plan.name}")
+        if layer == "client" and any({"modelSlot", "modelSlots"}.intersection(s.request)
+                or s.request["api"] in {"mongoc_index_model_new", "mongoc_index_model_destroy"}
+                for s in plan.steps):
+            if plan not in stable_client.ordinary(collection_api.histories()):
+                raise ValueError(f"invalid index model lifetime in {plan.name}")
         if layer == "client" and any("cursorCopy" in s.request or
                                      s.request["api"] in ("mongoc_cursor_clone", "mongoc_cursor_get_host",
                                                           "mongoc_cursor_set_server_id", "mongoc_cursor_get_server_id")
@@ -916,8 +922,9 @@ def validate(plans, rules, layer="wire"):
             raise ValueError("disabled execution requires --noscripting")
         if isinstance(plan, preferred_output.Preferred) or any(
                 "client.preferred_output" in s.rules or "ownerPreference" in s.request for s in plan.steps):
-            if layer != "client" or plan not in preferred_outputs():
-                raise ValueError("invalid aggregate preference program")
+            if layer != "client" or (plan not in preferred_outputs() and
+                                     plan not in stable_client.ordinary([collection_api.routed_count()])):
+                raise ValueError("invalid owner preference program")
         elif not versioned_program and (plan.profile == replica.STORE or plan.name == "sessions-uid"
                                         or any("session.cached" in s.rules for s in plan.steps)
                                         or any("client.session_source" in s.rules for s in plan.steps)):
@@ -1904,6 +1911,8 @@ def _suites():
     clients.extend(crud_clients)
     catalog_clients = list(stable_client.ordinary(catalog_client.histories()))
     clients.extend(catalog_clients)
+    direct_collections = list(stable_client.ordinary(collection_api.histories()))
+    clients.extend(direct_collections)
     schema_clients = list(stable_client.ordinary(schema_cases.clients()))
     clients.extend(schema_clients)
     text_clients = list(stable_client.ordinary(fulltext_cases.clients()))
@@ -2175,6 +2184,7 @@ def _suites():
             "crud-options": crud_wire + crud_clients,
             "date-updates": dated + [empty_changes] + date_clients,
             "index-options": index_cases + [create_quorum, index_reopen] + catalog_clients,
+            collection_api.SUITE: direct_collections,
             "index-conditions": filtered + index_restarts + filtered_clients,
             "views": views + [view_reopen] + view_clients,
             "facet": facets + facet_clients,

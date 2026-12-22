@@ -126,6 +126,7 @@ void destroy_settings(settings_slot_t slots[2]) {
         mongoc_database_destroy(slots[i].database);
         mongoc_server_api_destroy(slots[i].server_api);
         mongoc_find_and_modify_opts_destroy(slots[i].modify);
+        mongoc_index_model_destroy(slots[i].index_model);
         mongoc_session_opts_destroy(slots[i].session_opts);
         mongoc_transaction_opts_destroy(slots[i].txn);
         mongoc_read_prefs_destroy(slots[i].prefs);

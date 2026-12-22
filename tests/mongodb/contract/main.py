@@ -74,6 +74,7 @@ def command_line():
                                           "primary-change",
                                           "runner-programs", "runner-crud", "transaction-catalog",
                                           "output", "merge", "crud-options", "index-options", "index-conditions",
+                                          "collection-api",
                                           "views", "facet", "buckets", "array-expressions", "joins",
                                           *contract.AGGREGATE_FAMILIES, "windows", "roles", "users", "secure", "locks",
                                           "interrupt", "cache", "query-settings", "concern", "defaults", "replica",

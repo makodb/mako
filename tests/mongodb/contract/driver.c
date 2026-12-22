@@ -243,7 +243,7 @@ static bool insert_many(mongoc_collection_t *coll, const bson_t *req, const bson
     return ok;
 }
 
-void aggregate_preference(mongoc_collection_t *coll, mongoc_database_t *db, const bson_t *req) {
+void owner_preference(mongoc_collection_t *coll, mongoc_database_t *db, const bson_t *req) {
     if (!bson_has_field(req, "ownerPreference")) return;
     bson_t option;
     bson_iter_t it;
@@ -351,6 +351,12 @@ static void configure_api(mongoc_client_t *client, const bson_t *req, bson_t *ou
     }
     mongoc_server_api_destroy(api);
     bson_destroy(&config);
+}
+
+static bool write_flag(const bson_t *req, const char *key) {
+    bson_iter_t it;
+    if (!bson_iter_init_find(&it, req, key) || !BSON_ITER_HOLDS_BOOL(&it)) exit(2);
+    return bson_iter_bool(&it);
 }
 
 static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
@@ -507,12 +513,22 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
     subdoc(req, "update", &update);
     bson_error_t error = {0};
     bool ok;
-    if (invoke_catalog(client, coll, req, &opts, output, &error, &ok)) {
+    if (invoke_catalog(client, coll, req, &opts, output, &error, &ok, settings)) {
         /* The catalog helper has already recorded its result. */
+    } else if (!strcmp(api, "mongoc_collection_insert")) {
+        ok = mongoc_collection_insert(coll, MONGOC_INSERT_NONE, &doc, NULL, &error);
+    } else if (!strcmp(api, "mongoc_collection_update")) {
+        mongoc_update_flags_t flags = MONGOC_UPDATE_NONE;
+        if (write_flag(req, "multi")) flags |= MONGOC_UPDATE_MULTI_UPDATE;
+        if (write_flag(req, "upsert")) flags |= MONGOC_UPDATE_UPSERT;
+        ok = mongoc_collection_update(coll, flags, &filter, &update, NULL, &error);
+    } else if (!strcmp(api, "mongoc_collection_remove")) {
+        mongoc_remove_flags_t flags = write_flag(req, "single") ? MONGOC_REMOVE_SINGLE_REMOVE : MONGOC_REMOVE_NONE;
+        ok = mongoc_collection_remove(coll, flags, &filter, NULL, &error);
     } else if (!strcmp(api, "mongoc_collection_find_with_opts")) {
         ok = drain(mongoc_collection_find_with_opts(coll, &filter, &opts, NULL), output, &error);
     } else if (!strcmp(api, "mongoc_collection_aggregate")) {
-        aggregate_preference(coll, NULL, req);
+        owner_preference(coll, NULL, req);
         bson_t pipeline;
         subdoc(req, "pipeline", &pipeline);
         ok = drain(mongoc_collection_aggregate(coll, MONGOC_QUERY_NONE, &pipeline, &opts, NULL),
@@ -534,7 +550,18 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
         ok = count >= 0;
     } else {
         bson_t reply;
-        if (!strcmp(api, "mongoc_collection_find_and_modify_with_opts")) {
+        if (!strcmp(api, "mongoc_collection_find_and_modify")) {
+            bson_t sort, fields;
+            subdoc(req, "sort", &sort);
+            subdoc(req, "fields", &fields);
+            bool remove = bson_has_field(req, "remove");
+            if (remove == bson_has_field(req, "update")) exit(2);
+            ok = mongoc_collection_find_and_modify(coll, &filter, bson_has_field(req, "sort") ? &sort : NULL,
+                    remove ? NULL : &update, bson_has_field(req, "fields") ? &fields : NULL, remove,
+                    bson_has_field(req, "upsert"), bson_has_field(req, "new"), &reply, &error);
+            bson_destroy(&fields);
+            bson_destroy(&sort);
+        } else if (!strcmp(api, "mongoc_collection_find_and_modify_with_opts")) {
             bson_iter_t it;
             if (bson_iter_init_find(&it, req, "modifySlot")) {
                 if (!BSON_ITER_HOLDS_INT32(&it) || bson_iter_int32(&it) < 0 ||
@@ -546,6 +573,12 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
             } else {
                 ok = find_modify(coll, req, &filter, &update, &opts, &reply, &error);
             }
+        } else if (!strcmp(api, "mongoc_collection_command_with_opts")) {
+            bson_t command;
+            subdoc(req, "command", &command);
+            owner_preference(coll, NULL, req);
+            ok = mongoc_collection_command_with_opts(coll, &command, NULL, &opts, &reply, &error);
+            bson_destroy(&command);
         } else if (!strcmp(api, "mongoc_collection_command_simple")) {
             bson_t command;
             subdoc(req, "command", &command);

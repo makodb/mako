@@ -6490,6 +6490,29 @@ exposing concrete key values. The 8.0.38 reference predates this
 requirement. The shell histories have access control disabled and
 give no authorization credit for either version.
 
+## Direct collection calls
+
+The `collection-api` programs use the public functions with explicit
+parameters and flags. They share the document and catalog transitions
+used by the options variants. Each Boolean call must produce exactly the
+specified events and success or error result. The adapter must leave
+the reply field absent when the caller has no reply parameter.
+
+| Calls | Required observations |
+| --- | --- |
+| Insert, update and remove | A duplicate preserves the original row. A subsequent insert succeeds. Check explicit multi and upsert fields for replacement, upsert and increment. Limit one removes a unique match. Limit zero removes all matches. Verify each state in identifier order. |
+| Find and modify | Check sorted selection and the projected before image, replacement and upsert after images, a removed document and a null result. Verify all three surviving rows. |
+| Command with options | Send the comment with the filtered count. On a router, set a secondary preferred collection default with max staleness and pass no preference to the generic method. Require the default primary command without a read preference field. |
+| Rename | Check the admin command with an absent or true dropTarget. The same handle must report its new name and read the original row. A separate read on the old name must be empty. |
+| Index models, drop index and drop collection | Free the original keys and options before submitting two models in reverse allocation order. Check generated and explicit names. Destroy both handles and reuse a slot. Check the catalog after creation and each drop. |
+
+The [generic command path](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-collection.c#L419-L446)
+specifies preference inheritance. The [index constructor](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-collection.c#L2532-L2558)
+copies caller inputs. The harness limits ownership to two live models,
+rejects invalid slot operations before connection and never calls the
+driver with freed objects. These are harness limits. Other flags, index
+types and failure paths require their own rules.
+
 ## Query statistics access
 
 [The stage reference](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/queryStats/)
