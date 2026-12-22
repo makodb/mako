@@ -5856,6 +5856,32 @@ snapshot concern for a second participant. It rejects a second writer
 until a durable decision protocol is available. No two-writer or crash
 recovery credit follows from the single-writer checks.
 
+### Two writers and a repeated commit
+
+Commit `80a2a6688` froze contract `7493cb410d1e62ef`, with 3,158
+histories and 1,457 passing offline checks. The four
+[transfer histories](interface.md#a-transfer-with-two-writers)
+use two existing unsharded collections, one per database. Each
+direction covers a majority commit and a repeat, plus an abort.
+
+MongoDB 8.0.38 passed all 17 histories and 460 steps in 5.103 seconds.
+The second update initially reached the multiple-writer guard on Mako.
+At `9efaf3039`, memory passed 17/17 and 460/460 in 1.887 seconds.
+Durable Mako passed 17/17 and 460/460 in 2.188 seconds. Clippy and
+16 focused Rust tests passed. They include reopening both roles,
+discarding incomplete storage batches, a repeated completion after
+reopen, conflicting identities and a prepared write fence.
+
+The [paired implementation](../../../crates/mako-mongodb/src/router/peer/decision.rs)
+allows one decision in progress, one config shard and one startup-approved
+data shard. It uses a private [prepared record](../../../crates/mako-mongodb/src/storage/distributed.rs)
+bounded by the BSON document limit. The participant confirms the
+result by contacting its configured coordinator. Recovery runs on
+access and can block progress while the other member is unavailable.
+The unit tests exercise individual storage boundaries. A coordinated
+process interruption needs separate evidence. No additional topology,
+DDL, collection type or prepared counter coverage follows from this run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
