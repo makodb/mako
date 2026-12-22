@@ -6313,6 +6313,34 @@ the canonical projected ids and both deletion commands independently
 on each deployment. A driver construction error cannot establish a
 server verdict.
 
+### Full checkpoint with causal router recovery
+
+Commit `c073fbf5c` froze 3,252 histories on contract `fb56a72b474ad478`
+and harness `69da0f20c0cbeb68`. The three runs passed 1,521 offline
+tests from 260 modules using six workers in 9.543 to 10.131 seconds.
+Each target matched all ten literal examples. The timings include
+startup and exclude builds and offline tests.
+
+| Deployment | Passed histories | Passed steps | Seconds | Additional bootstraps |
+| --- | --- | --- | --- | --- |
+| Memory Mako | 2,753 / 2,753 | 23,996 / 23,996 | 484.021 | 160 |
+| Durable Mako | 2,874 / 2,874 | 26,404 / 26,404 | 504.305 | 201 |
+| MongoDB 8.0.38 | 2,748 / 2,874 | 26,000 / 26,404 | 692.564 | 201 |
+
+Memory excluded 80 histories and retained 69 mandatory reviews and
+19 other questions. The durable profiles each retained 71 mandatory
+reviews and 20 other questions. The independent MongoDB source check
+had 126 failing histories on 63 mandatory reviews and 278 blocked steps.
+The two additional failures since the preceding full source check
+were the explicit retries after successful automatic recovery. No
+profile has a clean verdict.
+
+Libmongoc 2.6.1 passed 17/17 local programs and 113/121 private peer
+programs in 36.493 seconds including 20.578 seconds of preparation.
+Three ordered batch cases, one exhaust case, three metadata cases and
+the legacy insert error domain still need review. This checkpoint
+predates the legacy GridFS file programs and the duplicate key finding.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
