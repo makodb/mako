@@ -24,7 +24,7 @@ from mongo80 import pin_statements, pinning, routed_txn, routing_admin
 from mongo80 import schema_cases
 from mongo80 import fulltext_cases
 from mongo80 import map_reduce
-from mongo80 import fail_points, scripting_cases
+from mongo80 import fail_points, scripting_cases, server_faults
 from mongo80 import stream_split
 from mongo80 import query_stats
 from mongo80 import operator_clients
@@ -235,7 +235,10 @@ def validate_rules(data, commands, files, reviews, *, limits=None, docs=None, dr
     for rule in json.loads(data):
         key = rule["id"]
         controls = rule.get("witness") == fail_points.SUITE
+        native = rule.get("witness") == server_faults.SUITE
         admitted = names.union(fail_points.TEST_COMMANDS) if controls else names
+        if native:
+            admitted = names.union([fail_points.CONFIGURE])
         if (key in rules or not re.fullmatch(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*", key)
                 or rule["layer"] not in ("server", "wire", "client")
                 or not rule["obligation"].strip() or not rule["evidence"]
@@ -249,6 +252,11 @@ def validate_rules(data, commands, files, reviews, *, limits=None, docs=None, dr
             if (rule["layer"] != "server" or not key.startswith("failpoint.") or "sourceReview" in rule
                     or not any(c.startswith(sources.FAIL_COMMAND + "#") for c in rule["evidence"])):
                 raise ValueError(f"invalid server test authority for {key}")
+        elif native:
+            if (rule["layer"] != "client" or not key.startswith("client.fault_") or "sourceReview" in rule
+                    or "drivers" not in domains or (fail_points.CONFIGURE in rule["commands"] and
+                        not any(c.startswith(sources.FAIL_COMMAND + "#") for c in rule["evidence"]))):
+                raise ValueError(f"invalid driver control authority for {key}")
         elif "witness" in rule and (rule["witness"] not in ("driver-model", "pool-events") or rule["layer"] != "client"
                                     or "sourceReview" in rule):
             raise ValueError(f"invalid witness profile for {key}")
@@ -1207,6 +1215,27 @@ def test_control_programs(rules):
     return plans
 
 
+def native_programs(rules, rows):
+    import native_links
+    programs = native_links.registered()
+    links = [(r["suite"], r["testIndex"]) for r in rows if "serverFault" in r]
+    if len(links) != len(programs) or set(links) != programs.keys():
+        raise ValueError("unmatched published server control")
+    active = set()
+    for program in programs.values():
+        for step in program.steps:
+            for key in step.rules:
+                rule = rules[key]
+                if "witness" not in rule:
+                    continue
+                if rule["witness"] != server_faults.SUITE or (rule["commands"] and step.command not in rule["commands"]):
+                    raise ValueError("unregistered native control rule " + key)
+                active.add(key)
+    if active != {k for k, r in rules.items() if r.get("witness") == server_faults.SUITE}:
+        raise ValueError("unwitnessed native control rule")
+    return [server_faults.bootstrap(), *programs.values()]
+
+
 def pool_programs(rules):
     from mongo80 import pool_supplement
     programs = pool_events.histories() + pool_supplement.histories()
@@ -1889,7 +1918,8 @@ def _suites():
     guards = {c.name: ("versioned_api/" + c.suite + ".json", c.index, c.parameters)
               for c in api_peer.CASES if c.suite}
     pools = pool_programs(rules)
-    deployed = {p.name: p.profile for p in plans + clients + storage + pools}
+    native = native_programs(rules, programs)
+    deployed = {p.name: p.profile for p in plans + clients + storage + pools + native}
     unified.validate_links(sources.rows("unified"), deployed, peers, guards)
     # Focused iteration uses the same steps and predicates as the full run.
     # Keep clock-dependent read workloads, background purges and restarts
@@ -1906,6 +1936,7 @@ def _suites():
     fast = [h for h in raw + clients if h.name not in deferred and h.profile != replica.VOTERS]
     return {"wire": raw, "catalog": catalog, "bulk": bulk, "storage": storage, "client": clients,
             "fast": fast, "pool-events": pools, fail_points.SUITE: test_control_programs(rules),
+            server_faults.SUITE: native,
             "schema": schema_wire + schema_clients + [schema_restart],
             "text-search": text_wire + text_clients + [text_restart],
             "map-reduce": mapreduce_wire + mapreduce_clients + [mapreduce_restart],
@@ -2113,6 +2144,8 @@ def coverage(details=False, command=None):
               "driverModel": driver_cases(registry),
               "poolEvents": {p.name: p.profile for p in compile_plans("pool-events")},
               "testCommands": {p.name: p.profile for p in compile_plans(fail_points.SUITE)},
+              "serverFaults": {p.name: p.profile for p in compile_plans(server_faults.SUITE)
+                               if type(p) is server_faults.Native},
               "deploymentHistories": dict(Counter(plan.profile for plan in plans)),
               "operatorPagesCited": sum(bool(ids) for ids in operators.values()),
               "mandatoryReviews": mandatory_reviews(plans, registry),

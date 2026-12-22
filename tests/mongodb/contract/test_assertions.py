@@ -112,7 +112,15 @@ class PublishedAssertionTests(unittest.TestCase):
     def test_a_scripted_fault_never_claims_the_server_installed_a_failpoint(self):
         sites = [s for s in self.sites if s["subject"] == "failPoint" and "basis" in s]
         self.assertTrue(sites)
-        self.assertTrue(all(s["status"] == "partial" for s in sites))
+        import native_links
+        controls = {p.name for p in native_links.registered().values()}
+        self.assertCountEqual(controls, [s["serverHistory"] for s in sites if "serverHistory" in s])
+        for site in sites:
+            if "serverHistory" in site:
+                self.assertEqual((site["status"], site["basis"]), ("modeled", "serverInstallation"))
+            else:
+                self.assertEqual(site["status"], "partial")
+                self.assertNotEqual(site["basis"], "serverInstallation")
 
     def test_wrong_path_missing_label_and_status_promotion_fail(self):
         row, entry = next((r, e) for r, e in zip(self.rows, self.entries, strict=True)

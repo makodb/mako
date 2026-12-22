@@ -1,0 +1,96 @@
+"""Run the published failure schedules with a private server control client."""
+
+from dataclasses import dataclass, replace
+
+from . import fail_points, overload, overload_txn, replica, stable_client
+from .client import Call, ClientHistory
+from .terms import Bind, Contains, Increment, Kind, Number, Ref, ok, require
+
+SUITE = "server-faults"
+PROFILE = "test-replica"
+INIT = "test-replica-init"
+CONTROL = "client.fault_control"
+ACTOR = "client.fault_actor"
+OVERLOAD = "client.fault_overload"
+BASE = "failCommandEntries"
+OFF = {fail_points.CONFIGURE: fail_points.POINT, "mode": "off"}
+
+
+@dataclass(frozen=True)
+class Native(ClientHistory):
+    suite: str = ""
+    index: int = 0
+    position: int = 0
+
+
+def bootstrap():
+    return replace(replica.bootstrap(), name=INIT, profile=PROFILE)
+
+
+def control(command, count, shared):
+    request = {"api": "mongoc_client_command_simple", "database": "admin", "command": command,
+               "failPointControl": True}
+    if not shared:
+        request["clientSlot"] = 1
+    # The unified runner excludes control commands from its application event list.
+    reply = Contains({"success": True, "events": [], "reply": ok(count=count)}, ("error",))
+    return Call((CONTROL, ACTOR), fail_points.CONFIGURE, request, reply)
+
+
+def with_control(plan, suite, index, position, command, start, end, count, *, shared):
+    require(0 <= start < end <= len(plan.steps) and count > 0, "bounded control interval")
+    steps = list(plan.steps)
+    steps.insert(end, control(OFF, Increment(Ref(BASE, Kind.COUNTER), count), shared))
+    steps.insert(start, control(command, Bind(BASE, Kind.COUNTER), shared))
+    if not shared:
+        create = {"api": "mongoc_client_new", "clientSlot": 1}
+        steps.insert(0, Call((ACTOR,), None, create, Contains({"events": [], "success": True}, ("error",))))
+    return Native("native-" + plan.name, tuple(steps), PROFILE, plan.retry_writes, plan.retry_reads,
+                  suite, index, position)
+
+
+def server_errors(pattern, failure):
+    """Keep error identities. Only the simulated reply fixes literal message text and ok width."""
+    if type(pattern) is Contains:
+        if pattern.fields == failure:
+            return replace(pattern, fields={**failure, "ok": Number(0), "errmsg": Kind.NONEMPTY})
+        return replace(pattern, fields=server_errors(pattern.fields, failure))
+    if type(pattern) is dict:
+        return {key: server_errors(value, failure) for key, value in pattern.items()}
+    if type(pattern) is list:
+        return [server_errors(item, failure) for item in pattern]
+    return pattern
+
+
+def backpressure(row, *, transaction=False):
+    if transaction:
+        plan, offsets = overload_txn.compile_program(row)
+        suite = overload_txn.PREFIX + row["suite"]
+        position = 0 if row["suite"] in ("abort", "commit") else row["position"]
+        start, end = offsets[position], offsets[-1] + 1
+    else:
+        plan = overload.compile_program(row)
+        suite = overload.PREFIX + row["suite"]
+        position = int("setup" in row)
+    plan, = stable_client.ordinary([plan])
+    target, = (i for i, s in enumerate(plan.steps) if "overloadFaults" in s.request)
+    if not transaction:
+        start = target
+        end = len(plan.steps) if overload.WATCH in plan.steps[target].rules else target + 1
+    require(start <= target < end, "fault must cover the target operation")
+    call = plan.steps[target]
+    request, fields = dict(call.request), dict(call.expect.fields)
+    actions = request.pop("overloadFaults")
+    require(actions == fields.pop("overloadApplied"), "one exact failure schedule")
+    errors = [action["error"] for action in actions if action != "send"]
+    require(errors and all(error == errors[0] for error in errors), "one published failure per attempt")
+    events = [e.fields if type(e) is Contains else e for e in fields["attemptEvents"]]
+    require(len(errors) == sum(event["phase"] == "failed" for event in events),
+            "fault count agrees with the required callbacks")
+    steps = list(plan.steps)
+    steps[target] = replace(call, rules=(*call.rules, OVERLOAD), request=request,
+                            expect=replace(call.expect, fields=fields))
+    for i in range(target, end):
+        steps[i] = replace(steps[i], expect=server_errors(steps[i].expect, errors[0]))
+    return with_control(replace(plan, steps=tuple(steps)), suite, row["testIndex"], position,
+                        row["fault"], start, end, len(errors), shared=transaction)

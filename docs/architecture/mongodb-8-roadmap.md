@@ -97,8 +97,8 @@ sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
 selection and load balancer options on ordinary endpoints have an
 initial mapping. Live load balancing remains a separate profile.
-Of 8,705 individual assertion sites, 4,390 have a complete source mapping,
-469 have a partial check, zero are open, 3,844 are gated and two explicitly
+Of 8,705 individual assertion sites, 4,502 have a complete source mapping,
+357 have a partial check, zero are open, 3,844 are gated and two explicitly
 ignore both result and error. These numbers measure traceability.
 An execution verdict belongs to a specific contract, adapter and profile.
 
@@ -121,7 +121,7 @@ An execution verdict belongs to a specific contract, adapter and profile.
    Separate pre-dispatch failure, reply loss after execution and an error
    in an otherwise successful reply. Check the recovered state in each
    applicable profile. A relay tests a fault at the client boundary.
-   Server failpoint installation still needs its own witness.
+   Each server failpoint installation requires a separate witness.
 3. **Verify client observations.** Extend public C calls, command logging,
    discovery callbacks, selection and test-runner assertions. Identify every
    composed operation, such as [download by filename](../../spec/mongodb/8.0/interface.md#metadata-retries-and-file-revisions).
@@ -144,10 +144,13 @@ An execution verdict belongs to a specific contract, adapter and profile.
    runner exclusions remain visible across all families.
    See the [pool checkpoint](../../spec/mongodb/8.0/progress.md#public-pool-assertions).
 
-   Next, specify startup gating, counters, command selection and
-   failure effects for the test-only server failpoint profile.
-   Require a separate witness of installation and cleanup before
-   promoting any client-side injection to a server-side check.
+   The [test-only server controls](../../spec/mongodb/8.0/progress.md#private-server-test-controls)
+   have independent startup, counter, selection and failure checks.
+   Run [server-faults](../../spec/mongodb/8.0/README.md#server-faults)
+   for 103 backpressure programs and nine transaction programs.
+   Require installation, an exact entry count and cleanup for each
+   source operation. Extend this protocol to retryable reads, writes,
+   write concern errors and stream resumption.
 4. **Resolve release blockers.** Revisit mandatory source conflicts using
    pinned text or code. Preserve both directions of immediate compaction
    changes. A later successful run does not resolve

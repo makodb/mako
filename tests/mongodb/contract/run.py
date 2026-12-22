@@ -17,7 +17,7 @@ import certificate_target
 import driver
 import log_target
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
-from mongo80 import fail_points, pool_events, routed_txn
+from mongo80 import fail_points, pool_events, routed_txn, server_faults
 from mongo80.terms import ProcessExit, Violation, check
 from sources import CACHE
 import targets
@@ -48,6 +48,8 @@ def selected(suite, case):
         plans = [h for h in plans if h.name == case]
     if not plans:
         raise ValueError(f"no such history {case}")
+    if suite == server_faults.SUITE and plans[0].name != server_faults.INIT:
+        plans = [server_faults.bootstrap(), *plans]
     if any(p.profile == replica.X509 for p in plans) and not any(p.name == certificate_users.SETUP for p in plans):
         setup, = (p for p in contract.compile_plans("x509") if p.name == certificate_users.SETUP)
         plans = [setup, *plans]
@@ -62,7 +64,7 @@ def member_bindings(deployment):
     profile = deployment.profile
     if profile == replica.VOTERS:
         return deployment.bindings()
-    if profile not in replica.SETUPS:
+    if profile not in replica.SETUPS and profile != server_faults.PROFILE:
         return {}
     env = {"member": f"localhost:{deployment.port}"}
     if profile in replica.ROUTED:
@@ -86,6 +88,7 @@ def execute(target, plans, deployment, report, adapter):
         logging = plan.profile in rotation.MODES
         step = plan.steps[0]
         index = 0
+        safe_to_reuse = type(plan) is not server_faults.Native
         try:
             if logging:
                 log_target.ready(deployment)
@@ -115,6 +118,13 @@ def execute(target, plans, deployment, report, adapter):
                 native = adapter.driver if isinstance(adapter, Adapters) else adapter
                 observations = (driver.invoke(native, port, plan, trust=deployment.trust) if secure
                                 else driver.observe(native, port, plan))
+                if type(plan) is server_faults.Native:
+                    # The adapter completes the batch before any application assertion can fail.
+                    # Reuse this private server only after an acknowledged disable.
+                    cleanup, = (actual for call, actual in zip(plan.steps, observations, strict=True)
+                                if call.request.get("failPointControl") and call.request["command"] == server_faults.OFF)
+                    safe_to_reuse = (cleanup.get("success") is True and type(cleanup.get("reply")) is dict
+                                     and cleanup["reply"].get("ok") == 1)
                 for index, (step, actual) in enumerate(zip(plan.steps, observations, strict=True), 1):
                     check(step.expect, actual, env, "libmongoc")
                     if logging:
@@ -229,7 +239,8 @@ def execute(target, plans, deployment, report, adapter):
                        "type": "violation" if isinstance(error, Violation) else "adapter-or-transport"}
             failures.append(failure)
             print(f"{target} {plan.name} step {index} {step.command} {reason}", flush=True)
-            if (plan.name in replica.SETUPS.values() or plan.name == certificate_users.SETUP
+            if (not safe_to_reuse or plan.name == server_faults.INIT
+                    or plan.name in replica.SETUPS.values() or plan.name == certificate_users.SETUP
                     or isinstance(error, targets.StartupError)):
                 report.setdefault("blocked", []).extend(h.name for h in plans[position + 1:])
                 break
@@ -271,6 +282,11 @@ def deployment_groups(plans):
     """Isolate process and replica settings, even if a history fails mid-change."""
     for profile in dict.fromkeys(p.profile for p in plans):
         group = [p for p in plans if p.profile == profile]
+        if profile == server_faults.PROFILE:
+            if group[0] != server_faults.bootstrap() or any(type(p) is not server_faults.Native for p in group[1:]):
+                raise ValueError("private server fault bootstrap missing or invalid program")
+            yield profile, group
+            continue
         if profile == fail_points.PROFILE:
             for plan in group:
                 yield profile, [plan]

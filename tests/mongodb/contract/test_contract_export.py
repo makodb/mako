@@ -16,7 +16,8 @@ from mongo80.terms import Contains, FreshPassword, Long, Number
 class ExportTests(unittest.TestCase):
     def test_every_compiled_history_matches_its_reviewable_digest(self):
         rows = export.verify(export.models(), complete=True)
-        self.assertEqual(len(rows), sum(len(contract.compile_plans(s)) for s in ("all", "pool-events", "failpoints")) +
+        suites = ("all", "pool-events", "failpoints", "server-faults")
+        self.assertEqual(len(rows), sum(len(contract.compile_plans(s)) for s in suites) +
                          sum(len(model.CASES) for model, _ in contract.DRIVER_SUITES.values()))
         for name in ("driver-modify-local", "ordered_first"):
             line = export.line(export.selected(name))

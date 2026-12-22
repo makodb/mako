@@ -195,6 +195,21 @@ cannot carry state into the next history. The deployment counts,
 public command matrix and default server process exclude the test
 interface. The history manifest still covers every test step.
 
+### Server faults
+
+Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite server-faults`.
+Choose `durable` or `mongodb` separately. This private replica set
+enables test commands and uses the real C driver. The
+[control protocol](interface.md#published-server-faults) checks the
+installation, application behavior and cleanup in one history.
+Use `--case native-driver-overload_loop_0` to select one case and
+its bootstrap. A missing cleanup acknowledgment stops the group.
+
+Each `serverHistory` in the [assertion index](inventory/assertions.jsonl)
+names a supplemental program. The primary C history keeps its own
+fast relay check. A relay alone cannot verify server installation.
+The default run and command page counts exclude these programs.
+
 ### Pool events
 
 Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite pool-events`

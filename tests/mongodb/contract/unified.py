@@ -157,6 +157,7 @@ def example_path(name):
 
 
 def extract(root, docs, examples, *, sites=None):
+    import native_links
     import obligations
     import pool_links
     observers = pool_links.registered()
@@ -211,6 +212,7 @@ def extract(root, docs, examples, *, sites=None):
             observer = observers.pop((suite, i), None)
             if observer is not None:
                 row["poolObserver"], _ = pool_links.describe(observer, row, data)
+            native_links.extract(row, data)
             if sites is not None:
                 sites.append(obligations.extract(row, test, located))
             yield row
@@ -220,14 +222,17 @@ def extract(root, docs, examples, *, sites=None):
 
 def validate_links(rows, deployed, peers, guards=None):
     """A published case can point only to a real plan on an admitted profile."""
+    import native_links
     import pool_links
     observers = pool_links.registered()
+    native = native_links.registered()
     ordinary = {"standalone": "single", "historical-series": "single",
                 "replica": "replicaset", "session-store": "replicaset", "two-routers": "sharded"}
     pending = dict(guards or {})
     for row in rows:
         observer = observers.get((row.get("suite"), row.get("testIndex")))
         pool_links.validate(row, observer, deployed, peers)
+        native_links.validate(row, native.get((row.get("suite"), row.get("testIndex"))), deployed, peers)
         if "history" not in row:
             continue
         name = row["history"]

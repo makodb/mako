@@ -3562,6 +3562,34 @@ Scope is a deterministic external-client subset. Random activation,
 internal command selection, thread names and unrelated server failpoints
 remain outside this model.
 
+### Published server faults
+
+The [native histories](mongo80/server_faults.py) use the
+[unified runner protocol](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/unified-test-format/unified-test-format.md#L1995-L2019).
+On a private one-member replica set with test commands enabled,
+execute the named operation in its declared position. Use the
+designated client without URI timeout options, primary read preference
+and the admin database for both installation and
+[disablement](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/unified/runner.c#L232-L268).
+Backpressure cases designate a separate client. Transaction cases
+use the application client and omit its explicit session on both
+controls. Exclude the controls from application event lists.
+
+Bind the nonnegative int64 entry count on installation. For the
+[adaptive retry cases](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/client-backpressure/client-backpressure.md#L105-L157)
+require the designated code and labels at each failed callback,
+including the command name and request ID of its start. The server
+chooses a nonempty message. A successful initial batch consumes
+no `getMore` failures. Check cursor or stream status, transaction
+state, attempt bounds and readback wherever required by the source.
+At disablement require the starting count plus exactly the scheduled
+entries. Stop reusing the deployment after a missing disable reply.
+
+The published operation, control document, source gate, actor and
+program name must agree before recording a `serverInstallation`
+witness. A distinct pool observer can apply to the same case on
+different assertion paths. Each needs its own execution verdict.
+
 ## Server-side JavaScript
 
 The [value model](mongo80/terms.py) distinguishes String, Code and

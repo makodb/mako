@@ -18,7 +18,7 @@ import time
 
 from sources import CACHE, HOME, obtain
 import transport
-from mongo80 import configured, fail_points, lifecycle, measurements, owners, replica, rotation
+from mongo80 import configured, fail_points, lifecycle, measurements, owners, replica, rotation, server_faults
 
 
 def build_mako(memory, offline):
@@ -337,10 +337,12 @@ def server(target, binary, data, profile, replica_port=None, *, peer_port=None, 
             raise ValueError("expected owned peer listener")
     elif data_member or peer_port is not None:
         raise ValueError("second data member outside two-shard profile")
-    if profile in replica.SETUPS:
+    if profile in replica.SETUPS or profile == server_faults.PROFILE:
         args.extend(["--replSet", owners.SET if data_member else replica.SET_NAME,
                      "--oplogSize", str(replica.OPLOG_MB)])
-        if profile == replica.SECURE:
+        if profile == server_faults.PROFILE:
+            args.extend(["--setParameter", "enableTestCommands=1"])
+        elif profile == replica.SECURE:
             args.extend(transport.arguments(data, member_key=target == "mongodb"))
         elif data_member:
             args.append("--shardsvr")

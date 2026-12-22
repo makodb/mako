@@ -38,7 +38,8 @@ class SuiteTests(unittest.TestCase):
     def test_every_suite_uses_the_unique_plan_for_its_gate(self):
         suites = contract._suites()
         full = {h.name: h for h in suites["all"]}
-        from mongo80 import fail_points, pool_supplement
+        import native_links
+        from mongo80 import fail_points, pool_supplement, server_faults
         observers = {h.name: h for h in pool_events.histories() + pool_supplement.histories()}
         self.assertTrue(full.keys().isdisjoint(observers))
         self.assertEqual(len(observers), len(pool_events.CASES) + len(pool_supplement.histories()))
@@ -46,12 +47,16 @@ class SuiteTests(unittest.TestCase):
         controls = {h.name: h for h in fail_points.histories()}
         self.assertTrue((full.keys() | observers.keys()).isdisjoint(controls))
         self.assertCountEqual(controls.keys(), [p.name for p in suites[fail_points.SUITE]])
+        native = {p.name: p for p in [server_faults.bootstrap(), *native_links.registered().values()]}
+        self.assertTrue((full.keys() | observers.keys() | controls.keys()).isdisjoint(native))
+        self.assertCountEqual(native.keys(), [p.name for p in suites[server_faults.SUITE]])
         self.assertEqual(len(full), len(suites["all"]))
         for name, plans in suites.items():
             with self.subTest(suite=name):
                 self.assertTrue(plans)
                 self.assertEqual(len({h.name for h in plans}), len(plans))
-                registry = {"pool-events": observers, fail_points.SUITE: controls}.get(name, full)
+                registry = {"pool-events": observers, fail_points.SUITE: controls,
+                            server_faults.SUITE: native}.get(name, full)
                 for h in plans:
                     self.assertIn(h.name, registry, h.name)
                     self.assertEqual(h, registry[h.name], h.name)

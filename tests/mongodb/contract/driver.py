@@ -16,7 +16,7 @@ import loss
 import monitor_relay
 from mongo80 import monitor_recovery, primary_change, runner_callbacks, runner_cases, runner_sensitive, runner_sessions
 from mongo80.client import ClientHistory
-from mongo80 import certificate_users, client_compression, descriptions, preferred_output, replica
+from mongo80 import certificate_users, client_compression, descriptions, preferred_output, replica, server_faults
 from mongo80 import grid_retries, monitored_batches, private_logs, transaction_faults, transaction_writes
 from mongo80 import heartbeat_modes, heartbeat_outage, ordinary_connection, selection_logs, topology_events, topology_logs
 from mongo80.terms import FreshPassword, Violation
@@ -157,6 +157,8 @@ def invoke_local(binary, plan):
 
 
 def observe(binary, port, plan):
+    if type(plan) is server_faults.Native:
+        return invoke(binary, port, plan)
     if any(runner_cases.NO_CHECKOUT in s.rules for s in plan.steps):
         if plan != runner_cases.idle_pool():
             raise ValueError("unreviewed idle pool")
@@ -367,6 +369,15 @@ def command_timeout(plan):
 
 
 def connection_string(port, plan, trust):
+    if (type(plan) is server_faults.Native or plan.profile == server_faults.PROFILE or
+            any("failPointControl" in s.request or s.command == "configureFailPoint" for s in plan.steps)):
+        import contract
+        import contract_export
+        allowed = next((p for p in contract.compile_plans(server_faults.SUITE) if p.name == plan.name), None)
+        if (type(plan) is not server_faults.Native or plan != allowed or trust is not None or
+                contract_export.canonical(contract_export.term(plan)) !=
+                contract_export.canonical(contract_export.term(allowed))):
+            raise ValueError("unreviewed server fault program")
     if any({"pairedCall", "queuedCalls"}.intersection(s.request) for s in plan.steps):
         if type(plan) is not monitor_recovery.Recovery or plan not in monitor_recovery.histories():
             raise ValueError("unreviewed pool borrowers")
@@ -411,8 +422,9 @@ def connection_string(port, plan, trust):
     pooled = type(plan) is selection_logs.Selection
     timeout = plan.selection_timeout_ms if pooled else plan.selection_ms if election else 5000
     socket_ms = (plan.socket_ms if type(plan) is monitor_recovery.Recovery and plan.socket_ms else wait * 1000)
-    uri = (f"mongodb://{seeds}/?directConnection={direct}&retryWrites={retry}"
-           f"&retryReads={reads}&serverSelectionTimeoutMS={timeout}&socketTimeoutMS={socket_ms}{balance}")
+    uri = f"mongodb://{seeds}/?directConnection={direct}&retryWrites={retry}&retryReads={reads}"
+    if type(plan) is not server_faults.Native:
+        uri += f"&serverSelectionTimeoutMS={timeout}&socketTimeoutMS={socket_ms}{balance}"
     if pooled:
         application = None if plan.profile == replica.VOTERS else selection_logs.APPLICATION
         if (plan.profile not in selection_logs.PROFILES.values() or plan.application != application

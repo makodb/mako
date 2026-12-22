@@ -409,6 +409,13 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
             ok = database_write ? mongoc_database_write_command_with_opts(db, &cmd, NULL, &reply, &error)
                                 : mongoc_database_command_simple(db, &cmd, NULL, &reply, &error);
             mongoc_database_destroy(db);
+        } else if (bson_has_field(req, "failPointControl")) {
+            if (strcmp(text(req, "database"), "admin") || strcmp(text(&cmd, "configureFailPoint"), "failCommand")) {
+                exit(2);
+            }
+            mongoc_read_prefs_t *primary = mongoc_read_prefs_new(MONGOC_READ_PRIMARY);
+            ok = mongoc_client_command_simple(client, "admin", &cmd, primary, &reply, &error);
+            mongoc_read_prefs_destroy(primary);
         } else {
             ok = mongoc_client_command_simple(client, text(req, "database"), &cmd, NULL, &reply, &error);
         }
@@ -755,7 +762,8 @@ int main(int argc, char **argv) {
                            monitor.router || bson_has_field(req, "observeTimes")
                                ? &metadata : NULL;
         monitor.metadata_count = 0;
-        monitor.events = &events;
+        /* Unified runner controls are outside the application's event list. */
+        monitor.events = bson_has_field(req, "failPointControl") ? NULL : &events;
         monitor.count = 0;
         bson_t messages = BSON_INITIALIZER;
         bson_t discovery = BSON_INITIALIZER;

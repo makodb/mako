@@ -27,6 +27,11 @@ def disposition(row, site):
         return "gated", None
     if not row.get("history"):
         return "open", None
+    if "serverFault" in row and site["path"] == row["serverFault"]["path"]:
+        import native_links
+        if row["serverFault"] != native_links.binding(row) or (kind, subject) != ("success", "failPoint"):
+            raise ValueError("unverified server control operation")
+        return "modeled", "serverInstallation"
     if "poolObserver" in row and site["path"] in row["poolObserver"]["paths"]:
         import pool_links
         expected = pool_links.selected(row)[site["path"]]
@@ -503,6 +508,8 @@ def extract(row, test, located):
             site["basis"] = audit
         if audit == "poolEvents":
             site["observerHistory"] = row["poolObserver"]["history"]
+        if audit == "serverInstallation":
+            site["serverHistory"] = row["serverFault"]["history"]
         sites.append(site)
 
     for path, operation in located:
@@ -604,6 +611,13 @@ def check_case(row, entry):
                 raise ValueError("missing public CMAP witness")
         elif "observerHistory" in site:
             raise ValueError("unexpected public CMAP witness")
+        if audit == "serverInstallation":
+            if site.get("serverHistory") != row["serverFault"]["history"]:
+                raise ValueError("missing server installation witness")
+        elif "serverHistory" in site:
+            raise ValueError("unexpected server installation witness")
+    if "serverFault" in row and row["serverFault"]["path"] not in paths:
+        raise ValueError("missing server control operation")
     if "poolObserver" in row:
         import pool_links
         if not set(pool_links.selected(row)).issubset(paths):
