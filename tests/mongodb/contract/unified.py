@@ -157,6 +157,8 @@ def example_path(name):
 
 
 def extract(root, docs, examples, *, sites=None):
+    import published_pool_events
+    controls = published_pool_events.installed()
     import native_links
     import obligations
     import pool_links
@@ -213,9 +215,14 @@ def extract(root, docs, examples, *, sites=None):
             if observer is not None:
                 row["poolObserver"], _ = pool_links.describe(observer, row, data)
             native_links.extract(row, data)
+            controlled = controls.pop((row["suite"], i), None)
+            if controlled is not None:
+                row["poolFault"] = published_pool_events.installation(row, controlled, data)
             if sites is not None:
                 sites.append(obligations.extract(row, test, located))
             yield row
+    if controls:
+        raise ValueError("pool controls without a source case")
     if audits:
         raise ValueError("driver examples missing from unified inventory")
 
@@ -228,6 +235,8 @@ def validate_links(rows, deployed, peers, guards=None):
     native = native_links.registered()
     native.update(native_links.routers())
     native.update(native_links.discovery())
+    import published_pool_events
+    controls = published_pool_events.installed()
     ordinary = {"standalone": "single", "historical-series": "single",
                 "replica": "replicaset", "session-store": "replicaset", "two-routers": "sharded"}
     pending = dict(guards or {})
@@ -235,6 +244,13 @@ def validate_links(rows, deployed, peers, guards=None):
         observer = observers.get((row.get("suite"), row.get("testIndex")))
         pool_links.validate(row, observer, deployed, peers)
         native_links.validate(row, native.get((row.get("suite"), row.get("testIndex"))), deployed, peers)
+        controlled = controls.get((row.get("suite"), row.get("testIndex")))
+        if controlled is not None:
+            if (row.get("poolFault") != published_pool_events.installation(row, controlled)
+                    or deployed.get(controlled.name) != controlled.profile or controlled.name in peers):
+                raise ValueError("missing private pool installation")
+        elif "poolFault" in row:
+            raise ValueError("unregistered pool installation")
         if "history" not in row:
             continue
         name = row["history"]

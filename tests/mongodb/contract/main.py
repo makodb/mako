@@ -67,7 +67,7 @@ def command_line():
                                           "heartbeat-modes",
                                           "topology-logs",
                                           "monitor-recovery", "pool-events", "failpoints", "server-faults", "router-faults",
-                                          "discovery-faults",
+                                          "discovery-faults", "pool-faults",
                                           "primary-change",
                                           "runner-programs", "runner-crud", "transaction-catalog",
                                           "output", "merge", "crud-options", "index-options", "index-conditions",

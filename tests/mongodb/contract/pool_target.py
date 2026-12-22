@@ -6,8 +6,8 @@ import socket
 import sys
 import threading
 
-from mongo80 import pool_events as model, pool_supplement as extra, primary_change, replica
-from mongo80.terms import Violation
+from mongo80 import pool_events as model, pool_faults, pool_supplement as extra, primary_change, replica
+from mongo80.terms import Long, Violation
 import pool_relay
 import sources
 
@@ -44,6 +44,7 @@ class Recording:
         self.changes = []
         self.timed_out = False
         self.active = None
+        self.started = threading.Event()
         self.during = False
         self.borrowed = 0
         self.capture_inserts = capture_inserts
@@ -75,6 +76,8 @@ class Recording:
         with self.changed:
             if event.command_name in ("find", "update"):
                 self.active = event.request_id if phase == "Started" else None
+                if phase == "Started":
+                    self.started.set()
             fields = {"commandName": event.command_name}
             if phase == "Started" and event.command_name == "insert":
                 self.inserts.append(event.connection_id)
@@ -177,7 +180,9 @@ def population(client, log, schedule, req):
     with log.changed:
         result.update(state=log.events("poolReadyEvent", "poolClearedEvent"),
                       closed=len(log.events("connectionClosedEvent")), changes=list(log.changes),
-                      unknown="Unknown" in log.changes, skipped=schedule.skipped)
+                      unknown="Unknown" in log.changes)
+        if "install" not in req:
+            result["skipped"] = schedule.skipped
     return result
 
 
@@ -197,7 +202,7 @@ def interrupted(client, log, schedule, req):
     with ThreadPoolExecutor(max_workers=1) as thread:
         future = thread.submit(application)
         if not schedule.started.wait(8):
-            raise Violation("application request not observed on the relay")
+            raise Violation("application request not observed before installation")
         schedule.enable(True)
         try:
             result = {"success": True, "result": future.result(timeout=35)}
@@ -340,8 +345,49 @@ def election(ports, req):
         return result
 
 
+class Control:
+    """Admin traffic stays on the separate setup client."""
+
+    def __init__(self, setup, request, log):
+        self.setup = setup
+        self.request = request
+        self.started = log.started
+        self.results = {}
+
+    def enable(self, active):
+        from bson.int64 import Int64
+        key = "install" if active else "off"
+        if list(self.results) != ([] if active else ["install"]):
+            raise Violation("out of order pool installation or cleanup")
+        reply = self.setup.admin.command(dict(self.request[key]))
+        # Preserve the original BSON integer width in the contract's scalar type.
+        if type(reply.get("count")) is Int64:
+            reply["count"] = Long(reply["count"])
+        self.results[key] = reply
+
+
+def installed(port, setup, log, options, req):
+    from pymongo import MongoClient
+    controller = Control(setup, req, log)
+    concurrent = "filter" in req
+    if not concurrent:
+        controller.enable(True)
+    try:
+        with MongoClient("127.0.0.1", port, directConnection=True, connect=True,
+                         event_listeners=listeners(log), **options) as client:
+            run = interrupted if concurrent else population
+            observed = run(client, log, controller, req)
+    finally:
+        if "install" in controller.results and "off" not in controller.results:
+            controller.enable(False)
+    if concurrent:
+        collection = setup[model.DATABASE][req["collection"]]
+        observed["outcome"] = list(collection.find({}).sort("_id", 1))
+    return {**controller.results, "observed": observed}
+
+
 def observe(port, plan):
-    if type(plan) is not model.Program or plan not in model.histories() + extra.histories():
+    if type(plan) is not model.Program or plan not in model.histories() + extra.histories() + pool_faults.histories():
         raise ValueError("unreviewed observer input")
     voting = plan.profile == replica.VOTERS
     ports = port if voting else (port,)
@@ -359,8 +405,7 @@ def observe(port, plan):
         if plan.suite.startswith("unified/"):
             return runner(port, req)
         log = Recording()
-        # A direct seed keeps application sockets on the relay. Polling gives
-        # each heartbeat a distinct request and an unambiguous timeout.
+        # Polling gives each heartbeat a distinct request and an unambiguous timeout.
         options = {"serverMonitoringMode": "poll", "serverSelectionTimeoutMS": 15000,
                    "socketTimeoutMS": 12000, **req["options"]}
         with MongoClient("127.0.0.1", port, directConnection=True, connect=False,
@@ -369,6 +414,8 @@ def observe(port, plan):
                 collection = setup[model.DATABASE].create_collection(req["collection"])
                 if "initial" in req and not collection.insert_many([dict(d) for d in req["initial"]]).acknowledged:
                     raise Violation("unacknowledged initial pool documents")
+            if "install" in req:
+                return installed(port, setup, log, options, req)
             with pool_relay.relay(port, plan) as (seed, schedule):
                 with MongoClient("127.0.0.1", seed, directConnection=True, connect=True,
                                  event_listeners=listeners(log), **options) as client:

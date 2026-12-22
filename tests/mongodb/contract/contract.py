@@ -51,7 +51,7 @@ from mongo80 import api_peer, api_programs, crud_programs, preferred_output, sil
 from mongo80 import apm, client_metadata, monitored_concern, monitored_reads, monitored_writes, private_events
 from mongo80 import command_logs, discovery_logs, monitored_batches, private_logs, selection_logs
 from mongo80 import heartbeat_modes, heartbeat_outage, ordinary_connection, selection_outage, topology_events, topology_logs
-from mongo80 import monitor_recovery, pool_events, primary_change, runner_callbacks, runner_cases, runner_retries
+from mongo80 import monitor_recovery, pool_events, pool_faults, primary_change, runner_callbacks, runner_cases, runner_retries
 from mongo80 import runner_crud, runner_sensitive, runner_sessions, runner_transactions, runner_watches
 from mongo80 import implicit_reads
 from mongo80 import commit_programs, transaction_catalog, transaction_faults, transaction_writes
@@ -238,7 +238,7 @@ def validate_rules(data, commands, files, reviews, *, limits=None, docs=None, dr
         server = rule.get("witness") == server_faults.SUITE
         controls = (rule.get("witness") == fail_points.SUITE or router and key == server_routers.ISOLATION
                     or server and key in ("failpoint.commit", "failpoint.checkout"))
-        native = (server or router or rule.get("witness") == server_discovery.SUITE) and not controls
+        native = (server or router or rule.get("witness") in (server_discovery.SUITE, pool_faults.SUITE)) and not controls
         admitted = names.union(fail_points.TEST_COMMANDS) if controls else names
         if native:
             admitted = names.union([fail_points.CONFIGURE])
@@ -1248,17 +1248,18 @@ def native_programs(rules, rows, model=server_faults):
     return result
 
 
-def pool_programs(rules):
+def pool_programs(rules, suite="pool-events"):
     from mongo80 import pool_supplement
-    programs = pool_events.histories() + pool_supplement.histories()
+    programs = (pool_faults.histories() if suite == pool_faults.SUITE
+                else pool_events.histories() + pool_supplement.histories())
     active = set()
     for program in programs:
         step, = program.steps
         for key in step.rules:
-            if rules[key].get("witness") != "pool-events" or step.command not in rules[key]["commands"]:
+            if rules[key].get("witness") != suite or step.command not in rules[key]["commands"]:
                 raise ValueError("unregistered CMAP rule " + key)
             active.add(key)
-    if active != {k for k, r in rules.items() if r.get("witness") == "pool-events"}:
+    if active != {k for k, r in rules.items() if r.get("witness") == suite}:
         raise ValueError("unwitnessed CMAP rule")
     return programs
 
@@ -1930,10 +1931,11 @@ def _suites():
     guards = {c.name: ("versioned_api/" + c.suite + ".json", c.index, c.parameters)
               for c in api_peer.CASES if c.suite}
     pools = pool_programs(rules)
+    controlled = pool_programs(rules, pool_faults.SUITE)
     native = native_programs(rules, programs)
     targets = native_programs(rules, programs, server_routers)
     discovery = native_programs(rules, programs, server_discovery)
-    deployed = {p.name: p.profile for p in plans + clients + storage + pools + native + targets + discovery}
+    deployed = {p.name: p.profile for p in plans + clients + storage + pools + native + targets + discovery + controlled}
     unified.validate_links(sources.rows("unified"), deployed, peers, guards)
     # Focused iteration uses the same steps and predicates as the full run.
     # Keep clock-dependent read workloads, background purges and restarts
@@ -1952,6 +1954,7 @@ def _suites():
             "fast": fast, "pool-events": pools, fail_points.SUITE: test_control_programs(rules),
             server_faults.SUITE: native, server_routers.SUITE: targets,
             server_discovery.SUITE: discovery,
+            pool_faults.SUITE: controlled,
             "schema": schema_wire + schema_clients + [schema_restart],
             "text-search": text_wire + text_clients + [text_restart],
             "map-reduce": mapreduce_wire + mapreduce_clients + [mapreduce_restart],
@@ -2158,6 +2161,7 @@ def coverage(details=False, command=None):
     result = {"specSHA256": contract_id(), "inventory": sources.summary(), "fieldLedger": field_stats,
               "driverModel": driver_cases(registry),
               "poolEvents": {p.name: p.profile for p in compile_plans("pool-events")},
+              "poolFaults": {p.name: p.profile for p in compile_plans(pool_faults.SUITE)},
               "testCommands": {p.name: p.profile for p in compile_plans(fail_points.SUITE)},
               "serverFaults": {p.name: p.profile for p in compile_plans(server_faults.SUITE)
                                if type(p) is server_faults.Native},

@@ -133,3 +133,27 @@ def extract(root):
         data = json.loads((root / "src/libmongoc/tests/json" / (suite + ".json")).read_text())
         yield {"suite": suite, "testIndex": plan.index, "status": "checked",
                "history": plan.name, "assertions": audit(plan, data)}
+
+
+def installed():
+    from mongo80 import pool_faults
+    return {(monitor_recovery.ROOT + p.suite + ".json", p.index): p for p in pool_faults.histories()}
+
+
+def installation(row, plan, data=None):
+    """Pin both positions when the runner explicitly turns off the fault."""
+    from mongo80 import pool_faults
+    if (row["gate"] != "candidate" or row.get("history") != plan.name.removeprefix("native-")
+            or "faultPlacement" not in row.get("checked", [])
+            or row["suite"] != monitor_recovery.ROOT + plan.suite + ".json" or row["testIndex"] != plan.index):
+        raise ValueError("unregistered public observer fault")
+    slots = pool_faults.positions(plan)
+    if row["operations"].count("failPoint") != len(slots):
+        raise ValueError("incomplete pool control schedule")
+    if data is not None:
+        ops = data["tests"][plan.index]["operations"]
+        for i, key in zip(slots, ("install", "off")):
+            expected = runner("failPoint", client="setupClient", failPoint=plan.steps[0].request[key])
+            if json.dumps(expected, sort_keys=True) != json.dumps(ops[i], sort_keys=True):
+                raise ValueError("unreviewed pool server control")
+    return {"history": plan.name, "paths": [f"/tests/{plan.index}/operations/{i}" for i in slots]}

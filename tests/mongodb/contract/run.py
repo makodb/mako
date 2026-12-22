@@ -17,7 +17,7 @@ import certificate_target
 import driver
 import log_target
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
-from mongo80 import fail_points, pool_events, routed_txn, server_discovery, server_faults, server_routers
+from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
 from mongo80.terms import ProcessExit, Violation, check
 from sources import CACHE
 import targets
@@ -49,7 +49,8 @@ def selected(suite, case):
     if not plans:
         raise ValueError(f"no such history {case}")
     for model in (server_faults, server_routers):
-        if (suite in (model.SUITE, server_discovery.SUITE) and any(p.profile == model.PROFILE for p in plans)
+        if (suite in (model.SUITE, server_discovery.SUITE, pool_faults.SUITE)
+                and any(p.profile == model.PROFILE for p in plans)
                 and not any(p.name == model.INIT for p in plans)):
             plans = [model.bootstrap(), *plans]
     if any(p.profile == replica.X509 for p in plans) and not any(p.name == certificate_users.SETUP for p in plans):
@@ -298,6 +299,12 @@ def deployment_groups(plans):
         group = [p for p in plans if p.profile == profile]
         if profile in (server_faults.PROFILE, server_routers.PROFILE):
             model = server_faults if profile == server_faults.PROFILE else server_routers
+            if model is server_faults and any(type(p) is pool_events.Program for p in group):
+                if group[0] != model.bootstrap() or any(p not in pool_faults.histories() for p in group[1:]):
+                    raise ValueError("invalid private pool fault schedule")
+                for program in group[1:]:
+                    yield profile, [group[0], program]
+                continue
             if group[0] != model.bootstrap() or any(type(p) is not server_faults.Native for p in group[1:]):
                 raise ValueError("private server fault bootstrap missing or invalid program")
             yield profile, group

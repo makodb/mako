@@ -4,16 +4,65 @@ from types import SimpleNamespace
 import unittest
 
 import contract
+import obligations
+import published_pool_events
 import pool_relay
 import pool_target
 import run
 import sources
-from mongo80 import pool_events as model
+from mongo80 import pool_events as model, pool_faults, server_faults
 from mongo80.terms import Unsupported, Violation, check
 import wire
 
 
 class PoolObserverTests(unittest.TestCase):
+    def test_installed_controls_use_a_private_process_for_each_published_case(self):
+        plans = contract.compile_plans(pool_faults.SUITE)
+        self.assertEqual(len(plans), 6)
+        groups = list(run.deployments(run.selected(pool_faults.SUITE, None)))
+        self.assertEqual(len(groups), 6)
+        self.assertCountEqual([g[-1].name for _, g in groups], [p.name for p in plans])
+        for profile, group in groups:
+            plan = group[-1]
+            self.assertEqual(group[:-1], [server_faults.bootstrap()] if profile == server_faults.PROFILE else [])
+            req = plan.steps[0].request
+            self.assertNotIn("fault", req)
+            self.assertEqual(req["install"]["data"]["appName"], req["options"]["appname"])
+            self.assertEqual(req["off"], server_faults.OFF)
+            with self.assertRaises(ValueError):
+                pool_target.observe(1, replace(plan, name="unpublished"))
+            expected = plan.steps[0].expect
+            env = {}
+            check(expected["install"], {"ok": 1, "count": 7}, env)
+            check(expected["off"], {"ok": 1, "count": 8}, env)
+            for bad in (7, 6, 8.0):
+                with self.assertRaises(Violation):
+                    check(expected["off"], {"ok": 1, "count": bad}, env)
+            if plan.suite == model.INTERRUPT:
+                with self.assertRaises(Violation):
+                    check(expected["off"], {"ok": 1, "count": 12}, env)
+
+    def test_pool_installation_must_cover_the_exact_on_and_off_paths(self):
+        mapping = published_pool_events.installed()
+        entries = [(r, a) for r, a in zip(sources.rows("unified"), sources.rows("assertions"), strict=True)
+                   if "poolFault" in r]
+        self.assertEqual(len(entries), 6)
+        for row, assertions in entries:
+            plan = mapping[row["suite"], row["testIndex"]]
+            controls = [s for s in assertions["sites"] if s["subject"] == "failPoint"]
+            self.assertEqual([s["path"] for s in controls], row["poolFault"]["paths"])
+            self.assertEqual(len(controls), 2 if plan.suite == model.ERROR else 1)
+            for site in controls:
+                self.assertEqual(site["serverHistory"], plan.name)
+                self.assertEqual(site["basis"], "serverInstallation")
+                primary = dict(row)
+                del primary["poolFault"]
+                self.assertEqual(obligations.disposition(primary, site), ("partial", "faultPlacement"))
+            other = deepcopy(row)
+            other["poolFault"]["paths"].pop()
+            with self.assertRaises(ValueError):
+                obligations.check_case(other, assertions)
+
     def test_ready_once_and_clearing_a_paused_pool_does_not_publish_twice(self):
         pool = model.Pool()
         with self.assertRaises(Unsupported):

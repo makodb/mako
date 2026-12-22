@@ -114,6 +114,8 @@ class PublishedAssertionTests(unittest.TestCase):
         self.assertTrue(sites)
         import native_links
         controls = [p.name for p in (*native_links.registered().values(), *native_links.discovery().values())]
+        from mongo80 import pool_faults
+        controls.extend(p.name for p in pool_faults.histories() for _ in pool_faults.positions(p))
         self.assertCountEqual(controls, [s["serverHistory"] for s in sites if "serverHistory" in s])
         for site in sites:
             if "serverHistory" in site:

@@ -3787,6 +3787,31 @@ bounded zero timeout case. Keep socket identities, relay delays,
 overlap and cancellation timing on the separate transport histories.
 No pool event follows solely from a server counter.
 
+### Server controls for public pool events
+
+Six [pool examples](mongo80/pool_faults.py) require server-side
+installation in addition to the [relay scripts](mongo80/pool_events.py).
+The original driver cases define the inputs and the required public
+events. PyMongo only reports observations. Preserve the C runner
+exclusions. Use a separate setup client and process for every case.
+
+For background population, install the exact skip count before
+creating the pool. Require a positive increase in entries when the
+point is disabled. Observe the published changes, connection closes
+or pool states. In [the shutdown example](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/server_discovery_and_monitoring/unified/minPoolSize-error.json#L32-L159),
+observe the failed ping, disable the point on the original setup
+client, then observe a successful ping and the second ready event.
+Map both control operations separately. The relay history retains
+the independent check of the number of skipped greetings.
+
+For [in-use connections](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/server_discovery_and_monitoring/unified/interruptInUse-pool-clear.json),
+wait for the application's started callback before arming the
+monitor delay. Require one to four entries and a monitor timeout,
+a pool clear that interrupts the active operation and the specified
+connection, command and retry events. Disable the point and read
+the stored documents independently. The three cases exercise a
+non-retried read, a retried read and a retried update.
+
 ### Pinned router faults
 
 The [targeted operation](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/unified-test-format/unified-test-format.md#L2037-L2063)

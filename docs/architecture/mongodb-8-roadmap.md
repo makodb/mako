@@ -91,14 +91,14 @@ for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
-On contract `fc66fce1195b3ba7`, all 910 ordinary 8.0 candidates and four conditional
+On contract `053691d6932a5d3f`, all 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
 selection and load balancer options on ordinary endpoints have an
 initial mapping. Live load balancing remains a separate profile.
-Of 8,705 individual assertion sites, 4,758 have a complete source mapping,
-101 have a partial check, zero are open, 3,844 are gated and two explicitly
+Of 8,705 individual assertion sites, 4,765 have a complete source mapping,
+94 have a partial check, zero are open, 3,844 are gated and two explicitly
 ignore both result and error. These numbers measure traceability.
 An execution verdict belongs to a specific contract, adapter and profile.
 
@@ -155,6 +155,9 @@ An execution verdict belongs to a specific contract, adapter and profile.
    also check the point placement, entry counts and stored documents.
    Keep the independent relay and event observers for transport and
    pool assertions.
+   The [pool fault suite](../../spec/mongodb/8.0/README.md#pool-faults)
+   exercises seven control operations in six of the C runner exclusions.
+   Its observer is PyMongo. Keep those results separate from libmongoc.
 
    The [test-only server controls](../../spec/mongodb/8.0/progress.md#private-server-test-controls)
    have independent startup, counter, selection and failure checks.

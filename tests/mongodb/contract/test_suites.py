@@ -39,7 +39,7 @@ class SuiteTests(unittest.TestCase):
         suites = contract._suites()
         full = {h.name: h for h in suites["all"]}
         import native_links
-        from mongo80 import fail_points, pool_supplement, server_discovery, server_faults, server_routers
+        from mongo80 import fail_points, pool_faults, pool_supplement, server_discovery, server_faults, server_routers
         observers = {h.name: h for h in pool_events.histories() + pool_supplement.histories()}
         self.assertTrue(full.keys().isdisjoint(observers))
         self.assertEqual(len(observers), len(pool_events.CASES) + len(pool_supplement.histories()))
@@ -57,6 +57,10 @@ class SuiteTests(unittest.TestCase):
         self.assertTrue((full.keys() | observers.keys() | controls.keys() | native.keys()
                          | routers.keys()).isdisjoint(discovery))
         self.assertCountEqual(discovery.keys(), [p.name for p in suites[server_discovery.SUITE]])
+        controlled = {p.name: p for p in pool_faults.histories()}
+        self.assertTrue((full.keys() | observers.keys() | controls.keys() | native.keys()
+                         | routers.keys() | discovery.keys()).isdisjoint(controlled))
+        self.assertCountEqual(controlled.keys(), [p.name for p in suites[pool_faults.SUITE]])
         self.assertEqual(len(full), len(suites["all"]))
         for name, plans in suites.items():
             with self.subTest(suite=name):
@@ -64,7 +68,7 @@ class SuiteTests(unittest.TestCase):
                 self.assertEqual(len({h.name for h in plans}), len(plans))
                 registry = {"pool-events": observers, fail_points.SUITE: controls,
                             server_faults.SUITE: native, server_routers.SUITE: routers,
-                            server_discovery.SUITE: discovery}.get(name, full)
+                            server_discovery.SUITE: discovery, pool_faults.SUITE: controlled}.get(name, full)
                 for h in plans:
                     self.assertIn(h.name, registry, h.name)
                     self.assertEqual(h, registry[h.name], h.name)

@@ -32,6 +32,13 @@ def disposition(row, site):
         if row["serverFault"] != native_links.binding(row) or (kind, subject) != ("success", native_links.operation(row)):
             raise ValueError("unverified server control operation")
         return "modeled", "serverInstallation"
+    if "poolFault" in row and site["path"] in row["poolFault"]["paths"]:
+        import published_pool_events
+        installed = published_pool_events.installed().get((row["suite"], row["testIndex"]))
+        if (installed is None or (kind, subject) != ("success", "failPoint")
+                or row["poolFault"] != published_pool_events.installation(row, installed)):
+            raise ValueError("unverified pool control operation")
+        return "modeled", "serverInstallation"
     if "poolObserver" in row and site["path"] in row["poolObserver"]["paths"]:
         import pool_links
         expected = pool_links.selected(row)[site["path"]]
@@ -514,7 +521,7 @@ def extract(row, test, located):
         if audit == "poolEvents":
             site["observerHistory"] = row["poolObserver"]["history"]
         if audit == "serverInstallation":
-            site["serverHistory"] = row["serverFault"]["history"]
+            site["serverHistory"] = row.get("serverFault", row.get("poolFault"))["history"]
         sites.append(site)
 
     for path, operation in located:
@@ -617,12 +624,14 @@ def check_case(row, entry):
         elif "observerHistory" in site:
             raise ValueError("unexpected public CMAP witness")
         if audit == "serverInstallation":
-            if site.get("serverHistory") != row["serverFault"]["history"]:
+            if site.get("serverHistory") != row.get("serverFault", row.get("poolFault"))["history"]:
                 raise ValueError("missing server installation witness")
         elif "serverHistory" in site:
             raise ValueError("unexpected server installation witness")
     if "serverFault" in row and row["serverFault"]["path"] not in paths:
         raise ValueError("missing server control operation")
+    if "poolFault" in row and ("serverFault" in row or not set(row["poolFault"]["paths"]).issubset(paths)):
+        raise ValueError("missing or ambiguous pool control operation")
     if "poolObserver" in row:
         import pool_links
         if not set(pool_links.selected(row)).issubset(paths):

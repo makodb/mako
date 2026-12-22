@@ -240,6 +240,16 @@ controls](interface.md#installed-recovery-controls) cover handshake,
 monitor and application errors. The default suite retains the
 independent relay histories.
 
+### Pool faults
+
+Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite pool-faults`.
+Select `durable` or `mongodb` separately. This opt-in [pool
+test](interface.md#server-controls-for-public-pool-events) uses
+the same pinned public Python observer described below. Each
+program has a private process. A separate client installs the
+published control, checks the entry count and disables it.
+Use `pool-events` for the independent relay observation.
+
 ### Pool events
 
 Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite pool-events`
