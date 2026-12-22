@@ -5463,6 +5463,35 @@ Of 1,248 CRUD assertion sites, 825 are mapped, 414 gated and nine
 partial. Review the remaining view setup, alternative matches and
 bulk event replies separately.
 
+### Full checkpoint with checked out streams
+
+Contract `754144e75eac8127` at `836ebba23` on tree `c11ef8d8d40e`
+locks 3,034 histories, including the separate fault controls, pool
+programs and private peers. It pins 1,338 documents and libmongoc
+2.6.1. All 1,405 offline tests passed. The deployment adapter digest
+starts with `3a64bf760c7b1cb`. No profile was blocked.
+
+- Memory Mako passed 2,669 histories and 22,103 steps in 460.152
+  seconds. It excluded 56 histories and repeated 160 bootstraps.
+  Keep 67 mandatory rules and 19 other questions under review.
+- Durable Mako passed 2,742 histories and 23,133 steps in 480.871
+  seconds. It repeated 177 bootstraps. Keep 69 mandatory rules
+  and 20 other questions under review.
+- Independent MongoDB validation passed 2,617 of 2,742 histories
+  and 22,741 of 23,133 steps in 671.911 seconds. It repeated
+  177 bootstraps. Each of the 125 failures involved at least one
+  of 62 mandatory reviews. Another 267 steps depended on those
+  failures. All 69 mandatory reviews and 20 other questions stay open.
+- Libmongoc passed 17 local and 112 of 119 private peer programs.
+  The 27.86 seconds include 12.24 seconds of preparation. Seven
+  failures cover ordered batch interruption, exhaust and three
+  metadata obligations.
+
+The default deployments exclude the [pool](#public-pool-assertions),
+[router](#session-targeted-faults-on-two-routers) and
+[server fault](#failures-after-change-stream-cursor-checkout)
+suites. Each separate verdict names its own contract and population.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
