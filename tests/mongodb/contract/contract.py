@@ -49,7 +49,7 @@ from mongo80 import descriptions, client_settings, client_owners, client_modify,
 from mongo80 import callback_client, client_commit, estimated, stored_keys, update_programs
 from mongo80 import api_peer, api_programs, crud_programs, preferred_output, silent_hints, write_responses
 from mongo80 import apm, client_metadata, monitored_concern, monitored_reads, monitored_writes, private_events
-from mongo80 import command_logs, monitored_batches, private_logs
+from mongo80 import command_logs, discovery_logs, monitored_batches, private_logs
 from mongo80 import implicit_reads
 from mongo80 import commit_programs, transaction_faults, transaction_writes
 from mongo80 import legacy_hello
@@ -436,6 +436,10 @@ def command_log_cases():
     return [command_logs.published(v) for v in sources.rows("command_logs")]
 
 
+def discovery_log_cases():
+    return [discovery_logs.published(v) for v in sources.rows("discovery_logs")]
+
+
 def causal_cases():
     return list(stable_client.ordinary(causal_programs.program(row) for row in sources.rows("causal_programs")))
 
@@ -603,13 +607,14 @@ def validate(plans, rules, layer="wire"):
                 s.request["api"].startswith("mongoc_apm_") or s.request["api"] == apm.INSTALL
                 or s.request["api"].startswith(command_logs.OPTIONS) or s.request["api"] == command_logs.SET
                 or "observeLogs" in s.request or "logs" in s.expect.fields
+                or "observeDiscovery" in s.request or "discovery" in s.expect.fields
                 or command_logs.RULES.intersection(s.rules)
                 or "observeApm" in s.request or any(k.startswith("client.apm_") for k in s.rules)
                 for s in plan.steps)):
             if monitored is None:
                 monitored = {p.name: p for p in (*apm.histories(), *monitored_cases(),
                                                  *monitored_write_cases(), *monitored_batch_cases(),
-                                                 *command_log_cases())}
+                                                 *command_log_cases(), *discovery_log_cases())}
             if not snapshot_error and plan != monitored.get(plan.name):
                 raise ValueError(f"invalid callback lifetime in {plan.name}")
             if any(key not in exports for s in plan.steps for key in apm.getters(s)):
@@ -691,7 +696,8 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError(f"invalid collection bulk lifetime in {plan.name}")
         elif layer == "client" and (type(plan) is descriptions.View
                                     or any(s.request["api"] in descriptions.APIS.values() for s in plan.steps)):
-            if plan not in descriptions.clients() and plan not in stable_client.ordinary(cursor_client.affinity()):
+            if (plan not in descriptions.clients() and plan not in stable_client.ordinary(cursor_client.affinity())
+                    and plan not in discovery_log_cases()):
                 raise ValueError(f"invalid description lifetime in {plan.name}")
         if layer == "client" and any(s.request["api"] == callback_client.API for s in plan.steps):
             if plan not in callback_client.histories():
@@ -1478,6 +1484,8 @@ def _suites():
     clients.extend(observed_batches)
     logged_commands = command_log_cases()
     clients.extend(logged_commands)
+    discovery_messages = discovery_log_cases()
+    clients.extend(discovery_messages)
     concern_clients = list(stable_client.ordinary(concerns.clients()))
     clients.extend(concern_clients)
     default_clients = list(stable_client.ordinary(defaults.clients()))
@@ -1902,6 +1910,7 @@ def _suites():
             "monitored-writes": observed_writes,
             "monitored-batches": observed_batches,
             "command-logs": logged_commands,
+            "discovery-logs": discovery_messages,
             "bulk-api": handle_calls + collection_batches,
             "output": outputs + output_levels + output_clients + [output_reopen],
             "merge": merged + output_levels + merge_clients,

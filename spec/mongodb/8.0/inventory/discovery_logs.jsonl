@@ -1,0 +1,2 @@
+{"suite": "no-handshake-messages", "testIndex": 0, "command": {"ping": 1}}
+{"suite": "no-heartbeat-messages", "testIndex": 0, "command": {"ping": 1}}

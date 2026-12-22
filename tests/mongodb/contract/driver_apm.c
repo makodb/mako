@@ -51,6 +51,41 @@ static bool same_host(const mongoc_host_list_t *host, const mongoc_host_list_t *
     BSON_APPEND_INT64(&calls, NAME(phase, server_id), GET(phase, server_id));                              \
     BSON_APPEND_INT64(&calls, NAME(phase, server_connection_id_int64), GET(phase, server_connection_id_int64))
 
+static void server_changed(const mongoc_apm_server_changed_t *event) {
+    command_probe_t *probe = registered;
+    if (!probe || !probe->discovery) return;
+    bson_t row = BSON_INITIALIZER;
+    const mongoc_server_description_t *before = mongoc_apm_server_changed_get_previous_description(event);
+    const mongoc_server_description_t *after = mongoc_apm_server_changed_get_new_description(event);
+    BSON_APPEND_BOOL(&row, "mongoc_apm_server_changed_get_context", mongoc_apm_server_changed_get_context(event) == probe);
+    BSON_APPEND_BOOL(&row, "mongoc_apm_server_changed_get_host",
+                     same_host(mongoc_apm_server_changed_get_host(event), probe->host));
+    BSON_APPEND_UTF8(&row, "mongoc_apm_server_changed_get_previous_description",
+                     before ? mongoc_server_description_type(before) : "");
+    BSON_APPEND_UTF8(&row, "mongoc_apm_server_changed_get_new_description",
+                     after ? mongoc_server_description_type(after) : "");
+    append_row(probe->discovery, probe->discovery_count++, &row);
+    bson_destroy(&row);
+}
+
+static void heartbeat_succeeded(const mongoc_apm_server_heartbeat_succeeded_t *event) {
+    command_probe_t *probe = registered;
+    if (!probe || !probe->discovery) return;
+    bson_t row = BSON_INITIALIZER;
+    BSON_APPEND_BOOL(&row, "mongoc_apm_server_heartbeat_succeeded_get_context",
+                     mongoc_apm_server_heartbeat_succeeded_get_context(event) == probe);
+    BSON_APPEND_BOOL(&row, "mongoc_apm_server_heartbeat_succeeded_get_host",
+                     same_host(mongoc_apm_server_heartbeat_succeeded_get_host(event), probe->host));
+    BSON_APPEND_BOOL(&row, "mongoc_apm_server_heartbeat_succeeded_get_awaited",
+                     mongoc_apm_server_heartbeat_succeeded_get_awaited(event));
+    BSON_APPEND_INT64(&row, "mongoc_apm_server_heartbeat_succeeded_get_duration",
+                      mongoc_apm_server_heartbeat_succeeded_get_duration(event));
+    BSON_APPEND_DOCUMENT(&row, "mongoc_apm_server_heartbeat_succeeded_get_reply",
+                         mongoc_apm_server_heartbeat_succeeded_get_reply(event));
+    append_row(probe->discovery, probe->discovery_count++, &row);
+    bson_destroy(&row);
+}
+
 static void command_started(const mongoc_apm_command_started_t *event) {
     COMMON(started);
     const bson_t *body = GET(started, command);
@@ -107,6 +142,10 @@ bool invoke_apm(mongoc_client_t *client, command_probe_t *probe, const bson_t *r
         mongoc_apm_set_command_succeeded_cb(probe->table, command_succeeded);
     } else if (!strcmp(api, "mongoc_apm_set_command_failed_cb")) {
         mongoc_apm_set_command_failed_cb(probe->table, command_failed);
+    } else if (!strcmp(api, "mongoc_apm_set_server_changed_cb")) {
+        mongoc_apm_set_server_changed_cb(probe->table, server_changed);
+    } else if (!strcmp(api, "mongoc_apm_set_server_heartbeat_succeeded_cb")) {
+        mongoc_apm_set_server_heartbeat_succeeded_cb(probe->table, heartbeat_succeeded);
     } else if (!strcmp(api, "mongoc_apm_callbacks_destroy")) {
         mongoc_apm_callbacks_destroy(probe->table);
         probe->table = NULL;

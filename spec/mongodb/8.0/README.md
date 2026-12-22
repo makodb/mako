@@ -393,6 +393,8 @@ messages](interface.md#structured-command-logs). The adapter reads
 the handler's public getters during the callback.
 Use `driver-model --offline --suite log-redaction` for the
 [14 private redaction checks](interface.md#private-log-redaction).
+Use `run memory --suite discovery-logs` to [observe discovery
+without command logging](interface.md#discovery-and-application-logs).
 
 Use `driver-model --offline --suite implicit-reads` for
 [implicit retry sessions](interface.md#implicit-retry-sessions).

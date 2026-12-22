@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `aafc7552ae477734`. Regenerate with `coverage --matrix`.
+Snapshot `7ddef9bcf272007e`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 144 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -28,7 +28,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | secure | 18 | 0 | 30 | 0 | 0 | 189 | 0 | 153 | 0 |
 | secure-replica | 25 | 0 | 2 | 0 | 0 | 669 | 0 | 456 | 0 |
 | session-store | 10 | 1 | 44 | 0 | 0 | 36 | 0 | 16 | 0 |
-| standalone | 1482 | 28 | 5397 | 6 | 1 | 4949 | 2326 | 2498 | 0 |
+| standalone | 1484 | 28 | 5397 | 6 | 1 | 4992 | 2410 | 2500 | 0 |
 | tls-files | 4 | 0 | 22 | 0 | 0 | 0 | 0 | 0 | 0 |
 | two-routers | 69 | 0 | 10 | 0 | 0 | 903 | 0 | 394 | 0 |
 | two-shards | 42 | 3 | 1034 | 0 | 0 | 99 | 0 | 120 | 0 |
@@ -258,7 +258,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 | `hostInfo` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 2 | 0 | 1 | — |
 | `listCommands` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 1 | — |
 | `lockInfo` | partial, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/lockInfo.txt#L22) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 3 | 1 | 1 | — |
-| `ping` | partial | 0 | 0 | 0 | 2 | 2 | 0 | 3 | 2 | 2 | 0 | 0 | 0 | 0 | 27 | 0 | 0 | 0 | 0 | 35 | 3 | 17 | — |
+| `ping` | partial | 0 | 0 | 0 | 2 | 2 | 0 | 3 | 2 | 2 | 0 | 0 | 0 | 0 | 27 | 0 | 0 | 0 | 0 | 35 | 3 | 19 | — |
 | `profile` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 12 | 0 | 0 | 0 | 0 | 0 | 32 | 0 | 0 | 0 | 0 | 41 | 2 | 15 | 3/3 |
 | `serverStatus` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 23 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0 | 0 | 30 | 0 | 8 | — |
 | `shardConnPoolStats` | removed in 5.0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
@@ -492,7 +492,7 @@ The 435 unified files contain 1629 cases and 3890 operation nodes, including cal
 | change_streams | 88 | 67 | 0 | 21 | 0 | 0 | 0 | 67 | 67 |
 | client_side_encryption | 422 | 0 | 405 | 13 | 0 | 4 | 0 | 0 | 0 |
 | collection-management | 9 | 9 | 0 | 0 | 0 | 0 | 0 | 9 | 9 |
-| command-logging-and-monitoring | 68 | 58 | 1 | 9 | 0 | 0 | 2 | 54 | 54 |
+| command-logging-and-monitoring | 68 | 58 | 1 | 9 | 0 | 0 | 2 | 56 | 56 |
 | command_monitoring | 22 | 16 | 0 | 6 | 0 | 0 | 0 | 16 | 16 |
 | crud | 364 | 238 | 0 | 126 | 0 | 0 | 0 | 238 | 238 |
 | gridfs | 6 | 6 | 0 | 0 | 0 | 0 | 2 | 6 | 6 |
@@ -508,7 +508,7 @@ The 435 unified files contain 1629 cases and 3890 operation nodes, including cal
 | transactions | 93 | 91 | 0 | 0 | 0 | 2 | 0 | 91 | 91 |
 | unified | 62 | 52 | 4 | 5 | 0 | 1 | 4 | 0 | 0 |
 | versioned_api | 41 | 37 | 4 | 0 | 0 | 0 | 0 | 41 | 41 |
-| Total | 1629 | 910 | 523 | 188 | 0 | 8 | 98 | 803 | 803 |
+| Total | 1629 | 910 | 523 | 188 | 0 | 8 | 98 | 805 | 805 |
 
 The [C runner exclusions](README.md#c-runner-exclusions) are an independent column. Of 69 static selectors, 2 repeat an earlier entry and 3 have no match in this corpus. The rest cover 98 cases, including 81 ordinary candidates and 36 cases with a named contract history. A runner exclusion leaves the contract obligation in place.
 
@@ -518,16 +518,16 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 
 | Kind | Sites | Modeled | Partial | Open | Gated | Ignored |
 |---|---|---|---|---|---|---|
-| success | 2269 | 654 | 335 | 344 | 936 | 0 |
+| success | 2269 | 659 | 337 | 337 | 936 | 0 |
 | result | 921 | 444 | 22 | 42 | 413 | 0 |
 | error | 698 | 295 | 17 | 34 | 352 | 0 |
 | ignored | 2 | 0 | 0 | 0 | 0 | 2 |
 | eventGroups | 1201 | 600 | 4 | 75 | 522 | 0 |
 | events | 2953 | 1318 | 4 | 181 | 1450 | 0 |
-| expectLogMessages | 50 | 21 | 0 | 23 | 6 | 0 |
-| messages | 144 | 52 | 0 | 71 | 21 | 0 |
+| expectLogMessages | 50 | 23 | 0 | 21 | 6 | 0 |
+| messages | 144 | 56 | 0 | 67 | 21 | 0 |
 | outcome | 467 | 282 | 1 | 40 | 144 | 0 |
-| Total | 8705 | 3666 | 383 | 810 | 3844 | 2 |
+| Total | 8705 | 3677 | 385 | 797 | 3844 | 2 |
 
 | Suite group | Sites | Modeled | Partial | Open | Gated | Ignored |
 |---|---|---|---|---|---|---|
@@ -537,7 +537,7 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 | change_streams | 537 | 362 | 21 | 0 | 154 | 0 |
 | client_side_encryption | 1812 | 0 | 0 | 0 | 1812 | 0 |
 | collection-management | 60 | 60 | 0 | 0 | 0 | 0 |
-| command-logging-and-monitoring | 319 | 243 | 6 | 21 | 49 | 0 |
+| command-logging-and-monitoring | 319 | 254 | 8 | 8 | 49 | 0 |
 | command_monitoring | 99 | 72 | 1 | 0 | 26 | 0 |
 | crud | 1248 | 816 | 18 | 0 | 414 | 0 |
 | gridfs | 21 | 19 | 2 | 0 | 0 | 0 |
@@ -553,7 +553,7 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 | transactions | 715 | 609 | 74 | 0 | 32 | 0 |
 | unified | 312 | 0 | 0 | 290 | 21 | 1 |
 | versioned_api | 145 | 145 | 0 | 0 | 0 | 0 |
-| Total | 8705 | 3666 | 383 | 810 | 3844 | 2 |
+| Total | 8705 | 3677 | 385 | 797 | 3844 | 2 |
 
 ## C driver entry points
 
@@ -581,7 +581,7 @@ Each explicitly modeled call counts once, even if the driver rejects it locally 
 
 | Header | With a call | Without a call |
 |---|---|---|
-| `mongoc-apm.h` | 38 | 41 |
+| `mongoc-apm.h` | 49 | 30 |
 | `mongoc-bulk-operation.h` | 31 | 0 |
 | `mongoc-bulkwrite.h` | 68 | 0 |
 | `mongoc-change-stream.h` | 4 | 0 |

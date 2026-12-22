@@ -113,6 +113,8 @@ def histories():
 
 
 def getters(step):
+    for event in step.expect.fields.get("discovery", ()):
+        yield from event
     for entry in step.expect.fields.get("logs", ()):
         yield from entry["calls"]
     if "client.apm_pair" in step.rules:

@@ -237,6 +237,8 @@
 {"suite": "command-logging-and-monitoring/logging/unacknowledged-write", "testIndex": 0, "status": "checked", "history": "driver-observed_logs_unacknowledged_write_0", "assertions": ["operationStatus", "commandLogs", "rows"]}
 {"suite": "command-logging-and-monitoring/logging/operation-id", "testIndex": 0, "status": "checked", "history": "driver-observed_logs_operation_id_0", "assertions": ["operationStatus", "commandLogs"]}
 {"suite": "command-logging-and-monitoring/logging/operation-id", "testIndex": 1, "status": "checked", "history": "driver-observed_logs_operation_id_1", "assertions": ["operationStatus", "commandLogs"]}
+{"suite": "command-logging-and-monitoring/logging/no-handshake-messages", "testIndex": 0, "status": "checked", "history": "driver-logs_no-handshake-messages", "assertions": ["operationStatus", "commandLogs", "connectionUse"]}
+{"suite": "command-logging-and-monitoring/logging/no-heartbeat-messages", "testIndex": 0, "status": "checked", "history": "driver-logs_no-heartbeat-messages", "assertions": ["operationStatus", "commandLogs", "descriptionChanged"]}
 {"suite": "command-logging-and-monitoring/logging/redacted-commands", "testIndex": 0, "status": "checked", "history": "log_redaction_0", "assertions": ["commandLogs", "operationStatus"]}
 {"suite": "command-logging-and-monitoring/logging/redacted-commands", "testIndex": 1, "status": "checked", "history": "log_redaction_1", "assertions": ["commandLogs", "operationStatus", "faultPlacement"]}
 {"suite": "command-logging-and-monitoring/logging/redacted-commands", "testIndex": 2, "status": "checked", "history": "log_redaction_2", "assertions": ["commandLogs", "operationStatus"]}

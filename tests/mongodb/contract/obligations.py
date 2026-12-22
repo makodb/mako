@@ -237,6 +237,10 @@ def disposition(row, site):
             return evidence("commandLogs")
         if kind == "success" and subject == "failPoint":
             return evidence("faultPlacement", partial=True)
+        if kind == "success" and subject == "waitForEvent":
+            if "connectionUse" in audited:
+                return evidence("connectionUse", partial=True)
+            return evidence("descriptionChanged")
         if kind in ("success", "error"):
             return evidence("operationStatus")
         if kind == "result" and subject == "find":

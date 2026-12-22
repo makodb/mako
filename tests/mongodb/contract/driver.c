@@ -731,6 +731,12 @@ int main(int argc, char **argv) {
         monitor.events = &events;
         monitor.count = 0;
         bson_t messages = BSON_INITIALIZER;
+        bson_t discovery = BSON_INITIALIZER;
+        if (bson_has_field(req, "observeDiscovery")) {
+            if (!bson_has_field(req, "observeApm")) return 2;
+            probe.discovery = &discovery;
+            probe.discovery_count = 0;
+        }
         if (bson_has_field(req, "observeLogs")) {
             if (!logs.installed || actor != actors) return 2;
             logs.messages = &messages;
@@ -792,6 +798,11 @@ int main(int argc, char **argv) {
             logs.messages = NULL;
         }
         bson_destroy(&messages);
+        if (probe.discovery) {
+            BSON_APPEND_ARRAY(&result, "discovery", &discovery);
+            probe.discovery = NULL;
+        }
+        bson_destroy(&discovery);
         if (probe.events) {
             BSON_APPEND_ARRAY(&result, "callbacks", probe.events);
             probe.started = probe.events = NULL;

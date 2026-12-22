@@ -5,7 +5,7 @@ import json
 
 from examples import asserted, implies
 from mongo80 import command_logs as model
-from mongo80 import private_logs
+from mongo80 import discovery_logs, private_logs
 from mongo80.terms import Kind, Ref, SameInteger
 from unified import eligible
 
@@ -129,6 +129,45 @@ def extract(root):
             checked = audit(data, i, plan)
             yield vector, {"suite": suite, "testIndex": i, "status": "checked",
                            "history": plan.name, "assertions": checked}
+
+
+def discovery(root):
+    for name in discovery_logs.SUITES:
+        suite = model.ROOT + name
+        source = json.loads((root / "src/libmongoc/tests/json" / (suite + ".json")).read_text())
+        test, = source["tests"]
+        gate = eligible(source, test)
+        initial = name == discovery_logs.HANDSHAKE
+        events = ["connectionCreatedEvent", "connectionReadyEvent"] if initial else ["serverDescriptionChangedEvent"]
+        client = {"id": "client", "observeLogMessages": {"command": "debug"}, "observeEvents": events}
+        database = {"id": "database", "client": "client", "databaseName": "logging-tests"}
+        entities = [{"client": client}, {"database": database}]
+        create = {"name": "createEntities", "object": "testRunner", "arguments": {"entities": entities}}
+        waits = [{"name": "waitForEvent", "object": "testRunner",
+                  "arguments": {"client": "client", "event": {event: {}}, "count": 1}} for event in events]
+        ping = {"name": "runCommand", "object": "database",
+                "arguments": {"commandName": "ping", "command": {"ping": 1}}}
+        expected = [create, ping, *waits] if initial else [create, *waits, ping]
+        if (gate["gate"] != "candidate" or "single" not in gate["ordinary"] or "createEntities" in source
+                or "initialData" in source or set(test) != {"description", "operations", "expectLogMessages"}
+                or test["operations"] != expected):
+            raise ValueError("unreviewed discovery logging schedule")
+        vector = {"suite": name, "testIndex": 0, "command": ping["arguments"]["command"]}
+        plan = discovery_logs.published(vector)
+        observed, = (s for s in plan.steps if discovery_logs.OPEN in s.rules)
+        started, = (s for s in plan.steps if s.expect.fields.get("discovery"))
+        if (not observed.expect.fields["success"] or started.expect.fields["discovery"] != discovery_logs.notifications()
+                or initial != (started == observed) or plan.steps.index(started) > plan.steps.index(observed)
+                or not initial and started.expect.fields["logs"] != []):
+            raise ValueError("missing discovery witness")
+        group, = test["expectLogMessages"]
+        if set(group) != {"client", "messages"} or group["client"] != "client":
+            raise ValueError("unexpected discovery logger")
+        for raw, row in zip(group["messages"], observed.expect.fields["logs"], strict=True):
+            audit_message(raw, row, database["databaseName"], (None, None))
+        checks = ["operationStatus", "commandLogs", "connectionUse" if initial else "descriptionChanged"]
+        yield vector, {"suite": suite, "testIndex": 0, "status": "checked",
+                       "history": plan.name, "assertions": checks}
 
 
 def redaction_message(raw, row, reply):

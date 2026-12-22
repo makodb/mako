@@ -3679,6 +3679,26 @@ clients. A driver connection identifier requires its own evidence.
 The [pinned runner](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/unified/runner.c#L68-L76)
 skips tests requiring this identifier.
 
+### Discovery and application logs
+
+The [two discovery programs](mongo80/discovery_logs.py) install log and
+event observers before the first connection. The C driver must report
+one non-awaited heartbeat with the advertised 8.0 wire version, then
+the change from Unknown to Standalone. Check the callback context and
+seed host in each case. Copy the reply and read the borrowed server
+description types while the callbacks are active. Use the driver's
+[discovery event definitions](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-discovery-and-monitoring/server-discovery-and-monitoring-logging-and-monitoring.md#L126-L161).
+
+In one program the first application ping opens the connection. In
+the other, read selection triggers discovery before ping. Selection,
+id lookup and description release must produce zero command messages.
+Only the ping may appear in the command events and logs. This tests the
+[exclusion of handshake and heartbeat messages](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/command-logging-and-monitoring/command-logging-and-monitoring.md#L355-L362).
+The server change callback witnesses the published description wait.
+Connection use is partial evidence for two pool lifecycle waits.
+Neither a successful heartbeat nor a successful ping proves delivery
+of connection-created and connection-ready events to a pool observer.
+
 ### Private log redaction
 
 The [published redaction suite](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/command-logging-and-monitoring/logging/redacted-commands.json)
