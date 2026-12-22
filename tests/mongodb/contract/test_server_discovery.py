@@ -7,6 +7,7 @@ from urllib.parse import parse_qs, urlparse
 import contract
 import driver
 import native_links
+import obligations
 import run
 import sources
 from mongo80 import fail_points, server_discovery as model, server_faults, server_routers
@@ -26,6 +27,10 @@ class DiscoveryControls(unittest.TestCase):
         for p in self.programs:
             row = mapped[p.suite + ".json", p.index]
             self.assertEqual(row["serverFault"]["history"], p.name)
+            primary = dict(row)
+            del primary["serverFault"]
+            source = {"kind": "success", "subject": "failPoint", "path": row["serverFault"]["path"]}
+            self.assertEqual(obligations.disposition(primary, source), ("partial", "faultPlacement"))
             self.assertEqual(row["operations"][p.position], "failPoint")
             self.assertEqual(p.steps[0], replace(server_faults.actor(), rules=p.steps[0].rules))
             install, disable = (s for s in p.steps if model.CONTROL in s.rules)

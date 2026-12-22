@@ -11,7 +11,7 @@ from mongo80.terms import Long, Unsupported, Violation, check
 
 
 class SelectionOutage(unittest.TestCase):
-    def test_only_the_driver_sees_the_failed_greetings(self):
+    def test_failed_greetings_have_independent_peer_and_control_histories(self):
         compiled = set()
         for case in outage.CASES:
             plan, script = case.compile()
@@ -32,8 +32,10 @@ class SelectionOutage(unittest.TestCase):
                 if r.get("history") in compiled]
         self.assertEqual(len(rows), 4)
         for row, assertions in rows:
-            checks = [s for s in assertions["sites"] if s["status"] != "modeled"]
-            self.assertEqual([(s["subject"], s["status"]) for s in checks], [("failPoint", "partial")])
+            self.assertTrue(all(s["status"] == "modeled" for s in assertions["sites"]))
+            control, = [s for s in assertions["sites"] if s["subject"] == "failPoint"]
+            self.assertEqual(control["serverHistory"], "native-" + row["history"])
+            self.assertEqual(control["basis"], "serverInstallation")
 
     def test_unknown_state_and_operation_id_across_all_messages(self):
         for case in outage.CASES:
