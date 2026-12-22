@@ -4732,6 +4732,17 @@ passed 7 histories and 145 steps in 0.184 s. MongoDB 8.0.38 passed
 one operation id across commands. The failed bulk correlated the
 public rejection and failed command with the log.
 
+### Discovery callbacks and command log silence
+
+Contract `7ddef9bcf272007e` at `d30b5c4b5` adds the discovery and
+monitoring specification to the 1,333-document inventory. Both startup
+schedules require a successful heartbeat and the server description
+change. Only the ping appears in the command log. The two pool waits
+remain partial. All 1,263 offline tests passed. Memory passed 2
+histories and 43 steps in 0.182 s. Durable passed 2 histories and
+43 steps in 0.049 s. MongoDB 8.0.38 passed 2 histories and 43 steps
+in 0.911 s.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
