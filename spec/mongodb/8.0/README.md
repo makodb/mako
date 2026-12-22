@@ -1085,9 +1085,11 @@ collection move, cleanup metrics and the `reshard-control` cases.
 `redistribution` includes all three suites. Use a focused suite for changes
 in a deferred area. Run the default suite for checkpoint evidence.
 
-Use up to six workers for independent routers and voting groups
-alongside the foreground checks on the selected target. Give the timed
-replacements and two rejection cases first priority. At most two
+Run independent deployment groups alongside the foreground checks.
+Allow ten workers for Mako's embedded routers and six for MongoDB's
+separate server and router processes. Start timed conversions with a
+cleanup phase first, followed by other timed replacements, rejection
+controls, and groups that wait for background expiration. At most two
 workers run three-voter deployments. Each completes its entire group,
 including shutdown, before starting another. A server that misses the zone or collation
 prerequisite could spend the entire replacement interval on the command.

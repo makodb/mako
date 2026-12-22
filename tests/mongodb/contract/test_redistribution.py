@@ -77,6 +77,26 @@ class RedistributionTests(unittest.TestCase):
                              (replica.ROUTER, replica.ROUTER_INIT, 2))
             self.assertGreaterEqual(item["seconds"], 0)
 
+    def test_eight_private_clocks_and_two_expirations_can_overlap_on_mako(self):
+        timed, = contract.compile_plans("reshard-clock")
+        setup = next(run.deployments(run.selected("redistribution", None)))[1][0]
+        groups = [(replica.ROUTER, [setup, replace(timed, name=f"move{i}")]) for i in range(8)]
+        for i, rule in enumerate(("expiry.await", "sampler.purge", "count.value")):
+            probe = replace(timed, name=f"probe{i}", profile="standalone",
+                            steps=(replace(timed.steps[0], rules=(rule,)),))
+            groups.append(("standalone", [probe]))
+        rendezvous = Barrier(len(groups), timeout=10)
+
+        def evaluate(target, binary, profile, group, report, adapter):
+            rendezvous.wait()
+            report["passedHistories"] = len(group)
+
+        with patch.object(run, "run_group", evaluate):
+            report = run.evaluate_groups("durable", None, groups, None)
+        self.assertEqual(report["passedHistories"], 19)
+        self.assertEqual([item["last"] for item in report["deploymentTimes"]],
+                         [g[-1].name for _, g in groups])
+
     def test_isolated_routers_leave_the_foreground_free(self):
         groups = list(run.deployments(run.selected("redistribution", None)))
         short = next((profile, group) for profile, group in groups if not run.private_replacement(group[-1]))

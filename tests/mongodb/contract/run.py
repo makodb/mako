@@ -19,7 +19,7 @@ import log_target
 import map_observer
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
-from mongo80 import driver_helpers, transfer_handoff, transfer_restart
+from mongo80 import driver_helpers, retention, transfer_handoff, transfer_restart
 from mongo80.client import PublishedCall
 from mongo80.terms import InterruptCommit, ProcessExit, Violation, check
 from sources import CACHE
@@ -550,17 +550,25 @@ def private_replacement(plan):
 
 def evaluate_groups(target, binary, groups, adapter):
     """Overlap isolated deployments while preserving each group's schedule."""
-    long, private, voting = [], [], []
+    moves, controls, timers, private, voting = [], [], [], [], []
+    waits = {"expiry.await", "sampler.purge", *retention.WAITS}
     for i, (profile, group) in enumerate(groups):
         alone = profile in replica.ROUTED and len(group) == 2 and group[0].name == replica.SETUPS[profile]
         if any(private_replacement(h) for h in group):
             if not alone:
                 raise ValueError("long replacement requires a private router")
-            long.append(i)
+            # A timed conversion can have an additional range deletion
+            # interval. Start those clocks before the other moves.
+            if any(contract.long_replacement(h) for h in group):
+                moves.append(i)
+            else:
+                controls.append(i)
         elif alone:
             private.append(i)
         elif profile == replica.VOTERS:
             voting.append(i)
+        elif any(waits.intersection(step.rules) for h in group for step in h.steps):
+            timers.append(i)
 
     results = [empty_counts() for _ in groups]
     timings = [None] * len(groups)
@@ -576,9 +584,14 @@ def evaluate_groups(target, binary, groups, adapter):
         for i in indices:
             evaluate(i)
 
-    background = set(long + private + voting)
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        futures = [pool.submit(evaluate, i) for i in long]
+    moves.sort(key=lambda i: not any("dedicated.cleanup" in step.rules
+                                     for h in groups[i][1] for step in h.steps))
+    background = set(moves + controls + timers + private + voting)
+    # Mako hosts the router in the member process. Eight simultaneous
+    # five-minute clocks still leave two slots for short deployments.
+    # Keep the smaller pool for separate mongos and mongod processes.
+    with ThreadPoolExecutor(max_workers=10 if target in ("memory", "durable") else 6) as pool:
+        futures = [pool.submit(evaluate, i) for i in (*moves, *controls, *timers)]
         # Bound voting deployments to six data processes in total,
         # including initial elections, without reserving idle workers.
         futures.extend(pool.submit(run_voters, voting[lane::2]) for lane in range(min(2, len(voting))))
