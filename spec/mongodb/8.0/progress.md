@@ -5608,6 +5608,18 @@ connection creation and readiness, then check the socket identifier
 for checkout and return through the metadata append. The dedicated
 C metadata checks remain independent.
 
+### Published argument shapes for log filters
+
+The pinned [logging examples](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/command-logging-and-monitoring/logging/redacted-commands.json)
+supply arguments in all five network failures. The earlier numeric
+placeholder omitted them, including the required user name strings.
+Contract `46d0bbe321335d86` at `b3db36256` preserves the ordered
+fields and BSON types with inert arguments and runtime-only passwords.
+It retains all stream, redaction and counter expectations. Each target
+passed these five programs. Both Mako modes passed 273/273 histories
+and 2,377/2,377 steps. MongoDB passed 272/273 and 2,376/2,377.
+Only the grouped insertion counter remains under review in this gate.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
