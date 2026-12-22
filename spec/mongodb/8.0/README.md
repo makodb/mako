@@ -265,7 +265,10 @@ also place one collection on each member. A separate write before
 the transaction's first read from the second member detects a late
 snapshot. Four [transfer histories](interface.md#a-transfer-with-two-writers)
 write on both members, check both outcomes and repeat an acknowledged
-commit with the same transaction identity.
+commit with the same transaction identity. Four further
+[C transfers](interface.md#c-driver-transfer-across-databases) exercise
+the public transaction options, collection handles, pin, callbacks
+and fresh readback in both directions.
 
 Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite shard-transaction-recovery`
 or use `mongodb` for the independent source check. The six

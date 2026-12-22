@@ -57,7 +57,13 @@ static mongoc_transaction_opt_t *transaction_options(const bson_t *req) {
     }
     if (bson_iter_init_find(&it, req, "w")) {
         mongoc_write_concern_t *wc = mongoc_write_concern_new();
-        mongoc_write_concern_set_w(wc, bson_iter_int32(&it));
+        if (BSON_ITER_HOLDS_UTF8(&it) && !strcmp(bson_iter_utf8(&it, NULL), "majority")) {
+            mongoc_write_concern_set_wmajority(wc, 0);
+        } else if (BSON_ITER_HOLDS_INT32(&it)) {
+            mongoc_write_concern_set_w(wc, bson_iter_int32(&it));
+        } else {
+            exit(2);
+        }
         if (bson_iter_init_find(&it, req, "wtimeout")) {
             mongoc_write_concern_set_wtimeout_int64(wc, bson_iter_as_int64(&it));
         }

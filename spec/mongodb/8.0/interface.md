@@ -275,6 +275,27 @@ No reads are scheduled during commit. The
 depend on read concern. Interrupted publication, concurrent writes
 and process restarts require additional schedules.
 
+### C driver transfer across databases
+
+Use the same collection name in two databases on distinct primary
+shards. Seed one document per database before using a public session.
+Disable causal consistency so the selected snapshot level is the
+only requested read concern. Set the
+[transaction write concern](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_transaction_opts_set_write_concern.rst)
+to majority. Release the caller's concern before starting. Check
+starting state and no command or pinned router yet.
+
+Run both [public updates](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_collection_update_one.rst)
+in order, followed by two private reads. Require one match and
+one change per update. Check the selected database and router
+on both handles, session identity, first-statement concern and
+the new token on each successful callback. Match both halves of
+each callback pair by request ID. On the terminal call check the
+latest token and write concern. Repeat a successful commit with
+the retry timeout. Check state and router pin after each terminal
+call. Destroy the session and read both balances independently.
+Run both directions with commit or abort.
+
 ### Recovery of a two-shard transfer
 
 The [restart schedules](mongo80/shard_transactions.py) reuse both

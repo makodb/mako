@@ -42,7 +42,7 @@ class TransactionClient(SessionClient):
     def begin(self, *, level=None, w=1, timeout=None, max_commit=None):
         require(self.active is not None, "active session required")
         require(level in (None, "local", "majority", "snapshot"), "unsupported read level")
-        require(w is None and timeout is None or type(w) is int and w in (0, 1),
+        require(w is None and timeout is None or type(w) is int and w in (0, 1) or w == "majority",
                 "unsupported acknowledgment level")
         options = {} if w is None else {"w": w}
         if level:

@@ -1,11 +1,13 @@
 """Router transactions on private databases with known primary shards."""
 
+from copy import deepcopy
 from dataclasses import replace
 
 from . import owners, replica, routed_txn, routing, transactions
-from .client import simple_commands
+from .client import Client, simple_commands
 from .model import Model
 from .terms import Bind, Kind, Ref, require
+from .transaction_client import TransactionClient
 
 
 SUITE = "shard-transactions"
@@ -20,6 +22,9 @@ PUBLISH = "owners.two_decision"
 REPEAT = "owners.repeat_decision"
 RESTORE = "owners.reopen_transfer"
 RETRY = "owners.recover_commit"
+OPTIONS = "client.transfer_concerns"
+BODY = "client.transfer_statements"
+END = "client.transfer_decision"
 
 
 def statement(m, owner, request, position, rule=STATEMENT):
@@ -197,5 +202,57 @@ def client(commit):
     return replace(base, name="driver-participant-" + db, steps=tuple(steps), profile=replica.SHARDS)
 
 
+def client_transfer(first, commit):
+    require(first in (routing.SHARD, owners.SHARD) and type(commit) is bool, "transfer choices")
+    second = owners.SHARD if first == routing.SHARD else routing.SHARD
+    name = "pair_" + first + ("_save" if commit else "_undo")
+    dbs = ["route_driver_" + name + "_" + shard for shard in (first, second)]
+    c = TransactionClient(name, start=False)
+    committed = {}
+    for db, shard in zip(dbs, (first, second), strict=True):
+        _, assign = owners.assignment(db, shard)
+        c.calls.extend(simple_commands(name, "client.owners_assign", [assign]).steps)
+        seed = Client(c.name)
+        seed.insert([{"_id": 1, "balance": 10}])
+        c.calls.extend(owners.in_database(seed.calls, db))
+        committed[db] = seed.data
+
+    def mark(call, rule):
+        return replace(call, rules=(*call.rules, rule))
+
+    c.start(causalConsistency=False)
+    routed_txn.owner(c, False)
+    c.begin(level="snapshot", w="majority")
+    c.calls[-1] = mark(c.calls[-1], OPTIONS)
+    c.inspect()
+    routed_txn.owner(c, False)
+    private = deepcopy(committed)
+    for i, (db, change) in enumerate(zip(dbs * 2, (-3, 3, None, None), strict=True), 1):
+        c.data = private[db]
+        if change is None:
+            c.find({}, sort={"_id": 1})
+        else:
+            c.update({"_id": 1}, {"$inc": {"balance": change}})
+        private[db] = c.data
+        token = Ref("transferToken" + str(i), Kind.DOCUMENT)
+        call, = owners.in_database([c.calls.pop()], db)
+        c.calls.append(mark(routed_txn.observe(call, i, i == 1, token=token), BODY))
+        routed_txn.owner(c, True)
+    for i in range(5, 7 if commit else 6):
+        c.complete(commit)
+        c.calls[-1] = mark(routed_txn.observe(c.calls[-1], i, use=token), END)
+        c.inspect()
+        routed_txn.owner(c, commit)
+    c.end()
+    for db in dbs:
+        reader = Client(c.name)
+        reader.data = (private if commit else committed)[db]
+        reader.find({}, sort={"_id": 1})
+        read, = owners.in_database(reader.calls, db)
+        c.calls.append(mark(read, BODY))
+    return replace(c.finish(), profile=replica.SHARDS)
+
+
 def clients():
-    return [client(commit) for commit in (True, False)]
+    return ([client_transfer(first, commit) for first in (routing.SHARD, owners.SHARD)
+             for commit in (True, False)] + [client(commit) for commit in (True, False)])

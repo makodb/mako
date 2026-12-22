@@ -15,7 +15,7 @@ class ShardTransactions(unittest.TestCase):
     def test_owner_and_session_boundaries(self):
         plans = contract.compile_plans(model.SUITE)
         self.assertEqual(plans[0], owners.bootstrap())
-        self.assertEqual(len(plans), 17)
+        self.assertEqual(len(plans), 21)
         self.assertEqual(list(run.deployments(plans)), [(replica.SHARDS, plans)])
         for plan in plans[1:]:
             self.assertEqual(run.selected(model.SUITE, plan.name), [plans[0], plan])
@@ -172,6 +172,37 @@ class ShardTransactions(unittest.TestCase):
                         steps[:i] + [replace(steps[i], preserve=("session1",))] + steps[i+1:]):
             with self.assertRaises(ValueError):
                 contract.validate([replace(h, steps=tuple(changed))], contract.rulebook())
+
+    def test_public_transfer_binds_both_databases_and_the_last_token(self):
+        for first in (routing.SHARD, owners.SHARD):
+            for commit in (False, True):
+                plan = model.client_transfer(first, commit)
+                start, = [s for s in plan.steps if model.OPTIONS in s.rules]
+                self.assertEqual(start.request["w"], "majority")
+                self.assertEqual(start.request["level"], "snapshot")
+                self.assertEqual(start.expect.fields["events"], [])
+                a, b, c, d, outside_a, outside_b = [s for s in plan.steps if model.BODY in s.rules]
+                self.assertEqual(a.request["collection"], b.request["collection"])
+                self.assertNotEqual(a.request["database"], b.request["database"])
+                self.assertTrue(a.request["database"].endswith("_" + first))
+                for write in (a, b):
+                    response = write.expect.fields["reply"].fields
+                    self.assertEqual([response[k] for k in ("matchedCount", "modifiedCount")], [1, 1])
+                self.assertEqual([s.expect.fields["rows"][0]["balance"] for s in (c, d)], [7, 13])
+                self.assertEqual([s.expect.fields["rows"][0]["balance"] for s in (outside_a, outside_b)],
+                                 [7, 13] if commit else [10, 10])
+                saved = d.expect.fields["routerEvents"][1].fields["recoveryToken"]
+                complete = [s for s in plan.steps if model.END in s.rules]
+                self.assertEqual(len(complete), 2 if commit else 1)
+                for i, s in enumerate(complete):
+                    event, = s.expect.fields["events"]
+                    self.assertEqual(event["database"], "admin")
+                    fields = event["command"].fields
+                    self.assertEqual(fields["recoveryToken"].name, saved.name)
+                    self.assertEqual(fields["writeConcern"]["w"], "majority")
+                    self.assertEqual(fields["txnNumber"], Long(1))
+                    self.assertEqual("wtimeout" in fields["writeConcern"], bool(i))
+                    self.assertEqual(s.expect.fields["routerEvents"][0]["server"], routed_txn.SERVER)
 
     def test_public_router_observations_and_terminal_database(self):
         for plan in contract.compile_plans(model.SUITE)[-2:]:
