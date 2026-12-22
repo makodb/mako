@@ -32,6 +32,7 @@ from mongo80 import maintenance
 from mongo80 import index_quorum
 from mongo80 import live_quorum
 from mongo80 import concern_catalog, concern_errors, concern_files, gridfs, grid_retries
+from mongo80 import driver_helpers
 from mongo80 import overload, overload_txn, retry_batches, retry_client_bulk, retry_writes
 from mongo80 import grid_client, grid_ids, runner_grid
 from mongo80 import node_admin
@@ -260,7 +261,8 @@ def validate_rules(data, commands, files, reviews, *, limits=None, docs=None, dr
                     or "drivers" not in domains or (fail_points.CONFIGURE in rule["commands"] and
                         not any(c.startswith(sources.FAIL_COMMAND + "#") for c in rule["evidence"]))):
                 raise ValueError(f"invalid driver control authority for {key}")
-        elif "witness" in rule and (rule["witness"] not in ("driver-model", "pool-events") or rule["layer"] != "client"
+        elif "witness" in rule and (rule["witness"] not in ("driver-model", "pool-events", driver_helpers.SUITE)
+                                    or rule["layer"] != "client"
                                     or "sourceReview" in rule):
             raise ValueError(f"invalid witness profile for {key}")
         if not controls and required[rule["layer"]] not in domains:
@@ -1252,15 +1254,19 @@ def pool_programs(rules, suite="pool-events"):
     from mongo80 import pool_supplement
     programs = (pool_faults.histories() if suite == pool_faults.SUITE
                 else pool_events.histories() + pool_supplement.histories())
+    return public_programs(rules, suite, programs)
+
+
+def public_programs(rules, suite, programs):
     active = set()
     for program in programs:
         step, = program.steps
         for key in step.rules:
             if rules[key].get("witness") != suite or step.command not in rules[key]["commands"]:
-                raise ValueError("unregistered CMAP rule " + key)
+                raise ValueError("unregistered supplemental driver rule " + key)
             active.add(key)
     if active != {k for k, r in rules.items() if r.get("witness") == suite}:
-        raise ValueError("unwitnessed CMAP rule")
+        raise ValueError("unwitnessed supplemental driver rule")
     return programs
 
 
@@ -1932,10 +1938,12 @@ def _suites():
               for c in api_peer.CASES if c.suite}
     pools = pool_programs(rules)
     controlled = pool_programs(rules, pool_faults.SUITE)
+    helpers = public_programs(rules, driver_helpers.SUITE, driver_helpers.histories())
     native = native_programs(rules, programs)
     targets = native_programs(rules, programs, server_routers)
     discovery = native_programs(rules, programs, server_discovery)
-    deployed = {p.name: p.profile for p in plans + clients + storage + pools + native + targets + discovery + controlled}
+    deployed = {p.name: p.profile for p in
+                plans + clients + storage + pools + native + targets + discovery + controlled + helpers}
     unified.validate_links(sources.rows("unified"), deployed, peers, guards)
     # Focused iteration uses the same steps and predicates as the full run.
     # Keep clock-dependent read workloads, background purges and restarts
@@ -1955,6 +1963,7 @@ def _suites():
             server_faults.SUITE: native, server_routers.SUITE: targets,
             server_discovery.SUITE: discovery,
             pool_faults.SUITE: controlled,
+            driver_helpers.SUITE: helpers,
             "schema": schema_wire + schema_clients + [schema_restart],
             "text-search": text_wire + text_clients + [text_restart],
             "map-reduce": mapreduce_wire + mapreduce_clients + [mapreduce_restart],
@@ -2162,6 +2171,7 @@ def coverage(details=False, command=None):
               "driverModel": driver_cases(registry),
               "poolEvents": {p.name: p.profile for p in compile_plans("pool-events")},
               "poolFaults": {p.name: p.profile for p in compile_plans(pool_faults.SUITE)},
+              "driverHelpers": {p.name: p.profile for p in compile_plans(driver_helpers.SUITE)},
               "testCommands": {p.name: p.profile for p in compile_plans(fail_points.SUITE)},
               "serverFaults": {p.name: p.profile for p in compile_plans(server_faults.SUITE)
                                if type(p) is server_faults.Native},

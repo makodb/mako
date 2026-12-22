@@ -39,6 +39,7 @@ class SuiteTests(unittest.TestCase):
         suites = contract._suites()
         full = {h.name: h for h in suites["all"]}
         import native_links
+        from mongo80 import driver_helpers
         from mongo80 import fail_points, pool_faults, pool_supplement, server_discovery, server_faults, server_routers
         observers = {h.name: h for h in pool_events.histories() + pool_supplement.histories()}
         self.assertTrue(full.keys().isdisjoint(observers))
@@ -61,12 +62,16 @@ class SuiteTests(unittest.TestCase):
         self.assertTrue((full.keys() | observers.keys() | controls.keys() | native.keys()
                          | routers.keys() | discovery.keys()).isdisjoint(controlled))
         self.assertCountEqual(controlled.keys(), [p.name for p in suites[pool_faults.SUITE]])
+        helpers = {p.name: p for p in driver_helpers.histories()}
+        self.assertTrue(all(helpers.keys().isdisjoint(registry) for registry in
+                            (full, observers, controls, native, routers, discovery, controlled)))
+        self.assertCountEqual(helpers, [p.name for p in suites[driver_helpers.SUITE]])
         self.assertEqual(len(full), len(suites["all"]))
         for name, plans in suites.items():
             with self.subTest(suite=name):
                 self.assertTrue(plans)
                 self.assertEqual(len({h.name for h in plans}), len(plans))
-                registry = {"pool-events": observers, fail_points.SUITE: controls,
+                registry = {"pool-events": observers, fail_points.SUITE: controls, driver_helpers.SUITE: helpers,
                             server_faults.SUITE: native, server_routers.SUITE: routers,
                             server_discovery.SUITE: discovery, pool_faults.SUITE: controlled}.get(name, full)
                 for h in plans:

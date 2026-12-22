@@ -5243,10 +5243,21 @@ The ID path uses the C bucket and stream APIs. The [pinned runner](https://githu
 skips the optional by-name helper. Exercise the equivalent lookup on
 the public GridFS file handle with `mongoc_gridfs_find_one_with_opts`,
 check the selected id, then read with `mongoc_gridfs_file_readv`.
-Record the by-name result as partial. Client construction with retries
-disabled and fault installation also have partial credit. The client
-options and transport effects are tested independently of the unified
-runner and server failpoint administration.
+This C composition is partial evidence for a by-name operation.
+The [public helper programs](mongo80/driver_helpers.py) use
+the [single-call API](https://github.com/mongodb/mongo-python-driver/blob/4.20.3/gridfs/synchronous/grid_file.py#L976-L1024)
+for each published by-name result or error. Require the exact returned
+bytes on success. For a terminal failure check the error and require
+an empty destination. Capture every started command in the operation
+window, including the metadata query and any retry. A chunk read is
+allowed only after a successful metadata lookup.
+
+For the four disabled cases create a second client, database and
+bucket after the default entities. Check each client's retry setting.
+Use the designated client for installation, the download and cleanup.
+Check the exact number of server entries. The primary C programs
+retain the independent event and installation obligations. See the
+[driver helper suite](README.md#driver-helpers).
 
 Four additional schedules use three files with the same name inserted
 out of date order. For [revision](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/gridfs/gridfs-spec.md#L825-L831)

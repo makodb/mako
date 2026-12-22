@@ -157,6 +157,8 @@ def example_path(name):
 
 
 def extract(root, docs, examples, *, sites=None):
+    import helper_links
+    helpers = dict(helper_links.registered())
     import published_pool_events
     controls = published_pool_events.installed()
     import native_links
@@ -215,12 +217,17 @@ def extract(root, docs, examples, *, sites=None):
             if observer is not None:
                 row["poolObserver"], _ = pool_links.describe(observer, row, data)
             native_links.extract(row, data)
+            helper = helpers.pop((row["suite"], i), None)
+            if helper is not None:
+                row["publicHelper"], _ = helper_links.describe(row, helper, data)
             controlled = controls.pop((row["suite"], i), None)
             if controlled is not None:
                 row["poolFault"] = published_pool_events.installation(row, controlled, data)
             if sites is not None:
                 sites.append(obligations.extract(row, test, located))
             yield row
+    if helpers:
+        raise ValueError("public helpers without a source case")
     if controls:
         raise ValueError("pool controls without a source case")
     if audits:
@@ -229,6 +236,7 @@ def extract(root, docs, examples, *, sites=None):
 
 def validate_links(rows, deployed, peers, guards=None):
     """A published case can point only to a real plan on an admitted profile."""
+    import helper_links
     import native_links
     import pool_links
     observers = pool_links.registered()
@@ -243,6 +251,7 @@ def validate_links(rows, deployed, peers, guards=None):
     for row in rows:
         observer = observers.get((row.get("suite"), row.get("testIndex")))
         pool_links.validate(row, observer, deployed, peers)
+        helper_links.validate(row, deployed, peers)
         native_links.validate(row, native.get((row.get("suite"), row.get("testIndex"))), deployed, peers)
         controlled = controls.get((row.get("suite"), row.get("testIndex")))
         if controlled is not None:

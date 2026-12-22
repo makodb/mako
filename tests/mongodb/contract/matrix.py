@@ -351,6 +351,9 @@ def markdown(report):
     yield (f"The [pool fault suite](README.md#pool-faults) observes {len(report['poolFaults'])} "
            "pool programs under installed server faults. Its public callbacks come from the Python observer.")
     yield ""
+    yield (f"The [driver helper suite](README.md#driver-helpers) adds {len(report['driverHelpers'])} "
+           "public API programs. The C driver retains its own verdict and capability limits.")
+    yield ""
     yield (f"The separate [pool event suite](README.md#pool-events) covers {len(report['poolEvents'])} "
            "published cases with a second driver. Run it explicitly. The default deployment "
            "and libmongoc totals exclude those programs.")

@@ -23,9 +23,10 @@ def prepare(offline):
     sys.path[:0] = paths
     try:
         import pymongo
+        import gridfs
         import bson
         import dns
-        for module, path in ((pymongo, paths[0]), (bson, paths[0]), (dns, paths[1])):
+        for module, path in ((pymongo, paths[0]), (gridfs, paths[0]), (bson, paths[0]), (dns, paths[1])):
             if not module.__file__.startswith(path + "/"):
                 raise ValueError("unexpected pool driver import")
         if (pymongo.has_c() or bson.has_c() or pymongo.version != wheels[0]["version"]
@@ -370,12 +371,12 @@ def election(ports, req):
 
 
 class Control:
-    """Admin traffic stays on the separate setup client."""
+    """Admin traffic stays on the client designated by the source operation."""
 
-    def __init__(self, setup, request, log):
+    def __init__(self, setup, request, log=None):
         self.setup = setup
         self.request = request
-        self.started = log.started
+        self.started = log.started if log else None
         self.results = {}
 
     def enable(self, active):

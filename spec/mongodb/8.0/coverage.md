@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `fa225ded290ea7cb`. Regenerate with `coverage --matrix`.
+Snapshot `d120e8d29ab14510`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 144 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -498,6 +498,8 @@ The [discovery fault suite](README.md#discovery-faults) runs 26 pool programs wi
 
 The [pool fault suite](README.md#pool-faults) observes 17 pool programs under installed server faults. Its public callbacks come from the Python observer.
 
+The [driver helper suite](README.md#driver-helpers) adds 19 public API programs. The C driver retains its own verdict and capability limits.
+
 The separate [pool event suite](README.md#pool-events) covers 28 published cases with a second driver. Run it explicitly. The default deployment and libmongoc totals exclude those programs.
 
 The 435 unified files contain 1629 cases and 3890 operation nodes, including callbacks and thread bodies. Candidate means the published requirements admit an ordinary single, replica or sharded 8.0 deployment. Conditional cases require a different topology or additional settings. A source audit checks selected assertions against the model offline. Named history counts audited cases linked to a deployment or a synthetic peer. A link records an executable obligation, independent of its verdict. See [the case index](README.md#published-driver-cases) for scope and source links.
@@ -536,16 +538,16 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 
 | Kind | Sites | Modeled | Partial | Open | Gated | Ignored |
 |---|---|---|---|---|---|---|
-| success | 2269 | 1324 | 9 | 0 | 936 | 0 |
-| result | 921 | 486 | 22 | 0 | 413 | 0 |
-| error | 698 | 328 | 18 | 0 | 352 | 0 |
+| success | 2269 | 1328 | 5 | 0 | 936 | 0 |
+| result | 921 | 499 | 9 | 0 | 413 | 0 |
+| error | 698 | 332 | 14 | 0 | 352 | 0 |
 | ignored | 2 | 0 | 0 | 0 | 0 | 2 |
 | eventGroups | 1201 | 679 | 0 | 0 | 522 | 0 |
 | events | 2953 | 1503 | 0 | 0 | 1450 | 0 |
 | expectLogMessages | 50 | 44 | 0 | 0 | 6 | 0 |
 | messages | 144 | 123 | 0 | 0 | 21 | 0 |
 | outcome | 467 | 322 | 1 | 0 | 144 | 0 |
-| Total | 8705 | 4809 | 50 | 0 | 3844 | 2 |
+| Total | 8705 | 4830 | 29 | 0 | 3844 | 2 |
 
 | Suite group | Sites | Modeled | Partial | Open | Gated | Ignored |
 |---|---|---|---|---|---|---|
@@ -563,7 +565,7 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 | load_balancers | 492 | 2 | 0 | 0 | 489 | 1 |
 | mongodb-handshake | 8 | 8 | 0 | 0 | 0 | 0 |
 | read_write_concern | 70 | 55 | 5 | 0 | 10 | 0 |
-| retryable_reads | 618 | 181 | 21 | 0 | 416 | 0 |
+| retryable_reads | 618 | 202 | 0 | 0 | 416 | 0 |
 | retryable_writes | 497 | 220 | 0 | 0 | 277 | 0 |
 | server_discovery_and_monitoring | 534 | 431 | 0 | 0 | 103 | 0 |
 | server_selection | 64 | 59 | 0 | 0 | 5 | 0 |
@@ -571,7 +573,7 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 | transactions | 715 | 682 | 1 | 0 | 32 | 0 |
 | unified | 312 | 289 | 1 | 0 | 21 | 1 |
 | versioned_api | 145 | 145 | 0 | 0 | 0 | 0 |
-| Total | 8705 | 4809 | 50 | 0 | 3844 | 2 |
+| Total | 8705 | 4830 | 29 | 0 | 3844 | 2 |
 
 ## C driver entry points
 

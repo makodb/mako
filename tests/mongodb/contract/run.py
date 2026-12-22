@@ -18,6 +18,7 @@ import driver
 import log_target
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
+from mongo80 import driver_helpers
 from mongo80.terms import ProcessExit, Violation, check
 from sources import CACHE
 import targets
@@ -49,7 +50,7 @@ def selected(suite, case):
     if not plans:
         raise ValueError(f"no such history {case}")
     for model in (server_faults, server_routers):
-        if (suite in (model.SUITE, server_discovery.SUITE, pool_faults.SUITE)
+        if (suite in (model.SUITE, server_discovery.SUITE, pool_faults.SUITE, driver_helpers.SUITE)
                 and any(p.profile == model.PROFILE for p in plans)
                 and not any(p.name == model.INIT for p in plans)):
             plans = [model.bootstrap(), *plans]
@@ -103,6 +104,13 @@ def execute(target, plans, deployment, report, adapter):
                         test.check(index, step)
                         passed.update(step.rules)
                         report["passedSteps"] += 1
+            elif type(plan) is driver_helpers.Program:
+                import helper_target
+                index = 1
+                port = deployment.router_port if routed else deployment.port
+                check(step.expect, helper_target.observe(port, plan), env, "helper")
+                passed.update(step.rules)
+                report["passedSteps"] += 1
             elif type(plan) is pool_events.Program:
                 import pool_target
                 index = 1
@@ -299,9 +307,10 @@ def deployment_groups(plans):
         group = [p for p in plans if p.profile == profile]
         if profile in (server_faults.PROFILE, server_routers.PROFILE):
             model = server_faults if profile == server_faults.PROFILE else server_routers
-            if any(type(p) is pool_events.Program for p in group):
-                if group[0] != model.bootstrap() or any(p not in pool_faults.histories() for p in group[1:]):
-                    raise ValueError("invalid private pool fault schedule")
+            if any(type(p) in (pool_events.Program, driver_helpers.Program) for p in group):
+                allowed = pool_faults.histories() + driver_helpers.histories()
+                if group[0] != model.bootstrap() or any(p not in allowed for p in group[1:]):
+                    raise ValueError("invalid private driver fault schedule")
                 for program in group[1:]:
                     yield profile, [group[0], program]
                 continue
@@ -399,7 +408,7 @@ def deployment_groups(plans):
                 continue
             shared, private = [], []
             for plan in rest:
-                isolated = type(plan) is pool_events.Program or any(
+                isolated = type(plan) in (pool_events.Program, driver_helpers.Program) or any(
                     step.command in replica.PRIVATE_COMMANDS for step in plan.steps)
                 (private if isolated else shared).append(plan)
             if shared or not private:
@@ -412,7 +421,7 @@ def deployment_groups(plans):
                    "fsyncUnlock", "currentOp", "profile", "autoCompact", "setFeatureCompatibilityVersion",
                    "dropConnections"}
         for plan in group:
-            if type(plan) is pool_events.Program or any(s.command in private for s in plan.steps):
+            if type(plan) in (pool_events.Program, driver_helpers.Program) or any(s.command in private for s in plan.steps):
                 if shared:
                     yield profile, shared
                     shared = []
@@ -551,9 +560,10 @@ def run(args):
         if any(plan.profile in server_routers.ROUTED for plan in plans):
             router = targets.mongodb_binary(args.offline, "mongos") if args.target == "mongodb" else binary
             report["routerBinarySHA256"] = targets.binary_id(router)
-        if any(type(h) is pool_events.Program for h in plans):
+        if any(type(h) in (pool_events.Program, driver_helpers.Program) for h in plans):
             import pool_target
-            report["poolObserver"] = pool_target.prepare(args.offline)
+            identity = "helperDriver" if args.suite == driver_helpers.SUITE else "poolObserver"
+            report[identity] = pool_target.prepare(args.offline)
         adapter = None
         if any("api" in h.steps[0].request for h in plans):
             adapter = driver.compile_adapter(tools, args.offline)

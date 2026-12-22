@@ -252,6 +252,20 @@ Eight [recovery programs](interface.md#pool-clear-counts-during-recovery)
 also count public notifications. Use `pool-events` for the fault-free
 streaming case and the independent relay observations.
 
+### Driver helpers
+
+Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite driver-helpers`.
+Choose `durable` or `mongodb` for an independent run. This suite
+uses the same verified Python archives as [pool events](#pool-events).
+Each [GridFS download](interface.md#metadata-retries-and-file-revisions)
+has its own replica. Programs with a server control use a private test
+process. Run `--offline` once all sources and drivers are cached.
+
+The inventory links each operation to its helper history and retains
+the primary C history. A passing helper can establish the result of
+one published operation even if the C driver offers only the underlying
+steps. Report these results separately from C API coverage.
+
 ### Pool events
 
 Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite pool-events`

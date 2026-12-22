@@ -1,0 +1,83 @@
+from copy import deepcopy
+from dataclasses import replace
+import unittest
+
+import contract
+import helper_links
+import helper_target
+import obligations
+import run
+import sources
+from mongo80 import driver_helpers as model, grid_retries, server_faults
+from mongo80.terms import Binary, Violation, check
+
+
+class DriverHelpers(unittest.TestCase):
+    def test_independent_private_process_per_download(self):
+        plans = contract.compile_plans(model.SUITE)
+        groups = list(run.deployments(run.selected(model.SUITE, None)))
+        self.assertEqual(len(groups), len(plans))
+        self.assertCountEqual([g[-1].name for _, g in groups], [h.name for h in plans])
+        downloads = [p for p in plans if p.suite.startswith(grid_retries.SUITE)]
+        self.assertEqual(len(downloads), 19)
+        for profile, group in groups:
+            program = group[-1]
+            if program not in downloads:
+                continue
+            self.assertEqual(len(group), 2)
+            if profile == server_faults.PROFILE:
+                self.assertEqual(group[0], server_faults.bootstrap())
+                self.assertEqual(program.steps[0].request["off"], server_faults.OFF)
+            else:
+                self.assertEqual(profile, "replica")
+                self.assertNotIn("install", program.steps[0].request)
+            with self.assertRaises(ValueError):
+                helper_target.observe(1, replace(program, index=999))
+
+    def test_public_operation_never_credits_the_c_composition_or_control(self):
+        total, disabled = 0, 0
+        for row, entry in zip(sources.rows("unified"), sources.rows("assertions"), strict=True):
+            if not row["suite"].startswith(grid_retries.SUITE) or "publicHelper" not in row:
+                continue
+            fallback = {k: v for k, v in row.items() if k != "publicHelper"}
+            for site in entry["sites"]:
+                if site.get("basis") != "publicHelper":
+                    self.assertNotIn("helperHistory", site)
+                    continue
+                total += 1
+                disabled += int(site["subject"] == "createEntities")
+                self.assertIn(site["subject"], ("createEntities", "downloadByName"))
+                self.assertEqual(site["helperHistory"], row["publicHelper"]["history"])
+                self.assertNotEqual(site["helperHistory"], row["history"])
+                self.assertEqual(obligations.disposition(fallback, site)[0], "partial")
+                wrong = deepcopy(entry)
+                wrong["sites"][entry["sites"].index(site)]["helperHistory"] = row["history"]
+                with self.assertRaises(ValueError):
+                    obligations.check_case(row, wrong)
+            other = deepcopy(row)
+            other["publicHelper"]["paths"].clear()
+            with self.assertRaises(ValueError):
+                helper_links.selected(other)
+        self.assertEqual((total, disabled), (21, 4))
+
+    def test_no_partial_bytes_or_chunk_read_after_terminal_failure(self):
+        for case in model.grid_cases():
+            step, = model.download(case).steps
+            expect = step.expect
+            success = case.count == 0 or case.enabled and case.count == 1
+            check(expect["bytes"], Binary(b"\x11" if success else b""), {})
+            with self.assertRaises(Violation):
+                check(expect["bytes"], Binary(b"\x11\x11"), {})
+            self.assertEqual([e["command"].fields["find"] for e in expect["events"]],
+                             ["fs.files"] * (1 + int(case.enabled and bool(case.count))) + ["fs.chunks"] * success)
+            if not case.enabled:
+                with self.assertRaises(Violation):
+                    check(expect["clients"], [False], {})
+                with self.assertRaises(Violation):
+                    check(expect["clients"], [True, True], {})
+            if case.count:
+                env = {}
+                check(expect["install"], {"ok": 1, "count": 9}, env)
+                check(expect["off"], {"ok": 1, "count": 9 + case.count}, env)
+                with self.assertRaises(Violation):
+                    check(expect["off"], {"ok": 1, "count": 9}, env)

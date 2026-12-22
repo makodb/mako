@@ -27,6 +27,11 @@ def disposition(row, site):
         return "gated", None
     if not row.get("history"):
         return "open", None
+    if "publicHelper" in row and site["path"] in row["publicHelper"]["paths"]:
+        import helper_links
+        if (kind, subject) != helper_links.selected(row)[site["path"]]:
+            raise ValueError("wrong operation for public helper")
+        return "modeled", "publicHelper"
     if "serverFault" in row and site["path"] == row["serverFault"]["path"]:
         import native_links
         if row["serverFault"] != native_links.binding(row) or (kind, subject) != ("success", native_links.operation(row)):
@@ -520,6 +525,8 @@ def extract(row, test, located):
             site["basis"] = audit
         if audit in ("poolEvents", "driverLogs"):
             site["observerHistory"] = row["poolObserver"]["history"]
+        if audit == "publicHelper":
+            site["helperHistory"] = row["publicHelper"]["history"]
         if audit == "serverInstallation":
             site["serverHistory"] = row.get("serverFault", row.get("poolFault"))["history"]
         sites.append(site)
@@ -623,6 +630,11 @@ def check_case(row, entry):
                 raise ValueError("missing public CMAP witness")
         elif "observerHistory" in site:
             raise ValueError("unexpected public CMAP witness")
+        if audit == "publicHelper":
+            if site.get("helperHistory") != row["publicHelper"]["history"]:
+                raise ValueError("missing public helper witness")
+        elif "helperHistory" in site:
+            raise ValueError("unexpected public helper witness")
         if audit == "serverInstallation":
             if site.get("serverHistory") != row.get("serverFault", row.get("poolFault"))["history"]:
                 raise ValueError("missing server installation witness")
@@ -632,6 +644,10 @@ def check_case(row, entry):
         raise ValueError("missing server control operation")
     if "poolFault" in row and ("serverFault" in row or not set(row["poolFault"]["paths"]).issubset(paths)):
         raise ValueError("missing or ambiguous pool control operation")
+    if "publicHelper" in row:
+        import helper_links
+        if not set(helper_links.selected(row)).issubset(paths):
+            raise ValueError("unaccounted public helper witness")
     if "poolObserver" in row:
         import pool_links
         if not set(pool_links.selected(row)).issubset(paths):

@@ -91,14 +91,14 @@ for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
-On contract `fa225ded290ea7cb`, all 910 ordinary 8.0 candidates and four conditional
+On contract `d120e8d29ab14510`, all 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
 selection and load balancer options on ordinary endpoints have an
 initial mapping. Live load balancing remains a separate profile.
-Of 8,705 individual assertion sites, 4,809 have a complete source mapping,
-50 have a partial check, zero are open, 3,844 are gated and two explicitly
+Of 8,705 individual assertion sites, 4,830 have a complete source mapping,
+29 have a partial check, zero are open, 3,844 are gated and two explicitly
 ignore both result and error. These numbers measure traceability.
 An execution verdict belongs to a specific contract, adapter and profile.
 
@@ -130,6 +130,11 @@ An execution verdict belongs to a specific contract, adapter and profile.
    composed operation, such as [download by filename](../../spec/mongodb/8.0/interface.md#metadata-retries-and-file-revisions).
    Keep missing optional helpers, unavailable event streams and gated
    deployments visible.
+
+   The [driver helper suite](../../spec/mongodb/8.0/README.md#driver-helpers)
+   separately checks 17 by-name downloads and four disabled-retry
+   clients across 19 programs. All 202 applicable retryable-read
+   assertions now have a source mapping. Another 416 remain gated.
 
    All 58 ordinary logging and monitoring cases have a named witness.
    Among the 319 assertion sites in this family, 270 have a full
