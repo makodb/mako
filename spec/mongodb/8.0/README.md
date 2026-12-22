@@ -999,6 +999,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite own
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite owners --case owners_restart
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite owner-changes
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite dedicated-config --offline
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite dedicated-load --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite dedicated-writes --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite jumbo --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite collection-move --case move_cancel
@@ -1212,6 +1213,9 @@ Run `owners` for placement and `owner-changes` for empty primary moves
 and shard draining. Use `dedicated-config` to [convert and restore a config shard](interface.md#conversion-to-a-dedicated-config-server)
 with another shard holding the application data. Durable runs also
 interrupt the drain and reopen the dedicated deployment.
+Use `dedicated-load` to [drain a populated config shard](interface.md#draining-unsharded-collections-from-config).
+For a fast check, select `--case dedicated_load_drop`. Movement takes
+at least five minutes and has its own fresh two-shard deployment.
 Use `dedicated-writes` to check the [address map and first assignments](interface.md#first-writes-with-a-dedicated-config-server)
 when config stores only cluster metadata.
 Use `jumbo` to [mark, clear and relabel an indivisible range](interface.md#clearing-an-indivisible-range)

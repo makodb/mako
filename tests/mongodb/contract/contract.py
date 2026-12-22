@@ -19,7 +19,7 @@ sys.path.insert(0, str(sources.SPEC))
 from mongo80.histories import histories, storage_histories
 from mongo80 import bit_cases, date_cases, placement_cases, projection_cases, range_cases, routing
 from mongo80 import client_errors, client_lifetime, database_api, refinement
-from mongo80 import dedicated, dedicated_writes, jumbo, redistribution
+from mongo80 import dedicated, dedicated_load, dedicated_writes, jumbo, redistribution
 from mongo80 import commit_counts, pin_statements, pinning, routed_txn, routing_admin
 from mongo80 import schema_cases
 from mongo80 import fulltext_cases
@@ -414,6 +414,7 @@ def paired_schedules(layer):
     """Regenerate the permitted schedules once independently of the submitted plans."""
     if layer == "wire":
         return (*owners.histories(), owners.recovery(), *dedicated.histories(), *dedicated.recovery(),
+                *dedicated_load.histories(), *dedicated_load.recovery(),
                 *dedicated_writes.histories(), dedicated_writes.recovery(), *jumbo.histories(), *jumbo.mixed(),
                 *jumbo.recovery(),
                 *shard_transactions.histories(),
@@ -1052,6 +1053,7 @@ def validate(plans, rules, layer="wire"):
             if layer != "wire" or plan not in (routing_admin.registration(), routing_admin.dedicated(),
                                                owners.bootstrap(), owners.drain(), owners.drain(paused=True),
                                                *dedicated.histories(), *dedicated.recovery(),
+                                               *dedicated_load.histories(), *dedicated_load.recovery(),
                                                *dedicated_writes.histories(), dedicated_writes.recovery(),
                                                transfer_handoff.bootstrap()):
                 raise ValueError("invalid private cluster maintenance schedule")
@@ -1143,6 +1145,7 @@ def validate(plans, rules, layer="wire"):
                 if replica_restart and plan not in (query_settings.recovery(), oplog.recovery(),
                                                      oplog.recovery(flush=True), cluster_parameters.recovery(),
                                                      session_store.synced(True), owners.recovery(),
+                                                     *dedicated_load.recovery(),
                                                      *dedicated.recovery(), dedicated_writes.recovery(), *jumbo.recovery(),
                                                      *shard_transactions.recovery(), *interrupted_commits(),
                                                      collection_move.move(restart=True), partition_reduce.history(reopen=True)):
@@ -1701,6 +1704,8 @@ def _suites():
     plans.extend(owners_wire)
     conversions = dedicated.histories()
     plans.extend(conversions)
+    loaded = dedicated_load.histories()
+    plans.extend(loaded)
     first_writes = dedicated_writes.histories()
     plans.extend(first_writes)
     jumbo_wire = [*jumbo.histories(), *jumbo.mixed()]
@@ -1777,6 +1782,8 @@ def _suites():
     storage.append(owner_restart)
     conversion_restarts = dedicated.recovery()
     storage.extend(conversion_restarts)
+    loaded_restarts = dedicated_load.recovery()
+    storage.extend(loaded_restarts)
     first_restart = dedicated_writes.recovery()
     storage.append(first_restart)
     jumbo_restart = jumbo.recovery()
@@ -2198,6 +2205,7 @@ def _suites():
     changes = redistribution_wire + redistribution_clients
     deferred.update(h.name for h in changes if long_replacement(h))
     deferred.update(h.name for h in moves if long_replacement(h))
+    deferred.update(h.name for h in loaded if long_replacement(h))
     deferred.add(move_client.name)
     controls = [h for h in changes if not long_replacement(h)]
     raw = [h for h in plans if not any(type(s) is shard_analysis.Analyze for s in h.steps)]
@@ -2240,6 +2248,7 @@ def _suites():
             "wildcards": [*wildcard_wire, *wildcard_clients, wildcard_restart],
             "owners": [*owners_wire, *owners_clients, owner_restart],
             dedicated.SUITE: [owners.bootstrap(), *conversions, *conversion_restarts],
+            dedicated_load.SUITE: [owners.bootstrap(), *loaded, *loaded_restarts],
             dedicated_writes.SUITE: [owners.bootstrap(), *first_writes, first_restart],
             jumbo.SUITE: [owners.bootstrap(), *jumbo_wire, *jumbo_restart],
             shard_transactions.SUITE: [owners.bootstrap(), *shard_txn_wire, *shard_txn_clients],

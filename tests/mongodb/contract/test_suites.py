@@ -91,6 +91,7 @@ class SuiteTests(unittest.TestCase):
         omitted.update(h.name for h in contract.compile_plans("live-quorum"))
         omitted.add(redistribution.automatic().name)
         omitted.add("move_complete")
+        omitted.add("dedicated_load_move")
         omitted.add("driver-collection_move")
         omitted.add(redistribution.unshard("explicit", True).name)
         omitted.update(h.name for h in redistribution.clients())

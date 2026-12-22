@@ -125,7 +125,7 @@ def command_line():
                                           "collection-move", "move-recovery", "partitions", "partition-loss",
                                           "partition-batches", "intervals", "partition-growth",
                                           "partition-atomic", "partition-results",
-                                          "owner-changes", "dedicated-config", "dedicated-writes", "jumbo",
+                                          "owner-changes", "dedicated-config", "dedicated-load", "dedicated-writes", "jumbo",
                                           "exhaust",
                                           "boundaries",
                                           "descriptions",

@@ -214,6 +214,36 @@ Check the phase, peer identity and application rows before another
 membership change. Migration of populated ranges during conversion,
 failover and concurrent admission remain outside these four schedules.
 
+### Draining unsharded collections from config
+
+The [populated schedules](mongo80/dedicated_load.py) assign one database
+to config and leave east available. Create two ordinary unsharded
+collections and confirm both physical placements on config.
+The [conversion command](https://www.mongodb.com/docs/v8.0/reference/command/transitionToDedicatedConfigServer/)
+uses the [removal status and work lists](https://www.mongodb.com/docs/v8.0/reference/command/removeShard/).
+Require `started` and then `ongoing` with one database and the two
+distinct collection namespaces in either order. The ongoing count
+must agree with the list. Drop only the disposable scratch collection
+and query status again. Require exactly one remaining namespace.
+
+* In a disposable database, drop the second collection too. After
+  conversion, write a fresh collection at the new primary.
+* On the preservation path, use [moveCollection](https://www.mongodb.com/docs/v8.0/reference/command/moveCollection/)
+  to move the remaining collection to east. Bracket it with the same
+  router clock and enforce the five-minute minimum. Issue no other
+  command during the move. Require catalog membership, east as the
+  owner and all original rows on east and through the router.
+
+Now require `ongoing` with no remaining collection and the original
+database primary outstanding. Move that primary to east while the
+cluster is quiet. Require the new primary, completion and exactly one
+application shard. On the preservation path check a routed update on
+east, restore config as a shard and verify the same updated rows and
+database assignment. Persistent variants restart both members with the
+draining flag set, after the scratch drop or after the collection move.
+Recheck the outstanding work before continuing. These checks do not
+cover migrating sharded chunks or moving multiple collections at once.
+
 ### First writes with a dedicated config server
 
 The [first-write schedules](mongo80/dedicated_writes.py) distinguish
