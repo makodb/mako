@@ -30,7 +30,7 @@ pub(crate) mod zone;
 
 /// Each listening socket represents one server. Routers share a catalog
 /// and transaction participants, but a server control belongs to its socket.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum Endpoint {
     #[default]
     Member,

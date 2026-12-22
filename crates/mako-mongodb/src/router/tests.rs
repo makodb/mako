@@ -431,6 +431,60 @@ fn expanded_sharding_event_is_committed_once_and_resumable() {
 }
 
 #[test]
+fn routed_transaction_recovery_belongs_to_the_receiving_listener() {
+    let mut ctx = config_shard();
+    let session = ok(&mut ctx, doc! {"startSession": 1})
+        .get_document("id")
+        .unwrap()
+        .clone();
+    let reply = ok(
+        &mut ctx,
+        doc! {
+            "insert":"items", "documents":[{"_id":1}], "$db":"shop",
+            "lsid":&session, "txnNumber":1_i64, "autocommit":false, "startTransaction":true,
+        },
+    );
+    let terminal = doc! {
+        "commitTransaction":1, "lsid":session, "txnNumber":1_i64,
+        "autocommit":false, "recoveryToken":reply.get_document("recoveryToken").unwrap(),
+        "writeConcern":{"w":"majority"}
+    };
+    ok(&mut ctx, terminal.clone());
+    let recovery = |ctx: &mut Context| {
+        let reply = ok(ctx, doc! {"serverStatus":1});
+        let categories = reply
+            .get_document("transactions")
+            .unwrap()
+            .get_document("commitTypes")
+            .unwrap();
+        let recovered = categories.get_document("recoverWithToken").unwrap();
+        assert!(recovered.get_i64("successfulDurationMicros").unwrap() >= 0);
+        (
+            recovered.get_i64("initiated").unwrap(),
+            recovered.get_i64("successful").unwrap(),
+            categories
+                .get_document("singleShard")
+                .unwrap()
+                .get_i64("successful")
+                .unwrap(),
+        )
+    };
+    assert_eq!(recovery(&mut ctx), (0, 0, 1));
+    ok(&mut ctx, terminal.clone());
+    assert_eq!(recovery(&mut ctx), (0, 0, 1));
+    ctx.endpoint = Endpoint::SecondRouter;
+    assert_eq!(recovery(&mut ctx), (0, 0, 0));
+    let mut wrong_number = terminal.clone();
+    wrong_number.insert("txnNumber", 2_i64);
+    code(&mut ctx, wrong_number, 251);
+    assert_eq!(recovery(&mut ctx), (0, 0, 0));
+    ok(&mut ctx, terminal);
+    assert_eq!(recovery(&mut ctx), (1, 1, 0));
+    ctx.endpoint = Endpoint::FirstRouter;
+    assert_eq!(recovery(&mut ctx), (0, 0, 1));
+}
+
+#[test]
 fn routed_transaction_reports_the_writer_until_completion() {
     let mut router = config_shard();
     ok(&mut router, doc! {"create":"items","$db":"shop"});

@@ -56,6 +56,14 @@ impl Metrics {
         self.0.lock().unwrap_or_else(|error| error.into_inner())
     }
 
+    /// An already committed session has no open activity. Only the
+    /// receiving router resolves the outcome, without enrolling members.
+    pub(crate) fn recovered(&self, started: std::time::Instant) {
+        if let Some(slot) = router::slot() {
+            self.lock().routers[slot].recovered(started);
+        }
+    }
+
     pub(crate) fn snapshot(&self) -> Document {
         let s = self.lock();
         if let Some(index) = router::slot() {

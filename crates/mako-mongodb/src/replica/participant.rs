@@ -2,6 +2,7 @@
 //! Keep an in-memory high water mark even when a write fails or has no match.
 //! Durable history advances only with an actual mutation.
 use super::*;
+use crate::router::{endpoint, Endpoint};
 use crate::session::Id;
 use std::collections::BTreeMap;
 
@@ -19,7 +20,9 @@ pub(crate) struct Participant {
 enum State {
     Retryable,
     Open(Open),
-    Committed,
+    // Listener identity is process-local. A decision loaded from storage
+    // cannot have been made by one of this process's router instances.
+    Committed(Option<Endpoint>),
     Aborted,
     CoordinatorFailed,
 }
@@ -129,7 +132,7 @@ impl Participant {
             {
                 self.highest = Some(number);
                 self.state = if committed {
-                    State::Committed
+                    State::Committed(None)
                 } else {
                     State::Retryable
                 };
@@ -189,6 +192,14 @@ impl Participant {
         let node = store.replica.get().expect("replica set member");
         node.check_writable_term()?;
         let Attempt { id, number, .. } = attempt;
+        let recovery = (name == "commitTransaction"
+            && endpoint().routed()
+            && command.get_document("recoveryToken").is_ok_and(|token| {
+                token
+                    .get_str("recoveryShardId")
+                    .is_ok_and(|id| !id.is_empty())
+            }))
+        .then(Instant::now);
         self.load(store, worker, id)?;
         let active = self.highest.unwrap_or(-1);
         if number < active {
@@ -228,8 +239,13 @@ impl Participant {
             return Err(Error::new(251,"NoSuchTransaction",format!("Given transaction number {number} on session {id} using txnRetryCounter 0 does not match any in-progress transactions. The active transaction number is {active}")));
         }
         match self.state {
-            State::Committed if name == "commitTransaction" => Ok(None),
-            State::Committed => Err(Error::new(
+            State::Committed(original) if name == "commitTransaction" => {
+                if let Some(started) = recovery.filter(|_| original != Some(endpoint())) {
+                    node.metrics.recovered(started);
+                }
+                Ok(None)
+            }
+            State::Committed(_) => Err(Error::new(
                 256,
                 "TransactionCommitted",
                 format!("Transaction with {{ txnNumber: {number} }} has been committed."),
@@ -282,7 +298,7 @@ impl Participant {
     pub(crate) fn resolve(&mut self, number: i64, commit: bool) {
         if self.highest == Some(number) {
             self.state = if commit {
-                State::Committed
+                State::Committed(Some(endpoint()))
             } else {
                 State::Aborted
             };
@@ -290,7 +306,7 @@ impl Participant {
     }
 
     pub(crate) fn committed(&mut self) {
-        self.state = State::Committed;
+        self.state = State::Committed(Some(endpoint()));
     }
 
     pub(crate) fn coordinator_failed(&mut self) {

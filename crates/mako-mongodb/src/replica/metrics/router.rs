@@ -22,6 +22,12 @@ struct Commits {
 }
 
 impl Commits {
+    fn succeed(&mut self, started: Instant) {
+        self.successful += 1;
+        let elapsed = i64::try_from(started.elapsed().as_micros()).unwrap_or(i64::MAX);
+        self.micros = self.micros.saturating_add(elapsed);
+    }
+
     fn document(&self) -> Document {
         doc! {"initiated": self.initiated, "successful": self.successful,
         "successfulDurationMicros": self.micros}
@@ -38,6 +44,7 @@ pub(super) struct Router {
     one_writer: Commits,
     read_only: Commits,
     two_phase: Commits,
+    recovery: Commits,
 }
 
 impl Router {
@@ -53,10 +60,15 @@ impl Router {
                 "singleWriteShard": self.one_writer.document(),
                 "readOnly": self.read_only.document(),
                 "twoPhaseCommit": self.two_phase.document(),
-                "recoverWithToken": Commits::default().document(),
+                "recoverWithToken": self.recovery.document(),
             }
         });
         report
+    }
+
+    pub(super) fn recovered(&mut self, started: Instant) {
+        self.recovery.initiated += 1;
+        self.recovery.succeed(started);
     }
 
     fn counters(&mut self, class: Class) -> &mut Commits {
@@ -137,10 +149,7 @@ impl Routing {
 
     pub(super) fn commit(&self, router: &mut Router) {
         if let Some((class, start)) = self.attempt {
-            let stats = router.counters(class);
-            stats.successful += 1;
-            let elapsed = i64::try_from(start.elapsed().as_micros()).unwrap_or(i64::MAX);
-            stats.micros = stats.micros.saturating_add(elapsed);
+            router.counters(class).succeed(start);
         }
     }
 }
