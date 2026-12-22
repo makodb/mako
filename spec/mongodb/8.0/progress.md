@@ -4687,6 +4687,15 @@ There are now 774 ordinary cases with histories and four conditional
 cases. Of 8,705 assertion sites, 3,547 are modeled, 378 partial,
 934 open, 3,844 gated and two ignored.
 
+### Public ping and monitored bulk writes
+
+Contract `e4f3b9a53e3a83da` at `52096b75f` adds four histories and
+20 source assertions. All 33 ordinary cases in the monitoring subdirectory
+have a named history. Memory passed 4 histories and 45 steps in 0.168 s.
+Durable passed 4 histories and 45 steps in 0.131 s. MongoDB 8.0.38
+passed 4 histories and 45 steps in 1.015 s. All 1,248 offline tests
+passed. The logging subdirectory has 25 ordinary cases still open.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
