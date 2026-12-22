@@ -6795,6 +6795,53 @@ check passed. The focused short delay case and its bootstrap passed
 storage and 29.069 seconds on MongoDB. These results apply only to
 the configured schedule. The full default delay audit remains separate.
 
+### Full checkpoint with delayed range deletion
+
+With commit `a115ff4df`, contract `32d4e6788c65147a` and harness
+`19672cd9794f896e`, the manifest contains 3,758 histories. The six
+offline workers passed 1,598 checks across 275 modules in 11.11 to
+11.52 seconds. Each endpoint passed all ten literal examples. Times
+include deployment startup and exclude compilation and offline checks.
+
+| Deployment | Passed histories | Passed steps | Seconds | Additional bootstraps |
+| --- | --- | --- | --- | --- |
+| Memory Mako | 2,852 / 2,852 | 27,592 / 27,592 | 911.357 | 186 |
+| Durable Mako | 2,995 / 2,995 | 30,667 / 30,667 | 911.016 | 238 |
+| MongoDB 8.0.38 | 2,863 / 2,995 | 30,232 / 30,667 | 1,260.355 | 238 |
+
+Memory excluded 91 histories and kept 73 mandatory and 19 additional
+reviews open. Both persistent profiles kept 75 mandatory and 20
+additional reviews. In the MongoDB audit 131 failures intersected 67
+mandatory rules. Another 303 steps were not reached. The remaining
+timeout occurred at step 34 of `dedicated_auto_complete`. At 1,020
+seconds the donor still reported a pending deletion and no nonempty
+collection. The earlier focused run on `584b8476f5ed3ec3` also stopped
+there, with 9/10 histories and 289/298 steps in 1,033.476 seconds.
+The 900-second minimum now accounts for most of both Mako runs.
+
+Libmongoc 2.6.1 passed 507/560 programs in 44.734 seconds, including
+24.981 seconds of preparation. Local helpers passed 17/17, URI parsing
+277/313, URI settings 88/88, sockets 8/8 and private peers 117/134.
+
+### Successive blocking moves
+
+Contract `d836301a4402e372` moves a second and third range onto a
+populated owner. It checks physical UUIDs, data and indexes after each
+move, including a missing recipient index, repair and retry, and restart.
+The initial Mako checks passed 4/8 histories in memory and 5/10 on disk.
+Commit `bde411b2d` preserved identity across the first interior move
+and checked previous ranges before extending the recipient. The focused
+runs passed 8/8 histories and 351/351 steps in memory, 10/10 and 464/464
+on durable storage and 10/10 and 464/464 on MongoDB. The implementation
+still requires a startup-approved pair, an ascending integer identifier,
+a bounded image and no concurrent writes during migration.
+
+All 1,602 offline checks, 40 focused Rust tests, package lint and 18/18
+commit interruption schedules passed. The fast suite passed 2,796/2,796
+histories and 27,269/27,269 steps in 256.902 seconds in memory and 273.482
+seconds with durable storage. Each used 165 additional bootstraps and left
+73 mandatory and 17 additional reviews open.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
