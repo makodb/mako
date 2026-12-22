@@ -126,6 +126,11 @@ bool invoke_copy(grid_state_t *grid, const bson_t *req, bson_t *out, bson_error_
         BSON_APPEND_BINARY(out, "data", BSON_SUBTYPE_BINARY, &byte, (uint32_t)n);
         return true;
     }
+    if (!strcmp(api, "mongoc_stream_flush") && !c->source && c->file) {
+        int status = mongoc_stream_flush(c->handle);
+        BSON_APPEND_INT32(out, "status", status);
+        return status == 0;
+    }
     if (!strcmp(api, "mongoc_stream_close")) {
         int status = mongoc_stream_close(c->handle);
         BSON_APPEND_INT32(out, "status", status);

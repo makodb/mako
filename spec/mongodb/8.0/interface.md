@@ -5742,6 +5742,33 @@ for replacements and fresh identifiers for all additions. Read
 the entire file again through a new handle. Check the original
 upload date, explicitly supplied checksum field and metadata.
 
+### Streams on open GridFS files
+
+The [stream model](mongo80/grid_streams.py) uses three and five bytes
+with four-byte chunks. The [GridFS stream](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_stream_gridfs_new.rst#L11-L28)
+borrows the file. An optional [buffered wrapper](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-stream-buffered.c#L59-L100)
+owns the inner stream and starts with a two-byte buffer. Require
+the same base handle in both variants. Check for an open stream,
+no timeout or retry, and an unsupported [poll](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-stream.c#L330-L379)
+with return value `-1` and `EINVAL`.
+
+Write the first byte and the rest in one vector. Check the page
+boundary, position and dirty save on destruction. Exercise the
+failure cleanup function directly as a second way to release the
+stream. This does not inject a network fault. Require the original
+file id and position to remain readable and a further save to issue
+no writes. Check all stored rows, then read the bytes into two new
+buffers split after the second byte. Check both buffers, the final
+position and release of a clean stream without additional writes.
+
+Two private peer cases isolate a source conflict. The public
+[flush](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_stream_flush.rst#L11-L26)
+and [close](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_stream_close.rst#L11-L24)
+contracts require zero on success. The [GridFS callbacks](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-stream-gridfs.c#L70-L98)
+return the Boolean file save result directly. Load a clean saved
+file, require zero on the selected call, and retain the raw integer
+for review. Neither case supplies a deployment verdict.
+
 ### Transfers on caller streams
 
 The [whole-file model](mongo80/grid_copy.py) applies the
@@ -5764,8 +5791,10 @@ identifier binds at the first insert that uses it and must also equal
 the public return value. Require the upload date and distinct chunk
 identities to survive a scan of both collections. Check the original
 descriptor before and after each transfer, including errors. On successful
-upload a further read must return EOF. On download check the full contents
-and length after the caller closes and releases the stream.
+upload a further read must return EOF. For regular file destinations
+require a successful flush and the original descriptor still open.
+Check the full contents and length after the caller closes and releases
+the stream.
 
 The last case first attempts to download an absent file, then supplies
 an unreadable stream. Require an abort scoped to that file and verify

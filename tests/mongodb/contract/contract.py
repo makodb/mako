@@ -34,7 +34,7 @@ from mongo80 import live_quorum
 from mongo80 import concern_catalog, concern_errors, concern_files, gridfs, grid_retries
 from mongo80 import driver_helpers
 from mongo80 import overload, overload_txn, retry_batches, retry_client_bulk, retry_writes
-from mongo80 import grid_client, grid_copy, grid_edits, grid_files, grid_ids, grid_removal, runner_grid
+from mongo80 import grid_client, grid_copy, grid_edits, grid_files, grid_ids, grid_removal, grid_streams, runner_grid
 from mongo80 import node_admin
 from mongo80 import audit, certificates, lifecycle, measurements, retention, rotation, series_changes, series_routing
 from mongo80 import voters
@@ -929,7 +929,8 @@ def validate(plans, rules, layer="wire"):
         if legacy:
             if legacy_files is None:
                 vectors = sources.rows("gridfs")
-                legacy_files = {p.name: p for model in (grid_files, grid_edits) for p in model.histories(vectors)}
+                legacy_files = {p.name: p for model in (grid_files, grid_edits, grid_streams)
+                                for p in model.histories(vectors)}
             if plan != legacy_files.get(plan.name):
                 raise ValueError(f"invalid GridFS file handle program in {plan.name}")
         elif layer == "client" and any(grid_retries.SPECIAL.intersection(s.rules)
@@ -1265,6 +1266,7 @@ DRIVER_SUITES = {"insert_many": (client_batches, {"insert"}), "exhaust": (client
                  "write-errors": (write_responses, {"insert", "delete", "update"}),
                  "error-api": (client_errors, {"insert"}),
                  "grid-removal": (grid_removal, {"listIndexes", "createIndexes", "find", "delete"}),
+                 "grid-status": (grid_streams, {"listIndexes", "createIndexes", "find"}),
                  "silent-hints": (silent_hints, {"update", "delete", "findAndModify"}),
                  "commit": (client_commit, {"insert", "commitTransaction", "endSessions"})}
 
@@ -1768,6 +1770,8 @@ def _suites():
     file_clients.extend(file_handles)
     file_edits = list(grid_edits.histories(grid_vectors))
     file_clients.extend(file_edits)
+    file_streams = list(grid_streams.histories(grid_vectors))
+    file_clients.extend(file_streams)
     clients.extend(file_clients)
     file_ids = list(stable_client.ordinary(grid_ids.histories()))
     clients.extend(file_ids)
@@ -2139,6 +2143,7 @@ def _suites():
             grid_copy.SUITE: file_transfers,
             grid_files.SUITE: file_handles,
             grid_edits.SUITE: file_edits,
+            grid_streams.SUITE: file_streams,
             "grid-retries": retry_downloads,
             "grid-ids": file_ids,
             "node-admin": [*admin_actions, *admin_clients],

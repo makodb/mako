@@ -83,7 +83,15 @@ class GridCopyTests(unittest.TestCase):
                 for key in ("open", "original", "invalidated"):
                     with self.assertRaises(Violation):
                         check(after.expect, {**opened, key: not opened[key]}, {})
-                closed = next(c for c in plan.steps[i + 2:] if c.request["api"] == "mongoc_stream_file_get_fd")
+                pos = i + 2
+                if call.request["api"] == "mongoc_gridfs_bucket_download_to_stream" and (
+                        call.expect.fields["success"] or call.expect.fields["error"].fields["kind"] == "file"):
+                    flush, descriptor = plan.steps[pos:pos + 2]
+                    self.assertEqual(flush.request["api"], "mongoc_stream_flush")
+                    check(flush.expect, {"success": True, "events": [], "status": 0}, {})
+                    self.assertEqual(descriptor, before)
+                    pos += 2
+                closed = next(c for c in plan.steps[pos:] if c.request["api"] == "mongoc_stream_file_get_fd")
                 check(closed.expect, {**opened, "open": False, "original": False, "invalidated": True}, {})
                 with self.assertRaises(Violation):
                     check(closed.expect, opened, {})
@@ -103,7 +111,7 @@ class GridCopyTests(unittest.TestCase):
 
     def test_invalid_caller_lifetime_or_substitution_is_rejected(self):
         p = self.plans["remainder"]
-        for api in ("mongoc_stream_file_new", "mongoc_stream_close", "mongoc_stream_destroy"):
+        for api in ("mongoc_stream_file_new", "mongoc_stream_flush", "mongoc_stream_close", "mongoc_stream_destroy"):
             steps = tuple(c for c in p.steps if c.request["api"] != api)
             with self.assertRaisesRegex(ValueError, "caller stream"):
                 contract.validate([replace(p, steps=steps)], contract.rulebook(), "client")

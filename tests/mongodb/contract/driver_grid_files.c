@@ -4,6 +4,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -32,7 +33,7 @@ static bool create_file(grid_state_t *grid, const bson_t *req, bson_t *out, bool
     return grid->file != NULL;
 }
 
-static bool write_file(mongoc_gridfs_file_t *file, const bson_t *req, bson_t *out) {
+static bool write_file(mongoc_gridfs_file_t *file, mongoc_stream_t *stream, const bson_t *req, bson_t *out) {
     bson_iter_t it, entries;
     if (!bson_iter_init_find(&it, req, "buffers") || !BSON_ITER_HOLDS_ARRAY(&it) ||
         !bson_iter_recurse(&it, &entries)) exit(2);
@@ -50,9 +51,88 @@ static bool write_file(mongoc_gridfs_file_t *file, const bson_t *req, bson_t *ou
         iov[n++].iov_len = size;
     }
     if (!n) exit(2);
-    ssize_t count = mongoc_gridfs_file_writev(file, iov, n, 0);
+    ssize_t count = stream ? mongoc_stream_writev(stream, iov, n, 0) : mongoc_gridfs_file_writev(file, iov, n, 0);
     BSON_APPEND_INT64(out, "count", count);
     return count >= 0;
+}
+
+static bool scatter(mongoc_stream_t *stream, const bson_t *req, bson_t *out) {
+    bson_iter_t it, entries;
+    if (!bson_iter_init_find(&it, req, "sizes") || !BSON_ITER_HOLDS_ARRAY(&it) ||
+        !bson_iter_recurse(&it, &entries)) exit(2);
+    mongoc_iovec_t iov[2] = {0};
+    uint8_t bytes[2][256] = {0};
+    size_t lengths[2], total = 0;
+    for (size_t i = 0; i < 2; i++) {
+        if (!bson_iter_next(&entries) || !BSON_ITER_HOLDS_INT32(&entries)) exit(2);
+        int32_t size = bson_iter_int32(&entries);
+        if (size <= 0 || (size_t)size > sizeof bytes[i]) exit(2);
+        iov[i].iov_base = bytes[i];
+        iov[i].iov_len = lengths[i] = (size_t)size;
+        total += lengths[i];
+    }
+    if (bson_iter_next(&entries)) exit(2);
+    ssize_t count = mongoc_stream_readv(stream, iov, 2, total, 0);
+    BSON_APPEND_INT64(out, "count", count);
+    if (count < 0 || (size_t)count > total) return false;
+    bson_array_builder_t *buffers;
+    if (!BSON_APPEND_ARRAY_BUILDER_BEGIN(out, "buffers", &buffers)) exit(2);
+    size_t left = (size_t)count;
+    for (size_t i = 0; i < 2; i++) {
+        size_t n = left < lengths[i] ? left : lengths[i];
+        if (!bson_array_builder_append_binary(buffers, BSON_SUBTYPE_BINARY, bytes[i], (uint32_t)n)) exit(2);
+        left -= n;
+    }
+    return bson_append_array_builder_end(out, buffers);
+}
+
+bool invoke_file_stream(grid_state_t *grid, const bson_t *req, bson_t *out) {
+    const char *api = text(req, "api");
+    mongoc_stream_t *stream = grid->stream;
+    if (!stream) {
+        if (strcmp(api, "mongoc_stream_gridfs_new")) exit(2);
+        grid->file_base = grid->stream = mongoc_stream_gridfs_new(grid->file);
+        return grid->stream != NULL;
+    }
+    if (!strcmp(api, "mongoc_stream_buffered_new")) {
+        bson_iter_t it;
+        if (stream != grid->file_base || !bson_iter_init_find(&it, req, "capacity") ||
+            !BSON_ITER_HOLDS_INT32(&it) || bson_iter_int32(&it) != 2) exit(2);
+        mongoc_stream_t *buffered = mongoc_stream_buffered_new(stream, (size_t)bson_iter_int32(&it));
+        if (buffered) grid->stream = buffered;
+        return buffered != NULL;
+    }
+    if (!strcmp(api, "mongoc_stream_get_base_stream")) {
+        mongoc_stream_t *base = mongoc_stream_get_base_stream(stream);
+        return BSON_APPEND_BOOL(out, "self", base == stream) && BSON_APPEND_BOOL(out, "grid", base == grid->file_base);
+    }
+    if (!strcmp(api, "mongoc_stream_check_closed"))
+        return BSON_APPEND_BOOL(out, "value", mongoc_stream_check_closed(stream));
+    if (!strcmp(api, "mongoc_stream_timed_out"))
+        return BSON_APPEND_BOOL(out, "value", mongoc_stream_timed_out(stream));
+    if (!strcmp(api, "mongoc_stream_should_retry"))
+        return BSON_APPEND_BOOL(out, "value", mongoc_stream_should_retry(stream));
+    if (!strcmp(api, "mongoc_stream_poll")) {
+        mongoc_stream_poll_t p = {.stream = stream, .events = POLLIN};
+        errno = 0;
+        ssize_t count = mongoc_stream_poll(&p, 1, 0);
+        bool invalid = errno == EINVAL;
+        BSON_APPEND_INT64(out, "count", count);
+        BSON_APPEND_BOOL(out, "invalid", invalid);
+        return count >= 0;
+    }
+    if (!strcmp(api, "mongoc_stream_writev")) return write_file(NULL, stream, req, out);
+    if (!strcmp(api, "mongoc_stream_readv")) return scatter(stream, req, out);
+    if (!strcmp(api, "mongoc_stream_close") || !strcmp(api, "mongoc_stream_flush")) {
+        int status = !strcmp(api, "mongoc_stream_close") ? mongoc_stream_close(stream) : mongoc_stream_flush(stream);
+        BSON_APPEND_INT32(out, "status", status);
+        return status == 0;
+    }
+    if (!strcmp(api, "mongoc_stream_failed")) mongoc_stream_failed(stream);
+    else if (!strcmp(api, "mongoc_stream_destroy")) mongoc_stream_destroy(stream);
+    else exit(2);
+    grid->stream = grid->file_base = NULL;
+    return true;
 }
 
 static bool seek_file(mongoc_gridfs_file_t *file, const bson_t *req, bson_t *out) {
@@ -79,7 +159,7 @@ static bool file_fields(mongoc_gridfs_file_t *file, const bson_t *req, bson_t *o
         if (!bson_iter_init_find(&it, req, "id")) exit(2);
         return mongoc_gridfs_file_set_id(file, bson_iter_value(&it), err);
     }
-    if (!strcmp(api, "mongoc_gridfs_file_writev")) return write_file(file, req, out);
+    if (!strcmp(api, "mongoc_gridfs_file_writev")) return write_file(file, NULL, req, out);
     if (!strcmp(api, "mongoc_gridfs_file_seek")) return seek_file(file, req, out);
     if (!strcmp(api, "mongoc_gridfs_file_save")) return mongoc_gridfs_file_save(file);
     if (!strcmp(api, "mongoc_gridfs_file_remove")) return mongoc_gridfs_file_remove(file, err);

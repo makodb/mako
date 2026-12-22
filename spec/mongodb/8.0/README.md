@@ -667,6 +667,12 @@ The peer supplies zero, one or three projected ids. Both unordered
 deletes must contain canonical arrays. The multiple-match case
 retains a mandatory review of the driver's repeated zero index.
 
+Use `driver-model --offline --suite grid-status` for the
+[GridFS flush and close status](interface.md#streams-on-open-gridfs-files)
+on clean files. Both calls have a mandatory review. The separate
+`grid-streams` deployment suite checks stream ownership, vector I/O
+and persisted data on direct and buffered handles.
+
 Use `driver-model --offline --suite error-api` for the
 [legacy and current write error domains](interface.md#error-api-selection)
 on a private peer. Use `run memory --suite client-errors` for the
@@ -875,6 +881,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite gri
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite grid-copy --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite grid-files --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite grid-edits --offline
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite grid-streams --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite grid-ids --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite grid-retries --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite node-admin --offline

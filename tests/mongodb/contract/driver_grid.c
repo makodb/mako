@@ -8,6 +8,10 @@ void destroy_grid(grid_state_t *grid) {
     destroy_caller(&grid->caller);
     if (grid->generated_id.value_type != BSON_TYPE_EOD) bson_value_destroy(&grid->generated_id);
     grid->generated_id = (bson_value_t){0};
+    if (grid->stream) {
+        mongoc_stream_destroy(grid->stream);
+        grid->stream = grid->file_base = NULL;
+    }
     if (grid->file) {
         mongoc_gridfs_file_destroy(grid->file);
         grid->file = NULL;
@@ -19,10 +23,6 @@ void destroy_grid(grid_state_t *grid) {
     if (grid->legacy) {
         mongoc_gridfs_destroy(grid->legacy);
         grid->legacy = NULL;
-    }
-    if (grid->stream) {
-        mongoc_stream_destroy(grid->stream);
-        grid->stream = NULL;
     }
     if (grid->bucket) {
         mongoc_gridfs_bucket_destroy(grid->bucket);
@@ -107,6 +107,7 @@ static void invoke_grid_file(mongoc_client_t *client, grid_state_t *grid, const 
         BSON_APPEND_BOOL(output, "hasError", mongoc_gridfs_file_error(grid->file, &err));
         ok = true;
     } else if (!strcmp(api, "mongoc_gridfs_file_destroy")) {
+        if (grid->stream) exit(2);
         mongoc_gridfs_file_destroy(grid->file);
         grid->file = NULL;
         ok = true;
@@ -144,6 +145,8 @@ bool invoke_grid(mongoc_client_t *client, grid_state_t *grid, const bson_t *req,
         ok = grid->bucket != NULL;
     } else if (grid->legacy && !strcmp(api, "mongoc_stream_file_new")) {
         ok = invoke_copy(grid, req, output, &err);
+    } else if (grid->legacy && grid->file) {
+        ok = invoke_file_stream(grid, req, output);
     } else if (!grid->bucket) {
         ok = false;
     } else if (!strcmp(api, "mongoc_stream_file_new") || grid->caller.handle) {

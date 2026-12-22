@@ -35,6 +35,9 @@ class Copy(Bucket):
         if eof:
             self.call("stream_read", "caller", callerFile=True, size=1,
                       result={"count": Long(0), "data": Binary(b"")})
+        if destination is not None:
+            self.call("stream_flush", "caller_flush", callerFile=True, result={"status": 0})
+            self.descriptor(True)
         self.call("stream_close", "caller", callerFile=True, result={"status": 0})
         self.descriptor(False)
         if destination is not None:

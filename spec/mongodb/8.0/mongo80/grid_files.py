@@ -109,22 +109,30 @@ class Files(Bucket):
         selector = {**exact("files_id", file), "n": part["n"]}
         return upsert(self.chunks, selector, part)
 
-    def save(self, file, source):
+    def initial_writes(self, file):
         pages = file.chunks()
         require(len(pages) <= 2, "at most one page boundary during writev")
+        if len(pages) != 2:
+            return []
+        first = replace(file, data=file.data[:file.size])
+        return [self.page(file, pages[0]), self.info(first)]
+
+    def initial_save(self, file):
+        # flush_page calls save with no active page, then the original
+        # save proceeds with its own metadata upsert. A clean save is local.
+        pages = file.chunks()
+        pending = [self.page(file, pages[-1]), self.info(file)] if pages else []
+        return [*pending, self.info(file)]
+
+    def save(self, file, source):
+        pages = file.chunks()
         if pages and not source:
-            commands = []
-            if len(pages) == 2:
-                commands.extend((self.page(file, pages[0]), self.info(replace(file, data=file.data[:file.size]))))
             buffers = [Binary(b) for b in (file.data[:1], file.data[1:]) if b]
-            self.call("gridfs_file_writev", "files_write", commands, buffers=buffers,
+            self.call("gridfs_file_writev", "files_write", self.initial_writes(file), buffers=buffers,
                       result={"count": Long(len(file.data))})
             self.position(len(file.data))
             self.get("length", Long(len(file.data)))
-        # flush_page calls save with no active page, then the original
-        # save proceeds with its own metadata upsert. A clean save is local.
-        pending = [self.page(file, pages[-1]), self.info(file)] if pages else []
-        self.call("gridfs_file_save", "files_save", [*pending, self.info(file)])
+        self.call("gridfs_file_save", "files_save", self.initial_save(file))
         self.call("gridfs_file_save", "files_save")
         self.call("gridfs_file_set_id", "files_id", id=gridfs.oid(90), success=False,
                   result={"error": issue("protocol")})
