@@ -3131,6 +3131,37 @@ parsed URI to a client. These local programs are excluded from all
 deployment totals. Their verdicts say nothing about DNS, authentication
 or applying an option to a live connection.
 
+### URI settings and copies
+
+The [option inventory](inventory/uri_option_types.jsonl) pairs the
+[public macros](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-uri.h#L36-L88)
+with the [four predicates](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-uri.c#L865-L944).
+For each spelling and an unknown key, test each predicate under ASCII
+case changes. Nine names have no scalar predicate. Both integer
+predicates accept `wtimeoutms`. Also check the deprecation warning for
+the boolean classification of `canonicalizehostname`.
+
+The [settings histories](mongo80/uri_settings.py) run in the same private
+parser process mode. Treat a URI as its unchanged input string and
+independently stored hosts, database, credentials, options and ordered
+compressors. Presence queries inspect stored keys. Typed reads and writes
+first translate the six deprecated SSL names. Check storage types as
+BSON values. A typed read returns its supplied fallback for an absent or
+mistyped value. Integer zero also selects the fallback. An explicit
+`false` or empty string survives. A 32-bit read of an overflowing
+64-bit value must warn and return the supplied fallback.
+
+Check each rejected update against the last accepted value, including
+the heartbeat minimum of 500 ms, zlib limits, application names of 128
+and 129 UTF-8 bytes, and monitoring modes. Copy the handle, change the
+original, destroy it, then read the surviving copy before destroying it.
+On a separate path check that percent decoding occurs once, preserves
+literal plus signs and rejects malformed escapes, embedded NUL and
+invalid UTF-8 with a warning. Reset the warning observation on every
+call. These programs and the [URI owner tests](mongo80/client_owners.py)
+select all public functions in the URI header. Selection alone gives
+no guarantee for untested values or combinations.
+
 ### Negotiated message compression
 
 The [connection model](mongo80/wire_compression.py) starts on a new

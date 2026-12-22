@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `467d3ffb8dc85af9`. Regenerate with `coverage --matrix`.
+Snapshot `7d79621915a09636`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 146 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -582,11 +582,12 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 
 ## C driver entry points
 
-Local parser programs select 15 additional entry points outside the deployment totals. The URI runner excludes 22 [published cases](inventory/uri_cases.jsonl). The local results carry no deployment credit.
+Local parser programs select 39 additional entry points outside the deployment totals. The URI runner excludes 22 [published cases](inventory/uri_cases.jsonl). The local results carry no deployment credit.
 
 | Local suite | Programs | API calls | Distinct functions |
 |---|---|---|---|
 | uri-parser | 313 | 1057 | 21 |
+| uri-settings | 88 | 881 | 42 |
 
 - `client.uri_exception_canonical` remains mandatory during local source review. Five published inputs specify non-boolean hostname canonicalization values. The C runner documents legacy boolean support. All five inputs failed at construction before any property could be checked.
 - `client.uri_exception_dotted` remains mandatory during local source review. The four dotted database fixtures require success. Libmongoc rejects them, as anticipated in the C runner's dotted database exception. Keep the original validity requirement.

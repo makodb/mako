@@ -595,6 +595,9 @@ client. Its own report includes the exact case names and history hashes.
 [URI sources](inventory/uri_cases.jsonl) list the JSON file, line range,
 zero-based index and C runner exclusions for each case. All credentials
 in these inputs are public test literals. Do not supply application URIs.
+Run the same command with `--suite uri-settings` for the
+[option types and state transitions](interface.md#uri-settings-and-copies).
+Both suites work offline without a server or DNS resolution.
 
 For quick iteration on C option handling, run
 `scripts/mongodb_container.sh bash scripts/test_mongodb.sh driver-model --offline --suite local`.

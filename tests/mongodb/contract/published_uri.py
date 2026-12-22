@@ -8,6 +8,38 @@ import re
 RUNNER = "src/libmongoc/tests/test-mongoc-connection-uri.c"
 
 
+def option_types(root):
+    """Recover the public spelling and the four overlapping C predicates."""
+    base = root / "src/libmongoc/src/mongoc"
+    header = (base / "mongoc-uri.h").read_text()
+    source = (base / "mongoc-uri.c").read_text()
+    options = {}
+    for n, line in enumerate(header.splitlines(), start=1):
+        match = re.fullmatch(r'#define (MONGOC_URI_\w+) "([a-z0-9]+)"', line)
+        if match:
+            if match[1] in options or match[2] != match[1][len("MONGOC_URI_"):].lower():
+                raise ValueError(f"unexpected option macro at mongoc-uri.h:{n}")
+            options[match[1]] = {"option": match[2], "line": n, "types": []}
+    if len(options) != 51:
+        raise ValueError("review the exported URI option spellings")
+    for kind in ("int64", "int32", "bool", "utf8"):
+        body = re.search(r"^mongoc_uri_option_is_" + kind + r"\(const char \*key\)\n\{(.*?)^\}",
+                         source, re.MULTILINE | re.DOTALL)
+        if body is None:
+            raise ValueError("missing URI predicate for " + kind)
+        keys = re.findall(r"!strcasecmp\(key, (MONGOC_URI_\w+)\)", body[1])
+        if (len(keys) != body[1].count("strcasecmp") or len(set(keys)) != len(keys)
+                or body[1].count("mongoc_uri_option_is_") != int(kind == "int32")):
+            raise ValueError("review the URI classification for " + kind)
+        if kind == "int32":
+            if "return mongoc_uri_option_is_int64(key) ||" not in body[1]:
+                raise ValueError("review the narrow URI accessor")
+            keys.extend(k for k, v in options.items() if "int64" in v["types"])
+        for key in keys:
+            options[key]["types"].append(kind)
+    yield from options.values()
+
+
 def departures(case):
     """Keep the published predicates even when the C runner makes exceptions."""
     if not case["valid"]:

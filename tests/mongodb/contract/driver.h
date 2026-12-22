@@ -110,6 +110,7 @@ void destroy_grid(grid_state_t *grid);
 
 const char *text(const bson_t *req, const char *name);
 int driver_uri_main(void);
+bool driver_uri_option(mongoc_uri_t *uri, const bson_t *req, bson_t *out);
 void subdoc(const bson_t *req, const char *name, bson_t *out);
 void collection_concern(mongoc_collection_t *coll, const bson_t *req, bson_t *out);
 void owner_preference(mongoc_collection_t *coll, mongoc_database_t *db, const bson_t *req);

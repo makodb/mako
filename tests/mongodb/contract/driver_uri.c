@@ -1,4 +1,4 @@
-/* Parser-only mode. The input comes from published synthetic test vectors.
+/* Parser-only mode. The input comes from registered synthetic test vectors.
  * A parsed URI is never passed to a client, pool or resolver. */
 #include "driver.h"
 
@@ -8,6 +8,7 @@
 
 typedef struct {
     mongoc_uri_t *uri;
+    mongoc_uri_t *copy;
     const mongoc_read_prefs_t *prefs;
     const mongoc_read_concern_t *concern;
     bool warned;
@@ -83,13 +84,31 @@ static bool get_string(bson_t *out, const char *value) {
 static bool parse_call(parser_t *parser, const bson_t *req, bson_t *out) {
     const char *api = text(req, "api");
     mongoc_uri_t *uri = parser->uri;
+    if (bson_has_field(req, "option")) return driver_uri_option(uri, req, out);
+    if (!strcmp(api, "mongoc_uri_unescape")) {
+        char *decoded = mongoc_uri_unescape(text(req, "value"));
+        bool ok = get_string(out, decoded) && decoded != NULL;
+        bson_free(decoded);
+        return ok;
+    }
+    if (!strcmp(api, "mongoc_uri_new")) {
+        if (uri) exit(2);
+        parser->uri = mongoc_uri_new(text(req, "uri"));
+        return parser->uri != NULL;
+    }
+    if (!strcmp(api, "mongoc_uri_new_for_host_port")) {
+        bson_iter_t it;
+        if (uri || !bson_iter_init_find(&it, req, "port") || !BSON_ITER_HOLDS_INT32(&it)) exit(2);
+        int32_t port = bson_iter_int32(&it);
+        if (port < 1 || port > UINT16_MAX) exit(2);
+        parser->uri = mongoc_uri_new_for_host_port(text(req, "host"), (uint16_t)port);
+        return parser->uri != NULL;
+    }
     if (!strcmp(api, "mongoc_uri_new_with_error")) {
         if (uri) exit(2);
         bson_error_t error = {0};
-        parser->warned = false;
         parser->uri = mongoc_uri_new_with_error(text(req, "uri"), &error);
         BSON_APPEND_BOOL(out, "hasError", error.code != 0 && error.message[0]);
-        BSON_APPEND_BOOL(out, "warned", parser->warned);
         return parser->uri != NULL;
     }
     if (!uri) return false;
@@ -118,12 +137,38 @@ static bool parse_call(parser_t *parser, const bson_t *req, bson_t *out) {
         return get_string(out, mongoc_read_concern_get_level(parser->concern));
     } else if (!strcmp(api, "mongoc_uri_get_tls")) {
         BSON_APPEND_BOOL(out, "value", mongoc_uri_get_tls(uri));
+    } else if (!strcmp(api, "mongoc_uri_set_mechanism_properties")) {
+        bson_t props;
+        subdoc(req, "value", &props);
+        bool ok = mongoc_uri_set_mechanism_properties(uri, &props);
+        bson_destroy(&props);
+        return ok;
+    } else if (!strcmp(api, "mongoc_uri_set_compressors")) {
+        bson_iter_t it;
+        if (!bson_iter_init_find(&it, req, "value")) exit(2);
+        return mongoc_uri_set_compressors(uri, BSON_ITER_HOLDS_NULL(&it) ? NULL : text(req, "value"));
+    } else if (!strcmp(api, "mongoc_uri_copy")) {
+        if (parser->copy) exit(2);
+        parser->copy = mongoc_uri_copy(uri);
+        return parser->copy != NULL;
     } else if (!strcmp(api, "mongoc_uri_destroy")) {
         mongoc_uri_destroy(uri);
-        *parser = (parser_t){0};
+        /* Keep borrowed views tied to one owner. Promote the pending copy. */
+        *parser = (parser_t){.uri = parser->copy};
     } else {
+#define STRING_SETTER(method) if (!strcmp(api, #method)) return method(uri, text(req, "value"))
+        STRING_SETTER(mongoc_uri_set_database);
+        STRING_SETTER(mongoc_uri_set_username);
+        STRING_SETTER(mongoc_uri_set_password);
+        STRING_SETTER(mongoc_uri_set_auth_source);
+        STRING_SETTER(mongoc_uri_set_auth_mechanism);
+        STRING_SETTER(mongoc_uri_set_appname);
+        STRING_SETTER(mongoc_uri_set_server_monitoring_mode);
+#undef STRING_SETTER
 #define STRING_OPTION(method) if (!strcmp(api, #method)) return get_string(out, method(uri))
         STRING_OPTION(mongoc_uri_get_string);
+        STRING_OPTION(mongoc_uri_get_database);
+        STRING_OPTION(mongoc_uri_get_srv_hostname);
         STRING_OPTION(mongoc_uri_get_username);
         STRING_OPTION(mongoc_uri_get_password);
         STRING_OPTION(mongoc_uri_get_auth_source);
@@ -147,7 +192,9 @@ int driver_uri_main(void) {
     while ((req = bson_reader_read(reader, &eof))) {
         bson_t result = BSON_INITIALIZER;
         bson_t empty = BSON_INITIALIZER;
+        parser.warned = false;
         bool success = parse_call(&parser, req, &result);
+        BSON_APPEND_BOOL(&result, "warned", parser.warned);
         BSON_APPEND_BOOL(&result, "success", success);
         BSON_APPEND_ARRAY(&result, "events", &empty);
         if (fwrite(bson_get_data(&result), 1, result.len, stdout) != result.len) exit(2);
@@ -155,6 +202,7 @@ int driver_uri_main(void) {
         bson_destroy(&result);
     }
     mongoc_uri_destroy(parser.uri);
+    mongoc_uri_destroy(parser.copy);
     bson_reader_destroy(reader);
     mongoc_log_set_handler(NULL, NULL);
     return eof && !fflush(stdout) ? 0 : 2;

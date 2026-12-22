@@ -45,6 +45,7 @@ def compile_adapter(directory, offline):
         HOME / "driver_logging.c", HOME / "driver_pool.c", "-pthread",
         HOME / "driver_cursor.c", HOME / "driver_catalog.c", HOME / "driver_grid.c", HOME / "driver_copy.c",
         HOME / "driver_grid_files.c", HOME / "driver_grid_partial.c", HOME / "driver_uri.c",
+        HOME / "driver_uri_options.c",
         HOME / "driver_description.c", HOME / "driver_settings.c", HOME / "driver_policy.c",
         HOME / "driver_owner.c", HOME / "driver_modify.c", HOME / "driver_txn_opts.c", HOME / "driver_callback.c",
         "-o", binary, *shlex.split(flags),

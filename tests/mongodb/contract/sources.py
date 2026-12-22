@@ -1127,6 +1127,7 @@ def inventory(offline, write):
                    "client": headers, "functions": functions,
                    "options": option_rows(root), "suites": case_rows(root),
                    "uri_cases": published_uri.extract(root),
+                   "uri_option_types": published_uri.option_types(root),
                    "examples": audited, "unified": unified_rows, "assertions": sites,
                    "runner_skips": skips,
                    "runner_crud": runner_crud,
