@@ -6271,8 +6271,8 @@ before attributing intermittent failures to any implementation.
 
 Contract `fb56a72b474ad478` connects both starting balances to the
 debit through majority reads, two observed operation times and the
-causal snapshot of the application session. The two-compiler-seed check
-produced 3,252 identical histories. All 1,521 offline tests passed.
+causal snapshot of the application session. Both Python hash seeds
+produced the same 3,252 histories. All 1,521 offline tests passed.
 In a fresh MongoDB 8.0.38 check both setup reads and all transaction
 statements passed. The explicit retries after a successful switch
 remain under review. The result was 5/7 histories and 236/250 steps.

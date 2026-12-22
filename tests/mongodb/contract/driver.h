@@ -92,6 +92,7 @@ typedef struct {
     mongoc_gridfs_bucket_t *bucket;
     mongoc_stream_t *stream;
     mongoc_gridfs_t *legacy;
+    mongoc_gridfs_file_list_t *list;
     mongoc_gridfs_file_t *file;
     caller_stream_t caller;
     bson_value_t generated_id;
@@ -100,6 +101,7 @@ typedef struct {
 
 void destroy_caller(caller_stream_t *caller);
 bool invoke_copy(grid_state_t *grid, const bson_t *req, bson_t *out, bson_error_t *err);
+bool invoke_file_api(grid_state_t *grid, const bson_t *req, bson_t *out, bson_error_t *err);
 bool invoke_grid(mongoc_client_t *client, grid_state_t *grid, const bson_t *req, bson_t *output);
 void destroy_grid(grid_state_t *grid);
 

@@ -34,7 +34,7 @@ from mongo80 import live_quorum
 from mongo80 import concern_catalog, concern_errors, concern_files, gridfs, grid_retries
 from mongo80 import driver_helpers
 from mongo80 import overload, overload_txn, retry_batches, retry_client_bulk, retry_writes
-from mongo80 import grid_client, grid_copy, grid_ids, runner_grid
+from mongo80 import grid_client, grid_copy, grid_files, grid_ids, runner_grid
 from mongo80 import node_admin
 from mongo80 import audit, certificates, lifecycle, measurements, retention, rotation, series_changes, series_routing
 from mongo80 import voters
@@ -923,7 +923,12 @@ def validate(plans, rules, layer="wire"):
             allowed = certificate_users.histories() if layer == "wire" else certificate_users.clients()
             if plan not in allowed:
                 raise ValueError("unexpected certificate identity or deployment")
-        if layer == "client" and any(grid_retries.SPECIAL.intersection(s.rules)
+        legacy = layer == "client" and (plan.name.startswith("driver-" + grid_files.PREFIX) or any(
+            key.startswith("client.grid_files_") for s in plan.steps for key in s.rules))
+        if legacy:
+            if plan not in grid_files.histories(sources.rows("gridfs")):
+                raise ValueError(f"invalid GridFS file handle program in {plan.name}")
+        elif layer == "client" and any(grid_retries.SPECIAL.intersection(s.rules)
                                      or "findFaults" in s.request or "findFaultsApplied" in s.expect.fields
                                      or s.request["api"] == "mongoc_client_get_gridfs"
                                      or s.request["api"].startswith("mongoc_gridfs_")
@@ -936,7 +941,7 @@ def validate(plans, rules, layer="wire"):
         if layer == "client" and any(k.startswith("client.grid_eq_") for s in plan.steps for k in s.rules):
             if plan not in stable_client.ordinary(grid_ids.histories()):
                 raise ValueError(f"invalid GridFS equality program in {plan.name}")
-        if layer == "client" and (plan.name.startswith("driver-grid_copy_") or any(
+        if layer == "client" and not legacy and (plan.name.startswith("driver-grid_copy_") or any(
                 s.request["api"] in grid_copy.APIS or s.request["api"].startswith("mongoc_stream_file_")
                 or "callerFile" in s.request or "useGenerated" in s.request for s in plan.steps)):
             if plan not in stable_client.ordinary(grid_copy.histories()):
@@ -1754,6 +1759,8 @@ def _suites():
     file_clients.extend(runner_grid.histories())
     file_transfers = list(stable_client.ordinary(grid_copy.histories()))
     file_clients.extend(file_transfers)
+    file_handles = list(grid_files.histories(grid_vectors))
+    file_clients.extend(file_handles)
     clients.extend(file_clients)
     file_ids = list(stable_client.ordinary(grid_ids.histories()))
     clients.extend(file_ids)
@@ -2123,6 +2130,7 @@ def _suites():
             "voter-sync": [voters.bootstrap(), voters.sync_primary()],
             "gridfs": [legacy_file, *file_clients, *file_ids, grid_restart, *retry_downloads],
             grid_copy.SUITE: file_transfers,
+            grid_files.SUITE: file_handles,
             "grid-retries": retry_downloads,
             "grid-ids": file_ids,
             "node-admin": [*admin_actions, *admin_clients],

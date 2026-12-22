@@ -12,6 +12,10 @@ void destroy_grid(grid_state_t *grid) {
         mongoc_gridfs_file_destroy(grid->file);
         grid->file = NULL;
     }
+    if (grid->list) {
+        mongoc_gridfs_file_list_destroy(grid->list);
+        grid->list = NULL;
+    }
     if (grid->legacy) {
         mongoc_gridfs_destroy(grid->legacy);
         grid->legacy = NULL;
@@ -66,7 +70,7 @@ static void invoke_grid_file(mongoc_client_t *client, grid_state_t *grid, const 
         ok = grid->legacy != NULL;
     } else if (!grid->legacy) {
         ok = false;
-    } else if (!strcmp(api, "mongoc_gridfs_destroy") && !grid->file) {
+    } else if (!strcmp(api, "mongoc_gridfs_destroy") && !grid->file && !grid->list) {
         destroy_grid(grid);
         ok = true;
     } else if (!strcmp(api, "mongoc_gridfs_find_one_with_opts") && !grid->file) {
@@ -78,7 +82,7 @@ static void invoke_grid_file(mongoc_client_t *client, grid_state_t *grid, const 
         bson_destroy(&opts);
         bson_destroy(&filter);
     } else if (!grid->file) {
-        ok = false;
+        ok = invoke_file_api(grid, req, output, &err);
     } else if (!strcmp(api, "mongoc_gridfs_file_get_id")) {
         ok = BSON_APPEND_VALUE(output, "id", mongoc_gridfs_file_get_id(grid->file));
     } else if (!strcmp(api, "mongoc_gridfs_file_readv")) {
@@ -86,7 +90,14 @@ static void invoke_grid_file(mongoc_client_t *client, grid_state_t *grid, const 
         mongoc_iovec_t iov = {0};
         iov.iov_base = buf;
         iov.iov_len = sizeof buf;
-        ssize_t count = mongoc_gridfs_file_readv(grid->file, &iov, 1, 1, 0);
+        bson_iter_t it;
+        size_t minimum = 1;
+        if (bson_iter_init_find(&it, req, "minimum")) {
+            if (!BSON_ITER_HOLDS_INT32(&it)) exit(2);
+            minimum = (size_t)bson_iter_int32(&it);
+            if (!minimum || minimum > sizeof buf) exit(2);
+        }
+        ssize_t count = mongoc_gridfs_file_readv(grid->file, &iov, 1, minimum, 0);
         BSON_APPEND_INT64(output, "count", count);
         ok = count >= 0 && (size_t)count <= sizeof buf;
         if (ok) {
@@ -99,6 +110,8 @@ static void invoke_grid_file(mongoc_client_t *client, grid_state_t *grid, const 
         mongoc_gridfs_file_destroy(grid->file);
         grid->file = NULL;
         ok = true;
+    } else {
+        ok = invoke_file_api(grid, req, output, &err);
     }
     BSON_APPEND_BOOL(output, "success", ok);
     if (err.code) {
@@ -129,6 +142,8 @@ bool invoke_grid(mongoc_client_t *client, grid_state_t *grid, const bson_t *req,
         bson_destroy(&opts);
         mongoc_database_destroy(db);
         ok = grid->bucket != NULL;
+    } else if (grid->legacy && !strcmp(api, "mongoc_stream_file_new")) {
+        ok = invoke_copy(grid, req, output, &err);
     } else if (!grid->bucket) {
         ok = false;
     } else if (!strcmp(api, "mongoc_stream_file_new") || grid->caller.handle) {
