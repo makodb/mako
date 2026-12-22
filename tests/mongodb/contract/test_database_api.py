@@ -25,19 +25,22 @@ class DirectDatabaseCalls(unittest.TestCase):
 
     def test_unfiltered_listing_permits_unrelated_databases_and_rejects_duplicates(self):
         plan = model.enumerate_databases()
+        self.assertNotEqual(model.ENUM_DATABASE, model.DATABASE)
+        self.assertEqual(plan.steps[0].request["database"], model.ENUM_DATABASE)
+        self.assertEqual(plan.steps[4].request["database"], model.ENUM_DATABASE)
         for index, present, names_only in [(2, True, False), (3, True, True), (6, False, True), (7, False, False)]:
             step = plan.steps[index]
             term = step.expect.fields["names" if names_only else "rows"]
-            self.assertEqual(term, DatabaseListing(model.DATABASE, present, names_only))
+            self.assertEqual(term, DatabaseListing(model.ENUM_DATABASE, present, names_only))
             self.assertEqual(step.request["api"], model.LEGACY[int(names_only)])
             def rows(names):
                 if names_only:
                     return names
                 return [{"name": name, "empty": False, "sizeOnDisk": Long(1234)} for name in names]
-            names = (["admin", model.DATABASE, "foo"] if present else ["admin", "foo"])
+            names = (["admin", model.ENUM_DATABASE, "foo"] if present else ["admin", "foo"])
             check(term, rows(names), {})
             check(term, rows(names[::-1]), {})
-            for bad in (names + ["admin"], names + [""], ["admin"] if present else [model.DATABASE]):
+            for bad in (names + ["admin"], names + [""], ["admin"] if present else [model.ENUM_DATABASE]):
                 with self.assertRaises(Violation):
                     check(term, rows(bad), {})
             if not names_only:

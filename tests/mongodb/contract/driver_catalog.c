@@ -12,8 +12,8 @@ bool invoke_database_helper(mongoc_client_t *client, const bson_t *req, bson_t *
         return false;
     }
     const char *name = text(req, "database");
-    if (strcmp(name, drop ? "catalog_native_disposable" : "roles_users_native") ||
-        (!drop && !mongoc_uri_get_tls(mongoc_client_get_uri(client)))) {
+    if (drop ? (strcmp(name, "catalog_native_disposable") && strcmp(name, "catalog_native_enumerated"))
+             : (strcmp(name, "roles_users_native") || !mongoc_uri_get_tls(mongoc_client_get_uri(client)))) {
         exit(2);
     }
     bson_t cmd;

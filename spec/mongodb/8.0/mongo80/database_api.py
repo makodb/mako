@@ -17,6 +17,7 @@ ACCESS = "client.database_user_denied"
 ENUMERATE = "client.enumerate_databases"
 NAMES = "client.enumerate_names"
 DATABASE = "catalog_native_disposable"
+ENUM_DATABASE = "catalog_native_enumerated"
 ACCOUNTS = "roles_users_native"
 HELPERS = {"createUser": ("mongoc_database_add_user", ADD),
            "dropUser": ("mongoc_database_remove_user", REMOVE),
@@ -27,11 +28,11 @@ APIS = frozenset((*LEGACY, *(api for api, _ in HELPERS.values())))
 RULES = frozenset((LIST, ACCESS, ENUMERATE, NAMES, *(rule for _, rule in HELPERS.values())))
 
 
-def helper(command, *, denied=False):
+def helper(command, *, denied=False, drop_database=DATABASE):
     name = next(iter(command))
     require(name in HELPERS and (not denied or name == "dropUser"), "direct database helper")
     api, rule = HELPERS[name]
-    database = DATABASE if name == "dropDatabase" else ACCOUNTS
+    database = drop_database if name == "dropDatabase" else ACCOUNTS
     request = {"api": api, "database": database, "command": command}
     sensitive = name == "createUser"
     visible = {} if sensitive else Contains(command, ("writeConcern", "readConcern", "$readPreference"))
@@ -46,18 +47,22 @@ def helper(command, *, denied=False):
     return Call(tuple(rules), name, request, Contains(fields, ("reply",) if denied else ("error", "reply")))
 
 
-def drop():
-    m = Model("native_database", "items", DATABASE)
-    lookup = {"listDatabases": 1, "filter": {"name": DATABASE}, "nameOnly": True}
+def drop_steps(database):
+    m = Model("native_database", "items", database)
+    lookup = {"listDatabases": 1, "filter": {"name": database}, "nameOnly": True}
     for command in ({"create": m.collection}, lookup, {"dropDatabase": 1}, lookup):
         m.issue(command)
     plan = simple_commands("database_drop", DROP, m.finish().steps)
     before, present, _, absent = plan.steps
-    return ClientHistory("driver-database-drop", (before, present, helper({"dropDatabase": 1}), absent))
+    return before, present, helper({"dropDatabase": 1}, drop_database=database), absent
+
+
+def drop():
+    return ClientHistory("driver-database-drop", drop_steps(DATABASE))
 
 
 def listing(present, names_only):
-    values = DatabaseListing(DATABASE, present, names_only)
+    values = DatabaseListing(ENUM_DATABASE, present, names_only)
     command = {"listDatabases": 1}
     if names_only:
         command["nameOnly"] = True
@@ -71,7 +76,7 @@ def listing(present, names_only):
 
 
 def enumerate_databases():
-    create, before, remove, after = drop().steps
+    create, before, remove, after = drop_steps(ENUM_DATABASE)
     steps = (create, before, listing(True, False), listing(True, True),
              remove, after, listing(False, True), listing(False, False))
     return ClientHistory("driver-database-enumerate", steps)
