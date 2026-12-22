@@ -4926,6 +4926,37 @@ single-node discovery, application failure and checkout. It leaves
 the four empty CMAP streams, server fault installation and
 multi-member recovery open.
 
+### Concurrent shutdown, cancellation and primary changes
+
+- On `8b74c9e082be7463`, two workers borrow distinct clients from
+  one pool. A barrier requires overlapping requests before both
+  delayed code 91 responses. The two shutdown cases and the earlier
+  monitors passed 19 histories and 194 steps on each deployment.
+  Memory took 30.466 seconds, durable Mako 30.310 seconds and the
+  MongoDB source check 31.756 seconds.
+- On `b5a1d81a8e50073d`, the active monitor closed before the
+  numbered write retry. The retry kept its identity and independent
+  readback found three keys. Both histories including bootstrap
+  passed all 17 steps on each deployment.
+- The first election checker on `70f256ced806dfb5` incorrectly
+  compared pool identifiers with unrelated replica configuration
+  member numbers. A typed inequality on `370ed1b0bdd24fe7` at
+  `a489be17f` now compares the primary identifiers of one pool.
+  Regression tests cover overlapping numeric namespaces, the same
+  primary, an incorrect BSON type and selection of the old primary.
+  All 1,309 offline tests passed. Two fresh three-voter deployments
+  per target exercised a separate administrator and a 15 second
+  limit for primary rediscovery. Durable Mako passed four histories
+  and 44 steps in 5.272 seconds. Independent MongoDB validation
+  passed four histories and 44 steps in 28.053 seconds. The memory
+  profile excludes elections. Keep `client.primary_equal` under
+  mandatory review because the published C driver program and the
+  manual specify different timing preconditions.
+
+These programs observe public callbacks, transport and stored
+effects. CMAP event counts and server failpoint installation remain
+separate obligations.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
