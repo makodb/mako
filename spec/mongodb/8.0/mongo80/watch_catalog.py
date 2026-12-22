@@ -144,7 +144,8 @@ def routed(row):
     c.calls[c.offsets[-1]] = replace(step, rules=(*step.rules, SHARD))
     c.offsets.append(len(c.calls))
     command = {"shardCollection": c.ns, "key": key}
-    req = {"api": "mongoc_database_command_with_opts", "database": "admin", "command": command}
+    req = {"api": "mongoc_database_command_with_opts", "database": "admin",
+           "collection": c.collection, "command": command}
     start = {**event(command), "database": "admin"}
     c.calls.append(Call((SHARD, "client.monitor"), "shardCollection", req,
                         Contains({"success": True, "reply": ok(), "events": [start]}, ("error",))))

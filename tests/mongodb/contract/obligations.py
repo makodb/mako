@@ -178,6 +178,8 @@ def disposition(row, site):
     if row["suite"] in ("change_streams/unified/change-streams-pre_and_post_images.json",
                         "change_streams/unified/change-streams.json",
                         "change_streams/unified/change-streams-errors.json",
+                        "change_streams/unified/change-streams-disambiguatedPaths.json",
+                        "change_streams/unified/change-streams-showExpandedEvents.json",
                         "change_streams/unified/change-streams-resume-allowlist.json",
                         "change_streams/unified/change-streams-resume-errorLabels.json",
                         "change_streams/unified/change-streams-clusterTime.json"):

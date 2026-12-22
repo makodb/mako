@@ -83,6 +83,7 @@ class CatalogWatches(unittest.TestCase):
         watch, = [s for s in plan.steps if s.command == "aggregate"]
         admin, = [s for s in plan.steps if s.command == "shardCollection"]
         self.assertEqual(admin.request["database"], "admin")
+        self.assertEqual(admin.request["collection"], watch.request["collection"])
         self.assertEqual(admin.request["command"]["shardCollection"], "contract." + watch.request["collection"])
         lookup = plan.steps[plan.steps.index(admin) + 1]
         uuid = lookup.expect.fields["rows"][0].fields["info"].fields["uuid"]
@@ -94,6 +95,14 @@ class CatalogWatches(unittest.TestCase):
         row["steps"][3]["actor"] = "shardedDb"
         with self.assertRaises(Unsupported):
             model.compile_program(row)
+
+    def test_catalog_sites_have_a_named_audit_for_every_published_assertion(self):
+        audits = {(r["suite"], r["testIndex"]): r for r in sources.rows("assertions")}
+        for suite, index in self.rows:
+            audit = audits[model.watch_programs.PREFIX + suite + ".json", index]
+            self.assertTrue(audit["sites"])
+            for site in audit["sites"]:
+                self.assertEqual(site["status"], "modeled", site)
 
     def test_unreviewed_command_and_target_changes_stop_offline(self):
         for i, op, args in ((7, "runCommand", {"command": {"dropDatabase": 1}}),
