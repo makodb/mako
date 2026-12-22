@@ -86,18 +86,18 @@ describe the implementation we inherited. They carry no conformance credit.
 
 ## Current review cycle
 
-Use the [full checkpoint through change streams and metadata diagnostics](../../spec/mongodb/8.0/progress.md#full-checkpoint-through-change-streams-and-metadata-diagnostics)
+Use the [full checkpoint through command logging and monitoring](../../spec/mongodb/8.0/progress.md#full-checkpoint-through-command-logging-and-monitoring)
 for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
-On contract `3147d068a64c1a81`, 745 of 910 ordinary 8.0 candidates and four conditional
+On contract `7d725cd8ad936830`, 803 of 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
-streams and read/write concerns
+streams, command logging and monitoring, and read/write concerns
 have an initial mapping.
-Of 8,705 individual assertion sites, 3,423 have a complete source mapping,
-377 have a partial check, 1,059 are open, 3,844 are gated and two explicitly
+Of 8,705 individual assertion sites, 3,679 have a complete source mapping,
+391 have a partial check, 789 are open, 3,844 are gated and two explicitly
 ignore both result and error. These numbers measure traceability.
 An execution verdict belongs to a specific contract, adapter and profile.
 
@@ -127,8 +127,14 @@ An execution verdict belongs to a specific contract, adapter and profile.
    Keep missing optional helpers, unavailable event streams and gated
    deployments visible.
 
-   At this checkpoint 165 ordinary cases still need a witness. These
-   comprise 58 logging and monitoring cases, 52 unified
+   All 58 ordinary logging and monitoring cases have a named witness.
+   Among the 319 assertion sites in this family, 256 have a full
+   mapping, 14 have a partial check and 49 are gated. The partial
+   checks cover two pool waits, six driver connection identifiers
+   and six fault installations.
+
+   At this checkpoint 107 ordinary cases still need a witness. These
+   comprise 52 unified
    runner cases, 43 server discovery and monitoring cases, ten server
    selection cases and two load balancer cases. A runner conformance test
    can validate the test harness without establishing a server guarantee.

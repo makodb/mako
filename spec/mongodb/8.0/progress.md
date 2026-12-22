@@ -4743,6 +4743,36 @@ histories and 43 steps in 0.182 s. Durable passed 2 histories and
 43 steps in 0.049 s. MongoDB 8.0.38 passed 2 histories and 43 steps
 in 0.911 s.
 
+### Full checkpoint through command logging and monitoring
+
+Contract `7d725cd8ad936830` at `249f9081c` pins 1,333 documents and
+libmongoc 2.6.1. All 1,264 offline tests passed. Deployment runs used
+adapter `c3f4757210ff98f1` and tree `a21b6990cc13`. No profile was
+blocked. Each result belongs to its own target.
+
+- Memory passed 2,535 histories and 20,926 steps in 411.201 seconds.
+  There were 49 exclusions, 160 extra bootstraps, 65 mandatory rules
+  under review and 19 other questions.
+- Durable Mako passed 2,599 histories and 21,876 steps in 432.179
+  seconds. There were 175 extra bootstraps, 66 mandatory rules under
+  review and 20 other questions.
+- MongoDB 8.0.38 passed 2,480 of 2,599 histories and 21,548 of 21,876
+  steps in 672.390 seconds. All 119 failures involve at least one of
+  60 mandatory rules under review. Another 209 dependent steps could
+  not run. There were 175 extra bootstraps, 66 mandatory rules under
+  review and 20 other questions.
+- The C driver passed all 16 local and 105 of 112 private peer programs
+  in 19.421 seconds, including 12.058 seconds of preparation. The seven
+  failures involve five mandatory reviews covering ordered batch
+  termination, the exhaust flag and client metadata.
+
+Both Mako profiles retain the source review gate. Of 1,629 published
+cases, 803 ordinary and four conditional cases have a named history.
+All 58 ordinary command logging and monitoring cases have histories.
+The family has 256 modeled, 14 partial and 49 gated assertion sites.
+Across the 8,705 sites, 3,679 are modeled, 391 partial, 789 open,
+3,844 gated and two ignored.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
