@@ -21,6 +21,33 @@ def primary():
     return {"_id_": {"name": "_id_", "key": {"_id": 1}}}
 
 
+def remove_indexes(indexes, selector, rules):
+    """Plan the whole selection against an unchanged ready catalog."""
+    if type(selector) is str and selector == "*":
+        rules.add("catalog.drop_index")
+        return primary(), ok()
+    if type(selector) is dict:
+        require(len(selector) == 1 and all(type(v) is int and v in (-1, 1) for v in selector.values()),
+                "one ordinary key direction")
+        names = [name for name, spec in indexes.items() if spec["key"] == selector]
+        require(len(names) == 1, "one index for the selected key pattern")
+        rule = "catalog.drop_key"
+    elif type(selector) is list:
+        require(selector and all(Kind.NONEMPTY.accepts(name) for name in selector)
+                and len(set(selector)) == len(selector), "distinct index names")
+        names = selector
+        rule = "catalog.drop_array"
+    else:
+        require(type(selector) is str and selector in indexes, "known index name")
+        names = [selector]
+        rule = "catalog.drop_index"
+    if "_id_" in names or any(name not in indexes for name in names):
+        rules.add("catalog.drop_star_array" if "*" in names else "catalog.drop_denied")
+        return indexes, fail()
+    rules.add(rule)
+    return {name: spec for name, spec in indexes.items() if name not in names}, ok()
+
+
 @dataclass
 class Rejection:
     code: int
@@ -292,14 +319,8 @@ class Catalog:
             return ok(cursor=Contains({"id": Long(0), "ns": ns, "firstBatch": Bag(rows)}))
         if name == "dropIndexes":
             fields(cmd, [name, "index"])
-            index = cmd["index"]
-            if index == "*":
-                self.indexes = primary()
-            else:
-                require(index in self.indexes and index != "_id_", "named secondary index required")
-                del self.indexes[index]
-            rules.add("catalog.drop_index")
-            return ok()
+            self.indexes, result = remove_indexes(self.indexes, cmd["index"], rules)
+            return result
         if name == "collMod":
             if type(cmd.get("index")) is dict and {"prepareUnique", "unique"}.intersection(cmd["index"]):
                 return index_conditions.convert(self.indexes, data, cmd, rules)

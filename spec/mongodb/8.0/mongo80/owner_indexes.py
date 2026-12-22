@@ -79,8 +79,8 @@ def recovery():
     return program("restart")
 
 
-def client():
-    c = CatalogClient("owner_indexes_client")
+def setup_client(name):
+    c = CatalogClient(name)
     db = "route_" + c.name
     calls = partitions.client_setup(c, db)
     c.catalog.exists = True
@@ -91,6 +91,11 @@ def client():
     c.indexes()
     calls.extend(owners.in_database(c.calls, db, CALL))
     c.calls.clear()
+    return c, db, calls
+
+
+def client():
+    c, db, calls = setup_client("owner_indexes_client")
     c.find({}, sort={"_id": 1})
     calls.extend(owners.in_database(c.calls, db))
     return replace(c.finish(), profile=replica.SHARDS, steps=tuple(calls))

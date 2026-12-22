@@ -618,6 +618,8 @@ Use `--suite partition-indexes` to check [initial index builds for moveRange](in
 including hinted reads on the new owner and recovery on persistent storage.
 Use `--suite owner-indexes` for [router builds on two owners](interface.md#index-builds-on-two-owners),
 repair in either direction and public C index models.
+Use `--suite index-removal` for [ready index removal](interface.md#removing-ready-indexes),
+including failed multi-name selections and preservation of the identifier.
 
 For quick iteration on C option handling, run
 `scripts/mongodb_container.sh bash scripts/test_mongodb.sh driver-model --offline --suite local`.

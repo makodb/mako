@@ -125,7 +125,7 @@ def command_line():
                                           "collection-move", "move-recovery", "partitions", "partition-loss", "metadata-indexes",
                                           "partition-batches", "intervals", "partition-growth", "partition-moves",
                                           "partition-drain", "partition-pause", "partition-cleanup", "partition-admission",
-                                          "partition-indexes", "owner-indexes",
+                                          "partition-indexes", "owner-indexes", "index-removal",
                                           "partition-distribution",
                                           "partition-atomic", "partition-results",
                                           "owner-changes", "dedicated-config", "dedicated-load", "dedicated-ranges",

@@ -1372,6 +1372,26 @@ assume a quiescent namespace and successful nonunique builds. They do
 not establish simultaneous progress, recovery of unfinished builds or
 atomicity of [partial failures](https://www.mongodb.com/docs/v8.0/core/index-creation/#sharded-collections).
 
+### Removing ready indexes
+
+The [removal histories](mongo80/index_removal.py) install rank and
+label indexes beside the identifier. Resolve the whole
+[dropIndexes selection](https://www.mongodb.com/docs/v8.0/reference/command/dropIndexes/#command-fields)
+before changing the ready catalog. Check a single name, an
+unambiguous key pattern, one or two names in an array and the scalar
+`"*"`. Retain the identifier in every case. Require a failure and an
+unchanged catalog for the identifier and for an array containing an
+[absent name](https://www.mongodb.com/docs/v8.0/reference/command/dropIndexes/#index-names).
+The latter includes a list beginning with `"*"` in a collection
+where neither array element names an existing index.
+
+Check standalone storage and two populated owners with an ascending
+identifier shard key. Inspect both physical catalogs, a router list,
+an index consistency check and all rows. Flush and reopen the owners
+after one removal by key. Use the C client's named and wildcard drops
+and consume the index cursor after each. Concurrent builds, duplicate
+selections and an initially inconsistent catalog require separate rules.
+
 ### Shard key refinement
 
 The [refinement model](mongo80/refinement.py) checks prefixes as ordered
