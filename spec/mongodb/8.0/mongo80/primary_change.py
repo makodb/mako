@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 
 from . import monitor_recovery, replica
 from .client import Call, Client, ClientHistory
-from .terms import Bind, Contains, Kind, Ref, ok, require
+from .terms import Bind, Contains, DifferentFrom, Kind, Ref, ok, require
 from .topology_events import ROOT, control
 
 
@@ -51,9 +51,9 @@ def history(seconds):
     require(type(seconds) is int and seconds in (30, 31), "reviewed election interval")
     c = Client("rediscovery_" + str(seconds))
     old = Ref("firstPrimary", Kind.INT64)
-    new = Ref("electedPrimary", Kind.INT64)
+    new = Ref("electedPrimary")
     before = {"primary": {"type": TYPE, "id": old}}
-    after = {"primary": {"type": TYPE, "id": Bind(new.name, new.kind, fresh=True)}}
+    after = {"primary": {"type": TYPE, "id": Bind(new.name, DifferentFrom(old))}}
     release = admin({"replSetFreeze": 0}, UNFREEZE, secondary=True)
     step_down = admin({"replSetStepDown": seconds, "secondaryCatchUpPeriodSecs": 30, "force": False},
                       PUBLISHED if seconds == 30 else MANUAL)

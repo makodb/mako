@@ -3855,7 +3855,10 @@ Use three fresh voters per `primary-change` history. Start a
 a 5 second selection timeout and majority write concern. Record the
 primary's pool-local server ID in the first insert event and match
 it against the latest topology callback after the write. The topology
-must be ReplicaSetWithPrimary.
+must be ReplicaSetWithPrimary. Compare identifiers only within
+this pool. The [opaque server ID](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_server_description_id.rst#L18-L23)
+and the replica configuration member number have independent
+namespaces and can have equal numeric values.
 
 Using a separate client, [unfreeze a secondary](https://www.mongodb.com/docs/v8.0/reference/command/replSetFreeze/)
 and request unforced stepdown on the primary. The original pool has

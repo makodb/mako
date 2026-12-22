@@ -60,11 +60,14 @@ class PrimaryChange(unittest.TestCase):
         before, record, _, _, wait, after = plan.steps[5:11]
         first, = before.expect.fields["events"]
         final, = after.expect.fields["events"]
-        env = {}
+        # Replica configuration ids can have the same numeric value as
+        # an unrelated pool-local server id.
+        env = {"leftId": 7}
         check(first["serverId"], Long(5), env)
         check(record.expect.fields["primary"], {"id": Long(5), "type": model.TYPE}, env)
         primary = wait.expect.fields["primary"]
-        for wrong in ({"id": Long(5), "type": model.TYPE}, {"id": Long(7), "type": "ReplicaSetNoPrimary"}):
+        for wrong in ({"id": Long(5), "type": model.TYPE}, {"id": Long(7), "type": "ReplicaSetNoPrimary"},
+                      {"id": 7, "type": model.TYPE}):
             with self.assertRaises(Violation):
                 check(primary, wrong, dict(env))
         check(primary, {"id": Long(7), "type": model.TYPE}, env)

@@ -4,7 +4,7 @@ import json
 
 from examples import asserted
 from mongo80 import primary_change as model, replica
-from mongo80.terms import Bind, Ref
+from mongo80.terms import Bind, DifferentFrom, Ref
 from unified import eligible
 
 
@@ -51,7 +51,7 @@ def audit(data, plan):
     target = wait.expect.fields["primary"]
     if (not record.request["recordPrimary"] or wait.request["waitFor"] != "primaryChange"
             or model.PUBLISHED not in step_down.rules or snapshot["type"] != target["type"]
-            or not target["id"].fresh or snapshot["id"].name == target["id"].name):
+            or target["id"].kind != DifferentFrom(snapshot["id"]) or snapshot["id"].name == target["id"].name):
         raise ValueError("missing named primary transition")
     expected = [runner("createEntities", entities=entities), insert(before),
                 runner("recordTopologyDescription", client="client", id="topologyDescription"),

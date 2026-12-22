@@ -301,9 +301,18 @@ class WriteNumber:
 
 
 @dataclass(frozen=True)
+class DifferentFrom:
+    """Same type as a particular handle, with a different value in that namespace."""
+    previous: Ref
+
+    def __post_init__(self):
+        require(type(self.previous) is Ref and type(self.previous.kind) is Kind, "typed reference for inequality")
+
+
+@dataclass(frozen=True)
 class Bind:
     name: str
-    kind: Kind | TimeFloor | WallFloor | NamespaceIn | Metric | WriteNumber
+    kind: Kind | TimeFloor | WallFloor | NamespaceIn | Metric | WriteNumber | DifferentFrom
     fresh: bool = False
 
 
@@ -676,6 +685,11 @@ def _match(pattern, value, env, path):
             raise Violation(f"{path} invalid counter increment")
         if Kind.COUNTER.accepts(value) and value == baseline + pattern.amount:
             return
+    if type(pattern) is DifferentFrom:
+        _match(pattern.previous.kind, value, env, path)
+        if value == resolve(pattern.previous, env):
+            raise Violation(f"{path} reused {pattern.previous.name}")
+        return
     if type(pattern) is Bind:
         if pattern.name in env:
             raise Violation(f"{path} handle already bound {pattern.name}")
