@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `89dde8f177cd06eb`. Regenerate with `coverage --matrix`.
+Snapshot `f57de402a6bf28d4`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 146 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -581,6 +581,13 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 | Total | 8705 | 4859 | 0 | 0 | 3844 | 2 |
 
 ## C driver entry points
+
+Local parser programs select 15 additional entry points outside the deployment totals. The URI runner excludes 22 [published cases](inventory/uri_cases.jsonl). The local results carry no deployment credit.
+
+| Local suite | Programs | API calls | Distinct functions |
+|---|---|---|---|
+| uri-parser | 313 | 1057 | 21 |
+
 
 The separate `driver-model` check has 134 cases covering 47 rules against a synthetic peer. They are excluded from deployment, command and call totals.
 

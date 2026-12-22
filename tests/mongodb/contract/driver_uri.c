@@ -1,0 +1,161 @@
+/* Parser-only mode. The input comes from published synthetic test vectors.
+ * A parsed URI is never passed to a client, pool or resolver. */
+#include "driver.h"
+
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+typedef struct {
+    mongoc_uri_t *uri;
+    const mongoc_read_prefs_t *prefs;
+    const mongoc_read_concern_t *concern;
+    bool warned;
+} parser_t;
+
+static void parser_log(mongoc_log_level_t level, const char *domain, const char *message, void *data) {
+    (void)domain;
+    (void)message;
+    parser_t *parser = data;
+    if (level == MONGOC_LOG_LEVEL_WARNING) parser->warned = true;
+}
+
+static void host_list(bson_t *result, const mongoc_host_list_t *host) {
+    bson_t hosts = BSON_INITIALIZER;
+    for (uint32_t i = 0; host; host = host->next, ++i) {
+        char key[16];
+        const char *name;
+        bson_uint32_to_string(i, &name, key, sizeof key);
+        bson_t child;
+        BSON_APPEND_DOCUMENT_BEGIN(&hosts, name, &child);
+        BSON_APPEND_UTF8(&child, "host", host->host);
+        BSON_APPEND_INT32(&child, "port", host->port);
+        bson_append_document_end(&hosts, &child);
+    }
+    BSON_APPEND_ARRAY(result, "value", &hosts);
+    bson_destroy(&hosts);
+}
+
+static void names(bson_t *result, const bson_t *options) {
+    bson_t values = BSON_INITIALIZER;
+    bson_iter_t iter;
+    if (!bson_iter_init(&iter, options)) exit(2);
+    for (uint32_t i = 0; bson_iter_next(&iter); ++i) {
+        char key[16];
+        const char *name;
+        bson_uint32_to_string(i, &name, key, sizeof key);
+        BSON_APPEND_UTF8(&values, name, bson_iter_key(&iter));
+    }
+    BSON_APPEND_ARRAY(result, "value", &values);
+    bson_destroy(&values);
+}
+
+/* Keys use ASCII case-insensitive comparison. Preserve original BSON
+ * value types and leave list elements, tags and string values alone. */
+static void options_doc(bson_t *result, const char *name, const bson_t *options) {
+    bson_t values;
+    bson_iter_t iter;
+    BSON_APPEND_DOCUMENT_BEGIN(result, name, &values);
+    if (!bson_iter_init(&iter, options)) exit(2);
+    while (bson_iter_next(&iter)) {
+        char *key = bson_strdup(bson_iter_key(&iter));
+        for (char *p = key; *p; ++p) if (*p >= 'A' && *p <= 'Z') *p += 'a' - 'A';
+        if (BSON_ITER_HOLDS_DOCUMENT(&iter)) {
+            bson_t inner;
+            const uint8_t *data;
+            uint32_t len;
+            bson_iter_document(&iter, &len, &data);
+            if (!bson_init_static(&inner, data, len)) exit(2);
+            options_doc(&values, key, &inner);
+            bson_destroy(&inner);
+        } else {
+            BSON_APPEND_VALUE(&values, key, bson_iter_value(&iter));
+        }
+        bson_free(key);
+    }
+    bson_append_document_end(result, &values);
+}
+
+static bool get_string(bson_t *out, const char *value) {
+    return value ? BSON_APPEND_UTF8(out, "value", value) : BSON_APPEND_NULL(out, "value");
+}
+
+static bool parse_call(parser_t *parser, const bson_t *req, bson_t *out) {
+    const char *api = text(req, "api");
+    mongoc_uri_t *uri = parser->uri;
+    if (!strcmp(api, "mongoc_uri_new_with_error")) {
+        if (uri) exit(2);
+        bson_error_t error = {0};
+        parser->warned = false;
+        parser->uri = mongoc_uri_new_with_error(text(req, "uri"), &error);
+        BSON_APPEND_BOOL(out, "hasError", error.code != 0 && error.message[0]);
+        BSON_APPEND_BOOL(out, "warned", parser->warned);
+        return parser->uri != NULL;
+    }
+    if (!uri) return false;
+    if (!strcmp(api, "mongoc_uri_get_hosts")) {
+        host_list(out, mongoc_uri_get_hosts(uri));
+    } else if (!strcmp(api, "mongoc_uri_get_options")) {
+        options_doc(out, "value", mongoc_uri_get_options(uri));
+    } else if (!strcmp(api, "mongoc_uri_get_credentials")) {
+        options_doc(out, "value", mongoc_uri_get_credentials(uri));
+    } else if (!strcmp(api, "mongoc_uri_get_compressors")) {
+        names(out, mongoc_uri_get_compressors(uri));
+    } else if (!strcmp(api, "mongoc_uri_get_mechanism_properties")) {
+        bson_t props;
+        if (!mongoc_uri_get_mechanism_properties(uri, &props)) return false;
+        options_doc(out, "value", &props);
+        bson_destroy(&props);
+    } else if (!strcmp(api, "mongoc_uri_get_read_prefs_t")) {
+        parser->prefs = mongoc_uri_get_read_prefs_t(uri);
+        return parser->prefs != NULL;
+    } else if (!strcmp(api, "mongoc_read_prefs_get_tags") && parser->prefs) {
+        BSON_APPEND_ARRAY(out, "value", mongoc_read_prefs_get_tags(parser->prefs));
+    } else if (!strcmp(api, "mongoc_uri_get_read_concern")) {
+        parser->concern = mongoc_uri_get_read_concern(uri);
+        return parser->concern != NULL;
+    } else if (!strcmp(api, "mongoc_read_concern_get_level") && parser->concern) {
+        return get_string(out, mongoc_read_concern_get_level(parser->concern));
+    } else if (!strcmp(api, "mongoc_uri_get_tls")) {
+        BSON_APPEND_BOOL(out, "value", mongoc_uri_get_tls(uri));
+    } else if (!strcmp(api, "mongoc_uri_destroy")) {
+        mongoc_uri_destroy(uri);
+        *parser = (parser_t){0};
+    } else {
+#define STRING_OPTION(method) if (!strcmp(api, #method)) return get_string(out, method(uri))
+        STRING_OPTION(mongoc_uri_get_string);
+        STRING_OPTION(mongoc_uri_get_username);
+        STRING_OPTION(mongoc_uri_get_password);
+        STRING_OPTION(mongoc_uri_get_auth_source);
+        STRING_OPTION(mongoc_uri_get_auth_mechanism);
+        STRING_OPTION(mongoc_uri_get_appname);
+        STRING_OPTION(mongoc_uri_get_replica_set);
+        STRING_OPTION(mongoc_uri_get_server_monitoring_mode);
+        STRING_OPTION(mongoc_uri_get_srv_service_name);
+#undef STRING_OPTION
+        exit(2);
+    }
+    return true;
+}
+
+int driver_uri_main(void) {
+    parser_t parser = {0};
+    mongoc_log_set_handler(parser_log, &parser);
+    bson_reader_t *reader = bson_reader_new_from_fd(STDIN_FILENO, false);
+    const bson_t *req;
+    bool eof = false;
+    while ((req = bson_reader_read(reader, &eof))) {
+        bson_t result = BSON_INITIALIZER;
+        bson_t empty = BSON_INITIALIZER;
+        bool success = parse_call(&parser, req, &result);
+        BSON_APPEND_BOOL(&result, "success", success);
+        BSON_APPEND_ARRAY(&result, "events", &empty);
+        if (fwrite(bson_get_data(&result), 1, result.len, stdout) != result.len) exit(2);
+        bson_destroy(&empty);
+        bson_destroy(&result);
+    }
+    mongoc_uri_destroy(parser.uri);
+    bson_reader_destroy(reader);
+    mongoc_log_set_handler(NULL, NULL);
+    return eof && !fflush(stdout) ? 0 : 2;
+}

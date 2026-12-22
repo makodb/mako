@@ -867,6 +867,11 @@ int main(int argc, char **argv) {
         return 2;
     }
     mongoc_init();
+    if (argc == 2 && !strcmp(argv[1], "--parse-uri")) {
+        int status = driver_uri_main();
+        mongoc_cleanup();
+        return status;
+    }
     mongoc_log_set_handler(driver_log, NULL);
     actor_t actors[3] = {0};
     pool_observer_t *pool = pooled ? pool_begin() : NULL;

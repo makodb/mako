@@ -1114,6 +1114,7 @@ def inventory(offline, write):
         runner_skips.summarize(unified_rows, skips)
         import obligations
         obligations.summarize(unified_rows, sites)
+        import published_uri
         entries = {"versions": [{"server": "8.0", "libmongoc": C_DRIVER["version"], "wire": wire}],
                    "source_lines": source_lines(docs, root, rules),
                    "inconsistencies": inconsistency_rows(docs),
@@ -1125,6 +1126,7 @@ def inventory(offline, write):
                    "stable": stable_rows(docs),
                    "client": headers, "functions": functions,
                    "options": option_rows(root), "suites": case_rows(root),
+                   "uri_cases": published_uri.extract(root),
                    "examples": audited, "unified": unified_rows, "assertions": sites,
                    "runner_skips": skips,
                    "runner_crud": runner_crud,

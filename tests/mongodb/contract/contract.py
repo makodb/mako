@@ -61,7 +61,7 @@ from mongo80 import runner_crud, runner_sensitive, runner_sessions, runner_trans
 from mongo80 import implicit_reads
 from mongo80 import commit_programs, transaction_catalog, transaction_faults, transaction_writes
 from mongo80 import legacy_hello
-from mongo80 import client_compression, wire_compression
+from mongo80 import client_compression, uri_parser, wire_compression
 from mongo80 import status_options
 from mongo80 import identity_options
 from mongo80 import collection_management, index_conversion
@@ -267,6 +267,9 @@ def validate_rules(data, commands, files, reviews, *, limits=None, docs=None, dr
                     or "drivers" not in domains or (fail_points.CONFIGURE in rule["commands"] and
                         not any(c.startswith(sources.FAIL_COMMAND + "#") for c in rule["evidence"]))):
                 raise ValueError(f"invalid driver control authority for {key}")
+        elif rule.get("witness") == uri_parser.PROFILE:
+            if rule["layer"] != "client" or rule["commands"] or "sourceReview" in rule:
+                raise ValueError(f"invalid local driver rule {key}")
         elif "witness" in rule and (rule["witness"] not in ("driver-model", "pool-events", driver_helpers.SUITE)
                                     or rule["layer"] != "client"
                                     or "sourceReview" in rule):
@@ -1296,6 +1299,40 @@ DRIVER_SUITES = {"insert_many": (client_batches, {"insert"}), "exhaust": (client
                  "commit": (client_commit, {"insert", "commitTransaction", "endSessions"})}
 
 
+LOCAL_SUITES = (uri_parser.SUITE,)
+
+
+@cache
+def local_cases():
+    return {uri_parser.SUITE: uri_parser.histories(sources.rows("uri_cases"))}
+
+
+def local_inventory(rules):
+    exports = {name for h in sources.rows("client") if h["via"] is not None for name in h["exports"]}
+    active = set()
+    names = set()
+    groups = {}
+    for suite, programs in local_cases().items():
+        calls = Counter()
+        for program in programs:
+            if program.name in names or program.profile != uri_parser.PROFILE or not program.steps:
+                raise ValueError("invalid local program identity")
+            names.add(program.name)
+            for step in program.steps:
+                api = step.request["api"]
+                if api not in exports or step.command is not None or step.expect.fields["events"] != [] or not step.rules:
+                    raise ValueError("invalid local driver call")
+                calls[api] += 1
+                active.update(step.rules)
+        groups[suite] = {"cases": len(programs), "calls": dict(sorted(calls.items()))}
+    if active != {key for key, r in rules.items() if r.get("witness") == uri_parser.PROFILE}:
+        raise ValueError("local driver rules and programs disagree")
+    return {"suites": groups, "rules": sorted(active),
+            "uriSkips": [{k: r[k] for k in ("suite", "index", "skip")} for r in sources.rows("uri_cases") if r["skip"]],
+            "mandatoryReviews": {k: rules[k]["mandatoryReview"] for k in sorted(active)
+                                 if "mandatoryReview" in rules[k]}}
+
+
 def driver_cases(rules):
     """Synthetic peer calls are never counted as deployed behavior."""
     exports = {name for h in sources.rows("client") if h["via"] is not None for name in h["exports"]}
@@ -1437,6 +1474,7 @@ def _suites():
     isolated()
     rules = rulebook()
     peers = driver_cases(rules)["cases"]
+    local_inventory(rules)
     for (name, line, _, _), (_, key) in ledger.fields.REFINEMENTS.items():
         if name not in rules[key]["commands"] or not any(
                 citation.startswith(f"manual/reference/command/{name}.txt#L{line}-")
@@ -2397,6 +2435,7 @@ def coverage(details=False, command=None):
     commands = [row for row in sources.rows("commands") if not row["removed"]]
     result = {"specSHA256": contract_id(), "inventory": sources.summary(), "fieldLedger": field_stats,
               "driverModel": driver_cases(registry),
+              "driverLocal": local_inventory(registry),
               "poolEvents": {p.name: p.profile for p in compile_plans("pool-events")},
               "poolFaults": {p.name: p.profile for p in compile_plans(pool_faults.SUITE)},
               "driverHelpers": {p.name: p.profile for p in compile_plans(driver_helpers.SUITE)},

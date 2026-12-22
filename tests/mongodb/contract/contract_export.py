@@ -90,6 +90,8 @@ def models(name=None):
              *contract.compile_plans("failpoints"), *contract.compile_plans("server-faults"),
              *contract.compile_plans("router-faults"), *contract.compile_plans("discovery-faults"),
              *contract.compile_plans("pool-faults"), *contract.compile_plans("driver-helpers")]
+    for group in contract.local_cases().values():
+        plans.extend(group)
     for plan in plans:
         if name is None or plan.name == name:
             yield None, plan, ()

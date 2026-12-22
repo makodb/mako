@@ -3096,6 +3096,41 @@ on that same socket. These checks grant no support for ordinary
 OP_QUERY commands and no command-table credit. The server exception
 does not instruct new drivers to send hello using a legacy opcode.
 
+### Local connection string parser
+
+The [C runner](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/test-mongoc-connection-uri.c#L382-L486)
+registers three groups of tests outside the unified runner. The
+[extractor](../../../tests/mongodb/contract/published_uri.py) locates
+every JSON case and both reasons when one description appears twice
+in the skip table. Of 335 inputs, 22 have explicit skip entries for
+unsupported options or a client-only configuration. Keep those entries
+in the inventory without passing credit. The remaining 313 cases form
+the [local parser model](mongo80/uri_parser.py).
+
+For each published URI, start with no handle. Require a non-null result
+and no error on a valid parse. On an invalid parse require a null result
+and a populated error, then stop. A boolean warning expectation applies
+independently of success. An absent or null warning leaves logging open.
+Use the driver's own warning callback. Preserve explicit expectations
+even for inputs where the [C tests permit exceptions](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/test-mongoc-connection-uri.c#L87-L158).
+
+For an accepted input, require the original URI string and the selected
+[host, credential and option fields](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/connection-string/tests/README.md#format).
+Compare the host multiset with the C runner's default port of 27017.
+The optional host type is outside this check. Preserve boolean, string
+and integer values, ignore case in option names and project legacy
+boolean mechanism properties as lowercase strings. Null credential
+selectors make no assertion. Read the compressor and tag lists in
+order using the dedicated APIs. Destroy the owned URI after its
+borrowed values are read.
+
+The adapter accepts a separate parser mode before creating any client.
+It takes only reviewed synthetic inputs over a private pipe. It does
+not use the hosts, resolve SRV records, open socket paths or pass any
+parsed URI to a client. These local programs are excluded from all
+deployment totals. Their verdicts say nothing about DNS, authentication
+or applying an option to a live connection.
+
 ### Negotiated message compression
 
 The [connection model](mongo80/wire_compression.py) starts on a new

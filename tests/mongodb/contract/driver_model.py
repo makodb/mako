@@ -403,9 +403,12 @@ def local_plans():
 
 
 def exercise_local(binary, plan):
-    if plan not in local_plans():
+    if plan.profile == contract.uri_parser.PROFILE:
+        values = driver.invoke_parser(binary, plan)
+    elif plan not in local_plans():
         raise ValueError("expected a registered local driver plan")
-    values = driver.invoke_local(binary, plan)
+    else:
+        values = driver.invoke_local(binary, plan)
     bindings = {}
     for index, (step, value) in enumerate(zip(plan.steps, values, strict=True), 1):
         check(step.expect, value, bindings, f"{step.request['api']}[{index}]")
@@ -413,11 +416,13 @@ def exercise_local(binary, plan):
 
 def select_suites(suite, name=None):
     """Compile every selected program before the adapter or its peer starts."""
-    keys = ("local", *contract.DRIVER_SUITES) if suite == "all" else (suite,)
+    keys = ("local", *contract.LOCAL_SUITES, *contract.DRIVER_SUITES) if suite == "all" else (suite,)
     groups = {}
     for key in keys:
         if key == "local":
             cases = [(None, p, ()) for p in local_plans() if not name or p.name == name]
+        elif key in contract.LOCAL_SUITES:
+            cases = [(None, p, ()) for p in contract.local_cases()[key] if not name or p.name == name]
         else:
             model, _ = contract.DRIVER_SUITES[key]
             cases = [(c, *c.compile()) for c in model.CASES if not name or c.name == name]

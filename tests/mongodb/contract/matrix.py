@@ -407,6 +407,19 @@ def markdown(report):
     yield "## C driver entry points"
     yield ""
     model = report["driverModel"]
+    local = report["driverLocal"]
+    added = {api for group in local["suites"].values() for api in group["calls"]
+             if not data["publicFunctions"][api]["calls"] and not data["publicFunctions"][api]["callbackCalls"]}
+    yield (f"Local parser programs select {len(added)} additional entry points outside the deployment totals. "
+           f"The URI runner excludes {len(local['uriSkips'])} [published cases](inventory/uri_cases.jsonl). "
+           "The local results carry no deployment credit.")
+    yield ""
+    yield from table(["Local suite", "Programs", "API calls", "Distinct functions"],
+                     ([name, group["cases"], sum(group["calls"].values()), len(group["calls"])]
+                      for name, group in sorted(local["suites"].items())))
+    for rule, reason in local["mandatoryReviews"].items():
+        yield f"- `{rule}` remains mandatory during local source review. {reason}"
+    yield ""
     yield (f"The separate `driver-model` check has {len(model['cases'])} cases covering "
            f"{len(model['rules'])} rules against a synthetic peer. "
            "They are excluded from deployment, command and call totals.")

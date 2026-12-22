@@ -11,7 +11,7 @@ from mongo80.terms import Violation
 class DriverGroups(unittest.TestCase):
     def test_all_suites_are_disjoint_and_subsets_are_stable(self):
         groups = driver_model.select_suites("all")
-        self.assertEqual(set(groups), {"local", *contract.DRIVER_SUITES})
+        self.assertEqual(set(groups), {"local", *contract.LOCAL_SUITES, *contract.DRIVER_SUITES})
         names = [p.name for cases in groups.values() for _, p, _ in cases]
         self.assertEqual(len(names), len(set(names)))
         for key, cases in groups.items():

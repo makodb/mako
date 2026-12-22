@@ -44,7 +44,7 @@ def compile_adapter(directory, offline):
         HOME / "driver_bulk_handles.c", HOME / "driver_collection_bulk.c", HOME / "driver_apm.c",
         HOME / "driver_logging.c", HOME / "driver_pool.c", "-pthread",
         HOME / "driver_cursor.c", HOME / "driver_catalog.c", HOME / "driver_grid.c", HOME / "driver_copy.c",
-        HOME / "driver_grid_files.c", HOME / "driver_grid_partial.c",
+        HOME / "driver_grid_files.c", HOME / "driver_grid_partial.c", HOME / "driver_uri.c",
         HOME / "driver_description.c", HOME / "driver_settings.c", HOME / "driver_policy.c",
         HOME / "driver_owner.c", HOME / "driver_modify.c", HOME / "driver_txn_opts.c", HOME / "driver_callback.c",
         "-o", binary, *shlex.split(flags),
@@ -149,6 +149,21 @@ def greeting_events(callbacks, setting):
         if setting is True or body and "speculativeAuthenticate" not in body:
             events.append({"command" + phase.title() + "Event": {"commandName": name, field: body}})
     return events
+
+
+def invoke_parser(binary, plan):
+    """The parser mode has no clients, sockets, or URI argument."""
+    import contract
+    if not any(plan in group for group in contract.local_cases().values()):
+        raise ValueError("unregistered local URI program")
+    try:
+        result = subprocess.run([binary, "--parse-uri"], env=build_driver.env(), input=b"".join(inputs(plan)),
+                                capture_output=True, timeout=10)
+    except subprocess.TimeoutExpired as error:
+        raise ValueError("URI parser did not finish") from error
+    if result.returncode:
+        raise ValueError(f"URI parser exited {result.returncode}")
+    return decode_results(result.stdout, len(plan.steps))
 
 
 def invoke_local(binary, plan):
@@ -650,15 +665,24 @@ def invoke(binary, port, plan, *, trust=None, rtt=None):
             raise ValueError(f"account adapter exited {result.returncode}")
         detail = result.stderr.decode(errors="replace")[-800:]
         raise ValueError(f"libmongoc adapter exited {result.returncode} {detail}")
-    stream = bsoncodec.Reader(result.stdout)
+    observations = decode_results(result.stdout, len(steps))
+    return project_observations(plan, steps, observations)
+
+
+def decode_results(data, count):
+    stream = bsoncodec.Reader(data)
     observations = []
-    for index in range(1, len(steps) + 1):
+    for index in range(1, count + 1):
         try:
             observations.append(stream.document())
         except (Violation, ValueError) as error:
             raise MalformedReply(index, error) from error
     if stream.pos != stream.end:
         raise ValueError("unexpected extra libmongoc output")
+    return observations
+
+
+def project_observations(plan, steps, observations):
     terminal = []
     for step, result in zip(steps, observations, strict=True):
         if type(plan) is topology_logs.Journal or server_discovery.HEARTBEAT in step.rules:

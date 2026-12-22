@@ -588,6 +588,14 @@ measure the invocation. A failed suite does not suppress later suites.
 Exit status 1 denotes a failure and 3 denotes unresolved review only.
 The normal target runs still select exactly one target per invocation.
 
+Use `scripts/mongodb_container.sh bash scripts/test_mongodb.sh driver-model --offline --suite uri-parser`
+for the [published URI programs](interface.md#local-connection-string-parser).
+The parser takes the pinned examples on standard input and creates no
+client. Its own report includes the exact case names and history hashes.
+[URI sources](inventory/uri_cases.jsonl) list the JSON file, line range,
+zero-based index and C runner exclusions for each case. All credentials
+in these inputs are public test literals. Do not supply application URIs.
+
 For quick iteration on C option handling, run
 `scripts/mongodb_container.sh bash scripts/test_mongodb.sh driver-model --offline --suite local`.
 It reuses registered [settings histories](interface.md#c-settings-and-owned-handles)
