@@ -229,7 +229,9 @@ fn dispatch(command: &Document, connection_id: i64) -> Result<Document> {
         Some("hello") | Some("isMaster") | Some("ismaster") => {
             let compressors = crate::compression::requested(command)?;
             crate::request_metadata::comment_size(command)?;
-            if command.get_bool("loadBalanced").unwrap_or(false) {
+            // A modern hello probes for load balancing support. An ordinary
+            // endpoint answers normally and signals its role by omitting serviceId.
+            if name != "hello" && command.get_bool("loadBalanced").unwrap_or(false) {
                 return Err(Error::unsupported(
                     "load-balanced topology is not implemented",
                 ));
@@ -412,4 +414,22 @@ pub(crate) fn validate_api(command: &Document) -> Result<()> {
         return Err(Error::new(323, "APIStrictError", message));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ordinary_hello_answers_a_load_balancing_probe_without_service_identity() {
+        for requested in [true, false] {
+            let request = doc! {"hello": 1, "loadBalanced": requested, "$db": "admin"};
+            let response = execute(&request, 17);
+            assert_eq!(response.get_f64("ok"), Ok(1.0));
+            assert_eq!(response.get_bool("isWritablePrimary"), Ok(true));
+            assert_eq!(response.get_i32("maxWireVersion"), Ok(25));
+            assert_eq!(response.get_i64("connectionId"), Ok(17));
+            assert!(!response.contains_key("serviceId"));
+        }
+    }
 }
