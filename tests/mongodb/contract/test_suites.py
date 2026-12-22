@@ -22,7 +22,7 @@ from mongo80 import conversion_cases
 from mongo80 import pattern_cases
 from mongo80 import text_transform_cases
 from mongo80 import text_cases
-from mongo80 import expiry, redistribution, retention
+from mongo80 import expiry, pool_events, redistribution, retention
 from mongo80 import array_cases, bucket_cases, facet_cases, join_cases, numeric_cases, object_cases, window_cases
 
 
@@ -35,17 +35,22 @@ class SuiteTests(unittest.TestCase):
                 args = parser.parse_args(["run", "durable", "--suite", suite, "--offline"])
                 self.assertEqual(args.suite, suite)
 
-    def test_every_suite_uses_the_unique_full_run_plan(self):
+    def test_every_suite_uses_the_unique_plan_for_its_gate(self):
         suites = contract._suites()
         full = {h.name: h for h in suites["all"]}
+        observers = {h.name: h for h in pool_events.histories()}
+        self.assertTrue(full.keys().isdisjoint(observers))
+        self.assertEqual(len(observers), len(pool_events.CASES))
+        self.assertCountEqual(observers.keys(), [p.name for p in suites["pool-events"]])
         self.assertEqual(len(full), len(suites["all"]))
         for name, plans in suites.items():
             with self.subTest(suite=name):
                 self.assertTrue(plans)
                 self.assertEqual(len({h.name for h in plans}), len(plans))
+                registry = observers if name == "pool-events" else full
                 for h in plans:
-                    self.assertIn(h.name, full)
-                    self.assertEqual(h, full[h.name], h.name)
+                    self.assertIn(h.name, registry, h.name)
+                    self.assertEqual(h, registry[h.name], h.name)
         expected = Counter(h.name for label in ("wire", "client", "storage", "shard-analysis")
                            for h in suites[label])
         self.assertEqual(expected, Counter(full.keys()))
