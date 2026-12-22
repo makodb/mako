@@ -237,9 +237,9 @@ def discard_first(port, name, *, before=False, find_faults=(), concern=None, ski
         raise ValueError("only a write concern fault can skip earlier commands")
     if concern is not None and (before or find_faults or type(concern) is not dict):
         raise ValueError("invalid write concern injection")
-    if find_faults and (name != "find" or not before or len(find_faults) > 2
+    if find_faults and (name not in ("find", "aggregate", "listDatabases") or not before or len(find_faults) > 2
                         or any(f != "close" and (type(f) is not int or not 0 < f < 2**31) for f in find_faults)):
-        raise ValueError("invalid find fault sequence")
+        raise ValueError("invalid read fault sequence")
     # No endpoint is taken from a client command or an environment variable.
     with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Connection) as server:
         server.port = port

@@ -5,7 +5,7 @@ import json
 
 from examples import implies, require_success
 from mongo80 import commit_programs as model
-from mongo80.terms import Long, Ref, TextIncludes, check
+from mongo80.terms import Kind, Long, Ref, TextIncludes, check
 from unified import eligible
 
 
@@ -109,9 +109,10 @@ def audit_events(owner, source, test, plan, observed):
         concern = published.get("readConcern", {})
         if "recoveryToken" in published:
             from mongo80 import pinning
+            token = cmd.fields.get("recoveryToken")
             if (name not in ("commitTransaction", "abortTransaction")
-                    or published.pop("recoveryToken") != {"$$exists": True}
-                    or cmd.fields.get("recoveryToken") != pinning.TOKEN):
+                    or published.pop("recoveryToken") not in ({"$$exists": True}, {"$$type": "object"})
+                    or token != pinning.TOKEN or token.kind is not Kind.DOCUMENT):
                 raise ValueError("expected a bound recovery token")
         if concern.get("afterClusterTime") == {"$$exists": True}:
             if type(cmd.fields["readConcern"]["afterClusterTime"]) is not Ref:

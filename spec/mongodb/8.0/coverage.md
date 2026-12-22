@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `5184b590c171cd22`. Regenerate with `coverage --matrix`.
+Snapshot `19c73551bfd0b91f`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 144 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -22,7 +22,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | log-reopen | 2 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 0 |
 | no-scripting | 7 | 0 | 19 | 0 | 0 | 6 | 0 | 6 | 0 |
 | private-shutdown | 4 | 1 | 9 | 0 | 0 | 0 | 0 | 0 | 0 |
-| replica | 621 | 4 | 1550 | 0 | 9 | 3988 | 765 | 2172 | 20 |
+| replica | 629 | 4 | 1550 | 0 | 9 | 4007 | 765 | 2197 | 20 |
 | router | 122 | 0 | 912 | 0 | 0 | 384 | 24 | 187 | 0 |
 | sampling | 3 | 0 | 33 | 0 | 0 | 0 | 0 | 0 | 0 |
 | secure | 18 | 0 | 30 | 0 | 0 | 189 | 0 | 153 | 0 |
@@ -196,7 +196,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 | `killCursors` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 39 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 0 | 0 | 0 | 44 | 0 | 75 | 2/2 |
 | `killOp` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 2/2 |
 | `listCollections` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 34 | 8 | 2 | 0 | 0 | 0 | 172 | 0 | 0 | 0 | 0 | 216 | 0 | 74 | 4/4 |
-| `listDatabases` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 4 | 0 | 0 | 0 | 0 | 5 | 0 | 0 | 0 | 0 | 10 | 0 | 19 | 4/4 |
+| `listDatabases` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 4 | 0 | 0 | 0 | 0 | 5 | 0 | 0 | 0 | 0 | 10 | 0 | 21 | 4/4 |
 | `listIndexes` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 35 | 73 | 0 | 0 | 0 | 0 | 164 | 0 | 0 | 0 | 4 | 276 | 0 | 112 | 2/2 |
 | `logRotate` | partial | 0 | 0 | 0 | 4 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 2 | 1 | 1/1 |
 | `reIndex` | partial, [deprecated 6.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/reIndex.txt#L21) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 2 | 2 | 5 | — |
@@ -217,7 +217,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 
 | Command | Status | certificate-users | configured | historical-series | log-rename | log-reopen | no-scripting | private-shutdown | replica | router | sampling | secure | secure-replica | session-store | standalone | tls-files | two-routers | two-shards | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `aggregate` | partial | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 127 | 80 | 11 | 0 | 0 | 14 | 880 | 0 | 0 | 31 | 0 | 763 | 376 | 541 | 12/12 |
+| `aggregate` | partial | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 127 | 80 | 11 | 0 | 0 | 14 | 880 | 0 | 0 | 31 | 0 | 763 | 376 | 543 | 12/12 |
 | `count` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 20 | 0 | 0 | 20 | 0 | 42 | 1 | 21 | 8/8 |
 | `distinct` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 20 | 0 | 0 | 0 | 0 | 0 | 22 | 0 | 0 | 15 | 0 | 52 | 4 | 33 | 7/7 |
 | `mapReduce` | partial, [deprecated 5.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/fact-use-aggregation-not-map-reduce.rst#L1) | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 20 | 0 | 0 | 0 | 0 | 12 | 10 | 7 | 15/15 |
@@ -291,9 +291,9 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 2 | 0 | 0 | 22 | 0 | 0 | 0 | 0 | 23 | 2 | 95 | 21/21 |
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 22 | 5 | 0 | 0 | 0 | 0 | 76 | 0 | 0 | 14 | 0 | 114 | 0 | 152 | 10/10 |
-| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 243 | 96 | 2 | 0 | 0 | 6 | 1614 | 0 | 0 | 534 | 45 | 2465 | 90 | 1479 | 22/22 |
+| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 243 | 96 | 2 | 0 | 0 | 6 | 1614 | 0 | 0 | 534 | 45 | 2465 | 90 | 1487 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 | 40 | 0 | 0 | 14 | 0 | 48 | 16 | 136 | 15/15 |
-| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 219 | 101 | 2 | 0 | 0 | 1 | 955 | 0 | 0 | 71 | 18 | 1351 | 9 | 1357 | 6/6 |
+| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 219 | 101 | 2 | 0 | 0 | 1 | 955 | 0 | 0 | 71 | 18 | 1351 | 9 | 1370 | 6/6 |
 | `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 46 | 6 | 1 | 0 | 0 | 0 | 206 | 0 | 0 | 35 | 0 | 285 | 1 | 276 | 16/16 |
 
 ### Replication Commands
@@ -508,9 +508,9 @@ The 435 unified files contain 1629 cases and 3890 operation nodes, including cal
 | server_selection | 11 | 10 | 1 | 0 | 0 | 0 | 0 | 10 | 10 |
 | sessions | 31 | 28 | 0 | 3 | 0 | 0 | 2 | 28 | 28 |
 | transactions | 93 | 91 | 0 | 0 | 0 | 2 | 0 | 91 | 91 |
-| unified | 62 | 52 | 4 | 5 | 0 | 1 | 4 | 12 | 12 |
+| unified | 62 | 52 | 4 | 5 | 0 | 1 | 4 | 25 | 25 |
 | versioned_api | 41 | 37 | 4 | 0 | 0 | 0 | 0 | 41 | 41 |
-| Total | 1629 | 910 | 523 | 188 | 0 | 8 | 98 | 868 | 868 |
+| Total | 1629 | 910 | 523 | 188 | 0 | 8 | 98 | 881 | 881 |
 
 The [C runner exclusions](README.md#c-runner-exclusions) are an independent column. Of 69 static selectors, 2 repeat an earlier entry and 3 have no match in this corpus. The rest cover 98 cases, including 81 ordinary candidates and 74 cases with a named contract history. A runner exclusion leaves the contract obligation in place.
 
@@ -520,16 +520,16 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 
 | Kind | Sites | Modeled | Partial | Open | Gated | Ignored |
 |---|---|---|---|---|---|---|
-| success | 2269 | 835 | 377 | 121 | 936 | 0 |
-| result | 921 | 455 | 22 | 31 | 413 | 0 |
-| error | 698 | 315 | 17 | 14 | 352 | 0 |
+| success | 2269 | 842 | 390 | 101 | 936 | 0 |
+| result | 921 | 462 | 22 | 24 | 413 | 0 |
+| error | 698 | 321 | 18 | 7 | 352 | 0 |
 | ignored | 2 | 0 | 0 | 0 | 0 | 2 |
-| eventGroups | 1201 | 627 | 4 | 48 | 522 | 0 |
-| events | 2953 | 1381 | 4 | 118 | 1450 | 0 |
+| eventGroups | 1201 | 634 | 4 | 41 | 522 | 0 |
+| events | 2953 | 1396 | 4 | 103 | 1450 | 0 |
 | expectLogMessages | 50 | 36 | 8 | 0 | 6 | 0 |
 | messages | 144 | 110 | 13 | 0 | 21 | 0 |
-| outcome | 467 | 298 | 1 | 24 | 144 | 0 |
-| Total | 8705 | 4057 | 446 | 356 | 3844 | 2 |
+| outcome | 467 | 306 | 1 | 16 | 144 | 0 |
+| Total | 8705 | 4107 | 460 | 292 | 3844 | 2 |
 
 | Suite group | Sites | Modeled | Partial | Open | Gated | Ignored |
 |---|---|---|---|---|---|---|
@@ -553,9 +553,9 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 | server_selection | 64 | 55 | 4 | 0 | 5 | 0 |
 | sessions | 191 | 177 | 11 | 0 | 3 | 0 |
 | transactions | 715 | 609 | 74 | 0 | 32 | 0 |
-| unified | 312 | 41 | 0 | 249 | 21 | 1 |
+| unified | 312 | 91 | 14 | 185 | 21 | 1 |
 | versioned_api | 145 | 145 | 0 | 0 | 0 | 0 |
-| Total | 8705 | 4057 | 446 | 356 | 3844 | 2 |
+| Total | 8705 | 4107 | 460 | 292 | 3844 | 2 |
 
 ## C driver entry points
 

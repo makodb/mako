@@ -3933,6 +3933,31 @@ checks the started and failed callbacks for the invalid logical
 filter, an empty row list and a consistent server error code. Its
 companion successful example targets versions through 4.4.
 
+### Runner retry and transaction examples
+
+The [runner retry model](mongo80/runner_retries.py) uses two client
+configurations. Use the one named by the operation to decide whether
+to retry and which client's events to audit. In the
+[disabled read](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/unified/poc-retryable-reads.json#L275-L324),
+client0 requests the interruption and client1 executes the find.
+Supply the interruption at the relay. Count only the starts of the
+operation under test. On listDatabases, require successful exhaustion
+without constraining other databases present in the deployment.
+
+For [inserts](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/unified/poc-retryable-writes.json#L261-L491),
+distinguish a rejected ordered batch, a disconnection with retryWrites
+disabled and an acknowledgment error on both attempts. Only the last
+schedule forwards both attempts. Check the receipts before appending
+the errors and check the visible documents after the final C result.
+The relay leaves server failpoint administration unverified.
+
+The three preimage examples and two
+[sharded transaction examples](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/unified/poc-transactions-mongos-pin-auto.json)
+reuse existing programs after checking the fixture, actors and compiled
+inputs. Audit their assertions separately. In particular, an object
+recovery token must refer to the bound document from the first insert.
+An unrelated document would fail even if its BSON type matched.
+
 ### Structured topology logs
 
 The [topology logger](mongo80/topology_logs.py) observes a pool

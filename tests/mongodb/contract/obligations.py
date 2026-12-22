@@ -38,7 +38,15 @@ def disposition(row, site):
 
     if family == "crud":
         return crud_disposition(site, audited, evidence)
-    if family == "unified":
+    if row["suite"] == "unified/poc-retryable-reads.json":
+        if event:
+            return evidence("commandEvents")
+        if kind == "success" and subject == "failPoint":
+            return evidence("faultPlacement", partial=True)
+        if kind in ("success", "result", "error"):
+            return evidence({"success": "operationStatus", "result": "rows", "error": "readError"}[kind])
+    if family == "unified" and row["suite"] not in (
+            "unified/poc-transactions-mongos-pin-auto.json", "unified/poc-retryable-writes.json"):
         if kind == "error" and subject == "find":
             return evidence("operationError")
         if kind == "success" and subject in ("createFindCursor", "close"):
@@ -133,7 +141,8 @@ def disposition(row, site):
                 evidence("streamStatus")
             return evidence("operationSuccess" if kind == "success" else "serverError",
                             partial=subject in ("findOne", "listIndexNames", "dropIndexes"))
-    if family == "retryable_writes" and row["history"].startswith("driver-published_retry_"):
+    if (family == "retryable_writes" or row["suite"] == "unified/poc-retryable-writes.json") and (
+            row["history"].startswith("driver-published_retry_")):
         if event:
             return evidence("commandEvents")
         if kind == "success" and subject == "failPoint":
@@ -169,7 +178,7 @@ def disposition(row, site):
             named = subject == "downloadByName"
             suffix = "Error" if kind == "error" else "Bytes"
             return evidence(("composed" if named else "download") + suffix, partial=named)
-    if row["suite"] == "transactions/unified/mongos-pin-auto.json":
+    if row["suite"] in ("transactions/unified/mongos-pin-auto.json", "unified/poc-transactions-mongos-pin-auto.json"):
         if event:
             return evidence("commandEvents")
         if kind == "outcome":

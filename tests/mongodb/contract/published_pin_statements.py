@@ -123,3 +123,15 @@ def extract(root):
         plan, offsets = model.compile_program(row)
         checked = audit(plan, offsets, data["initialData"][0], test)
         yield row, {"suite": name, "testIndex": i, "status": "checked", "history": plan.name, "assertions": checked}
+    # The runner examples specify an object token and a numeric transaction
+    # number. Audit their own assertions against the very same input programs.
+    runner = "unified/poc-transactions-mongos-pin-auto"
+    examples = json.loads((root / "src/libmongoc/tests/json" / (runner + ".json")).read_text())
+    for i, test in enumerate(examples["tests"]):
+        row = inputs(examples, i)
+        if row != inputs(data, i):
+            raise ValueError("runner pinning inputs require a separate program")
+        plan, offsets = model.compile_program(row)
+        checked = audit(plan, offsets, examples["initialData"][0], test)
+        yield None, {"suite": runner, "testIndex": i, "status": "checked", "history": plan.name,
+                     "assertions": checked}

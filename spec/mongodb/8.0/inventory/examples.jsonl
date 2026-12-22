@@ -298,6 +298,17 @@
 {"suite": "unified/entity-client-storeEventsAsEntities", "testIndex": 0, "history": "driver-runner_stored", "status": "checked", "assertions": ["rows", "eventEntities"]}
 {"suite": "unified/entity-find-cursor", "testIndex": 0, "history": "driver-runner_find_cursor", "status": "checked", "assertions": ["createFindCursor", "rows", "close", "commandEvents"]}
 {"suite": "unified/poc-command-monitoring", "testIndex": 1, "history": "driver-runner_rejected_find", "status": "checked", "assertions": ["operationError", "commandEvents"]}
+{"suite": "unified/poc-retryable-reads", "testIndex": 0, "history": "driver-runner_retry_read_0", "status": "checked", "assertions": ["faultPlacement", "rows", "commandEvents"]}
+{"suite": "unified/poc-retryable-reads", "testIndex": 1, "history": "driver-runner_retry_read_1", "status": "checked", "assertions": ["faultPlacement", "rows", "commandEvents"]}
+{"suite": "unified/poc-retryable-reads", "testIndex": 2, "history": "driver-runner_retry_read_2", "status": "checked", "assertions": ["faultPlacement", "readError", "commandEvents"]}
+{"suite": "unified/poc-retryable-reads", "testIndex": 3, "history": "driver-runner_retry_read_3", "status": "checked", "assertions": ["faultPlacement", "readError", "commandEvents"]}
+{"suite": "unified/poc-retryable-reads", "testIndex": 4, "history": "driver-runner_retry_read_4", "status": "checked", "assertions": ["faultPlacement", "operationStatus", "commandEvents"]}
+{"suite": "unified/poc-retryable-writes", "testIndex": 0, "history": "driver-published_retry_findoneandupdate_0", "status": "checked", "assertions": ["connectionLoss", "writeResult", "finalDocuments"]}
+{"suite": "unified/poc-retryable-writes", "testIndex": 1, "history": "driver-published_retry_findoneandupdate_1", "status": "checked", "assertions": ["connectionLoss", "writeResult", "finalDocuments"]}
+{"suite": "unified/poc-retryable-writes", "testIndex": 2, "history": "driver-published_retry_findoneandupdate_2", "status": "checked", "assertions": ["connectionLoss", "writeError", "finalDocuments"]}
+{"suite": "unified/poc-retryable-writes", "testIndex": 3, "history": "driver-published_retry_runner_3", "status": "checked", "assertions": ["faultPlacement", "writeResult", "finalDocuments"]}
+{"suite": "unified/poc-retryable-writes", "testIndex": 4, "history": "driver-published_retry_runner_4", "status": "checked", "assertions": ["faultPlacement", "writeError", "finalDocuments"]}
+{"suite": "unified/poc-retryable-writes", "testIndex": 5, "history": "driver-published_retry_runner_5", "status": "checked", "assertions": ["faultPlacement", "writeError", "finalDocuments"]}
 {"suite": "command-logging-and-monitoring/logging/no-handshake-messages", "testIndex": 0, "status": "checked", "history": "driver-logs_no-handshake-messages", "assertions": ["operationStatus", "commandLogs", "connectionUse"]}
 {"suite": "command-logging-and-monitoring/logging/no-heartbeat-messages", "testIndex": 0, "status": "checked", "history": "driver-logs_no-heartbeat-messages", "assertions": ["operationStatus", "commandLogs", "descriptionChanged"]}
 {"suite": "command-logging-and-monitoring/logging/redacted-commands", "testIndex": 0, "status": "checked", "history": "log_redaction_0", "assertions": ["commandLogs", "operationStatus"]}
@@ -626,6 +637,8 @@
 {"suite": "transactions/unified/mongos-pin-auto", "testIndex": 56, "status": "checked", "history": "driver-txn_router_mongos_pin_auto_56", "assertions": ["targetedFault", "operationStatus", "insertResult", "statementLabels", "sessionOwner", "finalDocuments"]}
 {"suite": "transactions/unified/mongos-pin-auto", "testIndex": 57, "status": "checked", "history": "driver-txn_router_mongos_pin_auto_57", "assertions": ["targetedFault", "operationStatus", "insertResult", "statementLabels", "sessionOwner", "finalDocuments"]}
 {"suite": "transactions/unified/mongos-pin-auto", "testIndex": 58, "status": "checked", "history": "driver-txn_router_mongos_pin_auto_58", "assertions": ["targetedFault", "operationStatus", "insertResult", "statementLabels", "sessionOwner", "finalDocuments"]}
+{"suite": "unified/poc-transactions-mongos-pin-auto", "testIndex": 0, "status": "checked", "history": "driver-txn_router_mongos_pin_auto_0", "assertions": ["targetedFault", "operationStatus", "insertResult", "statementLabels", "monitoredCodeName", "sessionOwner", "commandEvents", "finalDocuments"]}
+{"suite": "unified/poc-transactions-mongos-pin-auto", "testIndex": 1, "status": "checked", "history": "driver-txn_router_mongos_pin_auto_1", "assertions": ["targetedFault", "operationStatus", "insertResult", "statementLabels", "sessionOwner", "commandEvents", "finalDocuments"]}
 {"suite": "change_streams/unified/change-streams", "testIndex": 1, "status": "checked", "history": "driver-stream_published_base_1", "assertions": ["operationStatus", "startedFields"]}
 {"suite": "change_streams/unified/change-streams", "testIndex": 3, "status": "checked", "history": "driver-stream_published_base_3", "assertions": ["operationStatus", "startedFields"]}
 {"suite": "change_streams/unified/change-streams", "testIndex": 4, "status": "checked", "history": "driver-stream_published_base_4", "assertions": ["operationStatus", "startedFields"]}

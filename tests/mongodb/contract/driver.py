@@ -237,14 +237,17 @@ def observe(binary, port, plan):
         if relay.discarded is not None:
             observations[index]["beforeConcern"] = relay.discarded
         return observations
-    if any("findFaults" in s.request for s in plan.steps):
-        if plan not in grid_retries.histories():
-            raise ValueError("invalid GridFS fault schedule")
-        (index, faults), = ((i, s.request["findFaults"]) for i, s in enumerate(plan.steps)
-                            if "findFaults" in s.request)
-        with loss.discard_first(port, "find", before=True, find_faults=faults) as relay:
+    for key, family in (("findFaults", "GridFS"), ("readFaults", "runner read")):
+        if not any(key in s.request for s in plan.steps):
+            continue
+        from contract import runner_reads
+        allowed = grid_retries.histories if key == "findFaults" else runner_reads
+        if plan not in allowed():
+            raise ValueError(f"invalid {family} fault schedule")
+        (index, call), = ((i, s) for i, s in enumerate(plan.steps) if key in s.request)
+        with loss.discard_first(port, call.command, before=True, find_faults=call.request[key]) as relay:
             observations = invoke(binary, relay.server_address[1], plan)
-        observations[index]["findFaultsApplied"] = relay.applied
+        observations[index][key + "Applied"] = relay.applied
         return observations
     if any("closeRequest" in s.request for s in plan.steps):
         if plan not in transaction_faults.histories():

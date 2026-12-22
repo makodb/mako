@@ -51,7 +51,7 @@ from mongo80 import api_peer, api_programs, crud_programs, preferred_output, sil
 from mongo80 import apm, client_metadata, monitored_concern, monitored_reads, monitored_writes, private_events
 from mongo80 import command_logs, discovery_logs, monitored_batches, private_logs, selection_logs
 from mongo80 import heartbeat_modes, heartbeat_outage, ordinary_connection, selection_outage, topology_events, topology_logs
-from mongo80 import monitor_recovery, primary_change, runner_cases
+from mongo80 import monitor_recovery, primary_change, runner_cases, runner_retries
 from mongo80 import implicit_reads
 from mongo80 import commit_programs, transaction_faults, transaction_writes
 from mongo80 import legacy_hello
@@ -499,10 +499,15 @@ def watch_cases():
     return list(stable_client.ordinary(programs))
 
 
+def runner_reads():
+    return list(stable_client.ordinary(runner_retries.read(i) for i in range(5)))
+
+
 def published_retry_cases():
     programs = [retry_writes.compile_program(item) for item in sources.rows("retry_writes")]
     programs.extend(retry_batches.compile_program(item) for item in sources.rows("retry_batches"))
     programs.extend(retry_client_bulk.compile_program(item) for item in sources.rows("retry_client_bulk"))
+    programs.extend(runner_retries.insert(i) for i in (3, 4, 5))
     return list(stable_client.ordinary(programs))
 
 
@@ -572,6 +577,11 @@ def validate(plans, rules, layer="wire"):
                 overload_plans = {p.name: p for p in [*overload_cases(), *overload_transactions()]}
             if plan != overload_plans.get(plan.name):
                 raise ValueError(f"invalid overload program in {plan.name}")
+        if layer == "client" and (plan.name.startswith("driver-runner_retry_read_")
+                                  or any(runner_retries.READ in s.rules or "readFaults" in s.request
+                                         or "readFaultsApplied" in s.expect.fields for s in plan.steps)):
+            if plan not in runner_reads():
+                raise ValueError(f"invalid runner read schedule in {plan.name}")
         if layer == "client" and (plan.name.startswith("driver-published_retry_")
                                   or any((retry_writes.RULES | retry_batches.RULES | retry_client_bulk.RULES)
                                          .intersection(s.rules)
@@ -1532,7 +1542,7 @@ def _suites():
     clients.extend(monitor_recoveries)
     elections = primary_change.histories()
     clients.extend(elections)
-    runner_programs = runner_cases.histories()
+    runner_programs = [*runner_cases.histories(), *runner_reads()]
     clients.extend(runner_programs)
     concern_clients = list(stable_client.ordinary(concerns.clients()))
     clients.extend(concern_clients)
