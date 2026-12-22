@@ -75,7 +75,7 @@ fn named_points_have_independent_settings_counters_and_waits() {
     assert!(point.primary.reached(2));
     let off = doc! {"configureFailPoint":PRIMARY, "mode":"off", "$db":"admin"};
     {
-        let _router = crate::router::Scope::enter(true);
+        let _router = crate::router::Scope::enter(crate::router::Endpoint::FirstRouter);
         assert_eq!(point.configure(&off, None, false).unwrap_err().code, 266);
     }
     assert_eq!(

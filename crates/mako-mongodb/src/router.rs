@@ -45,23 +45,27 @@ impl Endpoint {
 }
 
 thread_local! {
-    static ROUTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static ENDPOINT: std::cell::Cell<Endpoint> = const { std::cell::Cell::new(Endpoint::Member) };
     static UNREGISTERED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
-pub(crate) struct Scope(bool, Option<String>);
+pub(crate) struct Scope(Endpoint, Option<String>);
 impl Scope {
-    pub(crate) fn enter(routed: bool) -> Self {
-        Self(ROUTED.replace(routed), UNREGISTERED.take())
+    pub(crate) fn enter(endpoint: Endpoint) -> Self {
+        Self(ENDPOINT.replace(endpoint), UNREGISTERED.take())
     }
 }
 impl Drop for Scope {
     fn drop(&mut self) {
-        ROUTED.set(self.0);
+        ENDPOINT.set(self.0);
         UNREGISTERED.replace(self.1.take());
     }
 }
 pub(crate) fn active() -> bool {
-    ROUTED.get()
+    endpoint().routed()
+}
+
+pub(crate) fn endpoint() -> Endpoint {
+    ENDPOINT.get()
 }
 
 /// Mongos resolves an unregistered database to an empty namespace, even

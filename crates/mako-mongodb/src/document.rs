@@ -1052,7 +1052,7 @@ impl Context {
             Ok(scope) => scope,
             Err(error) => return error.response(),
         };
-        let _router = crate::router::Scope::enter(self.endpoint.routed());
+        let _router = crate::router::Scope::enter(self.endpoint);
         self.authentication.begin(connection_id);
         let _authorization =
             match self

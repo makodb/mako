@@ -173,6 +173,10 @@ impl Route {
         local_changes && self.wrote
     }
 
+    pub(crate) fn remote_writer(&self) -> bool {
+        self.wrote
+    }
+
     /// Called under the router's placement guard. No catalog transaction is
     /// held while waiting on a network request.
     pub(crate) fn verify(&self, store: &Store, worker: &mut Worker) -> Result<()> {

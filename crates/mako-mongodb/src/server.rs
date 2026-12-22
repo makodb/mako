@@ -247,7 +247,7 @@ fn connection(
     operations: crate::operation::Connection,
     endpoint: Endpoint,
 ) -> io::Result<()> {
-    let _endpoint = crate::router::Scope::enter(endpoint.routed());
+    let _endpoint = crate::router::Scope::enter(endpoint);
     let mut compression = crate::compression::Negotiation::default();
     let peer = stream.peer_addr()?;
     let local = stream.local_addr()?;

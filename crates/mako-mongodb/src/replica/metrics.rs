@@ -1,16 +1,48 @@
-//! Process counters follow the lifetime of the checked out transaction.
-//! A statement that exits early drops its activity and accounts for an abort.
+//! Process counters follow each checked out transaction. Keep separate
+//! lifetimes for the router and its local participant, which may join later
+//! or never join. Dropping an unfinished activity accounts for an abort.
 use bson::{doc, Document};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+mod router;
+#[cfg(test)]
+mod tests;
+
 #[derive(Default)]
-struct Counters {
-    last: Option<Document>,
+struct Lifetime {
     started: i64,
     committed: i64,
     aborted: i64,
     active: i64,
     inactive: i64,
+}
+
+impl Lifetime {
+    fn start(&mut self) {
+        self.started += 1;
+        self.active += 1;
+    }
+
+    fn document(&self) -> Document {
+        doc! {
+            "currentActive":self.active,
+            "currentInactive":self.inactive,
+            "currentOpen":self.active+self.inactive,
+            "totalAborted":self.aborted,
+            "totalCommitted":self.committed,
+            "totalStarted":self.started,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Counters {
+    member: Lifetime,
+    routers: [router::Router; 2],
+    last: Option<Document>,
+    prepared: i64,
+    prepared_commits: i64,
+    prepared_aborts: i64,
     collection_writes: i64,
     commands: i64,
     statements: i64,
@@ -26,21 +58,19 @@ impl Metrics {
 
     pub(crate) fn snapshot(&self) -> Document {
         let s = self.lock();
-        let mut report = doc! {
+        if let Some(index) = router::slot() {
+            return s.routers[index].snapshot();
+        }
+        let mut report = s.member.document();
+        report.extend(doc! {
             "retriedCommandsCount":s.commands,
             "retriedStatementsCount":s.statements,
             "transactionsCollectionWriteCount":s.collection_writes,
-            "currentActive":s.active,
-            "currentInactive":s.inactive,
-            "currentOpen":s.active+s.inactive,
-            "totalAborted":s.aborted,
-            "totalCommitted":s.committed,
-            "totalStarted":s.started,
-            "totalPrepared":0_i64,
-            "totalPreparedThenCommitted":0_i64,
-            "totalPreparedThenAborted":0_i64,
-            "currentPrepared":0_i64,
-        };
+            "totalPrepared":s.prepared,
+            "totalPreparedThenCommitted":s.prepared_commits,
+            "totalPreparedThenAborted":s.prepared_aborts,
+            "currentPrepared":s.prepared - s.prepared_commits - s.prepared_aborts,
+        });
         if let Some(last) = &s.last {
             report.insert("lastCommittedTransaction", last);
         }
@@ -48,13 +78,16 @@ impl Metrics {
     }
 
     pub(crate) fn start(&self) -> Activity {
-        let mut s = self.lock();
-        s.started += 1;
-        s.active += 1;
-        Activity {
+        let router = router::slot().map(|slot| Box::new(router::Routing::new(slot)));
+        let activity = Activity {
             metrics: self.clone(),
             phase: Phase::Active,
-        }
+            member: router.is_none(),
+            router,
+            prepared: false,
+        };
+        activity.update(&mut self.lock(), Lifetime::start);
+        activity
     }
 
     pub(crate) fn write(&self) -> WriteStats<'_> {
@@ -76,23 +109,66 @@ enum Phase {
 pub(crate) struct Activity {
     metrics: Metrics,
     phase: Phase,
+    member: bool,
+    router: Option<Box<router::Routing>>,
+    prepared: bool,
 }
 
 impl Activity {
+    fn update(&self, counts: &mut Counters, change: impl Fn(&mut Lifetime)) {
+        if let Some(router) = &self.router {
+            change(&mut counts.routers[router.slot].lifetime);
+        }
+        if self.member {
+            change(&mut counts.member);
+        }
+    }
+
+    pub(crate) fn contact(&mut self, remote: bool) {
+        let Some(route) = &mut self.router else {
+            return;
+        };
+        let mut s = self.metrics.lock();
+        if !self.member && !remote {
+            s.member.start();
+        }
+        route.target(&mut s.routers[route.slot], &mut self.member, remote);
+    }
+
+    pub(crate) fn terminal(&mut self, commit: bool, local_write: bool, remote_write: bool) {
+        if let Some(route) = &mut self.router {
+            let writers = usize::from(local_write) + usize::from(remote_write);
+            route.terminal(
+                &mut self.metrics.lock().routers[route.slot],
+                self.member,
+                commit,
+                writers,
+            );
+        }
+    }
+
     pub(super) fn activate(&mut self) {
         debug_assert!(matches!(self.phase, Phase::Idle));
-        let mut s = self.metrics.lock();
-        s.inactive -= 1;
-        s.active += 1;
+        self.update(&mut self.metrics.lock(), |s| {
+            s.inactive -= 1;
+            s.active += 1;
+        });
         self.phase = Phase::Active;
     }
 
     pub(super) fn idle(&mut self) {
         debug_assert!(matches!(self.phase, Phase::Active));
-        let mut s = self.metrics.lock();
-        s.active -= 1;
-        s.inactive += 1;
+        self.update(&mut self.metrics.lock(), |s| {
+            s.active -= 1;
+            s.inactive += 1;
+        });
         self.phase = Phase::Idle;
+    }
+
+    pub(crate) fn prepared(&mut self) {
+        debug_assert!(self.member && !self.prepared);
+        self.metrics.lock().prepared += 1;
+        self.prepared = true;
     }
 
     pub(crate) fn commit_prepared(mut self, report: Document) {
@@ -103,23 +179,37 @@ impl Activity {
     pub(crate) fn commit(mut self, changed: bool, report: Document) {
         debug_assert!(matches!(self.phase, Phase::Active));
         let mut s = self.metrics.lock();
-        s.active -= 1;
-        s.committed += 1;
-        s.collection_writes += i64::from(changed);
-        s.last = Some(report);
+        self.update(&mut s, |lifetime| {
+            lifetime.active -= 1;
+            lifetime.committed += 1;
+        });
+        if let Some(route) = &self.router {
+            route.commit(&mut s.routers[route.slot]);
+        }
+        if self.member {
+            s.prepared_commits += i64::from(self.prepared);
+            s.collection_writes += i64::from(changed);
+            s.last = Some(report);
+        }
         self.phase = Phase::Committed;
     }
 }
 
 impl Drop for Activity {
     fn drop(&mut self) {
-        let mut s = self.metrics.lock();
-        match self.phase {
-            Phase::Active => s.active -= 1,
-            Phase::Idle => s.inactive -= 1,
-            Phase::Committed => return,
+        if matches!(self.phase, Phase::Committed) {
+            return;
         }
-        s.aborted += 1;
+        let mut counts = self.metrics.lock();
+        self.update(&mut counts, |s| {
+            match self.phase {
+                Phase::Active => s.active -= 1,
+                Phase::Idle => s.inactive -= 1,
+                Phase::Committed => unreachable!(),
+            }
+            s.aborted += 1;
+        });
+        counts.prepared_aborts += i64::from(self.prepared);
     }
 }
 

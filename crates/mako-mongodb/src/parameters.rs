@@ -711,7 +711,7 @@ mod tests {
         assert_eq!(parameters.verbosity().snapshot().root, 2);
         parameters.enable_router();
         {
-            let _routed = crate::router::Scope::enter(true);
+            let _routed = crate::router::Scope::enter(crate::router::Endpoint::FirstRouter);
             let set = |n| doc! {"setParameter":1, "logLevel":n};
             parameters.set(&Fields::borrowed(&set(5))).unwrap();
             assert!(parameters.set(&Fields::borrowed(&set(6))).is_err());

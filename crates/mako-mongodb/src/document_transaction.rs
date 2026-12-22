@@ -307,6 +307,15 @@ impl Context {
                 .inspect_err(|_| {
                     route.abort(node, command);
                 })?;
+            if control {
+                active.activity.terminal(
+                    name == "commitTransaction",
+                    changed,
+                    route.remote_writer(),
+                );
+            } else {
+                active.activity.contact(forward);
+            }
             if forward {
                 if name == "commitTransaction" && route.distributed_commit(changed) {
                     if command.contains_key("commitTimestamp") {
@@ -324,6 +333,7 @@ impl Context {
                         &mut self.worker,
                         attempt,
                         active.pending,
+                        &mut active.activity,
                     )?;
                     owner.committed();
                     active.activity.commit(true, report);

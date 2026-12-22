@@ -4,7 +4,10 @@
 //! a peer, supplies an outcome, or provides storage changes.
 use super::*;
 use crate::{
-    replica::participant::{Attempt, Participant},
+    replica::{
+        metrics::Activity,
+        participant::{Attempt, Participant},
+    },
     storage::{
         batch::Pending,
         distributed::{busy, Ticket},
@@ -28,7 +31,7 @@ pub(super) struct Decisions {
 // The storage record survives restart. Process statistics live only until
 // shutdown and should count the outcome once when the receipt is written.
 struct PreparedActivity {
-    activity: crate::replica::metrics::Activity,
+    activity: Activity,
     report: Document,
 }
 
@@ -141,12 +144,13 @@ impl Member<'_> {
         } else {
             let entry = self.node.participants.get(&ticket.id)?;
             let mut owner = Participant::checkout(&entry)?;
-            let active = owner.prepare(ticket.number)?;
+            let mut active = owner.prepare(ticket.number)?;
             let report = active
                 .pending
                 .commit_report(doc! {"w":"majority","j":true})?;
             self.store
                 .prepare_participant(self.worker, ticket, &active.pending)?;
+            active.activity.prepared();
             *slot = Some(PreparedActivity {
                 activity: active.activity,
                 report,
@@ -198,7 +202,12 @@ impl Member<'_> {
         self.store.sync_decision()
     }
 
-    fn publish(&mut self, attempt: Attempt<'_>, pending: Box<Pending>) -> Result<Outcome> {
+    fn publish(
+        &mut self,
+        attempt: Attempt<'_>,
+        pending: Box<Pending>,
+        activity: &mut Activity,
+    ) -> Result<Outcome> {
         let ticket = Ticket::new(
             attempt,
             self.node.config_address()?.0,
@@ -217,6 +226,9 @@ impl Member<'_> {
                 return Err(invalid());
             }
             self.store.commit_batch(self.worker, pending, |tx| {
+                // The local participant votes only after validating its
+                // complete batch under the publication lock.
+                activity.prepared();
                 tx.save_transaction(attempt, None)?;
                 tx.commit_decision(&ticket)
             })
@@ -240,6 +252,7 @@ pub(crate) fn coordinate(
     worker: &mut Worker,
     attempt: Attempt<'_>,
     pending: Box<Pending>,
+    activity: &mut Activity,
 ) -> Result<Outcome> {
     let peer = node
         .shard_peer
@@ -252,7 +265,7 @@ pub(crate) fn coordinate(
         store,
         worker,
     }
-    .publish(attempt, pending)
+    .publish(attempt, pending, activity)
 }
 
 /// Internal control requests have no public command registration. The only
