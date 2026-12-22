@@ -38,6 +38,11 @@ def disposition(row, site):
 
     if family == "crud":
         return crud_disposition(site, audited, evidence)
+    if family == "server_discovery_and_monitoring" and row["suite"].endswith("-emit-topology-changed-before-close.json"):
+        if kind == "success" and subject in ("createEntities", "waitForEvent", "close"):
+            return evidence(subject)
+        if event:
+            return evidence("topologyEvents")
     if row["suite"] == "load_balancers/non-lb-connection-establishment.json" and subject == "runCommand":
         if kind in ("success", "error"):
             return evidence("errorContains" if kind == "error" else "operationStatus")

@@ -63,6 +63,7 @@ def command_line():
                                           "discovery-logs",
                                           "selection-logs",
                                           "ordinary-connection",
+                                          "topology-events",
                                           "output", "merge", "crud-options", "index-options", "index-conditions",
                                           "views", "facet", "buckets", "array-expressions", "joins",
                                           *contract.AGGREGATE_FAMILIES, "windows", "roles", "users", "secure", "locks",

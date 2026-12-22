@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `81cc59cb0ffd45ab`. Regenerate with `coverage --matrix`.
+Snapshot `2c5b26871e9da7d3`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 144 have a required successful reply, 1 lacks a raw example and 3 were removed.
@@ -28,11 +28,11 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | secure | 18 | 0 | 30 | 0 | 0 | 189 | 0 | 153 | 0 |
 | secure-replica | 25 | 0 | 2 | 0 | 0 | 669 | 0 | 456 | 0 |
 | session-store | 10 | 1 | 44 | 0 | 0 | 36 | 0 | 16 | 0 |
-| standalone | 1490 | 28 | 5398 | 6 | 1 | 5021 | 2446 | 2504 | 0 |
+| standalone | 1491 | 28 | 5398 | 6 | 1 | 5027 | 2457 | 2504 | 0 |
 | tls-files | 4 | 0 | 22 | 0 | 0 | 0 | 0 | 0 | 0 |
-| two-routers | 69 | 0 | 10 | 0 | 0 | 903 | 0 | 394 | 0 |
+| two-routers | 70 | 0 | 10 | 0 | 0 | 909 | 14 | 394 | 0 |
 | two-shards | 42 | 3 | 1034 | 0 | 0 | 99 | 0 | 120 | 0 |
-| voters | 12 | 1 | 116 | 0 | 0 | 19 | 30 | 4 | 0 |
+| voters | 13 | 1 | 116 | 0 | 0 | 25 | 47 | 4 | 0 |
 
 ### Source questions
 
@@ -503,15 +503,15 @@ The 435 unified files contain 1629 cases and 3890 operation nodes, including cal
 | read_write_concern | 33 | 28 | 5 | 0 | 0 | 0 | 5 | 28 | 28 |
 | retryable_reads | 68 | 36 | 32 | 0 | 0 | 0 | 21 | 36 | 36 |
 | retryable_writes | 77 | 54 | 20 | 3 | 0 | 0 | 0 | 54 | 54 |
-| server_discovery_and_monitoring | 54 | 43 | 9 | 2 | 0 | 0 | 48 | 0 | 0 |
+| server_discovery_and_monitoring | 54 | 43 | 9 | 2 | 0 | 0 | 48 | 3 | 3 |
 | server_selection | 11 | 10 | 1 | 0 | 0 | 0 | 0 | 10 | 10 |
 | sessions | 31 | 28 | 0 | 3 | 0 | 0 | 2 | 28 | 28 |
 | transactions | 93 | 91 | 0 | 0 | 0 | 2 | 0 | 91 | 91 |
 | unified | 62 | 52 | 4 | 5 | 0 | 1 | 4 | 0 | 0 |
 | versioned_api | 41 | 37 | 4 | 0 | 0 | 0 | 0 | 41 | 41 |
-| Total | 1629 | 910 | 523 | 188 | 0 | 8 | 98 | 819 | 819 |
+| Total | 1629 | 910 | 523 | 188 | 0 | 8 | 98 | 822 | 822 |
 
-The [C runner exclusions](README.md#c-runner-exclusions) are an independent column. Of 69 static selectors, 2 repeat an earlier entry and 3 have no match in this corpus. The rest cover 98 cases, including 81 ordinary candidates and 38 cases with a named contract history. A runner exclusion leaves the contract obligation in place.
+The [C runner exclusions](README.md#c-runner-exclusions) are an independent column. Of 69 static selectors, 2 repeat an earlier entry and 3 have no match in this corpus. The rest cover 98 cases, including 81 ordinary candidates and 39 cases with a named contract history. A runner exclusion leaves the contract obligation in place.
 
 ### Published assertions
 
@@ -519,16 +519,16 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 
 | Kind | Sites | Modeled | Partial | Open | Gated | Ignored |
 |---|---|---|---|---|---|---|
-| success | 2269 | 676 | 341 | 316 | 936 | 0 |
+| success | 2269 | 685 | 341 | 307 | 936 | 0 |
 | result | 921 | 444 | 22 | 42 | 413 | 0 |
 | error | 698 | 302 | 17 | 27 | 352 | 0 |
 | ignored | 2 | 0 | 0 | 0 | 0 | 2 |
-| eventGroups | 1201 | 600 | 4 | 75 | 522 | 0 |
-| events | 2953 | 1318 | 4 | 181 | 1450 | 0 |
+| eventGroups | 1201 | 603 | 4 | 72 | 522 | 0 |
+| events | 2953 | 1336 | 4 | 163 | 1450 | 0 |
 | expectLogMessages | 50 | 33 | 2 | 9 | 6 | 0 |
 | messages | 144 | 81 | 4 | 38 | 21 | 0 |
 | outcome | 467 | 282 | 1 | 40 | 144 | 0 |
-| Total | 8705 | 3736 | 395 | 728 | 3844 | 2 |
+| Total | 8705 | 3766 | 395 | 698 | 3844 | 2 |
 
 | Suite group | Sites | Modeled | Partial | Open | Gated | Ignored |
 |---|---|---|---|---|---|---|
@@ -548,13 +548,13 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 | read_write_concern | 70 | 27 | 33 | 0 | 10 | 0 |
 | retryable_reads | 618 | 147 | 55 | 0 | 416 | 0 |
 | retryable_writes | 497 | 173 | 47 | 0 | 277 | 0 |
-| server_discovery_and_monitoring | 534 | 0 | 0 | 431 | 103 | 0 |
+| server_discovery_and_monitoring | 534 | 30 | 0 | 401 | 103 | 0 |
 | server_selection | 64 | 55 | 4 | 0 | 5 | 0 |
 | sessions | 191 | 177 | 11 | 0 | 3 | 0 |
 | transactions | 715 | 609 | 74 | 0 | 32 | 0 |
 | unified | 312 | 0 | 0 | 290 | 21 | 1 |
 | versioned_api | 145 | 145 | 0 | 0 | 0 | 0 |
-| Total | 8705 | 3736 | 395 | 728 | 3844 | 2 |
+| Total | 8705 | 3766 | 395 | 698 | 3844 | 2 |
 
 ## C driver entry points
 
@@ -583,7 +583,7 @@ Each explicitly modeled call counts once, even if the driver rejects it locally 
 
 | Header | With a call | Without a call |
 |---|---|---|
-| `mongoc-apm.h` | 49 | 30 |
+| `mongoc-apm.h` | 54 | 25 |
 | `mongoc-bulk-operation.h` | 31 | 0 |
 | `mongoc-bulkwrite.h` | 68 | 0 |
 | `mongoc-change-stream.h` | 4 | 0 |

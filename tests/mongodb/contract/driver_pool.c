@@ -12,14 +12,17 @@ struct pool_observer {
     pthread_mutex_t lock;
     pthread_cond_t change;
     bson_t topology;
+    bson_t lifecycle;
     bson_t servers;
     bson_t messages;
     bson_t started;
     uint32_t transitions;
+    uint32_t notifications;
     uint32_t descriptions;
     uint32_t unknown;
     uint32_t commands;
     bool active;
+    bool observe_lifecycle;
     command_log_t logs;
 };
 
@@ -33,6 +36,7 @@ pool_observer_t *pool_begin(void) {
         pthread_condattr_setclock(&attr, CLOCK_MONOTONIC) || pthread_cond_init(&state->change, &attr)) exit(2);
     pthread_condattr_destroy(&attr);
     bson_init(&state->topology);
+    bson_init(&state->lifecycle);
     bson_init(&state->servers);
     bson_init(&state->messages);
     bson_init(&state->started);
@@ -43,6 +47,7 @@ pool_observer_t *pool_begin(void) {
 void pool_finish(pool_observer_t *state) {
     if (state->pool || state->active) exit(2);
     bson_destroy(&state->topology);
+    bson_destroy(&state->lifecycle);
     bson_destroy(&state->servers);
     bson_destroy(&state->messages);
     bson_destroy(&state->started);
@@ -58,6 +63,27 @@ static void append_event(bson_t *array, uint32_t index, const bson_t *row) {
     if (!BSON_APPEND_DOCUMENT(array, key, row)) exit(2);
 }
 
+static void topology_boundary(pool_observer_t *state, const char *name, const bson_oid_t *id) {
+    bson_t row = BSON_INITIALIZER;
+    BSON_APPEND_OID(&row, name, id);
+    pthread_mutex_lock(&state->lock);
+    append_event(&state->lifecycle, state->notifications++, &row);
+    pthread_mutex_unlock(&state->lock);
+    bson_destroy(&row);
+}
+
+static void topology_opening(const mongoc_apm_topology_opening_t *event) {
+    bson_oid_t id;
+    mongoc_apm_topology_opening_get_topology_id(event, &id);
+    topology_boundary(mongoc_apm_topology_opening_get_context(event), "mongoc_apm_topology_opening_get_topology_id", &id);
+}
+
+static void topology_closed(const mongoc_apm_topology_closed_t *event) {
+    bson_oid_t id;
+    mongoc_apm_topology_closed_get_topology_id(event, &id);
+    topology_boundary(mongoc_apm_topology_closed_get_context(event), "mongoc_apm_topology_closed_get_topology_id", &id);
+}
+
 static void topology_changed(const mongoc_apm_topology_changed_t *event) {
     pool_observer_t *state = mongoc_apm_topology_changed_get_context(event);
     const mongoc_topology_description_t *next = mongoc_apm_topology_changed_get_new_description(event);
@@ -65,6 +91,19 @@ static void topology_changed(const mongoc_apm_topology_changed_t *event) {
     BSON_APPEND_UTF8(&value, "type", mongoc_topology_description_type(next));
     pthread_mutex_lock(&state->lock);
     append_event(&state->topology, state->transitions++, &value);
+    if (state->observe_lifecycle) {
+        bson_oid_t id;
+        mongoc_apm_topology_changed_get_topology_id(event, &id);
+        const mongoc_topology_description_t *previous = mongoc_apm_topology_changed_get_previous_description(event);
+        bson_t row = BSON_INITIALIZER;
+        BSON_APPEND_OID(&row, "mongoc_apm_topology_changed_get_topology_id", &id);
+        BSON_APPEND_UTF8(&row, "mongoc_apm_topology_changed_get_previous_description",
+                         mongoc_topology_description_type(previous));
+        BSON_APPEND_UTF8(&row, "mongoc_apm_topology_changed_get_new_description",
+                         mongoc_topology_description_type(next));
+        append_event(&state->lifecycle, state->notifications++, &row);
+        bson_destroy(&row);
+    }
     pthread_cond_signal(&state->change);
     pthread_mutex_unlock(&state->lock);
     bson_destroy(&value);
@@ -108,6 +147,10 @@ static void BSON_CALL selection_message(const mongoc_structured_log_entry_t *ent
 
 static bool callbacks(pool_observer_t *state) {
     mongoc_apm_callbacks_t *table = mongoc_apm_callbacks_new();
+    if (state->observe_lifecycle) {
+        mongoc_apm_set_topology_opening_cb(table, topology_opening);
+        mongoc_apm_set_topology_closed_cb(table, topology_closed);
+    }
     mongoc_apm_set_topology_changed_cb(table, topology_changed);
     mongoc_apm_set_server_changed_cb(table, server_changed);
     mongoc_apm_set_command_started_cb(table, command_started);
@@ -172,6 +215,7 @@ bool pool_control(pool_observer_t *state, const char *uri, mongoc_client_t **cli
     } else if (!strcmp(api, "mongoc_client_pool_set_error_api")) {
         ok = mongoc_client_pool_set_error_api(state->pool, MONGOC_ERROR_API_VERSION_2);
     } else if (!strcmp(api, "mongoc_client_pool_set_apm_callbacks")) {
+        state->observe_lifecycle = bson_has_field(req, "observeLifecycle");
         ok = callbacks(state);
     } else if (!strcmp(api, "mongoc_client_pool_set_structured_log_opts")) {
         ok = logger(state);
@@ -191,6 +235,7 @@ bool pool_control(pool_observer_t *state, const char *uri, mongoc_client_t **cli
         if (*client) exit(2);
         mongoc_client_pool_destroy(state->pool);
         state->pool = NULL;
+        if (state->observe_lifecycle && !BSON_APPEND_ARRAY(out, "discovery", &state->lifecycle)) exit(2);
         ok = true;
     } else {
         return false;

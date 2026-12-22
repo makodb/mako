@@ -231,7 +231,14 @@ def validate_links(rows, deployed, peers, guards=None):
             if (name not in peers or len(requirements) != 1 or name not in pending
                     or pending.pop(name) != (row["suite"], row["testIndex"], requirements[0].get("serverParameters"))):
                 raise ValueError(f"unreviewed conditional peer {name}")
-        if row.get("suite", "").startswith("server_selection/logging/") and name in deployed:
+        if (row.get("suite", "").startswith("server_discovery_and_monitoring/unified/")
+                and row["suite"].endswith("-emit-topology-changed-before-close.json")):
+            expected = {"standalone": ("standalone", "single"), "sharded": ("two-routers", "sharded"),
+                        "replicaset": ("voters", "replicaset")}
+            profile = expected.get(row["suite"].split("/")[-1].split("-")[0])
+            if profile is None or deployed.get(name) != profile[0] or row["ordinary"] != [profile[1]]:
+                raise ValueError(f"invalid topology lifecycle for {name}")
+        elif row.get("suite", "").startswith("server_selection/logging/") and name in deployed:
             expected = {"standalone.json": ("standalone", "single"), "operation-id.json": ("standalone", "single"),
                         "sharded.json": ("router", "sharded"), "replica-set.json": ("voters", "replicaset")}
             profile = expected.get(row["suite"].split("/")[-1])

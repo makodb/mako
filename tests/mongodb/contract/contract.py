@@ -50,7 +50,7 @@ from mongo80 import callback_client, client_commit, estimated, stored_keys, upda
 from mongo80 import api_peer, api_programs, crud_programs, preferred_output, silent_hints, write_responses
 from mongo80 import apm, client_metadata, monitored_concern, monitored_reads, monitored_writes, private_events
 from mongo80 import command_logs, discovery_logs, monitored_batches, private_logs, selection_logs
-from mongo80 import ordinary_connection, selection_outage
+from mongo80 import ordinary_connection, selection_outage, topology_events
 from mongo80 import implicit_reads
 from mongo80 import commit_programs, transaction_faults, transaction_writes
 from mongo80 import legacy_hello
@@ -545,7 +545,8 @@ def validate(plans, rules, layer="wire"):
                 isinstance(s, routed_txn.SecondRouter) or "route.second" in s.rules or "routerFault" in s.request
                 for s in plan.steps):
             if paired_plans is None:
-                allowed = (*routed_txn.clients(True), *pinning_cases()) if layer == "client" else (routed_txn.bootstrap(),)
+                allowed = (*routed_txn.clients(True), *pinning_cases(), topology_events.history("sharded")) if (
+                    layer == "client") else (routed_txn.bootstrap(),)
                 paired_plans = {p.name: p for p in allowed}
             if plan != paired_plans.get(plan.name):
                 raise ValueError(f"invalid two-router schedule in {plan.name}")
@@ -612,6 +613,7 @@ def validate(plans, rules, layer="wire"):
                 s.request["api"].startswith("mongoc_apm_") or s.request["api"] == apm.INSTALL
                 or s.request["api"].startswith(selection_logs.POOL) or "secondaryTag" in s.request
                 or "selectionCheck" in s.request
+                or "observeLifecycle" in s.request
                 or s.request["api"].startswith(command_logs.OPTIONS) or s.request["api"] == command_logs.SET
                 or "observeLogs" in s.request or "logs" in s.expect.fields
                 or "observeDiscovery" in s.request or "discovery" in s.expect.fields
@@ -621,7 +623,8 @@ def validate(plans, rules, layer="wire"):
             if monitored is None:
                 monitored = {p.name: p for p in (*apm.histories(), *monitored_cases(),
                                                  *monitored_write_cases(), *monitored_batch_cases(),
-                                                 *command_log_cases(), *discovery_log_cases(), *selection_cases())}
+                                                 *command_log_cases(), *discovery_log_cases(), *selection_cases(),
+                                                 *topology_events.histories())}
             if not snapshot_error and plan != monitored.get(plan.name):
                 raise ValueError(f"invalid callback lifetime in {plan.name}")
             if any(key not in exports for s in plan.steps for key in apm.getters(s)):
@@ -832,7 +835,7 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError("invalid private node administration schedule")
         if plan.profile == replica.VOTERS:
             allowed = (*voters.wire(), *live_quorum.histories()) if layer == "wire" else (
-                *stable_client.ordinary([voters.client()]), *selection_cases())
+                *stable_client.ordinary([voters.client()]), *selection_cases(), topology_events.history("replicaset"))
             if plan not in allowed:
                 raise ValueError("invalid three-voter schedule")
         elif any(isinstance(step, voters.MemberStep) for step in plan.steps):
@@ -1505,6 +1508,8 @@ def _suites():
     clients.extend(selection_messages)
     ordinary_clients = ordinary_connection.histories()
     clients.extend(ordinary_clients)
+    topology_callbacks = topology_events.histories()
+    clients.extend(topology_callbacks)
     concern_clients = list(stable_client.ordinary(concerns.clients()))
     clients.extend(concern_clients)
     default_clients = list(stable_client.ordinary(defaults.clients()))
@@ -1842,7 +1847,8 @@ def _suites():
             "engine-options": [*engine_options_wire, *engine_options_clients, engine_options_restart],
             "ttl-removal": [removal],
             "series-routing": routed_series + routed_series_clients,
-            "voters": voter_wire + voter_clients + [p for p in selection_messages if p.profile == replica.VOTERS],
+            "voters": voter_wire + voter_clients + [
+                p for p in selection_messages + topology_callbacks if p.profile == replica.VOTERS],
             "no-scripting": disabled_wire + disabled_clients,
             "proximity": proximity_wire + proximity_clients + [proximity_restart],
             "regions": regions_wire + regions_clients + [regions_restart],
@@ -1932,6 +1938,7 @@ def _suites():
             "discovery-logs": discovery_messages,
             "selection-logs": selection_messages,
             "ordinary-connection": balance_probes + ordinary_clients,
+            "topology-events": topology_callbacks,
             "bulk-api": handle_calls + collection_batches,
             "output": outputs + output_levels + output_clients + [output_reopen],
             "merge": merged + output_levels + merge_clients,

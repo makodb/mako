@@ -11,7 +11,7 @@ import client_frames
 import loss
 from mongo80 import certificate_users, client_compression, descriptions, preferred_output, replica
 from mongo80 import grid_retries, monitored_batches, private_logs, transaction_faults, transaction_writes
-from mongo80 import ordinary_connection, selection_logs
+from mongo80 import ordinary_connection, selection_logs, topology_events
 from mongo80.terms import FreshPassword, Violation
 from sources import HOME
 
@@ -247,6 +247,10 @@ def connection_string(port, plan, trust):
     retry = "true" if plan.retry_writes else "false"
     reads = "true" if plan.retry_reads else "false"
     direct = "false" if plan.profile in (*replica.ROUTED, replica.VOTERS) else "true"
+    if type(plan) is topology_events.Lifecycle:
+        if plan.direct is not False or plan not in topology_events.histories():
+            raise ValueError("invalid topology lifecycle")
+        direct = "false"
     balance = ""
     if type(plan) is ordinary_connection.Connection:
         if type(plan.load_balanced) is not bool or plan not in ordinary_connection.histories():
@@ -331,7 +335,7 @@ def invoke(binary, port, plan, *, trust=None):
     batch = b"".join(inputs(plan))
     try:
         args = [binary, uri]
-        if type(plan) is selection_logs.Selection:
+        if type(plan) in (selection_logs.Selection, topology_events.Lifecycle):
             args.append("--pool")
         result = subprocess.run(args, env=build_driver.env(), input=batch,
                                 capture_output=True, timeout=wait + 25)

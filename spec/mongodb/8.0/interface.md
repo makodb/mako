@@ -3732,6 +3732,26 @@ its command event and a successful reply. These cases leave a live
 load balancer, service identifiers, generation changes and connection
 pinning open.
 
+### Topology callback lifetime
+
+Each [lifecycle](mongo80/topology_events.py) registers callbacks before
+the first checkout. It stores a copy of the topology identifier on
+opening. [Discovery and monitoring](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-discovery-and-monitoring/server-discovery-and-monitoring-logging-and-monitoring.md#L91-L134)
+requires that identifier throughout the lifetime. Capture the previous
+and next topology types on every change. The standalone, two routers
+and three-member set require two, three and four changes respectively
+before shutdown. The order of replica set responses can vary. Require
+continuity and a primary before shutdown. Return the borrowed client
+and destroy the pool. The [final callbacks](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-topology.c#L713-L729)
+must report a change to Unknown followed by closure. Reject gaps,
+extra transitions, reordered callbacks and an identity change.
+
+The [C runner exclusion](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/unified/runner.c#L141-L142)
+concerns the initial state for an implicit single-host URI. These
+histories set `directConnection=false` explicitly, selecting the
+[discovery path](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-topology.c#L609-L630)
+even with one seed. The load-balanced lifecycle is gated separately.
+
 ### Server selection logs
 
 The [pool model](mongo80/selection_logs.py) borrows one client from a
