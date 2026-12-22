@@ -19,7 +19,7 @@ sys.path.insert(0, str(sources.SPEC))
 from mongo80.histories import histories, storage_histories
 from mongo80 import bit_cases, date_cases, placement_cases, projection_cases, range_cases, routing
 from mongo80 import client_errors, client_lifetime, database_api, refinement
-from mongo80 import redistribution
+from mongo80 import dedicated, redistribution
 from mongo80 import commit_counts, pin_statements, pinning, routed_txn, routing_admin
 from mongo80 import schema_cases
 from mongo80 import fulltext_cases
@@ -404,7 +404,8 @@ def handoff_cases():
 def paired_schedules(layer):
     """Regenerate the permitted schedules once independently of the submitted plans."""
     if layer == "wire":
-        return (*owners.histories(), owners.recovery(), *shard_transactions.histories(),
+        return (*owners.histories(), owners.recovery(), *dedicated.histories(), *dedicated.recovery(),
+                *shard_transactions.histories(),
                 *shard_transactions.recovery(), *shard_statistics.histories(), *interrupted_commits(),
                 *partitions.histories(), *partition_batches.histories(),
                 outage.loss(), outage.loss(restore=True), collection_move.move(), collection_move.move(cancel=True),
@@ -1035,6 +1036,7 @@ def validate(plans, rules, layer="wire"):
         if any(s.command in ("addShard", "removeShard", "transitionToDedicatedConfigServer") for s in plan.steps):
             if layer != "wire" or plan not in (routing_admin.registration(), routing_admin.dedicated(),
                                                owners.bootstrap(), owners.drain(), owners.drain(paused=True),
+                                               *dedicated.histories(), *dedicated.recovery(),
                                                transfer_handoff.bootstrap()):
                 raise ValueError("invalid private cluster maintenance schedule")
         if plan.profile == replica.SECURE and layer == "wire" and plan != replica.secure_bootstrap():
@@ -1125,6 +1127,7 @@ def validate(plans, rules, layer="wire"):
                 if replica_restart and plan not in (query_settings.recovery(), oplog.recovery(),
                                                      oplog.recovery(flush=True), cluster_parameters.recovery(),
                                                      session_store.synced(True), owners.recovery(),
+                                                     *dedicated.recovery(),
                                                      *shard_transactions.recovery(), *interrupted_commits(),
                                                      collection_move.move(restart=True), partition_reduce.history(reopen=True)):
                     raise ValueError(f"invalid replica recovery in {plan.name}")
@@ -1155,11 +1158,13 @@ def validate(plans, rules, layer="wire"):
                             and not step.reopen_before and not step.sequence)
                     if plan.profile == replica.SHARDS and plan.name != replica.SHARDS_INIT:
                         if not wait or not (("owners.complete" in step.rules and step.pending == owners.ongoing())
+                                            or ("dedicated.complete" in step.rules and step.pending == dedicated.ongoing())
                                             or "transfer.active" in step.rules
                                             or type(step) is outage.RestoreData and "outage.restore" in step.rules
                                             or {transfer_restart.SETTLED, transfer_restart.SETTLED_ONE}.intersection(step.rules)
                                             and plan in interrupted_commits()
-                                            or {"owners.restart", transfer_restart.RESTART_ONE}.intersection(step.rules)
+                                            or {"owners.restart", dedicated.RESTART,
+                                                transfer_restart.RESTART_ONE}.intersection(step.rules)
                                             and type(step) is owners.DataStep
                                             and step.command == "hello"):
                             raise ValueError("invalid two-shard wait")
@@ -1640,6 +1645,8 @@ def _suites():
     plans.extend(wildcard_wire)
     owners_wire = owners.histories()
     plans.extend(owners_wire)
+    conversions = dedicated.histories()
+    plans.extend(conversions)
     two_routers = transfer_handoff.bootstrap()
     plans.append(two_routers)
     shard_txn_wire = shard_transactions.histories()
@@ -1710,6 +1717,8 @@ def _suites():
     storage.append(index_reopen)
     owner_restart = owners.recovery()
     storage.append(owner_restart)
+    conversion_restarts = dedicated.recovery()
+    storage.extend(conversion_restarts)
     transfer_restarts = shard_transactions.recovery()
     storage.extend(transfer_restarts)
     interrupted_restarts = transfer_restart.histories()
@@ -2165,6 +2174,7 @@ def _suites():
             "collection-management": [*clustered_clients, *series_examples, *management_clients],
             "wildcards": [*wildcard_wire, *wildcard_clients, wildcard_restart],
             "owners": [*owners_wire, *owners_clients, owner_restart],
+            dedicated.SUITE: [owners.bootstrap(), *conversions, *conversion_restarts],
             shard_transactions.SUITE: [owners.bootstrap(), *shard_txn_wire, *shard_txn_clients],
             shard_statistics.SUITE: [owners.bootstrap(), *shard_counters],
             transfer_loss.SUITE: [owners.bootstrap(), *interrupted_transfers],

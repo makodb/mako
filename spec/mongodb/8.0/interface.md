@@ -179,6 +179,41 @@ and exactly the config shard still listed. Only an ongoing response
 with zero counts permits another poll within the 30 second test
 window. Do not reuse the removed data directory for readmission.
 
+### Conversion to a dedicated config server
+
+The [conversion schedules](mongo80/dedicated.py) start with both
+replica sets admitted at FCV 8.0. Only east holds user data. Use a
+fresh cluster for each schedule. Issue all membership changes through
+the admin database on the private router.
+
+1. Start [conversion](https://www.mongodb.com/docs/v8.0/reference/command/transitionToDedicatedConfigServer/)
+   and require `started` for config. In three schedules, config still
+   owns the primary of one empty database. Require both memberships,
+   only config marked draining, and an `ongoing` status naming the
+   outstanding primary. Move that primary to east. The fourth schedule
+   has no assignment to move.
+2. Poll for `completed` for config. Follow the [removeShard status rules](https://www.mongodb.com/docs/v8.0/reference/command/removeShard/).
+   An ongoing reply must report no database, collection or jumbo chunk
+   remaining. The count of chunks must be a nonnegative integer.
+   These schedules select no particular number of internal chunks.
+   Require both [listShards](https://www.mongodb.com/docs/v8.0/reference/command/listShards/)
+   and the projected config catalog to contain exactly east.
+3. Check the existing database and its sorted rows, then update a row.
+   Require the update through the router and directly on east. Reject
+   assignment to the dedicated server. An explicit assignment to east
+   and an automatic assignment must both place new writes there.
+4. [Restore the config shard](https://www.mongodb.com/docs/v8.0/reference/command/transitionFromDedicatedConfigServer/).
+   Require both original addresses without a draining flag set, verify
+   the existing data on east, then assign a fresh database to config
+   and check physical placement on both members.
+
+The durable schedules interrupt both members after independent flushes
+either while the empty primary still blocks completion or after east
+becomes the sole shard. Reopen both sets at the original addresses.
+Check the phase, peer identity and application rows before another
+membership change. Migration of populated ranges during conversion,
+failover and concurrent admission remain outside these four schedules.
+
 ### Transactions on the second shard
 
 The [remote transaction schedules](mongo80/shard_transactions.py)

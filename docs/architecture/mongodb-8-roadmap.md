@@ -91,7 +91,7 @@ for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
-On contract `c8c96f48b43a27db`, all 910 ordinary 8.0 candidates and four conditional
+On contract `2b354ad05d26d764`, all 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
@@ -113,6 +113,10 @@ An execution verdict belongs to a specific contract, adapter and profile.
 2. **Track state across calls.** Extend change stream resumption, cursor
    ownership, router selection, [backpressure](../../spec/mongodb/8.0/interface.md#client-backpressure)
    and [transaction pinning](../../spec/mongodb/8.0/interface.md#published-pin-transitions).
+   Exercise [dedicated config server conversion](../../spec/mongodb/8.0/interface.md#conversion-to-a-dedicated-config-server)
+   while east holds application data. Check the primary move barrier,
+   restoration of the config shard and both restart points. Extend
+   conversion to populated chunks and concurrent placement changes.
    The two-address profile exercises all 66 ordinary pinning programs
    with one transaction participant. The separate
    [router fault suite](../../spec/mongodb/8.0/README.md#router-faults)
