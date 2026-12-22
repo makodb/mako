@@ -1,9 +1,16 @@
-//! Durable membership changes for the independent unsharded primary.
+//! Durable membership changes for the primary and its owned chunks.
 //! A move requires a quiescent database. All catalog effects commit together.
 use super::*;
 
 fn blocked(message: &'static str) -> Error {
     Error::new(20, "IllegalOperation", message)
+}
+
+#[derive(Default)]
+struct DonorRanges {
+    collections: BTreeSet<[u8; 16]>,
+    chunks: i64,
+    jumbo: i64,
 }
 
 impl DocumentTransaction<'_> {
@@ -100,7 +107,21 @@ impl DocumentTransaction<'_> {
         {
             return Err(blocked("Cannot remove the last available shard"));
         }
-        self.drain_registered_shard(name, row, Vec::new())
+        let ranges = self.donor_ranges(name)?;
+        if ranges.chunks != 0 {
+            return Err(blocked("Move ranges before removing the data shard"));
+        }
+        self.drain_registered_shard(name, row, Vec::new(), ranges)
+    }
+
+    fn donor_ranges(&mut self, name: &str) -> Result<DonorRanges> {
+        let mut ranges = DonorRanges::default();
+        for chunk in self.routing_rows("chunks", |r| r.get_str("shard") == Ok(name))? {
+            ranges.collections.insert(round::uuid(&chunk)?);
+            ranges.chunks += 1;
+            ranges.jumbo += i64::from(chunk.get_bool("jumbo") == Ok(true));
+        }
+        Ok(ranges)
     }
 
     /// The router holds the placement gate across a separate, reciprocal
@@ -128,6 +149,7 @@ impl DocumentTransaction<'_> {
 
     pub(crate) fn drain_config_shard(&mut self, local: &str, peer: &str) -> Result<Document> {
         let row = self.config_donor(local, Some(peer))?;
+        let ranges = self.donor_ranges("config")?;
         // Local collections can predate routing metadata. A transactional
         // range scan includes staged entries and validates the range at commit.
         let mut collections = Vec::new();
@@ -138,22 +160,29 @@ impl DocumentTransaction<'_> {
                 let assigned = self
                     .get("config", "databases", &Bson::String(db.into()))?
                     .is_some_and(|database| database.get_str("primary") == Ok("config"));
-                self.visit_collections(db, |tx, coll, _| {
-                    if !assigned
-                        || coll.starts_with("system.")
-                        || tx.routing_entry(db, coll)?.is_some()
-                    {
+                self.visit_collections(db, |tx, coll, meta| {
+                    if !assigned || coll.starts_with("system.") {
                         return Err(blocked(
                             "Resolve local placement before dedicating the config server",
                         ));
                     }
-                    collections.push(format!("{db}.{coll}"));
+                    if let Some(placement) = tx.routing_entry(db, coll)? {
+                        let uuid = round::uuid(&placement)?;
+                        if placement.get_bool("unsplittable") == Ok(true)
+                            || uuid != meta.uuid.bytes()
+                            || !ranges.collections.contains(&uuid)
+                        {
+                            return Err(blocked("Local collection has no matching donor range"));
+                        }
+                    } else {
+                        collections.push(format!("{db}.{coll}"));
+                    }
                     Ok(())
                 })?;
             }
             start = prefix_successor(&catalog_prefix(db)?);
         }
-        self.drain_registered_shard("config", row, collections)
+        self.drain_registered_shard("config", row, collections, ranges)
     }
 
     fn drain_registered_shard(
@@ -161,13 +190,10 @@ impl DocumentTransaction<'_> {
         name: &str,
         mut row: Document,
         collections: Vec<String>,
+        ranges: DonorRanges,
     ) -> Result<Document> {
         let key = Bson::String(name.into());
-        if row.get_array("tags").is_ok_and(|tags| !tags.is_empty())
-            || !self
-                .routing_rows("chunks", |r| r.get_str("shard") == Ok(name))?
-                .is_empty()
-        {
+        if row.get_array("tags").is_ok_and(|tags| !tags.is_empty()) {
             return Err(blocked(
                 "Drain placement and zone responsibilities before removing the shard",
             ));
@@ -187,10 +213,10 @@ impl DocumentTransaction<'_> {
             return Ok(doc! {"state":"started", "shard":name, "dbsToMove":dbs,
             "collectionsToMove":collections, "ok":1.0});
         }
-        if !dbs.is_empty() || !collections.is_empty() || !self.balancing()? {
+        if ranges.chunks != 0 || !dbs.is_empty() || !collections.is_empty() || !self.balancing()? {
             return Ok(
                 doc! {"state":"ongoing", "remaining":{"dbs":dbs.len() as i64,
-                "chunks":0_i64,"collectionsToMove":collections.len() as i64,"jumboChunks":0_i64},
+                "chunks":ranges.chunks,"collectionsToMove":collections.len() as i64,"jumboChunks":ranges.jumbo},
                 "dbsToMove":dbs, "collectionsToMove":collections, "ok":1.0},
             );
         }
@@ -203,6 +229,82 @@ impl DocumentTransaction<'_> {
 mod tests {
     use super::*;
     use crate::storage::routing::movement::Source;
+
+    #[test]
+    fn a_draining_primary_counts_only_its_own_chunks_and_separates_unsharded_work() -> Result<()> {
+        use crate::router::{balancing::Change, chunk::ChunkMap, collection::ShardCollection};
+        let store = Store::in_memory_config()?;
+        let mut worker = store.attach_worker()?;
+        let local = "cfg/localhost:1";
+        let peer = "data/localhost:2";
+        let ns = "shop.stock";
+        let status = Change::Status { ns };
+        store.transaction(&mut worker, |tx| {
+            tx.init_router(local)?;
+            tx.activate_shard(local)?;
+            tx.register_data_shard(peer, "east")?;
+            tx.assign_database("shop", Some("config"))?;
+            tx.set_balancing(false)?;
+            tx.insert("shop", "scratch", &doc! {"_id":0})?;
+            let command = doc! {"shardCollection":ns,"key":{"_id":1}};
+            tx.shard_collection(&ShardCollection::parse(&command, "shardCollection")?)?;
+            let mut map = ChunkMap::load(tx, ns, false)?;
+            tx.split_at(&mut map, 0, &[doc! {"_id":1}, doc! {"_id":2}])?;
+            let mut map = ChunkMap::load(tx, ns, false)?;
+            tx.set_jumbo(&mut map, 0, true)?;
+            map.chunks[1].insert("shard", "east");
+            map.chunks[1].insert("jumbo", true);
+            tx.update_routing_row("chunks", &map.chunks[1])
+        })?;
+        store.transaction(&mut worker, |tx| {
+            let mut row = tx.routing_entry("shop", "stock")?.unwrap();
+            let original = row.clone();
+            row.insert("uuid", Uuid::new());
+            tx.update_routing_row("collections", &row)?;
+            assert_eq!(tx.drain_config_shard(local, peer).unwrap_err().code, 20);
+            tx.update_routing_row("collections", &original)?;
+            assert_eq!(
+                tx.collection_balancing(&status)?
+                    .get_bool("balancerCompliant"),
+                Ok(true)
+            );
+            let start = tx.drain_config_shard(local, peer)?;
+            assert_eq!(start.get_str("state"), Ok("started"));
+            assert_eq!(
+                start["collectionsToMove"],
+                Bson::Array(vec!["shop.scratch".into()])
+            );
+            Ok(())
+        })?;
+        store.transaction(&mut worker, |tx| {
+            assert_eq!(
+                tx.collection_balancing(&status)?
+                    .get_str("firstComplianceViolation"),
+                Ok("draining")
+            );
+            let next = tx.drain_config_shard(local, peer)?;
+            assert_eq!(next.get_str("state"), Ok("ongoing"));
+            assert_eq!(
+                next["remaining"],
+                Bson::Document(doc! {
+                    "dbs":1_i64, "chunks":2_i64, "collectionsToMove":1_i64, "jumboChunks":1_i64
+                })
+            );
+            let mut map = ChunkMap::load(tx, ns, false)?;
+            for chunk in &mut map.chunks {
+                chunk.insert("shard", "east");
+                tx.update_routing_row("chunks", chunk)?;
+            }
+            assert_eq!(
+                tx.collection_balancing(&status)?
+                    .get_bool("balancerCompliant"),
+                Ok(true)
+            );
+            // A stale physical copy with no matching range cannot be forgotten.
+            assert_eq!(tx.drain_config_shard(local, peer).unwrap_err().code, 20);
+            Ok(())
+        })
+    }
 
     #[test]
     fn populated_drain_distinguishes_a_moved_collection_from_a_name_collision() -> Result<()> {

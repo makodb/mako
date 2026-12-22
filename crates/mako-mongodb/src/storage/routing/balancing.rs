@@ -142,6 +142,20 @@ impl DocumentTransaction<'_> {
     }
 
     fn placement_violation(&mut self, row: &Document, ns: &str) -> Result<Option<&'static str>> {
+        // Only an actual chunk on the draining shard violates placement.
+        // Being the database primary is a separate removal obligation.
+        for shard in self.registered_shards()? {
+            if shard.get_bool("draining") == Ok(true) {
+                let owner = shard.get_str("_id").map_err(|_| invalid())?;
+                if self
+                    .routing_chunks(row)?
+                    .iter()
+                    .any(|c| c.get_str("shard") == Ok(owner))
+                {
+                    return Ok(Some("draining"));
+                }
+            }
+        }
         let ranges = self.zones(ns)?;
         if ranges.is_empty() {
             return Ok(self.local_imbalance(row)?.then_some("chunksImbalance"));
