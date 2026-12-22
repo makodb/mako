@@ -118,7 +118,7 @@ impl Definition {
         Ok(())
     }
 
-    fn options(&self) -> Document {
+    pub(crate) fn options(&self) -> Document {
         let mut options = doc! {"viewOn":&self.source,"pipeline":self.pipeline.clone()};
         if let Some(locale) = &self.collation {
             options.insert("collation", locale);

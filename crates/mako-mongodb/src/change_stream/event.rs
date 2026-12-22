@@ -64,7 +64,23 @@ impl Frame {
         let ns = op.get_str("ns").map_err(|_| malformed())?;
         let (db, coll) = ns.split_once('.').ok_or_else(malformed)?;
         let body = op.get_document("o").map_err(|_| malformed())?;
+        let mut uuid = op.get("ui");
         let change = match kind {
+            "i" if coll == "system.views" && options.expanded && options.matches(db, None) => {
+                // The committed insert owns the position, but its UUID belongs
+                // to the internal catalog. Views have no collection UUID.
+                let view = crate::view::Definition::decode(db, body)?;
+                if view.source.strip_prefix(crate::timeseries::PREFIX) == Some(view.name.as_str()) {
+                    return Ok(true);
+                }
+                uuid = None;
+                let mut create = doc! {"create": &view.name};
+                create.extend(view.options());
+                match Change::command(options, db, op, &create)? {
+                    Some(c) => c,
+                    None => return Ok(true),
+                }
+            }
             "i" | "u" | "d" if options.matches(db, Some(coll)) => {
                 Change::data(options, kind, db, coll, op, body)?
             }
@@ -75,7 +91,6 @@ impl Frame {
             _ => return Ok(true),
         };
         let index = index as u32;
-        let uuid = op.get("ui");
         let mut identity = doc! {"operationType":change.kind};
         if let Some(key) = change.details.get("documentKey") {
             identity.insert("documentKey", key.clone());

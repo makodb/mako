@@ -343,7 +343,11 @@ impl DocumentTransaction<'_> {
                 &metadata.encode()?,
             )?;
         }
-        if let Some(options) = original.filter(|_| validation_changed || !reply.is_empty()) {
+        // A successful bare collMod emits a modify event even though it
+        // leaves the stored collection options and index definitions intact.
+        let bare = request.index.is_none() && !request.validation.changed() && !request.dry_run;
+        if let Some(options) = original.filter(|_| bare || validation_changed || !reply.is_empty())
+        {
             let mut prior = doc! {"uuid":metadata.uuid};
             prior.extend(options);
             let mut previous = doc! {"collectionOptions_old":prior};

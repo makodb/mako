@@ -115,6 +115,89 @@ fn filtered_stream_survives_many_log_pages_and_preserves_resume_position() {
 }
 
 #[test]
+fn expanded_catalog_events_follow_commits_without_exposing_system_views() {
+    let engine = primary(Store::in_memory().unwrap());
+    let mut ctx = Context::new(engine).unwrap();
+    let create = ctx.execute(&doc! {"create":"rows","$db":"db"}, 1);
+    assert_eq!(create.get_f64("ok"), Ok(1.0), "{create:?}");
+    let mut watches = Vec::new();
+    for expanded in [false, true] {
+        let r = ctx.execute(
+            &doc! {"aggregate":1, "pipeline":[{"$changeStream":{
+            "showExpandedEvents":expanded}}], "cursor":{"batchSize":0}, "$db":"db"},
+            1,
+        );
+        let cursor = r.get_document("cursor").unwrap_or_else(|_| panic!("{r:?}"));
+        let ns = cursor.get_str("ns").unwrap().strip_prefix("db.").unwrap();
+        watches.push((cursor.get_i64("id").unwrap(), ns.to_owned()));
+    }
+    let view = doc! {"create":"v","viewOn":"rows","pipeline":[],"$db":"db"};
+    for command in [
+        view.clone(),
+        view,
+        doc! {"collMod":"rows","$db":"db"},
+        doc! {"insert":"rows","documents":[{"_id":1}],"$db":"db"},
+    ] {
+        let reply = ctx.execute(&command, 1);
+        assert_eq!(reply.get_f64("ok"), Ok(1.0), "{reply:?}");
+    }
+    for (i, (id, coll)) in watches.into_iter().enumerate() {
+        let r = ctx.execute(
+            &doc! {"getMore":id,"collection":coll,"maxTimeMS":1000,"$db":"db"},
+            1,
+        );
+        let batch = r
+            .get_document("cursor")
+            .unwrap_or_else(|_| panic!("{r:?}"))
+            .get_array("nextBatch")
+            .unwrap();
+        let events: Vec<_> = batch.iter().map(|v| v.as_document().unwrap()).collect();
+        assert_eq!(events.len(), if i == 0 { 1 } else { 3 }, "{batch:?}");
+        let inserted = events.last().unwrap();
+        assert_eq!(inserted.get_str("operationType"), Ok("insert"));
+        if i == 0 {
+            continue;
+        }
+        let created = events[0];
+        assert_eq!(created.get_str("operationType"), Ok("create"));
+        assert_eq!(created.get_str("nsType"), Ok("view"));
+        assert_eq!(
+            created.get_document("ns").unwrap(),
+            &doc! {"db":"db","coll":"v"}
+        );
+        assert_eq!(
+            created.get_document("operationDescription").unwrap(),
+            &doc! {"viewOn":"rows","pipeline":[]}
+        );
+        assert!(!created.contains_key("collectionUUID") && !created.contains_key("documentKey"));
+        let modified = events[1];
+        assert_eq!(modified.get_str("operationType"), Ok("modify"));
+        assert!(modified
+            .get_document("operationDescription")
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            modified.get("collectionUUID"),
+            Some(&inserted["collectionUUID"])
+        );
+        let token = created.get_document("_id").unwrap();
+        let resumed = ctx.execute(
+            &doc! {"aggregate":1,"pipeline":[{"$changeStream":{
+            "showExpandedEvents":true,"resumeAfter":token}}],"cursor":{},"$db":"db"},
+            1,
+        );
+        assert_eq!(
+            resumed
+                .get_document("cursor")
+                .unwrap()
+                .get_array("firstBatch")
+                .unwrap(),
+            &batch[1..]
+        );
+    }
+}
+
+#[test]
 fn change_stream_images_expire_in_bounded_batches_without_removing_the_oplog() {
     let root = tempfile::tempdir().unwrap();
     for store in [
