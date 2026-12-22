@@ -6148,6 +6148,27 @@ cursor and names helpers each observe a database before and after
 its removal. The public C ledger includes 36/45 client declarations
 and 459/769 overall.
 
+### Direct client error reporting
+
+Commit `13576efe3` froze contract `c31494508995ca3b` and `53aad2ba2`
+registered the deployment suite at the command line. Two seeds
+reproduced 3,233 histories. Source verification covered 1,338
+documents, libmongoc 2.6.1 and 1,906 source bounds. All 1,507 offline
+tests passed. The public C ledger has 37/45 client declarations and
+460/769 overall.
+
+The eight [error API programs](interface.md#error-api-selection)
+passed all 28 steps on memory Mako in 0.277 seconds, durable Mako
+in 0.183 seconds and MongoDB 8.0.38 in 1.028 seconds. The tests
+cover a fresh client, both valid settings, unsupported versions,
+repeated settings, a failed command and successful reuse.
+
+The private peer passed the version 2 duplicate-key case. Libmongoc
+2.6.1 reported the collection domain in the legacy case. This leaves
+`client.legacy_write_error` under mandatory review against the
+documented command domain. This separate conflict concerns a C call
+on a generated response. It carries no deployment verdict.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
