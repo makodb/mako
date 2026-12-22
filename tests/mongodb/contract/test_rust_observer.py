@@ -1,4 +1,5 @@
 from copy import deepcopy
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -16,6 +17,14 @@ from mongo80.terms import Violation, check
 
 
 class RustObserver(unittest.TestCase):
+    def test_observer_does_not_rebuild_when_switching_target(self):
+        native = sources.CACHE.parent / "mongo-native"
+        paths = f"{native}/pcre2-install/lib/pkgconfig:{native}/icu-install/lib/pkgconfig"
+        with patch.dict(os.environ, {"PKG_CONFIG_PATH": paths + ":"}):
+            self.assertNotIn("PKG_CONFIG_PATH", observer.build_environment(Path("/observer")))
+        with patch.dict(os.environ, {"PKG_CONFIG_PATH": paths + ":/other"}):
+            self.assertEqual(observer.build_environment(Path("/observer"))["PKG_CONFIG_PATH"], "/other")
+
     def test_pinned_isolated_build_and_frozen_copy(self):
         root = observer.SOURCE
         spec = tomllib.loads((root / "Cargo.toml").read_text())

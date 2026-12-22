@@ -17,6 +17,20 @@ SOURCE = sources.HOME / "rust-observer"
 INPUTS = ("Cargo.toml", "Cargo.lock", "src/main.rs")
 
 
+def build_environment(target):
+    env = {**os.environ, "CARGO_TARGET_DIR": str(target)}
+    # mongodb_in_container.sh prepends the Mako native libraries only
+    # on application runs. Neither belongs in the observer's Cargo inputs.
+    native = sources.CACHE.parent / "mongo-native"
+    private = {str(native / f"{package}-install/lib/pkgconfig") for package in ("pcre2", "icu")}
+    search = [p for p in env.get("PKG_CONFIG_PATH", "").split(os.pathsep) if p and p not in private]
+    if search:
+        env["PKG_CONFIG_PATH"] = os.pathsep.join(search)
+    else:
+        env.pop("PKG_CONFIG_PATH", None)
+    return env
+
+
 def prepare(directory, offline):
     target = sources.CACHE / "rust-observer"
     target.mkdir(parents=True, exist_ok=True)
@@ -31,7 +45,7 @@ def prepare(directory, offline):
         (root / "src").mkdir()
         for name in INPUTS:
             shutil.copyfile(SOURCE / name, root / name)
-        subprocess.run(command, cwd=root, check=True, env={**os.environ, "CARGO_TARGET_DIR": str(target)})
+        subprocess.run(command, cwd=root, check=True, env=build_environment(target))
         return targets.freeze_executable(target / "debug/mako-spec-observer", Path(directory))
 
 
