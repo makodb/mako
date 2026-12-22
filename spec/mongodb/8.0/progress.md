@@ -6896,6 +6896,22 @@ Durable storage and MongoDB each passed 12/12 and 708/708. The scope is
 still one approved pair, ascending integer keys, at most 256 records and
 intervals, 4 MiB and no concurrent writes during migration.
 
+### Driver streams and fast runs
+
+On `81093d73db520ca9`, commit `d60c04711` overlapped independent
+deployments while preserving the order and lifetime of every group.
+The memory fast suite fell from 256.709 to 148.645 seconds. Durable
+storage finished in 156.461 seconds. Each passed all 2,830 histories,
+28,326 steps and ten published examples. These runs omit the long
+default-delay checks. The reports retain the 20 slowest histories
+without request or reply contents.
+
+Contract `4d1c8c0088f5566c` added eight private OpenSSL programs.
+All 286 TLS steps and 234 raw socket steps passed with libmongoc
+2.6.1. The accept and connect timeout unit remains under source
+review. These cases count only toward local driver coverage.
+The offline run passed 1,624 checks.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
