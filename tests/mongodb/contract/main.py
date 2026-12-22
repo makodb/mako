@@ -124,7 +124,7 @@ def command_line():
                                           "transfer-restart", "transfer-member-restart",
                                           "collection-move", "move-recovery", "partitions", "partition-loss", "metadata-indexes",
                                           "partition-batches", "intervals", "partition-growth", "partition-moves",
-                                          "partition-drain", "partition-pause", "partition-cleanup",
+                                          "partition-drain", "partition-pause", "partition-cleanup", "partition-admission",
                                           "partition-distribution",
                                           "partition-atomic", "partition-results",
                                           "owner-changes", "dedicated-config", "dedicated-load", "dedicated-ranges",

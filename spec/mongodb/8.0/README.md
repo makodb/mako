@@ -1267,6 +1267,8 @@ Run `partition-moves` for [successive moves](interface.md#successive-blocking-ch
 including an index repair and a restart before moving the last chunk.
 Run `partition-cleanup` for [manual cleanup timing](interface.md#cleanup-after-manual-migration),
 including pending ranges on a donor that still owns other records.
+Run `partition-admission` for [manual migration permission](interface.md#manual-moves-while-migrations-are-disabled),
+including retry, collection scope, restart and explicit write concerns.
 Use `partition-distribution` for [per-shard counts and BSON bytes](interface.md#physical-distribution-on-a-pair-of-shards)
 during donor retention and after blocking deletion.
 Run `metadata-indexes` for [cross-shard index diagnostics](interface.md#cross-shard-index-diagnostics)

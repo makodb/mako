@@ -91,7 +91,7 @@ for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
-On contract `175a90f1ab9d2536`, all 910 ordinary 8.0 candidates and four conditional
+On contract `cc75f0f2920089f9`, all 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
@@ -140,6 +140,8 @@ An execution verdict belongs to a specific contract, adapter and profile.
    separately during and after migration.
    Check [manual deletion timing](../../spec/mongodb/8.0/interface.md#cleanup-after-manual-migration)
    for blocking and asynchronous moves and interior subranges.
+   Enforce the [manual migration exclusion](../../spec/mongodb/8.0/interface.md#manual-moves-while-migrations-are-disabled)
+   across retry and restart, with an independent namespace control.
    The two-address profile exercises all 66 ordinary pinning programs
    with one transaction participant. The separate
    [router fault suite](../../spec/mongodb/8.0/README.md#router-faults)

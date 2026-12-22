@@ -898,6 +898,26 @@ keep all its existing rows when it receives a neighboring range.
 The schedules do not include concurrent writes, reverse transfers,
 replica elections or a change to the shard key.
 
+### Manual moves while migrations are disabled
+
+The [rolling index procedure](https://www.mongodb.com/docs/v8.0/tutorial/build-indexes-on-sharded-clusters/)
+requires a stable set of owners while migration permission is off.
+The [admission schedules](mongo80/partition_admission.py) use a stopped
+balancer and a registered recipient. Disable migrations on one sharded
+namespace. Require a failed manual move and an unchanged partition
+map and routed read. Restore permission and repeat the identical
+request. Check a point, exact bounds, an interior subrange and a
+neighbor of previously moved data. One schedule reopens the members
+before the blocked move. Another transfers a second collection while
+the first remains protected. No error number or cleanup time for an
+aborted copy is prescribed.
+
+With permission enabled, check the [moveChunk concern requirement](https://www.mongodb.com/docs/v8.0/reference/command/moveChunk/)
+on a distinct destination. Supply a concern with `w` equal to one or
+majority. Require the move with `_secondaryThrottle` true and rejection
+with false. Either concern can be met by the one voting member.
+The independent question about same-owner validation stays open.
+
 ### Cleanup after manual migration
 
 Use [equal-width records](mongo80/partition_cleanup.py) and stop balancing.
