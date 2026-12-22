@@ -5675,6 +5675,19 @@ runner exclusions and independent operation checks.
   Failed heartbeats require the matching topology, a driver ID,
   a failure record and an advance in the server entry count.
 
+### Public downloads and a second client
+
+On contract `d120e8d29ab14510`, code `9b1a00888`, the driver helper
+suite passed 38/38 histories and 491/491 steps on all three targets.
+The 19 published downloads use 19 fresh replica setups. The by-name
+helper checks exact bytes and errors in 17 cases. Four cases check
+both client settings and the event window with retries disabled.
+All 1,428 offline tests passed. The deployment times, including
+startup, were 115.302 seconds for memory, 114.510 seconds for durable
+and 56.157 seconds for the independent reference run. Several
+individual deployments consumed whole ten-second intervals.
+Investigate shorter heartbeat intervals in these isolated clients.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
