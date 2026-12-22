@@ -874,6 +874,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite li
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite gridfs --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite grid-copy --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite grid-files --offline
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite grid-edits --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite grid-ids --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite grid-retries --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite node-admin --offline

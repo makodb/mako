@@ -108,7 +108,7 @@ def command_line():
                                           "live-quorum",
                                           "voter-maintenance",
                                           "voter-sync",
-                                          "gridfs", "grid-ids", "grid-retries", "grid-copy", "grid-files",
+                                          "gridfs", "grid-ids", "grid-retries", "grid-copy", "grid-files", "grid-edits",
                                           "node-admin",
                                           "log-rotation",
                                           "certificates",

@@ -5707,7 +5707,7 @@ through the public wrapper. In the three-revision case verify the
 projected ids, issue both canonical unordered delete commands with
 the ids from the seed, check both counts and repeat with no matches.
 Finally drop both collections and check the absence of each name.
-Concurrent modification and writes beyond EOF remain open.
+Concurrent modification remains open.
 
 The [private removal peer](mongo80/grid_removal.py) checks the
 [public wrapper](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-gridfs.c#L329-L416)
@@ -5718,6 +5718,29 @@ must be `0`, `1`, `2`. Keep the multi-file wrapper under mandatory
 review. The pinned C loop formats the index without incrementing it.
 Neither the peer nor the callback decoder repairs the array. The
 separate direct commands establish only the server's data effects.
+
+### Random access to a saved GridFS file
+
+The [edit model](mongo80/grid_edits.py) starts with five or eight
+bytes in four-byte chunks. Reopen a clean handle for each edit.
+For original bytes `B`, offset `p` and bytes `W` require
+`B[:p].ljust(p, b"\0") + W + B[p + len(W):]`. The returned byte
+count is `len(W)`, the new position is `p + len(W)` and the length
+is the larger of that position and the old length. A seek beyond EOF
+followed by a read alone returns zero and preserves the old length.
+Check both exact boundary and partial-page gaps against the
+[driver write tests](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/test-mongoc-gridfs.c#L877-L923).
+
+Start with the page containing the lesser of the offset and the
+original length. Use the sorted chunk cursor if that page exists.
+Check each full page written before the last modified one. A gap
+marks metadata dirty once its zeros have been filled. The next
+page flush also saves the current length. Explicit save handles
+the last modified page, which may precede the end of the file.
+Require [stable chunk identifiers](https://www.mongodb.com/docs/v8.0/reference/command/update/#update-with-a-replacement-document)
+for replacements and fresh identifiers for all additions. Read
+the entire file again through a new handle. Check the original
+upload date, explicitly supplied checksum field and metadata.
 
 ### Transfers on caller streams
 

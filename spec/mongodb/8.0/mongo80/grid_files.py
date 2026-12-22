@@ -136,6 +136,11 @@ class Files(Bucket):
         cmd = {"find": self.files, "filter": {"filename": file.filename}, "limit": 1}
         self.call("gridfs_find_one_by_filename", "files_reopen", [cmd], filename=file.filename, success=present)
 
+    def read_chunks(self, file, first):
+        query = {**exact("files_id", file), "n": {"$gte": first}}
+        return {"find": self.chunks, "filter": query, "sort": {"n": 1},
+                "projection": {"n": 1, "data": 1, "_id": 0}}
+
     def reopen(self, file):
         self.lookup(file, True)
         self.get("id", file.id, "files_id")
@@ -148,11 +153,7 @@ class Files(Bucket):
         self.seek("end", 0, len(file.data))
         self.seek("set", -1, len(file.data), valid=False)
         self.seek("current", -len(file.data), 0)
-        commands = []
-        if file.data:
-            query = {**exact("files_id", file), "n": {"$gte": 0}}
-            commands.append({"find": self.chunks, "filter": query, "sort": {"n": 1},
-                             "projection": {"n": 1, "data": 1, "_id": 0}})
+        commands = [self.read_chunks(file, 0)] if file.data else []
         for data, events in ((file.data, commands), (b"", [])):
             self.call("gridfs_file_readv", "files_reopen", events, minimum=256,
                       result={"data": Binary(data), "count": Long(len(data))})
