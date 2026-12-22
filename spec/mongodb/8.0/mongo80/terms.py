@@ -399,6 +399,13 @@ class ShardResult:
 
 
 @dataclass(frozen=True)
+class ShardResults:
+    """Results for data-bearing owners. A member that did no work may be omitted."""
+    required: tuple[ShardResult, ...]
+    optional: tuple[ShardResult, ...] = ()
+
+
+@dataclass(frozen=True)
 class OrderedDocument:
     """Every field and its position in a compound key are significant."""
     fields: dict
@@ -652,6 +659,27 @@ def _match(pattern, value, env, path):
         if not prefix or address != member:
             raise Violation(f"{path} expected the local shard member")
         return _match(pattern.result, payload, env, path + ".shard")
+    if type(pattern) is ShardResults:
+        if type(value) is not dict:
+            raise Violation(f"{path} expected a shard document")
+        remaining = {}
+        for entry in (*pattern.required, *pattern.optional):
+            address = resolve(entry.member, env)
+            if not Kind.NONEMPTY.accepts(address) or address in remaining:
+                raise Violation(f"{path} invalid or repeated owner")
+            remaining[address] = entry
+        labels = set()
+        for key, reply in value.items():
+            if type(key) is not str or "/" not in key:
+                raise Violation(f"{path} missing shard connection string")
+            label, address = key.split("/", 1)
+            if label in labels or address not in remaining:
+                raise Violation(f"{path} repeated or unexpected shard")
+            labels.add(label)
+            _match(remaining.pop(address), {key: reply}, env, path + "." + label)
+        if any(entry in pattern.required for entry in remaining.values()):
+            raise Violation(f"{path} missing required shard")
+        return
     if type(pattern) is DatabaseListing:
         if type(value) is not list:
             raise Violation(f"{path} expected an array of databases")

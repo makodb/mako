@@ -1347,6 +1347,31 @@ field. Check the local index inventory after each change.
   and TTL values present on both copies. Other index property
   conflicts and live catalog corruption require separate coverage.
 
+### Index builds on two owners
+
+The [router programs](mongo80/owner_indexes.py) start with records on
+each shard. For [createIndexes](https://www.mongodb.com/docs/v8.0/reference/command/createIndexes/#output),
+require a successful raw entry for every member building an index.
+Bind each entry to a distinct known member by its address and require
+a nonempty, distinct label. Leave the choice between the logical shard
+name and replica set name open. Validate any reported before and after
+counts. No member may report creating the existing collection.
+
+Exercise one index, two in a single command and an expiry index whose
+field is absent in all records. [Repair a missing definition](https://www.mongodb.com/docs/v8.0/tutorial/manage-indexes/#find-inconsistent-indexes-across-shards)
+in each direction. The unchanged member may omit its entry. Require
+the original counts if supplied. Repeat each request and verify both
+physical lists, the router list, a fresh consistency check, placement
+and all rows. In one case flush and reopen both owners and verify the
+indexes before retrying.
+
+The [C model operation](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_collection_create_indexes_with_opts.rst)
+requires one monitored build for two explicit names, a result from
+each member, the index cursor and a sorted read. The selected cases
+assume a quiescent namespace and successful nonunique builds. They do
+not establish simultaneous progress, recovery of unfinished builds or
+atomicity of [partial failures](https://www.mongodb.com/docs/v8.0/core/index-creation/#sharded-collections).
+
 ### Shard key refinement
 
 The [refinement model](mongo80/refinement.py) checks prefixes as ordered

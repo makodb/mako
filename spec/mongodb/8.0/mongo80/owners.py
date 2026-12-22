@@ -174,13 +174,13 @@ def placed_client(*, move=False):
     return replace(c.finish(), profile=replica.SHARDS, steps=tuple(calls))
 
 
-def in_database(calls, db):
+def in_database(calls, db, rule="client.owners_route"):
     for call in calls:
         fields = call.expect.fields
         events = [{**e, "database": db} for e in fields["events"]]
         yield replace(call, request={**call.request, "database": db},
                       expect=replace(call.expect, fields={**fields, "events": events}),
-                      rules=(*call.rules, "client.owners_route"))
+                      rules=(*call.rules, rule))
 
 
 def reopen():

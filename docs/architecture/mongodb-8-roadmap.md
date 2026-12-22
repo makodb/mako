@@ -91,7 +91,7 @@ for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
-On contract `00696d7716f6f921`, all 910 ordinary 8.0 candidates and four conditional
+On contract `c0218837e1bffbbd`, all 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
@@ -145,6 +145,9 @@ An execution verdict belongs to a specific contract, adapter and profile.
    Check [initial index builds](../../spec/mongodb/8.0/interface.md#initial-index-builds-for-moverange)
    during `moveRange` with an empty recipient, followed by indexed
    updates and recovery.
+   Build and [repair indexes through the router](../../spec/mongodb/8.0/interface.md#index-builds-on-two-owners).
+   Verify the raw reply by owner, both physical catalogs, the common
+   listing and a C driver request for two models.
    The two-address profile exercises all 66 ordinary pinning programs
    with one transaction participant. The separate
    [router fault suite](../../spec/mongodb/8.0/README.md#router-faults)

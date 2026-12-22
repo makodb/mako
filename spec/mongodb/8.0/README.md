@@ -616,6 +616,8 @@ Use `--suite topology-snapshots` to check [owned topology descriptions](interfac
 through pool closure. The three-voter case needs persistent storage.
 Use `--suite partition-indexes` to check [initial index builds for moveRange](interface.md#initial-index-builds-for-moverange)
 including hinted reads on the new owner and recovery on persistent storage.
+Use `--suite owner-indexes` for [router builds on two owners](interface.md#index-builds-on-two-owners),
+repair in either direction and public C index models.
 
 For quick iteration on C option handling, run
 `scripts/mongodb_container.sh bash scripts/test_mongodb.sh driver-model --offline --suite local`.
