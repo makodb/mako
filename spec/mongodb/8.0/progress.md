@@ -5632,6 +5632,33 @@ and MongoDB. The latter two retain the existing election review.
 The primary C observations in these nine examples retain the
 socket-identity limitation.
 
+### Full checkpoint with connection lifecycle checks
+
+Contract `329711badd188fba` at `116132a76` on tree `5d196f1d02c1`
+locks 3,088 histories. The deployment adapter starts with
+`e75729ecf26b2451`. All 1,420 offline tests passed and no profile
+was blocked. The default run excludes the independent pool and server
+control suites.
+
+| Deployment | Passed histories | Passed steps | Seconds | Additional bootstraps |
+| --- | --- | --- | --- | --- |
+| Memory Mako | 2,669 / 2,669 | 22,104 / 22,104 | 463.206 | 160 |
+| Durable Mako | 2,742 / 2,742 | 23,134 / 23,134 | 482.028 | 177 |
+| MongoDB 8.0.38 | 2,618 / 2,742 | 22,744 / 23,134 | 671.719 | 177 |
+
+Memory excludes 56 histories and has 67 mandatory reviews and 19
+other questions. The two other deployments have 69 mandatory reviews
+and 20 other questions each. All 124 MongoDB failures concern 62
+mandatory reviews. Another 266 steps depended on the failures.
+`internal_diagnostics` varied between the last two reference runs.
+Keep the review open. One passing sample cannot resolve a source
+question.
+
+Libmongoc 2.6.1 passed 17 local checks and 112 of 119 private peer
+programs in 28.063 seconds including 12.556 seconds of preparation.
+The seven failed programs concern ordered split batches, exhaust
+and three metadata rules.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
