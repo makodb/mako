@@ -3,8 +3,8 @@ import unittest
 
 import contract
 import run
-from mongo80 import owners, replica, routed_txn, shard_transactions as model
-from mongo80.terms import Bind, Kind, Long, Ref, Violation, check
+from mongo80 import owners, replica, routed_txn, routing, shard_transactions as model
+from mongo80.terms import Bind, Kind, Long, Ref, Unsupported, Violation, check
 
 
 def rows(step):
@@ -15,7 +15,7 @@ class ShardTransactions(unittest.TestCase):
     def test_owner_and_session_boundaries(self):
         plans = contract.compile_plans(model.SUITE)
         self.assertEqual(plans[0], owners.bootstrap())
-        self.assertEqual(len(plans), 7)
+        self.assertEqual(len(plans), 13)
         self.assertEqual(list(run.deployments(plans)), [(replica.SHARDS, plans)])
         for plan in plans[1:]:
             self.assertEqual(run.selected(model.SUITE, plan.name), [plans[0], plan])
@@ -60,6 +60,47 @@ class ShardTransactions(unittest.TestCase):
                 if s.on_member:
                     with self.assertRaises(Violation):
                         check(rows(s), before, {})
+
+    def test_cross_shard_snapshot_precedes_the_first_read_of_the_second_member(self):
+        ten = [{"_id": 1, "balance": 10}]
+        changed = [{"_id": 1, "balance": 15}]
+        for first in (routing.SHARD, owners.SHARD):
+            for decision in ("read", "abort", "commit"):
+                plan = model.shared(first, decision)
+                reads = [s for s in plan.steps if model.SHARED in s.rules and s.command == "find"]
+                self.assertEqual([s.request["find"] for s in reads], ["origin", "other"] * 2)
+                self.assertEqual(reads[0].request["readConcern"], {"level": "snapshot"})
+                self.assertTrue(reads[0].request["$db"].endswith("_" + first))
+                self.assertNotEqual(reads[0].request["$db"], reads[1].request["$db"])
+                other = [s for s in plan.steps if s.command == "update" and "lsid" not in s.request]
+                self.assertEqual(len(other), 1)
+                self.assertLess(plan.steps.index(reads[0]), plan.steps.index(other[0]))
+                self.assertLess(plan.steps.index(other[0]), plan.steps.index(reads[1]))
+                private = ten if decision == "read" else [{"_id": 1, "balance": 7}]
+                self.assertEqual(list(map(rows, reads)), [ten, ten, private, ten])
+                for step in reads[1::2]:
+                    with self.assertRaises(Violation):
+                        check(rows(step), changed, {})
+                end, = [s for s in plan.steps if model.DECIDE in s.rules]
+                self.assertEqual(end.command, "abortTransaction" if decision == "abort" else "commitTransaction")
+                self.assertEqual(end.request["writeConcern"], {"w": "majority"})
+                token = reads[-1].expect.fields["recoveryToken"]
+                self.assertEqual(end.request["recoveryToken"], Ref(token.name, token.kind))
+                outside = [rows(s) for s in plan.steps if "owners.route" in s.rules]
+                expected = private if decision == "commit" else ten
+                self.assertEqual(outside, [ten, ten, changed, ten, expected, changed])
+
+    def test_each_participant_keeps_only_its_rows(self):
+        plan = model.shared(routing.SHARD, "commit")
+        after = [s for s in plan.steps if "owners.resident" in s.rules][-4:]
+        self.assertEqual([rows(s) for s in after],
+                         [[], [{"_id": 1, "balance": 7}], [{"_id": 1, "balance": 15}], []])
+        with self.assertRaises(Violation):
+            check(rows(after[2]), [{"_id": 1, "balance": 10}], {})
+        with self.assertRaises(Unsupported):
+            model.shared("unknown", "abort")
+        with self.assertRaises(Unsupported):
+            model.shared(owners.SHARD, "discard")
 
     def test_public_router_observations_and_terminal_database(self):
         for plan in contract.compile_plans(model.SUITE)[-2:]:

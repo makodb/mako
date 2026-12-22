@@ -260,8 +260,10 @@ one private data member and a router share one deployment. Four
 [wire histories](interface.md#transactions-on-the-second-shard)
 and two C programs use independent application databases. The
 wire histories also read each member directly in quiescence to
-detect a wrong owner. This suite exercises the remote participant
-before introducing a second writer or process interruption.
+detect a wrong owner. Six [shared snapshot histories](interface.md#a-snapshot-across-two-primary-shards)
+also place one collection on each member. A separate write before
+the transaction's first read from the second member detects a late
+snapshot. The transaction has at most one writer.
 
 ### Driver helpers
 

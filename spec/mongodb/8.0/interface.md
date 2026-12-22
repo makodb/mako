@@ -214,6 +214,34 @@ server ID, command database, request IDs, session state, recovery
 token and terminal command independently. These schedules use one
 writer shard and assume uninterrupted membership throughout.
 
+### A snapshot across two primary shards
+
+The [shared snapshot schedules](mongo80/shard_transactions.py)
+place `origin` and `other` in different databases on distinct
+primary shards. Run both orders. Each collection starts with one
+document whose balance is ten. All application operations use
+the same router. The manual requires a
+[synchronized snapshot](https://www.mongodb.com/docs/v8.0/core/transactions/#snapshot)
+across shards. Check it with an intervening outside write.
+
+| Transition | Transaction view (origin, other) | Committed state (origin, other) |
+| --- | --- | --- |
+| Start at snapshot level and read origin | (10, 10) | (10, 10) |
+| Outside client adds five to other and confirms it | (10, 10) | (10, 15) |
+| Read other for the first time in the transaction | (10, 10) | (10, 15) |
+| Optionally decrement origin by three | (7, 10) if written, else (10, 10) | (10, 15) |
+| Read both inside and origin outside | unchanged | (10, 15) |
+| Commit with majority after writing | closed | (7, 15) |
+| Abort after writing or commit without writing | closed | (10, 15) |
+
+The last two rows are alternatives. The outside update precedes the
+transaction's first operation on its second participant. A late
+snapshot would expose fifteen there. A commit that replaces an entire
+snapshot could erase that outside update. Reject both results. Include
+the latest recovery document on each terminal request. After it
+returns, check the router and both members for placement and values.
+Only one participant accepts transactional writes in this exercise.
+
 ### Unsharded collection movement
 
 The [movement histories](mongo80/collection_move.py) each own a

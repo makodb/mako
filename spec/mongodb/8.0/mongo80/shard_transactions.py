@@ -1,8 +1,8 @@
-"""Transactions through a router whose sole participant owns a remote database."""
+"""Router transactions on private databases with known primary shards."""
 
 from dataclasses import replace
 
-from . import owners, replica, routed_txn, transactions
+from . import owners, replica, routed_txn, routing, transactions
 from .client import simple_commands
 from .model import Model
 from .terms import Bind, Kind, Ref, require
@@ -12,33 +12,35 @@ SUITE = "shard-transactions"
 STATEMENT = "owners.transaction"
 FINISH = "owners.transaction_finish"
 DRIVER = "client.owners_transaction"
+SHARED = "owners.shared_snapshot"
+DECIDE = "owners.shared_finish"
 
 
-def statement(m, owner, request, position):
+def statement(m, owner, request, position, rule=STATEMENT):
     m.issue(request, owner)
     step = m.steps[-1]
     token = Ref("participantToken" + str(position), Kind.DOCUMENT)
     fields = {**step.expect.fields, "recoveryToken": Bind(token.name, token.kind)}
-    m.steps[-1] = replace(step, rules=(*step.rules, routed_txn.TOKEN, STATEMENT),
+    m.steps[-1] = replace(step, rules=(*step.rules, routed_txn.TOKEN, rule),
                           expect=replace(step.expect, fields=fields))
     return token
 
 
-def finish(m, owner, token, commit):
+def finish(m, owner, token, commit, rule=FINISH):
     m.end(owner, commit)
     step = m.steps[-1]
     m.steps[-1] = replace(step, request={**step.request, "recoveryToken": token},
-                          rules=(*step.rules, routed_txn.SEND, FINISH))
+                          rules=(*step.rules, routed_txn.SEND, rule))
 
 
-def outside(m, name, *, direct=False):
+def outside(m, name, *, direct=False, shard=owners.SHARD):
     m.issue(transactions.read(name))
     current = m.steps[-1]
     m.steps[-1] = replace(current, rules=(*current.rules, "owners.route"))
     if direct:
         view = Model(m.name, name, m.databases[name])
         view.state = m.committed[name]
-        m.steps.extend(owners.resident(view, owners.SHARD))
+        m.steps.extend(owners.resident(view, shard))
 
 
 def remote(commit, read_first):
@@ -76,8 +78,53 @@ def remote(commit, read_first):
     return replace(m.finish(), profile=replica.SHARDS)
 
 
+def increment(name, amount):
+    return {"update": name, "updates": [{"q": {"_id": 1}, "u": {"$inc": {"balance": amount}}}]}
+
+
+def pair(label, first):
+    require(first in (routing.SHARD, owners.SHARD), "unknown first shard")
+    second = owners.SHARD if first == routing.SHARD else routing.SHARD
+    shards = {"origin": first, "other": second}
+    dbs = {name: "route_" + label + "_" + shard for name, shard in shards.items()}
+    m = transactions.Transactions(label, databases=dbs)
+    for name, shard in shards.items():
+        db = dbs[name]
+        _, select = owners.assignment(db, shard)
+        m.steps.extend((select, owners.primary_row(db, shard)))
+        m.issue({"insert": name, "documents": [{"_id": 1, "balance": 10}]})
+        outside(m, name, direct=True, shard=shard)
+    return m, shards
+
+
+def shared(first, outcome):
+    require(outcome in ("read", "commit", "abort"), "unknown snapshot outcome")
+    m, shards = pair("shared_" + first + "_" + outcome, first)
+    session = m.session()
+    m.begin(session, level="snapshot")
+    statement(m, session, transactions.read("origin"), 0, SHARED)
+
+    # The outsider changes a document the transaction has yet to read.
+    # A per-shard snapshot acquired on demand would include this write.
+    m.issue(increment("other", 5))
+    outside(m, "other")
+    operations = [transactions.read("other")]
+    if outcome != "read":
+        operations.append(increment("origin", -3))
+    operations.extend([transactions.read("origin"), transactions.read("other")])
+    for i, request in enumerate(operations, 1):
+        token = statement(m, session, request, i, SHARED)
+    outside(m, "origin")
+    finish(m, session, token, outcome != "abort", DECIDE)
+    for name, shard in shards.items():
+        outside(m, name, direct=True, shard=shard)
+    return replace(m.finish(), profile=replica.SHARDS)
+
+
 def histories():
-    return [remote(commit, read) for commit in (True, False) for read in (True, False)]
+    return ([remote(commit, read) for commit in (True, False) for read in (True, False)]
+            + [shared(first, outcome) for first in (routing.SHARD, owners.SHARD)
+               for outcome in ("read", "commit", "abort")])
 
 
 def client(commit):
