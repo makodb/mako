@@ -21,7 +21,7 @@ class ServerFaultTests(unittest.TestCase):
         cls.rows = [r for r in sources.rows("unified") if "serverFault" in r]
 
     def test_all_native_cases_are_opt_in_and_linked(self):
-        self.assertEqual(len(self.plans), 193)
+        self.assertEqual(len(self.plans), 200)
         names = {p.name for p in self.plans}
         self.assertTrue(names.isdisjoint(p.name for p in contract.compile_plans("all")))
         self.assertCountEqual(names, [r["serverFault"]["history"] for r in self.rows])
@@ -37,7 +37,7 @@ class ServerFaultTests(unittest.TestCase):
             self.assertEqual(len(controls), 2)
             install, disable = controls
             self.assertEqual(disable.request["command"], model.OFF)
-            separate = plan.suite.startswith("backpressure/") or (
+            separate = plan.suite.startswith(("backpressure/", "change_streams/")) or (
                 plan.suite == "unified/poc-retryable-reads" and not plan.retry_reads)
             slot = 1 if separate else None
             self.assertEqual([s.request.get("clientSlot") for s in controls], [slot, slot])
@@ -235,6 +235,7 @@ class ServerFaultTests(unittest.TestCase):
     def test_no_relay_and_no_unregistered_controls(self):
         plan = self.plans[0]
         with patch.object(driver, "invoke") as invoke, patch.object(driver.loss, "discard_first") as relay:
+            invoke.return_value = [{} for _ in plan.steps]
             driver.observe("binary", 27017, plan)
             invoke.assert_called_once_with("binary", 27017, plan)
             relay.assert_not_called()

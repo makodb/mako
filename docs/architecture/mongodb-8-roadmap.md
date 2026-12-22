@@ -97,8 +97,8 @@ sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
 selection and load balancer options on ordinary endpoints have an
 initial mapping. Live load balancing remains a separate profile.
-Of 8,705 individual assertion sites, 4,583 have a complete source mapping,
-276 have a partial check, zero are open, 3,844 are gated and two explicitly
+Of 8,705 individual assertion sites, 4,590 have a complete source mapping,
+269 have a partial check, zero are open, 3,844 are gated and two explicitly
 ignore both result and error. These numbers measure traceability.
 An execution verdict belongs to a specific contract, adapter and profile.
 
@@ -116,8 +116,9 @@ An execution verdict belongs to a specific contract, adapter and profile.
    installation and independent router loss still need dedicated histories.
    The 67 ordinary change stream cases include resumption, document paths,
    catalog notifications and a routed shardCollection event. Of 537
-   assertion sites, 21 remain partial and 154 are gated. Extend fault
-   installation, cross-shard ordering and recovery at topology changes.
+   assertion sites, 15 remain partial and 154 are gated. Extend fault
+   placement after cursor checkout, cross-shard ordering and recovery
+   at topology changes.
    Separate pre-dispatch failure, reply loss after execution and an error
    in an otherwise successful reply. Check the recovered state in each
    applicable profile. A relay tests a fault at the client boundary.
@@ -149,10 +150,11 @@ An execution verdict belongs to a specific contract, adapter and profile.
    Run [server-faults](../../spec/mongodb/8.0/README.md#server-faults)
    for 112 backpressure programs, 32 GridFS downloads, five runner
    reads, three interrupted session or transaction programs and
-   28 standalone write concern cases, plus 13 retryable writes.
+   28 standalone write concern cases, 13 retryable writes and seven
+   change stream cases.
    Require installation, an exact entry count and cleanup for each
    source operation. Extend this protocol to lost transaction
-   replies and stream resumption.
+   replies and failures after cursor checkout.
 4. **Resolve release blockers.** Revisit mandatory source conflicts using
    pinned text or code. Preserve both directions of immediate compaction
    changes. A later successful run does not resolve

@@ -3632,6 +3632,17 @@ independently, including the final state after an exhausted retry.
 The separate `onPrimaryTransactionalWrite` schedules remain outside
 this control protocol.
 
+For the [change stream cases](mongo80/server_watch.py), install a
+`getMore` failure before opening the watch. The feature cases use
+the writer for control. The [runner example](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/unified/poc-change-streams.json#L219-L414)
+uses the observing client. Only application events enter the cursor
+trace. A series of two lost connections can span several public
+iterations. Identify reopens by aggregate starts. Check their count,
+resumption from the latest bound token, document order, and the
+post-batch positions independently of the control counter. A terminal
+error keeps the last token. Exclude failures that specifically require
+cursor checkout until that placement and its labels are modeled.
+
 The published operation, control document, source gate, actor and
 program name must agree before recording a `serverInstallation`
 witness. A distinct pool observer can apply to the same case on

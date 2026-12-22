@@ -86,12 +86,16 @@ def watch_batches(observation):
                        deliveredBatch=batches[-1])
 
 
-def watch_series(iterations, applied):
+def watch_series(iterations, applied=None):
     """Project callbacks by public iteration and by successful batch.
 
     With a batch limit of one every iteration ends at its returned
     document. A resumed aggregate can itself return an empty batch.
     """
+    # A server-installed fault has no relay receipt. Count the observed
+    # aggregate attempts and let the contract check the exact trace.
+    count = len(applied) if applied is not None else sum(
+        event["name"] == "aggregate" for item in iterations for event in item["events"])
     trace = []
     for result in iterations:
         batches = result.pop("batches")
@@ -101,14 +105,16 @@ def watch_series(iterations, applied):
         result.update(priorCounts=[b["count"] for b in batches[:-1]], lastCount=batches[-1]["count"],
                       position=batches[-1].get("postBatchResumeToken"))
         for batch in batches:
-            if len(trace) < len(applied):
+            if len(trace) < count:
                 end = next((i for i, event in enumerate(starts, 1) if event["name"] == "aggregate"), 0)
             else:
                 end = 1
             trace.append({"events": starts[:end], "batch": {k: v for k, v in batch.items() if k != "count"}})
             starts = starts[end:]
         result["events"] = starts
-    iterations[-1].update(watchApplied=applied, reopens=trace[:len(applied)], tail=trace[len(applied):])
+    iterations[-1].update(reopens=trace[:count], tail=trace[count:])
+    if applied is not None:
+        iterations[-1]["watchApplied"] = applied
 
 
 def runner_observations(plan, results):
@@ -158,7 +164,16 @@ def invoke_local(binary, plan):
 
 def observe(binary, port, plan):
     if type(plan) is server_faults.Native:
-        return invoke(binary, port, plan)
+        observations = invoke(binary, port, plan)
+        series = []
+        for call, result in zip(plan.steps, observations, strict=True):
+            if "watchSeries" in call.request:
+                series.append(result)
+            elif "observeResume" in call.request:
+                watch_batches(result)
+        if series:
+            watch_series(series)
+        return observations
     if any(runner_cases.NO_CHECKOUT in s.rules for s in plan.steps):
         if plan != runner_cases.idle_pool():
             raise ValueError("unreviewed idle pool")

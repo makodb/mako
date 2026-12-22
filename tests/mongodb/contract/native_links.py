@@ -4,6 +4,7 @@ import json
 from functools import cache
 
 from mongo80 import concern_errors, concern_files, fail_points, grid_retries, overload, overload_txn
+from mongo80 import runner_watches, server_watch, watch_programs, watch_resume
 from mongo80 import retry_client_bulk, retry_writes, server_concern, server_faults as model, server_retries, server_writes
 
 
@@ -27,6 +28,9 @@ def registered():
         programs.extend(server_writes.compile_program(row) for row in sources.rows(key)
                         if row["suite"] in (*server_writes.BATCH, *retry_client_bulk.SUITES))
     programs.extend(server_writes.runner(index) for index in (3, 4, 5))
+    programs.extend(server_watch.compile_program(row) for row in sources.rows("watch_resume")
+                    if row["fault"]["configureFailPoint"] == fail_points.POINT)
+    programs.append(server_watch.compile_program(runner_watches.inputs(1), runner=True))
     table = {(p.suite + ".json", p.index): p for p in programs}
     if len(table) != len(programs) or len({p.name for p in programs}) != len(programs):
         raise ValueError("duplicate server fault witness")
@@ -44,6 +48,8 @@ def binding(row):
     required = "replicaset"
     if suite.startswith(concern_errors.PREFIX):
         audit, required = "injectConcern", "single"
+    if suite.startswith(watch_programs.PREFIX) or suite == server_watch.RUNNER + ".json":
+        audit = "getMoreFault"
     if (row.get("gate") != "candidate" or required not in row["ordinary"] or not row.get("history")
             or audit not in row.get("checked", []) or ops.count("failPoint") != 1):
         raise ValueError("missing primary fault placement audit")
@@ -87,6 +93,15 @@ def extract(row, data):
         program = server_concern.compile_program(reader(data, name, index))
     elif suite == server_writes.RUNNER and index in (3, 4, 5):
         program = server_writes.runner(index)
+    elif suite == server_watch.RUNNER and index == 1:
+        program = server_watch.compile_program(runner_watches.inputs(1), runner=True)
+    elif (suite.startswith(watch_programs.PREFIX)
+          and index in watch_resume.INDEX.get(suite.removeprefix(watch_programs.PREFIX), ())):
+        from published_watch_scope import inputs
+        vector = inputs(data, suite.removeprefix(watch_programs.PREFIX), index, interrupt=True)
+        if vector["fault"]["configureFailPoint"] != fail_points.POINT:
+            return
+        program = server_watch.compile_program(vector)
     elif (row["gate"] == "candidate" and suite.startswith(retry_writes.PREFIX)
           and suite.removeprefix(retry_writes.PREFIX) in (*server_writes.BATCH, *retry_client_bulk.SUITES)):
         import published_retry_bulk

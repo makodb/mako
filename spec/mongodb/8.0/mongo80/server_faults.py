@@ -50,7 +50,8 @@ def with_control(plan, suite, index, position, command, start, end, count, *, sh
     steps = list(plan.steps)
     steps.insert(end, control(OFF, Metric(Ref(BASE, Kind.NONNEGATIVE), count), shared))
     steps.insert(start, control(command, Bind(BASE, Kind.NONNEGATIVE), shared))
-    if not shared:
+    if not shared and not any(s.request.get("clientSlot") == 1 and s.request["api"] == "mongoc_client_new"
+                              for s in plan.steps[:start]):
         steps.insert(0, actor())
     profile = {"replica": PROFILE, "standalone": fail_points.PROFILE}[plan.profile]
     return Native("native-" + plan.name, tuple(steps), profile, plan.retry_writes, plan.retry_reads,

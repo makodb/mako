@@ -5,7 +5,7 @@ import contract
 import driver
 import loss
 import sources
-from mongo80 import watch_resume as model
+from mongo80 import server_watch, watch_resume as model
 from mongo80.terms import Contains, Long, Ref, Unsupported, Violation, check
 
 
@@ -57,7 +57,7 @@ class WatchResume(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unmatched"):
             driver.watch_batches({"events": entries, "batches": batches[:1]})
 
-    def series(self, first_empty, second_empty):
+    def series(self, first_empty, second_empty, *, native=False):
         plan, offsets = self.cases["", 22]
         opening = plan.steps[offsets[0]]
         coll = opening.request["collection"]
@@ -87,12 +87,48 @@ class WatchResume(unittest.TestCase):
                                        "postBatchResumeToken": token(len(calls) + 3)})
             calls.append(current)
             current = {"events": [], "batches": []}
-        driver.watch_series(calls, ["close", "close"])
+        driver.watch_series(calls, None if native else ["close", "close"])
+        iterations = offsets[4:]
+        if native:
+            plan = server_watch.compile_program(self.rows["", 22])
+            iterations = [i for i, s in enumerate(plan.steps) if s.request.get("watchSeries")]
         patterns = []
-        for i in offsets[4:]:
+        for i in iterations:
             fields = plan.steps[i].expect.fields
             patterns.append(Contains({k: v for k, v in fields.items() if k not in ("success", "event")}))
         return patterns, calls, env
+
+    def test_server_watch_uses_observed_reopens_without_a_relay(self):
+        for a in (True, False):
+            for b in (True, False):
+                patterns, calls, env = self.series(a, b, native=True)
+                self.assertNotIn("watchApplied", calls[-1])
+                self.assertEqual(len(calls[-1]["reopens"]), 2)
+                check(patterns, calls, dict(env))
+                for extra in (True, False):
+                    partial = deepcopy(calls)
+                    observed = partial[-1]["reopens"]
+                    if extra:
+                        observed.append(observed[-1])
+                    else:
+                        observed.pop()
+                    with self.assertRaises(Violation):
+                        check(patterns, partial, dict(env))
+
+    def test_server_failcommand_keeps_the_original_client_and_excludes_checkout_controls(self):
+        for row in self.rows.values():
+            if row["fault"]["configureFailPoint"] != "failCommand":
+                with self.assertRaises(Unsupported):
+                    server_watch.compile_program(row)
+                continue
+            plan = server_watch.compile_program(row)
+            self.assertEqual(plan.owner, "globalClient")
+            self.assertEqual(sum(s.request["api"] == "mongoc_client_new" for s in plan.steps), 1)
+            install, off = [s for s in plan.steps if s.command == "configureFailPoint"]
+            self.assertEqual(install.request["command"], row["fault"])
+            self.assertEqual(install.request["clientSlot"], off.request["clientSlot"])
+            self.assertEqual(install.request["clientSlot"], 1)
+            self.assertEqual(off.expect.fields["reply"].fields["count"].delta, row["fault"]["mode"]["times"])
 
     def test_consecutive_losses_allow_empty_reopens_and_exactly_three_returns(self):
         for a in (True, False):
