@@ -46,6 +46,21 @@ class FirstWriteTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "two-shard"):
                 contract.validate([bad], contract.rulebook())
 
+    def test_index_response_requires_the_data_member_and_keeps_the_flag_under_review(self):
+        env = {"dataMember": "localhost:21004"}
+        for initial in (True, False):
+            plan = model.first_write("createIndexes" if initial else "existing")
+            self.assertEqual(bool(contract.mandatory_reviews([plan], contract.rulebook())), initial)
+            build, = [s for s in plan.steps if s.command == "createIndexes"]
+            result = {"ok": 1, "createdCollectionAutomatically": initial, "numIndexesAfter": 2}
+            address = "dataRS/" + env["dataMember"]
+            check(build.expect, {**result, "raw": {address: result}}, dict(env))
+            for raw in ({}, {"dataRS/localhost:21005": result}, {address: {**result, "ok": 0}},
+                        {address: {**result, "createdCollectionAutomatically": not initial}},
+                        {address: {**result, "numIndexesAfter": 3}}):
+                with self.assertRaises(Violation):
+                    check(build.expect, {**result, "raw": raw}, dict(env))
+
     def test_index_creation_is_observable_before_insert(self):
         steps = model.first_write("createIndexes").steps
         self.assertEqual([s.command for s in steps[6:10]], ["createIndexes", "find", "listIndexes", "insert"])

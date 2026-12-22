@@ -229,7 +229,15 @@ one of five [creation paths](https://www.mongodb.com/docs/v8.0/core/databases-an
 The first three store the same document by insert, update with upsert
 or findAndModify with upsert. The other two begin with collection
 creation or an [index build](https://www.mongodb.com/docs/v8.0/reference/command/createIndexes/).
-Require the correct indexes before inserting data. Check the
+Require the correct indexes before inserting data. A control creates
+the collection explicitly before the build. In both index schedules,
+check the [raw shard result](https://www.mongodb.com/docs/v8.0/reference/command/createIndexes/#output-example)
+for the data member and check the index count when reported.
+The manual explains the meaning of a true automatic-creation flag.
+It leaves attribution between a router and the shard unclear when
+the database itself is new. Retain the positive flag check for that
+case under mandatory review. Keep the duplicate host field in the
+independent address-map check under separate review. Check the
 [primary assignment](https://www.mongodb.com/docs/v8.0/core/sharded-cluster-shards/#primary-shard)
 immediately after the first mutation. Require the exact row through
 the router and directly on east, including after config reactivation.

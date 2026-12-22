@@ -4,7 +4,7 @@ from dataclasses import replace
 
 from . import dedicated, owners, replica, routing
 from .model import Model
-from .terms import AddressMap, Bag, Contains, History, IfPresent, Long, NamedEntry, Number, Step, ok, require
+from .terms import AddressMap, Bag, Contains, History, IfPresent, Long, NamedEntry, Number, ShardResult, Step, ok, require
 
 
 SUITE = "dedicated-writes"
@@ -35,16 +35,23 @@ def absent(db):
                 ok(cursor=cursor))
 
 
-def create(m, indexes):
-    request = {"create": m.collection}
-    result = ok()
+def create(m, command):
+    indexes = command != "create"
+    initial = command == "createIndexes"
     secondary = {"name": "v_1", "key": {"v": 1}}
-    if indexes:
-        request = {"createIndexes": m.collection, "indexes": [secondary]}
-        result = ok(createdCollectionAutomatically=IfPresent(True), numIndexesAfter=IfPresent(Number(2, True)))
     rules = (*routing.WIRE, "dedicated.create")
-    yield Step(rules, {**request, "$db": m.database}, result)
-    yield owners.primary_row(m.database, owners.SHARD)
+    if not initial:
+        yield Step(rules, {"create": m.collection, "$db": m.database}, ok())
+        yield owners.primary_row(m.database, owners.SHARD)
+    if indexes:
+        request = {"createIndexes": m.collection, "indexes": [secondary], "$db": m.database}
+        fields = {"createdCollectionAutomatically": IfPresent(initial), "numIndexesAfter": IfPresent(Number(2, True))}
+        report = ShardResult(owners.HOST, ok(**fields))
+        index_rules = (*rules, "dedicated.index_report")
+        if initial:
+            index_rules += ("dedicated.index_first",)
+        yield Step(index_rules, request, ok(**fields, raw=report))
+        yield owners.primary_row(m.database, owners.SHARD)
     rows = [Contains({"name": "_id_", "key": {"_id": 1}})]
     if indexes:
         rows.append(Contains(secondary))
@@ -53,14 +60,15 @@ def create(m, indexes):
 
 
 def first_write(command, *, reopen=False):
-    require(command in FIRST and (not reopen or command == "insert"), "selected first write")
+    require(command in (*FIRST, "existing") and (not reopen or command == "insert"), "selected first write")
     name = "dedicated_first_" + ("restart" if reopen else command)
     m = Model(name, "items", "route_" + name)
     steps = [*empty_config(), absent(m.database)]
     owners.route(m, {"find": m.collection, "filter": {}})
     steps.extend((m.steps.pop(), absent(m.database)))
-    if command in ("create", "createIndexes"):
-        steps.extend(create(m, command == "createIndexes"))
+    ddl = command in ("create", "createIndexes", "existing")
+    if ddl:
+        steps.extend(create(m, command))
 
     selector = {"_id": 1}
     update = {"$set": {"v": 7}}
@@ -72,7 +80,7 @@ def first_write(command, *, reopen=False):
     else:
         m.issue({"insert": m.collection, "documents": [{**selector, "v": 7}]}, sequence="documents")
     step = m.steps.pop()
-    rule = "owners.route" if command in ("create", "createIndexes") else "dedicated.first"
+    rule = "owners.route" if ddl else "dedicated.first"
     steps.extend((replace(step, rules=(*step.rules, rule)), owners.primary_row(m.database, owners.SHARD),
                   *dedicated.read(m)))
     if reopen:
@@ -89,7 +97,7 @@ def first_write(command, *, reopen=False):
 
 def histories():
     return [History("dedicated_map", (*empty_config(), mapping()), replica.SHARDS),
-            *(first_write(cmd) for cmd in FIRST)]
+            *(first_write(cmd) for cmd in (*FIRST, "existing"))]
 
 
 def recovery():
