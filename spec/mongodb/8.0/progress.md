@@ -5996,6 +5996,27 @@ succeeded. Reads between the two calls distinguished unsent commits
 from withheld successful replies. All final balances reflected one
 transfer. No participant process was interrupted by this suite.
 
+### Interrupting a transfer after dispatch
+
+Commit `ae5256881` froze contract `b38f3b4bd55a8d97` with six
+[interruption schedules](interface.md#interrupting-a-two-shard-commit).
+The first independent source run stopped during router shutdown after
+the voting processes had already exited. Commit `a5a7ae647` interrupts
+the owned router after verifying those exits. Ordinary shutdown still
+checks graceful termination. The updated harness `e911b866a941ab24`
+passed all 1,487 offline tests. Each deployment below ran six fresh
+bootstraps and six schedules.
+
+Durable Mako passed 12/12 histories and 330/330 steps in 0.493 seconds.
+All six snapshot reads found the starting balances intact. This run
+provides no evidence of an interrupted durable commit decision.
+
+MongoDB 8.0.38 passed 12/12 histories and 330/330 steps in 8.173 seconds.
+Four snapshots found the original balances. Two found the transfer
+once. Both branches are allowed by the model at every delay. The
+timings alone cannot identify a prepare or a durable decision. Keep
+deterministic checks at those boundaries open.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
