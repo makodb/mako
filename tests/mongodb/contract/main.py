@@ -126,7 +126,7 @@ def command_line():
                                           "partition-batches", "intervals", "partition-growth",
                                           "partition-atomic", "partition-results",
                                           "owner-changes", "dedicated-config", "dedicated-load", "dedicated-ranges",
-                                          "dedicated-writes", "jumbo",
+                                          "dedicated-auto", "dedicated-writes", "jumbo",
                                           "exhaust",
                                           "boundaries",
                                           "descriptions",

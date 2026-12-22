@@ -19,7 +19,8 @@ sys.path.insert(0, str(sources.SPEC))
 from mongo80.histories import histories, storage_histories
 from mongo80 import bit_cases, date_cases, placement_cases, projection_cases, range_cases, routing
 from mongo80 import client_errors, client_lifetime, database_api, refinement
-from mongo80 import dedicated, dedicated_load, dedicated_ranges, dedicated_writes, jumbo, metadata_indexes, redistribution
+from mongo80 import dedicated, dedicated_auto, dedicated_load, dedicated_ranges, dedicated_writes
+from mongo80 import jumbo, metadata_indexes, redistribution
 from mongo80 import commit_counts, pin_statements, pinning, routed_txn, routing_admin
 from mongo80 import schema_cases
 from mongo80 import fulltext_cases
@@ -416,6 +417,7 @@ def paired_schedules(layer):
         return (*owners.histories(), owners.recovery(), *dedicated.histories(), *dedicated.recovery(),
                 *dedicated_load.histories(), *dedicated_load.recovery(),
                 *dedicated_ranges.histories(), *dedicated_ranges.recovery(),
+                *dedicated_auto.histories(), dedicated_auto.recovery(),
                 *dedicated_writes.histories(), dedicated_writes.recovery(), *jumbo.histories(), *jumbo.mixed(),
                 *jumbo.recovery(),
                 *shard_transactions.histories(),
@@ -1056,6 +1058,7 @@ def validate(plans, rules, layer="wire"):
                                                *dedicated.histories(), *dedicated.recovery(),
                                                *dedicated_load.histories(), *dedicated_load.recovery(),
                                                *dedicated_ranges.histories(), *dedicated_ranges.recovery(),
+                                               *dedicated_auto.histories(), dedicated_auto.recovery(),
                                                *dedicated_writes.histories(), dedicated_writes.recovery(),
                                                transfer_handoff.bootstrap()):
                 raise ValueError("invalid private cluster maintenance schedule")
@@ -1149,6 +1152,7 @@ def validate(plans, rules, layer="wire"):
                                                      session_store.synced(True), owners.recovery(),
                                                      *dedicated_load.recovery(),
                                                      *dedicated_ranges.recovery(),
+                                                     dedicated_auto.recovery(),
                                                      *dedicated.recovery(), dedicated_writes.recovery(), *jumbo.recovery(),
                                                      *shard_transactions.recovery(), *interrupted_commits(),
                                                      collection_move.move(restart=True), partition_reduce.history(reopen=True)):
@@ -1181,6 +1185,7 @@ def validate(plans, rules, layer="wire"):
                     if plan.profile == replica.SHARDS and plan.name != replica.SHARDS_INIT:
                         if not wait or not (("owners.complete" in step.rules and step.pending == owners.ongoing())
                                             or step == dedicated.completion()
+                                            or step == dedicated_auto.moved()
                                             or step == jumbo.observe(True, wait=True)
                                             or "transfer.active" in step.rules
                                             or type(step) is outage.RestoreData and "outage.restore" in step.rules
@@ -1468,6 +1473,8 @@ def public_programs(rules, suite, programs):
 
 
 def long_replacement(plan):
+    if any(dedicated_auto.WAIT in s.rules for s in plan.steps):
+        return any("dedicated.complete" in s.rules for s in plan.steps)
     return unshards(plan) or any({"reshape.clock", "transfer.clock", "client.transfer"}.intersection(s.rules)
                                  for s in plan.steps)
 
@@ -1712,6 +1719,8 @@ def _suites():
     plans.extend(loaded)
     draining = dedicated_ranges.histories()
     plans.extend(draining)
+    evacuated = dedicated_auto.histories()
+    plans.extend(evacuated)
     first_writes = dedicated_writes.histories()
     plans.extend(first_writes)
     jumbo_wire = [*jumbo.histories(), *jumbo.mixed()]
@@ -1794,6 +1803,8 @@ def _suites():
     storage.extend(loaded_restarts)
     drain_restarts = dedicated_ranges.recovery()
     storage.extend(drain_restarts)
+    auto_restart = dedicated_auto.recovery()
+    storage.append(auto_restart)
     first_restart = dedicated_writes.recovery()
     storage.append(first_restart)
     jumbo_restart = jumbo.recovery()
@@ -2216,6 +2227,7 @@ def _suites():
     deferred.update(h.name for h in changes if long_replacement(h))
     deferred.update(h.name for h in moves if long_replacement(h))
     deferred.update(h.name for h in loaded if long_replacement(h))
+    deferred.update(h.name for h in evacuated if long_replacement(h))
     deferred.add(move_client.name)
     controls = [h for h in changes if not long_replacement(h)]
     raw = [h for h in plans if not any(type(s) is shard_analysis.Analyze for s in h.steps)]
@@ -2260,6 +2272,7 @@ def _suites():
             dedicated.SUITE: [owners.bootstrap(), *conversions, *conversion_restarts],
             dedicated_load.SUITE: [owners.bootstrap(), *loaded, *loaded_restarts],
             dedicated_ranges.SUITE: [owners.bootstrap(), *draining, *drain_restarts],
+            dedicated_auto.SUITE: [owners.bootstrap(), *evacuated, auto_restart],
             dedicated_writes.SUITE: [owners.bootstrap(), *first_writes, first_restart],
             jumbo.SUITE: [owners.bootstrap(), *jumbo_wire, *jumbo_restart],
             shard_transactions.SUITE: [owners.bootstrap(), *shard_txn_wire, *shard_txn_clients],

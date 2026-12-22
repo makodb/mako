@@ -7,7 +7,7 @@ import time
 
 from bsoncodec import cstring, decode, encode, i32, prepare_request
 from message_codec import MAX_FRAME, OP_COMPRESSED, OP_MSG, unwrap, wrap
-from mongo80 import boundaries, exhaust, jumbo, retention
+from mongo80 import boundaries, dedicated_auto, exhaust, jumbo, retention
 from mongo80.legacy_hello import Greeting
 from mongo80.terms import Violation, check, resolve
 from mongo80.wire_compression import Packet
@@ -193,7 +193,8 @@ def observe(connection, number, step, env):
 def exchange(connection, number, step, env, *, workload=None, moving=None):
     if moving is not None and not {"transfer.active", "transfer.online", "transfer.abort"}.intersection(step.rules):
         raise ValueError("unexpected concurrent collection move")
-    slow = bool({"expiry.await", "sampler.purge", jumbo.WAIT, *retention.WAITS}.intersection(step.rules))
+    slow = bool({"expiry.await", "sampler.purge", jumbo.WAIT, dedicated_auto.WAIT,
+                 *retention.WAITS}.intersection(step.rules))
     if workload is not None:
         expected = "find" if "sampler.read" in step.rules else "update" if "sampler.write" in step.rules else None
         if workload.command != expected or workload.pending or not workload.expect or not step.pending:
@@ -225,6 +226,8 @@ def exchange(connection, number, step, env, *, workload=None, moving=None):
                 # Repeated reports of cleanup cannot extend the original clock.
                 window, interval = 900 + 120, 1
             if time.monotonic() - started >= window:
+                if dedicated_auto.WAIT in step.rules:
+                    raise TimeoutError("application range still on draining config shard after 120 seconds")
                 if jumbo.WAIT in step.rules:
                     raise TimeoutError("no jumbo label on the populated interval within 120 seconds")
                 if retention.WAITS.intersection(step.rules):

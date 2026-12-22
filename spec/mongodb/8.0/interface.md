@@ -279,6 +279,34 @@ one chunk on config or three chunks with the interior one on east.
    with reason `draining` and the integer default size. End this
    schedule while the balancer is still stopped.
 
+### Automatic evacuation of one range
+
+The [automatic migration programs](mongo80/dedicated_auto.py) use the
+same one-chunk setup. The balancer is initially stopped. One config
+shard owns an ordinary, populated collection sharded by ascending
+`_id`. Only one data shard can receive it. Start conversion and
+check the remaining work. Start the balancer without issuing a
+collection move, a range move or a drop.
+
+* Capture the collection UUID before the drain. Use this value to
+  query chunk ownership. The only pending result is one chunk on
+  config. Require one chunk on east. Bound the test at 120 seconds.
+  The [migration procedure](https://www.mongodb.com/docs/v8.0/core/sharding-balancer-administration/#range-migration-procedure)
+  places the change of ownership after copying and synchronization.
+  Old physical bytes can await deletion after publication.
+* Require the original UUID in the [physical catalog](https://www.mongodb.com/docs/v8.0/reference/command/listCollections/)
+  of the receiving shard. Require identical ordered payloads from the
+  router and directly from the new owner. Update a row by its key.
+  One schedule restarts both members here and checks the row and UUID
+  again while the database primary still belongs to config.
+* Move the primary to east on a quiet database, verify the assignment,
+  insert a new row and recheck identity, placement and every row.
+  A longer schedule waits through conversion and any pending cleanup
+  and repeats the checks with only east available for application data.
+
+The domain excludes additional indexes, overlapping writes, zones
+and a recipient already holding a range of this namespace.
+
 ### First writes with a dedicated config server
 
 The [first-write schedules](mongo80/dedicated_writes.py) distinguish

@@ -1004,6 +1004,8 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite ow
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite owner-changes
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite dedicated-config --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite dedicated-load --offline
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite dedicated-ranges --offline
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite dedicated-auto --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite metadata-indexes --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite dedicated-writes --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite jumbo --offline
@@ -1223,6 +1225,11 @@ interrupt the drain and reopen the dedicated deployment.
 Use `dedicated-load` to [drain a populated config shard](interface.md#draining-unsharded-collections-from-config).
 For a fast check, select `--case dedicated_load_drop`. Movement takes
 at least five minutes and has its own fresh two-shard deployment.
+Use `dedicated-ranges` for [chunk counts with balancing stopped](interface.md#sharded-ranges-during-config-conversion).
+Use `dedicated-auto` for [automatic migration](interface.md#automatic-evacuation-of-one-range).
+Select `--case dedicated_auto_move` to verify the payload and UUID
+without waiting for final range deletion. The full suite also requires
+conversion to finish after any pending cleanup.
 Use `dedicated-writes` to check the [address map and first assignments](interface.md#first-writes-with-a-dedicated-config-server)
 when config stores only cluster metadata.
 Use `jumbo` to [mark, clear and relabel an indivisible range](interface.md#clearing-an-indivisible-range)

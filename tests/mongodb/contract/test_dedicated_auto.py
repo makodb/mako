@@ -1,0 +1,75 @@
+from dataclasses import replace
+import unittest
+from unittest.mock import patch
+
+import contract
+import run
+import wire
+from mongo80 import dedicated, dedicated_auto as model, owners, replica
+from mongo80.terms import Binary, Long, Unsupported, Violation, check
+
+
+class AutomaticDrainTests(unittest.TestCase):
+    def test_wait_permits_only_an_unchanged_single_chunk(self):
+        def reply(*shards):
+            return {"ok": 1, "cursor": {"ns": "config.chunks", "id": Long(0),
+                                        "firstBatch": [{"shard": s} for s in shards]}}
+
+        step = model.moved()
+        with patch("wire.observe", side_effect=[reply("config"), reply("east")]), patch("wire.time.sleep") as sleep:
+            wire.exchange(None, 1, step, {})
+            sleep.assert_called_once()
+        for rows in ((), ("unknown",), ("config", "east"), ("east", "east")):
+            with patch("wire.observe", return_value=reply(*rows)), self.assertRaises(Violation):
+                wire.exchange(None, 1, step, {})
+        with patch("wire.observe", return_value=reply("config")), patch("wire.time.monotonic", side_effect=[0, 120]), \
+                self.assertRaisesRegex(TimeoutError, "draining config"):
+            wire.exchange(None, 1, step, {})
+
+    def test_original_uuid_is_checked_in_both_physical_catalogs(self):
+        plan = model.recovery()
+        calls = [s for s in plan.steps if s.command == "listCollections"]
+        self.assertTrue(calls[0].on_member)
+        self.assertTrue(all(type(s) is owners.DataStep for s in calls[1:]))
+        old = Binary(bytes(range(16)), 4)
+        row = {"name": "items", "type": "collection", "info": {"uuid": old}}
+        cursor = {"id": Long(0), "ns": calls[0].request["$db"] + ".$cmd.listCollections"}
+        for call in calls:
+            env = {model.UUID.name: old}
+            check(call.expect, {"ok": 1, "cursor": {**cursor, "firstBatch": [row]}}, env)
+            for bad in ([], [row, row], [{**row, "info": {"uuid": Binary(bytes(16), 4)}}]):
+                with self.assertRaises(Violation):
+                    check(call.expect, {"ok": 1, "cursor": {**cursor, "firstBatch": bad}}, env)
+
+    def test_quiet_primary_move_keeps_the_update_and_insert(self):
+        for plan in (*model.histories(), model.recovery()):
+            i = plan.steps.index(model.moved())
+            commands = [s.command for s in plan.steps]
+            self.assertEqual(commands[i-1], "balancerStart")
+            self.assertFalse({"moveRange", "moveChunk", "moveCollection", "drop"} & set(commands))
+            self.assertLess(i, commands.index("update"))
+            self.assertLess(commands.index("update"), commands.index("movePrimary"))
+            self.assertLess(commands.index("movePrimary"), max(j for j,c in enumerate(commands) if c == "insert"))
+            self.assertIs(type(plan.steps[-1]), owners.DataStep)
+            self.assertEqual(plan.steps[-2].expect, plan.steps[-1].expect)
+            rows = plan.steps[-1].expect.fields["cursor"].fields["firstBatch"]
+            self.assertEqual([r["_id"] for r in rows], [-7, 0, 4, 11, 20])
+            self.assertEqual(rows[1]["rank"], 9)
+            self.assertEqual(contract.long_replacement(plan), dedicated.completion() in plan.steps)
+        restart = model.recovery()
+        at, = [i for i, s in enumerate(restart.steps) if s.reopen_before]
+        self.assertEqual(restart.steps[at].preserve, (model.UUID.name,))
+        self.assertEqual(sum(s.command == "update" for s in restart.steps[:at]), 1)
+        self.assertTrue(any(s.command == "movePrimary" for s in restart.steps[at:]))
+        with self.assertRaises(Unsupported):
+            model.program("substitute")
+
+    def test_automatic_migration_always_has_an_isolated_pair(self):
+        setup = owners.bootstrap()
+        plans = [*model.histories(), model.recovery()]
+        self.assertEqual(list(run.deployment_groups([setup, *plans])),
+                         [(replica.SHARDS, [setup, plan]) for plan in plans])
+        for p in plans:
+            altered = replace(p, steps=tuple(s for s in p.steps if s != model.moved()))
+            with self.assertRaisesRegex(ValueError, "two-shard|maintenance"):
+                contract.validate([altered], contract.rulebook())
