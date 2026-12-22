@@ -7198,6 +7198,22 @@ in 0.369 and the MongoDB 8.0.38 audit in 19.264. The driver audit passed
 517/570 programs in 32.699 seconds with one preparation of 11.863.
 The 36 parser and 17 private peer failures remain open.
 
+### Private logging configuration
+
+Commit `f76ecb408` froze `04eb770d7eb64168` with 3,903 histories.
+The nine logging programs passed all 208 calls on libmongoc 2.6.1.
+They include failed lookups and invalid setting combinations. Each
+reload checks its own return value as well as the subsequent getters.
+The local inventory now selects 75 additional public functions.
+
+All 1,696 offline tests passed. The driver audit passed 526/579
+programs in 32.906 seconds with 12.135 seconds of shared preparation.
+The 36 URI and 17 private peer failures remain open. The runtime
+history now uses the general lifetime clause shared with logging.
+Its new digest begins `f7403a898f1b4a98`. Memory verified the new
+preflight before passing 12/12 cursor outage histories and 203/203
+steps in 0.395 seconds.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
