@@ -91,6 +91,22 @@ for deployment evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
+**Full compatibility remains unverified.** The [command inventory](../../spec/mongodb/8.0/coverage.md#command-obligations)
+has a required success for 146 of 161 pages. Ten have rejection cases
+only and three describe removed commands. `shutdown` checks a clean
+process exit. [Shard key analysis](../../spec/mongodb/8.0/interface.md#candidate-shard-key-measurements)
+uses the published shell method and still needs a sourced raw command.
+Keep option semantics and operating conditions open even where every
+documented request field has an input.
+
+The next release review should start with the
+[source questions](../../spec/mongodb/8.0/coverage.md#source-questions),
+the [C driver audit](../../spec/mongodb/8.0/progress.md#private-logging-configuration)
+and [interruption schedules](../../spec/mongodb/8.0/interface.md#known-commit-boundaries-on-durable-mako).
+For each failed obligation, record the controlling source, applicable
+profile and whether the failure interrupted any later observations.
+Count only checked steps. Keep diagnostic follow-ups outside the verdict.
+
 On contract `04eb770d7eb64168`, all 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
@@ -376,8 +392,10 @@ For Rust regressions, `units` runs an [explicit list](../../tests/mongodb/contra
 of implementation tests with exact names. Substring filters can also
 match retired tests that use recorded replies. Keep those out of this workflow.
 
-For iteration, run `check`, a focused `run memory --suite <family>`
-and `run memory --suite fast`. Each invocation runs the offline tests
+For quick feedback, [select offline modules](../../spec/mongodb/8.0/README.md#quick-offline-iteration)
+with `check --module test_router_options` or another exact module name.
+Then run `check`, a focused `run memory --suite <family>`
+and `run memory --suite fast`. Each of these runs the full offline tests
 after compiling the contract. Up to six test workers share the
 compiled inputs within an invocation. Use `--check-jobs 1` to diagnose
 an individual failure serially. The fast suite defers restart histories,
