@@ -211,6 +211,21 @@ class PoolObserverTests(unittest.TestCase):
                     pool_target.observe(1234, plan)
                     observe.assert_called_once_with(1234, plan.steps[0].request)
 
+    def test_appending_metadata_cannot_recycle_the_original_connection(self):
+        from mongo80 import pool_supplement as extra
+        for append in (False, True):
+            step, = extra.ping(append).steps
+            self.assertEqual("append" in step.request, append)
+            uses = 2 if append else 1
+            sequence = [extra.CREATED, extra.READY] + [extra.TAKE, extra.GIVE] * uses
+            events = [{name: {"id": 8}} for name in sequence]
+            check(step.expect, {"commands": model.pair("ping", True) * uses, "cmap": events}, {})
+            changed = events[:-2] + [{extra.TAKE: {"id": 9}}, {extra.GIVE: {"id": 9}}]
+            for malformed in (events[1:], events[1::-1] + events[2:], changed,
+                              events + [{"connectionClosedEvent": {"id": 8}}]):
+                with self.assertRaises(Violation):
+                    check(step.expect["cmap"], malformed, {})
+
     def test_runner_readiness_is_bound_to_the_borrowed_connection(self):
         from mongo80 import pool_supplement as extra, runner_cases
         step, = extra.runner(runner_cases.CMAP, 0).steps

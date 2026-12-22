@@ -4140,9 +4140,11 @@ id lookup and description release must produce zero command messages.
 Only the ping may appear in the command events and logs. This tests the
 [exclusion of handshake and heartbeat messages](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/command-logging-and-monitoring/command-logging-and-monitoring.md#L355-L362).
 The server change callback witnesses the published description wait.
-Connection use is partial evidence for two pool lifecycle waits.
-Neither a successful heartbeat nor a successful ping proves delivery
-of connection-created and connection-ready events to a pool observer.
+For the two lifecycle waits in the first program, the
+[pool observer](mongo80/pool_supplement.py) subscribes before the
+ping. Require creation and readiness in order on one connection,
+followed by checkout and return of that connection. The ping result
+and the heartbeat cannot substitute for either notification.
 
 ### Explicit load balancing on an ordinary endpoint
 
@@ -4685,7 +4687,14 @@ has two successful pings separated by an append. The [model](mongo80/client_meta
 requires one initial handshake, both pings on that connection and no
 other application messages. Check both successful callbacks against
 the connection id supplied by the peer. The socket observes connection
-creation and closure. Delivery of connection pool events remains open.
+creation and closure.
+
+Repeat the two pings and the same metadata append under the public
+[pool listener](https://pymongo.readthedocs.io/en/4.20.3/api/pymongo/monitoring.html).
+Require exactly one connection-created notification, readiness and
+two checkout and return pairs for that connection with no close before
+the snapshot. The listener supplies a separate witness for the
+published pool event group. It makes no claim about C callback delivery.
 
 For a new connection, check the driver name and version, OS type,
 supplied platform text, application name and 512-byte bound including

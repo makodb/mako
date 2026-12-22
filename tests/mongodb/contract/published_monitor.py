@@ -59,8 +59,8 @@ def metadata(root):
             {"client": "client", "eventType": "cmap", "events": [{"connectionCreatedEvent": {}}]},
             {"client": "client", "eventType": "command", "events": succeeded}]):
         raise ValueError("changed client metadata assertions")
-    # Only the private socket observes the connection lifecycle. The C
-    # command callbacks do not establish coverage of CMAP event delivery.
+    # The C program observes the private socket. CMAP requires its own
+    # subscription in the separately compiled pool program.
     return {"suite": suite, "testIndex": 0, "status": "checked", "history": plan.name,
             "assertions": ["commandResults", "commandEvents", "singleSocket"]}
 

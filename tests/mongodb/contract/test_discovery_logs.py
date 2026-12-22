@@ -60,10 +60,11 @@ class DiscoveryLogs(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid callback lifetime"):
             contract.validate([plan], contract.rulebook(), "client")
 
-    def test_connection_pool_waits_remain_partial(self):
+    def test_connection_pool_waits_require_a_public_observer(self):
         sites = {row["suite"]: entry["sites"] for row, entry in zip(sources.rows("unified"),
                  sources.rows("assertions"), strict=True) if row.get("history") in {p.name for p in self.plans}}
         self.assertEqual(len(sites), 2)
         for name, checks in sites.items():
-            statuses = [c["status"] for c in checks if c["subject"] == "waitForEvent"]
-            self.assertEqual(statuses, ["partial", "partial"] if model.HANDSHAKE in name else ["modeled"])
+            waits = [c for c in checks if c["subject"] == "waitForEvent"]
+            self.assertEqual([c["status"] for c in waits], ["modeled"] * (2 if model.HANDSHAKE in name else 1))
+            self.assertTrue(all(("observerHistory" in c) == (model.HANDSHAKE in name) for c in waits))

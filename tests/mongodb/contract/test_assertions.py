@@ -43,9 +43,14 @@ class PublishedAssertionTests(unittest.TestCase):
 
     def test_observer_coverage_is_distinct_from_connection_pool_delivery(self):
         entry, = [e for e in self.entries if e["suite"].startswith("mongodb-handshake/")]
+        row, = [r for r in self.rows if r["suite"] == entry["suite"]]
+        primary = dict(row)
+        del primary["poolObserver"]
         for s in entry["sites"]:
             if s.get("channel") == "cmap":
-                self.assertEqual((s["status"], s["basis"]), ("partial", "singleSocket"))
+                self.assertEqual((s["status"], s["basis"]), ("modeled", "poolEvents"))
+                self.assertEqual(s["observerHistory"], row["poolObserver"]["history"])
+                self.assertEqual(obligations.disposition(primary, s), ("partial", "singleSocket"))
             elif s.get("channel") == "command":
                 self.assertEqual((s["status"], s["basis"]), ("modeled", "commandEvents"))
         missing = next(e for e in self.entries if e["suite"].startswith("gridfs/") and e["testIndex"] == 5)
@@ -124,10 +129,11 @@ class PublishedAssertionTests(unittest.TestCase):
                 self.assertEqual(site["status"], "partial")
                 self.assertNotEqual(site["basis"], "serverInstallation")
 
-    def test_wrong_path_missing_label_and_status_promotion_fail(self):
+    def test_wrong_path_missing_label_and_status_change_fail(self):
         row, entry = next((r, e) for r, e in zip(self.rows, self.entries, strict=True)
                           if r["suite"].startswith("mongodb-handshake/"))
-        for mutation in ({"status": "modeled"}, {"basis": "commandEvents"}, {"count": 2},
+        for mutation in ({"status": "partial"}, {"basis": "commandEvents"}, {"count": 2},
+                         {"observerHistory": "unrelated-pool"},
                          {"path": "/tests/0/expectEvents/9"}, {"ignoreExtra": 1}):
             wrong = deepcopy(entry)
             group = next(s for s in wrong["sites"] if s["kind"] == "eventGroups" and s["channel"] == "cmap")

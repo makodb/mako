@@ -128,6 +128,32 @@ def election(plan, data=None):
     return Witness(primary.name, operation(8, "assertEventCount"))
 
 
+def ping(plan, data=None):
+    from mongo80 import client_metadata, discovery_logs
+    req = plan.steps[0].request
+    if plan.suite == model.METADATA_SUITE:
+        primary = client_metadata.PUBLISHED.name
+        sites = group(0, "client", [model.CREATED])
+        if data is not None:
+            first, append, second = data["tests"][0]["operations"]
+            exact(data["createEntities"][1]["database"]["databaseName"], req["database"])
+            exact(append["arguments"], {"driverInfoOptions": req["append"]})
+            exact([op["arguments"]["command"] for op in (first, second)], [req["command"]] * 2)
+            exact(data["tests"][0]["expectEvents"][0],
+                  {"client": "client", "eventType": "cmap", "events": [{model.CREATED: {}}]})
+    else:
+        primary = discovery_logs.published({"suite": discovery_logs.HANDSHAKE, "testIndex": 0,
+                                            "command": req["command"]}).name
+        sites = {**operation(2, "waitForEvent"), **operation(3, "waitForEvent")}
+        if data is not None:
+            create, call, *waits = data["tests"][0]["operations"]
+            exact(create["arguments"]["entities"][1]["database"]["databaseName"], req["database"])
+            exact(call["arguments"]["command"], req["command"])
+            exact([op["arguments"] for op in waits],
+                  [{"client": "client", "count": 1, "event": {name: {}}} for name in (model.CREATED, model.READY)])
+    return Witness(primary, sites)
+
+
 def registered():
     plans = model.histories()
     result = {(p.suite + ".json", p.index): p for p in plans}
@@ -137,7 +163,8 @@ def registered():
 
 
 def describe(plan, row, data=None):
-    audit = {model.RETURN: retries, model.ELECTION: election, model.SUBSCRIBE: runner, model.IDLE: runner}
+    audit = {model.RETURN: retries, model.ELECTION: election, model.SUBSCRIBE: runner, model.IDLE: runner,
+             model.OPEN: ping, model.METADATA: ping}
     witness = audit.get(plan.steps[0].rules[0], network)(plan, data)
     if (row.get("history") != witness.primary or row["gate"] != "candidate" or not row.get("checked")
             or (row["suite"], row["testIndex"]) != (plan.suite + ".json", plan.index)):

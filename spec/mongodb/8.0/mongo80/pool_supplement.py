@@ -1,9 +1,11 @@
 """Public CMAP witnesses for sites with a separate libmongoc program."""
 
 from . import monitor_recovery as recovery, overload, primary_change, replica, runner_cases
+from . import client_metadata, command_logs, discovery_logs
 from .pool_events import Check, Program, pair
 from .terms import Bind, DifferentFrom, Kind, Labels, Ref, require
 
+CREATED = "connectionCreatedEvent"
 READY = "connectionReadyEvent"
 TAKE = "connectionCheckedOutEvent"
 GIVE = "connectionCheckedInEvent"
@@ -16,6 +18,9 @@ HANDSHAKE = "client.pool_checkout"
 LABELS = ("SystemOverloadedError", "RetryableError")
 RETURN = "client.pool_return_retry"
 ELECTION = "client.pool_election"
+OPEN = "client.pool_open"
+METADATA = "client.pool_metadata"
+METADATA_SUITE = "mongodb-handshake/metadata-not-propagated"
 RUNNER = ((runner_cases.IDLE, 0), (runner_cases.CMAP, 0), (runner_cases.TYPE, 0), (runner_cases.TYPE, 1))
 
 
@@ -133,5 +138,21 @@ def election():
                    replica.VOTERS, primary_change.SUITE, 0)
 
 
+def ping(metadata):
+    """Check creation and readiness at the first ping, then optionally append driver metadata."""
+    suite = METADATA_SUITE if metadata else command_logs.ROOT + discovery_logs.HANDSHAKE
+    request = {"database": client_metadata.DATABASE if metadata else "logging-tests", "command": {"ping": 1}}
+    if metadata:
+        request["append"] = dict(zip(("name", "version", "platform"), client_metadata.WRAPPER, strict=True))
+    connection = Ref("connection", Kind.POSITIVE)
+    cmap = [{CREATED: {"id": Bind(connection.name, connection.kind)}}, {READY: {"id": connection}}]
+    commands = []
+    for _ in range(2 if metadata else 1):
+        cmap.extend([{TAKE: {"id": connection}}, {GIVE: {"id": connection}}])
+        commands.extend(pair("ping", True))
+    check = Check("ping", request, (METADATA if metadata else OPEN,), {"cmap": cmap, "commands": commands})
+    return Program("pool-" + suite.split("/")[-1], (check,), "standalone", suite, 0)
+
+
 def histories():
-    return [runner(*key) for key in RUNNER] + recoveries() + [retries(), election()]
+    return [runner(*key) for key in RUNNER] + recoveries() + [retries(), election(), ping(False), ping(True)]

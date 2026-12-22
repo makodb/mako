@@ -116,7 +116,10 @@ def listeners(log):
         def pool_created(self, event):
             pass
 
-        pool_closed = connection_created = pool_created
+        def connection_created(self, event):
+            log.connection(extra.CREATED, event)
+
+        pool_closed = pool_created
         connection_check_out_started = connection_check_out_failed = pool_created
 
     class Changes(monitoring.ServerListener):
@@ -250,6 +253,25 @@ def network(client, log, schedule, req):
         result["cmap"] = [next(iter(e)) for e in log.events(*channels)]
         result["commands"] = list(log.commands)
     return result
+
+
+def ping(port, req):
+    from pymongo import MongoClient
+    from pymongo.driver_info import DriverInfo
+
+    log = Recording()
+    with MongoClient("127.0.0.1", port, directConnection=True, connect=False,
+                     serverSelectionTimeoutMS=5000, event_listeners=listeners(log)) as client:
+        database = client[req["database"]]
+        database.command(dict(req["command"]))
+        log.wait(lambda: log.events(extra.CREATED), "application connection creation")
+        log.wait(lambda: log.events(extra.READY), "application connection readiness")
+        if "append" in req:
+            client.append_metadata(DriverInfo(**req["append"]))
+            database.command(dict(req["command"]))
+        with log.changed:
+            events = log.events(extra.CREATED, extra.READY, extra.TAKE, extra.GIVE, "connectionClosedEvent")
+            return {"cmap": events, "commands": list(log.commands)}
 
 
 def runner(port, req):
@@ -402,6 +424,8 @@ def observe(port, plan):
     try:
         if voting:
             return election(port, req)
+        if {extra.OPEN, extra.METADATA}.intersection(step.rules):
+            return ping(port, req)
         if plan.suite.startswith("unified/"):
             return runner(port, req)
         log = Recording()
