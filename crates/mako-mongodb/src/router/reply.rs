@@ -67,7 +67,8 @@ impl Target {
     pub(crate) fn reply(self, mut reply: Document) -> Document {
         let success = reply.get_f64("ok") == Ok(1.0) || reply.get_i32("ok") == Ok(1);
         if reply.contains_key("help")
-            || (self.command == "createIndexes" && reply.contains_key("raw"))
+            || (matches!(self.command, "createIndexes" | "dropIndexes")
+                && reply.contains_key("raw"))
             || (self.command == "dropIndexes" && !self.database_exists)
             || (!success && !matches!(self.command, "createIndexes" | "dropIndexes"))
         {

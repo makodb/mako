@@ -58,7 +58,9 @@ fn ready_indexes(
             "another index build is still running",
         ));
     }
-    if names.first().is_some_and(|name| name == "*") && (!aborted || wildcard) {
+    // Only a scalar wildcard selects every ready index. An array
+    // must resolve all its names before any ready definition is lost.
+    if wildcard {
         return Ok(metadata.indexes.iter().map(|index| index.id).collect());
     }
     let mut removed = Vec::new();
@@ -99,6 +101,36 @@ fn ready_indexes(
 }
 
 impl DocumentTransaction<'_> {
+    /// Validate the same ordinary ready catalog on both owners in the
+    /// transaction that resolves the selection and changes this catalog.
+    pub(crate) fn verify_drop_catalog(
+        &mut self,
+        db: &str,
+        coll: &str,
+        uuid: bson::Uuid,
+        peer: &BTreeMap<String, Document>,
+    ) -> Result<()> {
+        let matches = self.lookup_collection(db, coll)?.is_some_and(|meta| {
+            meta.uuid == uuid
+                && peer.len() == meta.indexes.len() + 1
+                && peer.get("_id_") == Some(&meta.identifier_spec())
+                && meta.indexes.iter().all(|index| {
+                    index.build.is_none()
+                        && routing::evacuation::supported_index(&index.spec)
+                        && index
+                            .spec
+                            .get_str("name")
+                            .is_ok_and(|name| peer.get(name) == Some(&index.information()))
+                })
+        });
+        if !matches {
+            return Err(Error::unsupported(
+                "Paired index removal requires matching ready catalogs",
+            ));
+        }
+        Ok(())
+    }
+
     /// The outer result controls transaction commit. The inner result is the
     /// command response, allowing build cancellation to survive a later error.
     pub(crate) fn drop_indexes(
@@ -204,7 +236,7 @@ impl DocumentTransaction<'_> {
             metadata.order = crate::catalog::CatalogOrder::Updated;
             removed.extend(ready);
             let mut reply = doc! {"nIndexesWas":count as i32};
-            if all_builds && (!aborted || wildcard) {
+            if wildcard {
                 reply.insert(
                     "msg",
                     if sharded {
@@ -241,6 +273,45 @@ impl DocumentTransaction<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_names_and_different_peer_definitions_preserve_ready_indexes() -> Result<()> {
+        let store = Store::in_memory()?;
+        let mut worker = store.attach_worker()?;
+        store.transaction(&mut worker, |tx| {
+            tx.insert("db", "rows", &doc! {"_id":1,"k":2})?;
+            Ok(())
+        })?;
+        let index = crate::index_spec::normalize(&doc! {"name":"k","key":{"k":1}})?;
+        store.create_indexes(&mut worker, "db", "rows", &[index])?;
+        for first in ["*", "k"] {
+            let selection = Selection::Names(vec![first.into(), "missing".into()]);
+            let outcome =
+                store.transaction(&mut worker, |tx| tx.drop_indexes("db", "rows", &selection))?;
+            assert_eq!(outcome.unwrap_err().code, 27);
+        }
+        store.read_transaction(&mut worker, |tx| {
+            let meta = tx.lookup_collection("db", "rows")?.unwrap();
+            assert_eq!(meta.indexes.len(), 1);
+            let mut peer = BTreeMap::from([
+                ("_id_".to_owned(), meta.identifier_spec()),
+                ("k".to_owned(), meta.indexes[0].information()),
+            ]);
+            tx.verify_drop_catalog("db", "rows", meta.uuid, &peer)?;
+            assert!(tx
+                .verify_drop_catalog("db", "rows", bson::Uuid::new(), &peer)
+                .is_err());
+            peer.get_mut("k").unwrap().insert("key", doc! {"k":-1});
+            assert!(tx
+                .verify_drop_catalog("db", "rows", meta.uuid, &peer)
+                .is_err());
+            peer.remove("k");
+            assert!(tx
+                .verify_drop_catalog("db", "rows", meta.uuid, &peer)
+                .is_err());
+            Ok(())
+        })
+    }
 
     #[test]
     fn index_removal_rolls_back_and_cleanup_preserves_recreated_names() {

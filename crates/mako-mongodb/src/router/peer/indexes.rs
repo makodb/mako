@@ -1,8 +1,17 @@
-//! A quiescent two-owner index build. Each shard owns its own catalog
-//! transaction. An acknowledged local build survives a later peer failure.
+//! Quiescent two-owner index changes. Each shard owns its own catalog
+//! transaction. An acknowledged local change survives a later peer failure.
 use super::*;
-use crate::{index_command::Create, storage::routing::evacuation::supported_index};
+use crate::{
+    index_command::{Create, Drop},
+    storage::routing::evacuation::supported_index,
+};
 use bson::Uuid;
+use std::collections::BTreeMap;
+
+pub(crate) enum IndexChange<'a> {
+    Create(&'a Create),
+    Drop(&'a Drop),
+}
 
 fn owners(
     store: &Store,
@@ -49,7 +58,7 @@ fn combined(
     let second = match outcome {
         Ok(reply) => reply,
         Err(error) => {
-            // The local build completed. Never invent a reply for an
+            // The local operation completed. Never invent a reply for an
             // unreachable member or attribute a transport error to it.
             let mut reply = error.response();
             reply.insert("raw", doc! {local:first});
@@ -74,51 +83,87 @@ fn combined(
     reply
 }
 
-pub(crate) fn create_indexes(
-    store: &Store,
-    worker: &mut Worker,
-    db: &str,
-    request: &Create,
-    command: &Document,
-    raw: Option<&[u8]>,
-) -> Result<Document> {
-    let coll = &request.collection;
-    let paired = if active() && !matches!(db, "admin" | "config" | "local") {
-        owners(store, worker, db, coll)?
-    } else {
-        None
-    };
-    let Some((address, uuid)) = paired else {
-        return store.create_indexes_command(worker, db, request);
-    };
-    validate(request, command)?;
-    let node = store.replica.get().ok_or_else(unavailable)?;
-    let local = node.config_address()?.0;
-    node.check_router_concern(command)?;
-    // Check both identities before modifying either catalog. No storage
-    // transaction is held during the network calls or another index build.
-    let mut session = catalog::data_session(node, &address)?;
-    if session.identity(db, coll)? != Some(uuid) {
-        return Err(conflict());
+impl IndexChange<'_> {
+    fn apply(
+        &self,
+        store: &Store,
+        worker: &mut Worker,
+        db: &str,
+        verified: Option<(Uuid, &BTreeMap<String, Document>)>,
+    ) -> Result<Document> {
+        match self {
+            Self::Create(request) => store.create_indexes_command(worker, db, request),
+            Self::Drop(request) => store.transaction(worker, |tx| {
+                tx.require_routed_database(db)?;
+                if let Some((uuid, peer)) = verified {
+                    tx.verify_drop_catalog(db, &request.collection, uuid, peer)?;
+                }
+                tx.drop_indexes(db, &request.collection, &request.selection)
+            })?,
+        }
     }
-    node.check_writable_term()?;
-    node.check_user_write()?;
-    let first = store.create_indexes_command(worker, db, request)?;
-    let second = (|| {
-        node.check_writable_term()?;
-        node.check_user_write()?;
+
+    pub(crate) fn execute(
+        self,
+        store: &Store,
+        worker: &mut Worker,
+        db: &str,
+        command: &Document,
+        raw: Option<&[u8]>,
+    ) -> Result<Document> {
+        let (name, coll) = match self {
+            Self::Create(request) => ("createIndexes", &request.collection),
+            Self::Drop(request) => ("dropIndexes", &request.collection),
+        };
+        let paired = if active() && !matches!(db, "admin" | "config" | "local") {
+            owners(store, worker, db, coll)?
+        } else {
+            None
+        };
+        let Some((address, uuid)) = paired else {
+            return self.apply(store, worker, db, None);
+        };
+        if let Self::Create(request) = self {
+            validate(request, command)?;
+        }
+        let node = store.replica.get().ok_or_else(unavailable)?;
+        let local = node.config_address()?.0;
+        node.check_router_concern(command)?;
+        // Check both identities before modifying either catalog. No storage
+        // transaction is held during the network calls or another index build.
+        let mut session = catalog::data_session(node, &address)?;
         if session.identity(db, coll)? != Some(uuid) {
             return Err(conflict());
         }
-        let result = send_command(&mut session, "createIndexes", command, raw, false)?;
-        if session.identity(db, coll)? != Some(uuid)
-            || owners(store, worker, db, coll)? != Some((address.clone(), uuid))
-        {
-            return Err(conflict());
-        }
-        Ok(result)
-    })();
-    Ok(combined((&local, first), (&address, second)))
+        let peer_catalog = if matches!(self, Self::Drop(_)) {
+            Some(session.indexes(db, coll, 101)?)
+        } else {
+            None
+        };
+        node.check_writable_term()?;
+        node.check_user_write()?;
+        let first = self.apply(
+            store,
+            worker,
+            db,
+            peer_catalog.as_ref().map(|catalog| (uuid, catalog)),
+        )?;
+        let second = (|| {
+            node.check_writable_term()?;
+            node.check_user_write()?;
+            if session.identity(db, coll)? != Some(uuid) {
+                return Err(conflict());
+            }
+            let result = send_command(&mut session, name, command, raw, false)?;
+            if session.identity(db, coll)? != Some(uuid)
+                || owners(store, worker, db, coll)? != Some((address.clone(), uuid))
+            {
+                return Err(conflict());
+            }
+            Ok(result)
+        })();
+        Ok(combined((&local, first), (&address, second)))
+    }
 }
 
 #[cfg(test)]

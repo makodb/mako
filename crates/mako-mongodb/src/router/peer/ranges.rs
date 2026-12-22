@@ -90,7 +90,9 @@ pub(super) fn route(
         "find" | "getMore" | "killCursors" | "count" | "distinct" => return Ok(None),
         // The common catalog can be read on the local owner. The ordinary
         // index dispatcher plans a build on both owners after validation.
-        "listIndexes" | "createIndexes" if !cmd.contains_key("txnNumber") => return Ok(None),
+        "listIndexes" | "createIndexes" | "dropIndexes" if !cmd.contains_key("txnNumber") => {
+            return Ok(None)
+        }
         "aggregate" if read_pipeline(cmd) => return Ok(None),
         "findAndModify" => {
             // Dispatch the complete operation, including extra predicates,

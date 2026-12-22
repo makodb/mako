@@ -1682,25 +1682,23 @@ impl Context {
                         "Must specify at least one index to create",
                     ));
                 }
-                crate::router::peer::create_indexes(
+                crate::router::peer::IndexChange::Create(&request).execute(
                     &self.engine.store,
                     &mut self.worker,
                     db,
-                    &request,
                     command,
                     raw,
                 )
             }
             "dropIndexes" => {
                 let request = crate::index_command::Drop::parse(command)?;
-                self.engine.store.transaction(&mut self.worker, |tx| {
-                    tx.require_routed_database(string(command, "$db")?)?;
-                    tx.drop_indexes(
-                        string(command, "$db")?,
-                        &request.collection,
-                        &request.selection,
-                    )
-                })?
+                crate::router::peer::IndexChange::Drop(&request).execute(
+                    &self.engine.store,
+                    &mut self.worker,
+                    string(command, "$db")?,
+                    command,
+                    raw,
+                )
             }
             "planCacheClear"
             | "planCacheClearFilters"

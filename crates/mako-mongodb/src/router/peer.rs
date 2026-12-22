@@ -16,7 +16,7 @@ mod indexes;
 pub(crate) use batches::Batch;
 pub(crate) use decision::{coordinate, recover, Outcome};
 pub(super) use evacuation::evacuate;
-pub(crate) use indexes::create_indexes;
+pub(crate) use indexes::IndexChange;
 mod ranges;
 mod transaction;
 pub(crate) use transaction::Route as TransactionRoute;
@@ -90,6 +90,7 @@ pub(crate) fn admit<'a>(node: &'a Node, name: &str) -> Result<Option<Admission<'
             | "transitionToDedicatedConfigServer"
             | "transitionFromDedicatedConfigServer"
             | "createIndexes"
+            | "dropIndexes"
             | "moveChunk"
             | "moveRange"
             | "commitTransaction"
