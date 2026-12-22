@@ -198,7 +198,9 @@ def exchange(connection, number, step, env, *, workload=None, moving=None):
         expected = "find" if "sampler.read" in step.rules else "update" if "sampler.write" in step.rules else None
         if workload.command != expected or workload.pending or not workload.expect or not step.pending:
             raise ValueError("expected the checked sampler workload immediately before the wait")
-    deadline = time.monotonic() + (120 if slow else 30) if step.pending else None
+    started = time.monotonic() if step.pending else None
+    window = 120 if slow else 30
+    interval = 0.5 if slow else 0.2 if workload is not None else 0.05
     while True:
         if moving is not None and select.select([moving], [], [], 0)[0]:
             raise Violation("collection move replied or closed before the scheduled operation")
@@ -217,7 +219,12 @@ def exchange(connection, number, step, env, *, workload=None, moving=None):
                 check(step.pending, value, dict(env))
             except Violation:
                 raise error from None
-            if time.monotonic() >= deadline:
+            if "dedicated.cleanup" in step.rules and value.get("state") == "pendingDataCleanup":
+                # manual/reference/parameters.txt:4557-4568. Allow the default
+                # orphanCleanupDelaySecs plus two minutes to finish the drain.
+                # Repeated reports of cleanup cannot extend the original clock.
+                window, interval = 900 + 120, 1
+            if time.monotonic() - started >= window:
                 if jumbo.WAIT in step.rules:
                     raise TimeoutError("no jumbo label on the populated interval within 120 seconds")
                 if retention.WAITS.intersection(step.rules):
@@ -239,7 +246,7 @@ def exchange(connection, number, step, env, *, workload=None, moving=None):
                 if "owners.complete" in step.rules:
                     raise TimeoutError("empty shard did not finish draining within 30 seconds")
                 if "dedicated.complete" in step.rules:
-                    raise TimeoutError("config shard did not finish draining within 30 seconds")
+                    raise TimeoutError(f"config shard did not finish draining within {window} seconds")
                 if "transfer.active" in step.rules:
                     raise TimeoutError("no live collection move on the private router within 30 seconds")
                 if "reshape.observe" in step.rules:
@@ -251,7 +258,7 @@ def exchange(connection, number, step, env, *, workload=None, moving=None):
                 if step.command == "currentOp":
                     raise TimeoutError("no active insert in the private namespace within 30 seconds")
                 raise TimeoutError("no writable primary within 30 seconds")
-            time.sleep(0.5 if slow else 0.2 if workload is not None else 0.05)
+            time.sleep(interval)
             if workload is not None:
                 check(workload.expect, observe(connection, number - 1, workload, env), env, "sampler workload")
     if step.review:

@@ -65,14 +65,31 @@ class DedicatedConfigTests(unittest.TestCase):
             self.assertEqual(observe.call_count, 3)
         with self.assertRaises(Violation):
             check(step.expect, progress, {})
-        with patch.object(wire, "observe", return_value=cleanup), patch("wire.time.monotonic", side_effect=[0, 31]), \
-                self.assertRaisesRegex(TimeoutError, "config shard"):
-            wire.exchange(None, 1, step, {})
         for extra in ({"pendingRangeDeletions": -1}, {"pendingRangeDeletions": True},
                       {"dbsToMove": ["shop"]}, {"collectionsToMove": ["shop.items"]},
                       {"remaining": {"chunks": 1}}, {"ok": 0}, {"state": "other"}):
             with self.assertRaises(Violation):
                 check(step.pending, {**cleanup, **extra}, {})
+
+    def test_only_valid_cleanup_can_use_the_single_range_deletion_window(self):
+        step = model.completion()
+        active = {"ok": 1, "state": "ongoing", "remaining": {
+            "chunks": 1, "jumboChunks": 0, "dbs": 0, "collectionsToMove": 0}}
+        cleanup = {"ok": 1, "state": "pendingDataCleanup"}
+        done = {"ok": 1, "state": "completed", "shard": "config"}
+        with patch.object(wire, "observe", side_effect=[cleanup, cleanup, done]), \
+                patch("wire.time.monotonic", side_effect=[0, 1, 901]), patch("wire.time.sleep") as sleep:
+            wire.exchange(None, 1, step, {})
+            self.assertEqual([c.args for c in sleep.call_args_list], [(1,), (1,)])
+        for replies, times, bound in (([active], [0, 30], 30), ([cleanup, cleanup], [0, 20, 1020], 1020)):
+            with patch.object(wire, "observe", side_effect=replies), \
+                    patch("wire.time.monotonic", side_effect=times), patch("wire.time.sleep"), \
+                    self.assertRaisesRegex(TimeoutError, f"config shard.*{bound} seconds"):
+                wire.exchange(None, 1, step, {})
+        with patch.object(wire, "observe", return_value={**cleanup, "pendingRangeDeletions": -1}), \
+                patch("wire.time.sleep") as sleep, self.assertRaises(Violation):
+            wire.exchange(None, 1, step, {})
+        sleep.assert_not_called()
 
     def test_reopen_preserves_the_phase_without_repeating_bootstrap(self):
         for phase in ("draining", "only"):
