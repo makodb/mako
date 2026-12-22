@@ -14,6 +14,7 @@ IDENTITY = Ref("selectedId", Kind.POSITIVE)
 APIS = {
     "select": "mongoc_client_select_server",
     "lookup": "mongoc_client_get_server_description",
+    "handshake": "mongoc_client_get_handshake_description",
     "list": "mongoc_client_get_server_descriptions",
     "release": "mongoc_server_descriptions_destroy_all",
     **{name: "mongoc_server_description_" + name for name in (
@@ -108,6 +109,15 @@ def session(profile, modern):
     add("destroy", "copy", {"from": "copy"})
     add("lookup", "lookup")
     add("id", "lookup", {"from": "current"}, value=IDENTITY)
+    add("destroy", "copy", {"from": "current"})
+    # The initial connection handshake and latest monitoring check
+    # can differ. Check identity and capabilities on the new handle
+    # without equating the two hello documents or their timing fields.
+    add("handshake", "handshake")
+    add("id", "lookup", {"from": "current"}, value=IDENTITY)
+    add("host", "location", {"from": "current"}, value=ADDRESS)
+    add("type", "location", {"from": "current"}, value=PROFILES[profile])
+    add("hello_response", "hello", {"from": "current"}, value=hello(profile, legacy=not modern, codec=codec))
     add("destroy", "copy", {"from": "current"})
     inventory(1)
     add("id", "lookup", {"from": "copy"}, value=IDENTITY)

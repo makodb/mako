@@ -105,6 +105,25 @@ bool invoke_description(mongoc_client_t *client, description_state_t *state,
                                  error.code == MONGOC_ERROR_SERVER_SELECTION_FAILURE);
             }
         }
+    } else if (!strcmp(api, "mongoc_client_get_handshake_description")) {
+        if (state->id && !state->current) {
+            bson_error_t error = {0};
+            state->current = mongoc_client_get_handshake_description(client, state->id, NULL, &error);
+            success = state->current != NULL;
+        }
+    } else if (!strcmp(api, "mongoc_client_command_simple_with_server_id") &&
+               bson_has_field(req, "observeSelected")) {
+        if (state->id && !state->current) {
+            bson_error_t error = {0};
+            bson_t cmd, reply;
+            subdoc(req, "command", &cmd);
+            success = mongoc_client_command_simple_with_server_id(
+                client, text(req, "database"), &cmd, NULL, state->id, &reply, &error);
+            BSON_APPEND_DOCUMENT(output, "reply", &reply);
+            if (!success) BSON_APPEND_UTF8(output, "error", error.message);
+            bson_destroy(&cmd);
+            bson_destroy(&reply);
+        }
     } else if (!strcmp(api, "mongoc_client_get_server_description")) {
         if (state->id && !state->current) {
             state->current = mongoc_client_get_server_description(client, state->id);

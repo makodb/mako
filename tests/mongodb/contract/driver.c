@@ -21,6 +21,7 @@ typedef struct {
     bool attempts;
     bool attempt_errors;
     bool router;
+    bool selected;
 } monitor_t;
 
 /* The library's default handler may write retry diagnostics to stdout,
@@ -95,6 +96,9 @@ static void started(const mongoc_apm_command_started_t *event) {
         BSON_APPEND_UTF8(&row, "name", mongoc_apm_command_started_get_command_name(event));
         BSON_APPEND_UTF8(&row, "database", mongoc_apm_command_started_get_database_name(event));
         BSON_APPEND_DOCUMENT(&row, "command", mongoc_apm_command_started_get_command(event));
+        if (monitor->selected) {
+            BSON_APPEND_INT64(&row, "server", mongoc_apm_command_started_get_server_id(event));
+        }
         if (monitor->checkout_failures && !monitor->checkout_count &&
             !strcmp(mongoc_apm_command_started_get_command_name(event), "getMore")) {
             BSON_APPEND_INT64(&row, "requestId", mongoc_apm_command_started_get_request_id(event));
@@ -363,6 +367,32 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
                    settings_slot_t settings[2], const bson_t *req, bson_t *output) {
     const char *api = text(req, "api");
     if (invoke_session(client, session, settings, req, output)) {
+        return;
+    }
+    if (!strcmp(api, "mongoc_client_command_with_opts")) {
+        bson_t cmd, reply;
+        bson_t options = BSON_INITIALIZER;
+        bson_error_t error = {0};
+        subdoc(req, "command", &cmd);
+        if (bson_has_field(req, "useSession") &&
+            (!*session || !mongoc_client_session_append(*session, &options, &error))) {
+            exit(2);
+        }
+        bool ok = mongoc_client_command_with_opts(client, text(req, "database"), &cmd, NULL,
+                                                   &options, &reply, &error);
+        BSON_APPEND_BOOL(output, "success", ok);
+        BSON_APPEND_DOCUMENT(output, "reply", &reply);
+        if (!ok) {
+            bson_t issue = BSON_INITIALIZER;
+            BSON_APPEND_UTF8(&issue, "domain", error.domain == MONGOC_ERROR_COMMAND ? "command" : "other");
+            BSON_APPEND_BOOL(&issue, "invalidArgument", error.code == MONGOC_ERROR_COMMAND_INVALID_ARG);
+            BSON_APPEND_UTF8(&issue, "message", error.message);
+            BSON_APPEND_DOCUMENT(output, "error", &issue);
+            bson_destroy(&issue);
+        }
+        bson_destroy(&reply);
+        bson_destroy(&cmd);
+        bson_destroy(&options);
         return;
     }
     if (!strcmp(api, "mongoc_client_append_metadata")) {
@@ -839,8 +869,10 @@ int main(int argc, char **argv) {
     }
     bson_reader_t *reader = bson_reader_new_from_fd(STDIN_FILENO, false);
     bool eof;
+    bool closed = false;
     const bson_t *req;
     while ((req = bson_reader_read(reader, &eof))) {
+        if (closed) return 2;
         bson_iter_t it;
         actor_t *actor = actors;
         if (bson_iter_init_find(&it, req, "clientSlot")) {
@@ -863,6 +895,7 @@ int main(int argc, char **argv) {
         monitor.attempts = bson_has_field(req, "observeAttempts");
         monitor.attempt_errors = bson_has_field(req, "observeAttemptErrors");
         monitor.router = bson_has_field(req, "observeRouter");
+        monitor.selected = bson_has_field(req, "observeSelected");
         monitor.metadata = monitor.cursor || monitor.write_result || monitor.snapshot || monitor.attempts ||
                            monitor.server_replies ||
                            monitor.router || bson_has_field(req, "observeTimes")
@@ -898,6 +931,23 @@ int main(int argc, char **argv) {
              !bson_has_field(req, "controlFixture")))) return 2;
         if (pool_actor && pool_control(pool, argv[1], &actor->client, req, &result)) {
             /* Pool lifecycle and publication of the initial discovery events. */
+        } else if (!strcmp(text(req, "api"), "mongoc_client_destroy") ||
+                   !strcmp(text(req, "api"), "mongoc_client_reset")) {
+            if (pooled || actor != actors || !actor->client || actor->alternate || actor->stream ||
+                actor->cursors.original || actor->cursors.copy || actor->grid.bucket || actor->grid.legacy ||
+                bulk_handles_open(&actor->bulk) || actor->collection_bulk || owns_namespaces(actor->settings)) {
+                return 2;
+            }
+            if (!strcmp(text(req, "api"), "mongoc_client_reset")) {
+                mongoc_client_reset(actor->client);
+            } else {
+                if (actor->session) return 2;
+                /* Leave the command callbacks installed through endSessions. */
+                mongoc_client_destroy(actor->client);
+                actor->client = NULL;
+                closed = true;
+            }
+            BSON_APPEND_BOOL(&result, "success", true);
         } else if (!strcmp(text(req, "api"), "mongoc_client_new")) {
             const bool defaults = bson_has_field(req, "defaultClient");
             if (actor != actors + 1 || actor->client || bson_count_keys(req) != (defaults ? 3u : 2u)) {

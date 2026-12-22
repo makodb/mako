@@ -18,7 +18,7 @@ sys.path.insert(0, str(sources.SPEC))
 
 from mongo80.histories import histories, storage_histories
 from mongo80 import bit_cases, date_cases, placement_cases, projection_cases, range_cases, routing
-from mongo80 import database_api, refinement
+from mongo80 import client_lifetime, database_api, refinement
 from mongo80 import redistribution
 from mongo80 import commit_counts, pin_statements, pinning, routed_txn, routing_admin
 from mongo80 import schema_cases
@@ -834,7 +834,14 @@ def validate(plans, rules, layer="wire"):
                                      for s in plan.steps):
             if plan != cursor_client.replies():
                 raise ValueError(f"invalid cursor reply in {plan.name}")
-        if layer == "client" and any(
+        direct_client = layer == "client" and any(
+            s.request["api"] in client_lifetime.APIS or "observeSelected" in s.request
+            or s.request["api"] == client_lifetime.TARGET and "failPointControl" not in s.request
+            for s in plan.steps)
+        if direct_client:
+            if plan not in client_lifetime.histories():
+                raise ValueError(f"invalid single-client lifetime in {plan.name}")
+        elif layer == "client" and any(
                 "bulkHandle" in s.request or s.request["api"] == "mongoc_client_bulkwrite_new" or
                 (s.request["api"].startswith(bulk_handles.PREFIX) and s.request["api"] != "mongoc_bulkwrite_execute")
                 for s in plan.steps):
@@ -1871,6 +1878,8 @@ def _suites():
     clients.extend(shape_clients)
     session_clients = list(stable_client.ordinary([*session_client.histories(), *sessions.clients()]))
     clients.extend(session_clients)
+    direct_clients = client_lifetime.histories()
+    clients.extend(direct_clients)
     store_clients = list(stable_client.ordinary(session_store.clients()))
     clients.extend(store_clients)
     txn_clients = list(stable_client.ordinary(transaction_client.histories()))
@@ -2177,6 +2186,7 @@ def _suites():
             "cache": caches + cache_clients + [cache_reopen],
             "query-settings": [shape_local] + shapes + shape_clients + [shape_restart],
             "sessions": session_wire + session_clients,
+            client_lifetime.SUITE: direct_clients,
             "transactions": txn + txn_clients + commit_examples + txn_write_examples + txn_fault_cases,
             "transaction-faults": txn_fault_cases,
             "transaction-catalog": catalog_wire + catalog_transactions,

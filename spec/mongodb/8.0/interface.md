@@ -2540,8 +2540,37 @@ same ID and exact time readings. Look up that ID, check the one-entry
 description array and keep a copy across array destruction. Require
 the same ID on a read selection. Release the independently owned
 handles. Do not free the borrowed URI, hello response or host record.
-Selection and discovery issue no application command events. Multi-node
-selection, refresh while observing, failover and pooling remain open.
+Use the selected identifier with the
+[handshake description getter](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_client_get_handshake_description.rst).
+Require the same endpoint, ID, role and advertised capabilities. The
+monitoring and initial connection responses can have different contents
+and timings. Release this handle independently. Selection and discovery
+issue no application command events. In a separate history, send a ping
+to the saved server ID after freeing the description. Require the same
+server ID on the command-started callback. These checks use one known
+destination per client.
+
+### Client reset and destruction
+
+The [single-client schedules](mongo80/client_lifetime.py) exercise a
+replica primary and a router. Start an explicit session, read its ID
+and pass it to the generic command helper for a ping. Require that ID
+and no transaction number in the command-started callback.
+
+| Schedule | Effect before destruction | IDs in the final endSessions |
+| --- | --- | --- |
+| Release | Return the session to the pool | The original ID |
+| Clear | Release, then reset the client | No command |
+| Invalidate | Reset with the session still held, use an implicit session, try the stale handle, then release it | Only the fresh implicit ID |
+
+Follow the [pinned reset test](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/test-mongoc-client.c#L3283-L3345).
+Reset is silent. Appending the old handle to options succeeds, but
+the subsequent command must fail locally with an invalid session ID.
+Require a nonempty diagnostic and no started event for that failure.
+Observe [client destruction](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-client.c#L2621-L2677)
+with callbacks still registered. If sent, endSessions targets admin
+without a top-level session ID. The void destructor has no public
+server acknowledgment. These histories exclude pooled clients.
 
 ### Document and batch boundaries
 
