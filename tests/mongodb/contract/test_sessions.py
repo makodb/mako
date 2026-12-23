@@ -4,7 +4,7 @@ import unittest
 import contract
 from mongo80 import replica, session_store
 from mongo80.session_client import SessionClient
-from mongo80.sessions import Sessions, UNUSED
+from mongo80.sessions import ANONYMOUS, PATTERNS, Sessions, UNUSED
 from mongo80.terms import Binary, Kind, Long, Ref, Unsupported, Violation, check, resolve
 import run
 
@@ -125,8 +125,11 @@ class SessionTests(unittest.TestCase):
             self.assertEqual([], m.finish().steps[-1].request[command])
 
     def test_patterns_select_the_union_and_cannot_revive_a_cursor(self):
-        plan = next(h for h in contract.compile_plans("sessions") if h.name == "sessions-uuid_patterns")
+        plan = next(h for h in contract.compile_plans("sessions") if h.name == "sessions-full_patterns")
         operation, = [s for s in plan.steps if s.command == "killAllSessionsByPattern"]
+        self.assertEqual(ANONYMOUS.data.hex(), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+        self.assertEqual(ANONYMOUS.subtype, 0)
+        self.assertEqual([s["lsid"]["uid"] for s in operation.request[PATTERNS]], [ANONYMOUS] * 3)
         self.assertEqual([Ref("session3", Kind.UUID), UNUSED, Ref("session1", Kind.UUID)],
                          [p["lsid"]["id"] for p in operation.request[operation.command]])
         first, second, third = [s for s in plan.steps if s.command == "getMore"]
@@ -137,6 +140,34 @@ class SessionTests(unittest.TestCase):
             check(second.expect, {"ok": 0, "code": 43}, {})
         self.assertIn("session.owner", second.rules)
         self.assertNotIn("session.reuse", second.rules)
+
+    def test_uuid_alone_fails_without_removing_any_cursor(self):
+        plans = {h.name: h for h in contract.compile_plans("sessions")}
+        wire = plans["sessions-uuid_patterns"]
+        missing, = [s for s in wire.steps if s.command == PATTERNS]
+        for entry in missing.request[PATTERNS]:
+            self.assertEqual(set(entry["lsid"]), {"id"})
+        rejected = {"ok": 0, "code": 40414, "errmsg": "field missing"}
+        check(missing.expect, rejected, {})
+        check(missing.review.expect, {"ok": 1}, {})
+        for wrong in ({"ok": 1}, {**rejected, "code": 2}):
+            with self.assertRaises(Violation):
+                check(missing.expect, wrong, {})
+        cursors = [s for s in wire.steps if s.command == "getMore"]
+        self.assertEqual([bool(s.review) for s in cursors], [True, False, True])
+        for step in cursors:
+            self.assertIn("session.owner", step.rules)
+            self.assertNotIn("session.reuse", step.rules)
+            with self.assertRaises(Violation):
+                check(step.expect, {"ok": 0, "code": 43, "errmsg": "lost"}, {})
+        bad, good = plans["driver-session-uuid"].steps
+        self.assertEqual(bad.request["command"][PATTERNS], [{"lsid": {"id": UNUSED}}])
+        self.assertEqual(good.request["command"][PATTERNS], [{"lsid": {"id": UNUSED, "uid": ANONYMOUS}}])
+        self.assertIs(bad.expect.fields["success"], False)
+        self.assertIs(bad.review.expect.fields["success"], True)
+        check(bad.expect.fields["reply"], rejected, {})
+        with self.assertRaises(Violation):
+            check(good.expect.fields["reply"], rejected, {})
 
     def test_uuid_pattern_never_defaults_to_all_on_invalid_input(self):
         m = Sessions("test")
@@ -151,7 +182,7 @@ class SessionTests(unittest.TestCase):
         deployments = list(run.deployments(run.selected("sessions", None)))
         isolated = [group for _, group in deployments if any(
             s.command in ("killAllSessions", "killAllSessionsByPattern") for p in group for s in p.steps)]
-        self.assertEqual(6, len(isolated))
+        self.assertEqual(7, len(isolated))
         for setup, case in isolated:
             if case.name == "sessions-uid":
                 self.assertEqual(setup, session_store.bootstrap())

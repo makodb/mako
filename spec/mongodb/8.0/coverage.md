@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `3cd9e55aa6511895`. Regenerate with `coverage --matrix`.
+Snapshot `be41f860328a0b35`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 147 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -11,7 +11,7 @@ No command is certified complete.
 
 MongoDB 8.0.38 supplies 103 direct command declarations, 5 named requests and 1 argument options structure. 49 active pages have no direct IDL binding. The [inventory](inventory/declarations.jsonl) also identifies 9 command aliases, 53 reply bindings, 145 structures, 22 enumerations and 71 types.
 
-Of the command-specific input paths, 347 occur in a raw request requiring a successful command envelope, 42 occur only in other requests and 299 have no example. 56 paths are internal or ignored. 370 paths have no exact name match in the manual option and syntax ledgers. Neither path presence nor a successful envelope proves that the option took effect.
+Of the command-specific input paths, 348 occur in a raw request requiring a successful command envelope, 42 occur only in other requests and 298 have no example. 56 paths are internal or ignored. 370 paths have no exact name match in the manual option and syntax ledgers. Neither path presence nor a successful envelope proves that the option took effect.
 
 Across generic request paths, 18 have a required success, 0 have other inputs only and 42 are absent. Use `coverage --command NAME` for release fields, provenance, type expressions, counts and a named witness. Generic fields have a separate list in the detailed report.
 The command list and IDL differ on Stable API membership for `bulkWrite`.
@@ -34,11 +34,11 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | no-scripting | 7 | 0 | 19 | 0 | 0 | 6 | 0 | 6 | 0 |
 | private-shutdown | 4 | 1 | 9 | 0 | 0 | 0 | 0 | 0 | 0 |
 | rank-fusion | 11 | 0 | 43 | 0 | 0 | 6 | 0 | 10 | 0 |
-| replica | 716 | 7 | 2116 | 0 | 9 | 4226 | 765 | 2287 | 20 |
+| replica | 717 | 7 | 2129 | 0 | 9 | 4227 | 765 | 2288 | 20 |
 | router | 127 | 0 | 912 | 0 | 0 | 421 | 24 | 196 | 0 |
 | sampling | 3 | 0 | 35 | 0 | 0 | 0 | 0 | 0 | 0 |
 | secure | 19 | 0 | 30 | 0 | 0 | 210 | 0 | 170 | 0 |
-| secure-replica | 25 | 0 | 2 | 0 | 0 | 669 | 0 | 456 | 0 |
+| secure-replica | 27 | 0 | 2 | 0 | 0 | 731 | 0 | 490 | 0 |
 | session-store | 10 | 1 | 44 | 0 | 0 | 36 | 0 | 16 | 0 |
 | standalone | 1711 | 28 | 5787 | 6 | 1 | 8303 | 3230 | 3899 | 0 |
 | tls-files | 4 | 0 | 22 | 0 | 0 | 0 | 0 | 0 | 0 |
@@ -49,7 +49,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 
 ### Source questions
 
-Of 117 original questions, 72 have [recorded decisions](reviews.json) and 45 remain open. 0 new questions are open. A decision identifies the applicable rule. Its live result is recorded separately.
+Of 117 original questions, 75 have [recorded decisions](reviews.json) and 42 remain open. 0 new questions are open. A decision identifies the applicable rule. Its live result is recorded separately.
 
 - `api.required` has 4 independent public checks alongside `api.missing`. The manual gives InvalidOptions (72) for true flags without apiVersion. The 8.0.38 parameter tests require 4886600. Check the numeric release error, the public error and the absence of effects independently.
 - `cache.version` has 6 independent public checks alongside `cache.version_tag`. The release cache tests identify both engines by string tags. Enforce this type in addition to comparing against the numeric prototypes.
@@ -57,7 +57,9 @@ Of 117 original questions, 72 have [recorded decisions](reviews.json) and 45 rem
 - `capacity.depth_root` has 8 independent public checks alongside `capacity.depth_storage`. The server parameter declaration specifies a default absolute depth of 200. Reserve 20 levels for command and system use. The release storage test excludes empty leaves. Verify default, minimum and manual-bound deployments. Preserve the stricter manual rejections and the corresponding unchanged-document predictions on the original writes.
 - `capped.exempt` has 1 independent public check alongside `capped.scan`. The release checks a tailable capped filter and the ordinary scan ban. Exercise both alongside empty and indexed controls, then disable the parameter and require the filtered document. Keep the manual exemption as a separate prediction.
 - `client.chunk_size` has 5 independent public checks alongside `client.range_size`. The generic C command exposes the server reply. Require the exact numeric MiB value through the C interface and retain the documented integer encoding as an independent test.
+- `client.pattern_survives` has 6 independent public checks alongside `client.owner_closed`. In the release IDL users and roles carry impersonation context. A pattern with neither an lsid nor a uid has no identity restriction. Verify both cursor errors, preserve the manual survival checks and separately require a scoped kill by account uid with a different-database control.
 - `client.router_map` has 1 independent public check alongside `client.router_addresses`. The field name restriction applies even if two roles have identical mappings. Retain the unique-name requirement and flag every duplicate. Validate the exact graph independently on all original name and value pairs, without converting repeated names to a dictionary.
+- `client.session_pattern` has 1 independent public check alongside `client.session_selector`. The driver sends this command without completing a session identifier inside its payload. Reject an incomplete selector and accept the corresponding complete one. Preserve the independent UUID-only success comparison.
 - `client.single_deviation` has 1 independent public check alongside `client.removable_zero`. Check the typed removable window vector in a monitored C cursor, including a second batch. Keep the published double comparison as a separate full row check.
 - `cluster_catalog.balance` has 2 independent public checks alongside `cluster_catalog.configured`. The release catalog test checks the configured size calculated from bytes or its default. Keep the manual's integer representation separate from the exact numeric MiB amount and all other balancing fields.
 - `convert.binary_identity` has 4 independent public checks alongside `convert.binary_relabel`. The 8.0 release tests show both generic and UUID target subtypes on identical bytes. Retain the manual 8.0 identity claim separately on every subtype change.
@@ -90,6 +92,7 @@ Of 117 original questions, 72 have [recorded decisions](reviews.json) and 45 rem
 - `sampler.ns_example` has 1 independent public check alongside `sampler.spelling`. The non-strict listing declaration defines only namespace. The original empty listing cannot establish alias support. Distinguish ns from namespace by filtering a known sample from a different collection.
 - `script.scalar_init` has 2 independent public checks alongside `script.scalar_weight`. The published example and release test evaluate a field of the document key for initialization. A scalar key has no named field. Test the weight in both input orders and distinguish a renamed field from the original name. Keep the original extrapolation as an additional comparison.
 - `selection.empty` has 2 independent public checks alongside `selection.absent`. Both expressions omit the result key for an empty array in the release tests. Keep the manual null case distinct and retain null for null or missing operands.
+- `session.pattern` has 3 independent public checks alongside `session.missing_uid`. The pattern IDL references the full two-field identity. The release example supplies the anonymous owner digest. Test both the rejected UUID-only request with intact cursors and the full selective kill with one surviving cursor. Retain the contrary success and cursor predictions.
 - `text.legacy_start` has 1 independent public check alongside `text.invalid_start`. Apply the documented alias before the byte operator's start rule. Score the deprecated empty-string example independently.
 - `text.negative_example` has 1 independent public check alongside `text.negative_error`. Both negative start and negative end are rejected with 40097 by the release tests. Preserve the conflicting example value of minus one separately.
 - `text.replace_pattern` has 2 independent public checks alongside `text.string_find`. The release identifies non-string find as error 51745. Keep the manual whole-word result for both literal and dynamically selected regex values.
@@ -114,9 +117,7 @@ Of 117 original questions, 72 have [recorded decisions](reviews.json) and 45 rem
 - `client.handoff_repeat` remains mandatory during review. After automatic recovery on a replacement router, the independent source check rejected a later commit with code 251. The driver must retain the latest recovery document, even if empty. Keep success and exactly-once effects mandatory while reviewing repeated recovery on this path.
 - `client.id_dotted` remains mandatory during review. The 8.0 field-name restrictions prohibit periods under _id. The C driver's insertOne program explicitly requires success for this input. Keep it isolated pending an authoritative clarification.
 - `client.logout_denied` remains mandatory during review. The first specification assumed a successful reply on a repeated anonymous logout. Independent 8.0.38 validation rejected that prediction. The method promises no state change. Apply the general authentication rule after the first account exists, but seek a command-specific source for the response to a repeated logout.
-- `client.pattern_survives` remains mandatory during review. The documented user and role selectors restrict owners. At the first continuation of an unrelated session this rule failed the independent 8.0.38 check. Keep the restriction pending clarification.
 - `client.profiling` remains mandatory during review. The 8.0 return fields specify that a note appears only with a previous filter. This requirement failed an independent 8.0.38 check on requests changing the filter. Keep it mandatory.
-- `client.session_pattern` remains mandatory during review. The documented UUID-only lsid pattern did not validate on an independent 8.0.38 check. Preserve the explicit syntax pending authoritative clarification.
 - `cluster.single` remains mandatory during review. The setter reference limits a request to one parameter. The two-setting rejection failed independent 8.0.38 validation. Keep it mandatory pending source clarification.
 - `cluster.standalone` remains mandatory during review. The 8.0 setter reference explicitly excludes standalone deployments. Rejection did not validate independently on 8.0.38. Keep the restriction and verify deployment identity first.
 - `clustered.count` remains mandatory during review. The 8.0 manual defines counts as the number of indexes and says every collection has an identifier index. The C suite lists that index for clustered collections. The first secondary build failed independent validation of the initial count. Retain the logical index count and check the catalog separately. Clarify whether the build command has a special accounting convention for indexes stored with the data.
@@ -133,7 +134,6 @@ Of 117 original questions, 72 have [recorded decisions](reviews.json) and 45 rem
 - `reshape.collation` remains mandatory during review. Both the command reference and shell method explicitly require failure if the collection has a default collation and the request omits simple collation. That rule failed independent 8.0.38 validation. Retain rejection pending a documentary resolution.
 - `reshape.zone` remains mandatory during review. The definition and zone procedure require removing associations first. The considerations also describe automatic zone removal. Keep the prerequisite and require rejection pending clarification of enforcement.
 - `route.recovered_count` remains mandatory during review. One independent 8.0.38 run observed a new singleShard initiation during a recovery after restart. The same frozen schedule also passed. Keep per-router attribution and all category checks mandatory while investigating isolation of router-wide counters.
-- `session.pattern` remains mandatory during review. The documented UUID-only lsid pattern did not validate on an independent 8.0.38 check. Preserve the explicit syntax pending authoritative clarification.
 - `voter.sync_status` remains mandatory during review. Source selection can be re-evaluated on oplog fetch and the documented override can expire on disconnect. A separate 8.0.38 run did not establish the requested source within 30 seconds after a replicated write. The status check cannot establish continuity of the internal sync connection. Keep both convergence checks mandatory.
 
 ### Wire rules
@@ -142,14 +142,14 @@ Of 117 original questions, 72 have [recorded decisions](reviews.json) and 45 rem
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `wire.balance_probe` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 |
 | `wire.batch_size` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 |
-| `wire.body` | 21 | 30 | 38 | 12 | 0 | 6 | 4 | 19 | 9 | 43 | 2116 | 912 | 35 | 30 | 2 | 44 | 5787 | 22 | 68 | 22 | 8241 | 120 |
-| `wire.bson` | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 14 | 2 | 18 | 611 | 180 | 4 | 0 | 0 | 4 | 2543 | 0 | 22 | 0 | 1162 | 0 |
+| `wire.body` | 21 | 30 | 38 | 12 | 0 | 6 | 4 | 19 | 9 | 43 | 2129 | 912 | 35 | 30 | 2 | 44 | 5787 | 22 | 68 | 22 | 8241 | 120 |
+| `wire.bson` | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 14 | 2 | 18 | 615 | 180 | 4 | 0 | 0 | 4 | 2543 | 0 | 22 | 0 | 1162 | 0 |
 | `wire.bson_native` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 100 | 0 | 0 | 0 | 0 | 0 |
 | `wire.checksum` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 5 | 0 | 0 | 0 | 0 | 16 | 0 | 0 | 0 | 0 | 0 |
 | `wire.decimal` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 |
 | `wire.envelope` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 54 | 0 | 0 | 0 | 0 | 0 |
 | `wire.exhaust` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 13 | 0 | 0 | 0 | 0 | 13 | 0 | 0 | 0 | 0 | 0 |
-| `wire.frame` | 21 | 30 | 38 | 12 | 0 | 6 | 4 | 19 | 6 | 43 | 2116 | 912 | 35 | 30 | 2 | 44 | 5787 | 22 | 68 | 22 | 8223 | 120 |
+| `wire.frame` | 21 | 30 | 38 | 12 | 0 | 6 | 4 | 19 | 6 | 43 | 2129 | 912 | 35 | 30 | 2 | 44 | 5787 | 22 | 68 | 22 | 8223 | 120 |
 | `wire.legacy_role` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 0 |
 | `wire.legacy_tags` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 108 | 0 | 0 | 0 | 0 | 0 |
 | `wire.negotiate` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 |
@@ -229,7 +229,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 
 | Command | Status | certificate-users | configured | depth-hundred | depth-minimum | historical-series | log-rename | log-reopen | no-scripting | private-shutdown | rank-fusion | replica | router | sampling | secure | secure-replica | session-store | standalone | tls-files | two-routers | two-shard-routers | two-shards | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `aggregate` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 16 | 127 | 80 | 13 | 0 | 0 | 14 | 953 | 0 | 0 | 0 | 128 | 0 | 920 | 412 | 549 | 12/12 |
+| `aggregate` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 16 | 128 | 80 | 13 | 0 | 0 | 14 | 953 | 0 | 0 | 0 | 128 | 0 | 921 | 412 | 549 | 12/12 |
 | `count` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 20 | 0 | 0 | 0 | 41 | 0 | 63 | 1 | 23 | 8/8 |
 | `distinct` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 20 | 0 | 0 | 0 | 0 | 0 | 22 | 0 | 0 | 0 | 15 | 0 | 52 | 4 | 33 | 7/7 |
 | `mapReduce` | partial, [deprecated 5.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/fact-use-aggregation-not-map-reduce.rst#L1) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 20 | 0 | 0 | 0 | 0 | 0 | 12 | 10 | 7 | 15/15 |
@@ -262,7 +262,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 | `buildInfo` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 1 | — |
 | `collStats` | partial, [deprecated 6.2](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/collStats.txt#L22) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 29 | 0 | 0 | 0 | 0 | 0 | 30 | 0 | 0 | 0 | 0 | 0 | 59 | 0 | 0 | 1/1 |
 | `connPoolStats` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 1 | — |
-| `connectionStatus` | partial | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 14 | 0 | 150 | 1/1 |
+| `connectionStatus` | partial | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 14 | 0 | 158 | 1/1 |
 | `dataSize` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 6 | 2 | 0 | 4/4 |
 | `dbHash` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 2/2 |
 | `dbStats` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 2/2 |
@@ -286,7 +286,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 | Command | Status | certificate-users | configured | depth-hundred | depth-minimum | historical-series | log-rename | log-reopen | no-scripting | private-shutdown | rank-fusion | replica | router | sampling | secure | secure-replica | session-store | standalone | tls-files | two-routers | two-shard-routers | two-shards | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `getLastError` | removed in 5.1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `getMore` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 155 | 16 | 0 | 0 | 0 | 3 | 83 | 0 | 0 | 0 | 88 | 0 | 298 | 43 | 371 | 4/4 |
+| `getMore` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 158 | 16 | 0 | 0 | 0 | 3 | 83 | 0 | 0 | 0 | 88 | 0 | 301 | 43 | 375 | 4/4 |
 
 ### Query Plan Cache Commands
 
@@ -303,9 +303,9 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 2 | 0 | 0 | 26 | 0 | 0 | 0 | 0 | 0 | 25 | 4 | 95 | 21/21 |
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 22 | 5 | 0 | 0 | 0 | 0 | 76 | 0 | 0 | 0 | 18 | 0 | 118 | 0 | 200 | 10/10 |
-| `find` | partial | 6 | 3 | 14 | 4 | 0 | 0 | 0 | 8 | 1 | 9 | 378 | 96 | 2 | 0 | 0 | 6 | 1738 | 0 | 14 | 0 | 3967 | 45 | 6181 | 108 | 2105 | 22/22 |
+| `find` | partial | 6 | 3 | 14 | 4 | 0 | 0 | 0 | 8 | 1 | 9 | 381 | 96 | 2 | 0 | 0 | 6 | 1738 | 0 | 14 | 0 | 3967 | 45 | 6184 | 108 | 2109 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 16 | 0 | 0 | 0 | 0 | 0 | 40 | 0 | 0 | 0 | 15 | 0 | 55 | 16 | 141 | 15/15 |
-| `insert` | partial | 2 | 1 | 8 | 4 | 0 | 0 | 0 | 7 | 1 | 9 | 265 | 101 | 2 | 0 | 0 | 1 | 1046 | 0 | 8 | 0 | 350 | 18 | 1794 | 11 | 1799 | 6/6 |
+| `insert` | partial | 2 | 1 | 8 | 4 | 0 | 0 | 0 | 7 | 1 | 9 | 266 | 101 | 2 | 0 | 0 | 1 | 1046 | 0 | 8 | 0 | 350 | 18 | 1795 | 11 | 1801 | 6/6 |
 | `update` | partial | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 52 | 6 | 1 | 0 | 0 | 0 | 217 | 0 | 4 | 0 | 423 | 0 | 701 | 2 | 460 | 16/16 |
 
 ### Replication Commands
@@ -330,7 +330,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 
 | Command | Status | certificate-users | configured | depth-hundred | depth-minimum | historical-series | log-rename | log-reopen | no-scripting | private-shutdown | rank-fusion | replica | router | sampling | secure | secure-replica | session-store | standalone | tls-files | two-routers | two-shard-routers | two-shards | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `createRole` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 17 | 0 | 0 | 0 | 0 | 0 | 13 | 4 | 78 | 7/7 |
+| `createRole` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 17 | 0 | 0 | 0 | 0 | 0 | 13 | 4 | 84 | 7/7 |
 | `dropAllRolesFromDatabase` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 1 | 2/2 |
 | `dropRole` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 2/2 |
 | `grantPrivilegesToRole` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 3/3 |
@@ -347,12 +347,12 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `abortTransaction` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 32 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 29 | 2 | 94 | — |
 | `commitTransaction` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 35 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 62 | 0 | 85 | 4 | 106 | — |
-| `endSessions` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 87 | 4 | 0 | 0 | 0 | 4 | 0 | 0 | 4 | 0 | 48 | 0 | 147 | 0 | 4 | — |
+| `endSessions` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 88 | 4 | 0 | 0 | 0 | 4 | 0 | 0 | 4 | 0 | 48 | 0 | 148 | 0 | 4 | — |
 | `killAllSessions` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 2 | — |
-| `killAllSessionsByPattern` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 2 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 2 | 12 | — |
+| `killAllSessionsByPattern` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 2 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 3 | 15 | — |
 | `killSessions` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | — |
 | `refreshSessions` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 0 | — |
-| `startSession` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 102 | 4 | 0 | 0 | 0 | 6 | 0 | 0 | 4 | 0 | 66 | 0 | 182 | 0 | 0 | — |
+| `startSession` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 105 | 4 | 0 | 0 | 0 | 6 | 0 | 0 | 4 | 0 | 66 | 0 | 185 | 0 | 0 | — |
 
 ### Sharding Commands
 
@@ -404,7 +404,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 
 | Command | Status | certificate-users | configured | depth-hundred | depth-minimum | historical-series | log-rename | log-reopen | no-scripting | private-shutdown | rank-fusion | replica | router | sampling | secure | secure-replica | session-store | standalone | tls-files | two-routers | two-shard-routers | two-shards | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `createUser` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 13 | 0 | 0 | 0 | 0 | 0 | 13 | 1 | 131 | 11/11 |
+| `createUser` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 13 | 0 | 0 | 0 | 0 | 0 | 13 | 1 | 139 | 11/11 |
 | `dropAllUsersFromDatabase` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 2 | 2/2 |
 | `dropUser` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 3 | 2/2 |
 | `grantRolesToUser` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 1 | 3/3 |

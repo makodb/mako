@@ -205,6 +205,15 @@
         "client.oid_time"
       ]
     },
+    "client.pattern_survives": {
+      "kind": "release",
+      "reason": "In the release IDL users and roles carry impersonation context. A pattern with neither an lsid nor a uid has no identity restriction. Verify both cursor errors, preserve the manual survival checks and separately require a scoped kill by account uid with a different-database control.",
+      "related": [
+        "client.owner_pattern",
+        "client.owner_closed",
+        "client.owner_uid"
+      ]
+    },
     "client.pool_election": {
       "kind": "release",
       "reason": "The 8.0 manual prescribes a longer stepdown than catch-up. Both the C driver fixture and the 8.0.38 majority test explicitly expect equal periods to succeed with caught-up electable secondaries. Check the longer schedule too and reject a catch-up period exceeding stepdown.",
@@ -237,6 +246,13 @@
       "reason": "The field name restriction applies even if two roles have identical mappings. Retain the unique-name requirement and flag every duplicate. Validate the exact graph independently on all original name and value pairs, without converting repeated names to a dictionary.",
       "related": [
         "client.router_addresses"
+      ]
+    },
+    "client.session_pattern": {
+      "kind": "release",
+      "reason": "The driver sends this command without completing a session identifier inside its payload. Reject an incomplete selector and accept the corresponding complete one. Preserve the independent UUID-only success comparison.",
+      "related": [
+        "client.session_selector"
       ]
     },
     "client.single_deviation": {
@@ -579,6 +595,14 @@
       "reason": "Both expressions omit the result key for an empty array in the release tests. Keep the manual null case distinct and retain null for null or missing operands.",
       "related": [
         "selection.absent"
+      ]
+    },
+    "session.pattern": {
+      "kind": "release",
+      "reason": "The pattern IDL references the full two-field identity. The release example supplies the anonymous owner digest. Test both the rejected UUID-only request with intact cursors and the full selective kill with one surviving cursor. Retain the contrary success and cursor predictions.",
+      "related": [
+        "session.missing_uid",
+        "session.full_pattern"
       ]
     },
     "text.legacy_start": {

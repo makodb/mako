@@ -2209,11 +2209,14 @@ A subsequent use of the killed identifier cannot revive a closed cursor.
 
 For [killAllSessions](https://www.mongodb.com/docs/v8.0/reference/command/killAllSessions/)
 and [killAllSessionsByPattern](https://www.mongodb.com/docs/v8.0/reference/command/killAllSessionsByPattern/)
-an empty array selects the full active set. With UUID patterns, select
-the intersection of the active set with the union of named identifiers.
+an empty array selects the full active set. The
+[pattern declaration](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/session/kill_sessions.idl#L94-L119)
+uses the [full session identifier](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/session/logical_session_id.idl#L70-L76)
+with both UUID and owner. For complete patterns, select the
+intersection of the active set with the union of named identifiers.
 Remove precisely the live cursors whose owners are selected and leave
 unrelated continuations intact. The C client uses the simple command
-helper with explicit UUID and empty lists. Each termination history
+helper with incomplete, complete and empty selectors. Each termination history
 gets a private member. Before the owner lookup, the private session-store
 setup observes a completed synchronization of a probe session into
 `config.system.sessions`. Only then create the three sessions and their
@@ -2228,10 +2231,15 @@ In the authenticated [session cases](mongo80/session_access.py),
 start from two users sharing read access. Each owns a separate
 session and live cursor with one consumed document and two remaining.
 On a third connection use an operator with explicit cluster privileges.
-For a list of users, select by the exact pair (name, authentication
-database). For roles, select an owner when the set of its direct
-(role, database) assignments intersects the requested set. These
-histories use a single pattern with one or two entries.
+For direct user lists select by the exact pair (name, authentication
+database). For a [uid pattern](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/libs/kill_sessions.js#L682-L694)
+take the SHA-256 digest of the UTF-8 name, an at sign and the
+authentication database, encoded as generic BSON binary. Check that
+changing just the database leaves both cursors intact. In a pattern,
+`users` and `roles` carry impersonation context. With neither `lsid`
+nor `uid`, the [unrestricted pattern](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/libs/kill_sessions.js#L584-L592)
+selects both owners. Independently test the reading that these fields
+select owners by user or direct role including the database.
 
 - Direct user selection with `killAllSessions` requires `killAnySession`
   when targeting another user. For user and role patterns require both
@@ -2243,19 +2251,19 @@ histories use a single pattern with one or two entries.
   reads the second document without an error. A closed cursor returns
   no row and the C error document must identify error 43.
 
-The unrelated cursor check `client.pattern_survives` is mandatory and
-under review. Inherited roles, changes in membership during a session,
+Keep the additional cursor continuation test `client.pattern_survives`
+on each owner that the manual interpretation would spare.
+Inherited roles, changes in membership during a session,
 mixed pattern fields, self-service exceptions, prepared transactions,
 in-flight operations and clock-driven expiration remain open.
 
-The UUID-only pattern in the command table is mandatory and under
-source review on both the raw and C paths. The session identifier
-also contains an owner according to
-[startSession](https://www.mongodb.com/docs/v8.0/reference/command/startSession/#output).
-Use the current principal in the single-owner case, as described for
-[killSessions](https://www.mongodb.com/docs/v8.0/reference/command/killSessions/#behavior).
-The command table separately permits the uid selector. Do not silently
-substitute a uid selector for the UUID pattern, which would broaden its scope.
+The [anonymous release test](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/libs/kill_sessions.js#L449-L462)
+uses the digest of the empty string for the anonymous owner. Require
+the missing-field error 40414 on a UUID-only pattern and re-read all
+three cursors on their original bindings. The C helper also receives
+the error document. Preserve the command-table success and selected
+cursor termination predictions as separate checks. A standalone
+`uid` selector has a different scope from a complete `lsid` pattern.
 
 The [C session client](mongo80/session_client.py) uses the
 [public getter](https://mongoc.org/libmongoc/current/mongoc_client_session_get_lsid.html)

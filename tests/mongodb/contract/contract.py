@@ -1565,6 +1565,9 @@ def isolated():
                     continue
                 if node.module == "base64" and [alias.name for alias in node.names] == ["b64decode", "b64encode"]:
                     continue
+                if (path.name in ("sessions.py", "session_access.py") and node.module == "hashlib"
+                        and [alias.name for alias in node.names] == ["sha256"]):
+                    continue
                 modules = {node.module}
             elif isinstance(node, ast.Attribute) and node.attr in ("now", "utcnow", "today"):
                 raise ValueError(f"external clock in {path.name}")

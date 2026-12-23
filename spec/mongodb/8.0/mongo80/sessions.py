@@ -1,15 +1,19 @@
 """Sequential logical sessions and cursor ownership on a fresh replica set."""
 
 from dataclasses import replace
+from hashlib import sha256
 
 from . import replica
+from .client import ComparedCall
 from .histories import seed
 from .model import Model
-from .terms import Binary, Bind, Contains, Kind, Long, NamespaceIn, Number, Ref, Step, fail, ok, require
+from .terms import Binary, Bind, Contains, Kind, Long, NamespaceIn, Number, Ref, SourceReview, Step, fail, ok, require
 
 
 # A fixed valid v4 client ID for operations on an otherwise unused session.
 UNUSED = Binary(bytes.fromhex("8057d8206c814d17a94f68613febd530"), 4)
+ANONYMOUS = Binary(sha256(b"").digest())
+PATTERNS = "killAllSessionsByPattern"
 
 
 class Sessions:
@@ -59,13 +63,19 @@ class Sessions:
         self.killed.update(selected)
         self.active.difference_update(selected)
 
-    def terminate_all(self, command, *identifiers):
-        require(command in ("killAllSessions", "killAllSessionsByPattern"), "session termination scope")
-        require(not identifiers or command == "killAllSessionsByPattern", "UUID selectors need patterns")
+    def terminate_all(self, command, *identifiers, complete=True):
+        require(command in ("killAllSessions", PATTERNS), "session termination scope")
+        require(not identifiers or command == PATTERNS, "UUID selectors need patterns")
         require(all(s in self.active or s == UNUSED for s in identifiers), "tracked UUID selectors")
+        require(type(complete) is bool and (complete or identifiers), "a malformed selector must name a UUID")
+        if not complete:
+            self._admin("session.missing_uid", {command: [{"lsid": {"id": s}} for s in identifiers]}, fail(40414))
+            step = self.model.steps[-1]
+            self.model.steps[-1] = replace(step, review=SourceReview("session.pattern", ok()))
+            return
         self._terminate(identifiers or self.active)
-        patterns = [{"lsid": {"id": s}} for s in identifiers]
-        self._admin("session.pattern" if patterns else "session.every", {command: patterns}, ok())
+        patterns = [{"lsid": {"id": s, "uid": ANONYMOUS}} for s in identifiers]
+        self._admin("session.full_pattern" if patterns else "session.every", {command: patterns}, ok())
 
     def terminate_owner(self, *sessions):
         require(sessions and set(sessions) == self.active, "check every session for this owner")
@@ -167,7 +177,8 @@ def histories():
     for name, cmd, selective in (
         ("all", "killAllSessions", False),
         ("all_patterns", "killAllSessionsByPattern", False),
-        ("uuid_patterns", "killAllSessionsByPattern", True),
+        ("uuid_patterns", PATTERNS, True),
+        ("full_patterns", PATTERNS, True),
         ("uid", "killAllSessionsByPattern", False),
     ):
         m = Sessions(name)
@@ -180,11 +191,15 @@ def histories():
         if name == "uid":
             m.terminate_owner(*owners)
         elif selective:
-            m.terminate_all(cmd, owners[2], UNUSED, owners[0])
+            m.terminate_all(cmd, owners[2], UNUSED, owners[0], complete=name == "full_patterns")
         else:
             m.terminate_all(cmd)
-        for owner, handle in zip(owners, cursors):
+        for pos, (owner, handle) in enumerate(zip(owners, cursors)):
             m.issue({"getMore": handle, "collection": c}, owner)
+            if name == "uuid_patterns" and pos != 1:
+                step = m.model.steps[-1]
+                m.model.steps[-1] = replace(step, rules=(*step.rules, "session.missing_uid"),
+                                              review=SourceReview("session.pattern", fail(43)))
         m.issue({"find": c, "sort": {"_id": 1}}, owners[2])
         m.manage("endSessions", *owners)
         history = m.finish()
@@ -200,5 +215,15 @@ def clients():
     m.terminate_all("killAllSessions")
     yield simple_admin("session-termination", "client.session_scope", m.finish().steps)
     m = Sessions("uuid_driver")
-    m.terminate_all("killAllSessionsByPattern", UNUSED)
-    yield simple_admin("session-uuid", "client.session_pattern", m.finish().steps)
+    m.terminate_all(PATTERNS, UNUSED, complete=False)
+    m.terminate_all(PATTERNS, UNUSED)
+    malformed, valid = m.finish().steps
+    # The monitor sees both literal selectors. The first call returns
+    # false and still exposes the error document to the application.
+    public = replace(malformed, expect=malformed.review.expect, review=None)
+    plan = simple_admin("session-uuid", "client.session_selector", (public, valid))
+    call, control = plan.steps
+    failed = Contains({"success": False, "reply": malformed.expect, "error": Kind.NONEMPTY,
+                       "events": call.expect.fields["events"]})
+    first = ComparedCall.alongside(replace(call, expect=failed), "client.session_pattern", call.expect)
+    yield replace(plan, steps=(first, control))

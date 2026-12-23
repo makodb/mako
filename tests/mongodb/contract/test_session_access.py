@@ -89,15 +89,17 @@ class SessionAccessTests(unittest.TestCase):
             contract.validate([replace(plan, steps=(plan.steps[index + 1],))], contract.rulebook(), "client")
 
     def test_owner_and_role_membership_include_authentication_database(self):
-        self.assertEqual(len(self.plans), 11)
+        self.assertEqual(len(self.plans), 13)
         for name, plan in self.plans.items():
-            closed = [s.request["clientSlot"] for s in plan.steps if "client.owner_closed" in s.rules]
-            active = {s.request["clientSlot"] for s in plan.steps
-                      if {"client.owner_continues", "client.pattern_survives"}.intersection(s.rules)}
-            expected = {"direct": [1], "users-allowed": [1], "roles-allowed": [2],
-                        "users-both": [1, 2], "roles-both": [1, 2]}.get(name, [])
+            closed = {s.request["clientSlot"] for s in plan.steps if "client.owner_closed" in s.rules}
+            active = {s.request["clientSlot"] for s in plan.steps if "client.owner_continues" in s.rules}
+            contexts = name.startswith(("users-", "roles-")) and "-no-" not in name
+            expected = {1, 2} if contexts else {"direct": {1}, "uid": {2}}.get(name, set())
             self.assertEqual(closed, expected)
             self.assertEqual(active, {1, 2} - set(expected))
+            compared = {s.request["clientSlot"] for s in plan.steps if getattr(s, "review", None)}
+            self.assertEqual(compared, {"users-allowed": {2}, "roles-allowed": {1},
+                                        "users-different-db": {1, 2}, "roles-different-db": {1, 2}}.get(name, set()))
             kill, = (s for s in plan.steps if s.command in (access.PATTERN, access.DIRECT))
             self.assertNotIn("clientSlot", kill.request)
             self.assertEqual(kill.expect.fields["success"], "-no-" not in name)
@@ -107,9 +109,22 @@ class SessionAccessTests(unittest.TestCase):
                 with self.assertRaises(Violation):
                     check(reply, {"ok": 1}, {})
 
-    def test_unaffected_cursor_rejects_handle_substitution_and_unrelated_failures(self):
+    def test_uid_carries_the_owning_database_as_part_of_the_identity(self):
+        def uid(label):
+            kill, = [s for s in self.plans[label].steps if s.command == access.PATTERN]
+            value = kill.request["command"][access.PATTERN][0]["uid"]
+            self.assertEqual((value.subtype, len(value.data)), (0, 32))
+            return value
+
+        self.assertNotEqual(uid("uid"), uid("uid-other-db"))
+
+    def test_pattern_rejects_handle_substitution_and_unrelated_failures(self):
         plan = self.plans["users-allowed"]
-        advance, = (s for s in plan.steps if "client.pattern_survives" in s.rules)
+        advance, = (s for s in plan.steps if getattr(s, "review", None))
+        self.assertEqual(advance.review.rule, "client.pattern_survives")
+        check(advance.review.expect, {"advanced": True, "row": {"_id": 2}}, {})
+        with self.assertRaises(Violation):
+            check(advance.review.expect, {"advanced": False}, {})
         cmd = advance.expect.fields["events"][0]["command"]
         env = {"session2": 42, "cursor2": Long(11)}
         actual = {"lsid": {"id": 42}, "getMore": Long(11), "collection": "reports", "batchSize": Long(1)}

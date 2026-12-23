@@ -1,11 +1,13 @@
 """Two live authenticated cursors and a user with explicit cluster privileges."""
 
+from hashlib import sha256
+
 from . import replica
-from .client import Call, ClientHistory
+from .client import Call, ClientHistory, ComparedCall
 from .query import fields
 from .secure import Access, ADMIN, SHA256
 from .sessions import UNUSED
-from .terms import Bind, Contains, FreshPassword, Kind, Long, NamespaceIn, Ref, SessionRows, fail, ok, require
+from .terms import Binary, Bind, Contains, FreshPassword, Kind, Long, NamespaceIn, Ref, SessionRows, fail, ok, require
 
 
 KILL = "killAnySession"
@@ -16,8 +18,13 @@ PATTERN = "killAllSessionsByPattern"
 OWNERS = {1: "author", 2: "reviewer"}
 
 
-def selection(users, command):
-    """Compute the owner set from catalog assignments without looking at cursor handles."""
+def account_uid(user, db):
+    require(all(type(s) is str and s.isascii() and s.isidentifier() for s in (user, db)), "simple account components")
+    return Binary(sha256((user + "@" + db).encode("ascii")).digest())
+
+
+def selection(users, command, *, published=False):
+    """Derive session scope before looking at any cursor result."""
     require(type(command) is dict and len(command) == 1, "one session command")
     name, patterns = next(iter(command.items()))
     require(name in (PATTERN, DIRECT) and type(patterns) is list and patterns,
@@ -28,9 +35,18 @@ def selection(users, command):
             pattern = {"users": [pattern]}
         require(type(pattern) is dict and len(pattern) == 1, "one selector per pattern")
         key, items = next(iter(pattern.items()))
+        if name == PATTERN and key == "uid":
+            require(type(items) is Binary and items.subtype == 0 and len(items.data) == 32, "binary owner")
+            selected.update(owner for owner in users.catalog if account_uid(owner, users.database) == items)
+            continue
         require(key in ("users", "roles") and type(items) is list and items, "owners or direct roles")
         for item in items:
             fields(item, [key[:-1], "db"])
+        if name == PATTERN and not published:
+            # The IDL classifies users/roles as impersonation information.
+            # Without lsid or uid the matcher has no identity constraint.
+            selected.update(users.catalog)
+            continue
         for owner, account in users.catalog.items():
             if (key == "users" and users.ref(owner) in items or
                     key == "roles" and any(users.roles.ref(r) in items for r in account.roles)):
@@ -96,16 +112,19 @@ class SessionAccess(Access):
         handle = Bind("cursor" + str(self.slot), Kind.LIVE_CURSOR, fresh=True)
         self.cursor_call("cursor_get_id", "client.window_id", {"id": handle})
 
-    def advance(self, slot, closed, selected_by_pattern):
+    def advance(self, slot, closed, compare_survival=False):
         self.slot = slot
         args = {"getMore": Ref("cursor" + str(slot)), "collection": "reports", "batchSize": Long(1)}
         if closed:
             self.cursor_call("cursor_next", "client.owner_closed", {"advanced": False}, cmd=args, absent=("row",))
+            if compare_survival:
+                call = self.calls[-1]
+                public = Contains({"advanced": True, "row": self.data.state.data[2]}, ("error",))
+                self.calls[-1] = ComparedCall.alongside(call, "client.pattern_survives", public)
             self.cursor_call("cursor_error_document", "client.owner_error",
                              {"failed": True, "message": Kind.NONEMPTY, "reply": fail(43)})
         else:
-            rule = "client.pattern_survives" if selected_by_pattern else "client.owner_continues"
-            self.cursor_call("cursor_next", rule,
+            self.cursor_call("cursor_next", "client.owner_continues",
                              {"advanced": True, "row": self.data.state.data[2]}, cmd=args)
             self.cursor_call("cursor_error_document", "client.owner_error",
                              {"failed": False}, absent=("message", "reply"))
@@ -113,14 +132,18 @@ class SessionAccess(Access):
     def interrupt(self, name, command):
         require(self.slot == 0 and self.principal == "operator", "separate session administrator")
         selected = selection(self.accounts, command)
-        required = {KILL} if DIRECT in command else {KILL, IMPERSONATE}
+        context = any("roles" in item or "users" in item for item in command.get(PATTERN, ()))
+        required = {KILL, IMPERSONATE} if context else {KILL}
         allowed = required <= self.actions
-        rule = "client.owner_direct" if DIRECT in command else "client.owner_pattern"
+        rule = "client.owner_direct"
+        if PATTERN in command:
+            rule = "client.owner_pattern" if context else "client.owner_uid"
         self.send(rule if allowed else "client.owner_denied", "admin", command,
                   ok() if allowed else fail(13), allowed=allowed)
         closed = selected if allowed else set()
-        for slot, owner in sorted(OWNERS.items(), key=lambda x: x[1] in closed):
-            self.advance(slot, owner in closed, allowed and PATTERN in command)
+        public = selection(self.accounts, command, published=True) if allowed else set()
+        for slot, owner in sorted(OWNERS.items(), key=lambda x: x[1] in public):
+            self.advance(slot, owner in closed, owner in closed - public)
         return ClientHistory("driver-owner-" + name, tuple(self.calls), replica.SECURE)
 
 
@@ -179,6 +202,10 @@ def inventory():
 def clients():
     direct = SessionAccess([KILL])
     yield direct.interrupt("direct", {DIRECT: [direct.accounts.ref(OWNERS[1])]})
+    for label in ("uid", "uid-other-db"):
+        model = SessionAccess([KILL])
+        db = model.accounts.database if label == "uid" else "elsewhere"
+        yield model.interrupt(label, {PATTERN: [{"uid": account_uid(OWNERS[2], db)}]})
     for key, value in (("users", OWNERS[1]), ("roles", "reader")):
         for label, actions in (("allowed", [KILL, IMPERSONATE]), ("different-db", [KILL, IMPERSONATE]),
                                ("no-impersonate", [KILL]), ("no-kill", [IMPERSONATE])):
