@@ -153,6 +153,15 @@
         "client.fault_commit"
       ]
     },
+    "client.fusion": {
+      "kind": "release",
+      "reason": "The 8.0.38 feature declarations default both rank fusion flags off. The release upgrade test sets both flags and gives a precise error for disabled use. Execute every valid wire and driver case in both configurations. Keep invalid-branch checks on the enabled deployment.",
+      "related": [
+        "fusion.flags",
+        "fusion.off",
+        "client.fusion_off"
+      ]
+    },
     "client.occupied": {
       "kind": "requirement",
       "reason": "Release examples and the manual use a single copy of every occupied grid position. A generated second copy still violates the contract even when it has no original ID. Keep wire and C checks mandatory."
@@ -293,6 +302,15 @@
       "reason": "The 8.0.38 reply declaration uses safeDouble for chunkSize. The numeric value in MiB must be exact. Check the manual's integer representation independently for every compliant, draining or imbalanced response.",
       "related": [
         "placement.status"
+      ]
+    },
+    "fusion.stage": {
+      "kind": "release",
+      "reason": "The 8.0.38 feature declarations default both rank fusion flags off. The release upgrade test sets both flags and gives a precise error for disabled use. Execute every valid wire and driver case in both configurations. Keep invalid-branch checks on the enabled deployment.",
+      "related": [
+        "fusion.flags",
+        "fusion.off",
+        "client.fusion_off"
       ]
     },
     "gaps.carry_order": {

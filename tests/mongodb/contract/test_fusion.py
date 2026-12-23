@@ -1,3 +1,4 @@
+from dataclasses import replace
 import unittest
 
 import contract
@@ -60,9 +61,36 @@ class FusionTests(unittest.TestCase):
             explicit({"a": [{"$search": {}}]})
 
     def test_c_driver_keeps_the_rank_order_through_getmore(self):
-        reviews = contract.mandatory_reviews(contract.compile_plans("fusion"), contract.rulebook())
-        self.assertEqual(set(reviews), {"client.fusion", "fusion.stage"})
         for history in cases.clients():
             result = history.steps[1].expect.fields
+            if history.profile == "standalone":
+                self.assertEqual([cmd["name"] for cmd in result["events"]], ["aggregate"])
+                self.assertEqual(result["rows"], [])
+                self.assertFalse(result["success"])
+                self.assertEqual(result["error"].fields["code"], 224)
+                continue
+            self.assertEqual(history.profile, cases.PROFILE)
             self.assertEqual([cmd["name"] for cmd in result["events"]], ["aggregate", "getMore", "getMore"])
             self.assertEqual(len({r["_id"] for r in result["rows"]}), 5)
+
+    def test_source_and_driver_success_need_the_enabled_profile(self):
+        by_name = {h.name: h for h in cases.histories()}
+        self.assertEqual(cases.arguments(), ["--setParameter", "featureFlagRankFusionBasic=true",
+                                            "--setParameter", "featureFlagRankFusionFull=true"])
+        for suffix in ("default", "single", "weight", "zero", "union", "scores", "details", "metadata"):
+            active = by_name["aggregate-fusion_" + suffix]
+            off = by_name["aggregate-fusion_off_" + suffix]
+            self.assertEqual(active.steps[2].request["pipeline"], off.steps[2].request["pipeline"])
+            check(off.steps[2].expect, {"ok": 0, "code": 224, "errmsg": "feature disabled"}, {})
+            for wrong in ({"ok": 1}, {"ok": 0, "code": 2, "errmsg": "bad argument"}):
+                with self.assertRaises(Violation):
+                    check(off.steps[2].expect, wrong, {})
+            for plan, value in ((active, True), (off, False)):
+                reply = {"ok": 1, "featureCompatibilityVersion": {"version": "8.0"},
+                         **{name: {"value": value} for name in cases.FLAGS}}
+                check(plan.steps[0].expect, reply, {})
+                reply[cases.FLAGS[0]]["value"] = not value
+                with self.assertRaises(Violation):
+                    check(plan.steps[0].expect, reply, {})
+        with self.assertRaisesRegex(ValueError, "rank fusion profile"):
+            contract.validate([replace(active, profile="standalone")], contract.rulebook())

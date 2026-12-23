@@ -1079,10 +1079,16 @@ def validate(plans, rules, layer="wire"):
                 for s in plan.steps):
             if plan not in wire_compression.histories():
                 raise ValueError(f"invalid compression negotiation or framing in {plan.name}")
-        if plan.profile not in ("standalone", "configured", "secure", scripting_cases.DISABLED,
+        if plan.profile not in ("standalone", "configured", "secure", scripting_cases.DISABLED, fusion_cases.PROFILE,
                                  *replica.SETUPS, *rotation.MODES, replica.CERTS, replica.X509, lifecycle.PROFILE,
                                  measurements.DRIVER):
             raise ValueError(f"unknown deployment {plan.profile}")
+        if plan.profile == fusion_cases.PROFILE or plan.name.startswith(("aggregate-fusion_", "driver-fusion_")):
+            import contract_export
+            options = stable_client.ordinary(fusion_cases.clients()) if layer == "client" else fusion_cases.histories()
+            expected = next((p for p in options if p.name == plan.name), None)
+            if expected is None or contract_export.term(plan) != contract_export.term(expected):
+                raise ValueError(f"unregistered rank fusion profile or command in {plan.name}")
         if layer == "wire" and plan.profile == "secure" and any(
                 s.command in ("createUser", "killAllSessions", "killAllSessionsByPattern")
                 or "saslSupportedMechs" in s.request for s in plan.steps):

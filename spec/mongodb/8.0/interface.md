@@ -4875,11 +4875,16 @@ open per the manual's warning. The included Node example uses
 the named `scoreDetails` field. Search integration, arbitrary weights,
 ties and explain expansion remain open.
 
-The 8.0 reference permits local ranked selection pipelines. The independent
-8.0.38 deployment rejected these operations with a feature gate before the
-ranking assertions could run. Keep the local success requirement under
-mandatory review in both the wire and monitored C profiles. An error on
-malformed input alone cannot demonstrate that branch validation ran.
+The [8.0.38 declarations](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/query/query_feature_flags.idl#L141-L153)
+default both rank fusion flags to false. On a fresh default deployment
+require QueryFeatureNotAllowed (224), including for score details, an
+empty C cursor result, no getMore, and unchanged data. Check both
+settings and FCV before the wire operations. On a separate process use
+the [release startup settings](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/multiVersion/targetedTestsLastLtsFeatures/rank_fusion_upgrade_downgrade.js#L152-L163)
+to enable both flags. Verify ranked outputs including weights, limits,
+a partial union, projected scores and materialized details. Check
+malformed branches on this process. The positive C cases each require
+an aggregate followed by two getMore operations in order.
 
 ### Writing aggregation results
 
