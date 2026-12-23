@@ -7709,6 +7709,32 @@ Additional published predictions are scored independently in each run.
   separately. Check the descriptor before and after a rejected
   mutation and after explicitly clearing it.
 
+### Snapshot and catalog reply checks
+
+- At `882f800bb76a05a6` all nine snapshot histories and all 20 exchange
+  histories passed 150 steps. MongoDB returned complete old batches
+  on existing cursors across an update and an index build. After the
+  index build both new historical reads on untracked collections
+  encountered SnapshotUnavailable. Preserve two independent public
+  checks and the [release exclusion](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/sharding/sharding_non_transaction_snapshot_read.js#L148-L156).
+  The field ledger shows a forbidden parent separately from a direct
+  field omission. It records no child observation for those exclusions.
+- `eaaaad6e6db7c049` passed 1,897 checks and all 24 shared-argument
+  histories (120 steps). The four stronger readings differed. A vendor
+  test deleting optional metadata does not require every reply to
+  supply it. Both shard build and database inventory replies omitted
+  the optional commit position. The participant suite passed 16 of
+  16 histories (115 steps). Member discovery passed 20 steps twice
+  after waiting for an actual writer in addition to agreement on the
+  announced address.
+- `ea6f78d4a549407d` passed 1,901 offline checks. All five index
+  histories (53 steps) and seven metadata histories (67 steps) passed.
+  The existing pair of strict API comparisons still differed.
+  Distinguish columnstore under the disabled default and the explicit
+  flag. Check that dropDups cannot remove a row and verify the stored
+  measurement key order and originalSpec in both directions. The three
+  unmentioned reply paths all belong to createSearchIndexes.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
