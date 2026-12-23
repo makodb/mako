@@ -1256,6 +1256,8 @@ returns fresh rules to each caller. Re-extraction checks every
 reference against the original source text. No server observation
 or verdict participates in this cache.
 
+Use the [reference audit](validation/README.md) to reconcile a full
+set of MongoDB and standalone driver reports against the manifest.
 A run writes one fresh JSON verdict under
 `$CARGO_TARGET_DIR/mongodb-spec/reports/<target>/`. It contains digests,
 counts and failing obligations, with no response corpus. An adapter failure

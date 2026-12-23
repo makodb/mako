@@ -4,8 +4,9 @@ The current work is specification and MongoDB validation only. The
 [roadmap](../../../docs/architecture/mongodb-8-roadmap.md) retains the
 longer implementation plan. Keep Mako development and validation on
 hold. The starting point is commit `44b526e77`, contract
-`04eb770d7eb64168`, with 2,529 rules and 3,903 histories. The previous
-full reference run predates the last ten local driver programs.
+`04eb770d7eb64168`, with 2,529 rules and 3,903 histories. The
+[reference audit](validation/README.md) accounts for the baseline
+and the [decision ledger](reviews.json) tracks the original 117 questions.
 
 ## Evidence and decisions
 
@@ -78,6 +79,7 @@ do
   scripts/mongodb_container.sh --staged bash scripts/test_mongodb.sh run mongodb --offline --suite "$suite"
 done
 scripts/mongodb_container.sh --staged bash scripts/test_mongodb.sh driver-model --offline --suite all
+scripts/mongodb_container.sh --staged bash scripts/test_mongodb.sh reference-report >reference.json
 ```
 
 Each command has its own result. Status 1 records a failed check or

@@ -1,0 +1,234 @@
+"""Reconcile frozen histories against MongoDB and private driver evidence only."""
+
+from collections import Counter, defaultdict
+from datetime import datetime
+import json
+from pathlib import Path
+import re
+
+import contract
+import contract_export
+import driver_model
+from mongo80 import replica
+from mongo80.client import PublishedCall
+import run
+import sources
+import targets
+
+
+SERVER = ("all", "failpoints", "server-faults", "router-faults", "discovery-faults",
+          "pool-faults", "pool-events", "driver-helpers")
+SHA = re.compile("[0-9a-f]{64}")
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def unique(pairs):
+    result = {}
+    for name, value in pairs:
+        require(name not in result, f"duplicate report key {name}")
+        result[name] = value
+    return result
+
+
+def scheduled():
+    groups = {("mongodb", key): run.selected(key, None) for key in SERVER}
+    for suite, cases in driver_model.select_suites("all").items():
+        groups["driver-model", suite] = [p for _, p, _ in cases]
+    return groups
+
+
+def select(root, groups, hashes, version, harness):
+    """Choose by time among complete selections, independent of success or failure."""
+    wanted = {key: {p.name: hashes[p.name] for p in plans} for key, plans in groups.items()}
+    latest = {}
+    for target in ("mongodb", "driver-model"):
+        for path in sorted((Path(root) / target).glob("*.json")):
+            data = path.read_bytes()
+            if version.encode() not in data or harness.encode() not in data:
+                continue
+            report = json.loads(data, object_pairs_hook=unique)
+            key = target, report["suite"]
+            if (key not in wanted or report["target"] != target or report["specSHA256"] != version
+                    or report["harnessSHA256"] != harness or report["historySHA256"] != wanted[key]):
+                continue
+            stamp = datetime.fromisoformat(report["timeUTC"])
+            require(stamp.tzinfo is not None, "report time needs a timezone")
+            digest = sources.digest(data)
+            if key in latest:
+                last, other, _ = latest[key]
+                require(last != stamp or digest == other, f"ambiguous reports for {key}")
+                if last >= stamp:
+                    continue
+            latest[key] = stamp, digest, report
+    require(latest.keys() == wanted.keys(), f"missing complete reports for {sorted(wanted.keys() - latest.keys())}")
+    return {key: latest[key][1:] for key in groups}
+
+
+def driver_summary(plans, report):
+    index = {p.name: sorted({r for s in p.steps for r in s.rules}) for p in plans}
+    passed = {name: v["rules"] for name, v in report["cases"].items()}
+    failed = {f["case"]: f["rules"] for f in report["failures"]}
+    require(len(failed) == len(report["failures"]) and not passed.keys() & failed.keys() and passed | failed == index,
+            "missing, duplicated or misattributed driver result")
+    return {"programs": len(index), "passed": len(passed), "failed": len(failed),
+            "failures": [{"history": name, "rules": failed[name]} for name in sorted(failed)]}
+
+
+def check_probes(observed, expected, label):
+    for record in observed:
+        require(type(record["matched"]) is bool, f"non-boolean {label} result")
+    require([{k: v for k, v in r.items() if k != "matched"} for r in observed] == expected,
+            f"incomplete or mismatched {label} results")
+    return {"checked": len(expected), "matched": sum(r["matched"] for r in observed)}
+
+
+def server_summary(plans, report, registry):
+    tasks = [p for _, group in run.deployments(plans) for p in group]
+    total = sum(len(p.steps) for p in tasks)
+    require(not report["inapplicable"] and report["histories"] == len(tasks) and report["steps"] == total
+            and report["additionalReplicaBootstraps"] == len(tasks) - len(plans)
+            and report["deploymentHistories"] == dict(Counter(p.profile for p in tasks)), "wrong deployment schedule")
+    index = {p.name: p for p in plans}
+    failures = defaultdict(list)
+    blocked = Counter(report["blocked"])
+    clean, passed, pending, after, unstarted, rejected = 0, 0, 0, 0, 0, 0
+    details = []
+    for f in report["failures"]:
+        name, n = f["history"], f["step"]
+        require(name in index and index[name].profile == f["profile"] and type(n) is int, "unknown failure location")
+        plan = index[name]
+        if f["type"] in ("startup", "shutdown"):
+            require(n == 0 and not f["obligations"] and f["command"] is None, "misattributed process failure")
+        else:
+            require(f["type"] in ("violation", "adapter-or-transport") and 0 <= n <= len(plan.steps),
+                    "wrong failure type or position")
+            step = plan.steps[max(0, n - 1)]
+            require(step.command == f["command"] and list(step.rules) == f["obligations"],
+                    "failure does not match the frozen step")
+            failures[name].append(n)
+        details.append({k: f[k] for k in ("history", "profile", "type", "step", "command", "obligations")})
+    witnesses = Counter()
+    expected = {"publishedExamples": [], "sourceReviews": [], "publishedChecks": []}
+    for p in tasks:
+        if blocked[p.name]:
+            blocked[p.name] -= 1
+            unstarted += len(p.steps)
+            continue
+        if failures[p.name]:
+            n = failures[p.name].pop(0)
+            limit = max(0, n - 1)
+            # An unacknowledged write receives credit only at its next confirmed boundary.
+            while limit and p.steps[limit - 1].expect is None:
+                pending += 1
+                limit -= 1
+            after += len(p.steps) - n
+            rejected += int(n != 0)
+        else:
+            limit = len(p.steps)
+            clean += 1
+        passed += limit
+        for i, step in enumerate(p.steps[:limit], 1):
+            witnesses.update(step.rules)
+            if type(step) is PublishedCall:
+                expected["publishedExamples"].append(run.example_site(p, i, step))
+            review = getattr(step, "review", None)
+            if review:
+                anchor = registry[review.rule].get("publishedAgainst")
+                entry = {"history": p.name, "step": i, "rule": review.rule}
+                if anchor:
+                    expected["publishedChecks"].append({**entry, "against": anchor})
+                else:
+                    expected["sourceReviews"].append(entry)
+    require(not any(failures.values()) and not +blocked, "too many failures or blocks for the schedule")
+    require(clean == report["passedHistories"] and passed == report["passedSteps"]
+            and passed + pending + rejected + after + unstarted == total, "wrong step or history totals")
+    probes = {k: check_probes(report.get(k, []), v, k) for k, v in expected.items()}
+    for example in report["publishedExamples"]:
+        if not example["matched"]:
+            witnesses[example["rule"]] -= 1
+    require(dict(+witnesses) == report["passingWitnesses"], "wrong per-rule witness counts")
+    return {"programs": len(plans), "scheduled": len(tasks), "passed": clean,
+            "failed": len(tasks) - clean - len(report["blocked"]), "blocked": sorted(report["blocked"]),
+            "steps": {"total": total, "passed": passed, "failed": rejected, "unconfirmed": pending,
+                      "uncheckedAfterFailure": after, "blocked": unstarted},
+            "failures": details, "probes": probes, "offlineTests": report["offlineChecks"]["tests"],
+            **{k: report[k] for k in expected if report.get(k)}}
+
+
+
+
+def audit_one(key, plans, report, registry, hashes):
+    target, suite = key
+    require(report["suite"] == suite and report["target"] == target, "wrong evidence source")
+    require(report["historySHA256"] == {p.name: hashes[p.name] for p in plans}, "stale selection")
+    reviews = contract.mandatory_reviews(plans, registry)
+    require(report["mandatoryReviews"] == reviews, "inconsistent outstanding requirements")
+    if target == "mongodb":
+        result = server_summary(plans, report, registry)
+        require(report["offlineChecks"]["tests"] > 0, "missing offline checks")
+        if any("api" in p.steps[0].request for p in plans):
+            runtime, = contract.local_cases()[contract.driver_runtime.SUITE]
+            require(report.get("driverRuntime") == {"calls": len(runtime.steps), "history": runtime.name,
+                    "historySHA256": hashes[runtime.name], "libmongoc": sources.C_DRIVER["version"]},
+                    "missing driver version preflight")
+            require("driverSHA256" in report, "missing driver adapter digest")
+        if any(p.profile in replica.ROUTED for p in plans):
+            require("routerBinarySHA256" in report, "missing router identity")
+        examples = run.example_verdict([p for _, group in run.deployments(plans) for p in group], report)
+        require(report.get("publishedExampleVerdict") == examples, "inconsistent published examples")
+        open_issue = bool(reviews or report["sourceReviews"] or examples == "different")
+        different = any(not item["matched"] for item in report.get("publishedChecks", []))
+    else:
+        require(target == "driver-model" and "driverSHA256" in report, "wrong driver target")
+        result = driver_summary(plans, report)
+        open_issue = bool(reviews)
+        different = False
+    verdict = ("failed" if report["failures"] else "source-review" if open_issue else
+               "public-difference" if different else "passed")
+    require(report["verdict"] == verdict, "inconsistent suite verdict")
+    return {"target": target, "suite": suite, "verdict": verdict, "timeUTC": report["timeUTC"],
+            "mandatoryReviews": sorted(reviews), **result}
+
+
+def summarize(groups, reports, version, harness, registry, hashes, binaries):
+    require(set(groups) == set(reports), "incomplete reference evidence")
+    results, scheduled_names, identities = [], Counter(), {}
+    for key, plans in groups.items():
+        digest, report = reports[key]
+        require(report["specSHA256"] == version and report["harnessSHA256"] == harness, "mixed revisions")
+        require(SHA.fullmatch(digest), "invalid report digest")
+        result = audit_one(key, plans, report, registry, hashes)
+        for name, value in report.items():
+            if name.endswith("SHA256") and name not in ("specSHA256", "harnessSHA256", "historySHA256"):
+                require(SHA.fullmatch(value) and identities.setdefault(name, value) == value, "mixed executable identity")
+            if name in ("poolObserver", "helperDriver"):
+                require(value == [{k: row[k] for k in ("sha256", "version")}
+                                  for row in sources.ORIGINS["poolObserver"]], "wrong observer packages")
+        if key[0] == "mongodb":
+            require(report["binarySHA256"] == binaries["mongod"], "wrong reference executable")
+            if "routerBinarySHA256" in report:
+                require(report["routerBinarySHA256"] == binaries["mongos"], "wrong reference router")
+        results.append({"reportSHA256": digest, **result})
+        scheduled_names.update(p.name for p in plans)
+    require(set(scheduled_names) == set(hashes), "incomplete history manifest")
+    return {"format": "mongodb-reference-audit-v1", "server": sources.ORIGINS["release"]["version"],
+            "libmongoc": sources.C_DRIVER["version"], "specSHA256": version, "harnessSHA256": harness,
+            "manifestSHA256": sources.digest(contract_export.manifest(hashes).encode("ascii")),
+            "executables": identities, "uniqueHistories": len(scheduled_names),
+            "suiteSelections": sum(scheduled_names.values()), "suites": results}
+
+
+def publish(root=None):
+    version, harness = contract.contract_id(), contract.harness_id()
+    sources.verify_inventory()
+    hashes = contract_export.verify(contract_export.models(), complete=True)
+    groups = scheduled()
+    reports = select(root or sources.CACHE / "reports", groups, hashes, version, harness)
+    binaries = {k: targets.binary_id(targets.mongodb_binary(True, k)) for k in ("mongod", "mongos")}
+    result = summarize(groups, reports, version, harness, contract.rulebook(), hashes, binaries)
+    require((version, harness) == (contract.contract_id(), contract.harness_id()), "changed during audit")
+    return result

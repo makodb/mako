@@ -68,6 +68,8 @@ def command_line():
     model.add_argument("--suite", choices=(*contract.DRIVER_SUITES, *contract.LOCAL_SUITES, "local", "all"),
                        default="insert_many")
     model.add_argument("--case", help="one driver-model case")
+    audit = actions.add_parser("reference-report", help="verify complete MongoDB and private driver reports")
+    audit.add_argument("--directory", help="report root with mongodb and driver-model subdirectories")
     run = actions.add_parser("run", help="evaluate exactly one target in a temporary directory")
     run.add_argument("target", choices=["memory", "durable", "mongodb"])
     boundaries = actions.add_parser("commit-boundaries", help="interrupt a test coordinator at durable commit stages")
@@ -229,6 +231,9 @@ def main():
         import build_driver
         build_driver.build(args.offline)
         print(json.dumps(build_driver.audit(), indent=2))
+    elif args.action == "reference-report":
+        import reference_report
+        print(json.dumps(reference_report.publish(args.directory), indent=2, sort_keys=True))
     elif args.action == "driver-model":
         import driver_model
         driver_model.run(args)

@@ -1,0 +1,65 @@
+# Reference validation
+
+The [starting audit](baseline.json) covers all 3,903 distinct symbolic
+programs in specification `04eb770d7eb64168`. The manual and driver
+sources supply the rules. Reports supply only the validation results.
+This is historical evidence for that digest.
+
+| Selection | Passed / scheduled | Passed / planned steps | Failures | Unchecked subsequent steps |
+|---|---:|---:|---:|---:|
+| MongoDB default | 3,065 / 3,212 | 36,456 / 37,074 | 147 | 471 |
+| Server fault programs | 272 / 273 | 2,386 / 2,387 | 1 | 0 |
+| Router fault programs | 63 / 63 | 970 / 970 | 0 | 0 |
+| Discovery faults | 28 / 28 | 387 / 387 | 0 | 0 |
+| Pool faults | 24 / 24 | 195 / 195 | 0 | 0 |
+| Server test commands | 14 / 14 | 85 / 85 | 0 | 0 |
+| Pool observer | 37 / 37 | 76 / 76 | 0 | 0 |
+| Driver helpers | 67 / 67 | 769 / 769 | 0 | 0 |
+| Private libmongoc programs | 526 / 579 | Per program | 53 | Unmeasured |
+
+The first eight selections have 3,718 scheduled histories and 41,943
+steps. They include 366 repeat initializations within suites and ten
+additional instances of setup histories shared between suites. The
+resulting 3,342 distinct histories overlap the private C driver set by
+18 local programs. The C reports identify a failing program without
+establishing its last successful call. Never add a failed private
+program's steps to a passing total.
+
+Of the 147 default failures, 146 are predicate violations. The C
+adapter rejected a duplicate BSON key in the other case. Each affected
+step has at least one open mandatory review. The rule list describes
+obligations on that step. A failure does not imply every rule on the
+step failed. Six of 47 separate readings of the sources matched. All
+ten narrower published C examples matched. For the C-only programs,
+36 failures concerned URI inputs and 17 concerned private peers.
+
+Two harness revisions used the same complete history manifest. Commit
+`8f27cfbc8` produced 33 incorporated reports. Commit `ea504807c`
+produced the server fault and server test command reruns. The first
+server fault attempt rejected a valid label lookup in the adapter and
+blocked 79 subsequent histories. The first test-command attempt missed
+an 80 ms lower bound. The successful timing rerun does not erase the
+earlier failure. Each incorporated report was checked against its own
+harness and the complete frozen manifest. This mixed historical audit
+cannot satisfy the single-revision gate.
+
+## Reproduce the current result
+
+Run the [independent selections](../completion.md#iteration) on one
+frozen revision. Keep all reports under the same target directory.
+Then run the following command.
+
+```sh
+scripts/mongodb_container.sh --staged bash scripts/test_mongodb.sh reference-report >reference.json
+```
+
+The auditor reads only `mongodb` and `driver-model` reports. It requires
+all current suite selections and uses the most recent complete selection
+for each, including failed runs. A focused run cannot replace a full
+selection. The complete manifest, harness identity, pinned MongoDB
+binaries, preflight driver version, per-program digests, schedule,
+failure positions, passing rule counts and secondary checks must agree.
+The output omits local paths, raw messages and credential-bearing data.
+Successful report generation means the evidence reconciled. Check the
+per-suite verdicts, failed histories, unchecked steps and source
+decisions before making any claim about behavior.

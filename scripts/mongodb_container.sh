@@ -15,9 +15,10 @@ if [ "${1:-}" = --staged ]; then
   tree=$(git -C "$checkout" write-tree)
   snapshot=$(mktemp -d "${TMPDIR:-/tmp}/mako-mongodb.XXXXXXXX")
   trap 'rm -rf -- "$snapshot"' EXIT
-  printf 'Testing staged tree %s\n' "$tree"
+  printf 'Testing staged tree %s\n' "$tree" >&2
   if [[ "${1:-}" == bash && "${2:-}" == scripts/test_mongodb.sh &&
-        "${3:-}" == run && "${4:-}" == mongodb ]]; then
+        ( ( "${3:-}" == run && "${4:-}" == mongodb ) ||
+          "${3:-}" == driver-model || "${3:-}" == reference-report ) ]]; then
     # The independent product check only needs the harness and its
     # optional Rust observer. No Mako sources or submodules are included.
     git -C "$checkout" archive "$tree" -- scripts/mongodb_in_container.sh scripts/test_mongodb.sh \

@@ -1,0 +1,3957 @@
+{
+  "format": "mongodb-reference-baseline-v1",
+  "server": "8.0.38",
+  "libmongoc": "2.6.1",
+  "specSHA256": "04eb770d7eb641687f7f68792c6c44f34ccecbdc4dcd12420ff1a6a456234261",
+  "manifestSHA256": "134ba458e22979af817ad64c9103de6e790fb0c2e73767bf59ae75eec1467820",
+  "uniqueHistories": 3903,
+  "binaries": {
+    "mongod": "ef7e49b6b3fd6ba2a7214d0592ce073badf8bddbc5e966c83ad5e41dc34af0b2",
+    "mongos": "54be24f88ea683a1b7fc1d2b789370a21fbe0c0101ab406bb3ebc3516a26cb15"
+  },
+  "runs": [
+    {
+      "snapshot": "8f27cfbc8",
+      "harnessSHA256": "188d1bc2c7bcf234b5e15e03d1925fd650cc2e414bd179d3fc84d952f0b22ab4",
+      "suites": [
+        {
+          "reportSHA256": "7dfdd3e617e3d777ad349324e92df403e8dc03b89a98aaf56947be801aaa5976",
+          "target": "mongodb",
+          "suite": "all",
+          "verdict": "failed",
+          "timeUTC": "2026-12-23T03:58:02.093720+00:00",
+          "mandatoryReviews": [
+            "backup.all",
+            "block.release",
+            "calendar.unsigned",
+            "capacity.depth_excess",
+            "capacity.depth_root",
+            "capped.exempt",
+            "catalog.drop_star_array",
+            "chunk.clear_hashed",
+            "client.block_release",
+            "client.chunk_size",
+            "client.fusion",
+            "client.handoff_repeat",
+            "client.id_dotted",
+            "client.logout_denied",
+            "client.occupied",
+            "client.oid_unsigned",
+            "client.pattern_survives",
+            "client.pre_epoch",
+            "client.primary_equal",
+            "client.profiling",
+            "client.quantile_maximum",
+            "client.router_map",
+            "client.session_pattern",
+            "client.single_deviation",
+            "cluster.single",
+            "cluster.standalone",
+            "cluster_catalog.balance",
+            "clustered.count",
+            "convert.binary_identity",
+            "convert.double_edge",
+            "date.pre_epoch",
+            "dedicated.index_first",
+            "dedicated.mapping",
+            "dedicated.range_size",
+            "distribution.owners",
+            "explain.output",
+            "fulltext.aggregation_or",
+            "fusion.stage",
+            "gaps.carry_order",
+            "gaps.empty_target",
+            "gaps.occupied",
+            "geo.exclude_box",
+            "geo.exclude_center",
+            "geo.exclude_polygon",
+            "inspect.background",
+            "jumbo.size",
+            "locks.report",
+            "locks.router",
+            "log.comment",
+            "maint.immediate_stop",
+            "maint.restart",
+            "maint.same",
+            "manual.throttle",
+            "migration.throttle",
+            "numeric.precision",
+            "object.missing_input",
+            "object.read_type",
+            "owner_index.cleanup",
+            "owners.wait_balancer",
+            "placement.compliant",
+            "profile.note",
+            "quantile.maximum",
+            "reshape.collation",
+            "reshape.zone",
+            "route.map",
+            "route.recovered_count",
+            "sample.fraction",
+            "sample.zero",
+            "sampler.ignored",
+            "selection.empty",
+            "session.pattern",
+            "text.legacy_start",
+            "text.replace_pattern",
+            "text.split_null",
+            "text.substring_type",
+            "txn.catalog_automatic",
+            "txn.catalog_recreate",
+            "voter.sync_status",
+            "window.single_deviation"
+          ],
+          "programs": 2884,
+          "scheduled": 3212,
+          "passed": 3065,
+          "failed": 147,
+          "blocked": [],
+          "steps": {
+            "total": 37074,
+            "passed": 36456,
+            "failed": 147,
+            "unconfirmed": 0,
+            "uncheckedAfterFailure": 471,
+            "blocked": 0
+          },
+          "failures": [
+            {
+              "history": "index_removal_star",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 5,
+              "command": "dropIndexes",
+              "obligations": [
+                "catalog.drop_star_array",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "text_agg_or",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 3,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "fulltext.aggregation_or",
+                "stage.match",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "geo_mixed_box",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "find",
+              "obligations": [
+                "cursor.end",
+                "cursor.reply",
+                "find.read",
+                "geo.box",
+                "geo.exclude_box",
+                "geo.within",
+                "query.sort",
+                "wire.body",
+                "wire.bson",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "geo_mixed_center",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "find",
+              "obligations": [
+                "cursor.end",
+                "cursor.reply",
+                "find.read",
+                "geo.circle",
+                "geo.exclude_center",
+                "geo.within",
+                "query.sort",
+                "wire.body",
+                "wire.bson",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "geo_mixed_polygon",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "find",
+              "obligations": [
+                "cursor.end",
+                "cursor.reply",
+                "find.read",
+                "geo.exclude_polygon",
+                "geo.polygon",
+                "geo.within",
+                "query.sort",
+                "wire.body",
+                "wire.bson",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "capped_scan",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 7,
+              "command": "find",
+              "obligations": [
+                "cursor.end",
+                "cursor.reply",
+                "find.read",
+                "query.eq",
+                "wire.body",
+                "wire.bson",
+                "wire.frame",
+                "capped.exempt"
+              ]
+            },
+            {
+              "history": "aggregate-fusion_default",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "cursor.end",
+                "cursor.reply",
+                "fusion.stage",
+                "query.sort",
+                "stage.sort",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-fusion_single",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "cursor.end",
+                "cursor.reply",
+                "fusion.stage",
+                "query.sort",
+                "stage.sort",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-fusion_weight",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "cursor.end",
+                "cursor.reply",
+                "fusion.stage",
+                "fusion.weighted",
+                "query.sort",
+                "stage.limit",
+                "stage.sort",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-fusion_zero",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "cursor.end",
+                "cursor.reply",
+                "fusion.stage",
+                "fusion.weighted",
+                "query.sort",
+                "stage.sort",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-fusion_union",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "cursor.end",
+                "cursor.reply",
+                "fusion.stage",
+                "fusion.weighted",
+                "query.order",
+                "query.sort",
+                "stage.limit",
+                "stage.match",
+                "stage.skip",
+                "stage.sort",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-fusion_scores",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "cursor.end",
+                "cursor.reply",
+                "fusion.score",
+                "fusion.stage",
+                "fusion.weighted",
+                "query.order",
+                "query.sort",
+                "stage.limit",
+                "stage.match",
+                "stage.skip",
+                "stage.sort",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-fusion_details",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "cursor.end",
+                "cursor.reply",
+                "fusion.details",
+                "fusion.stage",
+                "query.sort",
+                "stage.sort",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-fusion_metadata",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "cursor.end",
+                "cursor.reply",
+                "fusion.details",
+                "fusion.metadata",
+                "fusion.stage",
+                "query.sort",
+                "stage.sort",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-random_size_zero",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "sample.zero",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-random_size_fraction",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "sample.fraction",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-nullable_objects",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "cursor.end",
+                "cursor.reply",
+                "expr.getfield",
+                "expr.path",
+                "expr.setfield",
+                "expr.unsetfield",
+                "expr.variables",
+                "object.missing_input",
+                "query.sort",
+                "stage.computed",
+                "stage.project",
+                "stage.sort",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-missing_object",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "cursor.end",
+                "cursor.reply",
+                "expr.getfield",
+                "expr.path",
+                "object.missing_input",
+                "query.sort",
+                "stage.computed",
+                "stage.project",
+                "stage.sort",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-invalid_object_fields",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "expr.getfield",
+                "expr.path",
+                "object.read_type",
+                "query.sort",
+                "stage.computed",
+                "stage.sort",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-invalid_arithmetic",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 4,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "expr.round",
+                "numeric.precision",
+                "query.sort",
+                "stage.computed",
+                "stage.sort",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-round_place_min",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "expr.path",
+                "expr.round",
+                "numeric.precision",
+                "query.sort",
+                "stage.computed",
+                "stage.sort",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-round_place_max",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "expr.path",
+                "expr.round",
+                "numeric.precision",
+                "query.sort",
+                "stage.computed",
+                "stage.sort",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-trunc_place_min",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "expr.path",
+                "expr.trunc",
+                "numeric.precision",
+                "query.sort",
+                "stage.computed",
+                "stage.sort",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-trunc_place_max",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "expr.path",
+                "expr.trunc",
+                "numeric.precision",
+                "query.sort",
+                "stage.computed",
+                "stage.sort",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-percentile_group",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "acc.median",
+                "acc.percentile",
+                "aggregate.read",
+                "cursor.end",
+                "cursor.reply",
+                "expr.path",
+                "quantile.maximum",
+                "query.sort",
+                "stage.group",
+                "stage.sort",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-percentile_group_zero",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "acc.median",
+                "acc.percentile",
+                "aggregate.read",
+                "cursor.end",
+                "cursor.reply",
+                "expr.path",
+                "quantile.maximum",
+                "query.sort",
+                "stage.group",
+                "stage.sort",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-fill_order",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 3,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "gaps.carry_order",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-fill_target",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 4,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "gaps.empty_target",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-dense_occupied",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "cursor.end",
+                "cursor.reply",
+                "gaps.full",
+                "gaps.occupied",
+                "query.sort",
+                "stage.densify",
+                "stage.sort",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-dense_first",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "cursor.end",
+                "cursor.reply",
+                "gaps.full",
+                "gaps.occupied",
+                "stage.densify",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-dense_date_occupied",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "cursor.end",
+                "cursor.reply",
+                "gaps.dates",
+                "gaps.full",
+                "gaps.occupied",
+                "stage.densify",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-window_std_single",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "cursor.end",
+                "cursor.reply",
+                "expr.path",
+                "query.sort",
+                "stage.setwindowfields",
+                "stage.sort",
+                "window.documents",
+                "window.empty",
+                "window.single_deviation",
+                "window.stddevpop",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-dateAdd_pre_epoch",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "calendar.input",
+                "cursor.end",
+                "cursor.reply",
+                "date.amount",
+                "date.clamp",
+                "date.pre_epoch",
+                "expr.dateadd",
+                "expr.path",
+                "query.sort",
+                "stage.computed",
+                "stage.project",
+                "stage.sort",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-dateAdd_pre_epoch_zero",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "calendar.input",
+                "cursor.end",
+                "cursor.reply",
+                "date.amount",
+                "date.pre_epoch",
+                "expr.dateadd",
+                "expr.path",
+                "query.sort",
+                "stage.computed",
+                "stage.project",
+                "stage.sort",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-dateSubtract_pre_epoch",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "calendar.input",
+                "cursor.end",
+                "cursor.reply",
+                "date.amount",
+                "date.clamp",
+                "date.pre_epoch",
+                "expr.datesubtract",
+                "expr.path",
+                "query.sort",
+                "stage.computed",
+                "stage.project",
+                "stage.sort",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-dateSubtract_pre_epoch_zero",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "calendar.input",
+                "cursor.end",
+                "cursor.reply",
+                "date.amount",
+                "date.pre_epoch",
+                "expr.datesubtract",
+                "expr.path",
+                "query.sort",
+                "stage.computed",
+                "stage.project",
+                "stage.sort",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-id_math_add",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "calendar.objectid",
+                "calendar.unsigned",
+                "cursor.end",
+                "cursor.reply",
+                "date.amount",
+                "date.clamp",
+                "expr.dateadd",
+                "expr.path",
+                "query.sort",
+                "stage.computed",
+                "stage.project",
+                "stage.sort",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-id_math_subtract",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "calendar.objectid",
+                "calendar.unsigned",
+                "cursor.end",
+                "cursor.reply",
+                "date.amount",
+                "date.clamp",
+                "expr.datesubtract",
+                "expr.path",
+                "query.sort",
+                "stage.computed",
+                "stage.project",
+                "stage.sort",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-id_math_count",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "calendar.input",
+                "calendar.objectid",
+                "calendar.unsigned",
+                "cursor.end",
+                "cursor.reply",
+                "date.week",
+                "expr.datediff",
+                "expr.path",
+                "query.sort",
+                "stage.computed",
+                "stage.project",
+                "stage.sort",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-id_math_truncate",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "calendar.objectid",
+                "calendar.unsigned",
+                "cursor.end",
+                "cursor.reply",
+                "date.size",
+                "date.week",
+                "expr.datetrunc",
+                "expr.path",
+                "query.sort",
+                "stage.computed",
+                "stage.project",
+                "stage.sort",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-civil_id_parts",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "calendar.objectid",
+                "calendar.unsigned",
+                "cursor.end",
+                "cursor.reply",
+                "expr.datetoparts",
+                "expr.path",
+                "query.sort",
+                "stage.computed",
+                "stage.project",
+                "stage.sort",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-civil_id_format",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "calendar.objectid",
+                "calendar.unsigned",
+                "cursor.end",
+                "cursor.reply",
+                "expr.datetostring",
+                "expr.path",
+                "query.sort",
+                "stage.computed",
+                "stage.project",
+                "stage.sort",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-oid_boundary_convert",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "calendar.objectid",
+                "calendar.unsigned",
+                "convert.numeric_id",
+                "cursor.end",
+                "cursor.reply",
+                "expr.convert",
+                "expr.path",
+                "expr.todate",
+                "query.sort",
+                "stage.computed",
+                "stage.project",
+                "stage.sort",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-oid_boundary_parts",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "calendar.objectid",
+                "calendar.unsigned",
+                "cursor.end",
+                "cursor.reply",
+                "expr.dayofmonth",
+                "expr.dayofweek",
+                "expr.dayofyear",
+                "expr.hour",
+                "expr.isodayofweek",
+                "expr.isoweek",
+                "expr.isoweekyear",
+                "expr.millisecond",
+                "expr.minute",
+                "expr.month",
+                "expr.path",
+                "expr.second",
+                "expr.week",
+                "expr.year",
+                "query.sort",
+                "stage.computed",
+                "stage.project",
+                "stage.sort",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-oid_last_convert",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "calendar.objectid",
+                "calendar.unsigned",
+                "convert.numeric_id",
+                "cursor.end",
+                "cursor.reply",
+                "expr.convert",
+                "expr.path",
+                "expr.todate",
+                "query.sort",
+                "stage.computed",
+                "stage.project",
+                "stage.sort",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-oid_last_parts",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "calendar.objectid",
+                "calendar.unsigned",
+                "cursor.end",
+                "cursor.reply",
+                "expr.dayofmonth",
+                "expr.dayofweek",
+                "expr.dayofyear",
+                "expr.hour",
+                "expr.isodayofweek",
+                "expr.isoweek",
+                "expr.isoweekyear",
+                "expr.millisecond",
+                "expr.minute",
+                "expr.month",
+                "expr.path",
+                "expr.second",
+                "expr.week",
+                "expr.year",
+                "query.sort",
+                "stage.computed",
+                "stage.project",
+                "stage.sort",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-uuid_from_binary",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "convert.binary_identity",
+                "cursor.end",
+                "cursor.reply",
+                "expr.convert",
+                "expr.path",
+                "query.sort",
+                "stage.computed",
+                "stage.project",
+                "stage.sort",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-binary_from_uuid",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "convert.binary_identity",
+                "convert.numeric_id",
+                "cursor.end",
+                "cursor.reply",
+                "expr.convert",
+                "expr.path",
+                "query.sort",
+                "stage.computed",
+                "stage.project",
+                "stage.sort",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-int_positive_double",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "convert.double_edge",
+                "convert.numeric_id",
+                "cursor.end",
+                "cursor.reply",
+                "expr.convert",
+                "expr.path",
+                "expr.toint",
+                "query.sort",
+                "stage.computed",
+                "stage.project",
+                "stage.sort",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-int_negative_double",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "convert.double_edge",
+                "convert.numeric_id",
+                "cursor.end",
+                "cursor.reply",
+                "expr.convert",
+                "expr.path",
+                "expr.toint",
+                "query.sort",
+                "stage.computed",
+                "stage.project",
+                "stage.sort",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-int_guarded",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "convert.double_edge",
+                "convert.fallback",
+                "cursor.end",
+                "cursor.reply",
+                "expr.convert",
+                "expr.path",
+                "expr.toint",
+                "query.sort",
+                "stage.computed",
+                "stage.project",
+                "stage.sort",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-regex_replace",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "cursor.end",
+                "cursor.reply",
+                "expr.path",
+                "expr.replaceone",
+                "query.sort",
+                "stage.computed",
+                "stage.project",
+                "stage.sort",
+                "text.replace_pattern",
+                "wire.body",
+                "wire.frame",
+                "wire.regex"
+              ]
+            },
+            {
+              "history": "aggregate-regex_replace_field",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "cursor.end",
+                "cursor.reply",
+                "expr.cond",
+                "expr.path",
+                "expr.replaceone",
+                "query.sort",
+                "stage.computed",
+                "stage.project",
+                "stage.sort",
+                "text.replace_pattern",
+                "wire.body",
+                "wire.frame",
+                "wire.regex"
+              ]
+            },
+            {
+              "history": "aggregate-bad_split_2",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "expr.path",
+                "expr.split",
+                "query.sort",
+                "stage.computed",
+                "stage.sort",
+                "text.split_null",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-bad_split_3",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "expr.path",
+                "expr.split",
+                "query.sort",
+                "stage.computed",
+                "stage.sort",
+                "text.split_null",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-ascii_negative_start",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "cursor.end",
+                "cursor.reply",
+                "expr.path",
+                "expr.substr",
+                "query.sort",
+                "stage.computed",
+                "stage.project",
+                "stage.sort",
+                "text.legacy_start",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-invalid_substrBytes",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "expr.path",
+                "expr.substrbytes",
+                "query.sort",
+                "stage.computed",
+                "stage.sort",
+                "text.substring_type",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-invalid_substrCP",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "expr.path",
+                "expr.substrcp",
+                "query.sort",
+                "stage.computed",
+                "stage.sort",
+                "text.substring_type",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-empty_array_first",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "cursor.end",
+                "cursor.reply",
+                "expr.first",
+                "expr.path",
+                "query.sort",
+                "selection.empty",
+                "stage.computed",
+                "stage.project",
+                "stage.sort",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "aggregate-empty_array_last",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "aggregate.read",
+                "cursor.end",
+                "cursor.reply",
+                "expr.last",
+                "expr.path",
+                "query.sort",
+                "selection.empty",
+                "stage.computed",
+                "stage.project",
+                "stage.sort",
+                "wire.body",
+                "wire.frame"
+              ]
+            },
+            {
+              "history": "explain_pipeline_output_executionStats",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "explain",
+              "obligations": [
+                "wire.frame",
+                "wire.body",
+                "explain.output"
+              ]
+            },
+            {
+              "history": "explain_pipeline_output_allPlansExecution",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "explain",
+              "obligations": [
+                "wire.frame",
+                "wire.body",
+                "explain.output"
+              ]
+            },
+            {
+              "history": "explain_pipeline_output_default",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "explain",
+              "obligations": [
+                "wire.frame",
+                "wire.body",
+                "explain.output"
+              ]
+            },
+            {
+              "history": "profile_controls",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 1,
+              "command": "profile",
+              "obligations": [
+                "wire.frame",
+                "wire.body",
+                "profile.defaults",
+                "profile.previous",
+                "profile.note",
+                "profile.slow",
+                "profile.rate",
+                "profile.filter"
+              ]
+            },
+            {
+              "history": "profile_included",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 1,
+              "command": "profile",
+              "obligations": [
+                "wire.frame",
+                "wire.body",
+                "profile.defaults",
+                "profile.previous",
+                "profile.note",
+                "profile.slow",
+                "profile.rate",
+                "profile.filter"
+              ]
+            },
+            {
+              "history": "profile_excluded",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 1,
+              "command": "profile",
+              "obligations": [
+                "wire.frame",
+                "wire.body",
+                "profile.defaults",
+                "profile.previous",
+                "profile.note",
+                "profile.slow",
+                "profile.rate",
+                "profile.filter"
+              ]
+            },
+            {
+              "history": "profile_unsampled",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 4,
+              "command": "profile",
+              "obligations": [
+                "wire.frame",
+                "wire.body",
+                "profile.previous",
+                "profile.note",
+                "profile.unset"
+              ]
+            },
+            {
+              "history": "profile_all",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 1,
+              "command": "profile",
+              "obligations": [
+                "wire.frame",
+                "wire.body",
+                "profile.defaults",
+                "profile.previous",
+                "profile.note",
+                "profile.slow",
+                "profile.rate",
+                "profile.filter"
+              ]
+            },
+            {
+              "history": "cluster_standalone_defaultMaxTimeMS",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "setClusterParameter",
+              "obligations": [
+                "wire.frame",
+                "wire.body",
+                "cluster.standalone"
+              ]
+            },
+            {
+              "history": "cluster_standalone_changeStreamOptions",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "setClusterParameter",
+              "obligations": [
+                "wire.frame",
+                "wire.body",
+                "cluster.standalone"
+              ]
+            },
+            {
+              "history": "locks_all",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "currentOp",
+              "obligations": [
+                "wire.frame",
+                "wire.body",
+                "backup.all"
+              ]
+            },
+            {
+              "history": "indexes_maintenance_same_options",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 5,
+              "command": "autoCompact",
+              "obligations": [
+                "wire.frame",
+                "wire.body",
+                "maint.same"
+              ]
+            },
+            {
+              "history": "clustered_products",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 12,
+              "command": "createIndexes",
+              "obligations": [
+                "wire.frame",
+                "wire.body",
+                "catalog.build",
+                "clustered.count"
+              ]
+            },
+            {
+              "history": "clustered_empty_build",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 6,
+              "command": "createIndexes",
+              "obligations": [
+                "wire.frame",
+                "wire.body",
+                "catalog.build",
+                "clustered.count"
+              ]
+            },
+            {
+              "history": "capacity_depth_object",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 5,
+              "command": "update",
+              "obligations": [
+                "wire.body",
+                "wire.frame",
+                "capacity.depth_root"
+              ]
+            },
+            {
+              "history": "capacity_depth_array",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 5,
+              "command": "update",
+              "obligations": [
+                "wire.body",
+                "wire.frame",
+                "capacity.depth_root"
+              ]
+            },
+            {
+              "history": "capacity_depth_object_over",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 5,
+              "command": "update",
+              "obligations": [
+                "wire.body",
+                "wire.frame",
+                "capacity.depth_excess"
+              ]
+            },
+            {
+              "history": "capacity_depth_array_over",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 5,
+              "command": "update",
+              "obligations": [
+                "wire.body",
+                "wire.frame",
+                "capacity.depth_excess"
+              ]
+            },
+            {
+              "history": "capacity_depth_insert_object",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 1,
+              "command": "insert",
+              "obligations": [
+                "wire.body",
+                "wire.frame",
+                "capacity.depth_excess",
+                "wire.sequence"
+              ]
+            },
+            {
+              "history": "capacity_depth_insert_array",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 1,
+              "command": "insert",
+              "obligations": [
+                "wire.body",
+                "wire.frame",
+                "capacity.depth_excess",
+                "wire.sequence"
+              ]
+            },
+            {
+              "history": "capacity_depth_insert_object_empty",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 1,
+              "command": "insert",
+              "obligations": [
+                "wire.body",
+                "wire.frame",
+                "capacity.depth_root",
+                "wire.sequence"
+              ]
+            },
+            {
+              "history": "capacity_depth_insert_array_empty",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 1,
+              "command": "insert",
+              "obligations": [
+                "wire.body",
+                "wire.frame",
+                "capacity.depth_root",
+                "wire.sequence"
+              ]
+            },
+            {
+              "history": "capacity_depth_replacement",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 4,
+              "command": "update",
+              "obligations": [
+                "wire.body",
+                "wire.frame",
+                "capacity.depth_excess"
+              ]
+            },
+            {
+              "history": "capacity_depth_pipeline",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 4,
+              "command": "update",
+              "obligations": [
+                "wire.body",
+                "wire.frame",
+                "capacity.depth_excess"
+              ]
+            },
+            {
+              "history": "internal_diagnostics",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 1,
+              "command": "lockInfo",
+              "obligations": [
+                "wire.frame",
+                "wire.body",
+                "locks.report"
+              ]
+            },
+            {
+              "history": "locks_internal_info",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "lockInfo",
+              "obligations": [
+                "wire.frame",
+                "wire.body",
+                "locks.report",
+                "locks.held"
+              ]
+            },
+            {
+              "history": "index_inspect_background",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 5,
+              "command": "validate",
+              "obligations": [
+                "wire.body",
+                "wire.frame",
+                "inspect.identity",
+                "inspect.healthy",
+                "inspect.background"
+              ]
+            },
+            {
+              "history": "driver-profile_controls",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 1,
+              "command": "profile",
+              "obligations": [
+                "client.monitor",
+                "client.profiling",
+                "client.api_omitted"
+              ]
+            },
+            {
+              "history": "driver-fusion_rank",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "client.aggregate",
+                "client.agg_disk",
+                "client.fusion",
+                "client.agg_batches",
+                "client.monitor",
+                "client.api_omitted"
+              ]
+            },
+            {
+              "history": "driver-fusion_rank_scores",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "client.aggregate",
+                "client.agg_disk",
+                "client.fusion",
+                "client.agg_batches",
+                "client.monitor",
+                "client.api_omitted"
+              ]
+            },
+            {
+              "history": "driver-quantile_acc",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "client.aggregate",
+                "client.agg_disk",
+                "client.agg_batches",
+                "client.monitor",
+                "client.quantile_maximum",
+                "client.api_omitted"
+              ]
+            },
+            {
+              "history": "driver-dense_occupied",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "client.aggregate",
+                "client.agg_disk",
+                "client.agg_batches",
+                "client.monitor",
+                "client.occupied",
+                "client.api_omitted"
+              ]
+            },
+            {
+              "history": "driver-bounded_deviation",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "client.aggregate",
+                "client.agg_disk",
+                "client.agg_batches",
+                "client.monitor",
+                "client.single_deviation",
+                "client.api_omitted"
+              ]
+            },
+            {
+              "history": "driver-pre_epoch",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "client.aggregate",
+                "client.agg_disk",
+                "client.agg_batches",
+                "client.monitor",
+                "client.pre_epoch",
+                "client.api_omitted"
+              ]
+            },
+            {
+              "history": "driver-oid_epoch",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 2,
+              "command": "aggregate",
+              "obligations": [
+                "client.aggregate",
+                "client.agg_disk",
+                "client.agg_batches",
+                "client.monitor",
+                "client.oid_unsigned",
+                "client.api_omitted"
+              ]
+            },
+            {
+              "history": "clustered_products_recovered",
+              "profile": "standalone",
+              "type": "violation",
+              "step": 12,
+              "command": "createIndexes",
+              "obligations": [
+                "wire.frame",
+                "wire.body",
+                "catalog.build",
+                "clustered.count"
+              ]
+            },
+            {
+              "history": "txn-catalog-explicit_commit",
+              "profile": "replica",
+              "type": "violation",
+              "step": 3,
+              "command": "createIndexes",
+              "obligations": [
+                "catalog.build",
+                "wire.body",
+                "wire.frame",
+                "txn.continue",
+                "txn.catalog_build",
+                "txn.catalog_automatic"
+              ]
+            },
+            {
+              "history": "txn-catalog-repeat_commit",
+              "profile": "replica",
+              "type": "violation",
+              "step": 3,
+              "command": "createIndexes",
+              "obligations": [
+                "catalog.build",
+                "wire.body",
+                "wire.frame",
+                "txn.continue",
+                "txn.catalog_build",
+                "txn.catalog_automatic"
+              ]
+            },
+            {
+              "history": "txn-catalog-existing_collection_commit",
+              "profile": "replica",
+              "type": "violation",
+              "step": 4,
+              "command": "create",
+              "obligations": [
+                "catalog.create",
+                "wire.body",
+                "wire.frame",
+                "txn.start",
+                "txn.read_level",
+                "txn.catalog_recreate"
+              ]
+            },
+            {
+              "history": "txn-catalog-explicit_abort",
+              "profile": "replica",
+              "type": "violation",
+              "step": 3,
+              "command": "createIndexes",
+              "obligations": [
+                "catalog.build",
+                "wire.body",
+                "wire.frame",
+                "txn.continue",
+                "txn.catalog_build",
+                "txn.catalog_automatic"
+              ]
+            },
+            {
+              "history": "txn-catalog-repeat_abort",
+              "profile": "replica",
+              "type": "violation",
+              "step": 3,
+              "command": "createIndexes",
+              "obligations": [
+                "catalog.build",
+                "wire.body",
+                "wire.frame",
+                "txn.continue",
+                "txn.catalog_build",
+                "txn.catalog_automatic"
+              ]
+            },
+            {
+              "history": "txn-catalog-existing_collection_abort",
+              "profile": "replica",
+              "type": "violation",
+              "step": 4,
+              "command": "create",
+              "obligations": [
+                "catalog.create",
+                "wire.body",
+                "wire.frame",
+                "txn.start",
+                "txn.read_level",
+                "txn.catalog_recreate"
+              ]
+            },
+            {
+              "history": "sampler_ignore",
+              "profile": "replica",
+              "type": "violation",
+              "step": 3,
+              "command": "configureQueryAnalyzer",
+              "obligations": [
+                "wire.body",
+                "wire.frame",
+                "sampler.ignored"
+              ]
+            },
+            {
+              "history": "sessions-uuid_patterns",
+              "profile": "replica",
+              "type": "violation",
+              "step": 8,
+              "command": "killAllSessionsByPattern",
+              "obligations": [
+                "wire.frame",
+                "wire.body",
+                "session.pattern"
+              ]
+            },
+            {
+              "history": "block_reason",
+              "profile": "replica",
+              "type": "violation",
+              "step": 2,
+              "command": "setUserWriteBlockMode",
+              "obligations": [
+                "wire.frame",
+                "wire.body",
+                "block.release"
+              ]
+            },
+            {
+              "history": "block_conflict",
+              "profile": "replica",
+              "type": "violation",
+              "step": 3,
+              "command": "setUserWriteBlockMode",
+              "obligations": [
+                "wire.frame",
+                "wire.body",
+                "block.release"
+              ]
+            },
+            {
+              "history": "cluster_rejections",
+              "profile": "replica",
+              "type": "violation",
+              "step": 7,
+              "command": "setClusterParameter",
+              "obligations": [
+                "wire.frame",
+                "wire.body",
+                "cluster.single"
+              ]
+            },
+            {
+              "history": "driver-session-uuid",
+              "profile": "replica",
+              "type": "violation",
+              "step": 1,
+              "command": "killAllSessionsByPattern",
+              "obligations": [
+                "client.monitor",
+                "client.session_pattern",
+                "client.api_omitted"
+              ]
+            },
+            {
+              "history": "driver-owner-users-allowed",
+              "profile": "secure-replica",
+              "type": "violation",
+              "step": 28,
+              "command": "getMore",
+              "obligations": [
+                "client.pattern_survives",
+                "client.monitor",
+                "client.owner_session"
+              ]
+            },
+            {
+              "history": "driver-owner-users-different-db",
+              "profile": "secure-replica",
+              "type": "violation",
+              "step": 28,
+              "command": "getMore",
+              "obligations": [
+                "client.pattern_survives",
+                "client.monitor",
+                "client.owner_session"
+              ]
+            },
+            {
+              "history": "driver-owner-roles-allowed",
+              "profile": "secure-replica",
+              "type": "violation",
+              "step": 28,
+              "command": "getMore",
+              "obligations": [
+                "client.pattern_survives",
+                "client.monitor",
+                "client.owner_session"
+              ]
+            },
+            {
+              "history": "driver-owner-roles-different-db",
+              "profile": "secure-replica",
+              "type": "violation",
+              "step": 28,
+              "command": "getMore",
+              "obligations": [
+                "client.pattern_survives",
+                "client.monitor",
+                "client.owner_session"
+              ]
+            },
+            {
+              "history": "driver-block-conflict",
+              "profile": "secure-replica",
+              "type": "violation",
+              "step": 22,
+              "command": "setUserWriteBlockMode",
+              "obligations": [
+                "client.block_release",
+                "client.monitor",
+                "client.secure_direct"
+              ]
+            },
+            {
+              "history": "route_identity",
+              "profile": "router",
+              "type": "violation",
+              "step": 4,
+              "command": "getShardMap",
+              "obligations": [
+                "wire.body",
+                "wire.frame",
+                "route.map"
+              ]
+            },
+            {
+              "history": "place_sizing",
+              "profile": "router",
+              "type": "violation",
+              "step": 4,
+              "command": "balancerCollectionStatus",
+              "obligations": [
+                "wire.body",
+                "wire.frame",
+                "placement.compliant"
+              ]
+            },
+            {
+              "history": "place_balance_flag",
+              "profile": "router",
+              "type": "violation",
+              "step": 5,
+              "command": "balancerCollectionStatus",
+              "obligations": [
+                "wire.body",
+                "wire.frame",
+                "placement.compliant"
+              ]
+            },
+            {
+              "history": "place_catalog_balance",
+              "profile": "router",
+              "type": "violation",
+              "step": 5,
+              "command": "aggregate",
+              "obligations": [
+                "wire.body",
+                "wire.frame",
+                "cluster_catalog.balance"
+              ]
+            },
+            {
+              "history": "place_chunks_hashed",
+              "profile": "router",
+              "type": "violation",
+              "step": 5,
+              "command": "clearJumboFlag",
+              "obligations": [
+                "wire.body",
+                "wire.frame",
+                "chunk.clear_hashed"
+              ]
+            },
+            {
+              "history": "internal_router",
+              "profile": "router",
+              "type": "violation",
+              "step": 2,
+              "command": "lockInfo",
+              "obligations": [
+                "wire.body",
+                "wire.frame",
+                "locks.router"
+              ]
+            },
+            {
+              "history": "driver-router-map",
+              "profile": "router",
+              "type": "adapter-or-transport",
+              "step": 1,
+              "command": "getShardMap",
+              "obligations": [
+                "client.monitor",
+                "client.router",
+                "client.router_map",
+                "client.api_omitted"
+              ]
+            },
+            {
+              "history": "driver-place_client_sizing",
+              "profile": "router",
+              "type": "violation",
+              "step": 4,
+              "command": "balancerCollectionStatus",
+              "obligations": [
+                "client.monitor",
+                "client.placement",
+                "client.chunk_size",
+                "client.api_omitted"
+              ]
+            },
+            {
+              "history": "place_reshard_collation",
+              "profile": "router",
+              "type": "violation",
+              "step": 5,
+              "command": "reshardCollection",
+              "obligations": [
+                "wire.body",
+                "wire.frame",
+                "reshape.collation"
+              ]
+            },
+            {
+              "history": "place_chunks_migration_chunk_concern",
+              "profile": "router",
+              "type": "violation",
+              "step": 11,
+              "command": "moveChunk",
+              "obligations": [
+                "wire.body",
+                "wire.frame",
+                "migration.throttle"
+              ]
+            },
+            {
+              "history": "log-rename",
+              "profile": "log-rename",
+              "type": "violation",
+              "step": 3,
+              "command": "logRotate",
+              "obligations": [
+                "wire.frame",
+                "wire.body",
+                "log.rename",
+                "log.comment"
+              ]
+            },
+            {
+              "history": "log-reopen",
+              "profile": "log-reopen",
+              "type": "violation",
+              "step": 1,
+              "command": "logRotate",
+              "obligations": [
+                "wire.frame",
+                "wire.body",
+                "log.reopen",
+                "log.comment"
+              ]
+            },
+            {
+              "history": "owners_drain_paused",
+              "profile": "two-shards",
+              "type": "violation",
+              "step": 6,
+              "command": "removeShard",
+              "obligations": [
+                "wire.body",
+                "wire.frame",
+                "owners.wait_balancer"
+              ]
+            },
+            {
+              "history": "dedicated_ranges_shared",
+              "profile": "two-shards",
+              "type": "violation",
+              "step": 50,
+              "command": "balancerCollectionStatus",
+              "obligations": [
+                "wire.body",
+                "wire.frame",
+                "dedicated.violation",
+                "dedicated.range_size"
+              ]
+            },
+            {
+              "history": "dedicated_map",
+              "profile": "two-shards",
+              "type": "violation",
+              "step": 4,
+              "command": "getShardMap",
+              "obligations": [
+                "wire.body",
+                "wire.frame",
+                "dedicated.mapping"
+              ]
+            },
+            {
+              "history": "dedicated_first_createIndexes",
+              "profile": "two-shards",
+              "type": "violation",
+              "step": 7,
+              "command": "createIndexes",
+              "obligations": [
+                "wire.body",
+                "wire.frame",
+                "dedicated.create",
+                "dedicated.index_report",
+                "dedicated.index_first"
+              ]
+            },
+            {
+              "history": "jumbo_threshold",
+              "profile": "two-shards",
+              "type": "violation",
+              "step": 10,
+              "command": "balancerCollectionStatus",
+              "obligations": [
+                "wire.body",
+                "wire.frame",
+                "jumbo.imbalance",
+                "jumbo.size"
+              ]
+            },
+            {
+              "history": "partition_distribution_shared",
+              "profile": "two-shards",
+              "type": "violation",
+              "step": 22,
+              "command": "aggregate",
+              "obligations": [
+                "wire.body",
+                "wire.frame",
+                "stats.bson",
+                "distribution.owners"
+              ]
+            },
+            {
+              "history": "partition_distribution_sole",
+              "profile": "two-shards",
+              "type": "violation",
+              "step": 7,
+              "command": "aggregate",
+              "obligations": [
+                "wire.body",
+                "wire.frame",
+                "stats.bson",
+                "distribution.owners"
+              ]
+            },
+            {
+              "history": "partition_distribution_retained",
+              "profile": "two-shards",
+              "type": "violation",
+              "step": 7,
+              "command": "aggregate",
+              "obligations": [
+                "wire.body",
+                "wire.frame",
+                "stats.bson",
+                "distribution.owners"
+              ]
+            },
+            {
+              "history": "admission_throttle_1_0",
+              "profile": "two-shards",
+              "type": "violation",
+              "step": 14,
+              "command": "moveChunk",
+              "obligations": [
+                "wire.body",
+                "wire.frame",
+                "manual.throttle"
+              ]
+            },
+            {
+              "history": "admission_throttle_majority_0",
+              "profile": "two-shards",
+              "type": "violation",
+              "step": 14,
+              "command": "moveChunk",
+              "obligations": [
+                "wire.body",
+                "wire.frame",
+                "manual.throttle"
+              ]
+            },
+            {
+              "history": "owner_drop_star",
+              "profile": "two-shards",
+              "type": "violation",
+              "step": 27,
+              "command": "dropIndexes",
+              "obligations": [
+                "wire.body",
+                "wire.frame",
+                "owner_index.drop",
+                "catalog.drop_star_array"
+              ]
+            },
+            {
+              "history": "partial_index_config_name",
+              "profile": "two-shards",
+              "type": "violation",
+              "step": 27,
+              "command": "dropIndexes",
+              "obligations": [
+                "wire.body",
+                "wire.frame",
+                "owner_index.cleanup"
+              ]
+            },
+            {
+              "history": "partial_index_config_key",
+              "profile": "two-shards",
+              "type": "violation",
+              "step": 27,
+              "command": "dropIndexes",
+              "obligations": [
+                "wire.body",
+                "wire.frame",
+                "owner_index.cleanup"
+              ]
+            },
+            {
+              "history": "partial_index_config_ttl",
+              "profile": "two-shards",
+              "type": "violation",
+              "step": 27,
+              "command": "dropIndexes",
+              "obligations": [
+                "wire.body",
+                "wire.frame",
+                "owner_index.cleanup"
+              ]
+            },
+            {
+              "history": "partial_index_east_name",
+              "profile": "two-shards",
+              "type": "violation",
+              "step": 27,
+              "command": "dropIndexes",
+              "obligations": [
+                "wire.body",
+                "wire.frame",
+                "owner_index.cleanup"
+              ]
+            },
+            {
+              "history": "partial_index_east_key",
+              "profile": "two-shards",
+              "type": "violation",
+              "step": 27,
+              "command": "dropIndexes",
+              "obligations": [
+                "wire.body",
+                "wire.frame",
+                "owner_index.cleanup"
+              ]
+            },
+            {
+              "history": "partial_index_east_ttl",
+              "profile": "two-shards",
+              "type": "violation",
+              "step": 27,
+              "command": "dropIndexes",
+              "obligations": [
+                "wire.body",
+                "wire.frame",
+                "owner_index.cleanup"
+              ]
+            },
+            {
+              "history": "dedicated_ranges_shared_restart",
+              "profile": "two-shards",
+              "type": "violation",
+              "step": 57,
+              "command": "balancerCollectionStatus",
+              "obligations": [
+                "wire.body",
+                "wire.frame",
+                "dedicated.violation",
+                "dedicated.range_size"
+              ]
+            },
+            {
+              "history": "partial_index_config_restart",
+              "profile": "two-shards",
+              "type": "violation",
+              "step": 37,
+              "command": "dropIndexes",
+              "obligations": [
+                "wire.body",
+                "wire.frame",
+                "owner_index.cleanup"
+              ]
+            },
+            {
+              "history": "partial_index_east_restart",
+              "profile": "two-shards",
+              "type": "violation",
+              "step": 37,
+              "command": "dropIndexes",
+              "obligations": [
+                "wire.body",
+                "wire.frame",
+                "owner_index.cleanup"
+              ]
+            },
+            {
+              "history": "driver-txn_pair_config_save_lose_send_switch",
+              "profile": "two-shard-routers",
+              "type": "violation",
+              "step": 32,
+              "command": "commitTransaction",
+              "obligations": [
+                "client.txn_repeat",
+                "client.monitor",
+                "client.transfer_handoff",
+                "client.router_finish",
+                "client.transfer_decision",
+                "client.commit_refresh",
+                "client.handoff_repeat",
+                "client.api_omitted"
+              ]
+            },
+            {
+              "history": "driver-txn_pair_east_save_lose_send_switch",
+              "profile": "two-shard-routers",
+              "type": "violation",
+              "step": 32,
+              "command": "commitTransaction",
+              "obligations": [
+                "client.txn_repeat",
+                "client.monitor",
+                "client.transfer_handoff",
+                "client.router_finish",
+                "client.transfer_decision",
+                "client.commit_refresh",
+                "client.handoff_repeat",
+                "client.api_omitted"
+              ]
+            }
+          ],
+          "probes": {
+            "publishedExamples": {
+              "checked": 10,
+              "matched": 10
+            },
+            "sourceReviews": {
+              "checked": 47,
+              "matched": 6
+            },
+            "publishedChecks": {
+              "checked": 0,
+              "matched": 0
+            }
+          },
+          "offlineTests": 1696,
+          "publishedExamples": [
+            {
+              "history": "driver-cb_published_bulkWrite-arrayFilters_0",
+              "matched": true,
+              "path": "/tests/0/operations/0/expectResult",
+              "rule": "client.collection_example_choice",
+              "step": 15,
+              "suite": "crud/unified/bulkWrite-arrayFilters.json"
+            },
+            {
+              "history": "driver-cb_published_bulkWrite-arrayFilters_0",
+              "matched": true,
+              "path": "/tests/0/outcome/0",
+              "rule": "client.collection_example_choice",
+              "step": 18,
+              "suite": "crud/unified/bulkWrite-arrayFilters.json"
+            },
+            {
+              "history": "driver-snapshot_program_1",
+              "matched": true,
+              "path": "/tests/1/operations/2/expectResult",
+              "rule": "client.snapshot_example",
+              "step": 9,
+              "suite": "sessions/unified/snapshot-sessions.json"
+            },
+            {
+              "history": "driver-snapshot_program_1",
+              "matched": true,
+              "path": "/tests/1/operations/4/expectResult",
+              "rule": "client.snapshot_example",
+              "step": 12,
+              "suite": "sessions/unified/snapshot-sessions.json"
+            },
+            {
+              "history": "driver-snapshot_program_1",
+              "matched": true,
+              "path": "/tests/1/operations/6/expectResult",
+              "rule": "client.snapshot_example",
+              "step": 15,
+              "suite": "sessions/unified/snapshot-sessions.json"
+            },
+            {
+              "history": "driver-snapshot_program_8",
+              "matched": true,
+              "path": "/tests/8/operations/0/expectResult",
+              "rule": "client.snapshot_example",
+              "step": 4,
+              "suite": "sessions/unified/snapshot-sessions.json"
+            },
+            {
+              "history": "driver-snapshot_program_8",
+              "matched": true,
+              "path": "/tests/8/operations/4/expectResult",
+              "rule": "client.snapshot_example",
+              "step": 11,
+              "suite": "sessions/unified/snapshot-sessions.json"
+            },
+            {
+              "history": "driver-snapshot_program_8",
+              "matched": true,
+              "path": "/tests/8/operations/5/expectResult",
+              "rule": "client.snapshot_example",
+              "step": 13,
+              "suite": "sessions/unified/snapshot-sessions.json"
+            },
+            {
+              "history": "driver-snapshot_program_8",
+              "matched": true,
+              "path": "/tests/8/operations/6/expectResult",
+              "rule": "client.snapshot_example",
+              "step": 15,
+              "suite": "sessions/unified/snapshot-sessions.json"
+            },
+            {
+              "history": "driver-snapshot_program_9",
+              "matched": true,
+              "path": "/tests/9/operations/6/expectResult",
+              "rule": "client.snapshot_example",
+              "step": 15,
+              "suite": "sessions/unified/snapshot-sessions.json"
+            }
+          ],
+          "sourceReviews": [
+            {
+              "history": "indexes_cache_populated",
+              "matched": false,
+              "rule": "cache.version",
+              "step": 4
+            },
+            {
+              "history": "indexes_cache_populated",
+              "matched": false,
+              "rule": "cache.version",
+              "step": 6
+            },
+            {
+              "history": "indexes_cache_populated",
+              "matched": false,
+              "rule": "cache.version",
+              "step": 10
+            },
+            {
+              "history": "indexes_cache_populated",
+              "matched": false,
+              "rule": "cache.version",
+              "step": 12
+            },
+            {
+              "history": "indexes_cache_populated",
+              "matched": false,
+              "rule": "cache.version",
+              "step": 17
+            },
+            {
+              "history": "indexes_cache_populated",
+              "matched": false,
+              "rule": "cache.version",
+              "step": 19
+            },
+            {
+              "history": "views_unbounded",
+              "matched": false,
+              "rule": "view.single_accept",
+              "step": 3
+            },
+            {
+              "history": "views_natural",
+              "matched": false,
+              "rule": "view.natural",
+              "step": 3
+            },
+            {
+              "history": "aggregate-one_covariance",
+              "matched": false,
+              "rule": "window.covariance_single",
+              "step": 2
+            },
+            {
+              "history": "aggregate-uuid_null",
+              "matched": true,
+              "rule": "convert.uuid_default",
+              "step": 2
+            },
+            {
+              "history": "aggregate-trim_units",
+              "matched": false,
+              "rule": "text.trim_characters",
+              "step": 2
+            },
+            {
+              "history": "aggregate-negative_byte_start",
+              "matched": true,
+              "rule": "text.negative_error",
+              "step": 2
+            },
+            {
+              "history": "output_merge_keepExisting_discard",
+              "matched": false,
+              "rule": "merge.inert_accept",
+              "step": 3
+            },
+            {
+              "history": "stable-options",
+              "matched": false,
+              "rule": "api.required",
+              "step": 6
+            },
+            {
+              "history": "stable-options",
+              "matched": false,
+              "rule": "api.required",
+              "step": 7
+            },
+            {
+              "history": "stable-options",
+              "matched": false,
+              "rule": "api.required",
+              "step": 8
+            },
+            {
+              "history": "stable-options",
+              "matched": false,
+              "rule": "api.required",
+              "step": 9
+            },
+            {
+              "history": "diagnostic_host_scope",
+              "matched": false,
+              "rule": "diagnostic.host_scope",
+              "step": 1
+            },
+            {
+              "history": "metadata_sparse",
+              "matched": false,
+              "rule": "metadata.sparse",
+              "step": 2
+            },
+            {
+              "history": "metadata_sparse",
+              "matched": false,
+              "rule": "metadata.sparse",
+              "step": 3
+            },
+            {
+              "history": "profile_invalid",
+              "matched": false,
+              "rule": "profile.level",
+              "step": 6
+            },
+            {
+              "history": "script_dynamic",
+              "matched": false,
+              "rule": "script.scalar_init",
+              "step": 2
+            },
+            {
+              "history": "script_dynamic",
+              "matched": false,
+              "rule": "script.scalar_init",
+              "step": 3
+            },
+            {
+              "history": "sampler_spelling",
+              "matched": true,
+              "rule": "sampler.ns_example",
+              "step": 2
+            },
+            {
+              "history": "defaults_initial",
+              "matched": false,
+              "rule": "defaults.omission",
+              "step": 1
+            },
+            {
+              "history": "defaults_initial",
+              "matched": false,
+              "rule": "defaults.omission",
+              "step": 2
+            },
+            {
+              "history": "defaults_initial",
+              "matched": false,
+              "rule": "defaults.omission",
+              "step": 3
+            },
+            {
+              "history": "defaults_changes",
+              "matched": false,
+              "rule": "defaults.omission",
+              "step": 17
+            },
+            {
+              "history": "defaults_operation",
+              "matched": false,
+              "rule": "defaults.omission",
+              "step": 2
+            },
+            {
+              "history": "oplog_edge",
+              "matched": true,
+              "rule": "oplog.inclusive",
+              "step": 2
+            },
+            {
+              "history": "oplog_edge",
+              "matched": true,
+              "rule": "oplog.inclusive",
+              "step": 3
+            },
+            {
+              "history": "sessions-snapshot_read_limit_explicit_find",
+              "matched": false,
+              "rule": "read_limit.wait",
+              "step": 6
+            },
+            {
+              "history": "sessions-snapshot_read_limit_default_find",
+              "matched": false,
+              "rule": "read_limit.wait",
+              "step": 6
+            },
+            {
+              "history": "sessions-snapshot_read_limit_explicit_aggregate",
+              "matched": false,
+              "rule": "read_limit.wait",
+              "step": 6
+            },
+            {
+              "history": "sessions-snapshot_read_limit_default_aggregate",
+              "matched": false,
+              "rule": "read_limit.wait",
+              "step": 6
+            },
+            {
+              "history": "sessions-snapshot_read_limit_explicit_distinct",
+              "matched": false,
+              "rule": "read_limit.wait",
+              "step": 6
+            },
+            {
+              "history": "sessions-snapshot_read_limit_default_distinct",
+              "matched": false,
+              "rule": "read_limit.wait",
+              "step": 6
+            },
+            {
+              "history": "sessions-snapshot_read_limit_override_find",
+              "matched": false,
+              "rule": "read_limit.wait",
+              "step": 6
+            },
+            {
+              "history": "timer_default_find",
+              "matched": false,
+              "rule": "read_limit.default",
+              "step": 8
+            },
+            {
+              "history": "timer_default_aggregate",
+              "matched": false,
+              "rule": "read_limit.default",
+              "step": 8
+            },
+            {
+              "history": "timer_default_distinct",
+              "matched": false,
+              "rule": "read_limit.default",
+              "step": 8
+            },
+            {
+              "history": "timer_default_count",
+              "matched": false,
+              "rule": "read_limit.default",
+              "step": 8
+            },
+            {
+              "history": "oplog_restart",
+              "matched": false,
+              "rule": "oplog.persist",
+              "step": 4
+            },
+            {
+              "history": "oplog_flush_restart",
+              "matched": true,
+              "rule": "oplog.persist",
+              "step": 5
+            },
+            {
+              "history": "place_no_zones",
+              "matched": false,
+              "rule": "placement.rollback",
+              "step": 3
+            },
+            {
+              "history": "place_no_zones",
+              "matched": false,
+              "rule": "placement.rollback",
+              "step": 5
+            },
+            {
+              "history": "place_zone_range",
+              "matched": false,
+              "rule": "placement.rollback",
+              "step": 3
+            }
+          ]
+        },
+        {
+          "reportSHA256": "e1c2a98b9482055902798d45092d0479babcc8764ca9a02894f614286d7aa59f",
+          "target": "mongodb",
+          "suite": "router-faults",
+          "verdict": "passed",
+          "timeUTC": "2026-12-23T03:59:12.660103+00:00",
+          "mandatoryReviews": [],
+          "programs": 63,
+          "scheduled": 63,
+          "passed": 63,
+          "failed": 0,
+          "blocked": [],
+          "steps": {
+            "total": 970,
+            "passed": 970,
+            "failed": 0,
+            "unconfirmed": 0,
+            "uncheckedAfterFailure": 0,
+            "blocked": 0
+          },
+          "failures": [],
+          "probes": {
+            "publishedExamples": {
+              "checked": 0,
+              "matched": 0
+            },
+            "sourceReviews": {
+              "checked": 0,
+              "matched": 0
+            },
+            "publishedChecks": {
+              "checked": 0,
+              "matched": 0
+            }
+          },
+          "offlineTests": 1696
+        },
+        {
+          "reportSHA256": "29788a4aea854306bcc7a90d86f4ae8679df0cc21ab6d1ae592823f22febc966",
+          "target": "mongodb",
+          "suite": "discovery-faults",
+          "verdict": "passed",
+          "timeUTC": "2026-12-23T03:59:12.377817+00:00",
+          "mandatoryReviews": [],
+          "programs": 28,
+          "scheduled": 28,
+          "passed": 28,
+          "failed": 0,
+          "blocked": [],
+          "steps": {
+            "total": 387,
+            "passed": 387,
+            "failed": 0,
+            "unconfirmed": 0,
+            "uncheckedAfterFailure": 0,
+            "blocked": 0
+          },
+          "failures": [],
+          "probes": {
+            "publishedExamples": {
+              "checked": 0,
+              "matched": 0
+            },
+            "sourceReviews": {
+              "checked": 0,
+              "matched": 0
+            },
+            "publishedChecks": {
+              "checked": 0,
+              "matched": 0
+            }
+          },
+          "offlineTests": 1696
+        },
+        {
+          "reportSHA256": "b0d9cab7def130b1f680575d32c36714e4e82449297976f9150ae136bd1b29db",
+          "target": "mongodb",
+          "suite": "pool-faults",
+          "verdict": "passed",
+          "timeUTC": "2026-12-23T03:59:13.018819+00:00",
+          "mandatoryReviews": [],
+          "programs": 19,
+          "scheduled": 24,
+          "passed": 24,
+          "failed": 0,
+          "blocked": [],
+          "steps": {
+            "total": 195,
+            "passed": 195,
+            "failed": 0,
+            "unconfirmed": 0,
+            "uncheckedAfterFailure": 0,
+            "blocked": 0
+          },
+          "failures": [],
+          "probes": {
+            "publishedExamples": {
+              "checked": 0,
+              "matched": 0
+            },
+            "sourceReviews": {
+              "checked": 0,
+              "matched": 0
+            },
+            "publishedChecks": {
+              "checked": 0,
+              "matched": 0
+            }
+          },
+          "offlineTests": 1696
+        },
+        {
+          "reportSHA256": "873564aeca88af97a7d71769f60250af14addab8b2f77407a65cc4f20a044915",
+          "target": "mongodb",
+          "suite": "pool-events",
+          "verdict": "source-review",
+          "timeUTC": "2026-12-23T03:59:44.224476+00:00",
+          "mandatoryReviews": [
+            "client.pool_election"
+          ],
+          "programs": 31,
+          "scheduled": 37,
+          "passed": 37,
+          "failed": 0,
+          "blocked": [],
+          "steps": {
+            "total": 76,
+            "passed": 76,
+            "failed": 0,
+            "unconfirmed": 0,
+            "uncheckedAfterFailure": 0,
+            "blocked": 0
+          },
+          "failures": [],
+          "probes": {
+            "publishedExamples": {
+              "checked": 0,
+              "matched": 0
+            },
+            "sourceReviews": {
+              "checked": 0,
+              "matched": 0
+            },
+            "publishedChecks": {
+              "checked": 0,
+              "matched": 0
+            }
+          },
+          "offlineTests": 1696
+        },
+        {
+          "reportSHA256": "cd27c298e65d41cdb358c5ddfd9adb1f006be9a04c6d14e02d1697eb75710682",
+          "target": "mongodb",
+          "suite": "driver-helpers",
+          "verdict": "passed",
+          "timeUTC": "2026-12-23T03:59:45.298423+00:00",
+          "mandatoryReviews": [],
+          "programs": 40,
+          "scheduled": 67,
+          "passed": 67,
+          "failed": 0,
+          "blocked": [],
+          "steps": {
+            "total": 769,
+            "passed": 769,
+            "failed": 0,
+            "unconfirmed": 0,
+            "uncheckedAfterFailure": 0,
+            "blocked": 0
+          },
+          "failures": [],
+          "probes": {
+            "publishedExamples": {
+              "checked": 0,
+              "matched": 0
+            },
+            "sourceReviews": {
+              "checked": 0,
+              "matched": 0
+            },
+            "publishedChecks": {
+              "checked": 0,
+              "matched": 0
+            }
+          },
+          "offlineTests": 1696
+        },
+        {
+          "reportSHA256": "7ffa161b0e57cd191775968b17de71fca62dd6138ecb9a44f75c45c3a511bf57",
+          "target": "driver-model",
+          "suite": "local",
+          "verdict": "passed",
+          "timeUTC": "2026-12-23T03:57:57.087083+00:00",
+          "mandatoryReviews": [],
+          "programs": 18,
+          "passed": 18,
+          "failed": 0,
+          "failures": []
+        },
+        {
+          "reportSHA256": "ca9895e28f570d3ca1380657e5eaaf65c9ed3f2a9f2531e11af07a5684a0ffd4",
+          "target": "driver-model",
+          "suite": "driver-runtime",
+          "verdict": "passed",
+          "timeUTC": "2026-12-23T03:57:57.329336+00:00",
+          "mandatoryReviews": [],
+          "programs": 1,
+          "passed": 1,
+          "failed": 0,
+          "failures": []
+        },
+        {
+          "reportSHA256": "ccb5f1aa343fd138fc25dcce40bff593bba842f0b598b9ed0040ea4b7283d640",
+          "target": "driver-model",
+          "suite": "log-settings",
+          "verdict": "passed",
+          "timeUTC": "2026-12-23T03:57:57.339181+00:00",
+          "mandatoryReviews": [],
+          "programs": 9,
+          "passed": 9,
+          "failed": 0,
+          "failures": []
+        },
+        {
+          "reportSHA256": "e7d23e56407fd6bc1118c5bbd07fd2ffcb485ea454d6dd14b30229b518a12fcb",
+          "target": "driver-model",
+          "suite": "uri-parser",
+          "verdict": "failed",
+          "timeUTC": "2026-12-23T03:57:57.443924+00:00",
+          "mandatoryReviews": [
+            "client.uri_exception_canonical",
+            "client.uri_exception_dotted",
+            "client.uri_exception_eager",
+            "client.uri_exception_negative"
+          ],
+          "programs": 313,
+          "passed": 277,
+          "failed": 36,
+          "failures": [
+            {
+              "history": "uri_auth_legacy_connection-string_6",
+              "rules": [
+                "client.uri_credential",
+                "client.uri_dispose",
+                "client.uri_exception_canonical",
+                "client.uri_original",
+                "client.uri_parse",
+                "client.uri_properties"
+              ]
+            },
+            {
+              "history": "uri_auth_legacy_connection-string_7",
+              "rules": [
+                "client.uri_credential",
+                "client.uri_dispose",
+                "client.uri_exception_canonical",
+                "client.uri_original",
+                "client.uri_parse",
+                "client.uri_properties"
+              ]
+            },
+            {
+              "history": "uri_auth_legacy_connection-string_8",
+              "rules": [
+                "client.uri_credential",
+                "client.uri_dispose",
+                "client.uri_exception_canonical",
+                "client.uri_original",
+                "client.uri_parse",
+                "client.uri_properties"
+              ]
+            },
+            {
+              "history": "uri_connection_uri_valid-auth_13",
+              "rules": [
+                "client.uri_auth_options",
+                "client.uri_credential",
+                "client.uri_dispose",
+                "client.uri_exception_canonical",
+                "client.uri_hosts",
+                "client.uri_original",
+                "client.uri_parse",
+                "client.uri_properties"
+              ]
+            },
+            {
+              "history": "uri_connection_uri_valid-db-with-dotted-name_0",
+              "rules": [
+                "client.uri_credential",
+                "client.uri_dispose",
+                "client.uri_exception_dotted",
+                "client.uri_hosts",
+                "client.uri_original",
+                "client.uri_parse"
+              ]
+            },
+            {
+              "history": "uri_connection_uri_valid-db-with-dotted-name_1",
+              "rules": [
+                "client.uri_credential",
+                "client.uri_dispose",
+                "client.uri_exception_dotted",
+                "client.uri_hosts",
+                "client.uri_original",
+                "client.uri_parse"
+              ]
+            },
+            {
+              "history": "uri_connection_uri_valid-db-with-dotted-name_2",
+              "rules": [
+                "client.uri_credential",
+                "client.uri_dispose",
+                "client.uri_exception_dotted",
+                "client.uri_hosts",
+                "client.uri_original",
+                "client.uri_parse"
+              ]
+            },
+            {
+              "history": "uri_connection_uri_valid-db-with-dotted-name_3",
+              "rules": [
+                "client.uri_credential",
+                "client.uri_dispose",
+                "client.uri_exception_dotted",
+                "client.uri_hosts",
+                "client.uri_original",
+                "client.uri_parse"
+              ]
+            },
+            {
+              "history": "uri_uri-options_auth-options_0",
+              "rules": [
+                "client.uri_auth_options",
+                "client.uri_dispose",
+                "client.uri_exception_canonical",
+                "client.uri_original",
+                "client.uri_parse",
+                "client.uri_properties"
+              ]
+            },
+            {
+              "history": "uri_uri-options_compression-options_2",
+              "rules": [
+                "client.uri_dispose",
+                "client.uri_exception_eager",
+                "client.uri_original",
+                "client.uri_parse"
+              ]
+            },
+            {
+              "history": "uri_uri-options_compression-options_3",
+              "rules": [
+                "client.uri_dispose",
+                "client.uri_exception_eager",
+                "client.uri_original",
+                "client.uri_parse"
+              ]
+            },
+            {
+              "history": "uri_uri-options_compression-options_4",
+              "rules": [
+                "client.uri_dispose",
+                "client.uri_exception_eager",
+                "client.uri_original",
+                "client.uri_parse"
+              ]
+            },
+            {
+              "history": "uri_uri-options_concern-options_3",
+              "rules": [
+                "client.uri_dispose",
+                "client.uri_exception_eager",
+                "client.uri_original",
+                "client.uri_parse"
+              ]
+            },
+            {
+              "history": "uri_uri-options_concern-options_4",
+              "rules": [
+                "client.uri_dispose",
+                "client.uri_exception_eager",
+                "client.uri_original",
+                "client.uri_parse"
+              ]
+            },
+            {
+              "history": "uri_uri-options_concern-options_5",
+              "rules": [
+                "client.uri_dispose",
+                "client.uri_exception_eager",
+                "client.uri_original",
+                "client.uri_parse"
+              ]
+            },
+            {
+              "history": "uri_uri-options_connection-options_1",
+              "rules": [
+                "client.uri_dispose",
+                "client.uri_exception_eager",
+                "client.uri_original",
+                "client.uri_parse"
+              ]
+            },
+            {
+              "history": "uri_uri-options_connection-options_10",
+              "rules": [
+                "client.uri_dispose",
+                "client.uri_exception_eager",
+                "client.uri_original",
+                "client.uri_parse"
+              ]
+            },
+            {
+              "history": "uri_uri-options_connection-options_11",
+              "rules": [
+                "client.uri_dispose",
+                "client.uri_exception_negative",
+                "client.uri_original",
+                "client.uri_parse"
+              ]
+            },
+            {
+              "history": "uri_uri-options_connection-options_16",
+              "rules": [
+                "client.uri_dispose",
+                "client.uri_exception_eager",
+                "client.uri_original",
+                "client.uri_parse"
+              ]
+            },
+            {
+              "history": "uri_uri-options_connection-options_2",
+              "rules": [
+                "client.uri_dispose",
+                "client.uri_exception_negative",
+                "client.uri_original",
+                "client.uri_parse"
+              ]
+            },
+            {
+              "history": "uri_uri-options_connection-options_3",
+              "rules": [
+                "client.uri_dispose",
+                "client.uri_exception_eager",
+                "client.uri_original",
+                "client.uri_parse"
+              ]
+            },
+            {
+              "history": "uri_uri-options_connection-options_4",
+              "rules": [
+                "client.uri_dispose",
+                "client.uri_exception_eager",
+                "client.uri_original",
+                "client.uri_parse"
+              ]
+            },
+            {
+              "history": "uri_uri-options_connection-options_5",
+              "rules": [
+                "client.uri_dispose",
+                "client.uri_exception_eager",
+                "client.uri_original",
+                "client.uri_parse"
+              ]
+            },
+            {
+              "history": "uri_uri-options_connection-options_6",
+              "rules": [
+                "client.uri_dispose",
+                "client.uri_exception_negative",
+                "client.uri_original",
+                "client.uri_parse"
+              ]
+            },
+            {
+              "history": "uri_uri-options_connection-options_7",
+              "rules": [
+                "client.uri_dispose",
+                "client.uri_exception_eager",
+                "client.uri_original",
+                "client.uri_parse"
+              ]
+            },
+            {
+              "history": "uri_uri-options_connection-options_8",
+              "rules": [
+                "client.uri_dispose",
+                "client.uri_exception_eager",
+                "client.uri_original",
+                "client.uri_parse"
+              ]
+            },
+            {
+              "history": "uri_uri-options_connection-options_9",
+              "rules": [
+                "client.uri_dispose",
+                "client.uri_exception_negative",
+                "client.uri_original",
+                "client.uri_parse"
+              ]
+            },
+            {
+              "history": "uri_uri-options_read-preference-options_3",
+              "rules": [
+                "client.uri_dispose",
+                "client.uri_exception_eager",
+                "client.uri_original",
+                "client.uri_parse"
+              ]
+            },
+            {
+              "history": "uri_uri-options_read-preference-options_4",
+              "rules": [
+                "client.uri_dispose",
+                "client.uri_exception_eager",
+                "client.uri_original",
+                "client.uri_parse"
+              ]
+            },
+            {
+              "history": "uri_uri-options_sdam-options_3",
+              "rules": [
+                "client.uri_dispose",
+                "client.uri_exception_eager",
+                "client.uri_original",
+                "client.uri_parse"
+              ]
+            },
+            {
+              "history": "uri_uri-options_single-threaded-options_1",
+              "rules": [
+                "client.uri_dispose",
+                "client.uri_exception_eager",
+                "client.uri_original",
+                "client.uri_parse"
+              ]
+            },
+            {
+              "history": "uri_uri-options_srv-options_3",
+              "rules": [
+                "client.uri_dispose",
+                "client.uri_exception_eager",
+                "client.uri_original",
+                "client.uri_parse"
+              ]
+            },
+            {
+              "history": "uri_uri-options_srv-options_4",
+              "rules": [
+                "client.uri_dispose",
+                "client.uri_exception_eager",
+                "client.uri_original",
+                "client.uri_parse"
+              ]
+            },
+            {
+              "history": "uri_uri-options_tls-options_2",
+              "rules": [
+                "client.uri_dispose",
+                "client.uri_exception_eager",
+                "client.uri_original",
+                "client.uri_parse"
+              ]
+            },
+            {
+              "history": "uri_uri-options_tls-options_5",
+              "rules": [
+                "client.uri_dispose",
+                "client.uri_exception_eager",
+                "client.uri_original",
+                "client.uri_parse"
+              ]
+            },
+            {
+              "history": "uri_uri-options_tls-options_7",
+              "rules": [
+                "client.uri_dispose",
+                "client.uri_exception_eager",
+                "client.uri_original",
+                "client.uri_parse"
+              ]
+            }
+          ]
+        },
+        {
+          "reportSHA256": "3ca9ad6e06c76ec1a75312986553809f0148e1e910f47894cbd985094e9c9653",
+          "target": "driver-model",
+          "suite": "uri-settings",
+          "verdict": "passed",
+          "timeUTC": "2026-12-23T03:57:59.922659+00:00",
+          "mandatoryReviews": [],
+          "programs": 88,
+          "passed": 88,
+          "failed": 0,
+          "failures": []
+        },
+        {
+          "reportSHA256": "c540081cc4c95f66fc5991fe2f185859bbdfa4419c3709b21cd8b3538eaf8119",
+          "target": "driver-model",
+          "suite": "socket-calls",
+          "verdict": "source-review",
+          "timeUTC": "2026-12-23T03:58:00.625987+00:00",
+          "mandatoryReviews": [
+            "client.socket_pair"
+          ],
+          "programs": 8,
+          "passed": 8,
+          "failed": 0,
+          "failures": []
+        },
+        {
+          "reportSHA256": "2439f236f2e83740f6f7665ba2f5fc12818f971a89a4f722b0b64c52dfc91636",
+          "target": "driver-model",
+          "suite": "tls-streams",
+          "verdict": "source-review",
+          "timeUTC": "2026-12-23T03:58:00.751838+00:00",
+          "mandatoryReviews": [
+            "client.socket_pair"
+          ],
+          "programs": 8,
+          "passed": 8,
+          "failed": 0,
+          "failures": []
+        },
+        {
+          "reportSHA256": "a4ff1e9b2f1344669daa6825fcce6f6a3a4f86c359580261d4d434aa17735ef7",
+          "target": "driver-model",
+          "suite": "insert_many",
+          "verdict": "failed",
+          "timeUTC": "2026-12-23T03:58:01.676976+00:00",
+          "mandatoryReviews": [
+            "client.split_stop"
+          ],
+          "programs": 12,
+          "passed": 9,
+          "failed": 3,
+          "failures": [
+            {
+              "history": "ordered_at_100000",
+              "rules": [
+                "client.split_count",
+                "client.split_errors",
+                "client.split_events",
+                "client.split_stop"
+              ]
+            },
+            {
+              "history": "ordered_first",
+              "rules": [
+                "client.split_count",
+                "client.split_errors",
+                "client.split_events",
+                "client.split_stop"
+              ]
+            },
+            {
+              "history": "ordered_middle",
+              "rules": [
+                "client.split_count",
+                "client.split_errors",
+                "client.split_events",
+                "client.split_stop"
+              ]
+            }
+          ]
+        },
+        {
+          "reportSHA256": "896f32c41fd0f3cc3cadf15cd52d0931a4dc1ab3b3ebf2b8109710d65db4558d",
+          "target": "driver-model",
+          "suite": "exhaust",
+          "verdict": "failed",
+          "timeUTC": "2026-12-23T03:58:04.633799+00:00",
+          "mandatoryReviews": [
+            "client.exhaust_flag"
+          ],
+          "programs": 9,
+          "passed": 8,
+          "failed": 1,
+          "failures": [
+            {
+              "history": "exhaust_find_flag",
+              "rules": [
+                "client.exhaust_flag"
+              ]
+            }
+          ]
+        },
+        {
+          "reportSHA256": "fb42f7a47cbfbe8dddcd780c5864fa096eca68f896717cedac8c6641ba418c52",
+          "target": "driver-model",
+          "suite": "api",
+          "verdict": "passed",
+          "timeUTC": "2026-12-23T03:58:05.128497+00:00",
+          "mandatoryReviews": [],
+          "programs": 10,
+          "passed": 10,
+          "failed": 0,
+          "failures": []
+        },
+        {
+          "reportSHA256": "2b21421da1aa7f13acd974c7b521174a0636bd910e4148a3f72b87521c1a5ed7",
+          "target": "driver-model",
+          "suite": "metadata",
+          "verdict": "failed",
+          "timeUTC": "2026-12-23T03:58:05.307674+00:00",
+          "mandatoryReviews": [
+            "client.metadata_alignment",
+            "client.metadata_late",
+            "client.metadata_tuple"
+          ],
+          "programs": 8,
+          "passed": 5,
+          "failed": 3,
+          "failures": [
+            {
+              "history": "metadata_late_name",
+              "rules": [
+                "client.metadata_late"
+              ]
+            },
+            {
+              "history": "metadata_tuple",
+              "rules": [
+                "client.metadata_tuple"
+              ]
+            },
+            {
+              "history": "metadata_version_slot",
+              "rules": [
+                "client.metadata_alignment"
+              ]
+            }
+          ]
+        },
+        {
+          "reportSHA256": "344e0565d56c95e1d28e0438c6779991e0b63abde72f0a5656cdf441e13b53bc",
+          "target": "driver-model",
+          "suite": "visibility",
+          "verdict": "passed",
+          "timeUTC": "2026-12-23T03:58:05.452818+00:00",
+          "mandatoryReviews": [],
+          "programs": 9,
+          "passed": 9,
+          "failed": 0,
+          "failures": []
+        },
+        {
+          "reportSHA256": "c1ccb052a9d4f60279b097c845824591e55ae2f66cde5ae92f22a2b06b00e5e1",
+          "target": "driver-model",
+          "suite": "log-redaction",
+          "verdict": "passed",
+          "timeUTC": "2026-12-23T03:58:05.617595+00:00",
+          "mandatoryReviews": [],
+          "programs": 14,
+          "passed": 14,
+          "failed": 0,
+          "failures": []
+        },
+        {
+          "reportSHA256": "88ff9dfa00ae556dd6058143b23de7915902f94c27204755854d587ea9400176",
+          "target": "driver-model",
+          "suite": "selection-outage",
+          "verdict": "passed",
+          "timeUTC": "2026-12-23T03:58:05.873982+00:00",
+          "mandatoryReviews": [],
+          "programs": 4,
+          "passed": 4,
+          "failed": 0,
+          "failures": []
+        },
+        {
+          "reportSHA256": "88e8f44d56a9d628fcab9d3009796f8c06940b9c13ce815ac439f047c64fd084",
+          "target": "driver-model",
+          "suite": "heartbeat-outage",
+          "verdict": "passed",
+          "timeUTC": "2026-12-23T03:58:13.935093+00:00",
+          "mandatoryReviews": [],
+          "programs": 3,
+          "passed": 3,
+          "failed": 0,
+          "failures": []
+        },
+        {
+          "reportSHA256": "7881efba2d5d2f6312797989d92334adb8f38743a684c7842ca51e2ad3090a55",
+          "target": "driver-model",
+          "suite": "concern-events",
+          "verdict": "passed",
+          "timeUTC": "2026-12-23T03:58:14.000681+00:00",
+          "mandatoryReviews": [],
+          "programs": 1,
+          "passed": 1,
+          "failed": 0,
+          "failures": []
+        },
+        {
+          "reportSHA256": "1f0a1041717c63e3aba80ffc97137599e7e110d63e82923b144d2e4bbc802f71",
+          "target": "driver-model",
+          "suite": "implicit-reads",
+          "verdict": "passed",
+          "timeUTC": "2026-12-23T03:58:14.519740+00:00",
+          "mandatoryReviews": [],
+          "programs": 5,
+          "passed": 5,
+          "failed": 0,
+          "failures": []
+        },
+        {
+          "reportSHA256": "a8f4e32673d84034f8002984b999524443899d02aea0133ac8d2b0674b477928",
+          "target": "driver-model",
+          "suite": "count",
+          "verdict": "passed",
+          "timeUTC": "2026-12-23T03:58:16.115123+00:00",
+          "mandatoryReviews": [],
+          "programs": 2,
+          "passed": 2,
+          "failed": 0,
+          "failures": []
+        },
+        {
+          "reportSHA256": "25a27b18b6e83ca517db042dc7d865754a6aa80507b698b95b8e06a377480ae1",
+          "target": "driver-model",
+          "suite": "bulk-errors",
+          "verdict": "passed",
+          "timeUTC": "2026-12-23T03:58:16.150821+00:00",
+          "mandatoryReviews": [],
+          "programs": 3,
+          "passed": 3,
+          "failed": 0,
+          "failures": []
+        },
+        {
+          "reportSHA256": "4874eb536e170fe9977637c7f6c33785bb217fb5b594b855ac511f0f5ee2fe9c",
+          "target": "driver-model",
+          "suite": "write-errors",
+          "verdict": "passed",
+          "timeUTC": "2026-12-23T03:58:16.205259+00:00",
+          "mandatoryReviews": [],
+          "programs": 4,
+          "passed": 4,
+          "failed": 0,
+          "failures": []
+        },
+        {
+          "reportSHA256": "505084e39ac84c7bbde9935c4ca72865ae0c57bb85d0a6ceb9fc8a1ead2d7b31",
+          "target": "driver-model",
+          "suite": "error-api",
+          "verdict": "failed",
+          "timeUTC": "2026-12-23T03:58:16.277377+00:00",
+          "mandatoryReviews": [
+            "client.legacy_write_error"
+          ],
+          "programs": 2,
+          "passed": 1,
+          "failed": 1,
+          "failures": [
+            {
+              "history": "peer_error_api_1",
+              "rules": [
+                "client.legacy_write_error"
+              ]
+            }
+          ]
+        },
+        {
+          "reportSHA256": "fa9cd7b1fe6d195332211a03559b2d0d5ca2ed808c5ac37524d7e89f7814c41f",
+          "target": "driver-model",
+          "suite": "grid-removal",
+          "verdict": "failed",
+          "timeUTC": "2026-12-23T03:58:16.317422+00:00",
+          "mandatoryReviews": [
+            "client.grid_multiple_ids"
+          ],
+          "programs": 3,
+          "passed": 2,
+          "failed": 1,
+          "failures": [
+            {
+              "history": "peer_grid_remove_3",
+              "rules": [
+                "client.grid_multiple_ids"
+              ]
+            }
+          ]
+        },
+        {
+          "reportSHA256": "c6ea9a692390cc5d3eb77b78d903c9b8c980c142f06ddfaa8b767c15f4cc10b8",
+          "target": "driver-model",
+          "suite": "grid-status",
+          "verdict": "failed",
+          "timeUTC": "2026-12-23T03:58:16.873854+00:00",
+          "mandatoryReviews": [
+            "client.grid_status_close",
+            "client.grid_status_flush"
+          ],
+          "programs": 2,
+          "passed": 0,
+          "failed": 2,
+          "failures": [
+            {
+              "history": "peer_grid_status_close",
+              "rules": [
+                "client.grid_status_close"
+              ]
+            },
+            {
+              "history": "peer_grid_status_flush",
+              "rules": [
+                "client.grid_status_flush"
+              ]
+            }
+          ]
+        },
+        {
+          "reportSHA256": "db10c829cc5cb7b8bf730fd5286c6c9bd2c2bd66646b53287336b877f7e7c742",
+          "target": "driver-model",
+          "suite": "grid-write",
+          "verdict": "failed",
+          "timeUTC": "2026-12-23T03:58:16.912361+00:00",
+          "mandatoryReviews": [
+            "client.grid_short_write"
+          ],
+          "programs": 4,
+          "passed": 1,
+          "failed": 3,
+          "failures": [
+            {
+              "history": "peer_grid_write_257_255",
+              "rules": [
+                "client.grid_short_write"
+              ]
+            },
+            {
+              "history": "peer_grid_write_513_1",
+              "rules": [
+                "client.grid_short_write"
+              ]
+            },
+            {
+              "history": "peer_grid_write_5_2",
+              "rules": [
+                "client.grid_short_write"
+              ]
+            }
+          ]
+        },
+        {
+          "reportSHA256": "03f52c8ebed5449beb9623e5633fdd6c76d7d7088906ea6af5447c3d13c7efdc",
+          "target": "driver-model",
+          "suite": "grid-reject",
+          "verdict": "failed",
+          "timeUTC": "2026-12-23T03:58:16.985934+00:00",
+          "mandatoryReviews": [
+            "client.grid_peer_write"
+          ],
+          "programs": 4,
+          "passed": 1,
+          "failed": 3,
+          "failures": [
+            {
+              "history": "peer_grid_reject_0",
+              "rules": [
+                "client.grid_peer_write"
+              ]
+            },
+            {
+              "history": "peer_grid_reject_1",
+              "rules": [
+                "client.grid_peer_write"
+              ]
+            },
+            {
+              "history": "peer_grid_reject_3",
+              "rules": [
+                "client.grid_peer_write"
+              ]
+            }
+          ]
+        },
+        {
+          "reportSHA256": "c464da799460e31b2314d2f4718fdbd57df82fe0b41708369e525df7e662e529",
+          "target": "driver-model",
+          "suite": "silent-hints",
+          "verdict": "passed",
+          "timeUTC": "2026-12-23T03:58:17.062282+00:00",
+          "mandatoryReviews": [],
+          "programs": 26,
+          "passed": 26,
+          "failed": 0,
+          "failures": []
+        },
+        {
+          "reportSHA256": "ff236e635f36083b433ae8ccc2d71869392705bc05b395a566709a9d5cca980c",
+          "target": "driver-model",
+          "suite": "commit",
+          "verdict": "passed",
+          "timeUTC": "2026-12-23T03:58:17.529971+00:00",
+          "mandatoryReviews": [],
+          "programs": 9,
+          "passed": 9,
+          "failed": 0,
+          "failures": []
+        }
+      ]
+    },
+    {
+      "snapshot": "ea504807c",
+      "harnessSHA256": "9fe758c5db88c412b1d71445995b51d68acf6ae790b6e02acaa38a83d139d480",
+      "suites": [
+        {
+          "reportSHA256": "e9cfec4e52fc4ad3cee4e059f80f344b556a6388eb06e72388e146caa4485312",
+          "target": "mongodb",
+          "suite": "server-faults",
+          "verdict": "failed",
+          "timeUTC": "2026-12-23T04:03:36.473636+00:00",
+          "mandatoryReviews": [
+            "client.fault_insert_entries"
+          ],
+          "programs": 273,
+          "scheduled": 273,
+          "passed": 272,
+          "failed": 1,
+          "blocked": [],
+          "steps": {
+            "total": 2387,
+            "passed": 2386,
+            "failed": 1,
+            "unconfirmed": 0,
+            "uncheckedAfterFailure": 0,
+            "blocked": 0
+          },
+          "failures": [
+            {
+              "history": "native-driver-published_retry_insertmany_2",
+              "profile": "test-replica",
+              "type": "violation",
+              "step": 6,
+              "command": "configureFailPoint",
+              "obligations": [
+                "client.fault_control",
+                "client.fault_actor",
+                "client.fault_insert_entries"
+              ]
+            }
+          ],
+          "probes": {
+            "publishedExamples": {
+              "checked": 0,
+              "matched": 0
+            },
+            "sourceReviews": {
+              "checked": 0,
+              "matched": 0
+            },
+            "publishedChecks": {
+              "checked": 0,
+              "matched": 0
+            }
+          },
+          "offlineTests": 1697
+        },
+        {
+          "reportSHA256": "290c4d33932d9aedd63c4c4c37254a1ebdc738c6aafd1ec49976c3d87d702ddf",
+          "target": "mongodb",
+          "suite": "failpoints",
+          "verdict": "passed",
+          "timeUTC": "2026-12-23T04:03:36.467299+00:00",
+          "mandatoryReviews": [],
+          "programs": 14,
+          "scheduled": 14,
+          "passed": 14,
+          "failed": 0,
+          "blocked": [],
+          "steps": {
+            "total": 85,
+            "passed": 85,
+            "failed": 0,
+            "unconfirmed": 0,
+            "uncheckedAfterFailure": 0,
+            "blocked": 0
+          },
+          "failures": [],
+          "probes": {
+            "publishedExamples": {
+              "checked": 0,
+              "matched": 0
+            },
+            "sourceReviews": {
+              "checked": 0,
+              "matched": 0
+            },
+            "publishedChecks": {
+              "checked": 0,
+              "matched": 0
+            }
+          },
+          "offlineTests": 1697
+        }
+      ]
+    }
+  ]
+}
