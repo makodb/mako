@@ -115,5 +115,9 @@ def history():
     steps.extend(verify(p))
     steps.append(replace(action, rules=(*WIRE, "recover.retry")))
     steps.extend(verify(p))
+    # Exercise the documented request after a real failed operation
+    # and failover. The preceding checks establish automatic cleanup.
+    steps.append(route(routing.admin("recover.manual", {"cleanupReshardCollection": p.ns}, ok())))
+    steps.extend(verify(p))
     steps.append(route(redistribution.toggle(True)))
     return History(NAME, tuple(steps), replica.VOTERS)

@@ -19,8 +19,8 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(denied, active)
         self.assertEqual(len(active), 158)
         other = {k for k in denied if not rows[k]["outcomes"].get("ok")}
-        self.assertEqual(other, {"cleanupReshardCollection", "logApplicationMessage", "getAuditConfig",
-                                 "setAuditConfig", "shutdown"})
+        self.assertEqual(other, {"logApplicationMessage", "getAuditConfig", "setAuditConfig", "shutdown"})
+        self.assertEqual(rows["cleanupReshardCollection"]["outcomes"]["ok"], 1)
         self.assertEqual(matrix.outcome(OneOf((fail(26), fail(73)))), "error")
         self.assertEqual(matrix.outcome(OneOf((ok(), fail(73)))), "alternative")
 

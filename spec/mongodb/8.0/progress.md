@@ -8638,6 +8638,21 @@ No metadata was inserted into the catalog by the fixture, and this run
 gives no credit for the separate manual cleanup command. There are now
 51 selections in a complete audit.
 
+**Manual request after automatic recovery** (`b26da8700ef09c32`,
+5,816 histories). Freeze six checks before and after an administrative
+`cleanupReshardCollection` on the original namespace following the donor
+failure and primary change. The second group depends only on the
+preexisting source identity. It can run even if the command reply
+violates the prediction. Update the command matrix to require this
+positive case.
+
+Both seeds agreed, 2,143 offline tests passed and MongoDB 8.0.38 passed
+all 50 steps in `reshard-recovery`. The catalog, records and shard key
+remained intact. This establishes command acceptance after recovery
+and does not demonstrate that the command removed stranded metadata.
+Of 158 active commands, 154 now require a success and a command error.
+The remaining four have a process exit or an Enterprise prerequisite.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

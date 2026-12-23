@@ -96,8 +96,11 @@ histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-a
 is the current inventory of claims and gaps.
 
 **Full compatibility remains unverified.** The [command inventory](../../spec/mongodb/8.0/coverage.md#command-obligations)
-has a required success for 153 of 161 pages. Four have rejection cases
-only and three describe removed commands. `shutdown` checks a clean
+has a required success for 154 of 161 pages. The three audit commands
+have rejection cases only in Community and three commands were removed.
+`cleanupReshardCollection` succeeded after automatic recovery from an
+actual donor failure and election. Proving the removal of retained
+metadata requires a separate precondition. `shutdown` checks a clean
 process exit. [Shard key analysis](../../spec/mongodb/8.0/interface.md#candidate-shard-key-measurements)
 has separate raw BSON, C driver and published shell method histories.
 Keep option semantics and operating conditions open even where every
@@ -121,7 +124,7 @@ checks select 633 and isolated checks select the other 134. Two
 deprecated hints remain in the headers without symbols. Track
 argument forms and results separately from those counts.
 
-On contract `e80209186bf0d73f`, all 910 ordinary 8.0 candidates and 148 conditional
+On contract `b26da8700ef09c32`, all 910 ordinary 8.0 candidates and 148 conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server

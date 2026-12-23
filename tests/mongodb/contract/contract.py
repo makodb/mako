@@ -1372,7 +1372,7 @@ def validate(plans, rules, layer="wire"):
                next(iter(s.request["command"]), None) in restricted for s in plan.steps):
             allowed = ((restricted_admin.anonymous(), restricted_admin.malformed(), *oplog_replay.histories(),
                         concern_options.standalone("applyOps"), *catalog_storage.temporary(),
-                        operational_options.replay(), operational_options.sharding())
+                        operational_options.replay(), operational_options.sharding(), reshard_recovery.history())
                        if layer == "wire"
                        else (restricted_admin.reader(),))
             from contract_export import canonical, term as encode

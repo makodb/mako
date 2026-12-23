@@ -92,6 +92,22 @@ class Recovery(unittest.TestCase):
                 with self.assertRaises(Violation):
                     verify({**row, **delta})
 
+    def test_manual_cleanup_separate_from_automatic_removal(self):
+        plan = recovery.history()
+        i, = [i for i, s in enumerate(plan.steps) if s.command == "cleanupReshardCollection"]
+        actual = plan.steps[i]
+        retry = next(s for s in plan.steps if "recover.retry" in s.rules)
+        self.assertEqual(actual.via, "router")
+        self.assertEqual(actual.request, {"cleanupReshardCollection": retry.request["reshardCollection"],
+                                          "$db": "admin"})
+        self.assertEqual([s.command for s in plan.steps[i - 6:i]],
+                         ["find", "find", "find", "find", "listCollections", "find"])
+        self.assertEqual(plan.steps[i - 6:i], plan.steps[i + 1:i + 7])
+        self.assertTrue(run.independent_tail(plan, i + 1))
+        changed = replace(plan, steps=plan.steps[:-1])
+        self.assertFalse(run.independent_tail(changed, i + 1))
+        self.assertFalse(run.independent_tail(plan, i))
+
     def test_control_always_uses_the_original_member_after_role_change(self):
         with patch("voter_target.targets.available_port", side_effect=range(21000, 21006)):
             group = voter_target.RecoveryGroup("mongodb", None, None)

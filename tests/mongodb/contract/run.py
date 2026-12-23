@@ -207,6 +207,10 @@ def independent_tail(plan, index):
                 and any(same_pattern(p, plan) for p in fail_points.histories() if p.name == plan.name))
     if "owners.wait_balancer" in step.rules:
         return same_pattern(plan, owners.drain(paused=True))
+    if "recover.manual" in step.rules:
+        # Catalog and document reads refer only to the original source.
+        # They remain valid after either answer to the cleanup request.
+        return same_pattern(plan, reshard_recovery.history())
     if plan.name == "strict_primary":
         # The query has no reply-derived parameters. On two shards,
         # the same destination is valid from either possible owner.
