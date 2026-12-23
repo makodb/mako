@@ -8469,6 +8469,34 @@ valid cancellation. Search management requires silence on the private
 service for rejected commands and a checked request on acceptance.
 The resulting receipts establish no hosted indexing or ranking result.
 
+### Strict command exclusions and advertised API metadata
+
+Contract `3fa7735353ea69a3` has 5,739 distinct histories and 120/131
+command exclusion checks. The manual and release test independently
+define the strict command predicate. The [movePrimary declaration](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/s/request_types/move_primary.idl#L49-L60)
+specifies no API version for the router command. Check the
+[advertised versions](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/version_api_list_commands_verification.js#L10-L18)
+separately from command acceptance and catalog effects. Check both
+version arrays for find and serverStatus, every present command's
+declared versions and the subset constraint for deprecated versions.
+
+In the original two-shard run, strict movePrimary unexpectedly
+succeeded and masked 42 subsequent steps. Three independent repeats
+found the same acceptance and changed owner. On a further repeat the
+router advertised empty version arrays for this command. The new
+`strict_primary` history keeps an empty database on two eligible
+shards. The ownership read is unconditional. The ordinary move to
+the destination is valid under either ownership, as independently
+tested for the same-destination controls. Recheck the final owner.
+No observed value enters the request or expected result.
+
+All 2,099 offline tests passed. MongoDB 8.0.38 passed 15/16 scheduled
+histories and 228/230 steps in `api-exclusions`. The two failed steps
+were strict acceptance (3) and changed ownership (4). Both failures
+are retained. No subsequent step was lost. The separate public
+getShardMap key uniqueness check disagreed. The metadata checks and
+the independent range and chunk migrations passed.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

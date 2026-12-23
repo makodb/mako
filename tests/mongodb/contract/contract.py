@@ -150,7 +150,7 @@ from mongo80.bulk import histories as bulk_histories
 from mongo80.bulk_client import histories as bulk_client_histories
 from mongo80.aggregate_cases import histories as aggregate_histories
 from mongo80.atomic_client import histories as atomic_client_histories
-from mongo80 import api_continuations
+from mongo80 import api_continuations, api_exclusions
 from mongo80.stable import histories as stable_histories
 from mongo80 import capped, configured, database_hash, diagnostics, explain, logging, metadata, profiling, range_size
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
@@ -566,7 +566,7 @@ def replica_restarts():
 @cache
 def cluster_maintenance():
     return (routing_admin.registration(), routing_admin.dedicated(), owners.bootstrap(),
-            migration_fields.destination(),
+            migration_fields.destination(), api_exclusions.cluster(),
             command_aliases.remove(),
             owners.drain(), owners.drain(paused=True), *dedicated.histories(), *dedicated.recovery(),
             *dedicated_load.histories(), *dedicated_load.recovery(),
@@ -584,6 +584,7 @@ def paired_schedules(layer):
     if layer == "wire":
         return (*owners.histories(), owners.recovery(), *dedicated.histories(), *dedicated.recovery(),
                 concern_options.primary(pair=True), collection_move.move(cancel=True, admission=True),
+                api_exclusions.cluster(), api_exclusions.primary(),
                 *dedicated_load.histories(), *dedicated_load.recovery(),
                 *dedicated_ranges.histories(), *dedicated_ranges.recovery(),
                 *dedicated_auto.histories(), *dedicated_auto.recovery(),
@@ -1508,7 +1509,7 @@ def validate(plans, rules, layer="wire"):
                     or not marked and not forwarded and not single_primary and not plan.name.startswith("prepared_")
                     and plan.name != replica.ROUTER_INIT and step.command != "shardingState"
                     and plan not in (routing_admin.refresh("member", True), routing_admin.cleanup(),
-                                     routing_admin.cleanup_ordinary())
+                                     routing_admin.cleanup_ordinary(), api_exclusions.router())
                     and plan not in bucket_rewrites.histories() and plan not in sample_markers.original_cases()
                     and plan not in placement_versions.histories() and plan not in participant_options.histories()
                     and plan not in shared_arguments.histories()):
@@ -2228,6 +2229,9 @@ def _suites():
     plans.extend(admission_wire)
     operational_wire = list(operational_options.histories())
     plans.extend(operational_wire)
+    api_exclusion_wire = list(api_exclusions.histories(sources.rows("commands"), stable_list,
+                                                      sources.rows("declarations")))
+    plans.extend(api_exclusion_wire)
     split_owners = partitions.histories()
     plans.extend(split_owners)
     index_diagnostics = metadata_indexes.histories()
@@ -3073,6 +3077,7 @@ def _suites():
             concern_rejections.SUITE: concern_rejections_wire,
             admission.SUITE: admission_wire,
             operational_options.SUITE: operational_wire,
+            api_exclusions.SUITE: api_exclusion_wire,
             api_continuations.SUITE: continuations,
             api_continuations.COMMANDS: [*strict_commands, certificate_users.versioned(), *concern_rejections_wire],
             "replica": rs + [shape_restart, *log_restarts, parameter_restart]

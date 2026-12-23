@@ -109,6 +109,7 @@ def command_line():
                                           "interrupt", "cache", "query-settings", "concern", "write-concern-options",
                                           "concern-rejections", "command-admission", "defaults", "replica",
                                           "api-continuations", "api-commands", "operational-options",
+                                          "api-exclusions",
                                           "topology", "oplog", "sessions", "session-access", "write-block", "profiling",
                                           "cluster-parameters", "read-limits", "router", "placement", "ranges",
                                           "refinement",

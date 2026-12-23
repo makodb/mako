@@ -23,7 +23,7 @@ from mongo80 import balanced, balanced_logs, key_vault, lb_programs, oidc, query
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
 from mongo80 import driver_helpers, index_cleanup, retention, transfer_handoff, transfer_restart
-from mongo80 import cursor_outage_client, oplog
+from mongo80 import api_exclusions, cursor_outage_client, oplog
 from mongo80.client import ComparedCall, PublishedCall
 from mongo80.terms import InterruptCommit, ProcessExit, Step, Violation, check, fail, same_pattern
 from sources import CACHE, C_DRIVER
@@ -206,6 +206,10 @@ def independent_tail(plan, index):
                 and any(same_pattern(p, plan) for p in fail_points.histories() if p.name == plan.name))
     if "owners.wait_balancer" in step.rules:
         return same_pattern(plan, owners.drain(paused=True))
+    if plan.name == "strict_primary":
+        # The query has no reply-derived parameters. On two shards,
+        # the same destination is valid from either possible owner.
+        return index in (3, 4) and same_pattern(plan, api_exclusions.primary())
     if plan.profile in rotation.MODES:
         return ("log.comment" in step.rules and index == len(plan.steps) - 1
                 and any(same_pattern(plan, p) for p in rotation.histories()))
