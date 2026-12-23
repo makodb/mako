@@ -1,17 +1,42 @@
-"""Literal storage names, including the isolated embedded identifier question."""
+"""Literal storage names and restrictions within the document identifier."""
 
 from dataclasses import replace
 
 from . import collection_bulk
 from .atomic_client import AtomicClient
-from .client import Client, example_call
-from .terms import Contains, IfPresent, Kind, require
+from .client import Client, ComparedCall, example_call
+from .terms import Contains, History, IfPresent, Kind, Long, Number, Step, ok, require
 
 
 SUFFIX = "-dots_and_dollars"
 METHODS = ("insertOne", "insertMany", "replaceOne", "updateOne", "updateMany",
            "findOneAndReplace", "findOneAndUpdate")
 BULK = ("insertOne", "replaceOne", "updateOne", "updateMany")
+
+
+def identifier_fields():
+    """A subdocument called _id is special only at the top level."""
+    for name, identifier, extra, reject in (
+            ("dot", {"a.b": 1}, {}, False),
+            ("dollar", {"$b": 1}, {}, True),
+            ("sibling", {"a": 1, "$b": 1}, {}, True),
+            ("deep", {"a": {"$b": 1}}, {"x": 1}, True),
+            ("inner", 1, {"a": {"_id": {"$b": 1}}}, False),
+            ("ordinary", 1, {"$valid": 1, "a": {"a.b": 1}}, False)):
+        document = {"_id": identifier, **extra}
+        collection = "field_" + name
+        insert = {"insert": collection, "documents": [document], "$db": "contract"}
+        read = {"find": collection, "filter": {}, "$db": "contract"}
+        rules = ("wire.frame", "wire.body", "wire.bson", "stored.fields")
+        if reject:
+            item = Contains({"index": Number(0, True), "code": Number(52, True), "errmsg": Kind.NONEMPTY})
+            result = Contains({"ok": Number(1), "n": Number(0, True), "writeErrors": [item]},
+                              ("writeConcernError",))
+        else:
+            result = ok(n=Number(1, True))
+        data = ok(cursor=Contains({"ns": "contract." + collection, "id": Long(0),
+                                   "firstBatch": [] if reject else [document]}))
+        yield History("identifier_" + name, (Step(rules, insert, result), Step(rules, read, data)))
 
 
 def embedded_id(c, document):
@@ -24,8 +49,8 @@ def embedded_id(c, document):
     cmd = {"insert": c.collection, "documents": [document]}
     args = {"document": document}
     if key.startswith("$"):
-        issue = Contains({"domain": "server", "code": Kind.POSITIVE, "message": Kind.NONEMPTY})
-        item = Contains({"index": 0, "code": Kind.POSITIVE, "errmsg": Kind.NONEMPTY})
+        issue = Contains({"domain": "server", "code": Number(52, True), "message": Kind.NONEMPTY})
+        item = Contains({"index": 0, "code": Number(52, True), "errmsg": Kind.NONEMPTY})
         reply = Contains({"insertedCount": 0, "writeErrors": [item]}, ("insertedId",))
         c.call("insert_one", args, ("client.id_dollar",), [cmd], success=False, error=issue, reply=reply)
         rows, rule = [], "client.id_dollar"
@@ -35,6 +60,14 @@ def embedded_id(c, document):
         rows, rule = [document], "client.id_dotted"
     c.call("find_with_opts", {"filter": {}, "opts": {}}, ("client.find", rule),
            [{"find": c.collection, "filter": {}}], rows=rows)
+    if rule == "client.id_dotted":
+        item = Contains({"index": 0, "code": Kind.POSITIVE, "errmsg": Kind.NONEMPTY})
+        issue = Contains({"domain": "server", "code": Kind.POSITIVE, "message": Kind.NONEMPTY})
+        failure = Contains({"insertedCount": 0, "writeErrors": [item]}, ("insertedId",))
+        public = (Contains({"success": False, "error": issue, "reply": failure}),
+                  Contains({"success": True, "rows": []}, ("error",)))
+        c.calls = [ComparedCall.alongside(call, "client.id_restriction", check)
+                   for call, check in zip(c.calls, public, strict=True)]
     return c.finish()
 
 

@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `ecd41b579658b4d5`. Regenerate with `coverage --matrix`.
+Snapshot `8d600b1536112aa7`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 147 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -40,7 +40,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | secure | 19 | 0 | 30 | 0 | 0 | 210 | 0 | 170 | 0 |
 | secure-replica | 29 | 0 | 2 | 0 | 0 | 793 | 0 | 546 | 0 |
 | session-store | 10 | 1 | 44 | 0 | 0 | 36 | 0 | 16 | 0 |
-| standalone | 1713 | 28 | 5820 | 6 | 1 | 8303 | 3230 | 3899 | 0 |
+| standalone | 1719 | 28 | 5832 | 6 | 1 | 8303 | 3230 | 3899 | 0 |
 | tls-files | 4 | 0 | 22 | 0 | 0 | 0 | 0 | 0 | 0 |
 | two-routers | 76 | 0 | 68 | 0 | 0 | 925 | 86 | 395 | 0 |
 | two-shard-routers | 7 | 0 | 22 | 0 | 0 | 228 | 0 | 102 | 0 |
@@ -49,7 +49,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 
 ### Source questions
 
-Of 117 original questions, 102 have [recorded decisions](reviews.json) and 15 remain open. 0 new questions are open. A decision identifies the applicable rule. Its live result is recorded separately.
+Of 117 original questions, 105 have [recorded decisions](reviews.json) and 12 remain open. 0 new questions are open. A decision identifies the applicable rule. Its live result is recorded separately.
 
 - `api.required` has 4 independent public checks alongside `api.missing`. The manual gives InvalidOptions (72) for true flags without apiVersion. The 8.0.38 parameter tests require 4886600. Check the numeric release error, the public error and the absence of effects independently.
 - `backup.all` has 2 independent public checks alongside `backup.all_filtered`. The index build helper selects one operation by ID with $all true and the raw tenant command selects only inserts. Apply the filter to the expanded inventory. Retain the manual override prediction for the unused namespace and for absent inserts.
@@ -61,6 +61,7 @@ Of 117 original questions, 102 have [recorded decisions](reviews.json) and 15 re
 - `catalog.drop_star_array` has 12 independent public checks alongside `catalog.wildcard_effect`. Only a scalar wildcard has documented remove-all semantics. The array rule and the rollback test require IndexNotFound for a missing name. Retain that requirement and verify the catalog even after a contrary success. Check both orders on the standalone, two owners and the router. No authority establishes a special array position.
 - `client.block_release` has 1 independent public check alongside `client.block_mismatch`. The same reason requirement applies to the monitored command. Preserve the published omission claim and prove that ordinary writes stay blocked until a matching release, after which exactly one update takes effect.
 - `client.chunk_size` has 5 independent public checks alongside `client.range_size`. The generic C command exposes the server reply. Require the exact numeric MiB value through the C interface and retain the documented integer encoding as an independent test.
+- `client.id_restriction` has 2 independent public checks alongside `client.id_dotted`. The server field-name assertions and the driver's insertOne example both admit the literal dotted identifier. The general restrictions still predict an item error. Score both the failure and empty collection predictions independently. Check the direct, nested and non-identifier dollar cases separately.
 - `client.pattern_survives` has 6 independent public checks alongside `client.owner_closed`. In the release IDL users and roles carry impersonation context. A pattern with neither an lsid nor a uid has no identity restriction. Verify both cursor errors, preserve the manual survival checks and separately require a scoped kill by account uid with a different-database control.
 - `client.profiling` has 1 independent public check alongside `client.profile_result`. On simple commands preserve the published no-note interpretation as a comparison. Verify transmission, success and prior settings including the release note on each affected reply.
 - `client.router_map` has 1 independent public check alongside `client.router_addresses`. The field name restriction applies even if two roles have identical mappings. Retain the unique-name requirement and flag every duplicate. Validate the exact graph independently on all original name and value pairs, without converting repeated names to a dictionary.
@@ -127,8 +128,6 @@ Of 117 original questions, 102 have [recorded decisions](reviews.json) and 15 re
 - `window.covariance_single` has 1 independent public check alongside `window.covariancepop`. The window tests and worked example require numeric zero for a single population pair and null for the sample. Retain the shared note's null prediction for the population as a separate check.
 - `window.single_deviation` has 2 independent public checks alongside `window.removable_zero`. The removable accumulator asserts int32 zeros in its typed test vectors while the classic test uses a double. Keep the double comparison and isolate both plans with runtime controls and explain.
 - `client.handoff_repeat` remains mandatory during review. After automatic recovery on a replacement router, the independent source check rejected a later commit with code 251. The driver must retain the latest recovery document, even if empty. Keep success and exactly-once effects mandatory while reviewing repeated recovery on this path.
-- `client.id_dotted` remains mandatory during review. The 8.0 field-name restrictions prohibit periods under _id. The C driver's insertOne program explicitly requires success for this input. Keep it isolated pending an authoritative clarification.
-- `client.logout_denied` remains mandatory during review. The first specification assumed a successful reply on a repeated anonymous logout. Independent 8.0.38 validation rejected that prediction. The method promises no state change. Apply the general authentication rule after the first account exists, but seek a command-specific source for the response to a repeated logout.
 
 ### Wire rules
 
@@ -136,14 +135,14 @@ Of 117 original questions, 102 have [recorded decisions](reviews.json) and 15 re
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `wire.balance_probe` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 |
 | `wire.batch_size` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 |
-| `wire.body` | 21 | 30 | 38 | 12 | 0 | 8 | 6 | 19 | 9 | 43 | 2158 | 921 | 35 | 30 | 2 | 44 | 5820 | 22 | 68 | 22 | 8502 | 120 |
-| `wire.bson` | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 14 | 2 | 18 | 616 | 181 | 4 | 0 | 0 | 4 | 2547 | 0 | 22 | 0 | 1178 | 0 |
+| `wire.body` | 21 | 30 | 38 | 12 | 0 | 8 | 6 | 19 | 9 | 43 | 2158 | 921 | 35 | 30 | 2 | 44 | 5832 | 22 | 68 | 22 | 8502 | 120 |
+| `wire.bson` | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 14 | 2 | 18 | 616 | 181 | 4 | 0 | 0 | 4 | 2559 | 0 | 22 | 0 | 1178 | 0 |
 | `wire.bson_native` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 100 | 0 | 0 | 0 | 0 | 0 |
 | `wire.checksum` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 5 | 0 | 0 | 0 | 0 | 16 | 0 | 0 | 0 | 0 | 0 |
 | `wire.decimal` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 |
 | `wire.envelope` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 54 | 0 | 0 | 0 | 0 | 0 |
 | `wire.exhaust` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 13 | 0 | 0 | 0 | 0 | 13 | 0 | 0 | 0 | 0 | 0 |
-| `wire.frame` | 21 | 30 | 38 | 12 | 0 | 8 | 6 | 19 | 6 | 43 | 2158 | 921 | 35 | 30 | 2 | 44 | 5820 | 22 | 68 | 22 | 8484 | 120 |
+| `wire.frame` | 21 | 30 | 38 | 12 | 0 | 8 | 6 | 19 | 6 | 43 | 2158 | 921 | 35 | 30 | 2 | 44 | 5832 | 22 | 68 | 22 | 8484 | 120 |
 | `wire.legacy_role` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 0 |
 | `wire.legacy_tags` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 108 | 0 | 0 | 0 | 0 | 0 |
 | `wire.negotiate` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 |
@@ -297,9 +296,9 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 2 | 0 | 0 | 26 | 0 | 0 | 0 | 0 | 0 | 25 | 4 | 95 | 21/21 |
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 22 | 5 | 0 | 0 | 0 | 0 | 76 | 0 | 0 | 0 | 18 | 0 | 118 | 0 | 200 | 10/10 |
-| `find` | partial | 6 | 3 | 14 | 4 | 0 | 0 | 0 | 8 | 1 | 9 | 381 | 97 | 2 | 0 | 0 | 6 | 1740 | 0 | 14 | 0 | 4077 | 45 | 6298 | 108 | 2117 | 22/22 |
+| `find` | partial | 6 | 3 | 14 | 4 | 0 | 0 | 0 | 8 | 1 | 9 | 381 | 97 | 2 | 0 | 0 | 6 | 1746 | 0 | 14 | 0 | 4077 | 45 | 6304 | 108 | 2117 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 16 | 0 | 0 | 0 | 0 | 0 | 40 | 0 | 0 | 0 | 15 | 0 | 55 | 16 | 141 | 15/15 |
-| `insert` | partial | 2 | 1 | 8 | 4 | 0 | 0 | 0 | 7 | 1 | 9 | 267 | 101 | 2 | 0 | 0 | 1 | 1048 | 0 | 8 | 0 | 358 | 18 | 1806 | 11 | 1805 | 6/6 |
+| `insert` | partial | 2 | 1 | 8 | 4 | 0 | 0 | 0 | 7 | 1 | 9 | 267 | 101 | 2 | 0 | 0 | 1 | 1054 | 0 | 8 | 0 | 358 | 18 | 1812 | 11 | 1805 | 6/6 |
 | `update` | partial | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 52 | 6 | 1 | 0 | 0 | 0 | 217 | 0 | 4 | 0 | 423 | 0 | 701 | 2 | 462 | 16/16 |
 
 ### Replication Commands
@@ -587,13 +586,12 @@ Local C programs select 75 additional libmongoc entry points and 6 [libbson time
 | bson-time | 6 | 53 | 6 |
 | driver-runtime | 1 | 13 | 7 |
 | log-settings | 9 | 208 | 12 |
-| socket-calls | 8 | 234 | 27 |
+| socket-calls | 10 | 250 | 27 |
 | tls-streams | 8 | 286 | 24 |
 | uri-parser | 313 | 1057 | 21 |
 | uri-release | 60 | 153 | 9 |
 | uri-settings | 88 | 881 | 42 |
 
-- `client.socket_pair` remains mandatory during local source review. The accept and connect reference pages say milliseconds. The shared wait implementation uses a monotonic deadline in microseconds. The local schedules cover ready descriptors and an empty queue, leaving the positive timeout unit unresolved.
 
 The separate `driver-model` check has 134 cases covering 47 rules against a synthetic peer. They are excluded from deployment, command and call totals.
 

@@ -7,7 +7,7 @@ import driver
 import driver_model
 import sources
 from mongo80 import socket_calls as model
-from mongo80.terms import Binary, Unsupported, Violation, check
+from mongo80.terms import Binary, Long, Unsupported, Violation, check
 
 
 class SocketPrograms(unittest.TestCase):
@@ -15,7 +15,7 @@ class SocketPrograms(unittest.TestCase):
         public = {api for h in sources.rows("client")
                   if h["header"] in ("mongoc-socket.h", "mongoc-stream-socket.h") for api in h["exports"]}
         programs = contract.local_cases()[model.SUITE]
-        self.assertEqual(len(programs), 8)
+        self.assertEqual(len(programs), 10)
         selected = {s.request["api"] for p in programs for s in p.steps}
         self.assertEqual(len(public), 19)
         self.assertLessEqual(public, selected)
@@ -25,6 +25,22 @@ class SocketPrograms(unittest.TestCase):
                 self.assertEqual(s.expect.fields["events"], [])
                 self.assertIsNone(s.command)
                 self.assertFalse({"port", "host", "address", "uri"} & s.request.keys())
+
+    def test_accept_deadline_on_an_unconnected_listener(self):
+        for unit in ("ms", "us"):
+            plan = model.deadline(unit)
+            self.assertEqual([s.request["role"] for s in plan.steps], [model.LISTENER] * len(plan.steps))
+            timed = plan.steps[-2]
+            self.assertEqual(timed.request["deadlineUnit"], unit)
+            self.assertEqual(timed.request["api"], "mongoc_socket_accept")
+            good = {"events": [], "value": False, "guardExpired": False, "elapsedMS": Long(118)}
+            check(timed.expect, good, {})
+            for change in ({"value": True}, {"elapsedMS": Long(117)}, {"elapsedMS": Long(0)},
+                           {"elapsedMS": 120}, {"guardExpired": True, "elapsedMS": Long(1000)}):
+                with self.assertRaises(Violation):
+                    check(timed.expect, {**good, **change}, {})
+        with self.assertRaises(Unsupported):
+            model.deadline("s")
 
     def test_direction_order_and_queued_data_after_close(self):
         for direction in (model.CLIENT, model.SERVER):

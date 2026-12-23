@@ -1,7 +1,7 @@
 """Private POSIX socket and stream programs. No URI or database is used."""
 
 from .client import Call, ClientHistory
-from .terms import Binary, Contains, Kind, require
+from .terms import Binary, Contains, ElapsedMillis, Kind, require
 
 
 SUITE = "socket-calls"
@@ -101,6 +101,20 @@ def stream(wait):
     ), profile=PROFILE)
 
 
+def deadline(unit):
+    """No sender can satisfy this accept. Only expiry can complete the call."""
+    require(unit in ("us", "ms"), "two pinned socket deadline readings")
+    wait = 120
+    request = {"api": "mongoc_socket_accept", "role": LISTENER, "waitMS": wait, "deadlineUnit": unit}
+    # Integer conversions into the selected unit and poll can each
+    # discard a sub-millisecond part.
+    result = Contains({"events": [], "value": False, "guardExpired": False,
+                       "elapsedMS": ElapsedMillis(wait - 2)}, ("error", "data"))
+    attempt = Call(("client.socket_accept_" + unit,), None, request, result)
+    return ClientHistory("socket_deadline_" + unit, (*start()[:6], attempt,
+                         call(LISTENER, "socket_destroy", "close", True)), profile=PROFILE)
+
+
 def histories():
     return (*(transfer(sender, vector) for sender in (CLIENT, SERVER) for vector in (False, True)),
-            retry(0), retry(25), stream(0), stream(25))
+            retry(0), retry(25), stream(0), stream(25), deadline("us"), deadline("ms"))

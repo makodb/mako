@@ -231,6 +231,23 @@
         "client.fusion_off"
       ]
     },
+    "client.id_dotted": {
+      "kind": "release",
+      "reason": "The server field-name assertions and the driver's insertOne example both admit the literal dotted identifier. The general restrictions still predict an item error. Score both the failure and empty collection predictions independently. Check the direct, nested and non-identifier dollar cases separately.",
+      "related": [
+        "client.id_restriction",
+        "client.id_dollar",
+        "stored.fields"
+      ]
+    },
+    "client.logout_denied": {
+      "kind": "profile",
+      "reason": "The release test authenticates again before each successful logout. The method's no-effect statement concerns identity. It grants no anonymous privilege after the localhost exception ends. Require denial under the access rule and verify both identity and authorization after each attempt.",
+      "related": [
+        "client.logout",
+        "logout.empty"
+      ]
+    },
     "client.occupied": {
       "kind": "requirement",
       "reason": "Release examples and the manual use a single copy of every occupied grid position. A generated second copy still violates the contract even when it has no original ID. Keep wire and C checks mandatory."
@@ -306,6 +323,14 @@
       "related": [
         "client.removable_zero",
         "window.removable_zero"
+      ]
+    },
+    "client.socket_pair": {
+      "kind": "driver",
+      "reason": "The POSIX wait helper subtracts a microsecond clock. Both accept and connect dispatch to the shared helper. Test the two expiry units on an empty listener in distinct processes and retain the millisecond reading as a mandatory public obligation. A loopback connect with immediate readiness cannot prove a positive timeout.",
+      "related": [
+        "client.socket_accept_us",
+        "client.socket_accept_ms"
       ]
     },
     "client.uri_exception_canonical": {

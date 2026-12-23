@@ -53,18 +53,39 @@ class StoredKeys(unittest.TestCase):
                 with self.assertRaises(Violation):
                     check(read.expect.fields["rows"], [{"_id": 1, "foo": {"a": {"b": 1}}}], {})
 
-    def test_server_failure_and_open_id_question(self):
+    def test_server_failure_and_dotted_id(self):
         failed, read = self.plans["driver-stored_insertOne_5"].steps
         self.assertFalse(failed.expect.fields["success"])
         self.assertEqual(failed.expect.fields["error"].fields["domain"], "server")
         self.assertEqual(len(failed.expect.fields["events"]), 1)
         self.assertEqual(read.expect.fields["rows"], [])
         rules = contract.rulebook()
-        self.assertIn("mandatoryReview", rules["client.id_dotted"])
+        self.assertEqual("client.id_dotted", rules["client.id_restriction"]["publishedAgainst"])
         self.assertNotIn("mandatoryReview", rules["client.id_dollar"])
         pending, read = self.plans["driver-stored_insertOne_6"].steps
         self.assertTrue(all("client.id_dotted" in s.rules for s in (pending, read)))
         self.assertEqual(read.expect.fields["rows"], [{"_id": {"a.b": 1}}])
+        self.assertEqual(read.review.rule, "client.id_restriction")
+        check(read.review.expect, {"success": True, "rows": []}, {})
+        with self.assertRaises(Violation):
+            check(read.review.expect, {"success": True, "rows": read.expect.fields["rows"]}, {})
+
+    def test_embedded_dollar_names_and_identifier_depth(self):
+        programs = list(stored_keys.identifier_fields())
+        self.assertEqual(len(programs), 6)
+        for program in programs:
+            insert, read = program.steps
+            rows = read.expect.fields["cursor"].fields["firstBatch"]
+            if program.name in {"identifier_dollar", "identifier_sibling", "identifier_deep"}:
+                self.assertEqual(rows, [])
+                error = {"index": 0, "code": 52, "errmsg": "dollar"}
+                check(insert.expect, {"ok": 1, "n": 0, "writeErrors": [error]}, {})
+                for bad in ({**error, "index": 1}, {**error, "code": 53}):
+                    with self.assertRaises(Violation):
+                        check(insert.expect, {"ok": 1, "n": 0, "writeErrors": [bad]}, {})
+            else:
+                self.assertEqual(rows, insert.request["documents"])
+                check(insert.expect, {"ok": 1, "n": 1}, {})
 
     def test_path_and_literal_projection(self):
         result = self.plans["driver-stored_access"].steps[-1].expect.fields["rows"]

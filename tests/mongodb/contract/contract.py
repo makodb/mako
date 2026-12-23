@@ -1997,6 +1997,8 @@ def _suites():
     plans.extend(x509_wire)
     logout_wire = [logout.empty()]
     plans.extend(logout_wire)
+    identifiers = list(stored_keys.identifier_fields())
+    plans.extend(identifiers)
     encrypted_metadata_wire = list(encrypted_metadata.histories())
     plans.extend(encrypted_metadata_wire)
     router_options_wire = list(router_options.histories())
@@ -2667,6 +2669,7 @@ def _suites():
             "published-bulk": published_batches,
             "published-reads": published_reads,
             "stored-keys": key_cases,
+            "identifier-fields": identifiers,
             "published-updates": published_updates,
             "bulk-errors": failed_bulks + failed_clients,
             "merge-collision": [collision_wire, collision_client],

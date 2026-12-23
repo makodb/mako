@@ -7,6 +7,7 @@
 #include <netdb.h>
 #include <poll.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -32,6 +33,15 @@ static int32_t bounded(const bson_t *req, const char *name, int32_t max) {
     int32_t value = bson_iter_int32(&iter);
     if (value < 0 || value > max) exit(2);
     return value;
+}
+
+/* A mismatched epoch unit can produce an unbounded poll after narrowing
+ * to int on a long-running host. Never count an interruption as expiry. */
+static volatile sig_atomic_t accept_interrupted;
+
+static void interrupt_accept(int signal_number) {
+    (void)signal_number;
+    accept_interrupted = 1;
 }
 
 static int64_t deadline(int32_t ms) {
@@ -247,7 +257,27 @@ static void socket_call(pair_t *pair, const bson_t *req, bson_t *out) {
     } else if (!strcmp(api, "mongoc_socket_listen") && ep == &pair->listener) {
         BSON_APPEND_INT32(out, "value", mongoc_socket_listen(s, 1));
     } else if (!strcmp(api, "mongoc_socket_accept") && ep == &pair->listener && !pair->server.socket) {
-        pair->server.socket = mongoc_socket_accept(s, deadline(bounded(req, "waitMS", 2000)));
+        int32_t wait = bounded(req, "waitMS", 2000);
+        if (bson_has_field(req, "deadlineUnit")) {
+            const char *unit = text(req, "deadlineUnit");
+            if (!wait || pair->client.socket || pair->tls || (strcmp(unit, "ms") && strcmp(unit, "us"))) exit(2);
+            struct sigaction guard = {0}, prior;
+            guard.sa_handler = interrupt_accept;
+            sigemptyset(&guard.sa_mask);
+            if (wait != 120 || sigaction(SIGALRM, &guard, &prior) != 0) exit(2);
+            accept_interrupted = 0;
+            if (alarm(1) != 0) exit(2);
+            int64_t start = bson_get_monotonic_time();
+            int64_t expiry = !strcmp(unit, "us") ? start + 1000LL * wait : start / 1000 + wait;
+            pair->server.socket = mongoc_socket_accept(s, expiry);
+            int64_t end = bson_get_monotonic_time();
+            alarm(0);
+            if (sigaction(SIGALRM, &prior, NULL) != 0 || end < start) exit(2);
+            BSON_APPEND_BOOL(out, "guardExpired", accept_interrupted != 0);
+            BSON_APPEND_INT64(out, "elapsedMS", (end - start) / 1000);
+        } else {
+            pair->server.socket = mongoc_socket_accept(s, deadline(wait));
+        }
         BSON_APPEND_BOOL(out, "value", pair->server.socket != NULL);
     } else if (!strcmp(api, "mongoc_socket_connect") && ep == &pair->client) {
         check_address(pair);

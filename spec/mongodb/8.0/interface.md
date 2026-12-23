@@ -2197,7 +2197,8 @@ new client, require empty user and role lists and denial of the same
 read, then repeat. After the first logout the caller has no grants and
 the localhost exception has ended. For a repeated attempt predict
 denial under the [general access rule](https://www.mongodb.com/docs/v8.0/reference/program/mongod/#std-option-mongod.--auth).
-Keep the reply under mandatory review. The [method specification](https://www.mongodb.com/docs/v8.0/reference/method/db.logout/)
+The [release examples](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/auth/logout_deprecated.js#L20-L30)
+authenticate again before each successful command. The [method specification](https://www.mongodb.com/docs/v8.0/reference/method/db.logout/)
 defines the identity effect without specifying the status for this
 case. A fresh client may still log in as the reader.
 This case checks the documented example and no-op behavior. Use
@@ -3960,9 +3961,15 @@ The [accept](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d845409
 and [connect](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_socket_connect.rst#L23-L30)
 pages describe milliseconds. The [shared wait](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-socket.c#L186-L202)
 subtracts the monotonic microsecond clock before converting to poll
-milliseconds. Bound the fixture using the pinned implementation and
-keep the unit question open. No case infers a positive connection
-timeout from elapsed wall time. Large partial sends, TLS, IPv6 and
+milliseconds. Use absolute monotonic microseconds for ordinary
+calls. On two separate empty listeners, supply an absolute expiry
+120 ms in the future in each unit. Neither listener has a client.
+Require no accepted socket and at least 118 ms on the monotonic
+clock, accounting for the conversions to whole milliseconds. A
+one-second interrupt bounds a poll when the clock units differ.
+An interrupted accept or an enclosing process timeout fails the program. The ready
+connect exercise cannot establish its own positive wait duration.
+Large partial sends, TLS, IPv6 and
 cross-platform differences remain separate.
 
 ### Private TLS streams
@@ -6696,9 +6703,14 @@ identifier, use an isolated insert followed by an unfiltered read.
 The [identifier rules](https://www.mongodb.com/docs/v8.0/core/document/#the-id-field)
 exclude a dollar-prefixed subfield. Require a server write error
 and no row. The [pinned dotted identifier example](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/crud/unified/insertOne-dots_and_dollars.json#L379-L441)
-expects success despite the general field-name restriction. Mark
-both observations with `client.id_dotted` for mandatory source
-review. A successful run leaves this question open. General BSON
+and the [server release tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/field_name_validation.js#L21-L26)
+both require successful insertion and literal storage. Score the
+manual's general prohibition separately on the C return and the
+subsequent read. For a dollar-prefixed identifier field require
+[code 52](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/field_name_validation.js#L52-L54)
+including [one level deeper](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/embedded_dollar_prefixed_field_validation.js#L13-L15).
+Verify that an embedded field named `_id` under an ordinary parent
+does not receive the top-level restriction. General BSON
 identifier equivalence, reserved metadata names, indexes, shard
 keys, schema validation and unacknowledged writes are out of scope.
 
