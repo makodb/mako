@@ -76,6 +76,7 @@ from mongo80 import status_options
 from mongo80 import identity_options
 from mongo80 import collection_management, index_conversion
 from mongo80 import restricted_admin
+from mongo80 import cursor_metrics
 from mongo80 import index_replies
 from mongo80 import request_metadata
 from mongo80 import hello_fields
@@ -2055,6 +2056,8 @@ def _suites():
     plans.extend(identity_wire)
     plans.extend(numbered_wire)
     plans.extend(restricted_admin_wire)
+    cursor_metrics_wire = list(cursor_metrics.histories())
+    plans.extend(cursor_metrics_wire)
     index_replies_wire = list(index_replies.histories())
     plans.extend(index_replies_wire)
     request_metadata_wire = list(request_metadata.histories())
@@ -2674,6 +2677,7 @@ def _suites():
             "identity-options": [*identity_options_wire, *identity_options_clients],
             "index-conversion": [*index_conversion_wire, *index_conversion_clients, converted_restart],
             "restricted-admin": [*restricted_admin_wire, *restricted_admin_clients],
+            cursor_metrics.SUITE: cursor_metrics_wire,
             index_replies.SUITE: index_replies_wire,
             request_metadata.SUITE: request_metadata_wire,
             hello_fields.SUITE: hello_fields_wire,
