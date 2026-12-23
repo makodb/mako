@@ -8737,6 +8737,19 @@ Both seeds agreed. All 2,162 offline tests passed. MongoDB 8.0.38
 passed 19/19 histories and 88/88 steps in `named-concerns` and 22/22
 and 213/213 in `write-concern-options`, including deployment setup.
 
+**Custom acknowledgment modes** (`a4bd2ef38a3adbf6`, 5,840 histories
+and 1,880 documents). Use a normal replica reconfiguration to give
+two voters a shared region and one voter a separate region. Require
+the new version and per-member tags. Check six default settings and
+the corresponding insert outcomes, including number, string and
+Boolean distinctions. Pause just the only voter in the second region.
+Require numeric success, explicit and inherited timeouts and separate
+readbacks from each follower. Restore replication and read all three
+members after the final operation time.
+
+Both seeds agreed. All 2,165 offline tests passed. MongoDB 8.0.38
+passed 163/163 steps in 54.409 seconds in `retry-timeouts`.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

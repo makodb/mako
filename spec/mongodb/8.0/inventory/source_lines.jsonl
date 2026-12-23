@@ -1582,6 +1582,7 @@
 {"source": "release/jstests/replsets/noop_writes_wait_for_write_concern_fcv.js", "lines": 76}
 {"source": "release/jstests/replsets/not_primary_errors_returned_if_client_sends_helloOk.js", "lines": 73}
 {"source": "release/jstests/replsets/read_at_cluster_time_outside_transactions.js", "lines": 104}
+{"source": "release/jstests/replsets/reconfig_tags.js", "lines": 41}
 {"source": "release/jstests/replsets/recover_committed_aborted_prepared_transactions.js", "lines": 133}
 {"source": "release/jstests/replsets/replicate_record_ids.js", "lines": 115}
 {"source": "release/jstests/replsets/replicate_record_ids_collmod.js", "lines": 82}

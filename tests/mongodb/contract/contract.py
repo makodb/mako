@@ -1658,7 +1658,7 @@ def validate(plans, rules, layer="wire"):
                         if not wait or not {"voter.visible", "voter.successor", "voter.rejoin",
                                             "voter.maintenance_state", "voter.sync_status",
                                             "quorum.observe", "catchup.metrics", "sync.complete",
-                                            "recover.local"}.intersection(step.rules):
+                                            "recover.local", "region.advertise"}.intersection(step.rules):
                             raise ValueError(f"invalid follower wait in {plan.name}")
                     elif observed_queries.WAITS.intersection(step.rules) or marked:
                         if not wait or not (marked or plan.profile == replica.SAMPLING) or not step.pending:

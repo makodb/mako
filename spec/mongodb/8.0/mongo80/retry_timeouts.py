@@ -2,8 +2,9 @@
 
 from dataclasses import dataclass, replace
 
-from . import child_sessions, prepared, primary_catchup, replica, voters
+from . import child_sessions, named_concerns, prepared, primary_catchup, replica, voters
 from .placement import cursor
+from .terms import Bag, ConfigVersion
 from .terms import Bind, Contains, History, Kind, Long, Metric, Number, Ref, ok, require, fail
 
 SUITE = "retry-timeouts"
@@ -16,6 +17,7 @@ BARRIER = {"w": 3, "wtimeout": 15000}
 STOP = primary_catchup.STOP
 POLL = "setSmallOplogGetMoreMaxTimeMS"
 ONE = Number(1, True)
+REGIONAL = "multiRegion"
 
 
 @dataclass(frozen=True)
@@ -228,6 +230,108 @@ def metric_operations():
     yield issue("wait.distinct", request, cursor(rows, DB + "." + table))
 
 
+def configure_regions():
+    version = Ref("modeRevision", Kind.POSITIVE)
+    revised = ConfigVersion(version, 1)
+    members = [{"_id": voters.MEMBER_IDS[role], "host": voters.MEMBERS[role],
+                "tags": {"region": "eu" if role == "right" else "us"}} for role in voters.ROLES]
+    settings = {"getLastErrorModes": {REGIONAL: {"region": 2}}, "chainingAllowed": False}
+    previous = Contains({"_id": voters.NAME, "version": Bind(version.name, version.kind),
+                         "members": Bag([Contains({**m, "tags": {}}) for m in members])})
+    get = {"replSetGetConfig": 1, "commitmentStatus": True}
+    yield issue("region.config", get, ok(config=previous, commitmentStatus=True), db="admin")
+    config = {"_id": voters.NAME, "version": revised, "members": members, "settings": settings}
+    command = {"replSetReconfig": config, "maxTimeMS": 30000, "force": False}
+    yield issue("region.install", command, ok(), db="admin")
+    yield marker(2000, barrier=True)
+    actual = Contains({**config, "members": Bag([Contains(m) for m in members]), "settings": Contains(settings)})
+    yield issue("region.config", get, ok(config=actual, commitmentStatus=True), db="admin")
+    for role, member in zip(voters.ROLES, members, strict=True):
+        hello = voters.hello(role)
+        before = replace(hello.expect, fields={**hello.expect.fields, "setVersion": ConfigVersion(version)},
+                         absent=(*hello.expect.absent, "tags"))
+        expected = replace(hello.expect, fields={**hello.expect.fields, "tags": member["tags"],
+                                                 "setVersion": revised})
+        yield replace(hello, rules=(*hello.rules, "region.advertise"), expect=expected, pending=before)
+
+
+def tagged_operations():
+    """Separate the number of acknowledgments from the number of distinct tag values."""
+    table = "regional"
+    yield from configure_regions()
+
+    def read_setting(w):
+        level = Number(w, True) if type(w) is int else w
+        return Contains({"w": level, "wtimeout": Number(200, True)})
+
+    def default(w, effective, error=None):
+        body = {"setDefaultRWConcern": 1, "defaultWriteConcern": {"w": w, "wtimeout": 200},
+                "writeConcern": {"w": "majority", "wtimeout": 15000}}
+        current = read_setting(effective)
+        reply = replace(fail(error), absent=("writeConcernError", "writeErrors")) if error else ok(
+            defaultWriteConcern=current)
+        yield issue("region.default", body, reply, db="admin")
+        yield issue("region.get", {"getDefaultRWConcern": 1},
+                    ok(defaultWriteConcern=current, defaultWriteConcernSource="global"), db="admin")
+
+    def insert(key, concern=None, error=None, *, before=(), stamp=None):
+        body = {"insert": table, "documents": [{"_id": key}]}
+        if concern is not None:
+            body["writeConcern"] = concern
+        reply = ok(n=ONE)
+        if error == 9:
+            reply = replace(fail(error), absent=("writeConcernError", "writeErrors"))
+        elif error == 79:
+            reply = named_concerns.unknown(reply, concern["w"])
+        elif error == 64:
+            source = "customDefault" if concern is None else "clientSupplied"
+            reply = concern_error(reply, REGIONAL, source, error)
+        else:
+            require(error is None, "known tag result")
+        if stamp:
+            reply = replace(reply, fields={**reply.fields, "operationTime": Bind(stamp, Kind.LOGICAL_TIME)})
+        return issue("region.insert", body, reply, before=before)
+
+    def read(role, keys, stamp):
+        level = {"level": "majority", "afterClusterTime": Ref(stamp, Kind.LOGICAL_TIME)}
+        body = {"find": table, "sort": {"_id": 1}, "readConcern": level, "maxTimeMS": 20000}
+        if role != "primary":
+            body["$readPreference"] = {"mode": "secondary"}
+        return replace(issue("region.rows", body, cursor([{"_id": k} for k in keys], DB + "." + table)), via=role)
+
+    yield issue("wait.collection", {"create": table, "writeConcern": BARRIER}, ok())
+    yield from default("majority", "majority")
+    yield from default(1, 1)
+    yield from default(True, 1, 9)
+    yield from default("1", 1, 79)
+    yield from default("bajority", 1, 79)
+    yield from default(REGIONAL, REGIONAL)
+    yield insert(1, {"w": "majority", "wtimeout": 15000})
+    yield insert(2, {"w": 1})
+    yield insert(3, {"w": True}, 9)
+    yield insert(4, {"w": "1"}, 79)
+    yield insert(5, {"w": "bajority"}, 79)
+    yield insert(6, {"w": REGIONAL, "wtimeout": 15000})
+    yield insert(7, BARRIER, stamp="beforeRegionPause")
+    first = (1, 2, 4, 5, 6, 7)
+    yield read("right", first, "beforeRegionPause")
+
+    def remote(enable):
+        return tuple(c for c in controls(enable) if c.via == "right")
+
+    yield insert(8, {"w": 2, "wtimeout": 15000}, before=remote(True))
+    yield insert(9, {"w": REGIONAL, "wtimeout": 200}, 64)
+    yield insert(10, error=64)
+    yield insert(11, {"w": 2, "wtimeout": 15000}, stamp="localRegionOnly")
+    yield read("left", (*first, 8, 9, 10, 11), "localRegionOnly")
+    yield read("right", first, "beforeRegionPause")
+    yield insert(12, {"w": REGIONAL, "wtimeout": 15000}, before=remote(False))
+    yield insert(13, stamp="restoredRegion")
+    for role in voters.ROLES:
+        yield read(role, (*first, 8, 9, 10, 11, 12, 13), "restoredRegion")
+    yield from default(1, 1)
+
+
 def history():
     steps = list(voters.bootstrap().steps)
     change = {"setDefaultRWConcern": 1, "defaultWriteConcern": {"w": 1}, "writeConcern": {"w": "majority"}}
@@ -239,5 +343,6 @@ def history():
     for index, action in enumerate(ACTIONS):
         steps.extend(cycle(index, action, rows))
     steps.extend(metric_operations())
+    steps.extend(tagged_operations())
     steps.append(Operation(**vars(child_sessions.end()), before=polling(False)))
     return History(NAME, tuple(steps), replica.VOTERS)

@@ -132,3 +132,61 @@ class TimeoutTests(unittest.TestCase):
         self.assertTrue(all(s.via in ("left", "right") for step in controls for s in step.before))
         self.assertEqual({s.wait_ms for step in controls for s in step.before
                           if s.request["configureFailPoint"] == wait.POLL}, {0})
+
+    def test_tag_configuration_follows_the_roles_not_host_number(self):
+        from mongo80.terms import resolve
+
+        roles = {"primary": 2, "left": 0, "right": 1}
+        env = voters.bindings(["a", "b", "c"], roles)
+        before, change, _, current, *hellos = wait.configure_regions()
+        env["modeRevision"] = 4
+        config = resolve(change.request["replSetReconfig"], env)
+        self.assertEqual(config["version"], 5)
+        members = config["members"]
+        self.assertEqual([(m["_id"], m["host"], m["tags"]["region"]) for m in members],
+                         [(2, "c", "us"), (0, "a", "us"), (1, "b", "eu")])
+        self.assertEqual(config["settings"], {"getLastErrorModes": {"multiRegion": {"region": 2}},
+                                               "chainingAllowed": False})
+        reply = {"ok": 1, "config": config, "commitmentStatus": True}
+        check(current.expect, reply, env)
+        for wrong in ({"version": 4}, {"members": [*members[:2], members[0]]},
+                      {"settings": dict(config["settings"], chainingAllowed=True)}):
+            with self.assertRaises(Violation):
+                check(current.expect, dict(reply, config={**config, **wrong}), env)
+        self.assertNotEqual(before.expect, current.expect)
+        for s, m in zip(hellos, members, strict=True):
+            self.assertEqual(env[s.via], m["host"])
+            self.assertEqual(s.expect.fields["tags"], m["tags"])
+            self.assertIn("tags", s.pending.absent)
+
+    def test_a_region_is_not_the_number_of_voters(self):
+        steps = list(wait.tagged_operations())
+        writes = {s.request["documents"][0]["_id"]: s for s in steps if "region.insert" in s.rules}
+        self.assertEqual(set(writes), set(range(1, 14)))
+        for key in (8, 11):
+            self.assertEqual(writes[key].request["writeConcern"]["w"], 2)
+            self.assertIn("writeConcernError", writes[key].expect.absent)
+        self.assertEqual([(key, s.before) for key, s in writes.items() if s.before],
+                         [(8, (wait.controls(True)[1],)), (12, (wait.controls(False)[1],))])
+        for key, source in ((9, "clientSupplied"), (10, "customDefault")):
+            self.assertEqual("writeConcern" in writes[key].request, key == 9)
+            error = writes[key].expect.fields["writeConcernError"].fields
+            self.assertEqual(error["code"].value, 64)
+            setting = error["errInfo"].fields["writeConcern"].fields
+            self.assertEqual((setting["w"], setting["provenance"]), ("multiRegion", source))
+        for key in (4, 5):
+            self.assertEqual(writes[key].expect.fields["writeConcernError"].fields["code"].value, 79)
+        self.assertEqual(writes[3].expect.fields["code"].value, 9)
+        settings = [s.expect.fields["defaultWriteConcern"].fields["w"] for s in steps if "region.get" in s.rules]
+        self.assertEqual([getattr(w, "value", w) for w in settings], ["majority", 1, 1, 1, 1, "multiRegion", 1])
+
+    def test_each_follower_has_a_specific_snapshot_during_the_pause(self):
+        reads = [s for s in wait.tagged_operations() if "region.rows" in s.rules]
+        self.assertEqual([s.via for s in reads], ["right", "left", "right", *voters.ROLES])
+        self.assertEqual(reads[0], reads[2])
+        for step, limit in zip(reads, (7, 11, 7, 13, 13, 13), strict=True):
+            rows = [{"_id": n} for n in range(1, limit + 1) if n != 3]
+            self.assertEqual(step.expect.fields["cursor"].fields["firstBatch"], rows)
+            self.assertEqual("$readPreference" in step.request, step.via != "primary")
+            self.assertEqual(step.request["readConcern"]["afterClusterTime"].name,
+                             {7: "beforeRegionPause", 11: "localRegionOnly", 13: "restoredRegion"}[limit])

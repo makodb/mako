@@ -2180,6 +2180,30 @@ Check the explicit four-member case both before and after pausing
 replication. Require the provenance on each error, then verify all
 seven applied rows and the absence of the rejected key.
 
+### Counting distinct regions
+
+After an all-member write, bind the committed configuration version.
+In the next version tag the primary and one follower `region: "us"`
+and the remaining follower `region: "eu"`. Configure direct replication
+from the primary and [a custom write mode](https://www.mongodb.com/docs/v8.0/reference/replica-configuration/#mongodb-rsconf-rsconf.settings.getLastErrorModes)
+named `multiRegion` requiring two distinct region values. Require all
+three greetings to show the revised version and their own tag.
+
+The [default and operation test](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/replsets/dont_set_invalid_rwconcern.js#L20-L54)
+checks majority, one, true, the string `"1"`, an unknown name and
+the configured name. A Boolean fails to parse. Both unknown strings
+produce code 79. A failed setter leaves the persisted default intact.
+For an insert the two unknown modes leave applied rows.
+
+Pause only the remote follower. Two local acknowledgments remain
+obtainable. Bracket the explicit and inherited regional requests with
+these successful writes. Require both regional requests to time out,
+the two effective concerns to carry different provenance and the
+local follower to see both rows. The remote follower still has its
+earlier rows. Resume it, check explicit and inherited regional success
+and then require identical majority reads from all three members
+after the final write's operation time.
+
 ### Global concern defaults
 
 The [settings state](mongo80/defaults.py) consists of two independently
