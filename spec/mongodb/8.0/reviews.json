@@ -315,6 +315,21 @@
         "client.uri_release_negative"
       ]
     },
+    "cluster.single": {
+      "kind": "guarantee",
+      "reason": "Only one parameter can be applied by this command. For a compound input outside the documented domain check rejection with no change or success with exactly one requested effect, in both input orders. Keep the stronger rejection and unchanged-catalog predictions as separate checks. No authority was found for a tie-break.",
+      "related": [
+        "cluster.one_effect"
+      ]
+    },
+    "cluster.standalone": {
+      "kind": "release",
+      "reason": "The release starts a standalone for cluster parameter testing and explicitly sets and reads change stream options. Check identity, update and reset both modeled names with joint readback. Preserve the broader exclusion on each attempt.",
+      "related": [
+        "cluster.local_set",
+        "cluster.get"
+      ]
+    },
     "cluster_catalog.balance": {
       "kind": "release",
       "reason": "The release catalog test checks the configured size calculated from bytes or its default. Keep the manual's integer representation separate from the exact numeric MiB amount and all other balancing fields.",

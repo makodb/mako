@@ -1870,18 +1870,39 @@ is `"off"`. The generated domains use integer milliseconds up to
 are test bounds.
 
 An authorized [setter](https://www.mongodb.com/docs/v8.0/reference/command/setClusterParameter/)
-on the primary changes a single named setting. Require rejection on a
-standalone, outside admin, for a duration string such as `"100 seconds"`
-or for two changes at once. Each rejection preserves both values.
+on the primary changes a single named setting. Require rejection
+outside admin and for a duration string such as `"100 seconds"`.
+Each rejection preserves both values. The
+[standalone release test](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/noPassthrough/change_stream_options.js#L69-L84)
+performs a change and reads it back. Verify an unconfigured server,
+change one value, read both, reset and read both again. Test the
+standalone exclusion in the manual independently.
+
+For a request containing two valid settings, precompute three distinct
+catalogs. Rejection requires the original catalog. Success requires
+exactly one requested effect. Test both field orders. The declaration
+specifies a single parameter and supplies no tie-break for compound
+input. Preserve the stronger prediction of rejection and no change as
+two separate checks against the command and the readback.
 After a successful change and an explicit flush, restart the replica,
 wait for a primary on a new connection and verify both values.
 
 The [getter](https://www.mongodb.com/docs/v8.0/reference/command/getClusterParameter/)
 reads cached values on this member. For a name or an array of distinct
 names, require exactly one entry per requested name. A wildcard includes
-both modeled settings and allows other distinct settings. Order is free.
-Apply the documented BSON long and timestamp requirements to the timeout
-after it is changed. Require integer seconds for a numeric image lifetime.
+both modeled settings and allows other distinct accessible settings.
+Order is free. Neither modeled setting is flagged for omission from
+full-time diagnostic data capture. Check both Boolean values of
+`omitInFTDC`. The [query settings isolation test](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/noPassthrough/query_settings_through_cluster_parameters.js#L41-L77)
+excludes `querySettings` even with an active configuration. Require
+`NoSuchKey` for direct access by name, list or setter and verify the
+separate query settings catalog before and after the denied operations.
+After a change, require BSON int64 for the timeout. On a replica
+require the timestamp shown in the example with `$clusterTime`. The
+[parameter time declaration](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/idl/cluster_server_parameter.idl#L47-L54)
+has an uninitialized default. On a standalone without a cluster clock
+permit absence and check any supplied logical time. Require integer
+seconds for a numeric image lifetime.
 The authenticated C history permits each principal only its assigned
 command. After both cross-permission attempts the reader must still see
 the original setting.

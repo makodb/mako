@@ -629,15 +629,19 @@ class Sample:
 
 @dataclass(frozen=True)
 class NamedParameters:
-    """A unique row per requested name. A wildcard permits other names."""
+    """A unique row per requested name, with explicit wildcard exclusions."""
     selected: dict
     wildcard: bool = False
+    excluded: tuple = ()
 
     def __post_init__(self):
         require(type(self.selected) is dict and self.selected and type(self.wildcard) is bool
                 and all(type(key) is str and key and key != "*" and type(value) is Contains
                         and "_id" not in value.fields for key, value in self.selected.items()),
                 "nonempty parameter projection by name")
+        require(type(self.excluded) is tuple and (self.wildcard or not self.excluded)
+                and all(type(k) is str and k and k not in self.selected for k in self.excluded)
+                and len(set(self.excluded)) == len(self.excluded), "distinct wildcard exclusions")
 
 
 @dataclass(frozen=True)
@@ -1075,7 +1079,7 @@ def _match(pattern, value, env, path):
             seen.add(name)
             if name in pattern.selected:
                 _match(pattern.selected[name], row, env, f"{path}[{i}]")
-            elif not pattern.wildcard:
+            elif not pattern.wildcard or name in pattern.excluded:
                 raise Violation(f"{path}[{i}] unrequested parameter")
         if not seen.issuperset(pattern.selected):
             raise Violation(f"{path} missing parameters {sorted(pattern.selected.keys() - seen)}")
