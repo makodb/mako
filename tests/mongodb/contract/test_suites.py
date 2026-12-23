@@ -75,6 +75,7 @@ class SuiteTests(unittest.TestCase):
         logged = contract.balanced_logs
         separate[logged.SUITE] = {p.name: p for p in logged.histories()}
         vault = contract.key_vault
+        separate[contract.oidc.SUITE] = {p.name: p for p in contract.oidc.histories()}
         separate[vault.SUITE] = {p.name: p for p in (*vault.bootstraps(), *contract.vault_programs())}
         self.assertEqual(set(separate), set(contract.PRIVATE_SUITES))
         auth = contract.auth_retries

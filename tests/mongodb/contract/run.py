@@ -19,7 +19,7 @@ import log_target
 import map_observer
 import pipe_target
 from mongo80 import auth_monitor, auth_retries, external_pipes, member_discovery, range_cases, search_service
-from mongo80 import balanced, balanced_logs, key_vault, lb_programs
+from mongo80 import balanced, balanced_logs, key_vault, lb_programs, oidc
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
 from mongo80 import driver_helpers, index_cleanup, retention, transfer_handoff, transfer_restart
@@ -243,7 +243,7 @@ def independent_tail(plan, index):
 
 def record_failure(target, failures, plan, index, step, error, *, continued=False):
     # Never print or persist account payloads, even for malformed replies.
-    sensitive = plan.profile in replica.TLS or any(
+    sensitive = plan.profile == oidc.PROFILE or plan.profile in replica.TLS or any(
         s.command in ("createUser", "updateUser", "usersInfo") for s in plan.steps)
     reason = "Account history failed (payload withheld)" if sensitive else str(error)[:600]
     if plan.profile in replica.VAULT_PROFILES:
@@ -673,6 +673,14 @@ def deployment_groups(plans):
                 yield profile, [setup]
             for case in cases:
                 yield profile, [setup, case]
+            continue
+        if profile == oidc.PROFILE:
+            from mongo80.terms import same_pattern
+            allowed = {p.name: p for p in oidc.histories()}
+            if any(not same_pattern(p, allowed.get(p.name)) for p in group):
+                raise ValueError("unregistered OIDC protocol program")
+            for plan in group:
+                yield profile, [plan]
             continue
         if profile in replica.VAULT_PROFILES:
             from mongo80.terms import same_pattern

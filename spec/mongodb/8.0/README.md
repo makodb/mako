@@ -1720,4 +1720,33 @@ continues to use the original build. The suite uses no cloud account,
 external query analyzer or Enterprise server. Credentials and key
 payloads stay out of diagnostics.
 
+## OIDC protocol
+
+Run `--suite oidc-protocol` on the private MongoDB target.
+The [programs](mongo80/oidc.py) cover all six no-retry cases from
+the C driver. Their source requirements still identify a deployment
+using MONGODB-OIDC. The [protocol fixture](../../../tests/mongodb/contract/oidc_target.py)
+exercises the public client and a Community command server independently.
+MongoDB requires [Enterprise](https://www.mongodb.com/docs/v8.0/core/oidc/security-oidc/)
+for self-managed OIDC. This run cannot establish whether an identity
+provider, signature, audience, group or role is accepted.
+
+The local peer checks the actual BSON handshake, callback generation,
+credential reuse and command order. It supplies the successful SASL
+responses from the [driver specification](https://specifications.readthedocs.io/en/latest/auth/auth/#mongodb-oidc).
+It accepts only fixed non-credential test strings. The separate
+MongoDB process sees one of two fixed CRUD operations after the peer
+checks the driver request. The test server supplies the actual
+response, stored documents, dropped connection, code 391 and code 18.
+For the SASL error probe it receives an empty payload. A separate
+controller installs and disables the exact published test points and
+checks their activation counts. The successful cached reconnect must
+leave the second point unused. No external service is contacted.
+
+The three additional programs exercise callback and credential
+ownership, single registration per client or pool, expiry durations
+and cancellation. Count only explicitly required callback results.
+The timeout flag distinguishes a null return from a credential that
+is still usable.
+
 For the current milestone record see [progress](progress.md).

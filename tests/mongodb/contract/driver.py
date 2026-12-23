@@ -15,7 +15,7 @@ from urllib.parse import quote
 import bsoncodec
 import build_driver
 import vault_build
-from mongo80 import key_vault
+from mongo80 import key_vault, oidc
 import client_frames
 import loss
 import monitor_relay
@@ -63,6 +63,7 @@ def compile_adapter(directory, offline, *, encryption=False):
         HOME / "driver_logging.c", HOME / "driver_pool.c", HOME / "driver_runtime.c", HOME / "driver_bson_time.c",
         HOME / "driver_cursor.c", HOME / "driver_catalog.c", HOME / "driver_grid.c", HOME / "driver_copy.c",
         HOME / "driver_grid_files.c", HOME / "driver_grid_partial.c", HOME / "driver_uri.c",
+        HOME / "driver_oidc.c",
         HOME / "driver_uri_options.c", HOME / "driver_socket.c",
         HOME / "driver_description.c", HOME / "driver_settings.c", HOME / "driver_policy.c",
         HOME / "driver_owner.c", HOME / "driver_modify.c", HOME / "driver_txn_opts.c", HOME / "driver_callback.c",
@@ -274,6 +275,9 @@ def invoke_local(binary, plan):
 
 def observe(binary, port, plan):
     from contract import discovery_program
+    if type(plan) is oidc.Program:
+        import oidc_target
+        return oidc_target.observe(binary, port, plan)
     if discovery_program(plan):
         if type(port) is not int or not 0 < port < 65536:
             raise ValueError("discovery callback checks need one private port")
@@ -586,6 +590,8 @@ def command_timeout(plan):
 
 def connection_string(port, plan, trust):
     import contract
+    if oidc.applies(plan):
+        raise ValueError("OIDC callback programs require their private protocol peer")
     if (plan.profile in replica.VAULT_PROFILES or isinstance(plan, key_vault.Program) or any(
             "vault" in s.request or s.request.get("api", "").startswith(key_vault.PREFIX) for s in plan.steps)):
         from mongo80.terms import same_pattern

@@ -19,7 +19,7 @@ from mongo80.wire_compression import IDS
 import wire
 
 
-def greeting(msg, *, metadata=False, balance=False):
+def greeting(msg, *, metadata=False, balance=False, oidc=False):
     reader = Reader(msg)
     length, _, previous, opcode, flags = struct.unpack("<iiiiI", reader.take(20))
     if length != len(msg) or previous != 0:
@@ -43,6 +43,8 @@ def greeting(msg, *, metadata=False, balance=False):
     extra = {}
     if balance and "loadBalanced" in doc:
         extra["loadBalanced"] = doc["loadBalanced"]
+    if oidc and "speculativeAuthenticate" in doc:
+        extra["speculative"] = doc["speculativeAuthenticate"]
     if metadata:
         client = doc.get("client")
         if type(client) is not dict:

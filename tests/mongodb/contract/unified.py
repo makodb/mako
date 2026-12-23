@@ -243,6 +243,7 @@ def validate_links(rows, deployed, peers, guards=None):
     import published_vault
     import published_explicit
     import published_vault_writes
+    import published_oidc
     import helper_links
     import native_links
     import pool_links
@@ -289,6 +290,11 @@ def validate_links(rows, deployed, peers, guards=None):
                 plan = published_balanced_logs.linked(row)
                 if deployed.get(name) != plan.profile or name in peers:
                     raise ValueError("load balanced logging requires the private routers")
+                continue
+            if published_oidc.selected(row):
+                plan = published_oidc.linked(row)
+                if deployed.get(name) != plan.profile or name in peers:
+                    raise ValueError("OIDC requires the private handshake and command server")
                 continue
             if published_vault_writes.selected(row):
                 if (published_vault_writes.linked(row) != name or name in peers

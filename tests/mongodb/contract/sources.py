@@ -1087,6 +1087,8 @@ def inventory(offline, write):
         audited.extend(published_auth_monitor.extract(root))
         audited.extend(published_balance.extract(root))
         audited.extend(published_balanced_logs.extract(root))
+        import published_oidc
+        audited.extend(published_oidc.extract(root))
         vault_inputs = published_vault.inputs(root)
         import published_explicit
         vault_inputs[0].update(published_explicit.inputs(root))

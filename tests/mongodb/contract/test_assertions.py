@@ -129,6 +129,8 @@ class PublishedAssertionTests(unittest.TestCase):
         from mongo80 import lb_programs
         controls.extend(p.name for p in lb_programs.histories() if "disable" in p.steps[0].request)
         from mongo80 import replica, vault_writes
+        from mongo80 import oidc
+        controls.extend(p.name for p in oidc.histories() for s in p.steps if "oidcControl" in s.request)
         controls.extend(p.name for p in vault_writes.histories(sources.rows("vault_keys"))
                         if p.profile == replica.VAULT_FAULTS)
         self.assertCountEqual(controls, [s["serverHistory"] for s in sites if "serverHistory" in s])

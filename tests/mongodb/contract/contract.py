@@ -116,6 +116,7 @@ from mongo80 import catalog_storage
 from mongo80 import encrypted_crud
 from mongo80 import encrypted_catalog
 from mongo80 import auth_monitor, auth_retries, balanced, balanced_logs, key_vault, lb_programs, primary_catchup
+from mongo80 import oidc
 from mongo80 import record_replication
 from mongo80 import member_discovery
 from mongo80 import index_progress
@@ -175,7 +176,7 @@ import operator_usage
 
 VOTER_CONTROLS = (primary_catchup, record_replication, member_discovery)
 PRIVATE_SUITES = (*(m.SUITE for m in VOTER_CONTROLS), resharding_fields.CONTROL,
-                  balanced.SUITE, balanced_logs.SUITE, key_vault.SUITE)
+                  balanced.SUITE, balanced_logs.SUITE, key_vault.SUITE, oidc.SUITE)
 OBSERVER_SUITES = (auth_retries.SUITE, auth_monitor.SUITE, lb_programs.SUITE)
 
 
@@ -1053,6 +1054,7 @@ def validate(plans, rules, layer="wire"):
                                                    runner_cases.Program, runner_sensitive.Program)) or any(
                 s.request["api"].startswith("mongoc_apm_") or s.request["api"] == apm.INSTALL
                 or s.request["api"].startswith(selection_logs.POOL) or "secondaryTag" in s.request
+                or "oidcCallbacks" in s.expect.fields
                 or "selectionCheck" in s.request or "poolSlot" in s.request
                 or "observeLifecycle" in s.request
                 or "observeHeartbeats" in s.request or "deferWait" in s.request
@@ -1068,7 +1070,7 @@ def validate(plans, rules, layer="wire"):
                 for s in plan.steps)):
             if monitored is None:
                 monitored = {p.name: p for p in (*apm.histories(), balanced.client(), *monitored_cases(),
-                                                 *balanced_logs.histories(),
+                                                 *balanced_logs.histories(), *oidc.histories(),
                                                  *monitored_write_cases(), *monitored_batch_cases(),
                                                  *command_log_cases(), *discovery_log_cases(),
                                                  *discovery_callbacks.histories(), *pooled_clients(),
@@ -1202,7 +1204,7 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError(f"invalid compression negotiation or framing in {plan.name}")
         if plan.profile not in ("standalone", "configured", "secure", scripting_cases.DISABLED, fusion_cases.PROFILE,
                                  catalog_storage.PROFILE, index_forms.PROFILE, external_pipes.PROFILE,
-                                 query_telemetry.PROFILE, search_service.PROFILE,
+                                 query_telemetry.PROFILE, search_service.PROFILE, oidc.PROFILE,
                                  *replica.SETUPS, *rotation.MODES, replica.CERTS, replica.X509, lifecycle.PROFILE,
                                  measurements.DRIVER, *boundaries.DEPTH_CONTROLS):
             raise ValueError(f"unknown deployment {plan.profile}")
@@ -1400,6 +1402,10 @@ def validate(plans, rules, layer="wire"):
             raise ValueError(f"invalid secure replica setup in {plan.name}")
         if plan.profile == replica.AUTH_REPLICA and (layer != "wire" or plan != auth_retries.bootstrap()):
             raise ValueError("invalid authenticated control setup")
+        if plan.profile == oidc.PROFILE or (layer == "client" and oidc.applies(plan)):
+            from mongo80.terms import same_pattern
+            if layer != "client" or not any(same_pattern(plan, p) for p in oidc.histories()):
+                raise ValueError("invalid OIDC peer program")
         if (plan.profile in replica.VAULT_PROFILES or isinstance(plan, key_vault.Program)
                 or any("client.vault_control" in s.rules for s in plan.steps)
                 or layer == "client" and any("vault" in s.request or s.request["api"].startswith(key_vault.PREFIX)
@@ -2785,7 +2791,9 @@ def _suites():
     private_controls[balanced_logs.SUITE] = balanced_observers
     key_clients = vault_programs()
     private_controls[key_vault.SUITE].extend(key_clients)
-    validate([*clients, balanced.client(), *balanced_observers, *key_clients], rules, "client")
+    machine = oidc.histories()
+    private_controls[oidc.SUITE] = machine
+    validate([*clients, balanced.client(), *balanced_observers, *key_clients, *machine], rules, "client")
     examples = published_examples(clients, programs, sources.rows("assertions"))
     guards = {c.name: ("versioned_api/" + c.suite + ".json", c.index, c.parameters)
               for c in api_peer.CASES if c.suite}
@@ -2800,7 +2808,7 @@ def _suites():
     discovery = native_programs(rules, programs, server_discovery)
     deployed = {p.name: p.profile for p in
                 plans + clients + storage + pools + native + targets + discovery + controlled + helpers
-                + authenticated + monitored + proxied + balanced_observers + key_clients}
+                + authenticated + monitored + proxied + balanced_observers + key_clients + machine}
     unified.validate_links(sources.rows("unified"), deployed, peers, guards)
     # Focused iteration uses the same steps and predicates as the full run.
     # Keep clock-dependent read workloads, background purges and restarts

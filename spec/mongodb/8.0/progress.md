@@ -7962,6 +7962,25 @@ Additional published predictions are scored independently in each run.
   The key vault programs account for 38 published tests and one
   additional cache lifetime control.
 
+### A local OIDC exchange with real Community commands
+
+- At `35c565c6ba6fcd3e`, 1,977 offline tests passed. The six
+  no-retry cases and three additional C programs passed all 80
+  steps. The key vault suites passed all 645 steps again. All 16
+  functions in the public OIDC callback header have either a
+  direct call or an explicit result check inside a callback.
+- The [local peer](../../../tests/mongodb/contract/oidc_target.py)
+  checks the callback data and the order of authentication messages.
+  Successful SASL responses are scripted. Community MongoDB
+  executes the application commands and supplies all one-shot
+  failures, activation counts and collection observations. One
+  cached reconnect leaves the separate SASL error unused. This
+  supplies no evidence for Enterprise identity validation.
+- The six programs map 33 further assertions. Of 8,705 sites
+  there are 6,295 with an executable mapping, two source ignores
+  and 2,408 gated sites. All 376 remaining conditional tests
+  concern encryption.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

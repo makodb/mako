@@ -686,6 +686,10 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
         BSON_APPEND_BOOL(&issue, "streamSocket", error.domain == MONGOC_ERROR_STREAM &&
                          error.code == MONGOC_ERROR_STREAM_SOCKET);
         BSON_APPEND_BOOL(&issue, "writeConcern", error.domain == MONGOC_ERROR_WRITE_CONCERN);
+        if (bson_has_field(req, "oidcCheck")) {
+            BSON_APPEND_BOOL(&issue, "clientAuthenticate", error.domain == MONGOC_ERROR_CLIENT &&
+                                                         error.code == MONGOC_ERROR_CLIENT_AUTHENTICATE);
+        }
         if (bson_has_field(req, "selectionCheck")) {
             BSON_APPEND_BOOL(&issue, "selectionFailure", error.domain == MONGOC_ERROR_SERVER_SELECTION &&
                                                         error.code == MONGOC_ERROR_SERVER_SELECTION_FAILURE);
@@ -1031,8 +1035,14 @@ int main(int argc, char **argv) {
         monitor.write_result = bson_has_field(req, "observeWriteResult");
         monitor.server_replies = bson_has_field(req, "observeServerReplies");
         monitor.snapshot = bson_has_field(req, "observeSnapshot");
-        monitor.attempts = bson_has_field(req, "observeAttempts");
-        monitor.attempt_errors = bson_has_field(req, "observeAttemptErrors");
+        bool oidc = bson_has_field(req, "oidcCheck");
+        bson_t callbacks = BSON_INITIALIZER;
+        if (oidc) {
+            if (pooled || actor != actors || !oidc_closed()) return 2;
+            oidc_collect(&callbacks, req);
+        }
+        monitor.attempts = oidc || bson_has_field(req, "observeAttempts");
+        monitor.attempt_errors = oidc || bson_has_field(req, "observeAttemptErrors");
         monitor.router = bson_has_field(req, "observeRouter");
         monitor.selected = bson_has_field(req, "observeSelected");
         monitor.metadata = monitor.cursor || monitor.write_result || monitor.snapshot || monitor.attempts ||
@@ -1155,6 +1165,11 @@ int main(int argc, char **argv) {
             BSON_APPEND_BOOL(&result, "success", true);
         } else if (!actor->client) {
             return 2;
+        } else if (bson_has_field(req, "oidcCallback")) {
+            if (pooled || actor != actors || actor->session || oidc) return 2;
+            logged_error = false;
+            invoke_oidc(actor->client, req, &result);
+            BSON_APPEND_BOOL(&result, "loggedError", logged_error);
 #ifdef MONGODB_ENCRYPTION_ADAPTER
         } else if (bson_has_field(req, "vault")) {
             if (pooled || actor != actors || actor->session) return 2;
@@ -1203,8 +1218,13 @@ int main(int argc, char **argv) {
             probe.started = probe.events = NULL;
             probe.host = NULL;
         }
+        if (oidc) {
+            oidc_collect(NULL, NULL);
+            BSON_APPEND_ARRAY(&result, "oidcCallbacks", &callbacks);
+        }
+        bson_destroy(&callbacks);
         if (monitor.metadata) {
-            const char *key = monitor.router ? "routerEvents" : monitor.attempts ? "attemptEvents" :
+            const char *key = oidc ? "oidcAttempts" : monitor.router ? "routerEvents" : monitor.attempts ? "attemptEvents" :
                               monitor.server_replies ? "serverReplies" :
                               monitor.cursor ? "batches" : monitor.write_result ? "succeeded" :
                               monitor.snapshot ? "snapshotReplies" : "clocks";
@@ -1232,6 +1252,7 @@ int main(int argc, char **argv) {
         bson_destroy(&result);
     }
     bson_reader_destroy(reader);
+    if (!oidc_closed()) return 2;
 #ifdef MONGODB_ENCRYPTION_ADAPTER
     if (!vault_closed()) return 2;
 #endif

@@ -22,7 +22,7 @@ from mongo80 import catalog_storage, external_pipes, index_forms, query_telemetr
 import pipe_target
 import search_target
 from mongo80 import configured, fail_points, fusion_cases, lifecycle, measurements, owners, replica, rotation
-from mongo80 import boundaries, server_faults, server_routers
+from mongo80 import boundaries, oidc, server_faults, server_routers
 
 
 def build_mako(memory, offline, *, boundaries=False):
@@ -534,7 +534,9 @@ def server(target, binary, data, profile, replica_port=None, *, peer_port=None, 
             args.extend(["--logpath", data / rotation.ACTIVE, "--logappend"])
     elif profile == measurements.DRIVER:
         args.extend(["--setParameter", "ttlMonitorEnabled=false"])
-    elif profile == fail_points.PROFILE:
+    elif profile in (fail_points.PROFILE, oidc.PROFILE):
+        if profile == oidc.PROFILE and target != "mongodb":
+            raise ValueError("OIDC protocol controls require private MongoDB")
         args.extend(["--setParameter", "enableTestCommands=1"])
     elif profile == "configured":
         args.extend(configured.arguments())

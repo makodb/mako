@@ -234,6 +234,7 @@ def command_line():
                                           "balanced-pools",
                                           "balanced-logging",
                                           "key-vault",
+                                          "oidc-protocol",
                                           "query-samples",
                                           "sample-markers",
                                           "image-expiry", "projection", "date-updates", "bitwise", "settings", "fast", "all"],
