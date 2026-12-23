@@ -2,11 +2,11 @@
 
 from dataclasses import replace
 
-from . import replica
+from . import replica, sample_markers
 from .child_sessions import COLL, DOC, SID, end, local, read, start
 from .placement import cursor
 from .routing import admin
-from .terms import Bind, Contains, History, Kind, Long, Ref, fail, ok
+from .terms import Bind, Contains, History, IfPresent, Kind, Long, Ref, fail, ok
 
 SUITE = "participant-options"
 CONTINUE = "startOrContinueTransaction"
@@ -112,7 +112,35 @@ def rejected(label, fields, *, profile="replica", member=True):
     return schedule(name, (*begin(name), step, read(name, False), end()), profile=profile, member=member)
 
 
+def read_only():
+    db = "participant_read_then_write"
+    ns = db + "." + COLL
+
+    def result(is_read_only, reply):
+        return replace(reply, fields={**reply.fields, "readOnly": is_read_only,
+                                      "additionalParticipants": IfPresent([])})
+
+    # Open the session on the router. The participant connection starts
+    # with a separate internal handshake. Never send participant markers
+    # or the uncommitted write to the router.
+    create, session = begin(db)
+    steps = [create, session, sample_markers.internal_client()]
+    first = {"find": COLL, **BASE, "startTransaction": True, "readConcern": {"level": "majority"}}
+    add = {"insert": COLL, "documents": [DOC], **BASE}
+    for request, answer in ((first, result(True, cursor([], ns))), (add, result(False, ok(n=1))),
+                            ({"find": COLL, **BASE}, result(False, cursor([DOC], ns)))):
+        steps.append(replace(local(db, "participant.read_only", request, answer), on_member=True))
+    steps.append(admin("participant.resolve", {"commitTransaction": 1, **BASE, "writeConcern": MAJORITY},
+                       ok(), member=True))
+    routed = read(db, True)
+    public = replace(routed.expect, absent=(*routed.expect.absent, "lastCommittedOpTime", "readOnly",
+                                            "additionalParticipants"))
+    steps.extend((replace(routed, rules=(*routed.rules, "shared.no_forward"), expect=public), end()))
+    return History(db, tuple(steps), replica.ROUTER)
+
+
 def histories():
+    yield read_only()
     for count in (0, 1):
         for commit in (False, True):
             yield attempt(count, commit)

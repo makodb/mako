@@ -124,7 +124,7 @@ def mention(pattern, segments):
     return None
 
 
-def replies(paths, requests):
+def replies(paths, requests, *, generic=False):
     """A positive witness requires a field on every branch of a required successful response."""
     by_path = defaultdict(list)
     excluded = {}
@@ -134,6 +134,10 @@ def replies(paths, requests):
         segments = tuple(path.replace("[]", ".[]").split("."))
         counts, examples = Counter(), {}
         for step, witness in requests:
+            # hello reports the server's operating mode. A transaction
+            # participant uses a different declaration with the same key.
+            if generic and path == "readOnly" and step.command == "hello":
+                continue
             use = mention(step.expect, segments)
             if use:
                 kind = use if matrix.outcome(step.expect) == "ok" else "other"
@@ -189,7 +193,7 @@ def crosswalk(plans, entries, *, include_generic=True):
     common = list(inputs(field_paths(generic_fields, types), all_requests, set()))
     generic.update(item["status"] for item in common)
     response_counts = Counter()
-    common_replies = list(replies(field_paths(types["GenericReplyFields"], types), all_requests))
+    common_replies = list(replies(field_paths(types["GenericReplyFields"], types), all_requests, generic=True))
     api = {r["symbol"] for r in sources.rows("stable") if r["role"] == "dbcommand" and r["v1"]}
     for name, entry in entries.items():
         record = records[name]

@@ -122,6 +122,13 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "shared.position_present": {
+      "kind": "release",
+      "reason": "The release explicitly declares the position optional. Two published tests remove it before comparing other fields and describe it as shard-only. Neither asserts presence on every shard. Check that stronger interpretation independently from the metadata and command results.",
+      "related": [
+        "shared.commit_position"
+      ]
+    },
     "snapshot.public_history": {
       "kind": "release",
       "reason": "The published routed snapshot test excludes untracked collections when index DDL intervenes. The default release disables tracking on creation. Check the unconditional read of the original rows independently and require the positive case both before DDL and on tracked collections.",

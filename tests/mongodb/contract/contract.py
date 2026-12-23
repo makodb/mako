@@ -568,6 +568,7 @@ def paired_schedules(layer):
                 *migration_fields.paired(),
                 *command_aliases.paired(),
                 *shard_streams.paired(),
+                shared_arguments.member_info(),
                 version_phases.sequence(),
                 applier_tasks.moving(), applier_tasks.movement(),
                 *partition_admission.histories(), partition_admission.recovery(),

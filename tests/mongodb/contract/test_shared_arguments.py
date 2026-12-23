@@ -7,6 +7,23 @@ from mongo80.terms import Binary, Timestamp, Violation, check
 
 
 class SharedArguments(unittest.TestCase):
+    def test_shard_commit_marker_and_router_boundary(self):
+        info, listing, routed = a.member_info().steps[-3:]
+        self.assertEqual(info.review, listing.review)
+        env = {"term": a.Long(4), "committed": Timestamp(21)}
+        bare = {"ok": 1., "version": "8.0.38"}
+        check(info.expect, bare, env)
+        with self.assertRaises(Violation):
+            check(info.review.expect, bare, {})
+        valid = {**bare, "lastCommittedOpTime": {"ts": Timestamp(22), "t": a.Long(4)}}
+        check(info.expect, valid, env)
+        check(info.review.expect, valid, {})
+        with self.assertRaises(Violation):
+            check(routed.expect, valid, {})
+        for time, term in ((20, 4), (23, 6)):
+            with self.assertRaises(Violation):
+                check(info.expect, {**bare, "lastCommittedOpTime": {"ts": Timestamp(time), "t": a.Long(term)}}, env)
+
     def test_times_can_only_echo_observed_values(self):
         plan = a.out_of_band()
         intro, echo, public = plan.steps

@@ -277,6 +277,10 @@ class DiscoveryGroup(Group):
             return None
         if len({r.get("primary") for r in samples}) != 1 or "primary" not in samples[0]:
             return None
+        # An election can advertise its winner while that member is
+        # still draining as a secondary. Wait for an actual writer.
+        if sum(r.get("isWritablePrimary") is True for r in samples) != 1:
+            return None
         if not all(r.get("secondary") or r.get("isWritablePrimary") or r.get("arbiterOnly") for r in samples):
             return None
         return {name: i for i, name in enumerate(member_discovery.ROLES)}

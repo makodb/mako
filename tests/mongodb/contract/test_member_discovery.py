@@ -17,7 +17,13 @@ class MemberDiscovery(unittest.TestCase):
         self.assertEqual(list(run.deployments(group)), [(plan.profile, group)])
         self.assertTrue(voter_target.discovery_selection(group))
         self.assertNotIn(plan, contract.compile_plans("all"))
-        self.assertEqual(plan.steps[0].command, "replSetInitiate")
+        self.assertEqual([s.command for s in plan.steps[:2]], ["hello", "replSetInitiate"])
+        ghost = {"ok": 1., "isWritablePrimary": False, "secondary": False, "isreplicaset": True,
+                 "info": "unconfigured"}
+        check(plan.steps[0].expect, ghost, {})
+        for bad in ({"hosts": []}, {"setName": voters.NAME}, {"info": ""}, {"clientSupportsHello": 1}):
+            with self.assertRaises(Violation):
+                check(plan.steps[0].expect, {**ghost, **bad}, {})
         for bad in ([voters.bootstrap(), plan], [replace(plan, steps=plan.steps[1:])]):
             with self.assertRaisesRegex(ValueError, "member discovery"):
                 list(run.deployments(bad))
@@ -26,6 +32,14 @@ class MemberDiscovery(unittest.TestCase):
                 voter_target.deployment(target, None, None, group)
         with self.assertRaises(Unsupported):
             members.bindings(["a", "b", "c", "a"])
+
+    def test_advertised_winner_can_still_be_draining(self):
+        base = {"ok": 1., "primary": "p", "setVersion": 1, "isWritablePrimary": False}
+        snapshots = [{**base, "secondary": True} for _ in range(3)] + [{**base, "arbiterOnly": True}]
+        group = voter_target.DiscoveryGroup("mongodb", None, None)
+        self.assertIsNone(group.assignment(snapshots))
+        snapshots[0].update(isWritablePrimary=True, secondary=False)
+        self.assertEqual(group.assignment(snapshots), dict(zip(members.ROLES, range(4))))
 
     def test_addresses_are_configured_and_role_lists_exclude_hidden_members(self):
         addresses = ["p", "s", "h", "a"]

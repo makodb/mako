@@ -5,6 +5,19 @@ from mongo80.terms import Violation, check
 
 
 class ParticipantOptions(unittest.TestCase):
+    def test_participant_progress_and_public_boundary(self):
+        plan = p.read_only()
+        first, write, later = [s for s in plan.steps if "participant.read_only" in s.rules]
+        self.assertTrue(all(s.on_member for s in (first, write, later)))
+        self.assertEqual([s.expect.fields["readOnly"] for s in (first, write, later)], [True, False, False])
+        check(write.expect, {"ok": 1, "n": 1, "readOnly": False}, {})
+        for altered in ({"readOnly": True}, {"additionalParticipants": [{"shardId": "remote"}]}):
+            with self.assertRaises(Violation):
+                check(write.expect, {"ok": 1, "n": 1, "readOnly": False, **altered}, {})
+        public = plan.steps[-2]
+        self.assertFalse(public.on_member)
+        self.assertIn("readOnly", public.expect.absent)
+
     def test_stale_write_cannot_replace_a_committed_retry(self):
         plan = p.attempt(1, True)
         stale = [s for s in plan.steps if "participant.earlier" in s.rules]

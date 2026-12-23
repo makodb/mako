@@ -116,6 +116,13 @@ class Declarations(unittest.TestCase):
         self.assertEqual(rows[3]["example"], "error")
         self.assertNotIn("example", rows[-1])
 
+    def test_operating_mode_cannot_witness_participant_metadata(self):
+        hello = SimpleNamespace(command="hello", expect=ok(readOnly=False))
+        paths = [("readOnly", {"privatePath": True})]
+        reply, = coverage.replies(paths, [(hello, "greeting")])
+        generic, = coverage.replies(paths, [(hello, "greeting")], generic=True)
+        self.assertEqual((reply["status"], generic["status"]), ("required", "unmentioned"))
+
     def test_parent_omission_is_never_a_child_observation(self):
         paths = [(name, {"privatePath": False}) for name in ("cursors[].cursor.id", "cursors", "cursors[].cursor")]
         ordinary = SimpleNamespace(expect=Contains({"ok": Number(1)}, ("cursors",)))

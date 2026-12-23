@@ -63,6 +63,13 @@ def role(index, spelling, *, initial=False):
     return Greeting(tuple(rules), {spelling: 1, "$db": "admin"}, result, via=ROLES[index])
 
 
+def uninitialized():
+    reply = ok(isWritablePrimary=False, secondary=False, isreplicaset=True, info=Kind.NONEMPTY,
+               clientSupportsHello=IfPresent(Kind.BOOLEAN))
+    return Greeting((*voters.WIRE, "members.unconfigured"), {"hello": 1, "helloOk": True, "$db": "admin"},
+                    replace(reply, absent=(*reply.absent, "hosts", "setName", "primary")), via="initiator")
+
+
 def history():
     members = [{"_id": i, "host": host, **OPTIONS[i]} for i, host in enumerate(HOSTS)]
     config = {"_id": replica.SET_NAME, "members": members}
@@ -77,7 +84,7 @@ def history():
     expected = Bag([Contains({key: option(key, val) for key, val in m.items()}) for m in members])
     view = ok(config=Contains({"_id": replica.SET_NAME, "version": VERSION, "members": expected}))
     read = voters.MemberStep((*voters.WIRE, "members.setup"), {"replSetGetConfig": 1, "$db": "admin"}, view)
-    steps = [first, role(0, "hello", initial=True), read]
+    steps = [uninitialized(), first, role(0, "hello", initial=True), read]
     rows = [{"_id": 1}]
     insert = {"insert": voters.COLL, "documents": rows, "writeConcern": {"w": "majority", "wtimeout": 20000},
               "$db": voters.DB}

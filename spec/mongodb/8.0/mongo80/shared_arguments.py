@@ -1,11 +1,11 @@
-"""Common internal arguments with scoped witnesses on a private config shard."""
+"""Internal arguments with scoped witnesses on private router and member connections."""
 
 from dataclasses import replace
 
-from . import hello_fields, replica, request_metadata as shared, sample_markers
+from . import hello_fields, owners, replica, request_metadata as shared, sample_markers
 from .placement import cursor
 from .routing import WIRE, admin
-from .terms import Bind, Contains, History, Kind, Long, Number, Ref, SourceReview, Step, TimeFloor, fail, ok
+from .terms import Bind, Contains, History, IfPresent, Kind, Long, Number, Ref, SourceReview, Step, TimeFloor, fail, ok
 
 SUITE = "shared-arguments"
 CONFIG = "$configTime"
@@ -17,6 +17,39 @@ USER = "$impersonatedUser"
 AUTO = "allowImplicitCollectionCreation"
 CLIENT = {**hello_fields.BASE, "application": {"name": "contract-forwarded"}}
 DOC = {"_id": 1}
+
+
+def member_info():
+    db = "route_shared_member_catalog"
+    _, assign = owners.assignment(db, owners.SHARD)
+    initial = shared.seed(db)
+    intro = sample_markers.internal_client()
+    result = ok(isWritablePrimary=True, configsvr=Number(2, True),
+                isImplicitDefaultMajorityWC=IfPresent(True))
+    probe = admin("shared.server_role", {"hello": 1}, result, member=True)
+
+    def data(step):
+        return owners.DataStep(step.rules, step.request, step.expect, review=step.review)
+
+    role = ok(isWritablePrimary=True, setName=owners.SET, isImplicitDefaultMajorityWC=IfPresent(True))
+    greeting = replace(intro, expect=replace(role, absent=(*role.absent, "configsvr")),
+                       rules=(*intro.rules, "shared.server_role"))
+    status = shared.status()
+    position = Contains({"ts": TimeFloor(shared.COMMITTED), "t": shared.TERM})
+    present = Contains({"lastCommittedOpTime": Contains({"ts": Kind.LOGICAL_TIME, "t": Kind.POSITIVE_INT64})})
+    candidate = SourceReview("shared.position_present", present)
+    build = ok(version=Kind.NONEMPTY, lastCommittedOpTime=IfPresent(position))
+    info = replace(admin("shared.commit_position", {"buildInfo": 1}, build), review=candidate)
+    catalog = {"listDatabases": 1, "nameOnly": True, "filter": {"name": db}}
+    listed = ok(databases=[{"name": db}], lastCommittedOpTime=IfPresent(position))
+    listed = replace(listed, absent=(*listed.absent, "totalSize", "totalSizeMb"))
+    listing = replace(admin("shared.commit_position", catalog, listed), review=candidate)
+    result = ok(version=Kind.NONEMPTY)
+    routed = admin("shared.no_forward", {"buildInfo": 1},
+                   replace(result, absent=(*result.absent, "lastCommittedOpTime", "readOnly",
+                                           "additionalParticipants")))
+    return History(db, (assign, initial, intro, probe, data(greeting), data(status), data(info), data(listing), routed),
+                   replica.SHARDS)
 
 
 def out_of_band():
@@ -92,6 +125,7 @@ def malformed():
 
 
 def histories():
+    yield member_info()
     yield out_of_band()
     for allowed in (False, True):
         yield creation(allowed)
