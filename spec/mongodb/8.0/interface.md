@@ -1813,11 +1813,13 @@ minimum retention, require the corresponding `serverStatus` field.
 Reject negative retention and requests below the stated minimum size
 without changing the corresponding setting.
 
-Two questions remain. The [command](https://www.mongodb.com/docs/v8.0/reference/command/replSetResizeOplog/)
+The [command](https://www.mongodb.com/docs/v8.0/reference/command/replSetResizeOplog/)
 calls 990 MB the minimum. The [procedure](https://www.mongodb.com/docs/v8.0/tutorial/change-oplog-size/)
-requires a larger value. Bind a successful reply to a subsequent
-990 MiB capacity and a rejection to an unchanged capacity. Also,
-the [startup option](https://www.mongodb.com/docs/v8.0/reference/program/mongod/#std-option-mongod.--oplogSize)
+requires a larger value. The [release validator](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/commands/resize_oplog.idl#L41-L54)
+uses an inclusive lower bound. Require success at 990, verify capacity,
+reject 989 with BadValue and verify 990 MiB still applies.
+
+The [startup option](https://www.mongodb.com/docs/v8.0/reference/program/mongod/#std-option-mongod.--oplogSize)
 and command pages give conflicting persistence guidance. After an
 interruption and restart using the original options, check for either
 the startup capacity or the new capacity and retain the persistence
@@ -4230,8 +4232,9 @@ condition applies to creating binary data from a nonbinary source.
 
 The [UUID shorthand](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/toUUID/)
 calls non-string inputs errors and defines an equivalent conversion.
-The latter propagates null. Isolate explicit null as an error-or-null
-probe, and review null propagation separately. Missing fields, legacy
+The conversion applies its default null handling before ordinary type
+checking. Require null on explicit null and test the general non-string
+error claim separately on that input. Missing fields, legacy
 UUID layouts, arbitrary binary subtypes, malformed UTF-8 and URL-safe
 padding conventions remain open.
 
@@ -4338,9 +4341,10 @@ or null haystacks yield null. For substring extraction they yield an
 empty string. For string lengths they are errors. A numeric haystack
 or a null needle is an error. The
 [`$indexOfBytes` behavior and negative-start example](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/indexOfBytes/#behavior)
-disagree. Limit the alternatives to that exact example and retain a
-separate review of the error requirement. Other negative byte starts
-and empty needles remain outside the model.
+disagree. The [release tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/expressions/indexof_bytes.js#L72-L88)
+require an error for a negative start or end. Check code 40097 and
+retain the conflicting literal value of minus one as an independent
+comparison. Empty needles remain outside this model.
 
 Compute [document length](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bsonSize/)
 recursively from a five-byte envelope plus a tag, terminated UTF-8
@@ -4832,7 +4836,10 @@ on an alternate-key match. Reject a conflicting identifier. Check
 On strict validation errors, retain every valid write, leave invalid
 ones unapplied and require command failure. Multiple conflicting input
 keys, compound matches and general partial failure ordering are open.
-See the [pairing review](progress.md#merge-action-combinations).
+For the [unsupported action pair](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/sources/merge/all_modes.js#L288-L299)
+`keepExisting` with `discard`, require code 51181 and unchanged source
+and destination on both wire and C paths. Keep the original independent
+action interpretation as a separate cursor comparison.
 
 On one voting primary the [aggregate read concern](https://www.mongodb.com/docs/v8.0/reference/command/aggregate/#read-concern)
 rules admit local, available and majority for these two stages.
@@ -7660,8 +7667,11 @@ traverse the requested path before collecting distinct scalar values.
 Each explicit numeric position selects an array element. Expand a
 terminal array by one level. The modeled paths must be present and end
 in integers, strings or arrays of these values. These rules apply to
-ordinary collections and standard views. See the two [view source
-questions](progress.md#standard-views) for cursor and sorting limits.
+ordinary collections and standard views. The [release view suite](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/views/views_find.js#L70-L75)
+allows a natural sort and hint. Check the complete unordered result
+for each. With `singleBatch` and batch size one, a limit of one
+returns the first row and closes the cursor. Without that limit, forbid
+an open cursor and separately check acceptance of the unbounded request.
 
 ## Audit prerequisites
 
@@ -8094,19 +8104,22 @@ about successful result documents, their availability or their format.
 [Configuration](mongo80/query_analyzer.py) models the sampler of each
 ordinary collection on a one-voter replica or a router with a config
 shard. Let `A(ns)` be disabled or full at a positive rate at most 50.
-The zero boundary is open. On success, report the new setting and any
+Reject zero and rates above 50. On success, report the new setting and any
 previous active setting. A malformed rate or mode preserves the previous
 setting. A drop, recreation or rename leaves sampling disabled until
 another explicit configuration. Neither the standalone command nor
 the standalone listing can succeed.
 
 The [command](https://www.mongodb.com/docs/v8.0/reference/command/configureQueryAnalyzer/)
-says to ignore the rate when switching off. This remains a mandatory
-source review. Its example also uses `ns` for a listing. The
-[stage](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/listSampledQueries/)
-specifies `namespace`. Require that selector and keep `ns` as a separate
-example under review. A scoped listing must exclude another collection's
-sample even when the pipeline explicitly matches its UUID.
+says to ignore the rate when switching off. Test that claim separately.
+The [release configuration suite](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/sharding/analyze_shard_key/configure_query_analyzer_basic.js#L53-L92)
+requires InvalidOptions for this combination and for read or write
+concern. A subsequent valid disable must report the previous rate.
+The [stage declaration](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/pipeline/document_source_list_sampled_queries.idl#L36-L47)
+accepts extra fields and recognizes `namespace`. Against a known
+sample, require that selecting a different collection by `namespace`
+excludes the sample. Using only `ns` leaves the sample visible. Check
+the example's interpretation of `ns` as an alias independently.
 
 The [timed workload](mongo80/observed_queries.py) fixes the writer and
 rate refresh intervals at one second on a private replica. Wait for

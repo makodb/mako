@@ -16,7 +16,6 @@ def execute(source, destination, stages, *, wrapped=False, inherited=None, **opt
         options["readConcern"] = {"level": inherited}
     effect = evaluate(("contract", source.collection), ("contract", destination.collection), source.data,
                       destination.catalog, destination.data, stages, options, set())
-    require(not effect.review, "action pairing under source review")
     command = {"aggregate": source.collection, "pipeline": stages,
                "cursor": {"batchSize": batch} if batch else {}, **options}
     args = {"pipeline": {"pipeline": stages} if wrapped else stages, "opts": opts}
@@ -34,6 +33,9 @@ def execute(source, destination, stages, *, wrapped=False, inherited=None, **opt
     if not effect.success:
         rules.append("client.output_error")
         error["error"] = Contains({"message": Kind.NONEMPTY})
+        if effect.review == "merge.inert_accept":
+            rules.append("client.merge_inert")
+            error["error"] = Contains({"message": Kind.NONEMPTY, "code": 51181})
     source.call("aggregate", args, tuple(rules), [command], absent=("batchSize",),
                 success=effect.success, rows=[], **error)
     destination.data = publish(destination.catalog, effect)

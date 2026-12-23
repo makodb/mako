@@ -83,9 +83,8 @@ def search(op, value, needle, *raw):
     if len(raw) > 1:
         end = offset(raw[1])
     if start < 0 or end < 0:
-        if op == "$indexOfBytes" and start < 0:
-            require((value, needle, raw) == (b"vanilla", b"ll", (-1,)), "disputed manual example only")
-            raise ExpressionFailure("text.negative_example")
+        if op == "$indexOfBytes":
+            raise ExpressionFailure("text.negative_error")
         raise ExpressionFailure("text.search_bounds")
     return value.find(needle, start, end)
 

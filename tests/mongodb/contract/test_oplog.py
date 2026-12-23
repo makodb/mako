@@ -3,7 +3,7 @@ import unittest
 
 import contract
 from mongo80 import oplog, replica
-from mongo80.terms import Long, Millis, Timestamp, Unsupported, Violation, check
+from mongo80.terms import Long, Millis, Timestamp, Violation, check
 import run
 
 
@@ -19,21 +19,20 @@ class OplogTests(unittest.TestCase):
             self.assertTrue(any(s.command in replica.PRIVATE_COMMANDS for s in group[1].steps))
 
     def test_size_minimum_requires_consecutive_consistent_outcomes(self):
-        before, change, observe = oplog.boundary().steps
+        before, change, observe, smaller, after = oplog.boundary().steps
         reply = {"ok": 1, "ns": "local.oplog.rs", "capped": True}
         retained = {**reply, "maxSize": replica.OPLOG_MB}
         accepted = {**reply, "maxSize": Long(990)}
         check(before.expect, retained, {})
-        for cmd, right, wrong in [({"ok": 1}, accepted, retained), ({"ok": 0, "code": 2}, retained, accepted)]:
-            env = {}
-            check(change.expect, cmd, env)
-            check(observe.expect, right, env)
+        check(change.expect, {"ok": 1}, {})
+        check(smaller.expect, {"ok": 0, "code": 2, "errmsg": "too small"}, {})
+        for step in (observe, after):
+            check(step.expect, accepted, {})
             with self.assertRaises(Violation):
-                check(observe.expect, wrong, env)
+                check(step.expect, retained, {})
         with self.assertRaises(Violation):
-            check(observe.review.expect, retained, {})
-        with self.assertRaises(Unsupported):
-            oplog.resize(size=990.0)
+            check(change.expect, {"ok": 0, "code": 2, "errmsg": "too small"}, {})
+        self.assertEqual(oplog.resize(size=990.0).request, change.request)
 
     def test_restart_is_tied_to_this_exact_resize_without_preserved_handles(self):
         history = oplog.recovery()

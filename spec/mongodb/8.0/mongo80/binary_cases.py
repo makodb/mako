@@ -8,7 +8,7 @@ from .client import Client
 from .conversion_cases import conversion, docs
 from .histories import read_all
 from .model import Model
-from .terms import Binary, OneOf, SourceReview, fail
+from .terms import Binary, SourceReview, fail
 
 
 UUID = {"type": "binData", "subtype": 4}
@@ -36,8 +36,8 @@ def packets(form):
 def null_probe():
     step_list = run("uuid_null", docs(None), [project(value={"$toUUID": "$v"})])
     setup, attempt, read = step_list.steps
-    review = SourceReview("convert.uuid_default", attempt.expect)
-    judged = replace(attempt, expect=OneOf((attempt.expect, fail())), review=review)
+    review = SourceReview("convert.uuid_nonstring", fail())
+    judged = replace(attempt, rules=(*attempt.rules, "convert.uuid_default"), review=review)
     return replace(step_list, steps=(setup, judged, read))
 
 

@@ -40,10 +40,9 @@ def resize(*, size=None, hours=None, db="admin"):
     elif hours is not None and hours < 0:
         rules.append("oplog.nonnegative")
     if rules:
-        expected = fail()
+        expected = fail() if db != "admin" else fail(2)
     else:
         if size is not None:
-            require(size > 990, "990 MB requires a separate boundary review")
             rules.append("oplog.resize")
         if hours is not None:
             rules.append("oplog.retention")
@@ -57,16 +56,12 @@ def retention(value):
 
 
 def boundary():
-    # Either branch commits the advertised transition or keeps the
-    # original state intact. Retain the command page's prediction apart.
-    steps = [capacity(replica.OPLOG_MB)]
-    for request, accepted, rejected in (
-            ({"replSetResizeOplog": 1, "size": 990.0, "$db": "admin"}, ok(), fail()),
-            (capacity(990).request, size_reply(990, MIB), size_reply(replica.OPLOG_MB, MIB))):
-        result = OneOf((accepted, rejected), agreement="minimum_oplog")
-        steps.append(Step((*WIRE, "oplog.edge"), request, result,
-                          review=SourceReview("oplog.inclusive", accepted)))
-    return History("oplog_edge", tuple(steps), "replica")
+    change = resize(size=990.0)
+    read = capacity(990)
+    exact = ("oplog.edge", "oplog.inclusive")
+    steps = (capacity(replica.OPLOG_MB), replace(change, rules=(*change.rules, *exact)),
+             replace(read, rules=(*read.rules, *exact)), resize(size=989.0), read)
+    return History("oplog_edge", steps, "replica")
 
 
 def recovery(*, flush=False):

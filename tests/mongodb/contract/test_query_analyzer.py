@@ -2,7 +2,7 @@ import unittest
 
 import contract
 from mongo80 import query_analyzer as qa
-from mongo80.terms import Long, Unsupported, Violation, check
+from mongo80.terms import Long, Violation, check
 
 
 class ConfigurationTests(unittest.TestCase):
@@ -24,15 +24,27 @@ class ConfigurationTests(unittest.TestCase):
 
     def test_invalid_configuration_never_replaces_previous_one(self):
         cases = [h for h in qa.histories() if h.name.startswith("sampler_bad_")]
-        self.assertEqual(len(cases), 5)
+        self.assertEqual(len(cases), 6)
         for case in cases:
             bad, after = case.steps[-2:]
-            check(bad.expect, {"ok": 0}, {})
+            check(bad.expect, {"ok": 0, "code": 72, "errmsg": "invalid options"}, {})
             with self.assertRaises(Violation):
                 check(bad.expect, {"ok": 1}, {})
             check(after.expect, {"ok": 1, "oldConfiguration": qa.full(1.5), "newConfiguration": qa.OFF}, {})
-        with self.assertRaises(Unsupported):
-            qa.Sampling("zero").configure(qa.full(0.0))
+        rejected = [h for h in qa.histories() if h.name.startswith("sampler_reject_") or h.name == "sampler_ignore"]
+        self.assertEqual(len(rejected), 3)
+        for h in rejected:
+            bad, after = h.steps[-2:]
+            check(bad.expect, {"ok": 0, "code": 72, "errmsg": "invalid options"}, {})
+            with self.assertRaises(Violation):
+                check(bad.expect, {"ok": 0, "code": 2, "errmsg": "wrong code"}, {})
+            active = qa.full(4.0 if bad.review else 2.0)
+            reply = {"ok": 1, "oldConfiguration": active, "newConfiguration": qa.OFF}
+            check(after.expect, reply, {})
+            if bad.review:
+                check(bad.review.expect, reply, {})
+                with self.assertRaises(Violation):
+                    check(bad.expect, reply, {})
 
     def test_reset_blocks_stale_full_configuration(self):
         for rename in (False, True):
@@ -57,10 +69,11 @@ class ConfigurationTests(unittest.TestCase):
         s.empty("ns")
         required, disputed = s.m.steps[-2:]
         self.assertIsNone(required.review)
-        self.assertEqual(disputed.review.rule, "sampler.ns_example")
+        self.assertIsNone(disputed.review)
         with self.assertRaises(Violation):
             check(required.expect, {"ok": 0}, {})
-        check(disputed.expect, {"ok": 0}, {})
+        with self.assertRaises(Violation):
+            check(disputed.expect, {"ok": 0}, {})
         for step in (required, disputed):
             check(step.expect, {"ok": 1, "cursor": {"id": Long(0), "firstBatch": [], "ns": "admin.$cmd.aggregate"}}, {})
             with self.assertRaises(Violation):

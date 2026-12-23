@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from . import aggregation, merge, writes
 from .model import Model
 from .query import fields, simple
-from .terms import Bag, Contains, History, Kind, Long, OneOf, SourceReview, Step, fail, ok, require
+from .terms import Bag, Contains, History, Kind, Long, SourceReview, Step, fail, ok, require
 
 
 @dataclass(frozen=True)
@@ -63,10 +63,9 @@ def evaluate(source, destination, documents, catalog, current, stages, options, 
     if stage == "$merge":
         require("let" not in options, "no nested command scope")
         effect = Effect(*merge.apply(rows, arg, catalog, current, bypass, rules))
-        if merge.settings(arg)[2:] == ("keepExisting", "discard"):
-            require(effect.success and catalog.exists and effect.documents == current,
-                    "only inert pairs on an existing destination are under review")
-            return Effect(True, current, True, review="merge.inert_accept")
+        if "merge.inert" in rules:
+            require(not effect.success and effect.documents == current, "unsupported pair cannot write")
+            return Effect(False, current, catalog.exists, review="merge.inert_accept")
         return effect
     rules.add("stage.out")
     if db != destination[0]:
@@ -127,8 +126,9 @@ class Output:
             expected = fail()
         review = None
         if effect.review:
-            review = SourceReview(effect.review, expected)
-            expected = OneOf((expected, fail()))
+            accepted = ok(cursor=Contains({"id": Long(0), "ns": Kind.NONEMPTY, "firstBatch": []}))
+            review = SourceReview(effect.review, accepted)
+            expected = fail(51181)
             rules = {"wire.frame", "wire.body", "merge.inert"}
         self.steps.append(Step(tuple(sorted(rules)), command, expected, review=review))
         dst.state.data = publish(dst.state.catalog, effect)

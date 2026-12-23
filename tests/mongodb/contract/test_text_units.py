@@ -78,18 +78,22 @@ class TextUnitTests(unittest.TestCase):
         with self.assertRaises(Unsupported):
             value({"$substr": ["界", 0, 1]}, {}, set())
 
-    def test_only_the_documented_negative_example_has_two_results(self):
+    def test_negative_bound_rejects_the_documented_example_result(self):
         attempt = text_cases.dispute().steps[1]
-        self.assertEqual(attempt.review.rule, "text.negative_error")
-        check(attempt.expect, {"ok": 0}, {})
+        self.assertEqual(attempt.review.rule, "text.negative_example")
+        check(attempt.expect, {"ok": 0, "code": 40097, "errmsg": "negative start"}, {})
+        with self.assertRaises(Violation):
+            check(attempt.expect, {"ok": 0, "code": 40096, "errmsg": "wrong type"}, {})
         def reply(result):
             return {"ok": 1, "cursor": {"id": Long(0), "ns": "contract.agg_negative_byte_start",
                                         "firstBatch": [{"_id": 1, "result": result}]}}
-        check(attempt.expect, reply(-1), {})
+        check(attempt.review.expect, reply(-1), {})
+        with self.assertRaises(Violation):
+            check(attempt.expect, reply(-1), {})
         for invalid in (0, 2, None):
             with self.assertRaises(Violation):
-                check(attempt.expect, reply(invalid), {})
-        with self.assertRaises(Unsupported):
+                check(attempt.review.expect, reply(invalid), {})
+        with self.assertRaises(ExpressionFailure):
             value({"$indexOfBytes": ["abc", "b", -1]}, {}, set())
 
     def test_negative_start_and_input_rejections_are_independent(self):

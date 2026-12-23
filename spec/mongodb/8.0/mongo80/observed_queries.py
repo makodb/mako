@@ -8,7 +8,7 @@ from .model import Model
 from .placement import cursor
 from .query_analyzer import Sampling, STAGE, OFF, full
 from .routing import admin
-from .terms import Bind, Contains, Kind, NamespaceIn, Ref, WallDelay, WallFloor, ok, require
+from .terms import Bind, Contains, Kind, NamespaceIn, Ref, SourceReview, WallDelay, WallFloor, ok, require
 
 TTL = 16
 SETTINGS = {"queryAnalysisSamplerConfigurationRefreshSecs": 1, "queryAnalysisWriterIntervalSecs": 1,
@@ -88,6 +88,13 @@ def observe(expiry=False):
     present = cursor([event(s, "find", key, EXPIRES)], ADMIN)
     m.steps.append(admin("sampler.visible", listing({}, {"_id": key}), present))
     m.steps.append(admin("sampler.visible", listing({"namespace": other}, {"_id": key}), EMPTY))
+    # A fresh namespace cannot distinguish an alias from an ignored field.
+    # Select the other namespace against an already identified live sample.
+    if not expiry:
+        short = admin("sampler.spelling", listing({"ns": other}, {"_id": key}), present)
+        m.steps.append(replace(short, review=SourceReview("sampler.ns_example", EMPTY)))
+        both = {"namespace": other, "ns": s.ns}
+        m.steps.append(admin("sampler.spelling", listing(both, {"_id": key}), EMPTY))
     if expiry:
         expired = admin("sampler.purge", listing({"namespace": s.ns}, {"_id": key}), EMPTY)
         m.steps.append(replace(expired, pending=present))

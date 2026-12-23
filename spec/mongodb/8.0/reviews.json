@@ -204,6 +204,14 @@
         "cluster_catalog.configured"
       ]
     },
+    "convert.uuid_default": {
+      "kind": "interpretation",
+      "reason": "Apply the explicitly specified conversion shorthand including its default onNull branch before ordinary type checking. Test the conflicting broad error sentence separately on null. Keep non-null non-string rejection.",
+      "related": [
+        "convert.uuid_null",
+        "convert.uuid_nonstring"
+      ]
+    },
     "dedicated.index_first": {
       "kind": "release",
       "reason": "The release feature declaration excludes implicit shard creation at FCV 8.0. Its DDL test gates the true flag accordingly. Check false on the build and distinguish this from the end user's implicit namespace creation, retaining the original true interpretation on both parts of the reply.",
@@ -251,6 +259,22 @@
         "client.maintenance"
       ]
     },
+    "merge.inert_accept": {
+      "kind": "release",
+      "reason": "The release test covers the combined actions explicitly, including error 51181 and an unchanged target. Retain independent action composition as a comparison only.",
+      "related": [
+        "merge.inert",
+        "client.merge_inert"
+      ]
+    },
+    "oplog.inclusive": {
+      "kind": "release",
+      "reason": "The size validator has an inclusive lower bound of 990, consistent with the command reference. Check the accepted capacity and verify that 989 has no effect.",
+      "related": [
+        "oplog.edge",
+        "oplog.minimum"
+      ]
+    },
     "owner_index.cleanup": {
       "kind": "interpretation",
       "reason": "The manual prescribes removing the inconsistent index through mongos. It promises no aggregate status. Release tests show suppression of missing-index errors on routed drops, propagation when no shard succeeds, and mixed raw statuses for index operations. Require the owning copy to be removed, restrict any 27 to the known missing peer and check overall success separately. A second drop must now fail on both owners.",
@@ -273,6 +297,29 @@
         "route.addresses"
       ]
     },
+    "sampler.ignored": {
+      "kind": "release",
+      "reason": "The release suite requires InvalidOptions for a rate with off. Verify that the rate remains unchanged and that a subsequent rate-free disable succeeds. Keep the command table's ignored-field interpretation separate.",
+      "related": [
+        "sampler.off_rate",
+        "sampler.change"
+      ]
+    },
+    "sampler.ns_example": {
+      "kind": "release",
+      "reason": "The non-strict listing declaration defines only namespace. The original empty listing cannot establish alias support. Distinguish ns from namespace by filtering a known sample from a different collection.",
+      "related": [
+        "sampler.spelling",
+        "sampler.visible"
+      ]
+    },
+    "text.negative_error": {
+      "kind": "release",
+      "reason": "Both negative start and negative end are rejected with 40097 by the release tests. Preserve the conflicting example value of minus one separately.",
+      "related": [
+        "text.negative_example"
+      ]
+    },
     "txn.catalog_automatic": {
       "kind": "requirement",
       "reason": "For an uncommitted namespace the public field description assigns creation to the index statement, so false remains the required statement-level attribution if present. Check that assertion independently of the IDL boolean, index counts and the durable catalog on commit or abort. A disagreement remains a reported public failure.",
@@ -287,6 +334,21 @@
       "related": [
         "txn.catalog_exists",
         "txn.catalog_gone"
+      ]
+    },
+    "view.natural": {
+      "kind": "release",
+      "reason": "The release find tests require natural sort and hint to succeed on a view. Retain the contrary restriction as an independent predicate against the sort result.",
+      "related": [
+        "view.natural_rows"
+      ]
+    },
+    "view.single_accept": {
+      "kind": "guarantee",
+      "reason": "The view note guarantees a closed cursor. Release findOne examples include limit one. Check that explicit form strictly and check optional-limit acceptance separately from the absence of an open cursor.",
+      "related": [
+        "view.closed",
+        "view.single"
       ]
     }
   }

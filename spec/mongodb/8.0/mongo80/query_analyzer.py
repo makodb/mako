@@ -7,7 +7,7 @@ from .client import simple_commands
 from .model import Model
 from .placement import cursor
 from .routing import admin
-from .terms import Contains, IfPresent, NamespaceIn, Number, OneOf, SourceReview, fail, ok, require
+from .terms import Contains, IfPresent, NamespaceIn, Number, SourceReview, fail, ok, require
 
 COMMAND = "configureQueryAnalyzer"
 STAGE = "$listSampledQueries"
@@ -39,10 +39,18 @@ class Sampling:
         command = {COMMAND: self.ns, **options}
         mode = options.get("mode")
         rate = options.get("samplesPerSecond")
-        require(rate is None or type(rate) is float and rate != 0.0, "double rate away from ambiguous zero")
+        require(rate is None or type(rate) is float, "double rate")
         if self.m.profile == "standalone":
             rule, expected = "sampler.deployment", fail()
-        elif mode not in ("off", "full") or mode == "full" and (rate is None or not 0 < rate <= 50):
+        elif mode == "off" and rate is not None:
+            require(self.rate is not None and 0 < rate <= 50, "isolate one conflicting option")
+            example = ok(oldConfiguration=active(self.rate), newConfiguration=Contains(OFF))
+            step = admin("sampler.off_rate", command, fail(72))
+            self.m.steps.append(replace(step, review=SourceReview("sampler.ignored", example)))
+            return
+        elif mode == "full" and rate is not None and (rate == 0 or rate > 50):
+            rule, expected = "sampler.rate_limits", fail(72)
+        elif mode not in ("off", "full") or mode == "full" and (rate is None or rate < 0):
             rule, expected = "sampler.invalid", fail()
         else:
             next_rate = rate if mode == "full" else None
@@ -57,7 +65,7 @@ class Sampling:
                     expected = ok(newConfiguration=current)
                     expected = replace(expected, absent=(*expected.absent, "oldConfiguration"))
             else:
-                rule = "sampler.ignored" if mode == "off" and rate is not None else "sampler.change"
+                rule = "sampler.change"
                 expected = ok(oldConfiguration=active(self.rate), newConfiguration=current)
             self.rate = next_rate
             self.reconfigured = True
@@ -83,8 +91,7 @@ class Sampling:
         if self.m.profile == "standalone":
             step = admin("sampler.list_deployment", command, fail())
         elif selector == "ns":
-            step = admin("sampler.spelling", command, OneOf((expected, fail())))
-            step = replace(step, review=SourceReview("sampler.ns_example", expected))
+            step = admin("sampler.spelling", command, expected)
         else:
             step = admin("sampler.empty", command, expected)
         self.m.steps.append(step)
@@ -113,11 +120,19 @@ def histories():
     s = Sampling("ignore")
     s.configure(full(4.0))
     s.configure({**OFF, "samplesPerSecond": 10.0})
+    s.configure(OFF)
     yield s.m.finish()
-    for i, invalid in enumerate(({}, {"mode": "partial"}, {"mode": "full"}, full(-0.5), full(51.0))):
+    for i, invalid in enumerate(({}, {"mode": "partial"}, {"mode": "full"}, full(-0.5), full(51.0), full(0.0))):
         s = Sampling("bad_" + str(i))
         s.configure(full(1.5))
         s.configure(invalid)
+        s.configure(OFF)
+        yield s.m.finish()
+    for option, value in (("readConcern", {"level": "available"}), ("writeConcern", {"w": "majority"})):
+        s = Sampling("reject_" + option)
+        s.configure(full(2.0))
+        request = {COMMAND: s.ns, **full(1.0), option: value}
+        s.m.steps.append(admin("sampler.concern", request, fail(72)))
         s.configure(OFF)
         yield s.m.finish()
     for rename in (False, True):

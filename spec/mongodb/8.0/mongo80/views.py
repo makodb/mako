@@ -193,9 +193,11 @@ class Views:
         docs = self.rows(name)
         require(1 <= len(docs) < 101, "one small batch")
         cursor = Contains({"id": Long(0), "ns": self.db + "." + name, "firstBatch": Bag(docs)})
-        request = {"find": name, "sort": {"$natural": 1}, "$db": self.db}
-        self.steps.append(Step(("wire.frame", "wire.body", "wire.bson", "view.natural_rows"), request,
-                               OneOf((fail(), ok(cursor=cursor))), review=SourceReview("view.natural", fail())))
+        for option in ("sort", "hint"):
+            request = {"find": name, option: {"$natural": 1}, "$db": self.db}
+            comparison = SourceReview("view.natural", fail()) if option == "sort" else None
+            self.steps.append(Step(("wire.frame", "wire.body", "wire.bson", "view.natural_rows"), request,
+                                   ok(cursor=cursor), review=comparison))
 
     def drop(self, name):
         require(name in self.views and all(v.source != name for v in self.views.values()),

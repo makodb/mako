@@ -48,6 +48,9 @@ def apply(rows, arg, catalog, current, bypass, rules):
     spec, key, matched, missing = settings(arg)
     rules.add("stage.merge")
     require(not catalog.default_collation, "simple merge collation")
+    if matched == "keepExisting" and missing == "discard":
+        rules.add("merge.inert")
+        return False, current, catalog.exists
     if key != "_id":
         rules.add("merge.on")
         if not any(index.get("unique") and list(index["key"]) == [key] and "collation" not in index

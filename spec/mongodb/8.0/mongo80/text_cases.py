@@ -5,7 +5,7 @@ from dataclasses import replace
 from .aggregate_cases import run
 from .array_cases import project
 from .client import Client
-from .terms import Binary, Contains, Long, Millis, ObjectId, OneOf, SourceReview, fail, ok
+from .terms import Binary, Contains, Long, Millis, ObjectId, SourceReview, fail, ok
 
 
 def samples():
@@ -61,8 +61,7 @@ def dispute():
     setup, attempt, read = h.steps
     alternate = ok(cursor=Contains({"id": Long(0), "ns": read.expect.fields["cursor"].fields["ns"],
                                     "firstBatch": [{"_id": 1, "result": -1}]}))
-    disputed = replace(attempt, review=SourceReview("text.negative_error", fail()),
-                       expect=OneOf((attempt.expect, alternate)))
+    disputed = replace(attempt, review=SourceReview("text.negative_example", alternate), expect=fail(40097))
     return replace(h, steps=(setup, disputed, read))
 
 
@@ -92,8 +91,7 @@ def histories():
                   [project(x={op: [path, 0, 1]}) for path in ("$v", "$w")])
     for op in ("$indexOfBytes", "$indexOfCP"):
         bad = [["$v", None], ["$v", 12], [20, "x"], ["$v", "e", 0, -2]]
-        if op == "$indexOfCP":
-            bad.append(["$v", "n", -1])
+        bad.append(["$v", "n", -1])
         yield run("invalid_" + op[1:], [{"_id": 1, "v": "one"}], [project(x={op: args}) for args in bad])
     yield dispute()
 

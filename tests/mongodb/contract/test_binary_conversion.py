@@ -61,10 +61,11 @@ class BinaryConversionTests(unittest.TestCase):
         response = {"ok": 1, "cursor": {"id": Long(0), "ns": "contract.agg_uuid_null",
                                          "firstBatch": [{"_id": 1, "value": None}]}}
         check(step.expect, response, {})
-        check(step.review.expect, response, {})
-        check(step.expect, {"ok": 0}, {})
+        check(step.review.expect, {"ok": 0}, {})
         with self.assertRaises(Violation):
-            check(step.review.expect, {"ok": 0}, {})
+            check(step.review.expect, response, {})
+        with self.assertRaises(Violation):
+            check(step.expect, {"ok": 0}, {})
         response["cursor"]["firstBatch"][0]["value"] = Binary(bytes(16), 4)
         with self.assertRaises(Violation):
             check(step.expect, response, {})

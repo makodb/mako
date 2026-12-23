@@ -52,6 +52,19 @@ class QuerySampleTests(unittest.TestCase):
             check(self.write.expect, batch(write), self.env)
         check(self.write.expect, batch({**write, "_id": uid(3)}), self.env)
 
+    def test_known_sample_distinguishes_ns_from_namespace(self):
+        short, both = [s for s in self.plan.steps if "sampler.spelling" in s.rules]
+        self.env.update(sample_find=uid(2), expires=Millis(20000))
+        self.assertEqual(short.review.rule, "sampler.ns_example")
+        self.assertEqual(short.request["pipeline"][0][samples.STAGE], {"ns": self.result["ns"] + "_other"})
+        check(short.expect, batch(self.result), self.env)
+        check(short.review.expect, batch(), {})
+        check(both.expect, batch(), {})
+        for expected, wrong in ((short.expect, batch()), (short.review.expect, batch(self.result)),
+                                (both.expect, batch(self.result))):
+            with self.assertRaises(Violation):
+                check(expected, wrong, self.env)
+
     def test_retention_uses_both_clocks_and_preserves_expiring_identity(self):
         steps = samples.observe(True).steps
         initial, expiry, elapsed = [s for s in steps if s.command == "hello"]

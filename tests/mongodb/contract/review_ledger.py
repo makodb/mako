@@ -30,8 +30,9 @@ def audit(rules, ledger=None):
     for key, rule in rules.items():
         if "publishedAgainst" in rule:
             anchor = rule["publishedAgainst"]
-            if (key not in decisions or anchor not in decisions[key].get("related", [])
-                    or anchor in outstanding or "publishedAgainst" in rules[anchor]
+            linked = (anchor in decisions.get(key, {}).get("related", [])
+                      or key in decisions.get(anchor, {}).get("related", []))
+            if (not linked or anchor not in rules or anchor in outstanding or "publishedAgainst" in rules[anchor]
                     or rule["layer"] not in ("client", "server") or rules[anchor]["layer"] != rule["layer"]
                     or "witness" in rule or "witness" in rules[anchor]
                     or not set(rule["commands"]) <= set(rules[anchor]["commands"])):

@@ -111,6 +111,12 @@ class ViewTests(unittest.TestCase):
         reply = {"ok": 1, "cursor": {"id": Long(0), "ns": natural.request["$db"] + ".mirror",
                                     "firstBatch": rows[::-1]}}
         check(natural.expect, reply, {})
+        hint, = [s for s in self.plans["views_natural"] if "hint" in s.request]
+        self.assertEqual(hint.request["hint"], {"$natural": 1})
+        check(hint.expect, reply, {})
+        for step in (hint, natural):
+            with self.assertRaises(Violation):
+                check(step.expect, {"ok": 0}, {})
         with self.assertRaises(Violation):
             check(natural.review.expect, reply, {})
         reply["cursor"]["firstBatch"].pop()

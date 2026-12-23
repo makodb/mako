@@ -109,6 +109,17 @@ def clients():
     source.find({}, sort={"_id": 1})
     yield ClientHistory("driver-merge", (*initial, call, dest.calls[-1], source.calls[-1]))
 
+    source, dest = AtomicClient("inert_from"), AtomicClient("inert_to")
+    source.insert([{"_id": 1, "x": 3}, {"_id": 2, "x": 8}], many=True)
+    dest.insert([{"_id": 1, "x": 7}])
+    dest.catalog.exists = True
+    initial = [*source.calls, *dest.calls]
+    call = execute(source, dest, [{"$merge": {"into": dest.collection, "whenMatched": "keepExisting",
+                                             "whenNotMatched": "discard"}}])
+    dest.find({}, sort={"_id": 1})
+    source.find({}, sort={"_id": 1})
+    yield ClientHistory("driver-merge-inert", (*initial, call, dest.calls[-1], source.calls[-1]))
+
     for stage in ("$out", "$merge"):
         for level in ("majority", "local", "available", "linearizable"):
             name = stage[1:] + "_" + level

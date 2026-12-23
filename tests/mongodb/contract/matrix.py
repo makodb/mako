@@ -228,8 +228,10 @@ def markdown(report):
            "rule. Its live result is recorded separately.")
     yield ""
     for key, record in sorted(report["publishedChecks"].items()):
-        yield (f"- `{key}` has {record['witnesses']} independent public checks alongside "
-               f"`{record['against']}`. {audit['decisions'][key]['reason']}")
+        question = key if key in audit["decisions"] else record["against"]
+        unit = "check" if record["witnesses"] == 1 else "checks"
+        yield (f"- `{key}` has {record['witnesses']} independent public {unit} alongside "
+               f"`{record['against']}`. {audit['decisions'][question]['reason']}")
     for key, review in sorted(report["sourceReviews"].items()):
         unit = "check" if review["witnesses"] == 1 else "checks"
         yield f"- `{key}` has {review['witnesses']} {unit} under review. {review['reason']}"

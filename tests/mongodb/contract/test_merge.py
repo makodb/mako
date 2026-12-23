@@ -30,12 +30,16 @@ class MergeTests(unittest.TestCase):
         steps = self.cases["output_merge_keepExisting_discard"]
         operation = steps[-3]
         self.assertEqual(operation.review.rule, "merge.inert_accept")
-        rejected = {"ok": 0, "errmsg": "rejected"}
+        rejected = {"ok": 0, "code": 51181, "errmsg": "rejected"}
         check(operation.expect, rejected, {})
+        with self.assertRaises(Violation):
+            check(operation.expect, {**rejected, "code": 2}, {})
         with self.assertRaises(Violation):
             check(operation.review.expect, rejected, {})
         reply = {"ok": 1, "cursor": {"id": Long(0), "firstBatch": [], "ns": "db.source"}}
         check(operation.review.expect, reply, {})
+        with self.assertRaises(Violation):
+            check(operation.expect, reply, {})
         reply["cursor"]["id"] = Long(1)
         with self.assertRaises(Violation):
             check(operation.expect, reply, {})
@@ -85,8 +89,12 @@ class MergeTests(unittest.TestCase):
     def test_out_of_scope_actions_do_not_publish(self):
         o = example("unknown_modes")
         for extra in ({"whenMatched": "unknown"}, {"whenNotMatched": "replace"}, {"on": ["x", "y"]},
-                      {"let": {"a": "$x"}}, {"whenMatched": "keepExisting", "whenNotMatched": "discard"}):
+                      {"let": {"a": "$x"}}):
             with self.assertRaises(Unsupported):
                 o.run([{"$merge": {"into": o.destination.collection, **extra}}])
         self.assertEqual(len(o.steps), 1)
+        self.assertFalse(o.destination.state.catalog.exists)
+        o.run([{"$merge": {"into": o.destination.collection, "whenMatched": "keepExisting",
+                           "whenNotMatched": "discard"}}])
+        check(o.steps[-1].expect, {"ok": 0, "code": 51181, "errmsg": "unsupported combination"}, {})
         self.assertFalse(o.destination.state.catalog.exists)
