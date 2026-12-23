@@ -88,9 +88,11 @@ def topology(profile):
 class Background:
     """A continuous run remains active until a stop or a process restart."""
 
-    def __init__(self, name):
+    def __init__(self, name, *, driver=False):
         self.model = indexed(name)
         self.active = False
+        # Simple C calls separately require success on each first attempt.
+        self.transition = None if driver else fail(314)
 
     def start(self, *, target=THRESHOLD, once=False):
         require(type(once) is bool and type(target) is int and target > 0, "valid background options")
@@ -100,7 +102,7 @@ class Background:
         else:
             step = admin("maint.once" if once else "maint.start", request, ok())
             if not once and self.model.steps and "maint.stop" in self.model.steps[-1].rules:
-                step = replace(step, rules=(*step.rules, "maint.restart"))
+                step = replace(step, rules=(*step.rules, "maint.restart"), pending=self.transition)
             self.active = not once
         self.model.steps.append(step)
 
@@ -108,7 +110,7 @@ class Background:
         require(self.active, "running continuous compaction")
         step = admin("maint.stop", {"autoCompact": False}, ok())
         if "maint.start" in self.model.steps[-1].rules:
-            step = replace(step, rules=(*step.rules, "maint.immediate_stop"))
+            step = replace(step, rules=(*step.rules, "maint.immediate_stop"), pending=self.transition)
         self.model.steps.append(step)
         self.active = False
 
@@ -128,7 +130,7 @@ class Background:
 
 
 def background(*, reopen=False, driver=False):
-    b = Background("recover" if reopen else "automatic_c" if driver else "automatic")
+    b = Background("recover" if reopen else "automatic_c" if driver else "automatic", driver=driver)
     m = b.model
     if reopen:
         compact(m)

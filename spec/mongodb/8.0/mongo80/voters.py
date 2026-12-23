@@ -155,6 +155,11 @@ def handoff():
     steps = [write(first, collection=coll)]
     for member in ROLES[1:]:
         steps.append(read(member, first, [], collection=coll))
+    for catchup, code in ((20, 2), ("STR", 14)):
+        request = {"replSetStepDown": 10, "secondaryCatchUpPeriodSecs": catchup, "$db": "admin"}
+        steps.append(MemberStep((*WIRE, "voter.period"), request, fail(code),
+                                invalid_type="secondaryCatchUpPeriodSecs" if code == 14 else None))
+        steps.append(hello("primary"))
     steps += [
         MemberStep((*WIRE, "voter.freeze_admin"), {"replSetFreeze": 180, "$db": DB}, fail(), via="left"),
         MemberStep((*WIRE, "voter.freeze"), {"replSetFreeze": 180, "$db": "admin"}, ok(), via="left"),

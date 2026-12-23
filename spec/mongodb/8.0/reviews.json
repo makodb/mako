@@ -130,6 +130,30 @@
         "api.flag_presence"
       ]
     },
+    "client.fault_insert_entries": {
+      "kind": "correction",
+      "reason": "The control counter counts server entries. The retryable writes guide allows grouped insert commits and the published error case specifies failed attempts and unchanged data. Each induced socket loss needs at least one entry. The earlier exact upper bound assumed one commit attempt per request without a source.",
+      "related": [
+        "client.fault_control",
+        "client.fault_commit"
+      ]
+    },
+    "client.pool_election": {
+      "kind": "release",
+      "reason": "The 8.0 manual prescribes a longer stepdown than catch-up. Both the C driver fixture and the 8.0.38 majority test explicitly expect equal periods to succeed with caught-up electable secondaries. Check the longer schedule too and reject a catch-up period exceeding stepdown.",
+      "related": [
+        "client.primary_longer",
+        "voter.period"
+      ]
+    },
+    "client.primary_equal": {
+      "kind": "release",
+      "reason": "The 8.0 manual prescribes a longer stepdown than catch-up. Both the C driver fixture and the 8.0.38 majority test explicitly expect equal periods to succeed with caught-up electable secondaries. Check the longer schedule too and reject a catch-up period exceeding stepdown.",
+      "related": [
+        "client.primary_longer",
+        "voter.period"
+      ]
+    },
     "client.uri_exception_canonical": {
       "kind": "driver",
       "reason": "Keep the published successful GSSAPI parses. The 2.6.1 parser instead requires the two legacy boolean spellings. Assert the invalid argument error independently.",
@@ -157,6 +181,24 @@
       "reason": "Preserve the published warning check. The C runner logs its own warning after construction. Test the parser separately and verify that both getters preserve the negative value.",
       "related": [
         "client.uri_release_negative"
+      ]
+    },
+    "maint.immediate_stop": {
+      "kind": "release",
+      "reason": "The 8.0.38 compaction workload handles ObjectIsBusy during either transition and retries. Require eventual success on this isolated schedule with a separate 30 second test deadline. The single-call C program still checks immediate success.",
+      "related": [
+        "maint.start",
+        "maint.stop",
+        "client.maintenance"
+      ]
+    },
+    "maint.restart": {
+      "kind": "release",
+      "reason": "The 8.0.38 compaction workload handles ObjectIsBusy during either transition and retries. Require eventual success on this isolated schedule with a separate 30 second test deadline. The single-call C program still checks immediate success.",
+      "related": [
+        "maint.start",
+        "maint.stop",
+        "client.maintenance"
       ]
     }
   }

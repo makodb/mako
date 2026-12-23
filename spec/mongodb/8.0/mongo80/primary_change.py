@@ -46,8 +46,8 @@ def admin(command, rule, *, secondary=False):
 
 
 def history(seconds):
-    # The manual requires a strictly longer stepdown. Keep the C driver's
-    # equal-period fixture separate and explicitly under review.
+    # Keep the manual's strictly longer interval separate from the C fixture.
+    # The 8.0.38 majority tests explicitly exercise equal periods.
     require(type(seconds) is int and seconds in (30, 31), "reviewed election interval")
     c = Client("rediscovery_" + str(seconds))
     old = Ref("firstPrimary", Kind.INT64)

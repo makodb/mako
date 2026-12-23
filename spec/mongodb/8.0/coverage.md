@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `6f95a8b3695e4968`. Regenerate with `coverage --matrix`.
+Snapshot `7c46b211d700cdca`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 147 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -42,11 +42,11 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | two-routers | 76 | 0 | 68 | 0 | 0 | 925 | 86 | 395 | 0 |
 | two-shard-routers | 7 | 0 | 22 | 0 | 0 | 228 | 0 | 102 | 0 |
 | two-shards | 235 | 47 | 8201 | 0 | 0 | 776 | 0 | 446 | 0 |
-| voters | 18 | 1 | 116 | 0 | 0 | 76 | 158 | 13 | 0 |
+| voters | 18 | 1 | 120 | 0 | 0 | 76 | 158 | 13 | 0 |
 
 ### Source questions
 
-Of 117 original questions, 5 have [recorded decisions](reviews.json) and 112 remain open. 0 new questions are open. A decision identifies the applicable rule. Its live result is recorded separately.
+Of 117 original questions, 10 have [recorded decisions](reviews.json) and 107 remain open. 0 new questions are open. A decision identifies the applicable rule. Its live result is recorded separately.
 
 - `api.required` has 4 independent public checks alongside `api.missing`. The manual gives InvalidOptions (72) for true flags without apiVersion. The 8.0.38 parameter tests require 4886600. Check the numeric release error, the public error and the absence of effects independently.
 - `cache.version` has 6 checks under review. The field definition and prototypes use numbers but the worked 8.0 inventory uses quoted engine identifiers. The numeric predicate did not validate independently. Test it separately while limiting mandatory values to version 1 or 2 in the two documented representations.
@@ -86,7 +86,6 @@ Of 117 original questions, 5 have [recorded decisions](reviews.json) and 112 rem
 - `client.oid_unsigned` remains mandatory during review. The C source tests explicitly include the 2038 and 2106 dates. The high-bit calendar conversion did not validate independently on 8.0.38. Keep the aggregate cursor check under the same review as calendar.unsigned.
 - `client.pattern_survives` remains mandatory during review. The documented user and role selectors restrict owners. At the first continuation of an unrelated session this rule failed the independent 8.0.38 check. Keep the restriction pending clarification.
 - `client.pre_epoch` remains mandatory during review. Signed BSON milliseconds and whole-unit displacement require retaining the subsecond fraction. Independent 8.0.38 validation failed on dates immediately before the epoch. Keep the signed rule pending clarification.
-- `client.primary_equal` remains mandatory during review. The published C driver example expects success with stepdown and catch-up periods both 30 seconds. The 8.0 manual requires the first period to be greater. Keep the equality question open regardless of a successful execution. The separate 31 second schedule follows the manual.
 - `client.profiling` remains mandatory during review. The 8.0 return fields specify that a note appears only with a previous filter. This requirement failed an independent 8.0.38 check on requests changing the filter. Keep it mandatory.
 - `client.quantile_maximum` remains mandatory during review. Approximation allows small variations but a constant sample has no spread. The 8.0.38 source check failed the upper endpoint on a negative constant. Retain the constant-group invariant pending clarification.
 - `client.router_map` remains mandatory during review. A config shard gives the same member two roles. The manual requires unique document fields and shows a separate config entry. The strict decoder found a duplicate config key in the independent 8.0.38 check. Keep the singleton maps mandatory pending clarification of this combination.
@@ -117,8 +116,6 @@ Of 117 original questions, 5 have [recorded decisions](reviews.json) and 112 rem
 - `locks.report` remains mandatory during review. The lockInfo output example includes convertMode NONE and the table defines the conversion mode. The prediction that every held lock reports it failed independent 8.0.38 validation. Retain the explicit field requirement pending a source on omission for inactive conversions.
 - `locks.router` remains mandatory during review. The manual command page and command index both limit lockInfo to mongod. The router rejection prediction failed independent 8.0.38 validation. Retain the scope restriction pending a documented rule for routing this internal diagnostic.
 - `log.comment` remains mandatory during review. The manual says the optional message is logged at rotation. The message did not validate independently for the server selector with auditing disabled on 8.0.38. Clarify the destination and timing. Retain the full requirement and exercise both modes separately without a comment.
-- `maint.immediate_stop` remains mandatory during review. The manual prescribes a stop before changing configuration and gives no readiness signal following a successful enable. A stop immediately after re-enabling on a restarted 8.0.38 process failed with ObjectIsBusy. Preserve the successful stop requirement independently of the next start.
-- `maint.restart` remains mandatory during review. The manual permits restarting after background compaction is disabled. It gives no completion signal or timing guarantee for a successful stop reply. The immediate restart requirement failed in an 8.0.38 recovery check. Keep success mandatory until a documented boundary is available.
 - `maint.same` remains mandatory during review. The 8.0 blocking rule covers a call made during active compaction. It gives no exception for an identical continuous configuration. The rejection did not validate independently on 8.0.38. Keep the rule open pending clarification of the meaning of active and the treatment of repeated enable requests.
 - `manual.throttle` remains mandatory during review. The moveChunk option table says writeConcern requires _secondaryThrottle true. A distinct recipient did not establish either required rejection with false in the independent 8.0.38 audit. The two enabled cases passed. Keep the explicit dependency while reviewing possible command-level and migration-level concern distinctions.
 - `migration.throttle` remains mandatory during review. The 8.0 manual requires enabled throttling for a migration concern. The same-owner rejection failed independent 8.0.38 testing. Validation order for no-op requests is unspecified. Distinct-recipient checks in manual.throttle also require review.
@@ -154,14 +151,14 @@ Of 117 original questions, 5 have [recorded decisions](reviews.json) and 112 rem
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `wire.balance_probe` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 |
 | `wire.batch_size` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 |
-| `wire.body` | 21 | 30 | 0 | 6 | 4 | 19 | 9 | 2056 | 912 | 33 | 30 | 2 | 44 | 5513 | 22 | 68 | 22 | 8201 | 116 |
+| `wire.body` | 21 | 30 | 0 | 6 | 4 | 19 | 9 | 2056 | 912 | 33 | 30 | 2 | 44 | 5513 | 22 | 68 | 22 | 8201 | 120 |
 | `wire.bson` | 0 | 3 | 0 | 0 | 0 | 14 | 2 | 605 | 180 | 4 | 0 | 0 | 4 | 2410 | 0 | 22 | 0 | 1162 | 0 |
 | `wire.bson_native` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 100 | 0 | 0 | 0 | 0 | 0 |
 | `wire.checksum` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 5 | 0 | 0 | 0 | 0 | 16 | 0 | 0 | 0 | 0 | 0 |
 | `wire.decimal` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 |
 | `wire.envelope` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 54 | 0 | 0 | 0 | 0 | 0 |
 | `wire.exhaust` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 13 | 0 | 0 | 0 | 0 | 13 | 0 | 0 | 0 | 0 | 0 |
-| `wire.frame` | 21 | 30 | 0 | 6 | 4 | 19 | 6 | 2056 | 912 | 33 | 30 | 2 | 44 | 5513 | 22 | 68 | 22 | 8183 | 116 |
+| `wire.frame` | 21 | 30 | 0 | 6 | 4 | 19 | 6 | 2056 | 912 | 33 | 30 | 2 | 44 | 5513 | 22 | 68 | 22 | 8183 | 120 |
 | `wire.legacy_role` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 0 |
 | `wire.legacy_tags` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 108 | 0 | 0 | 0 | 0 | 0 |
 | `wire.negotiate` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 |
@@ -326,7 +323,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `appendOplogNote` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 1 | 1 | 1/1 |
 | `applyOps` | rejection only, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/applyOps.txt#L22) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | — |
-| `hello` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 27 | 21 | 4 | 17 | 1 | 2 | 42 | 16 | 3 | 5 | 266 | 11 | 409 | 6 | 78 | — |
+| `hello` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 27 | 21 | 4 | 17 | 1 | 2 | 42 | 16 | 3 | 5 | 266 | 13 | 411 | 6 | 78 | — |
 | `replSetAbortPrimaryCatchUp` | rejection only | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 3 | 0 | — |
 | `replSetFreeze` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 2 | 1 | 0 | — |
 | `replSetGetConfig` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 1 | 1 | 0 | 0 | 1 | 0 | 0 | 1 | 2 | 2 | 1 | 22 | 0 | 2 | 2/2 |
@@ -335,7 +332,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 | `replSetMaintenance` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 4 | 3 | 0 | — |
 | `replSetReconfig` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 2 | 0 | 2/2 |
 | `replSetResizeOplog` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 3 | 1 | 2/2 |
-| `replSetStepDown` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 1 | 0 | 2/2 |
+| `replSetStepDown` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 1 | 3 | 0 | 2/2 |
 | `replSetSyncFrom` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 1 | 3 | 0 | — |
 
 ### Role Management Commands

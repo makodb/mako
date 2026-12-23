@@ -303,8 +303,12 @@ class Metric:
 
 @dataclass(frozen=True)
 class Advanced:
-    """A cumulative counter with at least one new event and no fixed upper bound."""
+    """A cumulative counter with a positive lower bound on new events."""
     previous: Ref
+    minimum: int = 1
+
+    def __post_init__(self):
+        require(type(self.minimum) is int and self.minimum > 0, "positive event minimum")
 
 
 @dataclass(frozen=True)
@@ -761,7 +765,8 @@ def _match(pattern, value, env, path):
             return
     if type(pattern) is Advanced:
         previous = resolve(pattern.previous, env)
-        if Kind.NONNEGATIVE.accepts(previous) and Kind.NONNEGATIVE.accepts(value) and value > previous:
+        if (Kind.NONNEGATIVE.accepts(previous) and Kind.NONNEGATIVE.accepts(value)
+                and value >= previous + pattern.minimum):
             return
     if type(pattern) is Metric:
         previous = resolve(pattern.previous, env)

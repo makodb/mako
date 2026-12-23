@@ -3,7 +3,7 @@
 from dataclasses import replace
 
 from . import fail_points as fp, retry_batches, retry_writes, server_faults, server_writes, stable_client
-from .terms import Binary, Contains, Long, Number, ok, require
+from .terms import Advanced, Binary, Contains, Kind, Long, Number, Ref, ok, require
 
 
 RULE = "client.fault_commit"
@@ -99,7 +99,11 @@ def compile_program(row):
                                          row["testIndex"], 0, point, start, len(steps), len(losses),
                                          shared=True, owner="client0")
     if suite == "insertMany" and point["mode"] == "alwaysOn":
-        cleanup = program.steps[-1]
+        # The counter measures internal commit entries, not application calls.
+        # An ordered multi-insert can group documents. Each lost attempt must
+        # enter at least once, even if the server later tries a smaller group.
+        count = Advanced(Ref(server_faults.BASE, Kind.NONNEGATIVE), len(losses))
+        cleanup = server_faults.control(server_faults.disable(point), count, shared=True)
         checked = replace(cleanup, rules=(*cleanup.rules, INSERT_COUNT))
         program = replace(program, steps=program.steps[:-1] + (checked,))
     return program

@@ -117,6 +117,15 @@ class ServerFaultTests(unittest.TestCase):
             check(disable.expect, observed, {model.BASE: 50})
             with self.assertRaises(Violation):
                 check(disable.expect, observed, {model.BASE: 51})
+            if server_commit.INSERT_COUNT in disable.rules:
+                self.assertEqual(losses, 2)
+                check(disable.expect, observed, {model.BASE: 49})
+                for bad in (True, "52", 52.0):
+                    with self.assertRaises(Violation):
+                        check(disable.expect, {**observed, "reply": {"ok": 1, "count": bad}}, {model.BASE: 50})
+            else:
+                with self.assertRaises(Violation):
+                    check(disable.expect, observed, {model.BASE: 49})
             if "data" not in install.request["command"]:
                 for i, e in enumerate(events):
                     if e["phase"] == "failed":

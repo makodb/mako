@@ -234,6 +234,8 @@ def exchange(connection, number, step, env, *, workload=None, moving=None):
             if time.monotonic() - started >= window:
                 if "failpoint.commit" in step.rules:
                     raise TimeoutError("committed write invisible before retry for 30 seconds")
+                if {"maint.restart", "maint.immediate_stop"}.intersection(step.rules):
+                    raise TimeoutError("background compaction transition still busy after 30 seconds")
                 if dedicated_auto.WAIT in step.rules:
                     raise TimeoutError("application range still on draining config shard after 120 seconds")
                 if partition_drain.WAIT in step.rules:

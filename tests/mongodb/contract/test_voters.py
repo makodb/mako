@@ -165,6 +165,16 @@ class VoterTests(unittest.TestCase):
 
     def test_handoff_keeps_initial_slots_and_locks_out_two_candidates(self):
         h = voters.handoff()
+        invalid = [(i, s) for i, s in enumerate(h.steps) if "voter.period" in s.rules]
+        self.assertEqual(len(invalid), 2)
+        for (index, step), (catchup, code) in zip(invalid, ((20, 2), ("STR", 14))):
+            self.assertEqual(step.request["secondaryCatchUpPeriodSecs"], catchup)
+            self.assertEqual(h.steps[index + 1], voters.hello("primary"))
+            check(step.expect, {"ok": 0, "code": code, "errmsg": "rejected"}, {})
+            with self.assertRaises(Violation):
+                check(step.expect, {"ok": 0, "code": 16 - code, "errmsg": "rejected"}, {})
+            with self.assertRaises(Violation):
+                check(step.expect, {"ok": 1}, {})
         seen = [s for s in h.steps if "voter.successor" in s.rules]
         self.assertEqual([s.via for s in seen], ["right", "primary", "left"])
         env = voters.bindings(ADDRESSES, {"primary": 0, "left": 1, "right": 2})

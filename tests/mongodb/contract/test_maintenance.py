@@ -59,8 +59,8 @@ class MaintenanceTests(unittest.TestCase):
         self.assertFalse(state.active)
         state.finish()
 
-    def test_immediate_restart_retains_the_unconditional_success_check(self):
-        self.assertIn("mandatoryReview", contract.rulebook()["maint.restart"])
+    def test_restart_can_wait_only_on_busy_and_must_succeed(self):
+        self.assertNotIn("mandatoryReview", contract.rulebook()["maint.restart"])
         for reopen in (False, True):
             history = m.background(reopen=reopen)
             restarts = [s for s in history.steps if "maint.restart" in s.rules]
@@ -68,14 +68,16 @@ class MaintenanceTests(unittest.TestCase):
             self.assertIn("maint.stop", history.steps[history.steps.index(restart) - 1].rules)
             self.assertIn("maint.start", restart.rules)
             self.assertNotIn("maint.reset", restart.rules)
-            self.assertIsNone(restart.pending)
+            check(restart.pending, {"ok": 0, "code": 314, "errmsg": "busy"}, {})
+            with self.assertRaises(Violation):
+                check(restart.pending, {"ok": 0, "code": 2, "errmsg": "bad value"}, {})
             self.assertIsNone(restart.review)
             check(restart.expect, {"ok": 1}, {})
             with self.assertRaises(Violation):
                 check(restart.expect, {"ok": 0, "code": 314, "errmsg": "busy"}, {})
 
     def test_immediate_stop_is_distinct_from_restarting(self):
-        self.assertIn("mandatoryReview", contract.rulebook()["maint.immediate_stop"])
+        self.assertNotIn("mandatoryReview", contract.rulebook()["maint.immediate_stop"])
         for reopen in (False, True):
             history = m.background(reopen=reopen)
             immediate = []
@@ -86,13 +88,16 @@ class MaintenanceTests(unittest.TestCase):
                 if "maint.immediate_stop" in current.rules:
                     immediate.append(current)
                     self.assertIs(current.request["autoCompact"], False)
-                    self.assertIsNone(current.pending)
+                    check(current.pending, {"ok": 0, "code": 314, "errmsg": "busy"}, {})
+                    with self.assertRaises(Violation):
+                        check(current.pending, {"ok": 0, "code": 314}, {})
                     self.assertIsNone(current.review)
                     self.assertNotIn("maint.restart", current.rules)
                     check(current.expect, {"ok": 1}, {})
                     with self.assertRaises(Violation):
                         check(current.expect, {"ok": 0, "code": 314, "errmsg": "busy"}, {})
             self.assertEqual(len(immediate), 2 if reopen else 1)
+        self.assertFalse(any(step.pending for step in m.background(driver=True).steps))
 
     def test_background_tasks_are_process_local(self):
         plans = run.selected("maintenance", None)

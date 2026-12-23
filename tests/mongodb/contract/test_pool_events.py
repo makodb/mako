@@ -357,7 +357,8 @@ class PoolObserverTests(unittest.TestCase):
         from mongo80 import pool_supplement as extra
         plan = extra.election()
         step, = plan.steps
-        self.assertEqual(set(contract.mandatory_reviews([plan], contract.rulebook())), {extra.ELECTION})
+        self.assertIn(extra.ELECTION, step.rules)
+        self.assertFalse(contract.mandatory_reviews([plan], contract.rulebook()))
         for ports in (1, (1, 2), (1, 1, 2), (1, 2, 0), ("localhost", 2, 3)):
             with self.assertRaises(ValueError):
                 pool_target.observe(ports, plan)
