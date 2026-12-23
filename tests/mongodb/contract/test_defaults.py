@@ -7,22 +7,25 @@ from mongo80.terms import Millis, Timestamp, Unsupported, Violation, check
 
 
 class DefaultConcernTests(unittest.TestCase):
-    def test_implicit_values_and_origins_are_checked_during_omission_review(self):
+    def test_implicit_values_origins_and_cache_time_are_required(self):
         d = defaults.Defaults("fresh")
         d.get()
         step, = d.model.steps
         self.assertEqual(step.review.rule, "defaults.omission")
-        reply = {"ok": 1, "defaultReadConcernSource": "implicit", "defaultWriteConcernSource": "implicit"}
-        check(step.expect, reply, {})
+        reply = {"ok": 1, "defaultReadConcernSource": "implicit", "defaultWriteConcernSource": "implicit",
+                 "localUpdateWallClockTime": Millis(1234)}
+        with self.assertRaises(Violation):
+            check(step.expect, reply, {})
         check(step.review.expect, reply, {})
         effective = {**reply, "defaultReadConcern": {"level": "local"}, "defaultWriteConcern": {"w": "majority"}}
         check(step.expect, effective, {})
         with self.assertRaises(Violation):
             check(step.review.expect, effective, {})
         for invalid in ({"defaultReadConcern": {"level": "majority"}}, {"defaultWriteConcern": {"w": 1}},
-                        {"defaultWriteConcernSource": "global"}, {"updateOpTime": Timestamp(1)}):
+                        {"defaultWriteConcernSource": "global"}, {"updateOpTime": Timestamp(1)},
+                        {"localUpdateWallClockTime": 1234}, {"updateWallClockTime": Millis(1234)}):
             with self.assertRaises(Violation):
-                check(step.expect, {**reply, **invalid}, {})
+                check(step.expect, {**effective, **invalid}, {})
 
     def test_cache_and_disk_retain_revision_after_invalid_request(self):
         d = defaults.configured("revision")
@@ -39,11 +42,16 @@ class DefaultConcernTests(unittest.TestCase):
         check(disk.expect, reply, env)
         self.assertEqual(invalid.expect.fields["ok"].value, 0)
         for step in (cache, current):
-            check(step.expect, {**reply, "localUpdateWallClockTime": Millis(79)}, env)
+            valid = {**reply, "localUpdateWallClockTime": Millis(79)}
+            if step is cache:
+                valid["inMemory"] = True
+            check(step.expect, valid, env)
+            with self.assertRaises(Violation):
+                check(step.expect, {**valid, "inMemory": step is not cache}, env)
             for change in ({"updateWallClockTime": Millis(79)}, {"updateOpTime": Timestamp(6)},
                            {"defaultReadConcern": {"level": "local"}}, {"defaultWriteConcern": {"w": 1}}):
                 with self.assertRaises(Violation):
-                    check(step.expect, {**reply, **change}, env)
+                    check(step.expect, {**valid, **change}, env)
 
     def test_unsatisfied_acknowledgment_is_not_a_write_error(self):
         plan = next(p for p in defaults.histories() if p.name == "defaults_operation")

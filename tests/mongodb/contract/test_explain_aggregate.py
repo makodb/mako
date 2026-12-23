@@ -46,24 +46,37 @@ class ExplainAggregateTests(unittest.TestCase):
                 check(pattern, value, env)
             self.assertEqual(env, {})
 
-    def test_only_planning_is_legal_for_output(self):
+    def test_write_explanations_require_the_cursor_and_exact_output_stage(self):
         histories = [p for p in contract.compile_plans("explain") if p.name.startswith("explain_pipeline_output_")]
         self.assertEqual(len(histories), len(MODES))
         self.assertTrue(all([s.command for s in h.steps] == ["insert", "explain", "listCollections", "find"]
                             for h in histories))
-        self.assertEqual(list(contract.mandatory_reviews(histories, contract.rulebook())), ["explain.output"])
+        self.assertFalse(contract.mandatory_reviews(histories, contract.rulebook()))
         m = seeded("out")
         for mode in MODES:
             step = aggregate_step(m, mode, output=True)
             self.assertEqual(step.request["explain"]["pipeline"][-1], {"$out": "sink"})
             self.assertEqual("verbosity" in step.request, mode is not None)
-            if mode == "queryPlanner":
-                with self.assertRaises(Violation):
-                    check(step.expect, {"ok": 0}, {})
-            else:
+            with self.assertRaises(Violation):
                 check(step.expect, {"ok": 0}, {})
+            cursor = {"queryPlanner": dict(self.plan, namespace=m.database + ".items")}
+            if mode != "queryPlanner":
+                check(step.review.expect, {"ok": 0}, {})
+                cursor["executionStats"] = {"nReturned": 3, "totalKeysExamined": 0, "totalDocsExamined": 5,
+                                             "executionTimeMillis": 1, "executionStages": {"stage": "ROOT"}}
+            else:
+                self.assertIsNone(step.review)
+            first = {"$cursor": cursor}
+            last = {"$out": {"db": m.database, "coll": "sink"}}
+            check(step.expect, {"ok": 1, "stages": [first, last]}, {})
+            for stages in ([first], [last, first], [first, {"$out": {"db": "wrong", "coll": "sink"}}]):
                 with self.assertRaises(Violation):
-                    check(step.expect, self.tree, {})
+                    check(step.expect, {"ok": 1, "stages": stages}, {})
+            merged = aggregate_step(m, mode, merge=True)
+            end = {"$merge": {"into": last["$out"], "on": "_id", "whenMatched": "replace", "whenNotMatched": "insert"}}
+            check(merged.expect, {"ok": 1, "stages": [first, end]}, {})
+            with self.assertRaises(Violation):
+                check(merged.expect, {"ok": 1, "stages": [first, last]}, {})
         with self.assertRaises(Unsupported):
             aggregate_step(m, "inline", output=True)
         self.assertEqual(len(m.steps), 1)

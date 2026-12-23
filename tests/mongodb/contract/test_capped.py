@@ -7,17 +7,24 @@ from mongo80.terms import Long, Unsupported, Violation, check
 
 
 class CappedTests(unittest.TestCase):
-    def test_scan_exception_remains_mandatory_during_review(self):
+    def test_capped_scan_checks_the_restriction_and_the_published_exemption(self):
         plans = contract.compile_plans("capped")
         [scan] = [p for p in plans if p.name == "capped_scan"]
         registry = contract.rulebook()
-        self.assertEqual(list(contract.mandatory_reviews([scan], registry)), ["capped.exempt"])
+        self.assertFalse(contract.mandatory_reviews([scan], registry))
         self.assertFalse(contract.mandatory_reviews([recovery()], registry))
-        step = scan.steps[-1]
-        self.assertIsNone(step.review)
-        self.assertIn("capped.exempt", step.rules)
+        step, tail = scan.steps[6:8]
+        self.assertEqual(step.review.rule, "capped.exempt")
+        self.assertEqual(step.review.expect, scan.steps[-1].expect)
+        failure = {"ok": 0, "code": 291, "codeName": "NoQueryExecutionPlans", "errmsg": "blocked"}
+        check(step.expect, failure, {})
         with self.assertRaises(Violation):
-            check(step.expect, {"ok": 0, "errmsg": "blocked"}, {})
+            check(step.review.expect, failure, {})
+        with self.assertRaises(Violation):
+            check(step.expect, {**failure, "code": 2}, {})
+        self.assertTrue(tail.request["tailable"])
+        with self.assertRaises(Violation):
+            check(tail.expect, {"ok": 1}, {})
 
     def test_oldest_is_independent_of_identifier_order(self):
         c = Collection("order")

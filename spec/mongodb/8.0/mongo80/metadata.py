@@ -28,8 +28,8 @@ def check_metadata(catalogs, database=None, collection=None, *, strict=True, dep
             continue
         require(catalog.validator is None, "no expression validation")
         for spec in catalog.indexes.values():
-            require(set(spec) == {"name", "key"}, "ordinary or default text index")
-            if strict and "text" in spec["key"].values():
+            require(set(spec) == {"name", "key"} or spec == SPARSE, "ordinary, sparse or default text index")
+            if strict and ("text" in spec["key"].values() or spec == SPARSE):
                 errors.append(Contains({"ns": db + "." + coll, "code": Number(323, True),
                                         "codeName": "APIStrictError", "errmsg": Kind.NONEMPTY}))
     # A successful command can report incompatible metadata. See the example
@@ -81,7 +81,8 @@ def restrictions():
 
     m = seeded("sparse")
     # Infer both complete transitions from the catalog algebra before I/O.
-    # The specific prohibition remains a separate unresolved source claim.
+    # Both outcomes must respect the postcondition. Check strict exclusion
+    # independently on the command and the resulting catalog.
     built = deepcopy(m)
     create = {"createIndexes": m.collection, "indexes": [SPARSE]}
     listing = {"listIndexes": m.collection}
@@ -105,6 +106,9 @@ def restrictions():
     m = seeded("hint")
     c = m.collection
     m.issue({"createIndexes": c, "indexes": [SPARSE]})
+    for strict in (True, False):
+        probe = check_metadata({(m.database, c): m.state.catalog}, m.database, c, strict=strict)
+        m.steps.append(replace(probe, rules=(*probe.rules, "metadata.sparse_report")))
     for strict in (False, True, False):
         m.issue({"find": c, "filter": {"price": 3}})
         step = m.steps.pop()
@@ -114,6 +118,9 @@ def restrictions():
             m.steps.append(Step((*WIRE, "metadata.ignore"), {**command, **STRICT}, expected))
         else:
             m.steps.append(replace(step, rules=(*step.rules, "metadata.hint"), request=command))
+    m.issue({"dropIndexes": c, "index": SPARSE["name"]})
+    probe = check_metadata({(m.database, c): m.state.catalog}, m.database, c)
+    m.steps.append(replace(probe, rules=(*probe.rules, "metadata.sparse_report")))
     yield m.finish()
 
 

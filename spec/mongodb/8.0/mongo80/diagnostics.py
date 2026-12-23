@@ -2,7 +2,7 @@
 
 from .client import simple_commands
 from .terms import Bind, CommandList, Contains, Elements, History, IfPresent, Kind, Number, Ref, Step
-from .terms import OneOf, SourceReview, VersionString, fail, ok, require
+from .terms import SourceReview, VersionString, fail, ok, require
 
 
 def diagnostic(request):
@@ -70,10 +70,10 @@ def histories():
 
 def invalid():
     valid = diagnostic({"hostInfo": 1})
-    # The caller is instructed to use admin. Enforcement outside that
-    # precondition is a separate, unresolved server obligation.
+    # The release authorization matrix lists the same privilege on
+    # admin and two ordinary databases. Keep the manual reading separate.
     probe = Step(("wire.frame", "wire.body", "diagnostic.host_reply"), {"hostInfo": 1, "$db": "contract"},
-                 OneOf((fail(), valid.expect)), review=SourceReview("diagnostic.host_scope", fail()))
+                 valid.expect, review=SourceReview("diagnostic.host_scope", fail()))
     yield History("diagnostic_host_scope", (probe, valid))
 
 

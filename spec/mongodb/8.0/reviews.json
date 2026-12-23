@@ -130,6 +130,13 @@
         "api.flag_presence"
       ]
     },
+    "cache.version": {
+      "kind": "release",
+      "reason": "The release cache tests identify both engines by string tags. Enforce this type in addition to comparing against the numeric prototypes.",
+      "related": [
+        "cache.version_tag"
+      ]
+    },
     "calendar.unsigned": {
       "kind": "requirement",
       "reason": "The BSON ObjectId specification and four libbson cases require unsigned big-endian seconds through 2106. Validate parsing in a separate local C process. Preserve high-bit server aggregation and monitored cursor failures against the unsigned value.",
@@ -152,6 +159,14 @@
       "related": [
         "capacity.depth_storage",
         "capacity.setting"
+      ]
+    },
+    "capped.exempt": {
+      "kind": "release",
+      "reason": "The release checks a tailable capped filter and the ordinary scan ban. Exercise both alongside empty and indexed controls, then disable the parameter and require the filtered document. Keep the manual exemption as a separate prediction.",
+      "related": [
+        "capped.scan",
+        "capped.tail_scan"
       ]
     },
     "client.chunk_size": {
@@ -320,6 +335,29 @@
         "placement.status"
       ]
     },
+    "defaults.omission": {
+      "kind": "release",
+      "reason": "The release checks the effective getter response separately from the persisted defaults. Require implicit local and majority values for this one-voter set. Preserve the omission prediction on the same getter replies.",
+      "related": [
+        "defaults.effective",
+        "defaults.initial"
+      ]
+    },
+    "diagnostic.host_scope": {
+      "kind": "release",
+      "reason": "The published authorization matrix permits hostInfo on ordinary databases with the same cluster privilege. Check the complete success twice and preserve the manual database interpretation independently.",
+      "related": [
+        "diagnostic.host_reply"
+      ]
+    },
+    "explain.output": {
+      "kind": "release",
+      "reason": "The release explicitly supports both execution verbosity modes with a non-writing terminal stage. Inspect the plan and destination and check both namespaces after the explanation. Retain the documented prohibition on each execution request.",
+      "related": [
+        "explain.writing",
+        "explain.merge"
+      ]
+    },
     "fulltext.aggregation_or": {
       "kind": "interpretation",
       "reason": "The aggregation restriction links to the expression operator. A leading match contains a query predicate and accepts the indexed query operator documented for find. Exercise overlapping and disjoint unions, the unindexed rejection and an actual expression rejection. Preserve the blanket prohibition as an additional comparison.",
@@ -419,6 +457,14 @@
       "related": [
         "merge.inert",
         "client.merge_inert"
+      ]
+    },
+    "metadata.sparse": {
+      "kind": "requirement",
+      "reason": "Both the manual and the IDL exclude sparse from the stable contract. The release examples establish the strict hint restriction and metadata finding, without a positive authority for strict creation. Preserve the error and unchanged-catalog obligation as failing independent checks and verify the actual transition for consistency.",
+      "related": [
+        "metadata.index_effect",
+        "metadata.sparse_report"
       ]
     },
     "numeric.precision": {

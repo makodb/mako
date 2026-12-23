@@ -15,6 +15,9 @@ class DiagnosticsTests(unittest.TestCase):
         probe, valid = history.steps
         self.assertEqual((probe.request["$db"], valid.request["$db"]), ("contract", "admin"))
         self.assertEqual(probe.review.rule, "diagnostic.host_scope")
+        self.assertEqual(probe.expect, valid.expect)
+        with self.assertRaises(Violation):
+            check(probe.expect, {"ok": 0}, {})
         check(probe.review.expect, {"ok": 0}, {})
         with self.assertRaises(Violation):
             check(probe.expect, {"ok": 1}, {})

@@ -48,6 +48,11 @@ class MetadataTests(unittest.TestCase):
         check(result, {"ok": 0}, {})
         self.assertEqual(sales.indexes, before)
         self.catalogs["a", "stock"].create_indexes([SPARSE], {}, set())
+        probe = check_metadata(self.catalogs, "a", "stock")
+        check(probe.expect, {"ok": 1, "apiVersionErrors": [dict(error, ns="a.stock")]}, {})
+        with self.assertRaises(Violation):
+            check(probe.expect, {"ok": 1, "apiVersionErrors": []}, {})
+        self.catalogs["a", "stock"].indexes["other"] = {"key": {"x": 1}, "name": "other", "hidden": True}
         with self.assertRaises(Unsupported):
             check_metadata(self.catalogs)
 

@@ -6,25 +6,26 @@ from mongo80.terms import Long, Unsupported, Violation, check
 
 class PlanCacheTests(unittest.TestCase):
     def test_entry_identity_and_activity_are_independent_of_engine(self):
-        row = {"version": 1, "planCacheShapeHash": "AB12", "queryHash": "AB12", "planCacheKey": "34cd",
+        row = {"version": "1", "planCacheShapeHash": "AB12", "queryHash": "AB12", "planCacheKey": "34cd",
                "isActive": False, "host": "host:port", "indexFilterSet": False, "works": Long(1),
                "estimatedSizeBytes": 1000, "cachedPlan": {"stage": "FETCH"}}
         initial = plan_cache.entry("one", bind=True, inactive=True)
         again = plan_cache.entry("one")
-        for v in (1, 2, "1", "2"):
+        for v in ("1", "2"):
             env = {}
             check(initial, {**row, "version": v}, env)
             check(again, {**row, "version": v, "isActive": True}, env)
             with self.assertRaises(Violation):
                 check(again, {**row, "planCacheKey": "4321"}, env)
-        for invalid in ({"version": 3}, {"version": "02"}, {"queryHash": "ABC"}, {"planCacheKey": ""},
+        for invalid in ({"version": 1}, {"version": 2}, {"version": 3}, {"version": "02"},
+                        {"queryHash": "ABC"}, {"planCacheKey": ""},
                         {"indexFilterSet": True}, {"works": 1}, {"isActive": True}, {"cachedPlan": None}):
             env = {}
             with self.assertRaises(Violation):
                 check(initial, {**row, **invalid}, env)
             self.assertEqual(env, {})
 
-    def test_numeric_version_stays_in_source_review(self):
+    def test_numeric_version_is_checked_separately(self):
         inventory = plan_cache.populated().steps[3]
         self.assertEqual(inventory.review.rule, "cache.version")
 

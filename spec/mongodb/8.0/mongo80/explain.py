@@ -7,7 +7,7 @@ from .client import Client
 from .histories import read_all, seed
 from .model import Model
 from .stable import STRICT, error
-from .terms import Contains, Elements, IfPresent, Kind, Number, OneOf, Step, fail, ok, require
+from .terms import Contains, Elements, IfPresent, Kind, Number, OneOf, SourceReview, Step, fail, ok, require
 
 MODES = ("queryPlanner", "executionStats", "allPlansExecution", None)
 CHANGES = ("update", "delete", "findAndModify")
@@ -156,7 +156,7 @@ def clients():
     yield c.finish()
 
 
-def pipeline_reply(namespace, mode, returned):
+def pipeline_reply(namespace, mode, returned, *, terminal=None):
     """The optimizer chooses how much work belongs in the query plan."""
     direct, staged = [], []
     # The boolean aggregate option does not select an explicit verbosity.
@@ -171,14 +171,18 @@ def pipeline_reply(namespace, mode, returned):
         base = fields["queryPlanner"]
         nested = Contains(fields, (*plan.absent, "stages", "cursor"))
         cursor_stage = Contains({"$cursor": nested})
-        staged.append(Contains({"ok": Number(1), "stages": Elements(Kind.DOCUMENT, 1, first=cursor_stage)},
+        stages = [cursor_stage, terminal] if terminal else Elements(Kind.DOCUMENT, 1, first=cursor_stage)
+        staged.append(Contains({"ok": Number(1), "stages": stages},
                                ("queryPlanner", "cursor", "executionStats", "writeErrors", "writeConcernError")))
+        if terminal:
+            continue
         fields = {**fields, "queryPlanner": Contains({**base.fields, "optimizedPipeline": True})}
         direct.append(Contains({"ok": Number(1), **fields}, (*plan.absent, "stages", "cursor")))
-    return OneOf(tuple(direct + staged))
+    choices = tuple(direct + staged)
+    return choices[0] if len(choices) == 1 else OneOf(choices)
 
 
-def aggregate_step(model, mode, *, unwind=False, output=False):
+def aggregate_step(model, mode, *, unwind=False, output=False, merge=False):
     require(mode in (*MODES, "inline"), "known aggregation explanation")
     require(not model.state.live and model.state.data, "seeded collection")
     stages = [{"$match": {"v": {"$gte": 30}}}]
@@ -191,9 +195,17 @@ def aggregate_step(model, mode, *, unwind=False, output=False):
     require(trial.issue(inner) is None, "single-batch pipeline")
     rows = trial.steps[-1].expect.fields["cursor"].fields["firstBatch"]
     size = len(rows) if type(rows) is list else len(rows.members)
-    if output:
-        require(model.collection != "sink" and mode != "inline", "isolated output")
-        stages.append({"$out": "sink"})
+    terminal = review = None
+    if output or merge:
+        require(output != merge and model.collection != "sink" and not unwind and mode != "inline", "isolated output")
+        dest = {"db": model.database, "coll": "sink"}
+        if output:
+            stages.append({"$out": "sink"})
+            terminal = Contains({"$out": Contains(dest)})
+        else:
+            modes = {"whenMatched": "replace", "whenNotMatched": "insert"}
+            stages.append({"$merge": {"into": "sink", "on": "_id", **modes}})
+            terminal = Contains({"$merge": Contains({"into": Contains(dest), "on": "_id", **modes})})
     if mode == "inline":
         inner.pop("cursor")
         request = {**inner, "explain": True}
@@ -203,12 +215,14 @@ def aggregate_step(model, mode, *, unwind=False, output=False):
         if mode is not None:
             request["verbosity"] = mode
         rules = ["explain.aggregate"]
+        if merge:
+            rules.append("explain.merge")
         if output:
-            rules.append("explain.output")
+            rules.append("explain.writing")
             if mode != "queryPlanner":
-                return Step((*WIRE, "explain.output"), {**request, "$db": model.database}, fail())
-    result = pipeline_reply(model.database + "." + model.collection, mode, Number(size, True))
-    return Step((*WIRE, *rules), {**request, "$db": model.database}, result)
+                review = SourceReview("explain.output", fail())
+    result = pipeline_reply(model.database + "." + model.collection, mode, Number(size, True), terminal=terminal)
+    return Step((*WIRE, *rules), {**request, "$db": model.database}, result, review=review)
 
 
 def aggregate_histories():
@@ -233,6 +247,16 @@ def aggregate_histories():
         m.issue({"listCollections": 1, "nameOnly": True, "filter": {"name": "sink"}})
         read_all(m)
         yield m.finish()
+        for op in ("merge", "output"):
+            m = seeded("existing_" + op + "_" + (mode or "default"))
+            other = Model("destination", "sink", m.database)
+            other.issue({"insert": "sink", "documents": [{"_id": 3, "prior": True}, {"_id": 9}]})
+            read_all(other)
+            m.steps.append(other.steps[0])
+            m.steps.append(aggregate_step(m, mode, **{op: True}))
+            m.steps.append(other.steps[1])
+            read_all(m)
+            yield m.finish()
 
 
 def aggregate_clients():

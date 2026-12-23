@@ -49,7 +49,7 @@ class Defaults:
         absent = tuple(k for k in implicit if k not in result)
         review = SourceReview("defaults.omission", Contains({}, absent)) if absent else None
         for key in absent:
-            result[key] = IfPresent(Contains(implicit[key]))
+            result[key] = Contains(implicit[key])
         if self.revision:
             for name, kind in (("updateOpTime", Kind.LOGICAL_TIME), ("updateWallClockTime", Kind.WALL_TIME)):
                 label = name + str(self.revision)
@@ -57,9 +57,17 @@ class Defaults:
             result["localUpdateWallClockTime"] = Kind.WALL_TIME
             self.observed = True
         reply = ok(**result)
+        if cached:
+            reply = replace(reply, fields={**reply.fields, "inMemory": True})
+        else:
+            reply = replace(reply, absent=(*reply.absent, "inMemory"))
         if not self.revision:
-            reply = replace(reply, absent=(*reply.absent, "updateOpTime"))
+            reply = replace(reply, fields={**reply.fields, "localUpdateWallClockTime": Kind.WALL_TIME},
+                            absent=(*reply.absent, "updateOpTime", "updateWallClockTime"))
         self.admin("defaults.get" if self.revision else "defaults.initial", body, reply, review)
+        if absent:
+            step = self.model.steps[-1]
+            self.model.steps[-1] = replace(step, rules=(*step.rules, "defaults.effective"))
 
     def set(self, *, read=None, write=None, majority=False, comment=None):
         body = {"setDefaultRWConcern": 1}

@@ -2006,9 +2006,11 @@ selects disk by default or cache on request. On a single primary,
 check each origin and bind the modification timestamp and date on
 the first read of a revision. Require both values again on later
 reads of that revision. Local cache refresh dates vary. The
-[omission review](progress.md#global-concern-defaults) concerns the
-presence of implicitly selected settings. If present, their values
-must be local reads and majority writes in this profile.
+[8.0 getter tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/sharding/read_write_concern_defaults_commands_api.js#L125-L162)
+require a cache date even before the first update. Require the
+`inMemory` marker on a cached read and its absence on a disk read.
+The reply includes the effective implicit settings of local reads and
+majority writes in this profile. Check the omission reading separately.
 
 For an insert, an explicit write concern takes precedence over the
 global one. Two acknowledgments cannot be satisfied by one member.
@@ -6417,16 +6419,18 @@ support the example. Use numeric one for command success. Evaluate
 The [8.0 index restrictions](https://www.mongodb.com/docs/v8.0/reference/command/createIndexes/#stable-api)
 give three distinct tests. Strict clients cannot build a text index.
 A hint requiring an existing sparse index fails in strict mode and
-works in the ordinary profile. The strict sparse creation prohibition
-remains under source review. Keep its original rejection and unchanged
-catalog predicates separate from the mandatory consistency check.
+works in the ordinary profile. The [sparse field declaration](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/create_indexes.idl#L111-L114)
+identifies the field as unstable. Preserve the strict creation rejection
+and unchanged catalog requirements independently of the consistency
+check. After an ordinary sparse build, require a strict metadata finding,
+no non-strict finding, and a clean strict report after the index is dropped.
 
 For two consecutive observations x and y, the consistency condition is
 `(reject(x) ∧ unchanged(y)) ∨ (build(x) ∧ published(y))`. Both pairs
 are computed from the original catalog before any connection. Each
 observation must satisfy exactly one predicate. Check that their
 positions agree. No branch changes a request, binds a server value
-or consults the separate source-review result.
+or consults the separate comparison result.
 
 ## Reading a standalone collection
 
@@ -7999,8 +8003,9 @@ new literal values, then create an index and require an empty cache.
 
 The [version field](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/planCacheStats/#output)
 is described as numeric. A [worked example](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/operator/aggregation/planCacheStats.txt#L444-L497)
-uses quoted identifiers. Limit the required value to 1 or 2 as
-an integer or a single decimal digit. Track numeric representation
+uses quoted identifiers. The [release plan cache tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/noPassthrough/sbe_plan_cache_api_version.js#L48-L64)
+require the strings `"1"` for classic entries and `"2"` for the
+slot-based engine. Track the numeric representation
 separately in `cache.version`. The engine choice, work amount and
 cache key bytes remain implementation-specific.
 
@@ -8495,10 +8500,11 @@ Its field name, per-command descriptors and exhaustiveness remain open.
 Run [hostInfo](https://www.mongodb.com/docs/v8.0/reference/command/hostInfo/)
 and getCmdLineOpts on admin. Validate system and OS field types, a
 nonempty argument list and a parsed options document. Host values
-and launch flags vary. The manual requires the caller to use admin.
-It leaves server enforcement outside this precondition unclear. Keep
-that rejection check under source review. Require a correctly shaped
-command reply and a successful subsequent admin call independently.
+and launch flags vary. The manual directs the caller to admin. The
+[release authorization tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/auth/lib/commands_lib.js#L5208-L5226)
+also exercise ordinary databases with the same privilege. On the
+unrestricted standalone require the complete host summary on an
+ordinary database and again on admin. Test the rejection reading separately.
 
 For [collection and database statistics](mongo80/statistics.py) calculate
 logical bytes independently from the [libbson encoding](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libbson/src/bson/bson.c#L1553-L1589).
@@ -8595,12 +8601,16 @@ preserve the filtered cardinality. The boolean `aggregate.explain`
 option allows omission of the cursor request. Explicit false returns
 rows in the ordinary profile. Under strict v1 the field itself is banned.
 
-For a terminal [`$out`](https://www.mongodb.com/docs/v8.0/reference/command/explain/#restrictions)
-permit planning and reject both execution modes, including the command
-default. The rejection is mandatory [under review](progress.md#pipeline-explanations).
-Check the absence of the destination and reread the source after each
-explanation. Exact error details, sharded plans, plan cache effects,
-general pipeline cardinalities and write-specific counters remain open.
+For a terminal `$out` or `$merge`, follow the
+[release explanation tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/explain_writing_aggs.js#L21-L77).
+Require the cursor plan followed by the normalized destination stage.
+Inspect the cursor statistics for both execution modes and the command
+default. Check the source and an existing destination containing both
+overlapping and unrelated identifiers after each explanation. For
+`$out` also verify an absent destination stays absent. Independently
+test the [documented prohibition](https://www.mongodb.com/docs/v8.0/reference/command/explain/#restrictions)
+for `$out`. Sharded plans, plan cache effects, general pipeline
+cardinalities and write-specific counters remain open.
 
 ## Runtime server parameters
 
@@ -8649,9 +8659,11 @@ without an index. Allow the unfiltered read and the primary-key read.
 Adding a secondary index permits the query, removing it blocks the
 query again and disabling the setting restores the scan. The separate
 capped example confirms the collection type, active setting and unfiltered
-read before requiring the documented exception for a filtered read.
-The [source conflict](progress.md#capped-collections) leaves that requirement
-mandatory. Clustered and complex plans remain open.
+read. Require error 291 for the filtered scan and reject a
+[filtered tailable cursor](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/notablescan_capped.js#L20-L36).
+Verify the indexed lookup and restore the parameter before retrying
+the filtered scan. Test the manual's capped exemption on the blocked
+request independently. Clustered and complex plans remain open.
 
 ## Backup locks and visibility
 

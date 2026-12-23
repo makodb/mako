@@ -8,7 +8,7 @@ from .histories import read_all
 from .model import Model
 from .query import simple
 from .statistics import octets, sample
-from .terms import Contains, Long, Number, Step, fail, ok, require
+from .terms import Contains, Kind, Long, Number, SourceReview, Step, fail, ok, require
 
 WIRE = ("wire.frame", "wire.body")
 ROOM = 65536
@@ -193,7 +193,18 @@ def histories():
     c.m.issue({"find": c.name})
     c.m.issue({"find": c.name, "filter": {"v": 70}})
     step = c.m.steps.pop()
-    c.m.steps.append(replace(step, rules=(*step.rules, "capped.exempt")))
+    blocked = Contains({**fail(291).fields, "codeName": "NoQueryExecutionPlans"}, ("cursor",))
+    c.m.steps.append(Step((*WIRE, "capped.scan"), step.request, blocked,
+                          review=SourceReview("capped.exempt", step.expect)))
+    c.emit({"find": c.name, "filter": {"v": 70}, "tailable": True},
+           Contains({"ok": Number(0), "code": Kind.INTEGER, "errmsg": Kind.NONEMPTY}, ("cursor",)),
+           "capped.tail_scan")
+    c.m.issue({"find": c.name, "filter": {"_id": 7}})
+    c.m.steps.append(Step((*WIRE, "settings.write"),
+                          {"setParameter": 1, "notablescan": False, "$db": "admin"}, ok(was=True)))
+    c.m.steps.append(Step((*WIRE, "settings.read"),
+                          {"getParameter": 1, "notablescan": 1, "$db": "admin"}, ok(notablescan=False)))
+    c.m.issue({"find": c.name, "filter": {"v": 70}})
     yield c.m.finish()
 
 

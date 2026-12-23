@@ -213,7 +213,7 @@ def entry(name, *, bind=False, inactive=False):
               "planCacheKey": identity("key"), "isActive": False if inactive else Kind.BOOLEAN,
               "indexFilterSet": False, "host": Kind.NONEMPTY, "works": Kind.COUNTER,
               "estimatedSizeBytes": Kind.NONNEGATIVE, "cachedPlan": Kind.DOCUMENT}
-    versions = (Number(1, True), Number(2, True), "1", "2")
+    versions = ("1", "2")
     return OneOf(tuple(Contains({"version": v, **shared}) for v in versions))
 
 
@@ -231,7 +231,9 @@ def populated():
         c.add(rule, body, ok(cursor=Contains({"id": Long(0), "ns": ns, "firstBatch": rows})))
         numeric = OneOf(tuple(Contains({"version": Number(v, True)}) for v in (1, 2)))
         check = ok(cursor=Contains({"firstBatch": Elements(numeric, minimum=1)}))
-        m.steps[-1] = replace(m.steps[-1], review=SourceReview("cache.version", check))
+        step = m.steps[-1]
+        m.steps[-1] = replace(step, rules=(*step.rules, "cache.version_tag"),
+                              review=SourceReview("cache.version", check))
 
     first = {"x": 1, "y": 10}
     second = {"x": {"$gt": 1}, "y": 30}
