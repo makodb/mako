@@ -52,7 +52,11 @@ and a singleton shard list naming `config`. A failed setup blocks
 subsequent operations. The address comes from the owned deployment.
 Require the advertised host and both inverse mappings returned by
 [getShardMap](https://www.mongodb.com/docs/v8.0/reference/command/getShardMap/)
-to identify this same member. The steps identify the intended listener
+to identify this same member. Preserve all BSON pairs in the three
+mapping documents, including the reply of the C driver. Validate every
+pair against the deployment. Independently fail the documented uniqueness
+check on any repeated field name. At all other paths the decoder still
+rejects duplicates before matching. The steps identify the intended listener
 before connecting. Only the member can report `shardingState`.
 
 Use separate database names for automatic placement and explicit
@@ -422,8 +426,8 @@ automatic-creation flag, even when this is the first routed mutation.
 The [release fixture](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/ddl/create_indexes.js#L46-L60)
 conditions its positive flag assertion on the earlier path. Retain the
 original positive interpretation on the outer and raw replies as a
-separate comparison. Keep the duplicate host field in the
-independent address-map check under separate review. Check the
+separate comparison. Check every address pair and require unique
+names independently on all three maps. Check the
 [primary assignment](https://www.mongodb.com/docs/v8.0/core/sharded-cluster-shards/#primary-shard)
 immediately after the first mutation. Require the exact row through
 the router and directly on east, including after config reactivation.

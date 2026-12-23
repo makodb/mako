@@ -870,16 +870,18 @@ def invoke(binary, port, plan, *, trust=None, rtt=None):
             raise ValueError(f"account adapter exited {result.returncode}")
         detail = result.stderr.decode(errors="replace")[-800:]
         raise ValueError(f"libmongoc adapter exited {result.returncode} {detail}")
-    observations = decode_results(result.stdout, len(steps))
+    shard_maps = {i for i, step in enumerate(steps, 1)
+                  if step.command == "getShardMap" and "client.router_addresses" in step.rules}
+    observations = decode_results(result.stdout, len(steps), shard_maps=shard_maps)
     return project_observations(plan, steps, observations)
 
 
-def decode_results(data, count):
+def decode_results(data, count, *, shard_maps=()):
     stream = bsoncodec.Reader(data)
     observations = []
     for index in range(1, count + 1):
         try:
-            observations.append(stream.document())
+            observations.append(stream.document(driver_map=index in shard_maps))
         except (Violation, ValueError) as error:
             raise MalformedReply(index, error) from error
     if stream.pos != stream.end:

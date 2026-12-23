@@ -161,6 +161,13 @@
         "voter.period"
       ]
     },
+    "client.router_map": {
+      "kind": "requirement",
+      "reason": "The field name restriction applies even if two roles have identical mappings. Retain the unique-name requirement and flag every duplicate. Validate the exact graph independently on all original name and value pairs, without converting repeated names to a dictionary.",
+      "related": [
+        "client.router_addresses"
+      ]
+    },
     "client.uri_exception_canonical": {
       "kind": "driver",
       "reason": "Keep the published successful GSSAPI parses. The 2.6.1 parser instead requires the two legacy boolean spellings. Assert the invalid argument error independently.",
@@ -203,6 +210,13 @@
       "related": [
         "dedicated.index_path",
         "dedicated.index_report"
+      ]
+    },
+    "dedicated.mapping": {
+      "kind": "requirement",
+      "reason": "The field name restriction applies even if two roles have identical mappings. Retain the unique-name requirement and flag every duplicate. Validate the exact graph independently on all original name and value pairs, without converting repeated names to a dictionary.",
+      "related": [
+        "dedicated.addresses"
       ]
     },
     "dedicated.range_size": {
@@ -250,6 +264,13 @@
       "reason": "The 8.0.38 reply declaration uses safeDouble for chunkSize. The numeric value in MiB must be exact. Check the manual's integer representation independently for every compliant, draining or imbalanced response.",
       "related": [
         "placement.status"
+      ]
+    },
+    "route.map": {
+      "kind": "requirement",
+      "reason": "The field name restriction applies even if two roles have identical mappings. Retain the unique-name requirement and flag every duplicate. Validate the exact graph independently on all original name and value pairs, without converting repeated names to a dictionary.",
+      "related": [
+        "route.addresses"
       ]
     },
     "txn.catalog_automatic": {

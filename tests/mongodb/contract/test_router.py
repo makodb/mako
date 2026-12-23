@@ -1,6 +1,7 @@
 from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
+import struct
 import unittest
 from unittest.mock import Mock, call, patch
 
@@ -8,7 +9,7 @@ import bsoncodec
 import contract
 import driver
 from mongo80 import replica, routing
-from mongo80.terms import Violation, check, resolve
+from mongo80.terms import MapFields, Violation, check, resolve
 import run
 import targets
 import wire
@@ -62,6 +63,49 @@ class RouterTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "router setup"):
             list(run.deployments(cases[2:]))
         self.assertEqual(run.selected("router", "route_standalone"), [next(routing.standalone())])
+
+    def test_mapping_pairs_remain_lossless_only_in_reviewed_response_fields(self):
+        def document(*parts):
+            fields = b"".join(parts)
+            return bsoncodec.i32(5 + len(fields)) + fields + b"\0"
+
+        def nested(key, data):
+            return b"\x03" + bsoncodec.cstring(key) + data
+
+        def field(name, value):
+            return bsoncodec.encode({name: value})[4:-1]
+
+        step = routing.address_map()
+        entry = field("config", self.connection)
+        other = field("config", "foreign")
+        rest = bsoncodec.encode({"ok": 1, "hosts": {self.member: "config"},
+                                 "connStrings": {self.connection: "config"}})[4:-1]
+        command = document(nested("map", document(entry, entry)), rest)
+        frame = struct.pack("<iiiiI", 21 + len(command), 55, 7, wire.OP_MSG, 0) + b"\0" + command
+        with patch("wire.read_message", return_value=frame):
+            observed = wire.completion(None, 7, step)
+            with self.assertRaisesRegex(Violation, "duplicate BSON"):
+                wire.completion(None, 7, routing.listing())
+        self.assertEqual(observed["map"], MapFields((("config", self.connection),) * 2))
+        check(step.expect, observed, dict(self.env))
+        with self.assertRaisesRegex(Violation, "distinct BSON names"):
+            check(step.review.expect, observed, {})
+        for pair in (document(entry, other), document(other, entry), document()):
+            wrong = bsoncodec.decode(document(nested("map", pair), rest), shard_map=True)
+            with self.assertRaises(Violation):
+                check(step.expect, wrong, dict(self.env))
+        for malformed in (document(nested("map", document(field("config", 7))), rest),
+                          document(nested("x", document(entry, entry)), rest),
+                          document(nested("map", document(entry)), nested("map", document(entry)), rest)):
+            with self.assertRaises(Violation):
+                bsoncodec.decode(malformed, shard_map=True)
+        wrapper = document(nested("reply", command))
+        envelope, = driver.decode_results(wrapper, 1, shard_maps={1})
+        self.assertEqual(envelope["reply"], observed)
+        with self.assertRaises(driver.MalformedReply):
+            driver.decode_results(wrapper * 2, 2, shard_maps={1})
+        with self.assertRaises(driver.MalformedReply):
+            driver.decode_results(document(nested("events", command)), 1, shard_maps={1})
 
     def test_endpoint_routing_and_failed_startup_block(self):
         plan = routing.bootstrap()
@@ -133,5 +177,6 @@ class RouterTests(unittest.TestCase):
         failure, = report["failures"]
         self.assertEqual((failure["step"], failure["command"]), (2, "listShards"))
         self.assertEqual(report["passedSteps"], 0)
-        reviewed = contract.mandatory_reviews(contract.compile_plans("router"), contract.rulebook())
-        self.assertEqual(set(reviewed), {"route.map", "client.router_map"})
+        comparisons = {s.review.rule for plan in contract.compile_plans("router") for s in plan.steps
+                       if getattr(s, "review", None)}
+        self.assertEqual(comparisons, {"route.map", "client.router_map"})

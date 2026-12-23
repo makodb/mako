@@ -387,15 +387,26 @@ class Contains:
 
 @dataclass(frozen=True)
 class NamedEntry:
-    """A singleton document keyed by the private deployment's address."""
-    key: Ref
-    value: str
+    """A mapping between a shard name and a private deployment address."""
+    key: str | Ref
+    value: str | Ref
 
 
 @dataclass(frozen=True)
 class AddressMap:
-    """An exact document keyed by distinct bound deployment addresses."""
+    """A relation with exact domain. Every occurrence must have the specified value."""
     entries: tuple[NamedEntry, ...]
+
+
+@dataclass(frozen=True)
+class MapFields:
+    """Lossless observed BSON pairs in the three getShardMap result fields."""
+    pairs: tuple[tuple[str, str], ...]
+
+
+@dataclass(frozen=True)
+class UniqueKeys:
+    """No repeated keys in the original BSON representation."""
 
 
 @dataclass(frozen=True)
@@ -729,6 +740,12 @@ def _match(pattern, value, env, path):
         if (pattern.name in names) != pattern.present:
             raise Violation(f"{path} unexpected membership for {pattern.name}")
         return
+    if type(pattern) is UniqueKeys:
+        if type(value) is dict:
+            return
+        if type(value) is MapFields and len({k for k, _ in value.pairs}) == len(value.pairs):
+            return
+        raise Violation(f"{path} expected distinct BSON names")
     if type(pattern) in (NamedEntry, AddressMap):
         entries = (pattern,) if type(pattern) is NamedEntry else pattern.entries
         addresses = {}
@@ -739,6 +756,16 @@ def _match(pattern, value, env, path):
             if key in addresses:
                 raise Violation(f"{path} repeated member address")
             addresses[key] = entry.value
+        if type(value) is MapFields:
+            seen = set()
+            for key, item in value.pairs:
+                if key not in addresses:
+                    raise Violation(f"{path} unexpected mapped address")
+                _match(addresses[key], item, env, path + ".value")
+                seen.add(key)
+            if seen != addresses.keys():
+                raise Violation(f"{path} incomplete address mapping")
+            return
         return _match(addresses, value, env, path)
     if type(pattern) is WallFloor:
         earlier = [resolve(bound, env) for bound in pattern.bounds]

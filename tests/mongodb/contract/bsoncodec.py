@@ -8,7 +8,7 @@ import secrets
 import struct
 
 from mongo80.terms import (Binary, BsonLimit, Code, DBPointer, Decimal128, FreshPassword, Long, Millis,
-                           ObjectId, Regex, RepeatedText, Symbol, Timestamp, Undefined, Unsupported, Violation)
+                           MapFields, ObjectId, Regex, RepeatedText, Symbol, Timestamp, Undefined, Unsupported, Violation)
 
 
 def i32(n):
@@ -179,7 +179,7 @@ class Reader:
             return Decimal128(int.from_bytes(self.take(16), "little"))
         raise ValueError(f"unmodeled BSON tag {tag}")
 
-    def document(self, depth=0):
+    def document(self, depth=0, *, shard_map=False, driver_map=False, pairs=False):
         if depth > 128:
             raise ValueError("document exceeds the adapter depth limit")
         outer = self.end
@@ -188,22 +188,35 @@ class Reader:
         if size < 5 or self.end > outer or self.data[self.end - 1] != 0:
             raise Violation("bad BSON document boundary")
         doc = {}
+        entries = [] if pairs else None
         while self.pos < self.end - 1:
             tag = self.number("B")
             key = self.cstring("key")
+            if pairs:
+                if tag != 2:
+                    raise Violation("getShardMap requires string mapping values")
+                entries.append((key, self.value(tag, depth)))
+                continue
             if key in doc:
                 raise Violation(f"duplicate BSON key {key!r}")
-            doc[key] = self.value(tag, depth)
+            # Preserve every mapping entry on the three named paths only.
+            # All framing, wrapper and nested metadata remain strict BSON.
+            if tag == 3 and driver_map and key == "reply":
+                doc[key] = self.document(depth + 1, shard_map=True)
+            elif tag == 3 and shard_map and key in ("map", "hosts", "connStrings"):
+                doc[key] = self.document(depth + 1, pairs=True)
+            else:
+                doc[key] = self.value(tag, depth)
         if self.pos != self.end - 1:
             raise Violation("payload consumed BSON terminator")
         self.pos += 1
         self.end = outer
-        return doc
+        return MapFields(tuple(entries)) if pairs else doc
 
 
-def decode(data):
+def decode(data, *, shard_map=False):
     reader = Reader(data)
-    doc = reader.document()
+    doc = reader.document(shard_map=shard_map)
     if reader.pos != reader.end:
         raise Violation("trailing BSON bytes")
     return doc

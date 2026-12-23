@@ -3,10 +3,10 @@
 from dataclasses import replace
 
 from . import replica
-from .client import Client, simple_commands
+from .client import Client, ComparedCall, simple_commands
 from .histories import read_all
 from .model import Model
-from .terms import Contains, History, Kind, NamedEntry, Number, Ref, Step, fail, ok, require
+from .terms import Contains, History, Kind, NamedEntry, Number, Ref, SourceReview, Step, UniqueKeys, fail, ok, require
 
 
 WIRE = ("wire.body", "wire.frame")
@@ -48,10 +48,15 @@ def identity():
     return admin("route.identity", {"isdbgrid": 1}, ok(isdbgrid=Number(1, True), hostname=Kind.NONEMPTY))
 
 
+def unique_names():
+    return Contains({k: UniqueKeys() for k in ("map", "hosts", "connStrings")})
+
+
 def address_map():
-    return admin("route.map", {"getShardMap": 1},
-                 ok(map={SHARD: CONFIG}, hosts=NamedEntry(replica.MEMBER, SHARD),
+    step = admin("route.addresses", {"getShardMap": 1},
+                 ok(map=NamedEntry(SHARD, CONFIG), hosts=NamedEntry(replica.MEMBER, SHARD),
                     connStrings=NamedEntry(CONFIG, SHARD)))
+    return replace(step, review=SourceReview("route.map", unique_names()))
 
 
 def enable(database, primary=None):
@@ -115,10 +120,11 @@ def clients():
     plan = simple_commands("router", "client.router",
                            [identity(), listing(), enable("route_client")])
     yield replace(plan, profile=replica.ROUTER)
-    separate = simple_commands("router-map", "client.router", [address_map()])
+    separate = simple_commands("router-map", "client.router", [replace(address_map(), review=None)])
     call, = separate.steps
-    yield replace(separate, profile=replica.ROUTER,
-                  steps=(replace(call, rules=(*call.rules, "client.router_map")),))
+    call = replace(call, rules=(*call.rules, "client.router_addresses"))
+    compared = ComparedCall.alongside(call, "client.router_map", Contains({"reply": unique_names()}))
+    yield replace(separate, profile=replica.ROUTER, steps=(compared,))
     c = Client("routed_crud")
     c.insert([{"_id": i, "v": 10 + i} for i in (4, 2, 1, 3, 5)], many=True)
     c.find({"_id": {"$gt": 0}}, sort={"_id": 1}, batchSize=2, projection={"v": 1})

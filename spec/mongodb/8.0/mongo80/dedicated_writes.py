@@ -16,10 +16,11 @@ def mapping():
     def inverse(config, data):
         return AddressMap((NamedEntry(config, routing.SHARD), NamedEntry(data, owners.SHARD)))
 
-    addresses = {routing.SHARD: routing.CONFIG, owners.SHARD: owners.ADDRESS}
-    return routing.admin("dedicated.mapping", {"getShardMap": 1},
+    addresses = AddressMap((NamedEntry(routing.SHARD, routing.CONFIG), NamedEntry(owners.SHARD, owners.ADDRESS)))
+    step = routing.admin("dedicated.addresses", {"getShardMap": 1},
                          ok(map=addresses, hosts=inverse(replica.MEMBER, owners.HOST),
                             connStrings=inverse(routing.CONFIG, owners.ADDRESS)))
+    return replace(step, review=SourceReview("dedicated.mapping", routing.unique_names()))
 
 
 def empty_config():
