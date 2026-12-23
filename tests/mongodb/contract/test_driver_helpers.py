@@ -13,6 +13,13 @@ from mongo80.terms import Binary, Long, Violation, check
 
 
 class DriverHelpers(unittest.TestCase):
+    def test_unexpected_error_identifies_phase_without_payloads(self):
+        error = ValueError("withheld connection details")
+        error.code = 26
+        self.assertEqual(str(helper_target.diagnostic("readback", error)), "helper readback raised ValueError (26)")
+        error.code = "untrusted error code"
+        self.assertEqual(str(helper_target.diagnostic("commit", error)), "helper commit raised ValueError")
+
     def test_interrupted_aliases_share_only_the_public_error(self):
         program = model.interrupted()
         rows = set()

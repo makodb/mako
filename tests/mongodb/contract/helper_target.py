@@ -1,6 +1,6 @@
 """Observe public driver helpers against private deployments."""
 
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from io import BytesIO
 
 import bsoncodec
@@ -187,6 +187,21 @@ def external(port, binary, db, req, *, reduction=False):
             "documents": documents}
 
 
+def diagnostic(stage, error):
+    code = getattr(error, "code", None)
+    status = f" ({code})" if type(code) is int else ""
+    return Violation(f"helper {stage} raised {type(error).__name__}{status}")
+
+
+@contextmanager
+def helper_phase(stage):
+    from pymongo.errors import PyMongoError
+    try:
+        yield
+    except PyMongoError as error:
+        raise diagnostic(stage, error) from None
+
+
 def interrupted(ports, req):
     from pymongo import MongoClient
     from pymongo.errors import OperationFailure
@@ -198,7 +213,8 @@ def interrupted(ports, req):
                     for host, p in routers]
         setup = controls[0][req["database"]]
         name = req["collection"]
-        seed(setup, {name: req["documents"]})
+        with helper_phase("transaction setup"):
+            seed(setup, {name: req["documents"]})
         hosts = [f"{host}:{p}" for host, p in routers]
         client = stack.enter_context(MongoClient(hosts, event_listeners=[listener], **options))
         collection = client[req["database"]][name]
@@ -206,11 +222,13 @@ def interrupted(ports, req):
         with client.start_session() as session:
             session.start_transaction()
             listener.active = True
-            inserted = collection.insert_one(native(first), session=session)
+            with helper_phase("initial insert"):
+                inserted = collection.insert_one(native(first), session=session)
             if len(listener.events) != 1 or not listener.events[0]["router"]:
                 raise Violation("first insert must select one private router")
             control = pool_target.Control(controls[listener.events[0]["router"] - 1], req)
-            control.enable(True)
+            with helper_phase("router control installation"):
+                control.enable(True)
             try:
                 exception = None
                 try:
@@ -218,13 +236,16 @@ def interrupted(ports, req):
                 except OperationFailure as error:
                     exception = {"code": error.code, "codeName": (error.details or {}).get("codeName"),
                                  "labels": [label for label in req["labels"] if error.has_error_label(label)]}
-                session.commit_transaction()
+                with helper_phase("commit"):
+                    session.commit_transaction()
             finally:
                 listener.active = False
-                control.enable(False)
+                with helper_phase("router control removal"):
+                    control.enable(False)
+        with helper_phase("readback"):
+            rows = [symbolic(row) for row in setup[name].find().sort("_id", 1)]
         return {**control.results, "insertedId": inserted.inserted_id, "exception": exception,
-                "events": listener.events,
-                "documents": [symbolic(row) for row in setup[name].find().sort("_id", 1)]}
+                "events": listener.events, "documents": rows}
 
 
 def observe(port, plan, rust=None, legacy=None):
@@ -257,4 +278,4 @@ def observe(port, plan, rust=None, legacy=None):
             call = drop_indexes if step.command == "dropIndexes" else file_operation
             return call(client[req["database"]], req, listener)
     except PyMongoError as error:
-        raise Violation(f"helper raised {type(error).__name__} outside the measured operation") from error
+        raise diagnostic("outside the measured operation", error) from None
