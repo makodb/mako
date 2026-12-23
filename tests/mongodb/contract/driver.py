@@ -20,7 +20,7 @@ import monitor_relay
 from mongo80 import monitor_recovery, primary_change, runner_callbacks, runner_cases, runner_sensitive, runner_sessions
 from mongo80.client import ClientHistory
 from mongo80 import certificate_users, client_compression, client_errors, database_api, descriptions, preferred_output, replica
-from mongo80 import server_discovery, server_faults, server_recovery, server_routers
+from mongo80 import server_discovery, server_faults, server_recovery, server_retries, server_routers
 from mongo80 import grid_retries, monitored_batches, private_logs, transaction_faults, transaction_writes
 from mongo80 import heartbeat_modes, heartbeat_outage, ordinary_connection, selection_logs, topology_events, topology_logs
 from mongo80 import pool_settings, socket_timeouts, topology_snapshots
@@ -499,17 +499,34 @@ def certificate_options(plan):
     return type(plan) is certificate_users.Settings
 
 
+def transaction_error_index(plan):
+    """Only the reviewed interrupted statements may feed adjacent label lookups."""
+    import contract_export
+    if any("retainTransactionError" in s.request for s in plan.steps):
+        raise ValueError("transaction error retention is adapter-only")
+    first = next((i for i, s in enumerate(plan.steps) if s.request.get("api") == transaction_faults.HAS_LABEL), None)
+    if first is None:
+        return None
+    plans = ((server_retries.transaction(command) for command in transaction_faults.CASES)
+             if type(plan) is server_faults.Native else transaction_faults.histories())
+    allowed = next((p for p in plans if p.name == plan.name), None)
+    if (plan != allowed or contract_export.canonical(contract_export.term(plan)) !=
+            contract_export.canonical(contract_export.term(allowed))):
+        raise ValueError("unexpected transaction error-label call")
+    return first - 1
+
+
 def inputs(plan):
     """Resolve accounts made by this plan only. Never put credentials in argv."""
     database_api.authorized(plan)
     client_errors.selected(plan, allow_peer=True)
     certificate_options(plan)
-    if any(s.request.get("api") == transaction_faults.HAS_LABEL for s in plan.steps):
-        if plan not in transaction_faults.histories():
-            raise ValueError("unexpected transaction error-label call")
+    retain = transaction_error_index(plan)
     passwords = {}
-    for step in plan.steps:
+    for i, step in enumerate(plan.steps):
         request = bsoncodec.prepare_request(step.request)
+        if i == retain:
+            request = {**request, "retainTransactionError": step.command}
         if plan.profile in replica.TLS:
             if plan.profile == replica.X509 and {"client.x509_seed", "client.x509_open"}.intersection(step.rules):
                 # The registered external account has no password to generate or remember.

@@ -1164,8 +1164,8 @@ int main(int argc, char **argv) {
             invoke_selected(actor, req, &result);
         }
         /* Keep a copy of the interrupted operation's BSON for adjacent label lookups. */
-        if (bson_has_field(req, "closeRequest")) {
-            const char *op = text(req, "closeRequest");
+        if (bson_has_field(req, "retainTransactionError")) {
+            const char *op = text(req, "retainTransactionError");
             if (pooled || actor != actors || label_reply || (strcmp(op, "find") && strcmp(op, "insert"))) return 2;
             bson_t error;
             subdoc(&result, !strcmp(op, "find") ? "errorReply" : "reply", &error);

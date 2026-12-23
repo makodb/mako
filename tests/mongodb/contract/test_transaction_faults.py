@@ -3,11 +3,12 @@ import socket
 import unittest
 from uuid import uuid4
 
+import bsoncodec
 import contract
 import driver
 import loss
 import wire
-from mongo80 import transaction_faults as model
+from mongo80 import server_retries, transaction_faults as model
 from mongo80.terms import Binary, Violation, check
 
 
@@ -75,11 +76,27 @@ class InterruptedTransaction(unittest.TestCase):
                     with self.assertRaises(Violation):
                         check(step.expect, {"value": value, "events": [], **invalid}, {})
 
+    def test_both_fault_sources_retain_only_the_interrupted_operation(self):
+        for command, relay in zip(model.CASES, model.histories()):
+            native = server_retries.transaction(command)
+            for plan in (relay, native):
+                calls = list(map(bsoncodec.decode, driver.inputs(plan)))
+                first = next(i for i, call in enumerate(calls) if call["api"] == model.HAS_LABEL)
+                saved = [(i, c["retainTransactionError"]) for i, c in enumerate(calls) if "retainTransactionError" in c]
+                self.assertEqual(saved, [(first - 1, command)])
+                self.assertEqual("closeRequest" in calls[first - 1], plan is relay)
+                self.assertFalse(any("retainTransactionError" in s.request for s in plan.steps))
+                with self.assertRaisesRegex(ValueError, "unexpected transaction error-label"):
+                    list(driver.inputs(replace(plan, retry_reads=1)))
+
     def test_label_lookup_rejects_transplanted_or_supplied_replies(self):
-        for plan in model.histories():
+        for plan in (*model.histories(), *(server_retries.transaction(cmd) for cmd in model.CASES)):
             i = next(i for i, step in enumerate(plan.steps) if step.request["api"] == model.HAS_LABEL)
             step = plan.steps[i]
             injected = replace(step, request={**step.request, "reply": {"errorLabels": [model.TRANSIENT]}})
+            marker = replace(step, request={**step.request, "retainTransactionError": "find"})
+            with self.assertRaisesRegex(ValueError, "adapter-only"):
+                list(driver.inputs(replace(plan, steps=(marker, *plan.steps))))
             for steps in ((step,) + plan.steps, plan.steps[:i] + (injected,) + plan.steps[i + 1:]):
                 altered = replace(plan, steps=steps)
                 with self.assertRaises(ValueError):

@@ -35,6 +35,7 @@ class ServerFaultTests(unittest.TestCase):
             self.assertNotIn("overloadApplied", str(plan.steps))
             self.assertNotIn("injected command interruption", str(plan.steps))
             uri = driver.connection_string(27017, plan, None)
+            self.assertEqual(len(list(driver.inputs(plan))), len(plan.steps))
             self.assertNotIn("TimeoutMS", uri)
             controls = [s for s in plan.steps if model.CONTROL in s.rules]
             self.assertEqual(len(controls), 2)
