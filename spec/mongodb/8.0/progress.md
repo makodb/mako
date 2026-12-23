@@ -7567,6 +7567,23 @@ Additional published predictions are scored independently in each run.
   shared reply paths. A named field predicate alone does not prove
   complete semantics.
 
+- `c1419656ea479108` passed 35 of 36 request metadata cases.
+  The replica status identifies an empty sync source. The published
+  host rules allow the default port on a serialized empty hostname.
+  `7ac1a32ef8aa3107` passed 1,817 offline tests and all 36 histories
+  (105 steps), with an explicit counterexample for other ports.
+- `50b55c15dc18fb03` passed 12 of 13 index reply histories.
+  Apply the release planar index numeric conversion at both range
+  bounds. `32d257b92e78c7ef` passed 1,819 offline checks and all 13
+  histories (98 steps).
+- `47e8dbcd9f07ccd7` passed 1,821 offline checks, 13 cursor metric
+  histories and 34 steps. Verify per-batch 64-bit counts and omission
+  independently for each command.
+- `5d326cf4d8df324d` passed 1,823 offline checks and 20 internal
+  exchange histories (70 steps). Check complementary round-robin
+  consumers, broadcast copies, both range orders, MaxKey and 14
+  rejection paths. The complete schedule has 4,592 histories.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
