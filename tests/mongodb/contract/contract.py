@@ -76,6 +76,7 @@ from mongo80 import status_options
 from mongo80 import identity_options
 from mongo80 import collection_management, index_conversion
 from mongo80 import restricted_admin
+from mongo80 import scan_resume
 from mongo80 import empty_timestamps
 from mongo80 import role_resources
 from mongo80 import storage_statistics
@@ -1360,7 +1361,8 @@ def validate(plans, rules, layer="wire"):
                     raise ValueError(f"invalid replica recovery in {plan.name}")
                 rename_uuid = (step.preserve == ("original",) and bound.get("original") is Kind.UUID
                                and plan == renames.same("restart", occupied=True, restart=True))
-                if step.preserve and not (replica_restart or rename_uuid) and (not step.reopen_before or step.command != "usersInfo"
+                scan_token = (step.preserve == scan_resume.PRESERVE and plan == scan_resume.restart())
+                if step.preserve and not (replica_restart or rename_uuid or scan_token) and (not step.reopen_before or step.command != "usersInfo"
                                       or not set(step.preserve) <= identities):
                     raise ValueError(f"invalid persistent identity in {plan.name}")
                 if step.reopen_before:
@@ -2040,6 +2042,8 @@ def _suites():
     plans.extend(identity_wire)
     plans.extend(numbered_wire)
     plans.extend(restricted_admin_wire)
+    scan_resume_wire = list(scan_resume.histories())
+    plans.extend(scan_resume_wire)
     empty_timestamps_wire = list(empty_timestamps.histories())
     plans.extend(empty_timestamps_wire)
     role_resources_wire = list(role_resources.histories())
@@ -2163,6 +2167,8 @@ def _suites():
     storage.append(renames_restart)
     engine_options_restart = engine_options.lifecycle(engine_case, True)
     storage.append(engine_options_restart)
+    scan_restart = scan_resume.restart()
+    storage.append(scan_restart)
     voter_controls = {m.SUITE: [m.history()] for m in VOTER_CONTROLS}
     validate(plans + storage + [p for group in voter_controls.values() for p in group], rules)
     ledger.options(plans + storage)
@@ -2646,6 +2652,7 @@ def _suites():
             "identity-options": [*identity_options_wire, *identity_options_clients],
             "index-conversion": [*index_conversion_wire, *index_conversion_clients, converted_restart],
             "restricted-admin": [*restricted_admin_wire, *restricted_admin_clients],
+            scan_resume.SUITE: [*scan_resume_wire, scan_restart],
             empty_timestamps.SUITE: empty_timestamps_wire,
             role_resources.SUITE: role_resources_wire,
             storage_statistics.SUITE: storage_statistics_wire,

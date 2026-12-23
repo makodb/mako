@@ -168,6 +168,7 @@ def command_line():
                                           "identity-options",
                                           "index-conversion",
                                           "restricted-admin",
+                                          "scan-resume",
                                           "empty-timestamps",
                                           "role-resources",
                                           "storage-statistics",

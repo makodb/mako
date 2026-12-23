@@ -310,6 +310,11 @@ class TimeFloor:
 
 
 @dataclass(frozen=True)
+class LaterTime(TimeFloor):
+    """A logical timestamp strictly later than an earlier observation."""
+
+
+@dataclass(frozen=True)
 class Metric:
     """A cumulative integer metric, optionally with an exact increment."""
     previous: Ref
@@ -379,9 +384,21 @@ class RecordBatch:
 
 
 @dataclass(frozen=True)
+class RecordAt:
+    """A field from an independently checked batch in ascending physical order."""
+    source: Ref
+    index: int
+    key: str
+
+    def __post_init__(self):
+        require(type(self.source) is Ref and type(self.index) is int and self.index >= 0
+                and self.key in ("_id", "$recordId"), "physical scan position")
+
+
+@dataclass(frozen=True)
 class Bind:
     name: str
-    kind: Kind | TimeFloor | WallFloor | NamespaceIn | Metric | Advanced | WriteNumber | DifferentFrom | RecordMean | RecordBatch
+    kind: "Kind | TimeFloor | WallFloor | NamespaceIn | Metric | Advanced | WriteNumber | DifferentFrom | RecordMean | RecordBatch | OneOf"
     fresh: bool = False
 
 
@@ -510,7 +527,7 @@ class LastField:
 @dataclass(frozen=True)
 class OneOf:
     """Exactly one of the complete alternatives must match."""
-    choices: tuple[Contains, ...]
+    choices: tuple[Contains | dict, ...]
     agreement: str | None = None
 
 
@@ -724,6 +741,12 @@ class Violation(AssertionError):
 
 
 def resolve(value, bindings):
+    if type(value) is RecordAt:
+        rows = resolve(value.source, bindings)
+        if type(rows) is not list or value.index >= len(rows):
+            raise Violation("unavailable physical scan position")
+        _match(RecordBatch(len(rows)), rows, bindings, "records")
+        return sorted(rows, key=lambda row: row["$recordId"])[value.index][value.key]
     if type(value) is PendingSnapshot:
         target = resolve(value.base, bindings).value + (60 << 32)
         if target >= 2**64:
@@ -899,12 +922,12 @@ def _match(pattern, value, env, path):
         if not Kind.INTEGER.accepts(bound):
             raise Violation(f"{path} expected a previously bound integer")
         pattern = Number(bound, True)
-    if type(pattern) in (Ref, CollectionOf):
+    if type(pattern) in (Ref, CollectionOf, RecordAt):
         pattern = resolve(pattern, env)
-    if type(pattern) is TimeFloor:
+    if type(pattern) in (TimeFloor, LaterTime):
         lower = resolve(pattern.lower, env)
         if (Kind.LOGICAL_TIME.accepts(lower) and Kind.LOGICAL_TIME.accepts(value)
-                and value.value >= lower.value):
+                and value.value >= lower.value + int(type(pattern) is LaterTime)):
             return
     if type(pattern) is Advanced:
         previous = resolve(pattern.previous, env)
