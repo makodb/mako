@@ -111,7 +111,7 @@ For each failed obligation, record the controlling source, applicable
 profile and whether the failure interrupted any later observations.
 Count only checked steps. Keep diagnostic follow-ups outside the verdict.
 
-On contract `4c850c87857e70a9`, all 910 ordinary 8.0 candidates and four conditional
+On contract `ecd41b579658b4d5`, all 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server

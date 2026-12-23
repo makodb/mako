@@ -271,7 +271,10 @@ def drain(*, paused=False):
                       routing.admin("owners.wait_balancer", request, ongoing()), draining(),
                       routing.admin("balance.toggle", {"balancerStart": 1}, ok())))
     else:
-        steps.extend((routing.admin("owners.wait_primary", request, ongoing(db)), primary_row(db, SHARD),
+        steps.extend((routing.admin("balance.toggle", {"balancerStop": 1}, ok()),
+                      routing.admin("balance.status", {"balancerStatus": 1}, ok(mode="off")),
+                      routing.admin("owners.wait_primary", request, ongoing(db)), primary_row(db, SHARD),
+                      draining(), routing.admin("balance.toggle", {"balancerStart": 1}, ok()),
                       change(db, routing.SHARD), primary_row(db, routing.SHARD)))
     finish = routing.admin("owners.complete", request, ok(state="completed", shard=SHARD))
     steps.extend((replace(finish, pending=ongoing()), routing.listing()))

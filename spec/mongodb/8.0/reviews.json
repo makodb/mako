@@ -663,6 +663,13 @@
         "owner_index.absent"
       ]
     },
+    "owners.wait_balancer": {
+      "kind": "requirement",
+      "reason": "The removeShard note specifically includes the case with all data moved off. Keep ongoing mandatory on a stopped balancer with an empty shard. Separately verify the same barrier with an outstanding database and finish after restarting the balancer.",
+      "related": [
+        "owners.wait_primary"
+      ]
+    },
     "placement.compliant": {
       "kind": "release",
       "reason": "The 8.0.38 reply declaration uses safeDouble for chunkSize. The numeric value in MiB must be exact. Check the manual's integer representation independently for every compliant, draining or imbalanced response.",
@@ -716,11 +723,34 @@
         "read_limit.unreached"
       ]
     },
+    "reshape.collation": {
+      "kind": "requirement",
+      "reason": "Both command and shell references require explicit simple collation. An optional IDL field does not remove that precondition. Retain rejection and the original index set as public predicates. Verify the default, reject explicitly non-simple input and check the catalog even after a contrary success.",
+      "related": [
+        "reshape.catalog",
+        "reshape.non_simple"
+      ]
+    },
+    "reshape.zone": {
+      "kind": "interpretation",
+      "reason": "Apply the command definition and the specific procedure for a configured range. Both require detaching it first. The shorter considerations note about automatic cleanup does not specify a transition for an active reference. Check that the range still prevents the last member from leaving after rejection.",
+      "related": [
+        "reshape.tags",
+        "zone.referenced"
+      ]
+    },
     "route.map": {
       "kind": "requirement",
       "reason": "The field name restriction applies even if two roles have identical mappings. Retain the unique-name requirement and flag every duplicate. Validate the exact graph independently on all original name and value pairs, without converting repeated names to a dictionary.",
       "related": [
         "route.addresses"
+      ]
+    },
+    "route.recovered_count": {
+      "kind": "release",
+      "reason": "The metrics suite accounts for all commit types and charges token recovery to the receiving router. Use each listener's own baseline immediately before the retry, including a fresh baseline after restart. Unexplained activity in another category invalidates the sample. Never subtract such changes or pool different listeners.",
+      "related": [
+        "route.recover_elsewhere"
       ]
     },
     "sample.fraction": {
@@ -856,6 +886,13 @@
       "related": [
         "view.closed",
         "view.single"
+      ]
+    },
+    "voter.sync_status": {
+      "kind": "profile",
+      "reason": "The release tests await the requested source. Use a common replicated prefix and one healthy interval with no disruption. Require the requested peer in the two bounded observations. Neither the override's lifetime nor continuous selection follows from these samples. A timeout still fails.",
+      "related": [
+        "voter.sync_primary"
       ]
     },
     "window.covariance_single": {

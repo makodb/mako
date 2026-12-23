@@ -1,5 +1,6 @@
 """Operation lifetimes and key replacement on a single donor/recipient shard."""
 
+from copy import deepcopy
 from dataclasses import replace
 
 from . import replica
@@ -9,7 +10,8 @@ from .placement import RANGE, SIMPLE, WIRE, Placement, cursor
 from .ranges import Zones
 from .refinement import Refinement, finish
 from .routing import SHARD, admin
-from .terms import Bind, Contains, Elements, Kind, OrderedDocument, Ref, Step, WallDelay, fail, ok, require
+from .terms import (Bind, Contains, Elements, Kind, Number, OneOf, OrderedDocument, Ref, SourceReview,
+                    Step, WallDelay, fail, ok, require)
 
 
 NEW = {"v": 1}
@@ -159,7 +161,7 @@ def stop_unshard():
 def invalid():
     p = Refinement("ineligible")
     p.m.steps.append(toggle(False))
-    p.m.steps.append(admin("reshape.unique", {**command(p), "unique": True}, fail()))
+    p.m.steps.append(admin("reshape.unique", {**command(p), "unique": True}, fail(2)))
     p.m.steps.append(admin("reshape.move_sharded", {"moveCollection": p.ns, "toShard": SHARD}, fail()))
     p.m.steps.append(admin("reshape.recipient", {"unshardCollection": p.ns, "toShard": "unknown"}, fail()))
     p.m.steps.append(Step((*WIRE, "reshape.admin"), {"unshardCollection": p.ns, "$db": p.db}, fail()))
@@ -179,7 +181,8 @@ def invalid():
     p.m.steps.append(toggle(False))
     p.add("Local")
     p.update(0, 20, "Local")
-    p.insert((1, 4))
+    p.insert((1, 4), (2, 8), (3, 24))
+    p.m.steps.append(admin("reshape.tags", {**command(p), "collation": SIMPLE}, fail(2)))
     p.m.steps.append(admin("reshape.zone", {"unshardCollection": p.ns, "toShard": SHARD}, fail()))
     p.remove("Local")
     p.update(0, 20, None)
@@ -187,13 +190,38 @@ def invalid():
     p.m.steps.append(toggle(True))
     yield finish(p)
 
+    yield collation()
+
+
+def collation():
     p = Placement("reshard_collation", collated=True)
     p.shard(simple=True)
     p.insert((1, 5), (2, 6), (3, 9))
     p.m.steps.append(toggle(False))
-    p.m.steps.append(admin("reshape.collation", command(p), fail()))
+    locale = Contains({"locale": "fr", "strength": Number(2, True)})
+    options = Contains({"name": p.c, "options": Contains({"collation": locale})})
+    lookup = Step((*WIRE, "collation.metadata"), {"listCollections": 1, "filter": {"name": p.c}, "$db": p.db},
+                  cursor([options], p.db + ".$cmd.listCollections"))
+    p.m.steps.append(lookup)
+    wrong = {**command(p), "collation": {"locale": "en_US"}}
+    p.m.steps.append(admin("reshape.non_simple", wrong, fail(2)))
+    p.indexes()
+    previous = p.m.steps[-1]
+    # Derive both complete catalogs before the operation. Existing
+    # indexes survive replacement and the new shard key needs support.
+    changed = deepcopy(p)
+    changed.m.state.catalog.indexes["replacement"] = {"key": NEW, "unique": False, "collation": SIMPLE}
+    changed.indexes()
+    rejected = admin("reshape.catalog", command(p), fail())
+    for old, accepted in ((rejected, ok()), (previous, changed.m.steps[-1].expect)):
+        result = OneOf((old.expect, accepted), agreement="reshard_default")
+        p.m.steps.append(replace(old, rules=(*WIRE, "reshape.catalog"), expect=result,
+                                 review=SourceReview("reshape.collation", old.expect)))
+    p.m.steps.append(lookup)
     p.m.steps.append(toggle(True))
-    yield finish(p)
+    p.distribution()
+    read_all(p.m)
+    return p.finish()
 
 
 def schedules():

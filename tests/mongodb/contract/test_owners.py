@@ -96,7 +96,11 @@ class OwnerTests(unittest.TestCase):
                     prior = plan.steps[plan.steps.index(removal)-1]
                     self.assertEqual(prior.command, "balancerStatus")
                     self.assertEqual(prior.expect.fields["mode"], "off")
-                self.assertIn("mandatoryReview", contract.rulebook()["owners.wait_balancer"])
+                self.assertIn("owners.wait_balancer", remove[1].rules)
+            else:
+                self.assertIn("owners.wait_primary", remove[1].rules)
+                state = plan.steps[plan.steps.index(remove[1]) - 1]
+                self.assertEqual(state.expect.fields["mode"], "off")
             bad = replace(plan, steps=(*plan.steps[:2], *plan.steps[3:]))
             with self.assertRaisesRegex(ValueError, "two-shard"):
                 contract.validate([bad], contract.rulebook())

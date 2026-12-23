@@ -173,7 +173,8 @@ distinct barriers to completion.
   removal call. Verify the off state before both removal calls.
   Require an ongoing response and continued membership before
   restarting the balancer. The explicit disabled-balancer condition
-  in the manual stays mandatory under review.
+  includes empty shards. Check it separately with an outstanding
+  database and keep a premature completion as a failure.
 
 In both cases require the ongoing remaining counts to be integral,
 with dbs = |B| and zero chunks, jumboChunks and collectionsToMove.
@@ -686,11 +687,13 @@ Apply the same rule to an explicit retry of a two-writer transfer after
 process restart. Take a new baseline on the replacement router before
 the retry. No counters carry across the restart.
 
-**Open isolation question.** These counters include work outside
-the caller's session. One 8.0.38 check saw a new single-shard
-initiation during the restart retry. An independent repeat on the
-same specification passed. Retain the exact checks while reviewing
-whether the otherwise idle cluster has independent internal activity.
+These counters include work outside the caller's session. Follow the
+[release metrics test](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/noPassthrough/router_transactions_metrics.js#L147-L165)
+for every category and require the
+[recovery increments](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/noPassthrough/router_transactions_metrics.js#L504-L525)
+only on the receiving listener. Unrelated activity fails the sample
+even if the commit result itself passed. Never infer the session
+responsible for an unexpected counter change from this view.
 
 ### Interrupting a two-shard commit
 
@@ -1614,11 +1617,26 @@ index and key, including on a forced same-key redistribution. Both
 decisions preserve the concurrent insert. Only these schedules may
 address a live resharding operation.
 
+On a collection with a French default, check the locale and
+strength in the catalog before and after resharding. Reject
+[an explicitly non-simple key collation](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/sharding/reshard_collection_basic.js#L62-L69)
+with code 2. Separately require rejection of omitted collation
+and preservation of the old catalog as specified by
+[`reshardCollection`](https://www.mongodb.com/docs/v8.0/reference/command/reshardCollection/).
+Check that any success preserves all old indexes and adds support
+for the new key. Verify ownership and all rows on either path.
+
 Unsharding requires a sharded namespace. The
 [command definition](https://www.mongodb.com/docs/v8.0/reference/command/unshardCollection/)
 requires removing active zone associations first. Its considerations
-also mention automatic zone removal. Retain the rejection case under
-mandatory review. Bracket the explicit-recipient command with two
+also mention automatic zone removal. With a range still referencing
+the zone, apply the specific prerequisite. Reject
+[resharding without replacement zones](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/sharding/reshard_collection_basic.js#L106-L121)
+with code 2, then reject unsharding. Verify that the original
+association still prevents removal of the last member. Remove
+the range first, then the membership.
+
+Bracket the successful explicit-recipient command with two
 dates from the same router and require a minimum interval of five
 minutes. The clock bound applies only to ordinary completion.
 Verify absence from the distribution stage and eligibility for a
@@ -1753,8 +1771,11 @@ or an empty source transiently. Require the primary as the final source
 before and after a replicated write. Both status reads have the
 same 30-second convergence bound because
 [fetching an oplog batch triggers source evaluation](https://www.mongodb.com/docs/v8.0/reference/parameters/#mongodb-parameter-param.maxNumSyncSourceChangesPerHour).
-Reject contradictory address and ID pairs immediately. Never retry
-the write or the selection request. The override is temporary. A
+Reject contradictory address and ID pairs immediately. Follow the
+[replication tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/replsets/rslib.js#L42-L65)
+by waiting for the requested peer with a
+[status poll](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/replsets/libs/sync_source.js#L70-L79).
+Never retry the write or the selection request. The override is temporary. A
 different upstream follower, disabled chaining, initial synchronization
 and expiry after disconnection, lag or restart are separate obligations.
 

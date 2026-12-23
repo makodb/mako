@@ -639,7 +639,7 @@ def private_replacement(plan):
     # Even an expected rejection can reach a full copy if its prerequisite
     # is missed. Keep both negative histories in the fast and control suites.
     return contract.long_replacement(plan) or any(
-        {"reshape.zone", "reshape.collation"}.intersection(step.rules) for step in plan.steps)
+        {"reshape.zone", "reshape.catalog"}.intersection(step.rules) for step in plan.steps)
 
 
 def evaluate_groups(target, binary, groups, adapter):

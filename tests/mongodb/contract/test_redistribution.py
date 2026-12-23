@@ -12,6 +12,32 @@ import wire
 
 
 class RedistributionTests(unittest.TestCase):
+    def test_reshard_default_collation_has_two_complete_catalog_transitions(self):
+        plan = changes.collation()
+        lookups = [s for s in plan.steps if s.command == "listCollections"]
+        self.assertEqual(len(lookups), 2)
+        self.assertEqual(*lookups)
+        request, listing = [s for s in plan.steps if "reshape.catalog" in s.rules]
+        self.assertNotIn("collation", request.request)
+        self.assertEqual(request.review.rule, "reshape.collation")
+        original = [{"key": {"_id": 1}, "name": "_id_"}, {"key": {"code": 1}, "name": "code_1"}]
+        replacement = [{"key": {"v": 1}, "name": "v_1"}]
+        def catalog(rows):
+            return {"ok": 1, "cursor": {"id": Long(0), "ns": request.request["reshardCollection"],
+                                         "firstBatch": rows}}
+        for additions in ([], replacement):
+            env = {}
+            check(request.expect, {"ok": int(bool(additions))}, env)
+            check(listing.expect, catalog(original + additions), env)
+            with self.assertRaises(Violation):
+                check(listing.expect, catalog(original + ([] if additions else replacement)), env)
+            with self.assertRaises(Violation):
+                check(listing.expect, catalog(original[:1] + additions), env)
+        with self.assertRaises(Violation):
+            check(request.review.expect, {"ok": 1}, {})
+        with self.assertRaises(Violation):
+            check(listing.review.expect, catalog(original + replacement), {})
+
     def test_timed_and_inspected_cases_have_distinct_membership(self):
         plans = run.selected("redistribution", None)
         groups = list(run.deployments(plans))
@@ -38,8 +64,8 @@ class RedistributionTests(unittest.TestCase):
         controls = [h for h in scheduled if not contract.long_replacement(h)]
         self.assertEqual(len(controls), 2)
         self.assertEqual({rule for h in controls for s in h.steps for rule in s.rules
-                          if rule in ("reshape.zone", "reshape.collation")},
-                         {"reshape.zone", "reshape.collation"})
+                          if rule in ("reshape.zone", "reshape.catalog")},
+                         {"reshape.zone", "reshape.catalog"})
         for h in controls:
             self.assertIn(h, contract.compile_plans("fast"))
         foreground = next(g[1] for _, g in groups if g[1] not in scheduled)
