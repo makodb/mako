@@ -49,6 +49,10 @@ class PlacementTests(unittest.TestCase):
             p = Placement("reject")
             p.shard(key, **opts)
             self.assertIn("placement." + reason, p.m.steps[-1].rules)
+            if key == HASH and reason == "no_zones":
+                check(p.m.steps[-1].expect, {"ok": 0, "code": 31387, "errmsg": "zones"}, {})
+                with self.assertRaises(Violation):
+                    check(p.m.steps[-1].expect, {"ok": 0, "code": 1, "errmsg": "other"}, {})
             self.assertIsNone(p.key)
             self.assertEqual(list(p.m.state.catalog.indexes), ["_id_"])
         p = Placement("fr", collated=True)

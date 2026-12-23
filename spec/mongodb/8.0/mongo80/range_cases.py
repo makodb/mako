@@ -8,7 +8,7 @@ from .histories import read_all
 from .placement import HASH, WIRE, Placement
 from .ranges import Chunks, Zones, bounds, point
 from .routing import SHARD, admin
-from .terms import Long, Step, fail
+from .terms import BsonLimit, Long, Step, fail, ok
 
 
 def finish(p):
@@ -108,7 +108,12 @@ def histories():
     p.insert((1, 4), (2, 5), (3, 19))
     wrong = [{"code": Long(7)}, {"code": Long(13)}]
     p.m.steps.append(admin("chunk.bounds", {"split": p.ns, "bounds": wrong}, fail()))
+    limits = [{"code": key} for key in (BsonLimit.MIN_KEY, BsonLimit.MAX_KEY)]
+    p.m.steps.append(admin("chunk.clear_full", {"clearJumboFlag": p.ns, "bounds": limits}, ok()))
+    p.distribution()
+    read_all(p.m)
     p.m.steps.append(admin("chunk.clear_hashed", {"clearJumboFlag": p.ns, "find": point(4)}, fail()))
+    p.m.steps.append(admin("chunk.clear_full", {"clearJumboFlag": p.ns, "bounds": limits}, ok()))
     yield finish(p)
 
     p = Chunks("single")

@@ -4,11 +4,11 @@ from dataclasses import replace
 
 from . import interval_moves, owners, partition_moves, partitions, placement, replica, router_options, routing
 from .model import Model
-from .terms import History, fail, ok, require
+from .terms import History, SourceReview, fail, ok, require
 
 
 SUITE = "partition-admission"
-GATE, DENY, THROTTLE = "manual.gate", "manual.deny", "manual.throttle"
+GATE, DENY, THROTTLE = "manual.gate", "manual.deny", "manual.transfer"
 CASES = ("find", "bounds", "slice", "neighbor", "scope", "restart")
 EAST = owners.SHARD
 
@@ -74,23 +74,38 @@ def guarded(kind):
     return History(m.name, m.finish().steps, replica.SHARDS)
 
 
-def throttle(w, enable):
-    require((type(w) is int and w == 1 or w == "majority") and type(enable) is bool,
-            "one member acknowledgement with an explicit throttle")
-    t = partition_moves.Transfer("right", name=f"admission_throttle_{w}_{int(enable)}", distribute=False)
+def throttle(w, enable, *, alias=False):
+    require((type(w) is int and w in (1, 2) or w == "majority") and (enable is None or type(enable) is bool)
+            and type(alias) is bool and (not alias or enable is not None), "one-member migration fixture")
+    flag = "absent" if enable is None else int(enable)
+    name = f"admission_throttle_{w}_{flag}" + ("_alias" if alias else "")
+    t = partition_moves.Transfer("right", name=name, distribute=False)
     cmd = {"moveChunk": t.ns, "to": EAST, "find": {"_id": 4}, "_waitForDelete": True,
-           "_secondaryThrottle": enable, "writeConcern": {"w": w}}
-    allowed = router_options.valid_concern(enable, True)
-    if allowed:
+           "writeConcern": {"w": w}}
+    if w == 2:
+        cmd["writeConcern"]["wtimeout"] = 3000
+    if enable is not None:
+        cmd["secondaryThrottle" if alias else "_secondaryThrottle"] = enable
+    impossible = enable is True and w == 2
+    if impossible:
+        rejected = fail()
+        reply = replace(rejected, absent=("writeConcernError",))
+    else:
         t.map.move(EAST, point=4)
-    t.m.steps.append(routing.admin(THROTTLE, cmd, ok() if allowed else fail()))
+        reply = ok()
+    move = routing.admin(THROTTLE, cmd, reply)
+    if not alias:
+        public = ok() if router_options.valid_concern(enable, True) and w != 2 else fail()
+        move = replace(move, review=SourceReview("manual.throttle", public))
+    t.m.steps.append(move)
     t.inspect()
     return History(t.m.name, t.m.finish().steps, replica.SHARDS)
 
 
 def histories():
     return [*(guarded(k) for k in CASES if k != "restart"),
-            *(throttle(w, enable) for w in (1, "majority") for enable in (False, True))]
+            *(throttle(w, enable) for w in (1, "majority", 2) for enable in (False, True, None)),
+            *(throttle(1, enable, alias=True) for enable in (False, True))]
 
 
 def recovery():

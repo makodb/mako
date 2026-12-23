@@ -38,12 +38,24 @@ class AdmissionTests(unittest.TestCase):
                 self.assertEqual(move.request["to"], owners.SHARD)
                 self.assertEqual(move.request["writeConcern"], {"w": w})
                 self.assertIs(move.request["_secondaryThrottle"], enabled)
+                check(move.expect, {"ok": 1}, {})
                 if enabled:
-                    check(move.expect, {"ok": 1}, {})
+                    check(move.review.expect, {"ok": 1}, {})
                 else:
                     with self.assertRaises(Violation):
-                        check(move.expect, {"ok": 1}, {})
-        for w, enabled in ((True, True), (2, True), (1, 1)):
+                        check(move.review.expect, {"ok": 1}, {})
+        for enable in (False, True, None):
+            plan = model.throttle(2, enable)
+            move, = [s for s in plan.steps if model.THROTTLE in s.rules]
+            self.assertEqual("_secondaryThrottle" in move.request, enable is not None)
+            if enable:
+                check(move.expect, {"ok": 0, "code": 100, "errmsg": "unsatisfiable"}, {})
+                for bad in ({"ok": 1}, {"ok": 0, "writeConcernError": {"code": 100}}):
+                    with self.assertRaises(Violation):
+                        check(move.expect, bad, {})
+            else:
+                check(move.expect, {"ok": 1}, {})
+        for w, enabled in ((True, True), (3, True), (1, 1)):
             with self.assertRaises(Unsupported):
                 model.throttle(w, enabled)
 

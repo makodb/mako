@@ -192,6 +192,13 @@
         "catalog.drop_denied"
       ]
     },
+    "chunk.clear_hashed": {
+      "kind": "requirement",
+      "reason": "The command declaration itself repeats the manual prohibition against find for a hashed collection. Keep the rejection mandatory. Verify the documented bounds operation on the same collection and inspect its data before the prohibited call.",
+      "related": [
+        "chunk.clear_full"
+      ]
+    },
     "client.block_release": {
       "kind": "release",
       "reason": "The same reason requirement applies to the monitored command. Preserve the published omission claim and prove that ordinary writes stay blocked until a matching release, after which exactly one update takes effect.",
@@ -567,6 +574,13 @@
         "maint.restart"
       ]
     },
+    "manual.throttle": {
+      "kind": "release",
+      "reason": "The migration option tests discard the write concern when secondary throttling is off or absent. The command workload requires a command failure for an impossible enabled concern. Check both the command and the physical transfer. Keep the table's stronger rejection reading separate.",
+      "related": [
+        "manual.transfer"
+      ]
+    },
     "merge.inert_accept": {
       "kind": "release",
       "reason": "The release test covers the combined actions explicitly, including error 51181 and an unchanged target. Retain independent action composition as a comparison only.",
@@ -581,6 +595,14 @@
       "related": [
         "metadata.index_effect",
         "metadata.sparse_report"
+      ]
+    },
+    "migration.throttle": {
+      "kind": "release",
+      "reason": "The same-owner request carries a disabled throttle. The release migration parser explicitly ignores its concern. Check no change on a successful acknowledgment and retain the manual rejection predicate separately.",
+      "related": [
+        "migration.ignored",
+        "manual.transfer"
       ]
     },
     "numeric.precision": {
@@ -636,6 +658,14 @@
       "reason": "The 8.0.38 reply declaration uses safeDouble for chunkSize. The numeric value in MiB must be exact. Check the manual's integer representation independently for every compliant, draining or imbalanced response.",
       "related": [
         "placement.status"
+      ]
+    },
+    "placement.rollback": {
+      "kind": "guarantee",
+      "reason": "The index is a prerequisite to sharding. Missing zones on a hashed key have a published rejection code but no rollback guarantee. Keep the unchanged-index hypothesis independently scored. Require either the exact old catalog or only the new supporting index and verify its subsequent persistence.",
+      "related": [
+        "placement.prerequisite",
+        "placement.no_zones"
       ]
     },
     "profile.level": {

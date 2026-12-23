@@ -8,7 +8,7 @@ from .placement import Placement
 from .ranges import bounds, point
 from .routing import SHARD, admin
 from .routing_admin import migration, retained
-from .terms import Contains, IfPresent, Kind, Long, Number, fail, require
+from .terms import Contains, IfPresent, Kind, Long, Number, SourceReview, fail, ok, require
 
 
 def option(allow):
@@ -96,7 +96,8 @@ def throttle_conflict():
            "writeConcern": {"w": 2, "wtimeout": 100}}
     require(not valid_concern(cmd["_secondaryThrottle"], "writeConcern" in cmd),
             "only an incompatible concern requires this rejection")
-    p.m.steps.append(admin("migration.throttle", cmd, fail()))
+    no_op = admin("migration.ignored", cmd, ok())
+    p.m.steps.append(replace(no_op, review=SourceReview("migration.throttle", fail())))
     return retained(p)
 
 

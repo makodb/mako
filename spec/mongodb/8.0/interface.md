@@ -941,10 +941,17 @@ the first remains protected. No error number or cleanup time for an
 aborted copy is prescribed.
 
 With permission enabled, check the [moveChunk concern requirement](https://www.mongodb.com/docs/v8.0/reference/command/moveChunk/)
-on a distinct destination. Supply a concern with `w` equal to one or
-majority. Require the move with `_secondaryThrottle` true and rejection
-with false. Either concern can be met by the one voting member.
-The independent question about same-owner validation stays open.
+on a distinct destination. With `_secondaryThrottle` true require
+success for `w` equal to one or majority. A request for two
+acknowledgments exceeds each shard's one vote. Require a
+[command error](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/sharding/move_chunk_wc.js#L78-L111)
+and unchanged ownership. The
+[release option tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/s/request_types/migration_secondary_throttle_options_test.cpp#L184-L202)
+discard the migration concern if throttling is absent or disabled.
+Exercise both [flag spellings](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/s/commands/cluster_commands.idl#L133-L152)
+and separately test the manual's requirement for explicit enablement.
+After every attempt inspect the boundaries, ownership, catalog
+and exact data on each member and through the router.
 
 ### Cleanup after manual migration
 
@@ -1264,8 +1271,10 @@ indexes stay opaque. Check the index keys independently of catalog order.
 
 For a rejected presplit on an empty collection, [the index prerequisite](https://www.mongodb.com/docs/v8.0/reference/command/shardCollection/)
 can precede sharding. Its ordering relative to zone validation and
-rollback is unspecified. Keep the original unchanged-index predicate
-under separate review. Require the prior catalog or exactly one new
+rollback is unspecified. Require
+[31387 for a hashed key with no zones](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/sharding/compound_hashed_shard_key_presplitting.js#L109-L115).
+Score the stronger unchanged-index prediction separately.
+Require the prior catalog or exactly one new
 supporting index. After a successful range request, the range key must
 be indexed. A possible hashed index must agree across both observations.
 These paired alternatives can straddle one unconditional command without
@@ -1321,6 +1330,13 @@ On merging a contiguous run, retain the endpoints and discard all
 interior boundaries. Probe their presence through later merges. A failed
 request must leave data unchanged. The C command path covers successful
 membership changes, exact removal, splitting, merging and final reads.
+
+On a single hashed range check the documented
+[exact bounds](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/sharding/clear_jumbo.js#L84-L107)
+and verify the data and ownership. The
+[public IDL](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/s/commands/cluster_commands.idl#L85-L104)
+forbids selection by `find` on this key. Retain a mandatory
+rejection even when the range has no jumbo label.
 
 Only the no-neighbor case of `mergeAllChunksOnShard` is included.
 The [mergeability conditions](https://www.mongodb.com/docs/v8.0/reference/command/mergeAllChunksOnShard/)
@@ -1654,14 +1670,11 @@ The [routing option histories](mongo80/router_options.py) repeat the
 missing recipient cases with each documented spelling of the throttle
 flag, with and without a jumbo override. Enable deletion waiting for
 one chunk attempt and specify a write concern on each throttled
-attempt. The option grammar permits enabled throttling with its
-default concern. A supplied concern requires enabled throttling.
-Independently reject a chunk write concern with throttling
-explicitly disabled. The manual gives this requirement without an
-exception for a destination that already owns the chunk. Keep that
-interpretation under mandatory review pending a source on the order
-of validation and no-op recognition. These probes cannot establish
-that the server honors the options during a transfer.
+attempt. For a recipient that already owns the selected chunk, the
+release rule for disabled throttling requires a successful no-op
+even with an unsatisfiable migration concern. Check the manual's
+rejection prediction independently. The distinct-recipient controls
+above exercise the actual transfer.
 
 For [partial reads](https://www.mongodb.com/docs/v8.0/reference/command/find/),
 hold all shards available. Run the same sorted query with

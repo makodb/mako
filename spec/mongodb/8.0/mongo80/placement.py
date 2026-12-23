@@ -98,7 +98,8 @@ class Placement:
             require(self.m.state.data, "populated non-unique index")
             reason = "placement.unique_index"
         if reason:
-            self.m.steps.append(admin(reason, command, fail()))
+            missing = 31387 if reason == "placement.no_zones" and key == HASH else None
+            self.m.steps.append(admin(reason, command, fail(missing)))
             return
         if not support:
             # Symbolic catalog key only. The server can choose the index name.

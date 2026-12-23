@@ -42,13 +42,18 @@ class RouterOptionTests(unittest.TestCase):
     def test_rejected_move_has_boundary_and_data_controls(self):
         for plan, name in ((opts.chunk_flags(), "migration.chunk_flags"),
                            (opts.range_flags(), "migration.range_flags"),
-                           (opts.throttle_conflict(), "migration.throttle")):
+                           (opts.throttle_conflict(), "migration.ignored")):
             moves = [i for i, s in enumerate(plan.steps) if name in s.rules]
             after = [s.command for s in plan.steps[max(moves) + 1:]]
             self.assertEqual(after[:3], ["mergeChunks", "split", "balancerStart"])
             self.assertIn("find", after)
-            if name == "migration.throttle":
-                cmd = plan.steps[moves[0]].request
+            if name == "migration.ignored":
+                step = plan.steps[moves[0]]
+                self.assertEqual(step.review.rule, "migration.throttle")
+                check(step.expect, {"ok": 1}, {})
+                with self.assertRaises(Violation):
+                    check(step.review.expect, {"ok": 1}, {})
+                cmd = step.request
                 self.assertIs(cmd["_secondaryThrottle"], False)
                 self.assertIn("writeConcern", cmd)
             else:
