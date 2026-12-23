@@ -398,6 +398,8 @@ def local_plans():
 def exercise_local(binary, plan):
     if plan.name == contract.driver_runtime.NAME:
         values = driver.invoke_runtime(binary, plan)
+    elif plan in contract.local_cases()[contract.library.SUITE]:
+        values = driver.invoke_library(binary, plan)
     elif plan in contract.local_cases()[contract.bson_time.SUITE]:
         values = driver.invoke_bson_time(binary, plan)
     elif type(plan) is contract.log_settings.Program:

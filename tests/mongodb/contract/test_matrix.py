@@ -44,6 +44,22 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(per_rule, self.report["witnessesByRule"])
         self.assertTrue(set(self.report["sourceReviews"]).isdisjoint(per_rule))
 
+    def test_local_calls_and_header_only_declarations_are_disjoint(self):
+        rows = self.data["publicFunctions"]
+        for name, row in rows.items():
+            local = {suite: group["calls"][name] for suite, group in self.report["driverLocal"]["suites"].items()
+                     if name in group["calls"]}
+            self.assertEqual(local, row["localCalls"])
+            if row["calls"] or row["callbackCalls"]:
+                self.assertEqual(row["selection"], "deployment")
+            elif local:
+                self.assertEqual(row["selection"], "local")
+        self.assertEqual(rows["mongoc_log"]["selection"], "local")
+        self.assertEqual(rows["mongoc_cursor_get_hint"]["selection"], "declaration-only")
+        item = dict(rows["mongoc_cursor_get_hint"], calls={"standalone": 1})
+        with self.assertRaisesRegex(ValueError, "declaration-only"):
+            matrix.annotate_functions({item["name"]: item}, self.report["driverLocal"])
+
     def test_collection_method_calls_cannot_satisfy_the_raw_command(self):
         row = self.data["commands"]["analyzeShardKey"]
         self.assertEqual(row["helperCalls"], {"replica": 9, "standalone": 1})

@@ -985,8 +985,9 @@ int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--bson-time")) {
         return driver_bson_time_main();
     }
-    if (argc == 2 && (!strcmp(argv[1], "--driver-runtime") || !strcmp(argv[1], "--log-settings"))) {
-        return driver_runtime_main(!strcmp(argv[1], "--log-settings"));
+    if (argc == 2 && (!strcmp(argv[1], "--driver-runtime") || !strcmp(argv[1], "--log-settings") ||
+                      !strcmp(argv[1], "--library"))) {
+        return driver_runtime_main(argv[1]);
     }
     mongoc_init();
     if (argc == 2 && (!strcmp(argv[1], "--socket-pair") || !strcmp(argv[1], "--tls-pair"))) {

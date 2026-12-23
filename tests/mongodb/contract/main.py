@@ -285,11 +285,13 @@ def main():
         else:
             print(json.dumps(report, indent=2))
     elif args.action == "driver":
+        import build_driver
         if args.encryption:
             import vault_build
-            print(json.dumps(vault_build.build(args.offline), indent=2))
+            result = vault_build.build(args.offline)
+            result["declarations"] = build_driver.audit(vault_build.PREFIX, vault_build.env())
+            print(json.dumps(result, indent=2))
         else:
-            import build_driver
             build_driver.build(args.offline)
             print(json.dumps(build_driver.audit(), indent=2))
     elif args.action == "reference-report":

@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `27a95e9e14852b01`. Regenerate with `coverage --matrix`.
+Snapshot `e196a24bc2f00af3`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 153 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -619,12 +619,13 @@ The [conditional contracts](inventory/conditional.jsonl) cover the remaining 375
 
 ## C driver entry points
 
-Local C programs select 75 additional libmongoc entry points and 6 [libbson time functions](inventory/bson_time.jsonl) outside the deployment totals. The URI runner excludes 22 [published cases](inventory/uri_cases.jsonl). The local results carry no deployment credit.
+Local C programs select 88 additional libmongoc entry points and 6 [libbson time functions](inventory/bson_time.jsonl) outside the deployment totals. The URI runner excludes 22 [published cases](inventory/uri_cases.jsonl). The local results carry no deployment credit.
 
 | Local suite | Programs | API calls | Distinct functions |
 |---|---|---|---|
 | bson-time | 6 | 53 | 6 |
 | driver-runtime | 1 | 13 | 7 |
+| library | 7 | 68 | 23 |
 | log-settings | 9 | 208 | 12 |
 | socket-calls | 10 | 250 | 27 |
 | tls-streams | 8 | 286 | 24 |
@@ -662,46 +663,48 @@ The pinned build installs 52 headers declaring 770 functions. The public include
 
 Each explicitly modeled call counts once, even if the driver rejects it locally or sends multiple commands. Callback getters have separate counts for results checked inside a callback. Incidental adapter calls receive no credit. Use `coverage --details` for each declaration, its source location and counts by profile.
 
-| Header | With a call | Without a call |
-|---|---|---|
-| `mongoc-apm.h` | 79 | 0 |
-| `mongoc-bulk-operation.h` | 31 | 0 |
-| `mongoc-bulkwrite.h` | 68 | 0 |
-| `mongoc-change-stream.h` | 4 | 0 |
-| `mongoc-client-pool.h` | 15 | 1 |
-| `mongoc-client-session.h` | 41 | 0 |
-| `mongoc-client-side-encryption.h` | 50 | 64 |
-| `mongoc-client.h` | 43 | 2 |
-| `mongoc-collection.h` | 43 | 0 |
-| `mongoc-cursor.h` | 18 | 2 |
-| `mongoc-database.h` | 26 | 0 |
-| `mongoc-error.h` | 1 | 0 |
-| `mongoc-find-and-modify.h` | 16 | 0 |
-| `mongoc-gridfs-bucket.h` | 12 | 0 |
-| `mongoc-gridfs-file-list.h` | 3 | 0 |
-| `mongoc-gridfs-file.h` | 23 | 0 |
-| `mongoc-gridfs.h` | 10 | 0 |
-| `mongoc-handshake.h` | 0 | 1 |
-| `mongoc-init.h` | 0 | 2 |
-| `mongoc-log.h` | 0 | 6 |
-| `mongoc-oidc-callback.h` | 16 | 0 |
-| `mongoc-optional.h` | 5 | 0 |
-| `mongoc-rand.h` | 0 | 3 |
-| `mongoc-read-concern.h` | 7 | 0 |
-| `mongoc-read-prefs.h` | 13 | 0 |
-| `mongoc-server-api.h` | 10 | 0 |
-| `mongoc-server-description.h` | 9 | 0 |
-| `mongoc-sleep.h` | 1 | 1 |
-| `mongoc-socket.h` | 0 | 17 |
-| `mongoc-ssl.h` | 0 | 1 |
-| `mongoc-stream-buffered.h` | 1 | 0 |
-| `mongoc-stream-file.h` | 2 | 1 |
-| `mongoc-stream-gridfs.h` | 1 | 0 |
-| `mongoc-stream-socket.h` | 0 | 2 |
-| `mongoc-stream-tls.h` | 0 | 3 |
-| `mongoc-stream.h` | 13 | 2 |
-| `mongoc-structured-log.h` | 14 | 4 |
-| `mongoc-topology-description.h` | 6 | 0 |
-| `mongoc-uri.h` | 12 | 39 |
-| `mongoc-version-functions.h` | 0 | 5 |
-| `mongoc-write-concern.h` | 20 | 0 |
+Of the public declarations, 613 have deployment calls, 88 more have only local calls, 66 callable declarations have no check and 2 deprecated names have no symbol in the pinned builds. The driver action verifies both types and linkage.
+
+| Header | Deployment | Local only | Open | Declaration only |
+|---|---|---|---|---|
+| `mongoc-apm.h` | 79 | 0 | 0 | 0 |
+| `mongoc-bulk-operation.h` | 31 | 0 | 0 | 0 |
+| `mongoc-bulkwrite.h` | 68 | 0 | 0 | 0 |
+| `mongoc-change-stream.h` | 4 | 0 | 0 | 0 |
+| `mongoc-client-pool.h` | 15 | 0 | 1 | 0 |
+| `mongoc-client-session.h` | 41 | 0 | 0 | 0 |
+| `mongoc-client-side-encryption.h` | 50 | 0 | 64 | 0 |
+| `mongoc-client.h` | 43 | 1 | 1 | 0 |
+| `mongoc-collection.h` | 43 | 0 | 0 | 0 |
+| `mongoc-cursor.h` | 18 | 0 | 0 | 2 |
+| `mongoc-database.h` | 26 | 0 | 0 | 0 |
+| `mongoc-error.h` | 1 | 0 | 0 | 0 |
+| `mongoc-find-and-modify.h` | 16 | 0 | 0 | 0 |
+| `mongoc-gridfs-bucket.h` | 12 | 0 | 0 | 0 |
+| `mongoc-gridfs-file-list.h` | 3 | 0 | 0 | 0 |
+| `mongoc-gridfs-file.h` | 23 | 0 | 0 | 0 |
+| `mongoc-gridfs.h` | 10 | 0 | 0 | 0 |
+| `mongoc-handshake.h` | 0 | 1 | 0 | 0 |
+| `mongoc-init.h` | 0 | 2 | 0 | 0 |
+| `mongoc-log.h` | 0 | 6 | 0 | 0 |
+| `mongoc-oidc-callback.h` | 16 | 0 | 0 | 0 |
+| `mongoc-optional.h` | 5 | 0 | 0 | 0 |
+| `mongoc-rand.h` | 0 | 3 | 0 | 0 |
+| `mongoc-read-concern.h` | 7 | 0 | 0 | 0 |
+| `mongoc-read-prefs.h` | 13 | 0 | 0 | 0 |
+| `mongoc-server-api.h` | 10 | 0 | 0 | 0 |
+| `mongoc-server-description.h` | 9 | 0 | 0 | 0 |
+| `mongoc-sleep.h` | 1 | 1 | 0 | 0 |
+| `mongoc-socket.h` | 0 | 17 | 0 | 0 |
+| `mongoc-ssl.h` | 0 | 1 | 0 | 0 |
+| `mongoc-stream-buffered.h` | 1 | 0 | 0 | 0 |
+| `mongoc-stream-file.h` | 2 | 1 | 0 | 0 |
+| `mongoc-stream-gridfs.h` | 1 | 0 | 0 | 0 |
+| `mongoc-stream-socket.h` | 0 | 2 | 0 | 0 |
+| `mongoc-stream-tls.h` | 0 | 3 | 0 | 0 |
+| `mongoc-stream.h` | 13 | 2 | 0 | 0 |
+| `mongoc-structured-log.h` | 14 | 4 | 0 | 0 |
+| `mongoc-topology-description.h` | 6 | 0 | 0 | 0 |
+| `mongoc-uri.h` | 12 | 39 | 0 | 0 |
+| `mongoc-version-functions.h` | 0 | 5 | 0 | 0 |
+| `mongoc-write-concern.h` | 20 | 0 | 0 | 0 |

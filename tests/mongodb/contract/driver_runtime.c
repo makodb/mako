@@ -55,12 +55,14 @@ static bool log_query(command_log_t *log, const char *api, const bson_t *req, bs
     return !strncmp(api, prefix, sizeof prefix - 1) && invoke_logging(NULL, log, req, result);
 }
 
-int driver_runtime_main(bool log_settings) {
+int driver_runtime_main(const char *mode) {
+    bool log_settings = !strcmp(mode, "--log-settings");
+    bool library = !strcmp(mode, "--library");
     enum {NEW, ACTIVE, CLOSED} state = NEW;
     command_log_t log = {0};
     /* Invalid synthetic settings can produce unstructured warnings.
      * Keep stdout dedicated to BSON, even during initialization. */
-    if (log_settings) mongoc_log_set_handler(NULL, NULL);
+    if (log_settings || library) mongoc_log_set_handler(NULL, NULL);
     bson_reader_t *reader = bson_reader_new_from_fd(STDIN_FILENO, false);
     bool eof = false, ok = true;
     const bson_t *request;
@@ -71,9 +73,11 @@ int driver_runtime_main(bool log_settings) {
         if (state == NEW && !strcmp(api, "mongoc_init")) {
             mongoc_init();
             state = ACTIVE;
-        } else if (state == ACTIVE && !log.options && !strcmp(api, "mongoc_cleanup")) {
+        } else if (state == ACTIVE && !log.options && library_closed() && !strcmp(api, "mongoc_cleanup")) {
             mongoc_cleanup();
             state = CLOSED;
+        } else if (library) {
+            ok = state == ACTIVE && library_query(api, request, &result);
         } else {
             ok = state == ACTIVE && (log_settings ? log_query(&log, api, request, &result)
                                                   : query(api, request, &result));

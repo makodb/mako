@@ -5,6 +5,7 @@ from collections import Counter, defaultdict
 from mongo80 import apm, legacy_hello, prepared, shard_analysis
 
 from mongo80.terms import CommandList, Contains, IfPresent, InterruptCommit, Number, OneOf, ProcessExit
+import c_headers
 import sources
 
 
@@ -44,7 +45,22 @@ def disposition(row):
     return "partial"
 
 
-def collect(plans, fields):
+def annotate_functions(functions, local):
+    """Partition the public include without counting setup or availability as a call."""
+    for name, row in functions.items():
+        row["localCalls"] = {suite: info["calls"][name] for suite, info in local["suites"].items()
+                             if name in info["calls"]}
+        required = bool(row["calls"] or row["callbackCalls"])
+        if name in c_headers.DECLARATION_ONLY:
+            if required or row["localCalls"]:
+                raise ValueError(f"a declaration-only API has a modeled call: {name}")
+            row["replacement"] = c_headers.DECLARATION_ONLY[name]
+            row["selection"] = "declaration-only"
+        else:
+            row["selection"] = "deployment" if required else "local" if row["localCalls"] else "open"
+
+
+def collect(plans, fields, local):
     """Count raw requests, C API calls and required APM events independently."""
     stable = {r["symbol"] for r in sources.rows("stable") if r["role"] == "dbcommand" and r["v1"]}
     rows = {}
@@ -124,6 +140,7 @@ def collect(plans, fields):
         if sum(row["wire"].values()) != fields[name]["rawOperations"]:
             raise ValueError(f"inconsistent raw operation count for {name}")
         row["status"] = disposition(row)
+    annotate_functions(functions, local)
     return {"profiles": dict(by_profile), "commands": rows, "publicFunctions": functions,
             "ruleWitnesses": dict(sorted(rules.items()))}
 
@@ -544,7 +561,15 @@ def markdown(report):
            "for each declaration, its source location and counts by profile.")
     yield ""
     headers = defaultdict(Counter)
+    selected = Counter()
     for item in data["publicFunctions"].values():
-        headers[item["header"]]["selected" if item["calls"] or item["callbackCalls"] else "open"] += 1
-    yield from table(["Header", "With a call", "Without a call"],
-                     ([f"`{name}`", c["selected"], c["open"]] for name, c in sorted(headers.items())))
+        headers[item["header"]][item["selection"]] += 1
+        selected[item["selection"]] += 1
+    yield (f"Of the public declarations, {selected['deployment']} have deployment calls, "
+           f"{selected['local']} more have only local calls, {selected['open']} callable declarations "
+           f"have no check and {selected['declaration-only']} deprecated names have no symbol in the "
+           "pinned builds. The driver action verifies both types and linkage.")
+    yield ""
+    yield from table(["Header", "Deployment", "Local only", "Open", "Declaration only"],
+                     ([f"`{name}`", c["deployment"], c["local"], c["open"], c["declaration-only"]]
+                      for name, c in sorted(headers.items())))

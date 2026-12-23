@@ -8215,6 +8215,25 @@ client encryption error domain, no returned record and unchanged
 raw contents. Both hash seeds reproduced 5,282 distinct histories.
 All 2,033 offline tests passed.
 
+### Linkage and local driver functions
+
+On contract `e196a24bc2f00af3` both pinned C driver builds passed
+769 prototype checks and 767 direct links. Each exposed the separate
+OpenSSL constructor. Both lack the two deprecated cursor hints.
+Those entries name their replacements and remain in the ledger.
+
+The first local run passed six of seven programs. The revised scan
+contract distinguishes a stream factory that returns no stream from
+a subsequent connection failure. Only the latter sets last_failed in
+the scanner path. The positive wait between two setup calls is now
+required when rescanning is enabled, and disallowed on a single try.
+
+The seven programs passed all 68 calls. Two hash seeds agreed on
+5,289 histories and all 2,038 offline tests passed. The matrix now
+includes 613 public functions in deployment histories and another
+88 in isolated processes. The other 66 linkable declarations concern
+encryption. A local call cannot establish server support.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

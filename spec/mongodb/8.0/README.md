@@ -612,11 +612,23 @@ call coverage. The 52 installed headers also declare a separate
 OpenSSL implementation constructor outside this graph.
 
 The `driver` action checks the installed file set and compiles a C11
-type assertion for every reachable declaration. It then looks up the
-names in the pinned shared library without executing the functions.
+type assertion for every reachable declaration. It directly links the
+767 public functions expected in the pinned build and looks up all
+770 names, including the separate OpenSSL constructor. Repeat with
+`--encryption` to audit the build linked with libmongocrypt.
 This release declares [two deprecated cursor hints](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-cursor.h#L73-L85)
 that the tested build does not export. Keep them visible. Calls by
 the adapter for bookkeeping receive no coverage credit.
+
+The [library suite](mongo80/library.py) checks each process-wide
+registration in a new process. It tests handler context and stdout
+and stderr routing, trace settings, entropy readiness, stream file
+errors and contents, and scan callbacks before any socket opens.
+The `driver-model --suite library` histories are independent of
+the MongoDB profiles. In `coverage --function`, the selection field
+distinguishes deployments, local-only calls, unavailable symbols
+and open calls. The `localCalls` counts also appear for functions
+selected by both kinds of program.
 
 The [command callback suite](interface.md#command-callbacks)
 counts a getter only when the plan requires its returned value

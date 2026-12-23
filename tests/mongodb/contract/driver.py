@@ -63,7 +63,7 @@ def compile_adapter(directory, offline, *, encryption=False):
         HOME / "driver_logging.c", HOME / "driver_pool.c", HOME / "driver_runtime.c", HOME / "driver_bson_time.c",
         HOME / "driver_cursor.c", HOME / "driver_catalog.c", HOME / "driver_grid.c", HOME / "driver_copy.c",
         HOME / "driver_grid_files.c", HOME / "driver_grid_partial.c", HOME / "driver_uri.c",
-        HOME / "driver_oidc.c",
+        HOME / "driver_oidc.c", HOME / "driver_library.c",
         HOME / "driver_uri_options.c", HOME / "driver_socket.c",
         HOME / "driver_description.c", HOME / "driver_settings.c", HOME / "driver_policy.c",
         HOME / "driver_owner.c", HOME / "driver_modify.c", HOME / "driver_txn_opts.c", HOME / "driver_callback.c",
@@ -192,6 +192,16 @@ def invoke_runtime(binary, plan):
     if canonical(term(plan)) != canonical(term(expected)):
         raise ValueError("unregistered C driver runtime program")
     return _invoke_direct(binary, expected, "--driver-runtime", "driver runtime")
+
+
+def invoke_library(binary, plan):
+    from contract_export import canonical, term
+    from mongo80 import library
+    expected = next((p for p in library.histories() if p.name == plan.name), None)
+    if expected is None or canonical(term(plan)) != canonical(term(expected)):
+        raise ValueError("unregistered library program")
+    with tempfile.TemporaryDirectory() as work:
+        return _invoke_direct(Path(binary).resolve(), expected, "--library", "library adapter", cwd=work)
 
 
 def invoke_bson_time(binary, plan):

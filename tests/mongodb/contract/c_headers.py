@@ -5,6 +5,20 @@ import re
 
 PUBLIC = Path("src/libmongoc")
 PREFIX = PUBLIC / "src/mongoc"
+# Header-only declarations in both pinned shared builds. Check these at
+# build time, separately from the public signature and call inventories.
+DECLARATION_ONLY = {f"mongoc_cursor_{op}_hint": f"mongoc_cursor_{op}_server_id" for op in ("get", "set")}
+
+
+def verify_symbols(declarations, missing):
+    if set(missing) != DECLARATION_ONLY.keys() or len(missing) != len(DECLARATION_ONLY):
+        raise ValueError(f"libmongoc symbol availability changed: {sorted(missing)}")
+    for name, replacement in DECLARATION_ONLY.items():
+        if (replacement not in declarations
+                or declarations[name].get("deprecation") != f"BSON_DEPRECATED_FOR({replacement})"):
+            raise ValueError(f"unexpected replacement for {name}")
+
+
 DECLARATION = re.compile(
     r"^MONGOC_EXPORT\(([^()\n]+)\)\s+(mongoc_\w+)\s*\(([^();]*)\)\s*([^;]*);", re.M)
 INCLUDE = re.compile(r'^\s*#\s*include\s*[<"](?:mongoc/)?(mongoc[\w-]*\.h)[>"]', re.M)

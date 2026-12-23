@@ -68,7 +68,7 @@ from mongo80 import runner_crud, runner_sensitive, runner_sessions, runner_trans
 from mongo80 import implicit_reads
 from mongo80 import commit_programs, transaction_catalog, transaction_faults, transaction_writes
 from mongo80 import legacy_hello
-from mongo80 import bson_time, client_compression, driver_runtime, socket_calls, tls_streams
+from mongo80 import bson_time, client_compression, driver_runtime, library, socket_calls, tls_streams
 from mongo80 import uri_parser, uri_settings, wire_compression
 from mongo80 import uri_release
 from mongo80 import log_settings
@@ -1731,12 +1731,13 @@ DRIVER_SUITES = {"insert_many": (client_batches, {"insert"}), "exhaust": (client
 
 
 LOCAL_SUITES = (driver_runtime.SUITE, log_settings.SUITE, uri_parser.SUITE, uri_release.SUITE, uri_settings.SUITE,
-                socket_calls.SUITE, tls_streams.SUITE, bson_time.SUITE)
+                socket_calls.SUITE, tls_streams.SUITE, bson_time.SUITE, library.SUITE)
 
 
 @cache
 def local_cases():
     return {driver_runtime.SUITE: [driver_runtime.program(sources.C_DRIVER["version"])],
+            library.SUITE: library.histories(),
             bson_time.SUITE: bson_time.histories(sources.rows("oid_times")),
             log_settings.SUITE: log_settings.histories(),
             uri_parser.SUITE: uri_parser.histories(sources.rows("uri_cases")),
@@ -3202,7 +3203,7 @@ def coverage(details=False, command=None):
                             "withoutHistory": len(commands) - len(usage)}}
     if details:
         result["declarations"] = declarations
-        result["matrix"] = matrix.collect(plans, entries)
+        result["matrix"] = matrix.collect(plans, entries, result["driverLocal"])
         result["inconsistencies"] = sources.rows("inconsistencies")
         result["operatorUsage"] = operator_usage.collect(plans, operators)
         result["fields"] = entries
