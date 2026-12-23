@@ -35,24 +35,29 @@ class Transfer:
         self.start = Ref("beforeMigration", Kind.WALL_TIME)
         self.m.steps.append(clock(Bind(self.start.name, self.start.kind)))
 
-    def chunk(self, k, wait):
+    def chunk(self, k, wait, *, alias=False):
         require(wait in (DEFAULT, DEFER, BLOCK) and self.ranges.owner(k) == LOCAL, "one donor chunk")
         before = self.ranges.index(k)
         selector, _ = (self.ranges.move(EAST, bounds=(0, 20)) if k == 0 and wait != DEFAULT
                        else self.ranges.move(EAST, point=k))
         cmd = {"moveChunk": self.ns, **selector, "to": EAST}
+        require(not alias or wait != DEFAULT, "explicit wait value")
         if wait != DEFAULT:
-            cmd["_waitForDelete"] = wait == BLOCK
-        self.m.steps.append(routing.admin(CHUNK, cmd, ok()))
+            cmd["waitForDelete" if alias else "_waitForDelete"] = wait == BLOCK
+        self.m.steps.append(routing.admin("manual.chunk_alias" if alias else CHUNK, cmd, ok()))
         if wait != BLOCK:
             self.retained.extend(d.copy() for key, d in self.m.state.data.items() if self.ranges.index(key) == before)
         self.inspect()
 
-    def interior(self):
+    def interior(self, *, wait=None):
+        require(wait is None or type(wait) is bool, "boolean waitForDelete")
         low, high = interval_moves.selection(self.ranges, 1, 11)
         cmd = interval_moves.command(self.ns, low, high)
-        self.m.steps.append(replace(cmd, rules=(*cmd.rules, SLICE)))
-        self.retained.extend(d.copy() for key, d in self.m.state.data.items() if low <= key < high)
+        if wait is not None:
+            cmd = replace(cmd, request={**cmd.request, "waitForDelete": wait})
+        self.m.steps.append(replace(cmd, rules=(*cmd.rules, "manual.wait" if wait is not None else SLICE)))
+        if not wait:
+            self.retained.extend(d.copy() for key, d in self.m.state.data.items() if low <= key < high)
         self.inspect()
 
     def issue(self, cmd):

@@ -168,6 +168,7 @@ def command_line():
                                           "identity-options",
                                           "index-conversion",
                                           "restricted-admin",
+                                          "migration-fields",
                                           "retry-receipts",
                                           "prepared",
                                           "child-sessions",

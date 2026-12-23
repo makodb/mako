@@ -76,6 +76,7 @@ from mongo80 import status_options
 from mongo80 import identity_options
 from mongo80 import collection_management, index_conversion
 from mongo80 import restricted_admin
+from mongo80 import migration_fields
 from mongo80 import retry_receipts
 from mongo80 import prepared
 from mongo80 import child_sessions
@@ -518,6 +519,7 @@ def replica_restarts():
 @cache
 def cluster_maintenance():
     return (routing_admin.registration(), routing_admin.dedicated(), owners.bootstrap(),
+            migration_fields.destination(),
             owners.drain(), owners.drain(paused=True), *dedicated.histories(), *dedicated.recovery(),
             *dedicated_load.histories(), *dedicated_load.recovery(),
             *dedicated_ranges.histories(), *dedicated_ranges.recovery(),
@@ -545,6 +547,7 @@ def paired_schedules(layer):
                 *partition_drain.histories(), partition_drain.recovery(),
                 *partition_pause.histories(), partition_pause.recovery(),
                 *partition_cleanup.histories(),
+                *migration_fields.paired(),
                 *partition_admission.histories(), partition_admission.recovery(),
                 *partition_indexes.histories(), partition_indexes.recovery(),
                 *owner_indexes.histories(), owner_indexes.recovery(),
@@ -2079,6 +2082,8 @@ def _suites():
     plans.extend(identity_wire)
     plans.extend(numbered_wire)
     plans.extend(restricted_admin_wire)
+    migration_fields_wire = list(migration_fields.histories())
+    plans.extend(migration_fields_wire)
     retry_receipts_wire = list(retry_receipts.histories())
     plans.extend(retry_receipts_wire)
     prepared_wire = list(prepared.histories())
@@ -2708,6 +2713,7 @@ def _suites():
             "identity-options": [*identity_options_wire, *identity_options_clients],
             "index-conversion": [*index_conversion_wire, *index_conversion_clients, converted_restart],
             "restricted-admin": [*restricted_admin_wire, *restricted_admin_clients],
+            migration_fields.SUITE: migration_fields_wire,
             retry_receipts.SUITE: retry_receipts_wire,
             prepared.SUITE: prepared_wire,
             child_sessions.SUITE: child_sessions_wire,
