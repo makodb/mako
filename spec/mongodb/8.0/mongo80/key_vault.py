@@ -56,7 +56,7 @@ def decoded(x):
     if type(x) is dict:
         if set(x) == {"$binary"}:
             item = x["$binary"]
-            require(set(item) == {"base64", "subType"} and item["subType"] in ("00", "04"), "key vault binary")
+            require(set(item) == {"base64", "subType"} and item["subType"] in ("00", "04", "06"), "key vault binary")
             return Binary(b64decode(item["base64"], validate=True), int(item["subType"], 16))
         if set(x) == {"$date"}:
             return Millis(int(x["$date"]["$numberLong"]))
@@ -92,14 +92,14 @@ def command(doc, expected, rule=SEED):
     return Call((rule,), next(iter(doc)), request, Contains(fields, ("error",)))
 
 
-def setup(keys, master):
+def setup(keys, master, *, provider="local", extra=()):
     steps = [command({"create": COLL}, ok())]
     if keys:
         steps.append(command({"insert": COLL, "documents": keys, **WC}, ok(n=Number(len(keys), True))))
     steps.extend([call("opts_new"), call("opts_set_keyvault_client"),
                   call("opts_set_keyvault_namespace", database=DB, collection=COLL),
-                  call("opts_set_kms_providers", providers={"local": {"key": master}}),
-                  call("new"), call("opts_destroy")])
+                  call("opts_set_kms_providers", providers={provider: {"key": master}}),
+                  *extra, call("new"), call("opts_destroy")])
     return steps
 
 
@@ -171,21 +171,24 @@ def deletion(keys, index):
     yield readback({"find": COLL, "filter": {}, "sort": {"_id": 1}, **RC}, keys)
 
 
-def generated(n, *, names=()):
+def generated(n, *, names=None, provider="local", material_input=None):
     identifier = Ref(f"keyId{n}", Kind.UUID)
     material = Ref(f"material{n}", Kind.BINARY)
     created = Ref(f"creation{n}", Kind.WALL_TIME)
     recorded = {"_id": identifier, "keyMaterial": material, "status": 0,
-                "creationDate": created, "updateDate": created, "masterKey": {"provider": "local"}}
+                "creationDate": created, "updateDate": created, "masterKey": {"provider": provider}}
     setup_calls = [call("datakey_opts_new", NEW)]
     if names:
-        recorded[NAMES] = list(names)
+        recorded[NAMES] = Bag(list(names)) if len(names) > 1 else list(names)
+    if names is not None:
         setup_calls.append(call("datakey_opts_set_keyaltnames", NEW, keyAltNames=list(names)))
+    if material_input is not None:
+        setup_calls.append(call("datakey_opts_set_keymaterial", NEW, keyMaterial=material_input))
     doc = {**recorded, "_id": Bind(identifier.name, identifier.kind, fresh=True),
            "keyMaterial": Bind(material.name, material.kind, fresh=True),
            "creationDate": Bind(created.name, created.kind)}
     request = {"insert": COLL, "documents": [doc], **WC}
-    setup_calls.extend([call("create_datakey", NEW, provider="local", command=request, expect={"id": identifier}),
+    setup_calls.extend([call("create_datakey", NEW, provider=provider, command=request, expect={"id": identifier}),
                         call("datakey_opts_destroy", NEW)])
     return setup_calls, recorded
 
@@ -193,7 +196,7 @@ def generated(n, *, names=()):
 def listing(index):
     keys = []
     for n in range(index):
-        calls, key = generated(n, names=("abc",) if index == 1 else ())
+        calls, key = generated(n, names=("abc",) if index == 1 else None)
         yield from calls
         keys.append(key)
     yield call("get_keys", ALL, command={"find": COLL, "filter": {}, **RC}, expect={"rows": Bag(keys)})
@@ -216,8 +219,11 @@ def program(inputs, name, index):
         else:
             initial[NAMES] = [OTHER, PRIMARY]
         steps = setup([initial], master) + list(alias_steps(initial, index, adding=adding))
-    steps.append(call("destroy"))
-    compiled = tuple(stable_client.annotate(c, None) for c in steps)
+    return finish(name, index, steps)
+
+
+def finish(name, index, steps):
+    compiled = tuple(stable_client.annotate(c, None) for c in (*steps, call("destroy")))
     return Program(f"vault-{name}-{index}", compiled, PROFILE)
 
 

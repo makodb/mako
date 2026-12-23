@@ -847,7 +847,9 @@ def discovery_program(plan):
 
 
 def vault_programs():
-    return key_vault.histories(sources.rows("vault_keys"))
+    from mongo80 import vault_explicit
+    rows = sources.rows("vault_keys")
+    return key_vault.histories(rows) + vault_explicit.histories(rows)
 
 
 def validate(plans, rules, layer="wire"):

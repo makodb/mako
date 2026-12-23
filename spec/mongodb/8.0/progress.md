@@ -7929,6 +7929,19 @@ Additional published predictions are scored independently in each run.
 - 6,215 of 8,705 assertion sites have mappings. 399 conditional
   cases remain, including 393 encryption and six OIDC cases.
 
+### Named local provider, custom material and cache lifetime
+
+- Contract `2ee814db564a8a10` passed all 1,963 offline checks
+  and all 505 key vault steps in 32 programs and 32 setups.
+  The ten new C source cases account for 30 more assertions.
+  A separate control repeats the published cache test with
+  expiration disabled. These cases use only the specified local
+  providers. Other declared KMS placeholders retain their gates.
+- A valid public 96-byte input produced a stored key. The 84-byte
+  variant returned a client error with no insert or UUID. Both
+  named-provider directions and both cache schedules matched
+  independently.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

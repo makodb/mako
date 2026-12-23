@@ -7,9 +7,25 @@
 static mongoc_client_encryption_opts_t *options;
 static mongoc_client_encryption_t *encryption;
 static mongoc_client_encryption_datakey_opts_t *datakey;
+static mongoc_client_encryption_encrypt_opts_t *encrypt_opts;
 
 bool vault_closed(void) {
-    return !options && !encryption && !datakey;
+    return !options && !encryption && !datakey && !encrypt_opts;
+}
+
+static bool local_name(const char *name) {
+    return !strcmp(name, "local") || !strcmp(name, "local:name1") || !strcmp(name, "local:name2");
+}
+
+static const bson_value_t *argument(bson_iter_t *it, const bson_t *doc, const char *name) {
+    if (!bson_iter_init_find(it, doc, name)) exit(2);
+    return bson_iter_value(it);
+}
+
+static int32_t integer(const bson_t *doc, const char *name) {
+    bson_iter_t it;
+    if (!bson_iter_init_find(&it, doc, name) || !BSON_ITER_HOLDS_INT32(&it)) exit(2);
+    return bson_iter_int32(&it);
 }
 
 static void local_provider(const bson_t *req) {
@@ -19,8 +35,10 @@ static void local_provider(const bson_t *req) {
     uint32_t length;
     const uint8_t *bytes;
     subdoc(req, "providers", &providers);
-    subdoc(&providers, "local", &local);
-    if (bson_count_keys(&providers) != 1 || bson_count_keys(&local) != 1 ||
+    if (bson_count_keys(&providers) != 1 || !bson_iter_init(&it, &providers) || !bson_iter_next(&it) ||
+        !local_name(bson_iter_key(&it)) || !BSON_ITER_HOLDS_DOCUMENT(&it)) exit(2);
+    subdoc(&providers, bson_iter_key(&it), &local);
+    if (bson_count_keys(&local) != 1 ||
         !bson_iter_init_find(&it, &local, "key") || !BSON_ITER_HOLDS_BINARY(&it)) exit(2);
     bson_iter_binary(&it, &subtype, &length, &bytes);
     if (subtype != BSON_SUBTYPE_BINARY || length != 96) exit(2);
@@ -39,7 +57,6 @@ static void key_names(const bson_t *req) {
         if (!BSON_ITER_HOLDS_UTF8(&list) || count == sizeof names / sizeof *names) exit(2);
         names[count++] = bson_iter_dup_utf8(&list, NULL);
     }
-    if (!count) exit(2);
     mongoc_client_encryption_datakey_opts_set_keyaltnames(datakey, names, count);
     for (uint32_t i = 0; i < count; i++) bson_free(names[i]);
 }
@@ -73,9 +90,47 @@ static bool key_command(const char *method, const bson_t *req, bson_t *out, bson
     return ok;
 }
 
+static bool explicit_operation(const char *method, const bson_t *req, bson_t *out, bson_error_t *error) {
+    bson_iter_t it;
+    bson_value_t value = {0};
+    bool ok;
+    if (!strcmp(method, "decrypt") && !encrypt_opts) {
+        ok = mongoc_client_encryption_decrypt(encryption, argument(&it, req, "value"), &value, error);
+    } else if (!strcmp(method, "encrypt") && encrypt_opts) {
+        ok = mongoc_client_encryption_encrypt(encryption, argument(&it, req, "value"), encrypt_opts, &value, error);
+    } else if (!strcmp(method, "encrypt_opts_new") && !encrypt_opts) {
+        encrypt_opts = mongoc_client_encryption_encrypt_opts_new();
+        return encrypt_opts != NULL;
+    } else if (!encrypt_opts) {
+        exit(2);
+    } else if (!strcmp(method, "encrypt_opts_set_algorithm")) {
+        mongoc_client_encryption_encrypt_opts_set_algorithm(encrypt_opts, text(req, "algorithm"));
+        return true;
+    } else if (!strcmp(method, "encrypt_opts_set_keyaltname")) {
+        mongoc_client_encryption_encrypt_opts_set_keyaltname(encrypt_opts, text(req, "keyAltName"));
+        return true;
+    } else if (!strcmp(method, "encrypt_opts_destroy")) {
+        mongoc_client_encryption_encrypt_opts_destroy(encrypt_opts);
+        encrypt_opts = NULL;
+        return true;
+    } else {
+        exit(2);
+    }
+    if (ok) BSON_APPEND_VALUE(out, "value", &value);
+    bson_value_destroy(&value);
+    return ok;
+}
+
 void invoke_vault(mongoc_client_t *client, const bson_t *req, bson_t *out) {
     const char prefix[] = "mongoc_client_encryption_";
     const char *api = text(req, "api");
+    if (!strcmp(api, "mongoc_usleep_default_impl")) {
+        int32_t usec = integer(req, "usec");
+        if (!encryption || options || datakey || encrypt_opts || usec != 50000) exit(2);
+        mongoc_usleep_default_impl(usec, NULL);
+        BSON_APPEND_BOOL(out, "success", true);
+        return;
+    }
     if (strncmp(api, prefix, sizeof prefix - 1)) exit(2);
     const char *method = api + sizeof prefix - 1;
     bson_error_t error = {0};
@@ -93,6 +148,10 @@ void invoke_vault(mongoc_client_t *client, const bson_t *req, bson_t *out) {
             mongoc_client_encryption_opts_set_keyvault_namespace(options, text(req, "database"), text(req, "collection"));
         } else if (!strcmp(method, "opts_set_kms_providers")) {
             local_provider(req);
+        } else if (!strcmp(method, "opts_set_key_expiration")) {
+            int32_t ms = integer(req, "keyExpirationMS");
+            if (ms < 0) exit(2);
+            mongoc_client_encryption_opts_set_key_expiration(options, (uint64_t) ms);
         } else if (!strcmp(method, "new")) {
             encryption = mongoc_client_encryption_new(options, &error);
             ok = encryption != NULL;
@@ -101,16 +160,25 @@ void invoke_vault(mongoc_client_t *client, const bson_t *req, bson_t *out) {
         }
     } else if (!encryption || options) {
         exit(2);
+    } else if (encrypt_opts || (!datakey && (!strcmp(method, "encrypt_opts_new") || !strcmp(method, "decrypt")))) {
+        ok = explicit_operation(method, req, out, &error);
     } else if (!strcmp(method, "datakey_opts_new") && !datakey) {
         datakey = mongoc_client_encryption_datakey_opts_new();
         ok = datakey != NULL;
     } else if (datakey) {
         if (!strcmp(method, "datakey_opts_set_keyaltnames")) {
             key_names(req);
+        } else if (!strcmp(method, "datakey_opts_set_keymaterial")) {
+            bson_iter_t it;
+            const bson_value_t *value = argument(&it, req, "keyMaterial");
+            if (value->value_type != BSON_TYPE_BINARY || value->value.v_binary.subtype != BSON_SUBTYPE_BINARY) exit(2);
+            mongoc_client_encryption_datakey_opts_set_keymaterial(datakey, value->value.v_binary.data,
+                                                                  value->value.v_binary.data_len);
         } else if (!strcmp(method, "create_datakey")) {
-            if (strcmp(text(req, "provider"), "local")) exit(2);
+            const char *label = text(req, "provider");
+            if (!local_name(label)) exit(2);
             bson_value_t id = {0};
-            ok = mongoc_client_encryption_create_datakey(encryption, "local", datakey, &id, &error);
+            ok = mongoc_client_encryption_create_datakey(encryption, label, datakey, &id, &error);
             if (ok) BSON_APPEND_VALUE(out, "id", &id);
             bson_value_destroy(&id);
         } else if (!strcmp(method, "datakey_opts_destroy")) {
@@ -129,5 +197,8 @@ void invoke_vault(mongoc_client_t *client, const bson_t *req, bson_t *out) {
         ok = key_command(method, req, out, &error);
     }
     BSON_APPEND_BOOL(out, "success", ok);
-    if (!ok) BSON_APPEND_INT32(out, "error", (int32_t) error.code);
+    if (!ok) {
+        BSON_APPEND_INT32(out, "error", (int32_t) error.code);
+        BSON_APPEND_BOOL(out, "clientEncryptionError", error.domain == MONGOC_ERROR_CLIENT_SIDE_ENCRYPTION);
+    }
 }

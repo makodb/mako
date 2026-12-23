@@ -1689,6 +1689,15 @@ The [source checks](../../../tests/mongodb/contract/published_vault.py)
 project each program onto the published case and reject changes to
 its inputs, results, events or collection outcome.
 
+The [explicit operations](mongo80/vault_explicit.py) check empty
+and multiple alternate names, named local providers and the exact
+size of custom material. The published decrypt input also supplies
+the deterministic encryption vector. Check the BSON subtype and all
+bytes, then decrypt with a separate process using the UUID lookup.
+A 50 ms wait separates decrypt calls in the cache cases. A one
+millisecond lifetime requires two majority finds and disabling
+expiration requires one.
+
 The [build](../../../tests/mongodb/contract/vault_build.py) verifies
 the two source archives, builds the library and driver in a separate
 prefix and checks the installed package versions. The report records

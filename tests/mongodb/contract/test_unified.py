@@ -87,6 +87,12 @@ class UnifiedInventoryTests(unittest.TestCase):
         for row in vault:
             self.assertEqual(row["history"], published_vault.linked(row))
         exceptions = [r for r in exceptions if r not in vault]
+        import published_explicit
+        local = [r for r in exceptions if published_explicit.selected(r)]
+        self.assertEqual(len(local), 10)
+        for row in local:
+            self.assertEqual(row["history"], published_explicit.linked(row))
+        exceptions = [r for r in exceptions if r not in local]
         self.assertCountEqual([r["history"] for r in exceptions],
                               ["api_raw_unknown", "api_raw_missing", "api_test_strict", "api_test_deprecated"])
         self.assertTrue(all(r["gate"] == "conditional" and r["suite"].startswith("versioned_api/")

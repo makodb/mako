@@ -20,7 +20,8 @@ class KeyVaultTests(unittest.TestCase):
                 if r["suite"] in audit.FILES]
         self.assertEqual(len(rows), 21)
         self.assertEqual(sum(len(e["sites"]) for _, e in rows), 92)
-        self.assertCountEqual([r["history"] for r, _ in rows], [p.name for p in contract.vault_programs()])
+        programs = model.histories(sources.rows("vault_keys"))
+        self.assertCountEqual([r["history"] for r, _ in rows], [p.name for p in programs])
         for row, entry in rows:
             self.assertTrue(all(s["status"] == "modeled" for s in entry["sites"]))
             obligations.check_case(row, entry)

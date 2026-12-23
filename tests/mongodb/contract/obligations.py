@@ -42,6 +42,9 @@ def disposition(row, site):
     import published_vault
     if row.get("suite") in published_vault.FILES:
         return published_vault.disposition(row, site)
+    import published_explicit
+    if published_explicit.selected(row):
+        return published_explicit.disposition(row, site)
     if "publicHelper" in row and site["path"] in row["publicHelper"]["paths"]:
         import helper_links
         if (kind, subject) != helper_links.selected(row)[site["path"]]:
