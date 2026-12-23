@@ -1359,6 +1359,7 @@
 {"source": "release/jstests/sharding/analyze_shard_key/analyze_shard_key_options.js", "lines": 89}
 {"source": "release/jstests/sharding/analyze_shard_key/cardinality_and_frequency_sample.js", "lines": 343}
 {"source": "release/jstests/sharding/analyze_shard_key/libs/analyze_shard_key_util.js", "lines": 383}
+{"source": "release/jstests/sharding/list_cluster_catalog.js", "lines": 563}
 {"source": "release/jstests/sharding/retryable_writes.js", "lines": 550}
 {"source": "release/src/mongo/client/hedging_mode.idl", "lines": 43}
 {"source": "release/src/mongo/client/read_preference.idl", "lines": 91}

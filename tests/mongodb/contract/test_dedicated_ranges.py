@@ -31,8 +31,12 @@ class DrainingChunks(unittest.TestCase):
         step = model.violation("shop.items")
         reply = {"balancerCompliant": False, "firstComplianceViolation": "draining", "ok": 1, "chunkSize": Long(128)}
         check(step.expect, reply, {})
+        check(step.review.expect, reply, {})
+        check(step.expect, {**reply, "chunkSize": 128.0}, {})
+        with self.assertRaises(Violation):
+            check(step.review.expect, {**reply, "chunkSize": 128.0}, {})
         for delta in ({"firstComplianceViolation": "chunksImbalance"}, {"balancerCompliant": True},
-                      {"chunkSize": 128.0}, {"chunkSize": 127}):
+                      {"chunkSize": 128.25}, {"chunkSize": 127}):
             with self.assertRaises(Violation):
                 check(step.expect, {**reply, **delta}, {})
 

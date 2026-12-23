@@ -32,12 +32,19 @@ class ClusterCatalogTests(unittest.TestCase):
 
     def test_only_explicit_balancing_metadata_changes(self):
         history = catalog.balancing()
-        settings = [member(s) for s in history.steps if "cluster_catalog.balance" in s.rules]
+        sized = [s for s in history.steps if "cluster_catalog.configured" in s.rules]
+        settings = [member(s) for s in sized]
         self.assertEqual([s.fields["balancingEnabled"] for s in settings], [False, True])
         self.assertEqual([s.fields["autoMergingEnabled"] for s in settings], [False, True])
-        for spec, size in zip(settings, (256, 512), strict=True):
+        for step, spec, size in zip(sized, settings, (256, 512), strict=True):
             check(spec.fields["chunkSize"], Long(size), {})
-            for invalid in (128, float(size), -1):
+            check(spec.fields["chunkSize"], float(size), {})
+            encoded = {"cursor": {"firstBatch": [{"chunkSize": size}]}}
+            check(step.review.expect, encoded, {})
+            encoded["cursor"]["firstBatch"][0]["chunkSize"] = float(size)
+            with self.assertRaises(Violation):
+                check(step.review.expect, encoded, {})
+            for invalid in (128, size + 0.1, -1):
                 with self.assertRaises(Violation):
                     check(spec.fields["chunkSize"], invalid, {})
         for s in history.steps:

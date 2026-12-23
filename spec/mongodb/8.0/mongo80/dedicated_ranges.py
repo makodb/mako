@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from . import dedicated, owners, partitions, replica, routing
+from . import dedicated, owners, partitions, placement, replica, routing
 from .model import Model
 from .terms import Bind, Contains, History, IfPresent, Kind, Number, Ref, SameInteger, Step, ok, require
 
@@ -28,9 +28,10 @@ def pending(db):
 
 
 def violation(ns):
-    return Step((*routing.WIRE, "dedicated.violation", "dedicated.range_size"),
+    step = Step((*routing.WIRE, "dedicated.violation", "placement.status"),
                 {"balancerCollectionStatus": ns, "$db": "admin"},
-                ok(balancerCompliant=False, firstComplianceViolation="draining", chunkSize=Number(128, True)))
+                ok(balancerCompliant=False, firstComplianceViolation="draining", chunkSize=Number(128)))
+    return placement.sized(step, "dedicated.range_size", 128)
 
 
 def single(m):

@@ -3,7 +3,7 @@
 from dataclasses import dataclass, replace
 
 from .histories import seed
-from .terms import Bag, Bind, Contains, IfPresent, Kind, Long, Number, Ref, Sample, require
+from .terms import Bag, Bind, Contains, IfPresent, Kind, Long, Number, Ref, Sample, SourceReview, require
 from . import aggregation, catalog, collation, geo_near, query, reads, writes
 
 
@@ -13,6 +13,18 @@ class Call:
     command: str | None
     request: dict
     expect: Contains
+
+
+@dataclass(frozen=True)
+class ComparedCall(Call):
+    """One public driver result with an independent, grounded source predicate."""
+    review: SourceReview
+
+    @classmethod
+    def alongside(cls, call, rule, expect):
+        require(type(call) is Call and rule not in call.rules and type(expect) is Contains,
+                "one separate public result predicate")
+        return cls(call.rules, call.command, call.request, call.expect, SourceReview(rule, expect))
 
 
 @dataclass(frozen=True)

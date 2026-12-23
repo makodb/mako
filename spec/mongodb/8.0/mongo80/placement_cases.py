@@ -3,10 +3,10 @@
 from dataclasses import replace
 
 from . import replica
-from .client import simple_commands
+from .client import ComparedCall, simple_commands
 from .histories import read_all
 from .placement import DEFAULT_SIZE, HASH, WIRE, Placement, balancer, compliance, consistency, cursor
-from .terms import History, Step, fail
+from .terms import Contains, History, Step, fail
 
 
 def normal(label):
@@ -157,7 +157,13 @@ def clients():
             p.statistics(count=True)
             p.distribution()
             read_all(p.m)
-        plan = simple_commands(p.m.name, "client.placement", p.finish().steps)
-        calls = tuple(replace(call, rules=(*call.rules, "client.chunk_size"))
-                      if call.command == "balancerCollectionStatus" else call for call in plan.steps)
-        yield replace(plan, steps=calls, profile=replica.ROUTER)
+        steps = p.finish().steps
+        primary = [replace(s, review=None) if s.command == "balancerCollectionStatus" else s for s in steps]
+        plan = simple_commands(p.m.name, "client.placement", primary)
+        calls = []
+        for call, step in zip(plan.steps, steps, strict=True):
+            if call.command == "balancerCollectionStatus":
+                call = replace(call, rules=(*call.rules, "client.range_size"))
+                call = ComparedCall.alongside(call, "client.chunk_size", Contains({"reply": step.review.expect}))
+            calls.append(call)
+        yield replace(plan, steps=tuple(calls), profile=replica.ROUTER)

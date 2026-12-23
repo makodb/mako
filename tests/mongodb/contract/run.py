@@ -21,7 +21,7 @@ from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage,
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
 from mongo80 import driver_helpers, index_cleanup, retention, transfer_handoff, transfer_restart
 from mongo80 import cursor_outage_client
-from mongo80.client import PublishedCall
+from mongo80.client import ComparedCall, PublishedCall
 from mongo80.terms import InterruptCommit, ProcessExit, Violation, check, fail
 from sources import CACHE, C_DRIVER
 import targets
@@ -94,6 +94,14 @@ def check_public_result(plan, index, step, actual, env, report, passed):
     # published example has an additional, narrower predicate.
     check(step.expect, actual, env, "libmongoc")
     rules = step.rules
+    if type(step) is ComparedCall:
+        try:
+            check(step.review.expect, actual, {}, "published")
+            matched = True
+        except Violation:
+            matched = False
+        report["sourceReviews"].append({"history": plan.name, "step": index,
+                                        "rule": step.review.rule, "matched": matched})
     if type(step) is PublishedCall:
         try:
             check(step.example, actual, {}, "published")

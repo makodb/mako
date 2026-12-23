@@ -110,7 +110,11 @@ class JumboTests(unittest.TestCase):
         compliant = {"ok": 1, "chunkSize": 2, "balancerCompliant": True}
         check(before.expect, violation, {})
         check(raised.expect, compliant, {})
-        for step, extra in ((before, {"chunkSize": 1.0}), (before, {"balancerCompliant": True}),
+        check(before.expect, {**violation, "chunkSize": 1.0}, {})
+        check(before.review.expect, violation, {})
+        with self.assertRaises(Violation):
+            check(before.review.expect, {**violation, "chunkSize": 1.0}, {})
+        for step, extra in ((before, {"chunkSize": 1.5}), (before, {"balancerCompliant": True}),
                             (before, {"firstComplianceViolation": "draining"}),
                             (raised, {"firstComplianceViolation": None}), (raised, {"chunkSize": 1})):
             with self.assertRaises(Violation):

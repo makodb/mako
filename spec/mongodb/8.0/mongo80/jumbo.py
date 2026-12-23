@@ -135,14 +135,15 @@ def neighbor(key):
 
 def status(ns, size, compliant):
     require(size in (1, 2) and type(compliant) is bool, "expected threshold state")
-    expected = ok(balancerCompliant=compliant, chunkSize=Number(size, True))
+    expected = ok(balancerCompliant=compliant, chunkSize=Number(size))
     if compliant:
         expected = replace(expected, absent=(*expected.absent, "firstComplianceViolation"))
     else:
         expected = ok(balancerCompliant=False, firstComplianceViolation="chunksImbalance",
-                      chunkSize=Number(size, True))
-    return Step((*routing.WIRE, "jumbo.imbalance", "jumbo.size"),
+                      chunkSize=Number(size))
+    step = Step((*routing.WIRE, "jumbo.imbalance", "placement.status"),
                 {"balancerCollectionStatus": ns, "$db": "admin"}, expected)
+    return placement.sized(step, "jumbo.size", size)
 
 
 def threshold():

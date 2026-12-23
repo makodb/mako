@@ -7,7 +7,7 @@ from .catalog import primary
 from .client import simple_commands
 from .model import Model
 from .placement import Placement, SHARD, WIRE, cursor
-from .terms import Contains, Kind, NamespaceIn, Number, Step, fail, require
+from .terms import Contains, Kind, NamespaceIn, Number, SourceReview, Step, fail, require
 from .views import Views
 
 
@@ -56,11 +56,16 @@ def describe(m, db=None, p=None, **opts):
         absent.append("shards")
     if opts.get("balancingConfiguration") and sharded:
         row.update(balancingEnabled=p.eligible(), balancingEnabledReason=Kind.DOCUMENT,
-                   autoMergingEnabled=p.auto_merge, chunkSize=Number(p.size, True))
-        rule = "cluster_catalog.balance"
+                   autoMergingEnabled=p.auto_merge, chunkSize=Number(p.size))
+        rule = "cluster_catalog.configured"
     else:
         absent.extend(BALANCE)
-    return read(db, rule, ns, [Contains(row, tuple(absent))], **opts)
+    step = read(db, rule, ns, [Contains(row, tuple(absent))], **opts)
+    if rule == "cluster_catalog.configured":
+        integer = Contains({"chunkSize": Number(p.size, True)})
+        field = Contains({"cursor": Contains({"firstBatch": [integer]})})
+        step = replace(step, review=SourceReview("cluster_catalog.balance", field))
+    return step
 
 
 def ordinary():

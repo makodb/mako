@@ -20,10 +20,18 @@ def cursor(batch, ns=Kind.NONEMPTY):
     return ok(cursor=Contains({"id": Long(0), "ns": ns, "firstBatch": batch}))
 
 
+def sized(step, public, size):
+    """Keep the manual's integer encoding separate from the IDL numeric value."""
+    require(step.command == "balancerCollectionStatus" and not step.review
+            and step.expect.fields["chunkSize"] == Number(size), "numeric range size")
+    return replace(step, review=SourceReview(public, Contains({"chunkSize": Number(size, True)})))
+
+
 def compliance(namespace, size):
-    fields = ok(chunkSize=Number(size, True), balancerCompliant=True)
-    return admin("placement.compliant", {"balancerCollectionStatus": namespace},
+    fields = ok(chunkSize=Number(size), balancerCompliant=True)
+    step = admin("placement.status", {"balancerCollectionStatus": namespace},
                  replace(fields, absent=(*fields.absent, "firstComplianceViolation")))
+    return sized(step, "placement.compliant", size)
 
 
 def consistency(namespace, database, name=1, **options):

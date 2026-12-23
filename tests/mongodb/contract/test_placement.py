@@ -1,4 +1,5 @@
 from dataclasses import replace
+from collections import Counter
 import unittest
 
 import contract
@@ -129,16 +130,43 @@ class PlacementTests(unittest.TestCase):
 
     def test_chunk_size_preservation_and_reset(self):
         p = cases.controls("test")
-        checks = [s.expect for s in p.m.steps if s.command == "balancerCollectionStatus"]
+        steps = [s for s in p.m.steps if s.command == "balancerCollectionStatus"]
+        checks = [s.expect for s in steps]
         self.assertEqual([c.fields["chunkSize"].value for c in checks], [128, 256, 256, 512, 128])
+        reply = {"ok": 1, "chunkSize": 128.0, "balancerCompliant": True}
+        check(checks[-1], reply, {})
+        check(steps[-1].review.expect, {**reply, "chunkSize": Long(128)}, {})
         with self.assertRaises(Violation):
-            check(checks[-1], {"ok": 1, "chunkSize": 128.0, "balancerCompliant": True}, {})
+            check(steps[-1].review.expect, reply, {})
+        for value in (128.01, 127, "128", True):
+            with self.assertRaises(Violation):
+                check(checks[-1], {**reply, "chunkSize": value}, {})
         with self.assertRaises(Violation):
             check(checks[-1], {"ok": 1, "chunkSize": 128, "balancerCompliant": True,
                                "firstComplianceViolation": "chunksImbalance"}, {})
         with self.assertRaises(Unsupported):
             p.configure(enableBalancing=1)
         self.assertEqual(p.size, 128)
+
+    def test_c_size_reply_and_manual_integer_requirement_are_independent(self):
+        plan = next(cases.clients())
+        index, step = next((i, s) for i, s in enumerate(plan.steps, 1) if s.command == "balancerCollectionStatus")
+        reply = {"ok": 1, "chunkSize": 128.0, "balancerCompliant": True}
+        result = {"reply": reply, "success": True, "events": [{"name": step.command, "database": "admin",
+                  "command": step.request["command"]}]}
+        report, passed = run.empty_counts(), Counter()
+        run.check_public_result(plan, index, step, result, {}, report, passed)
+        self.assertEqual(passed["client.range_size"], 1)
+        self.assertEqual(passed["client.chunk_size"], 0)
+        self.assertEqual(report["sourceReviews"], [{"history": plan.name, "step": index,
+                                                   "rule": "client.chunk_size", "matched": False}])
+        reply["chunkSize"] = Long(128)
+        run.check_public_result(plan, index, step, result, {}, report, passed)
+        self.assertTrue(report["sourceReviews"][-1]["matched"])
+        reply["chunkSize"] = 127.99
+        with self.assertRaises(Violation):
+            run.check_public_result(plan, index, step, result, {}, report, passed)
+        self.assertEqual(len(report["sourceReviews"]), 2)
 
     def test_round_counter_monotonicity_does_not_fix_round_timing(self):
         off, on = balancer().steps[1:4:2]

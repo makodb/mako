@@ -130,6 +130,13 @@
         "api.flag_presence"
       ]
     },
+    "client.chunk_size": {
+      "kind": "release",
+      "reason": "The generic C command exposes the server reply. Require the exact numeric MiB value through the C interface and retain the documented integer encoding as an independent test.",
+      "related": [
+        "client.range_size"
+      ]
+    },
     "client.fault_insert_entries": {
       "kind": "correction",
       "reason": "The control counter counts server entries. The retryable writes guide allows grouped insert commits and the published error case specifies failed attempts and unchanged data. Each induced socket loss needs at least one entry. The earlier exact upper bound assumed one commit attempt per request without a source.",
@@ -183,6 +190,27 @@
         "client.uri_release_negative"
       ]
     },
+    "cluster_catalog.balance": {
+      "kind": "release",
+      "reason": "The release catalog test checks the configured size calculated from bytes or its default. Keep the manual's integer representation separate from the exact numeric MiB amount and all other balancing fields.",
+      "related": [
+        "cluster_catalog.configured"
+      ]
+    },
+    "dedicated.range_size": {
+      "kind": "release",
+      "reason": "The 8.0.38 reply declaration uses safeDouble for chunkSize. The numeric value in MiB must be exact. Check the manual's integer representation independently for every compliant, draining or imbalanced response.",
+      "related": [
+        "placement.status"
+      ]
+    },
+    "jumbo.size": {
+      "kind": "release",
+      "reason": "The 8.0.38 reply declaration uses safeDouble for chunkSize. The numeric value in MiB must be exact. Check the manual's integer representation independently for every compliant, draining or imbalanced response.",
+      "related": [
+        "placement.status"
+      ]
+    },
     "maint.immediate_stop": {
       "kind": "release",
       "reason": "The 8.0.38 compaction workload handles ObjectIsBusy during either transition and retries. Require eventual success on this isolated schedule with a separate 30 second test deadline. The single-call C program still checks immediate success.",
@@ -199,6 +227,13 @@
         "maint.start",
         "maint.stop",
         "client.maintenance"
+      ]
+    },
+    "placement.compliant": {
+      "kind": "release",
+      "reason": "The 8.0.38 reply declaration uses safeDouble for chunkSize. The numeric value in MiB must be exact. Check the manual's integer representation independently for every compliant, draining or imbalanced response.",
+      "related": [
+        "placement.status"
       ]
     }
   }
