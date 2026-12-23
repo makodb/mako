@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `5d83e9b79305d62e`. Regenerate with `coverage --matrix`.
+Snapshot `3d0f5ad865a067dc`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 150 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -11,7 +11,7 @@ No command is certified complete.
 
 MongoDB 8.0.38 supplies 103 direct command declarations, 5 named requests and 1 argument options structure. 49 active pages have no direct IDL binding. The [inventory](inventory/declarations.jsonl) also identifies 9 command aliases, 53 reply bindings, 145 structures, 22 enumerations and 71 types.
 
-Of the command-specific input paths, 472 occur in a raw request requiring a successful command envelope, 39 occur only in other requests and 177 have no example. 56 paths are internal or ignored. 370 paths have no exact name match in the manual option and syntax ledgers. Neither path presence nor a successful envelope proves that the option took effect.
+Of the command-specific input paths, 476 occur in a raw request requiring a successful command envelope, 38 occur only in other requests and 174 have no example. 56 paths are internal or ignored. 370 paths have no exact name match in the manual option and syntax ledgers. Neither path presence nor a successful envelope proves that the option took effect.
 
 Across generic request paths, 19 have a required success, 0 have other inputs only and 41 are absent. Use `coverage --command NAME` for release fields, provenance, type expressions, counts and a named witness. Generic fields have a separate list in the detailed report.
 The command list and IDL differ on Stable API membership for `bulkWrite`.
@@ -41,7 +41,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | secure | 19 | 0 | 30 | 0 | 0 | 210 | 0 | 170 | 0 |
 | secure-replica | 29 | 0 | 2 | 0 | 0 | 793 | 0 | 546 | 0 |
 | session-store | 10 | 1 | 44 | 0 | 0 | 36 | 0 | 16 | 0 |
-| standalone | 1850 | 28 | 6896 | 6 | 1 | 8303 | 3230 | 3899 | 0 |
+| standalone | 1897 | 28 | 7023 | 6 | 1 | 8303 | 3230 | 3899 | 0 |
 | tls-files | 4 | 0 | 22 | 0 | 0 | 0 | 0 | 0 | 0 |
 | two-routers | 76 | 0 | 68 | 0 | 0 | 925 | 86 | 395 | 0 |
 | two-shard-routers | 7 | 0 | 22 | 0 | 0 | 228 | 0 | 102 | 0 |
@@ -138,14 +138,14 @@ No separate review predicates are registered.
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `wire.balance_probe` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 |
 | `wire.batch_size` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 |
-| `wire.body` | 21 | 30 | 38 | 12 | 0 | 8 | 6 | 19 | 9 | 43 | 3033 | 15 | 921 | 35 | 30 | 2 | 44 | 6896 | 22 | 68 | 22 | 8502 | 198 |
+| `wire.body` | 21 | 30 | 38 | 12 | 0 | 8 | 6 | 19 | 9 | 43 | 3033 | 15 | 921 | 35 | 30 | 2 | 44 | 7023 | 22 | 68 | 22 | 8502 | 198 |
 | `wire.bson` | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 14 | 2 | 18 | 740 | 0 | 181 | 4 | 0 | 0 | 4 | 2817 | 0 | 22 | 0 | 1178 | 0 |
 | `wire.bson_native` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 100 | 0 | 0 | 0 | 0 | 0 |
 | `wire.checksum` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 5 | 0 | 0 | 0 | 0 | 16 | 0 | 0 | 0 | 0 | 0 |
 | `wire.decimal` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 |
 | `wire.envelope` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 54 | 0 | 0 | 0 | 0 | 0 |
 | `wire.exhaust` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 0 | 13 | 0 | 0 | 0 | 0 | 13 | 0 | 0 | 0 | 0 | 0 |
-| `wire.frame` | 21 | 30 | 38 | 12 | 0 | 8 | 6 | 19 | 6 | 43 | 3033 | 15 | 921 | 35 | 30 | 2 | 44 | 6896 | 22 | 68 | 22 | 8484 | 198 |
+| `wire.frame` | 21 | 30 | 38 | 12 | 0 | 8 | 6 | 19 | 6 | 43 | 3033 | 15 | 921 | 35 | 30 | 2 | 44 | 7023 | 22 | 68 | 22 | 8484 | 198 |
 | `wire.legacy_role` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 0 |
 | `wire.legacy_tags` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 108 | 0 | 0 | 0 | 0 | 0 |
 | `wire.negotiate` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 |
@@ -187,7 +187,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 | `compact` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 2 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 5 | 4 | 7 | 4/4 |
 | `compactStructuredEncryptionData` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 5 | 1 | 1/1 |
 | `convertToCapped` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 3/3 |
-| `create` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 238 | 2 | 68 | 4 | 0 | 0 | 0 | 183 | 0 | 0 | 0 | 9 | 1 | 432 | 73 | 349 | 22/22 |
+| `create` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 238 | 2 | 68 | 4 | 0 | 0 | 0 | 185 | 0 | 0 | 0 | 9 | 1 | 434 | 73 | 349 | 22/22 |
 | `createIndexes` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 129 | 0 | 36 | 0 | 0 | 0 | 0 | 212 | 0 | 0 | 0 | 98 | 7 | 430 | 51 | 221 | 24/24 |
 | `currentOp` | partial, [deprecated 6.2](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/currentOp.txt#L21) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 15 | 0 | 0 | 0 | 0 | 0 | 14 | 1 | 0 | 4/4 |
 | `drop` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 0 | 0 | 0 | 0 | 0 | 21 | 0 | 0 | 0 | 8 | 0 | 38 | 2 | 50 | 2/2 |
@@ -297,12 +297,12 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 
 | Command | Status | certificate-users | configured | depth-hundred | depth-minimum | historical-series | log-rename | log-reopen | no-scripting | private-shutdown | rank-fusion | replica | replicated-record-ids | router | sampling | secure | secure-replica | session-store | standalone | tls-files | two-routers | two-shard-routers | two-shards | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0 | 2 | 0 | 0 | 39 | 0 | 0 | 0 | 0 | 0 | 35 | 13 | 95 | 21/21 |
+| `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0 | 2 | 0 | 0 | 42 | 0 | 0 | 0 | 0 | 0 | 38 | 13 | 95 | 21/21 |
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 28 | 0 | 5 | 0 | 0 | 0 | 0 | 89 | 0 | 0 | 0 | 18 | 1 | 130 | 8 | 200 | 10/10 |
-| `find` | partial | 6 | 3 | 14 | 4 | 0 | 0 | 0 | 8 | 1 | 9 | 587 | 3 | 97 | 2 | 0 | 0 | 6 | 1864 | 0 | 14 | 0 | 4077 | 83 | 6663 | 114 | 2117 | 22/22 |
-| `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 23 | 0 | 0 | 0 | 0 | 0 | 0 | 40 | 0 | 0 | 0 | 15 | 0 | 57 | 21 | 141 | 15/15 |
-| `insert` | partial | 2 | 1 | 8 | 4 | 0 | 0 | 0 | 7 | 1 | 9 | 333 | 1 | 101 | 2 | 0 | 0 | 1 | 1203 | 0 | 8 | 0 | 358 | 26 | 2028 | 19 | 1805 | 6/6 |
-| `update` | partial | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 58 | 0 | 6 | 1 | 0 | 0 | 0 | 230 | 0 | 4 | 0 | 423 | 1 | 712 | 10 | 462 | 16/16 |
+| `find` | partial | 6 | 3 | 14 | 4 | 0 | 0 | 0 | 8 | 1 | 9 | 587 | 3 | 97 | 2 | 0 | 0 | 6 | 1916 | 0 | 14 | 0 | 4077 | 83 | 6715 | 114 | 2117 | 22/22 |
+| `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 23 | 0 | 0 | 0 | 0 | 0 | 0 | 58 | 0 | 0 | 0 | 15 | 0 | 75 | 21 | 141 | 15/15 |
+| `insert` | partial | 2 | 1 | 8 | 4 | 0 | 0 | 0 | 7 | 1 | 9 | 333 | 1 | 101 | 2 | 0 | 0 | 1 | 1232 | 0 | 8 | 0 | 358 | 26 | 2057 | 19 | 1805 | 6/6 |
+| `update` | partial | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 58 | 0 | 6 | 1 | 0 | 0 | 0 | 253 | 0 | 4 | 0 | 423 | 1 | 735 | 10 | 462 | 16/16 |
 
 ### Replication Commands
 

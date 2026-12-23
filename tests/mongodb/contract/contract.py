@@ -76,6 +76,7 @@ from mongo80 import status_options
 from mongo80 import identity_options
 from mongo80 import collection_management, index_conversion
 from mongo80 import restricted_admin
+from mongo80 import empty_timestamps
 from mongo80 import role_resources
 from mongo80 import storage_statistics
 from mongo80 import catalog_declarations
@@ -2039,6 +2040,8 @@ def _suites():
     plans.extend(identity_wire)
     plans.extend(numbered_wire)
     plans.extend(restricted_admin_wire)
+    empty_timestamps_wire = list(empty_timestamps.histories())
+    plans.extend(empty_timestamps_wire)
     role_resources_wire = list(role_resources.histories())
     plans.extend(role_resources_wire)
     storage_statistics_wire = list(storage_statistics.histories())
@@ -2643,6 +2646,7 @@ def _suites():
             "identity-options": [*identity_options_wire, *identity_options_clients],
             "index-conversion": [*index_conversion_wire, *index_conversion_clients, converted_restart],
             "restricted-admin": [*restricted_admin_wire, *restricted_admin_clients],
+            empty_timestamps.SUITE: empty_timestamps_wire,
             role_resources.SUITE: role_resources_wire,
             storage_statistics.SUITE: storage_statistics_wire,
             catalog_declarations.SUITE: catalog_declarations_wire,

@@ -8640,6 +8640,20 @@ Derive the counts from the selected document and the write transition.
 Check the public C result separately. These observations cover one
 acknowledged command without retry or split.
 
+## Empty BSON timestamps
+
+The [empty timestamp schedules](mongo80/empty_timestamps.py) distinguish
+an explicit zero timestamp from a nonzero value, a generated timestamp
+and a zero used as an identifier. For ordinary inserts and replacements
+at the top level, omission or false initializes the empty timestamp.
+True preserves it. A modifier or pipeline assignment preserves zero for
+either choice. Include updates of existing rows and upserts in both
+single-operation commands and a bulk. For a returned generated value
+bind its exact BSON timestamp and require the same value on readback.
+The [time-series example](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/write/bypass_empty_ts_replacement_timeseries.js#L48-L69)
+preserves empty metadata and measurement timestamps even with the
+option false. Read every stored row after the metadata change.
+
 ## Multi-namespace writes
 
 For [bulkWrite](mongo80/bulk.py), let D be a vector of collections indexed
