@@ -76,6 +76,7 @@ from mongo80 import status_options
 from mongo80 import identity_options
 from mongo80 import collection_management, index_conversion
 from mongo80 import restricted_admin
+from mongo80 import child_sessions
 from mongo80 import exchange
 from mongo80 import cursor_metrics
 from mongo80 import index_replies
@@ -888,6 +889,12 @@ def validate(plans, rules, layer="wire"):
                 paired_plans = {p.name: p for p in allowed}
             if plan != paired_plans.get(plan.name):
                 raise ValueError(f"invalid two-router schedule in {plan.name}")
+        elif layer == "wire" and (plan.name.startswith(("session_select_", "child_")) or
+                                  any(key.startswith("child.") for s in plan.steps for key in s.rules)):
+            from contract_export import canonical, term
+            expected = next((p for p in child_sessions.histories() if p.name == plan.name), None)
+            if expected is None or canonical(term(plan)) != canonical(term(expected)):
+                raise ValueError(f"invalid child session in {plan.name}")
         elif plan.name.startswith(("driver-txn_router_", "driver-txn_paired_router_", "transactions-route_")) or any(
                 routed_txn.RULES.intersection(s.rules) or "observeRouter" in s.request
                 or ("routerEvents" in s.expect.fields if layer == "client" else "recoveryToken" in s.request)
@@ -2057,6 +2064,8 @@ def _suites():
     plans.extend(identity_wire)
     plans.extend(numbered_wire)
     plans.extend(restricted_admin_wire)
+    child_sessions_wire = list(child_sessions.histories())
+    plans.extend(child_sessions_wire)
     exchange_wire = list(exchange.histories())
     plans.extend(exchange_wire)
     cursor_metrics_wire = list(cursor_metrics.histories())
@@ -2680,6 +2689,7 @@ def _suites():
             "identity-options": [*identity_options_wire, *identity_options_clients],
             "index-conversion": [*index_conversion_wire, *index_conversion_clients, converted_restart],
             "restricted-admin": [*restricted_admin_wire, *restricted_admin_clients],
+            child_sessions.SUITE: child_sessions_wire,
             exchange.SUITE: exchange_wire,
             cursor_metrics.SUITE: cursor_metrics_wire,
             index_replies.SUITE: index_replies_wire,

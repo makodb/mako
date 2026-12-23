@@ -168,6 +168,7 @@ def command_line():
                                           "identity-options",
                                           "index-conversion",
                                           "restricted-admin",
+                                          "child-sessions",
                                           "exchange",
                                           "cursor-metrics",
                                           "index-replies",
