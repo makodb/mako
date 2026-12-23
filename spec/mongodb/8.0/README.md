@@ -620,6 +620,11 @@ This release declares [two deprecated cursor hints](https://github.com/mongodb/m
 that the tested build does not export. Keep them visible. Calls by
 the adapter for bookkeeping receive no coverage credit.
 
+Each linkable function now has at least one modeled call. The
+[matrix test](../../../tests/mongodb/contract/test_matrix.py) requires
+exactly the two unexported hints to remain outside the checked set.
+This counts calls, independently of the verdicts on their behavior.
+
 The [library suite](mongo80/library.py) checks each process-wide
 registration in a new process. It tests handler context and stdout
 and stderr routing, trace settings, entropy readiness, stream file
@@ -1934,6 +1939,25 @@ failure. During automatic decryption, the pinned library requests
 credentials after the application read and before any key lookup.
 Further checks contrast disabled expiry with a one millisecond lifetime
 and require the corresponding key reads on a separate client.
+
+[Pooled decryption](mongo80/qe_pools.py) holds two application
+clients concurrently and issues their reads in sequence. It checks
+the origin of every started command, the first vault lookup, reuse
+of the key and implicit session, and the exact set of session IDs
+closed by each pool. The same history runs with a shared pool and
+a separate key pool. The negative cases distinguish an incompatible
+vault handle from duplicate enablement.
+
+[Connection callback checks](mongo80/qe_connect.py) use a fixed
+KMIP loopback address with a callback that always returns null.
+The adapter requires that callback to be installed before accepting
+the fixture. It creates no stream. Both option setters must retain
+a copy after the caller destroys its handle. The checks require
+host, port, context identity and the error setter's null result
+on paths using that setter. The pinned library excludes KMIP from
+transport retries. Check one invocation and an unchanged vault or
+document. These checks make no claim about a successful KMIP
+connection or credentials.
 
 ### Conditional case audit
 

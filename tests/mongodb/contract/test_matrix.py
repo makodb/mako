@@ -55,7 +55,10 @@ class MatrixTests(unittest.TestCase):
             elif local:
                 self.assertEqual(row["selection"], "local")
         self.assertEqual(rows["mongoc_log"]["selection"], "local")
-        self.assertEqual(rows["mongoc_cursor_get_hint"]["selection"], "declaration-only")
+        missing = {name: row["selection"] for name, row in rows.items()
+                   if row["selection"] not in ("local", "deployment")}
+        self.assertEqual(missing, {"mongoc_cursor_get_hint": "declaration-only",
+                                   "mongoc_cursor_set_hint": "declaration-only"})
         item = dict(rows["mongoc_cursor_get_hint"], calls={"standalone": 1})
         with self.assertRaisesRegex(ValueError, "declaration-only"):
             matrix.annotate_functions({item["name"]: item}, self.report["driverLocal"])

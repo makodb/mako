@@ -1,5 +1,5 @@
 /* Private ClientEncryption histories, one program per process.
- * The only KMS provider accepted by this adapter is the local provider. */
+ * KMS is local except for a loopback fixture whose callback always refuses. */
 #include "driver.h"
 #include <stdlib.h>
 #include <string.h>
@@ -13,8 +13,88 @@ static mongoc_client_encryption_encrypt_opts_t *encrypt_opts;
 static mongoc_client_encryption_encrypt_range_opts_t *range_opts;
 static mongoc_client_encryption_rewrap_many_datakey_result_t *rewrap;
 
+bool monitor_vault_pool(mongoc_client_pool_t *pool, void *monitor, bool keys);
+static mongoc_client_pool_t *application_pool, *key_pool;
+static mongoc_client_t *borrowed[2];
+
+/* This fixture exercises the callback before any transport exists. It cannot create a stream. */
+#define PARAMS "mongoc_kms_connect_callback_params_"
+static struct {
+    mongoc_kms_connect_callback_t *handle;
+    enum { DETAIL, DEFAULT_MESSAGE, NO_ERROR } mode;
+    bool installed, configured;
+    uint32_t count;
+    bson_t *calls;
+} connection;
+
+static mongoc_stream_t *decline(mongoc_kms_connect_callback_params_t *params) {
+    bson_t row = BSON_INITIALIZER;
+    const char *host = mongoc_kms_connect_callback_params_get_host(params);
+    BSON_APPEND_UTF8(&row, PARAMS "get_host", host ? host : "");
+    BSON_APPEND_INT32(&row, PARAMS "get_port", mongoc_kms_connect_callback_params_get_port(params));
+    BSON_APPEND_BOOL(&row, PARAMS "get_user_data", mongoc_kms_connect_callback_params_get_user_data(params) == &connection);
+    if (connection.mode != NO_ERROR) {
+        const char *reason = connection.mode == DETAIL ? "declined by fixture" : NULL;
+        mongoc_stream_t *result = mongoc_kms_connect_callback_params_set_error(params, reason);
+        BSON_APPEND_BOOL(&row, PARAMS "set_error", result == NULL);
+    }
+    if (!connection.calls) exit(2);
+    append_doc(connection.calls, connection.count++, &row);
+    bson_destroy(&row);
+    return NULL;
+}
+#undef PARAMS
+
+static void connect_option(const bson_t *req, bson_t *out) {
+    const char *api = text(req, "api");
+    if ((!automatic && !options) || encryption || connection.configured) exit(2);
+    if (!strcmp(api, "mongoc_kms_connect_callback_new_with_user_data")) {
+        if (connection.handle || connection.calls) exit(2);
+        const char *mode = text(req, "behavior");
+        if (!strcmp(mode, "detail")) connection.mode = DETAIL;
+        else if (!strcmp(mode, "default")) connection.mode = DEFAULT_MESSAGE;
+        else if (!strcmp(mode, "silent")) connection.mode = NO_ERROR;
+        else exit(2);
+        connection.calls = bson_new();
+        connection.handle = mongoc_kms_connect_callback_new_with_user_data(decline, &connection);
+        BSON_APPEND_BOOL(out, "success", connection.handle != NULL);
+        return;
+    }
+    if (!connection.handle) exit(2);
+    if (!strcmp(api, "mongoc_kms_connect_callback_destroy") && connection.installed) {
+        mongoc_kms_connect_callback_destroy(connection.handle);
+        connection.handle = NULL;
+    } else if (automatic && !strcmp(api, "mongoc_auto_encryption_opts_set_kms_connect_callback")) {
+        mongoc_auto_encryption_opts_set_kms_connect_callback(automatic, connection.handle);
+        connection.installed = true;
+    } else if (options && !strcmp(api, "mongoc_client_encryption_opts_set_kms_connect_callback")) {
+        mongoc_client_encryption_opts_set_kms_connect_callback(options, connection.handle);
+        connection.installed = true;
+    } else exit(2);
+    BSON_APPEND_BOOL(out, "success", true);
+}
+
+static void declined_kmip(const bson_t *req) {
+    if (!connection.installed || connection.configured || connection.handle || !connection.calls) exit(2);
+    bson_t providers, kmip;
+    subdoc(req, "providers", &providers);
+    subdoc(&providers, "kmip", &kmip);
+    if (bson_count_keys(&providers) != 1 || bson_count_keys(&kmip) != 1 ||
+        strcmp(text(&kmip, "endpoint"), "127.0.0.1:1")) exit(2);
+    if (automatic) mongoc_auto_encryption_opts_set_kms_providers(automatic, &providers);
+    else mongoc_client_encryption_opts_set_kms_providers(options, &providers);
+    connection.configured = true;
+    bson_destroy(&kmip);
+    bson_destroy(&providers);
+}
+
+static bool options_closed(void) {
+    return !automatic && !options && !encryption && !datakey && !encrypt_opts && !range_opts && !rewrap &&
+           !connection.handle && !connection.calls;
+}
+
 bool vault_closed(void) {
-    return !automatic && !options && !encryption && !datakey && !encrypt_opts && !range_opts && !rewrap;
+    return options_closed() && !application_pool && !key_pool && !borrowed[0] && !borrowed[1];
 }
 
 static bool local_name(const char *name) {
@@ -78,6 +158,12 @@ static void install_provider(const bson_t *req) {
 }
 
 void vault_observe(const bson_t *req, bson_t *out) {
+    if (bson_has_field(req, "observeConnection")) {
+        if (!connection.configured || !connection.calls) exit(2);
+        BSON_APPEND_ARRAY(out, "kmsCalls", connection.calls);
+        bson_destroy(connection.calls);
+        connection.calls = NULL;
+    }
     if (!bson_has_field(req, "observeCredentials")) return;
     bson_t data;
     BSON_APPEND_DOCUMENT_BEGIN(out, "credentials", &data);
@@ -97,7 +183,11 @@ static void empty_tls(const bson_t *req) {
     bson_destroy(&tls);
 }
 
-static void local_provider(const bson_t *req) {
+static void providers_option(const bson_t *req) {
+    if (bson_has_field(req, "declineConnection")) {
+        declined_kmip(req);
+        return;
+    }
     bson_t providers;
     bson_iter_t entry;
     subdoc(req, "providers", &providers);
@@ -124,6 +214,63 @@ static void local_provider(const bson_t *req) {
     bson_destroy(&providers);
 }
 
+static mongoc_client_pool_t **pool_for(const bson_t *req) {
+    const char *owner = text(req, "qePool");
+    if (!strcmp(owner, "application")) return &application_pool;
+    if (!strcmp(owner, "vault")) return &key_pool;
+    exit(2);
+}
+
+static mongoc_client_t **borrower(const bson_t *req) {
+    int32_t slot = integer(req, "borrower");
+    if (slot < 0 || slot >= 2) exit(2);
+    return &borrowed[slot];
+}
+
+/* Both pools use the fixture URI. The key pool must be destroyed last. */
+static void pool_operation(mongoc_client_t *client, void *monitor, const bson_t *req, bson_t *out) {
+    const char *api = text(req, "api");
+    mongoc_client_pool_t **pool = pool_for(req);
+    bson_error_t error = {0};
+    bool ok = true;
+    if (!options_closed()) exit(2);
+    if (!strcmp(api, "mongoc_client_pool_new_with_error")) {
+        if (*pool) exit(2);
+        *pool = mongoc_client_pool_new_with_error(mongoc_client_get_uri(client), &error);
+        ok = *pool && mongoc_client_pool_set_error_api(*pool, MONGOC_ERROR_API_VERSION_2) &&
+             monitor_vault_pool(*pool, monitor, pool == &key_pool);
+    } else if (!*pool) {
+        exit(2);
+    } else if (!strcmp(api, "mongoc_client_pool_destroy")) {
+        if (borrowed[0] || borrowed[1] || (pool == &key_pool && application_pool)) exit(2);
+        mongoc_client_pool_destroy(*pool);
+        *pool = NULL;
+    } else {
+        if (pool != &application_pool) exit(2);
+        mongoc_client_t **handle = borrower(req);
+        if (!strcmp(api, "mongoc_client_pool_pop")) {
+            if (*handle) exit(2);
+            *handle = mongoc_client_pool_pop(*pool);
+            ok = *handle != NULL;
+        } else if (!*handle) {
+            exit(2);
+        } else if (!strcmp(api, "mongoc_client_pool_push")) {
+            mongoc_client_pool_push(*pool, *handle);
+            *handle = NULL;
+        } else if (!strcmp(api, "mongoc_collection_find_with_opts")) {
+            bson_t filter;
+            subdoc(req, "filter", &filter);
+            mongoc_collection_t *coll =
+                mongoc_client_get_collection(*handle, text(req, "database"), text(req, "collection"));
+            ok = drain(mongoc_collection_find_with_opts(coll, &filter, NULL, NULL), out, &error);
+            mongoc_collection_destroy(coll);
+            bson_destroy(&filter);
+        } else exit(2);
+    }
+    BSON_APPEND_BOOL(out, "success", ok);
+    if (!ok) BSON_APPEND_INT32(out, "error", (int32_t)error.code);
+}
+
 static void invoke_queryable(mongoc_client_t *client, mongoc_client_t *vault, const bson_t *req, bson_t *out) {
     const char *api = text(req, "api");
     bson_error_t error = {0};
@@ -134,16 +281,19 @@ static void invoke_queryable(mongoc_client_t *client, mongoc_client_t *vault, co
         if (integer(req, "usec") != 50000) exit(2);
         mongoc_usleep_default_impl(50000, NULL);
     } else if (!automatic) {
-        if (strcmp(api, "mongoc_auto_encryption_opts_new") || !vault_closed()) exit(2);
+        if (strcmp(api, "mongoc_auto_encryption_opts_new") || !options_closed()) exit(2);
         automatic = mongoc_auto_encryption_opts_new();
         ok = automatic != NULL;
     } else if (!strcmp(api, "mongoc_auto_encryption_opts_set_keyvault_namespace")) {
         mongoc_auto_encryption_opts_set_keyvault_namespace(automatic, text(req, "database"), text(req, "collection"));
     } else if (!strcmp(api, "mongoc_auto_encryption_opts_set_kms_providers")) {
-        local_provider(req);
+        providers_option(req);
     } else if (!strcmp(api, "mongoc_auto_encryption_opts_set_keyvault_client")) {
         if (!vault || client == vault || integer(req, "slot") != 1) exit(2);
         mongoc_auto_encryption_opts_set_keyvault_client(automatic, vault);
+    } else if (!strcmp(api, "mongoc_auto_encryption_opts_set_keyvault_client_pool")) {
+        if (!key_pool) exit(2);
+        mongoc_auto_encryption_opts_set_keyvault_client_pool(automatic, key_pool);
     } else if (!strcmp(api, "mongoc_auto_encryption_opts_set_key_expiration")) {
         int32_t expiry = integer(req, "keyExpirationMS");
         if (expiry < 0) exit(2);
@@ -184,6 +334,8 @@ static void invoke_queryable(mongoc_client_t *client, mongoc_client_t *vault, co
         bson_destroy(&fields);
     } else if (!strcmp(api, "mongoc_client_enable_auto_encryption") && bypass) {
         ok = mongoc_client_enable_auto_encryption(client, automatic, &error);
+    } else if (!strcmp(api, "mongoc_client_pool_enable_auto_encryption") && bypass && application_pool) {
+        ok = mongoc_client_pool_enable_auto_encryption(application_pool, automatic, &error);
     } else if (!strcmp(api, "mongoc_auto_encryption_opts_destroy")) {
         mongoc_auto_encryption_opts_destroy(automatic);
         automatic = NULL;
@@ -192,7 +344,14 @@ static void invoke_queryable(mongoc_client_t *client, mongoc_client_t *vault, co
         exit(2);
     }
     BSON_APPEND_BOOL(out, "success", ok);
-    if (!ok) BSON_APPEND_INT32(out, "error", (int32_t) error.code);
+    if (!ok) {
+        BSON_APPEND_INT32(out, "error", (int32_t)error.code);
+        BSON_APPEND_BOOL(out, "invalidArg", error.domain == MONGOC_ERROR_CLIENT &&
+                                           error.code == MONGOC_ERROR_CLIENT_INVALID_ENCRYPTION_ARG);
+        BSON_APPEND_BOOL(out, "invalidState", error.domain == MONGOC_ERROR_CLIENT &&
+                                             error.code == MONGOC_ERROR_CLIENT_INVALID_ENCRYPTION_STATE);
+        BSON_APPEND_UTF8(out, "message", error.message);
+    }
 }
 
 static void key_names(const bson_t *req) {
@@ -379,7 +538,15 @@ static bool create_encrypted(mongoc_client_t *client, const bson_t *req, bson_t 
     return ok;
 }
 
-void invoke_vault(mongoc_client_t *client, mongoc_client_t *vault, const bson_t *req, bson_t *out) {
+void invoke_vault(mongoc_client_t *client, mongoc_client_t *vault, void *monitor, const bson_t *req, bson_t *out) {
+    if (bson_has_field(req, "connectOption")) {
+        connect_option(req, out);
+        return;
+    }
+    if (bson_has_field(req, "qePool") && bson_has_field(req, "queryable")) {
+        pool_operation(client, monitor, req, out);
+        return;
+    }
     if (bson_has_field(req, "queryable")) {
         invoke_queryable(client, vault, req, out);
         return;
@@ -409,7 +576,7 @@ void invoke_vault(mongoc_client_t *client, mongoc_client_t *vault, const bson_t 
         } else if (!strcmp(method, "opts_set_keyvault_namespace")) {
             mongoc_client_encryption_opts_set_keyvault_namespace(options, text(req, "database"), text(req, "collection"));
         } else if (!strcmp(method, "opts_set_kms_providers")) {
-            local_provider(req);
+            providers_option(req);
         } else if (!strcmp(method, "opts_set_kms_credential_provider_callback")) {
             install_provider(req);
         } else if (!strcmp(method, "opts_set_tls_opts")) {
@@ -437,6 +604,7 @@ void invoke_vault(mongoc_client_t *client, mongoc_client_t *vault, const bson_t 
         if (!strcmp(method, "datakey_opts_set_masterkey")) {
             bson_t master;
             subdoc(req, "masterKey", &master);
+            if (connection.configured && (bson_count_keys(&master) != 1 || strcmp(text(&master, "keyId"), "1"))) exit(2);
             mongoc_client_encryption_datakey_opts_set_masterkey(datakey, &master);
             bson_destroy(&master);
         } else if (!strcmp(method, "datakey_opts_set_keyaltnames")) {
@@ -449,7 +617,7 @@ void invoke_vault(mongoc_client_t *client, mongoc_client_t *vault, const bson_t 
                                                                   value->value.v_binary.data_len);
         } else if (!strcmp(method, "create_datakey")) {
             const char *label = text(req, "provider");
-            if (!local_name(label)) exit(2);
+            if (connection.configured ? strcmp(label, "kmip") != 0 : !local_name(label)) exit(2);
             bson_value_t id = {0};
             ok = mongoc_client_encryption_create_datakey(encryption, label, datakey, &id, &error);
             if (ok) BSON_APPEND_VALUE(out, "id", &id);
@@ -478,5 +646,9 @@ void invoke_vault(mongoc_client_t *client, mongoc_client_t *vault, const bson_t 
         BSON_APPEND_INT32(out, "error", (int32_t) error.code);
         BSON_APPEND_BOOL(out, "clientEncryptionError", error.domain == MONGOC_ERROR_CLIENT_SIDE_ENCRYPTION);
         if (bson_has_field(req, "observeEncryptionError")) BSON_APPEND_UTF8(out, "message", error.message);
+        if (bson_has_field(req, "observeConnection")) {
+            BSON_APPEND_BOOL(out, "streamConnect", error.domain == MONGOC_ERROR_STREAM &&
+                                                   error.code == MONGOC_ERROR_STREAM_CONNECT);
+        }
     }
 }

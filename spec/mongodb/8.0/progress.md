@@ -8277,6 +8277,22 @@ the absence of a vault lookup on all four automatic failures. Both
 hash seeds agreed on 5,333 histories. All 2,046 offline tests passed.
 The public function ledger now covers 759 of 767 callable declarations.
 
+### Public driver call coverage
+
+Two independent hash seeds agreed on 5,344 histories for contract
+`58cac598b095e8f8`. All 2,050 offline checks passed. On a private
+8.0.38 replica, five pool programs passed 92 steps. Their command
+events distinguish the pool that actually issued each find and
+endSessions. Six refusing connection callback histories passed 99
+steps, including explicit and automatic paths, with no KMS stream.
+
+The matrix now has 633 declarations selected by deployment programs
+and 134 additional ones in isolated programs. This covers all 767
+linkable public functions. The test rejects a missing selection and
+checks the two unexported cursor hints separately. This milestone
+does not establish that every call passed, that every argument has
+been exercised or that a separate KMS service is compatible.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

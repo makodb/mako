@@ -113,6 +113,8 @@ def histories():
 
 
 def getters(step):
+    for invocation in step.expect.fields.get("kmsCalls", ()):
+        yield from invocation
     for event in step.expect.fields.get("oidcCallbacks", ()):
         yield from event["calls"]
     for event in step.expect.fields.get("discovery", ()):

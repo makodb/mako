@@ -4,7 +4,7 @@
 #include "driver.h"
 #ifdef MONGODB_ENCRYPTION_ADAPTER
 bool vault_closed(void);
-void invoke_vault(mongoc_client_t *client, mongoc_client_t *vault, const bson_t *req, bson_t *out);
+void invoke_vault(mongoc_client_t *client, mongoc_client_t *vault, void *monitor, const bson_t *req, bson_t *out);
 void vault_observe(const bson_t *req, bson_t *out);
 #endif
 #include <stdio.h>
@@ -45,7 +45,7 @@ static void driver_log(mongoc_log_level_t level, const char *domain, const char 
     fprintf(stderr, "%s %s: %s\n", mongoc_log_level_str(level), domain, message);
 }
 
-static void append_doc(bson_t *array, uint32_t index, const bson_t *doc) {
+void append_doc(bson_t *array, uint32_t index, const bson_t *doc) {
     char buffer[16];
     const char *key;
     bson_uint32_to_string(index, &key, buffer, sizeof buffer);
@@ -96,7 +96,7 @@ static void failed(const mongoc_apm_command_failed_t *event) {
             mongoc_apm_command_failed_get_server_id(event), mongoc_apm_command_failed_get_reply(event), event);
 }
 
-static void started(const mongoc_apm_command_started_t *event) {
+static void record_started(const mongoc_apm_command_started_t *event, const char *pool) {
     monitor_t *monitor = mongoc_apm_command_started_get_context(event);
     attempt(monitor, "started", mongoc_apm_command_started_get_command_name(event),
             mongoc_apm_command_started_get_request_id(event), mongoc_apm_command_started_get_server_id(event), NULL, NULL);
@@ -105,6 +105,7 @@ static void started(const mongoc_apm_command_started_t *event) {
         BSON_APPEND_UTF8(&row, "name", mongoc_apm_command_started_get_command_name(event));
         BSON_APPEND_UTF8(&row, "database", mongoc_apm_command_started_get_database_name(event));
         BSON_APPEND_DOCUMENT(&row, "command", mongoc_apm_command_started_get_command(event));
+        if (pool) BSON_APPEND_UTF8(&row, "pool", pool);
         if (monitor->selected) {
             BSON_APPEND_INT64(&row, "server", mongoc_apm_command_started_get_server_id(event));
         }
@@ -116,6 +117,28 @@ static void started(const mongoc_apm_command_started_t *event) {
         bson_destroy(&row);
     }
 }
+
+static void started(const mongoc_apm_command_started_t *event) {
+    record_started(event, NULL);
+}
+
+#ifdef MONGODB_ENCRYPTION_ADAPTER
+static void application_started(const mongoc_apm_command_started_t *event) {
+    record_started(event, "application");
+}
+
+static void key_started(const mongoc_apm_command_started_t *event) {
+    record_started(event, "vault");
+}
+
+bool monitor_vault_pool(mongoc_client_pool_t *pool, void *monitor, bool keys) {
+    mongoc_apm_callbacks_t *callbacks = mongoc_apm_callbacks_new();
+    mongoc_apm_set_command_started_cb(callbacks, keys ? key_started : application_started);
+    bool ok = mongoc_client_pool_set_apm_callbacks(pool, callbacks, monitor);
+    mongoc_apm_callbacks_destroy(callbacks);
+    return ok;
+}
+#endif
 
 static void cursor_metadata(const bson_t *reply, bson_t *fields) {
     bson_iter_t it, cursor;
@@ -690,6 +713,10 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
         if (bson_has_field(req, "observeEncryptionError")) {
             BSON_APPEND_BOOL(&issue, "clientEncryptionError", error.domain == MONGOC_ERROR_CLIENT_SIDE_ENCRYPTION);
         }
+        if (bson_has_field(req, "observeConnection")) {
+            BSON_APPEND_BOOL(&issue, "streamConnect", error.domain == MONGOC_ERROR_STREAM &&
+                                                      error.code == MONGOC_ERROR_STREAM_CONNECT);
+        }
         if (bson_has_field(req, "oidcCheck")) {
             BSON_APPEND_BOOL(&issue, "clientAuthenticate", error.domain == MONGOC_ERROR_CLIENT &&
                                                          error.code == MONGOC_ERROR_CLIENT_AUTHENTICATE);
@@ -1179,7 +1206,7 @@ int main(int argc, char **argv) {
         } else if (bson_has_field(req, "vault") || bson_has_field(req, "queryable")) {
             if (pooled || actor->session || (actor != actors && (actor != actors + 1 ||
                 !bson_has_field(req, "vault") || bson_has_field(req, "queryable")))) return 2;
-            invoke_vault(actor->client, actors[1].client, req, &result);
+            invoke_vault(actor->client, actors[1].client, &monitor, req, &result);
 #endif
         } else if (bson_has_field(req, "bulkHandle")) {
             invoke_bulk_handle(actor->client, actor->session, actor->descriptions.id, &actor->bulk, req, &result);

@@ -4,6 +4,8 @@
 #include <mongoc/mongoc.h>
 #include <stdio.h>
 
+void append_doc(bson_t *array, uint32_t index, const bson_t *doc);
+
 typedef struct {
     mongoc_apm_callbacks_t *table;
     const mongoc_host_list_t *host;

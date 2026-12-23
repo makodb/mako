@@ -111,7 +111,13 @@ For each failed obligation, record the controlling source, applicable
 profile and whether the failure interrupted any later observations.
 Count only checked steps. Keep diagnostic follow-ups outside the verdict.
 
-On contract `7495e3a046162f25`, all 910 ordinary 8.0 candidates and 148 conditional
+The [C driver inventory](../../spec/mongodb/8.0/README.md#public-c-declarations)
+now has calls for all 767 linkable public declarations. Deployment
+checks select 633 and isolated checks select the other 134. Two
+deprecated hints remain in the headers without symbols. Track
+argument forms and results separately from those counts.
+
+On contract `58cac598b095e8f8`, all 910 ordinary 8.0 candidates and 148 conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
@@ -123,6 +129,7 @@ uses an independent build of the C driver with a local key provider.
 The six [OIDC programs](../../spec/mongodb/8.0/README.md#oidc-protocol)
 use a local identity fixture. MongoDB supplies application replies and
 actual one-shot errors. Enterprise authentication remains unvalidated.
+[Source contracts](../../spec/mongodb/8.0/README.md#conditional-case-audit)
 account for the other 375 conditional cases and their 1,616 assertion
 sites. Of these cases, 279 have local counterparts and 16 others
 have separate controls for specific operations. The original provider

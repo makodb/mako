@@ -928,6 +928,8 @@ def validate(plans, rules, layer="wire"):
                 encrypted = {p.name: p for p in choices}
             if not same_pattern(plan, encrypted.get(plan.name)):
                 raise ValueError("unregistered Queryable Encryption program")
+            if layer == "client" and any(key not in exports for s in plan.steps for key in apm.getters(s)):
+                raise ValueError(f"unknown encryption callback call in {plan.name}")
         watch = layer == "client" and not (catalog_txn or count_view or qe) and (plan.name.startswith("driver-stream_published_")
                                        or any(watch_rules.intersection(s.rules)
                                               or {"iterateWatch", "watchFault", "observeResume",
@@ -1076,7 +1078,7 @@ def validate(plans, rules, layer="wire"):
                                                    pool_settings.PoolHistory,
                                                    runner_cases.Program, runner_sensitive.Program)) or any(
                 s.request["api"].startswith("mongoc_apm_") or s.request["api"] == apm.INSTALL
-                or s.request["api"].startswith(selection_logs.POOL) or "secondaryTag" in s.request
+                or (not qe and s.request["api"].startswith(selection_logs.POOL)) or "secondaryTag" in s.request
                 or "oidcCallbacks" in s.expect.fields
                 or "selectionCheck" in s.request or "poolSlot" in s.request
                 or "observeLifecycle" in s.request

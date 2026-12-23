@@ -26,6 +26,7 @@ FAIL_COMMAND = "wiki/The-failCommand-fail-point.md"
 CRYPT_SOURCES = ("libmongocrypt/src/mongocrypt-ctx-decrypt.c",
                  "libmongocrypt/src/mongocrypt-ctx-encrypt.c",
                  "libmongocrypt/src/mongocrypt-ctx.c",
+                 "libmongocrypt/src/mongocrypt-kms-ctx.c",
                  "libmongocrypt/test/test-mongocrypt-ctx-encrypt.c")
 RELEASE_FILE = re.compile(r"release/(?:src/mongo/[\w./-]+\.idl|jstests/[\w./-]+\.(?:js|json)"
                           r"|src/mongo/(?:[\w-]+/)*[\w-]+_test\.cpp|src/mongo/bson/bson_depth\.h"
