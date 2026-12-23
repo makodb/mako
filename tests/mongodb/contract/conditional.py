@@ -9,6 +9,7 @@ from collections import Counter
 import json
 
 import published_classic
+import published_classic_crud
 import published_classic_predicates
 import published_classic_types
 import published_kms
@@ -37,6 +38,7 @@ def models(inputs, vault_inputs, root=None):
     yield from published_classic.cases(inputs, root)
     yield from published_classic_types.cases(inputs, root)
     yield from published_classic_predicates.cases(inputs, root)
+    yield from published_classic_crud.cases(inputs, root)
 
 
 def key(row):

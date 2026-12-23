@@ -1900,4 +1900,12 @@ encrypted documents check only the server's part of 16 cases. They do
 not cover automatic query analysis. The non-array update checks BadValue
 against the 8.0 update unit test. The automatic test keeps its own text.
 
+The [classic encryption CRUD model](mongo80/classic_crud.py) defines
+plaintext state changes. [Local histories](mongo80/classic_live.py)
+bind explicitly encrypted values and use automatic decryption. They
+compare command events and the decrypted state, then require the
+corresponding stored BSON through a separate client. The source
+contracts preserve automatic analysis and the original provider where
+required.
+
 For the current milestone record see [progress](progress.md).

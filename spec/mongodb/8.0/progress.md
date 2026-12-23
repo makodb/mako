@@ -8173,6 +8173,24 @@ All 2,024 offline tests passed, and MongoDB 8.0.38 passed all 230
 histories and 4,126 steps of the queryable profile including setup.
 Two hash seeds reproduced 5,251 distinct histories.
 
+### Classic encrypted CRUD
+
+Contract `d8ee13249177d518` adds 36 source cases with 169 assertion
+sites. It now specifies 359 of 375 conditional cases and 1,563 of
+their 1,616 sites. The public cases include 274 with an explicit
+local counterpart. The two bypass examples have identical options
+despite their different descriptions. Both refer to the same local
+history. An extra program explicitly supplies a schema map.
+
+The two manifest builds agreed on all 5,277 histories. Four focused
+unit tests and all 26 new histories (782 steps) passed with the
+pinned driver and Community 8.0.38. The checks include a three-command
+ordered bulk, cold key lookups, one getMore, findAndModify preimages,
+raw storage following updates and one missing-key rejection. The
+strict registration check covers the complete encrypted program,
+including its bulk handle lifetime. Automatic analysis errors keep
+their original prerequisites.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

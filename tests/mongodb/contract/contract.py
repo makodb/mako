@@ -1184,7 +1184,7 @@ def validate(plans, rules, layer="wire"):
                 for s in plan.steps):
             if plan not in bulk_handles.histories() and plan not in update_cases():
                 raise ValueError(f"invalid bulk handle lifetime in {plan.name}")
-        elif layer == "client" and any("client.collection_choice" in s.rules or
+        elif layer == "client" and not qe and any("client.collection_choice" in s.rules or
                                        s.request["api"] == collection_bulk.CREATE or
                                        s.request["api"].startswith(collection_bulk.PREFIX) for s in plan.steps):
             if batches is None:
