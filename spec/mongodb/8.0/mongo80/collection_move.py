@@ -47,10 +47,15 @@ def inspect(m, shard):
         m.steps.append(replace(step, rules=(*routing.WIRE, "transfer.data")))
 
 
-def move(*, cancel=False, restart=False):
+def move(*, cancel=False, restart=False, admission=False):
+    from .admission import router_options
     if cancel and restart:
         raise ValueError("restart follows completed placement")
     name = "move_cancel" if cancel else "move_restart" if restart else "move_complete"
+    if admission:
+        if not cancel:
+            raise ValueError("admission requires the private cancellation schedule")
+        name = "admit_move"
     db = "route_" + name
     primary, select = owners.assignment(db, routing.SHARD)
     recipient = owners.SHARD
@@ -68,14 +73,19 @@ def move(*, cancel=False, restart=False):
         before = Bind("startMove", Kind.WALL_TIME)
         delay = WallDelay(Ref(before.name, Kind.WALL_TIME), redistribution.FIVE_MINUTES_MS)
         m.steps.append(routing.admin("transfer.clock", {"hello": 1}, ok(msg="isdbgrid", localTime=before)))
+    command = {"moveCollection": ns, "toShard": recipient}
+    if admission:
+        m.steps.extend(router_options(command))
     start = len(m.steps)
     m.steps.append(active(ns))
     mutation(m, {"insert": m.collection, "documents": [{"_id": 8, "v": 80, "label": "live"}]}, live=True)
     mutation(m, {"update": m.collection, "updates": [{"q": {"_id": 1}, "u": {"$inc": {"v": 1}}}]}, live=True)
     mutation(m, {"delete": m.collection, "deletes": [{"q": {"_id": 5}, "limit": 1}]}, live=True)
-    command = {"moveCollection": ns, "toShard": recipient}
     if cancel:
-        m.steps.append(routing.admin("transfer.abort", {"abortMoveCollection": ns}, ok()))
+        stop = {"abortMoveCollection": ns}
+        if admission:
+            m.steps.extend(router_options(stop))
+        m.steps.append(routing.admin("transfer.abort", stop, ok()))
         result = routing.admin("transfer.canceled", command, fail())
     else:
         result = routing.admin("transfer.submit", command, ok())

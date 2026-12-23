@@ -8414,6 +8414,25 @@ Three scheduled steps remained unchecked after failures. See the
 reproduction and source disagreements. No result for this digest
 supersedes validation of later revisions.
 
+### Every active command has a rejection
+
+Contract `5143dc68f3956caf` has 5,413 distinct histories. The matrix
+requires a command error for all 158 current command pages and both
+a success and an error for 153. The remaining cases retain their
+exit, cleanup or Enterprise prerequisites. Requiring one rejection
+does not establish precedence or all invalid transitions.
+
+MongoDB passed 15/15 scheduled histories and 253/253 steps after
+2,083 offline tests. The new histories inspect direct and inherited
+permissions and user metadata after graph cycles, invalid edits and
+no-ops. They also check anonymous removals, three invalid names for
+capped conversion and strict API checks on diagnostics and routing.
+The four movement schedules check separate strict API and write
+concern errors before submission and again during the active operation.
+The original decision must still complete, with subsequent data
+and placement checks. This brings unsupported write concern checks
+to 85/107 commands. The run took 303 seconds including a real commit.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

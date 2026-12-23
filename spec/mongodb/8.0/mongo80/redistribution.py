@@ -50,9 +50,10 @@ def observe(namespace, key):
     return replace(live, pending=cursor([]))
 
 
-def overlap(action):
+def overlap(action, *, admission=False):
+    from .admission import router_options
     require(action in ("commit", "abort", "redistribute"), "private resharding schedule")
-    p = Refinement("reshape_" + action)
+    p = Refinement(("admit_" if admission else "reshape_") + action)
     steps = p.m.steps
     steps.append(toggle(False))
     body = command(p, same=action == "redistribute")
@@ -60,10 +61,14 @@ def overlap(action):
     if action == "commit":
         body.update(numSamplesPerChunk=1, collation=SIMPLE, zones=[])
     # The command is dispatched on its own socket before observation.
+    if admission:
+        steps.extend(router_options(body))
     start = len(steps)
     steps.append(observe(p.ns, body["key"]))
     p.insert((4, 15))
     decision = "abortReshardCollection" if cancel else "commitReshardCollection"
+    if admission:
+        steps.extend(router_options({decision: p.ns}))
     steps.append(admin("reshape.abort" if cancel else "reshape.commit", {decision: p.ns}, ok()))
     result = admin("reshape.cancelled" if cancel else "reshape.replace", body, fail() if cancel else ok())
     if action == "redistribute":
@@ -139,17 +144,24 @@ def local_request(ns):
     return replace(step, pending=cursor([]))
 
 
-def stop_unshard():
-    p = Refinement("unshard_stop")
+def stop_unshard(*, admission=False):
+    from .admission import router_options
+    p = Refinement("admit_unshard" if admission else "unshard_stop")
     steps = p.m.steps
     steps.append(toggle(False))
+    body = {"unshardCollection": p.ns, "toShard": SHARD}
+    if admission:
+        steps.extend(router_options(body))
     start = len(steps)
     steps.append(local_request(p.ns))
     for name in ("abortMoveCollection", "abortUnshardCollection"):
         steps.append(Step((*WIRE, "reshape.stop_scope"), {name: p.ns, "$db": p.db}, fail()))
     p.insert((4, 15))
-    steps.append(admin("reshape.stop", {"abortUnshardCollection": p.ns}, ok()))
-    original = admin("reshape.stopped", {"unshardCollection": p.ns, "toShard": SHARD}, fail())
+    stop = {"abortUnshardCollection": p.ns}
+    if admission:
+        steps.extend(router_options(stop))
+    steps.append(admin("reshape.stop", stop, ok()))
+    original = admin("reshape.stopped", body, fail())
     steps.append(replace(original, start_before=len(steps) - start))
     steps.append(toggle(True))
     p.indexes()

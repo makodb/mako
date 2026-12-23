@@ -177,6 +177,12 @@ def markdown(report):
     if stats['rejection only'] or stats['no required success']:
         yield (f"Rejection cases alone cover {stats['rejection only']} pages. "
                f"Other checks without a required success cover {stats['no required success']}.")
+    active = [r for r in rows.values() if not r["removed"]]
+    errors = sum(bool(r["outcomes"].get("error")) for r in active)
+    both = sum(bool(r["outcomes"].get("error") and r["outcomes"].get("ok")) for r in active)
+    yield (f"Of {len(active)} active commands, {errors} have a required command error and {both} have both "
+           "a required success and a required error. Item errors, command alternatives with a success "
+           "branch and client-side rejections do not establish a command error.")
     yield "No command is certified complete."
     yield ""
     release = report["declarations"]

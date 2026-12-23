@@ -120,7 +120,7 @@ from mongo80 import oidc, queryable
 from mongo80 import record_replication
 from mongo80 import member_discovery
 from mongo80 import index_progress
-from mongo80 import concern_options, concern_rejections, oplog_replay
+from mongo80 import admission, concern_options, concern_rejections, oplog_replay
 from mongo80 import collection_guards
 from mongo80 import analysis_command, shard_analysis
 from mongo80 import address_rules
@@ -582,7 +582,7 @@ def paired_schedules(layer):
     """Regenerate the permitted schedules once independently of the submitted plans."""
     if layer == "wire":
         return (*owners.histories(), owners.recovery(), *dedicated.histories(), *dedicated.recovery(),
-                concern_options.primary(pair=True),
+                concern_options.primary(pair=True), collection_move.move(cancel=True, admission=True),
                 *dedicated_load.histories(), *dedicated_load.recovery(),
                 *dedicated_ranges.histories(), *dedicated_ranges.recovery(),
                 *dedicated_auto.histories(), *dedicated_auto.recovery(),
@@ -1460,6 +1460,7 @@ def validate(plans, rules, layer="wire"):
                  or s.command in ("commitReshardCollection", "abortReshardCollection", "abortMoveCollection",
                                   "abortUnshardCollection") for s in plan.steps):
             if layer != "wire" or plan not in (*redistribution.schedules(), redistribution.stop_unshard(),
+                                              *admission.campaigns(),
                                               *resharding_fields.active(), resharding_fields.submit("preset"),
                                               collection_move.move(), collection_move.move(cancel=True),
                                               collection_move.move(restart=True), applier_tasks.movement()):
@@ -2209,6 +2210,8 @@ def _suites():
     plans.extend(shard_counters)
     moves = [collection_move.move(cancel=True), collection_move.move()]
     plans.extend(moves)
+    admission_wire = list(admission.histories())
+    plans.extend(admission_wire)
     split_owners = partitions.histories()
     plans.extend(split_owners)
     index_diagnostics = metadata_indexes.histories()
@@ -3052,6 +3055,7 @@ def _suites():
             "aggregate": aggregate, "stable": stable + api_clients, "concern": concern + concern_clients,
             concern_options.SUITE: concern_options_wire,
             concern_rejections.SUITE: concern_rejections_wire,
+            admission.SUITE: admission_wire,
             "replica": rs + [shape_restart, *log_restarts, parameter_restart]
                        + [c for c in clients if c.profile == "replica"],
             "cluster-parameters": [*parameter_local, *parameters, parameter_restart, *parameter_clients],

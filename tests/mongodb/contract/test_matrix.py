@@ -12,6 +12,18 @@ class MatrixTests(unittest.TestCase):
         cls.report = contract.coverage(details=True)
         cls.data = cls.report["matrix"]
 
+    def test_each_active_command_has_a_required_error(self):
+        rows = self.data["commands"]
+        active = {k for k, v in rows.items() if not v["removed"]}
+        denied = {k for k, v in rows.items() if v["outcomes"].get("error")}
+        self.assertEqual(denied, active)
+        self.assertEqual(len(active), 158)
+        other = {k for k in denied if not rows[k]["outcomes"].get("ok")}
+        self.assertEqual(other, {"cleanupReshardCollection", "logApplicationMessage", "getAuditConfig",
+                                 "setAuditConfig", "shutdown"})
+        self.assertEqual(matrix.outcome(OneOf((fail(26), fail(73)))), "error")
+        self.assertEqual(matrix.outcome(OneOf((ok(), fail(73)))), "alternative")
+
     def test_each_current_page_has_a_first_element_predicate(self):
         stats = self.report["declarations"]["firstArguments"]
         self.assertEqual((stats["table"], stats["inputs"], stats["alternate"], stats["supplement"]),
