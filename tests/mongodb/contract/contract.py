@@ -2291,6 +2291,8 @@ def _suites():
     clients.extend(logout_clients)
     encrypted_metadata_clients = [*stable_client.ordinary([encrypted_metadata.declare()]), encrypted_metadata.restricted()]
     clients.extend(encrypted_metadata_clients)
+    encrypted_catalog_clients = list(stable_client.ordinary(encrypted_catalog.clients()))
+    clients.extend(encrypted_catalog_clients)
     router_options_clients = list(stable_client.ordinary([router_options.client()]))
     clients.extend(router_options_clients)
     inspection_clients = list(stable_client.ordinary([inspection.client()]))
@@ -2608,7 +2610,7 @@ def _suites():
             "identity-options": [*identity_options_wire, *identity_options_clients],
             "index-conversion": [*index_conversion_wire, *index_conversion_clients, converted_restart],
             "restricted-admin": [*restricted_admin_wire, *restricted_admin_clients],
-            encrypted_catalog.SUITE: encrypted_catalog_wire,
+            encrypted_catalog.SUITE: encrypted_catalog_wire + encrypted_catalog_clients,
             oplog_replay.SUITE: oplog_replay_wire,
             collection_guards.SUITE: identity_wire,
             collection_guards.STATEMENTS: numbered_wire,

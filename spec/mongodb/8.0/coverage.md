@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `3c7962b2f00e15ff`. Regenerate with `coverage --matrix`.
+Snapshot `adf2ace85c68e749`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 150 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -34,7 +34,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | no-scripting | 7 | 0 | 19 | 0 | 0 | 6 | 0 | 6 | 0 |
 | private-shutdown | 4 | 1 | 9 | 0 | 0 | 0 | 0 | 0 | 0 |
 | rank-fusion | 11 | 0 | 43 | 0 | 0 | 6 | 0 | 10 | 0 |
-| replica | 758 | 7 | 2463 | 0 | 9 | 4227 | 765 | 2288 | 20 |
+| replica | 761 | 7 | 2463 | 0 | 9 | 4250 | 765 | 2331 | 20 |
 | router | 127 | 0 | 921 | 0 | 0 | 421 | 24 | 196 | 0 |
 | sampling | 3 | 0 | 35 | 0 | 0 | 0 | 0 | 0 | 0 |
 | secure | 19 | 0 | 30 | 0 | 0 | 210 | 0 | 170 | 0 |
@@ -185,10 +185,10 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 | `compact` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 2 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 5 | 4 | 7 | 4/4 |
 | `compactStructuredEncryptionData` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 5 | 1 | 1/1 |
 | `convertToCapped` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 3/3 |
-| `create` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 100 | 68 | 4 | 0 | 0 | 0 | 138 | 0 | 0 | 0 | 9 | 0 | 262 | 57 | 340 | 22/22 |
-| `createIndexes` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 83 | 36 | 0 | 0 | 0 | 0 | 202 | 0 | 0 | 0 | 98 | 2 | 373 | 47 | 219 | 24/24 |
+| `create` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 100 | 68 | 4 | 0 | 0 | 0 | 138 | 0 | 0 | 0 | 9 | 0 | 262 | 57 | 349 | 22/22 |
+| `createIndexes` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 83 | 36 | 0 | 0 | 0 | 0 | 202 | 0 | 0 | 0 | 98 | 2 | 373 | 47 | 221 | 24/24 |
 | `currentOp` | partial, [deprecated 6.2](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/currentOp.txt#L21) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 15 | 0 | 0 | 0 | 0 | 0 | 14 | 1 | 0 | 4/4 |
-| `drop` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 0 | 0 | 0 | 0 | 21 | 0 | 0 | 0 | 8 | 0 | 38 | 2 | 32 | 2/2 |
+| `drop` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 0 | 0 | 0 | 0 | 21 | 0 | 0 | 0 | 8 | 0 | 38 | 2 | 50 | 2/2 |
 | `dropConnections` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 2 | 4 | 3 | 2/2 |
 | `dropDatabase` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 4 | 2/2 |
 | `dropIndexes` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 18 | 0 | 0 | 0 | 0 | 34 | 0 | 0 | 0 | 31 | 0 | 43 | 32 | 24 | 3/3 |
@@ -201,9 +201,9 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 | `getParameter` | partial | 0 | 20 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 9 | 7 | 1 | 0 | 0 | 0 | 0 | 67 | 0 | 1 | 1 | 35 | 0 | 152 | 1 | 7 | 2/2 |
 | `killCursors` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 39 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 0 | 0 | 0 | 0 | 44 | 0 | 77 | 2/2 |
 | `killOp` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 2/2 |
-| `listCollections` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 282 | 10 | 2 | 0 | 0 | 0 | 399 | 0 | 0 | 0 | 309 | 0 | 1001 | 1 | 85 | 4/4 |
+| `listCollections` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 282 | 10 | 2 | 0 | 0 | 0 | 399 | 0 | 0 | 0 | 309 | 0 | 1001 | 1 | 97 | 4/4 |
 | `listDatabases` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 4 | 0 | 0 | 0 | 0 | 5 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 29 | 4/4 |
-| `listIndexes` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 70 | 74 | 0 | 0 | 0 | 0 | 288 | 0 | 0 | 0 | 499 | 4 | 934 | 1 | 235 | 2/2 |
+| `listIndexes` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 70 | 74 | 0 | 0 | 0 | 0 | 288 | 0 | 0 | 0 | 499 | 4 | 934 | 1 | 237 | 2/2 |
 | `logRotate` | partial | 0 | 0 | 0 | 0 | 0 | 5 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 2 | 1 | 1/1 |
 | `reIndex` | partial, [deprecated 6.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/reIndex.txt#L21) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | 2 | 5 | — |
 | `removeQuerySettings` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 9 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 9 | 1 | 1 | — |

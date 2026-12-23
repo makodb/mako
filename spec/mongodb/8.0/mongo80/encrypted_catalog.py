@@ -2,9 +2,10 @@
 
 from dataclasses import dataclass, field
 
-from .encrypted_metadata import COMPACT, FIELD, FRAME
+from .client import Call, ClientHistory
+from .encrypted_metadata import COMPACT, FIELD, FRAME, missing
 from .placement import cursor
-from .terms import Binary, Bind, Contains, History, Kind, Long, Number, OneOf, Ref, Step, fail, ok
+from .terms import Bag, Binary, Bind, Contains, History, Kind, Long, Number, OneOf, Ref, Step, fail, ok
 
 
 SUITE = "encrypted-catalog"
@@ -173,3 +174,56 @@ def histories():
     yield compact("bad_type", token="not-binary", accepted=False)
     yield compact("below", factor=-0.01, accepted=False)
     yield compact("above", factor=1.01, accepted=False)
+
+
+def lifecycle(label, fields, *, invalid=False):
+    """Explicit helper options work without automatic client-side encryption."""
+    db = Catalog("driver_" + label).db
+    calls = []
+
+    def event(command, absent=()):
+        return {"name": next(iter(command)), "database": db, "command": Contains(command, absent)}
+
+    def invoke(api, rule, events, opts=None, *, failure=False, **result):
+        request = {"api": "mongoc_" + api, "database": db, "collection": RECORDS}
+        if opts:
+            request["opts"] = opts
+        summary = {"success": not failure, "events": events, **result}
+        if failure:
+            summary["error"] = Contains({"domain": "server", "message": Kind.NONEMPTY})
+        expect = Contains(summary, ("name",) if failure else ("error",))
+        calls.append(Call(("client.monitor", rule), events[0]["name"], request, expect))
+
+    def catalog(rows):
+        invoke("database_find_collections_with_opts", "client.qe_catalog", [event({"listCollections": 1})],
+               rows=Bag(rows))
+
+    options = {"encryptedFields": fields}
+    index = {"key": {"__safeContent__": 1}, "name": "__safeContent___1"}
+    created = [event({"create": name, "clusteredIndex": CLUSTER}, ("encryptedFields",)) for name in (ESC, ECOC)]
+    created.append(event({"create": RECORDS, **options}, ("clusteredIndex",)))
+    rows = [Contains({"name": name, "type": "collection",
+                      "options": Contains({"clusteredIndex": Contains(CLUSTER)})}) for name in (ESC, ECOC)]
+    catalog([])
+    if invalid:
+        invoke("database_create_collection", "client.qe_abort", created, options, failure=True)
+    else:
+        created.append(event({"createIndexes": RECORDS, "indexes": [Contains(index)]}, ("encryptedFields",)))
+        invoke("database_create_collection", "client.qe_create", created, options, name=RECORDS)
+        rows.append(Contains({"name": RECORDS, "type": "collection",
+                              "options": Contains({"encryptedFields": schema(fields)})}))
+        indexes = [Contains(row, ("ns",)) for row in ({"name": "_id_", "key": {"_id": 1}}, index)]
+        invoke("collection_find_indexes_with_opts", "client.index_list",
+               [event({"listIndexes": RECORDS, "cursor": {}})], rows=Bag(indexes))
+    catalog(rows)
+    for _ in range(2):
+        dropped = [event({"drop": name}, ("encryptedFields",)) for name in (ESC, ECOC, RECORDS)]
+        invoke("collection_drop_with_opts", "client.qe_drop", dropped, options)
+        catalog([])
+    return ClientHistory("driver-qe_" + label, tuple(calls), "replica")
+
+
+def clients():
+    yield lifecycle("default", encrypted())
+    yield lifecycle("explicit", encrypted(RANGE, array=True, **STATES))
+    yield lifecycle("missing_id", missing("keyId"), invalid=True)

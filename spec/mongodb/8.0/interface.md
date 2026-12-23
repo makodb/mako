@@ -7832,6 +7832,17 @@ the temporary name and a distinct replacement queue. Retry with valid
 metadata, check zero work, verify the same application collection and
 require the temporary name to disappear.
 
+The [C helper lifecycle](mongo80/encrypted_catalog.py) checks the
+[published creation example](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/tests/json/client_side_encryption/unified/fle2v2-CreateCollection.json#L311-L366)
+using explicit schema options without configuring automatic encryption.
+Check the ordered calls to create both clustered state collections,
+the application collection and its supporting index. Read the full
+private database catalog and indexes. If the application declaration
+lacks a key identifier, require a server error and two surviving state
+collections. In both branches drop state before owner and repeat the
+drop. Verify the empty catalog each time. These derived cases do not
+claim execution of the gated unified test.
+
 The fixture contains no key material or encrypted values. Automatic
 and explicit encryption, encrypted queries and compaction of nonempty
 encrypted state need separate evidence.

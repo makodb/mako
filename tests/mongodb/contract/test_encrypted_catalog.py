@@ -5,6 +5,33 @@ from mongo80.terms import Long, Violation, check
 
 
 class EncryptedDeclarations(unittest.TestCase):
+    def test_driver_lifecycle_checks_order_owner_and_cleanup(self):
+        for program in qe.clients():
+            initial, create, *rest = program.steps
+            expected = create.expect.fields["events"]
+            created = [e["command"].fields.get("create") for e in expected]
+            self.assertEqual(created[:3], [qe.ESC, qe.ECOC, qe.RECORDS])
+            succeeds = create.expect.fields["success"]
+            self.assertEqual(len(expected), 4 if succeeds else 3)
+            if succeeds:
+                self.assertEqual(expected[-1]["name"], "createIndexes")
+            events = [{**e, "command": e["command"].fields} for e in expected[:3]]
+            check(expected[:3], events, {})
+            with self.assertRaises(Violation):
+                check(expected[:3], [events[1], events[0], events[2]], {})
+            catalog, drop, empty, repeat, after = rest[-5:]
+            self.assertEqual(len(catalog.expect.fields["rows"].members), 3 if succeeds else 2)
+            self.assertEqual(drop, repeat)
+            self.assertEqual(initial, empty)
+            self.assertEqual(initial, after)
+            with self.assertRaises(Violation):
+                check(after.expect.fields["rows"], [{"name": qe.ESC}], {})
+            for i, event in enumerate(drop.expect.fields["events"]):
+                command = {"drop": created[i]}
+                check(event["command"], command, {})
+                with self.assertRaises(Violation):
+                    check(event["command"], {**command, **create.request["opts"]}, {})
+
     def test_single_query_with_exact_range_parameters(self):
         for array in (False, True):
             query = qe.encrypted(qe.RANGE, array=array, **qe.STATES)
