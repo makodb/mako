@@ -92,6 +92,10 @@ def creation(allowed):
 def options():
     yield "client", {"$client": CLIENT}
     yield "audit_empty", {AUDIT: {ROLES: []}}
+    # Match the metadata shape in out_merge_on_secondary_metadata.js.
+    # Only a read on the isolated no-auth shard receives this value.
+    yield "audit_user", {AUDIT: {USER: {"user": "testUser", "db": "test"},
+                                ROLES: [{"role": "readWrite", "db": "test"}]}}
     yield "old_state", {"$configServerState": {}}
     yield "tracking", {"tracking_info": {}}
     yield "unprefixed", {"expectPrefix": False}
@@ -111,6 +115,8 @@ def read(label, extra, code=None):
                 cmd, fail(code) if code else expected, on_member=True)
     if label == "scalar":
         step = replace(step, rules=(*WIRE, "shared.scalar"), review=SourceReview("shared.strict_audit", fail(14)))
+    elif label == "audit_user":
+        step = replace(step, rules=(*WIRE, "shared.audit_user"))
     routed = shared.wire(db, "shared.effect", query, expected)
     return History(db, (initial, sample_markers.internal_client(), step, routed), replica.ROUTER)
 

@@ -38,6 +38,16 @@ class SharedArguments(unittest.TestCase):
         with self.assertRaises(Violation):
             check(public.expect, {**valid, a.TOPOLOGY: Timestamp(2)}, {})
 
+    def test_audit_user_has_one_scoped_read_on_the_private_shard(self):
+        plan, = (p for p in a.histories() if p.name == "shared_option_audit_user")
+        seed, hello, read, ordinary = plan.steps
+        self.assertTrue(hello.on_member and read.on_member)
+        self.assertEqual((hello.command, read.command), ("hello", "find"))
+        self.assertEqual(read.request[a.AUDIT][a.USER], {"user": "testUser", "db": "test"})
+        self.assertFalse(seed.on_member or ordinary.on_member)
+        self.assertNotIn(a.AUDIT, ordinary.request)
+        self.assertEqual(ordinary.expect, read.expect)
+
     def test_malformed_roles_cannot_be_replaced_by_an_identity(self):
         plan = a.read("audit_empty", {a.AUDIT: {a.ROLES: []}})
         cmd = plan.steps[2]

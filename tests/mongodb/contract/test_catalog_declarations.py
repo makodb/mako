@@ -8,6 +8,16 @@ from mongo80.terms import Long, Violation, check
 
 
 class CatalogDeclarations(unittest.TestCase):
+    def test_deprecated_flag_is_not_a_catalog_setting(self):
+        create, catalog, _ = d.no_flags().steps
+        self.assertEqual(create.request["flags"], 0)
+        row, = catalog.expect.fields["cursor"].fields["firstBatch"]
+        settings = row.fields["options"]
+        check(settings, {}, {})
+        for key in ("temp", "flags"):
+            with self.assertRaises(Violation):
+                check(settings, {key: 0}, {})
+
     def test_disabled_primary_and_versioned_primary(self):
         off = d.primary("disabled", autoIndexId=False)
         owner, indexes = off.steps[1:3]

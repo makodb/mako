@@ -78,6 +78,14 @@ def primary(label, **opts):
     return c.finish()
 
 
+def no_flags():
+    c = Catalog("flags_zero")
+    c.create("flags", flags=0)
+    c.metadata(options=Contains({}, ("flags", "temp")), idIndex=index())
+    c.indexes([index()])
+    return c.finish()
+
+
 def collation(label, collation, effective):
     c = Catalog("collation_" + label)
     c.create("collation", collation=collation)
@@ -169,7 +177,10 @@ def histories():
     yield reject("wrong_key", 2, idIndex=SECOND)
     yield reject("sparse", 197, idIndex={**PRIMARY, "sparse": True})
     yield reject("flags", 14, flags="invalid")
+    yield no_flags()
     yield reject("temp", 14, temp="invalid")
+    yield reject("temp_true", temp=True)
+    yield reject("temp_false", temp=False)
     yield collation("simple", {"locale": "simple"}, None)
     yield collation("defaults", {"locale": "fr_CA"}, FRENCH)
     yield collation("explicit", FRENCH, FRENCH)
