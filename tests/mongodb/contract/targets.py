@@ -487,7 +487,7 @@ def server(target, binary, data, profile, replica_port=None, *, peer_port=None, 
             args.extend(["--oplogSize", str(oplog_mb)])
         if profile == server_faults.PROFILE:
             args.extend(["--setParameter", "enableTestCommands=1"])
-        elif profile in replica.VAULT_PROFILES:
+        elif profile in (*replica.VAULT_PROFILES, replica.QUERYABLE):
             if target != "mongodb":
                 raise ValueError("key vault requires the private MongoDB fixture")
             if profile == replica.VAULT_FAULTS:

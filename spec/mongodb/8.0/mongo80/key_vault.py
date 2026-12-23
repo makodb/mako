@@ -101,14 +101,19 @@ def command(doc, expected, rule=SEED):
     return Call((rule,), next(iter(doc)), request, Contains(fields, ("error",)))
 
 
+def seed(keys):
+    steps = [command({"create": COLL}, ok())]
+    if keys:
+        steps.append(command({"insert": COLL, "documents": keys, **WC}, ok(n=Number(len(keys), True))))
+    return steps
+
+
 def setup(keys, master, *, provider="local", extra=(), additional=None):
     providers = {provider: {"key": master}, **(additional or {})}
     require(set(providers) <= {"local", "local:name1", "local:name2"}
             and all(set(opts) == {"key"} and Kind.BINARY.accepts(opts["key"])
                     and len(opts["key"].data) == 96 for opts in providers.values()), "local providers only")
-    steps = [command({"create": COLL}, ok())]
-    if keys:
-        steps.append(command({"insert": COLL, "documents": keys, **WC}, ok(n=Number(len(keys), True))))
+    steps = seed(keys)
     steps.extend([call("opts_new"), call("opts_set_keyvault_client"),
                   call("opts_set_keyvault_namespace", database=DB, collection=COLL),
                   call("opts_set_kms_providers", providers=providers),

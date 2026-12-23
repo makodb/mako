@@ -19,7 +19,7 @@ import log_target
 import map_observer
 import pipe_target
 from mongo80 import auth_monitor, auth_retries, external_pipes, member_discovery, range_cases, search_service
-from mongo80 import balanced, balanced_logs, key_vault, lb_programs, oidc
+from mongo80 import balanced, balanced_logs, key_vault, lb_programs, oidc, queryable
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
 from mongo80 import driver_helpers, index_cleanup, retention, transfer_handoff, transfer_restart
@@ -71,7 +71,8 @@ def selected(suite, case):
         plans = [setup, *plans]
     for profile, name in replica.SETUPS.items():
         if any(p.profile == profile for p in plans) and not any(p.name == name for p in plans):
-            origin = suite if profile in (replica.PRESET, replica.AUTH_REPLICA, *replica.VAULT_PROFILES) else "wire"
+            own = (replica.PRESET, replica.AUTH_REPLICA, *replica.VAULT_PROFILES, replica.QUERYABLE)
+            origin = suite if profile in own else "wire"
             if profile == replica.BALANCED:
                 origin = balanced.SUITE
             elif profile == replica.AUTH_BALANCED:
@@ -248,6 +249,8 @@ def record_failure(target, failures, plan, index, step, error, *, continued=Fals
     reason = "Account history failed (payload withheld)" if sensitive else str(error)[:600]
     if plan.profile in replica.VAULT_PROFILES:
         reason = "Key vault history failed (payload withheld)"
+    if plan.profile == replica.QUERYABLE:
+        reason = "Queryable encryption history failed (payload withheld)"
     if plan.profile == replica.AUTH_BALANCED:
         from balanced_target import LateClear
         if type(error) is LateClear:
@@ -682,11 +685,14 @@ def deployment_groups(plans):
             for plan in group:
                 yield profile, [plan]
             continue
-        if profile in replica.VAULT_PROFILES:
+        if profile in (*replica.VAULT_PROFILES, replica.QUERYABLE):
             from mongo80.terms import same_pattern
             setup, *cases = group
-            allowed = {p.name: p for p in contract.vault_programs() if p.profile == profile}
-            if not same_pattern(setup, key_vault.bootstrap(profile)) or any(
+            qe = profile == replica.QUERYABLE
+            required = queryable.bootstrap() if qe else key_vault.bootstrap(profile)
+            programs = contract.queryable_programs() if qe else contract.vault_programs()
+            allowed = {p.name: p for p in programs if p.profile == profile}
+            if not same_pattern(setup, required) or any(
                     not same_pattern(p, allowed.get(p.name)) for p in cases):
                 raise ValueError("unregistered key vault program")
             if not cases:
@@ -999,7 +1005,7 @@ def run(args):
             report[identity] = pool_target.prepare(args.offline)
         adapter = None
         if any("api" in h.steps[0].request for h in plans):
-            encryption = any(isinstance(h, key_vault.Program) for h in plans)
+            encryption = any(isinstance(h, (key_vault.Program, queryable.Program)) for h in plans)
             if encryption:
                 import vault_build
                 adapter = driver.compile_adapter(tools, args.offline, encryption=True)

@@ -1171,7 +1171,7 @@ int main(int argc, char **argv) {
             invoke_oidc(actor->client, req, &result);
             BSON_APPEND_BOOL(&result, "loggedError", logged_error);
 #ifdef MONGODB_ENCRYPTION_ADAPTER
-        } else if (bson_has_field(req, "vault")) {
+        } else if (bson_has_field(req, "vault") || bson_has_field(req, "queryable")) {
             if (pooled || actor != actors || actor->session) return 2;
             invoke_vault(actor->client, req, &result);
 #endif

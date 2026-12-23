@@ -1749,4 +1749,23 @@ and cancellation. Count only explicitly required callback results.
 The timeout flag distinguishes a null return from a credential that
 is still usable.
 
+## Queryable Encryption
+
+Run `--suite queryable` on the private MongoDB target. This uses the
+same [local encryption build](../../../tests/mongodb/contract/vault_build.py)
+as the key vault cases. Each [program](mongo80/queryable.py) starts on
+its own replica. One plain client seeds the public key document, creates
+the encrypted collection and reads back stored data. A second client
+requires `bypassQueryAnalysis: true`. The adapter only accepts local
+providers. These checks require no external query analysis or KMS.
+
+The [published bypass case](../../../tests/mongodb/contract/published_queryable.py)
+checks the first client's raw encrypted field and exact tag against the
+published example. The application sends the explicit payload after
+discovering the schema. Its read requires the plaintext field and the
+published root fields. The C driver also performs a metadata lookup on
+the key vault. Check that lookup in the live trace, and project the four
+published events using the pinned C test runner's rule for that lookup.
+Failure reports withhold payloads.
+
 For the current milestone record see [progress](progress.md).

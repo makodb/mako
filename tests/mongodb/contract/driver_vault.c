@@ -1,17 +1,19 @@
-/* Private ClientEncryption histories, one client and one program per process.
+/* Private ClientEncryption histories, one program per process.
  * The only KMS provider accepted by this adapter is the local provider. */
 #include "driver.h"
 #include <stdlib.h>
 #include <string.h>
 
 static mongoc_client_encryption_opts_t *options;
+static mongoc_auto_encryption_opts_t *automatic;
+static bool bypass;
 static mongoc_client_encryption_t *encryption;
 static mongoc_client_encryption_datakey_opts_t *datakey;
 static mongoc_client_encryption_encrypt_opts_t *encrypt_opts;
 static mongoc_client_encryption_rewrap_many_datakey_result_t *rewrap;
 
 bool vault_closed(void) {
-    return !options && !encryption && !datakey && !encrypt_opts && !rewrap;
+    return !automatic && !options && !encryption && !datakey && !encrypt_opts && !rewrap;
 }
 
 static bool local_name(const char *name) {
@@ -43,8 +45,48 @@ static void local_provider(const bson_t *req) {
         if (value->value.v_binary.subtype != BSON_SUBTYPE_BINARY || value->value.v_binary.data_len != 96 ||
             bson_iter_next(&it)) exit(2);
     }
-    mongoc_client_encryption_opts_set_kms_providers(options, &providers);
+    if (automatic) {
+        mongoc_auto_encryption_opts_set_kms_providers(automatic, &providers);
+    } else {
+        mongoc_client_encryption_opts_set_kms_providers(options, &providers);
+    }
     bson_destroy(&providers);
+}
+
+static void invoke_queryable(mongoc_client_t *client, const bson_t *req, bson_t *out) {
+    const char *api = text(req, "api");
+    bson_error_t error = {0};
+    bool ok = true;
+    if (!automatic) {
+        if (strcmp(api, "mongoc_auto_encryption_opts_new") || !vault_closed()) exit(2);
+        automatic = mongoc_auto_encryption_opts_new();
+        ok = automatic != NULL;
+    } else if (!strcmp(api, "mongoc_auto_encryption_opts_set_keyvault_namespace")) {
+        mongoc_auto_encryption_opts_set_keyvault_namespace(automatic, text(req, "database"), text(req, "collection"));
+    } else if (!strcmp(api, "mongoc_auto_encryption_opts_set_kms_providers")) {
+        local_provider(req);
+    } else if (!strcmp(api, "mongoc_auto_encryption_opts_set_bypass_query_analysis")) {
+        bson_iter_t it;
+        if (!bson_iter_init_find(&it, req, "bypassQueryAnalysis") || !BSON_ITER_HOLDS_BOOL(&it) ||
+            !bson_iter_bool(&it)) exit(2);
+        mongoc_auto_encryption_opts_set_bypass_query_analysis(automatic, true);
+        bypass = true;
+    } else if (!strcmp(api, "mongoc_auto_encryption_opts_set_encrypted_fields_map")) {
+        bson_t fields;
+        subdoc(req, "encryptedFieldsMap", &fields);
+        mongoc_auto_encryption_opts_set_encrypted_fields_map(automatic, &fields);
+        bson_destroy(&fields);
+    } else if (!strcmp(api, "mongoc_client_enable_auto_encryption") && bypass) {
+        ok = mongoc_client_enable_auto_encryption(client, automatic, &error);
+    } else if (!strcmp(api, "mongoc_auto_encryption_opts_destroy")) {
+        mongoc_auto_encryption_opts_destroy(automatic);
+        automatic = NULL;
+        bypass = false;
+    } else {
+        exit(2);
+    }
+    BSON_APPEND_BOOL(out, "success", ok);
+    if (!ok) BSON_APPEND_INT32(out, "error", (int32_t) error.code);
 }
 
 static void key_names(const bson_t *req) {
@@ -150,6 +192,10 @@ static bool rewrap_operation(const char *method, const bson_t *req, bson_t *out,
 }
 
 void invoke_vault(mongoc_client_t *client, const bson_t *req, bson_t *out) {
+    if (bson_has_field(req, "queryable")) {
+        invoke_queryable(client, req, out);
+        return;
+    }
     const char prefix[] = "mongoc_client_encryption_";
     const char *api = text(req, "api");
     if (!strcmp(api, "mongoc_usleep_default_impl")) {

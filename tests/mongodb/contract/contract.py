@@ -116,7 +116,7 @@ from mongo80 import catalog_storage
 from mongo80 import encrypted_crud
 from mongo80 import encrypted_catalog
 from mongo80 import auth_monitor, auth_retries, balanced, balanced_logs, key_vault, lb_programs, primary_catchup
-from mongo80 import oidc
+from mongo80 import oidc, queryable
 from mongo80 import record_replication
 from mongo80 import member_discovery
 from mongo80 import index_progress
@@ -176,7 +176,7 @@ import operator_usage
 
 VOTER_CONTROLS = (primary_catchup, record_replication, member_discovery)
 PRIVATE_SUITES = (*(m.SUITE for m in VOTER_CONTROLS), resharding_fields.CONTROL,
-                  balanced.SUITE, balanced_logs.SUITE, key_vault.SUITE, oidc.SUITE)
+                  balanced.SUITE, balanced_logs.SUITE, key_vault.SUITE, oidc.SUITE, queryable.SUITE)
 OBSERVER_SUITES = (auth_retries.SUITE, auth_monitor.SUITE, lb_programs.SUITE)
 
 
@@ -857,6 +857,10 @@ def discovery_program(plan):
     return True
 
 
+def queryable_programs():
+    return queryable.histories(sources.rows("qe_inputs"))
+
+
 def vault_programs():
     from mongo80 import vault_explicit, vault_writes
     rows = sources.rows("vault_keys")
@@ -866,6 +870,7 @@ def vault_programs():
 def validate(plans, rules, layer="wire"):
     names = set()
     vault = None
+    encrypted = None
     used = Counter()
     batches = None
     causal_cases_by_name = None
@@ -905,7 +910,15 @@ def validate(plans, rules, layer="wire"):
         if count_view and plan not in stable_client.ordinary(
                 estimated.count_case(v) for v in sources.rows("published_reads") if v.get("source") == "view"):
             raise ValueError(f"invalid count view setup in {plan.name}")
-        watch = layer == "client" and not (catalog_txn or count_view) and (plan.name.startswith("driver-stream_published_")
+        qe = plan.profile == replica.QUERYABLE or layer == "client" and queryable.applies(plan)
+        if qe:
+            from mongo80.terms import same_pattern
+            if encrypted is None:
+                choices = queryable_programs() if layer == "client" else [queryable.bootstrap()]
+                encrypted = {p.name: p for p in choices}
+            if not same_pattern(plan, encrypted.get(plan.name)):
+                raise ValueError("unregistered Queryable Encryption program")
+        watch = layer == "client" and not (catalog_txn or count_view or qe) and (plan.name.startswith("driver-stream_published_")
                                        or any(watch_rules.intersection(s.rules)
                                               or {"iterateWatch", "watchFault", "observeResume",
                                                   "watchSeries", "observeCleanup",
@@ -1476,7 +1489,10 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError("invalid config member request")
             if layer == "client" and "clientSlot" in step.request:
                 slot = step.request["clientSlot"]
-                if catalog_txn:
+                if qe:
+                    if type(slot) is not int or slot != 1:
+                        raise ValueError("invalid QE storage client")
+                elif catalog_txn:
                     if type(slot) is not int or slot != 1 or runner_transactions.OBSERVER not in step.rules:
                         raise ValueError(f"invalid catalog observer in {plan.name}")
                 elif watch:
@@ -2419,6 +2435,7 @@ def _suites():
     private_controls[resharding_fields.CONTROL] = resharding_fields.controlled()
     private_controls[balanced.SUITE] = balanced.wire_cases()
     private_controls[key_vault.SUITE] = key_vault.bootstraps()
+    private_controls[queryable.SUITE] = [queryable.bootstrap()]
     validate(plans + storage + [p for group in private_controls.values() for p in group]
              + [auth_retries.bootstrap(), lb_programs.bootstrap()], rules)
     ledger.options(plans + storage)
@@ -2793,7 +2810,9 @@ def _suites():
     private_controls[key_vault.SUITE].extend(key_clients)
     machine = oidc.histories()
     private_controls[oidc.SUITE] = machine
-    validate([*clients, balanced.client(), *balanced_observers, *key_clients, *machine], rules, "client")
+    qe_clients = queryable_programs()
+    private_controls[queryable.SUITE].extend(qe_clients)
+    validate([*clients, balanced.client(), *balanced_observers, *key_clients, *machine, *qe_clients], rules, "client")
     examples = published_examples(clients, programs, sources.rows("assertions"))
     guards = {c.name: ("versioned_api/" + c.suite + ".json", c.index, c.parameters)
               for c in api_peer.CASES if c.suite}
@@ -2808,7 +2827,7 @@ def _suites():
     discovery = native_programs(rules, programs, server_discovery)
     deployed = {p.name: p.profile for p in
                 plans + clients + storage + pools + native + targets + discovery + controlled + helpers
-                + authenticated + monitored + proxied + balanced_observers + key_clients + machine}
+                + authenticated + monitored + proxied + balanced_observers + key_clients + machine + qe_clients}
     unified.validate_links(sources.rows("unified"), deployed, peers, guards)
     # Focused iteration uses the same steps and predicates as the full run.
     # Keep clock-dependent read workloads, background purges and restarts

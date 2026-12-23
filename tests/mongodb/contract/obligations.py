@@ -51,6 +51,9 @@ def disposition(row, site):
     import published_oidc
     if published_oidc.selected(row):
         return published_oidc.disposition(row, site)
+    import published_queryable
+    if published_queryable.selected(row):
+        return published_queryable.disposition(row, site)
     if "publicHelper" in row and site["path"] in row["publicHelper"]["paths"]:
         import helper_links
         if (kind, subject) != helper_links.selected(row)[site["path"]]:

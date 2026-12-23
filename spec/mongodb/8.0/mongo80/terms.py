@@ -148,6 +148,7 @@ class Kind(Enum):
     TXN_NUMBER = "positive int64"
     LOGICAL_TIME = "positive BSON timestamp"
     BINARY = "generic binary"
+    ENCRYPTED = "nonempty BSON encrypted value"
     INT64 = "int64"
     POSITIVE_INT64 = "positive int64"
     WALL_TIME = "BSON datetime"
@@ -184,6 +185,9 @@ class Kind(Enum):
             return type(value) is Timestamp and value.value > 0
         if self is Kind.BINARY:
             return type(value) is Binary and value.subtype == 0 and type(value.data) is bytes
+        if self is Kind.ENCRYPTED:
+            return (type(value) is Binary and type(value.subtype) is int and value.subtype == 6
+                    and type(value.data) is bytes and len(value.data) > 0)
         if self is Kind.INT64:
             return type(value) is Long
         if self is Kind.POSITIVE_INT64:

@@ -105,6 +105,11 @@ class UnifiedInventoryTests(unittest.TestCase):
         for row in machine:
             self.assertEqual(row["history"], published_oidc.linked(row).name)
         exceptions = [r for r in exceptions if r not in machine]
+        import published_queryable
+        qe = [r for r in exceptions if published_queryable.selected(r)]
+        self.assertEqual(len(qe), 1)
+        self.assertEqual(qe[0]["history"], published_queryable.linked(qe[0]))
+        exceptions = [r for r in exceptions if r not in qe]
         self.assertCountEqual([r["history"] for r in exceptions],
                               ["api_raw_unknown", "api_raw_missing", "api_test_strict", "api_test_deprecated"])
         self.assertTrue(all(r["gate"] == "conditional" and r["suite"].startswith("versioned_api/")

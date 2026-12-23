@@ -191,7 +191,7 @@ def audit_one(key, plans, report, registry, hashes):
             require(report.get("driverRuntime") == {"calls": len(runtime.steps), "history": runtime.name,
                     "historySHA256": hashes[runtime.name], "libmongoc": sources.C_DRIVER["version"]},
                     "missing driver version preflight")
-            if suite == contract.key_vault.SUITE:
+            if suite in (contract.key_vault.SUITE, contract.queryable.SUITE):
                 import vault_build
                 require(report.get("libmongocryptVersion") == vault_build.LIB["version"]
                         and all(k + "SHA256" in report for k in ("vaultDriver", *vault_build.LIBRARIES)),

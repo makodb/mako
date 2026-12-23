@@ -244,6 +244,7 @@ def validate_links(rows, deployed, peers, guards=None):
     import published_explicit
     import published_vault_writes
     import published_oidc
+    import published_queryable
     import helper_links
     import native_links
     import pool_links
@@ -290,6 +291,11 @@ def validate_links(rows, deployed, peers, guards=None):
                 plan = published_balanced_logs.linked(row)
                 if deployed.get(name) != plan.profile or name in peers:
                     raise ValueError("load balanced logging requires the private routers")
+                continue
+            if published_queryable.selected(row):
+                if (published_queryable.linked(row) != name or name in peers
+                        or deployed.get(name) != published_queryable.q.PROFILE):
+                    raise ValueError("queryable encryption requires a private replica")
                 continue
             if published_oidc.selected(row):
                 plan = published_oidc.linked(row)

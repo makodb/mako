@@ -1089,6 +1089,9 @@ def inventory(offline, write):
         audited.extend(published_balanced_logs.extract(root))
         import published_oidc
         audited.extend(published_oidc.extract(root))
+        import published_queryable
+        qe_inputs = published_queryable.inputs(root)
+        audited.extend(published_queryable.extract(root, qe_inputs))
         vault_inputs = published_vault.inputs(root)
         import published_explicit
         vault_inputs[0].update(published_explicit.inputs(root))
@@ -1187,6 +1190,7 @@ def inventory(offline, write):
                    "examples": audited, "unified": unified_rows, "assertions": sites,
                    "runner_skips": skips,
                    "vault_keys": vault_inputs,
+                   "qe_inputs": qe_inputs,
                    "runner_crud": runner_crud,
                    "collection_batches": batch_inputs,
                    "bulk_failures": bulk_error_inputs,

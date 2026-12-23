@@ -15,7 +15,7 @@ from urllib.parse import quote
 import bsoncodec
 import build_driver
 import vault_build
-from mongo80 import key_vault, oidc
+from mongo80 import key_vault, oidc, queryable
 import client_frames
 import loss
 import monitor_relay
@@ -592,6 +592,13 @@ def connection_string(port, plan, trust):
     import contract
     if oidc.applies(plan):
         raise ValueError("OIDC callback programs require their private protocol peer")
+    if queryable.applies(plan):
+        from mongo80.terms import same_pattern
+        if (type(port) is not int or not 0 < port < 65536 or trust is not None or
+                not any(same_pattern(plan, p) for p in contract.queryable_programs())):
+            raise ValueError("only reviewed QE operations on the private replica")
+        return (f"mongodb://127.0.0.1:{port}/?replicaSet={replica.SET_NAME}&retryWrites=false&retryReads=false"
+                f"&serverSelectionTimeoutMS=5000&socketTimeoutMS={command_timeout(plan) * 1000}")
     if (plan.profile in replica.VAULT_PROFILES or isinstance(plan, key_vault.Program) or any(
             "vault" in s.request or s.request.get("api", "").startswith(key_vault.PREFIX) for s in plan.steps)):
         from mongo80.terms import same_pattern
@@ -917,7 +924,7 @@ def invoke(binary, port, plan, *, trust=None, rtt=None):
     except subprocess.TimeoutExpired as error:
         raise ValueError(f"libmongoc adapter did not respond within {wait + 25} seconds") from error
     if result.returncode:
-        if plan.profile in replica.VAULT_PROFILES:
+        if plan.profile in (*replica.VAULT_PROFILES, replica.QUERYABLE):
             raise ValueError(f"key vault adapter exited {result.returncode}")
         if trust or any(s.command in ("createUser", "updateUser", "usersInfo") for s in steps):
             raise ValueError(f"account adapter exited {result.returncode}")

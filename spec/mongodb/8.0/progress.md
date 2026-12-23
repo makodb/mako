@@ -7981,6 +7981,20 @@ Additional published predictions are scored independently in each run.
   and 2,408 gated sites. All 376 remaining conditional tests
   concern encryption.
 
+### Queryable Encryption with explicit inputs
+
+Contract `eccccbf6fe134c68` adds the eight published bypass assertions.
+The four-event projection follows the C runner's explicit key vault
+exception. The live check also requires the extra metadata lookup and
+the exact key selection filter. The raw client checks subtype 6 and
+the tag vector after the application client checks the plaintext.
+
+The source extraction and both manifest builds agreed. All 1,980
+offline tests passed. MongoDB 8.0.38 passed 17/17 steps in the two
+queryable histories and 645/645 in the 78 key vault histories, including
+the fresh replica setups. The published index now has 6,303 mapped
+sites. Automatic query analysis is a separate prerequisite.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
