@@ -1,0 +1,149 @@
+"""Versioned encrypted-field shapes, raw declarations and metadata-only compaction."""
+
+from dataclasses import dataclass, field
+
+from .encrypted_metadata import COMPACT, FIELD, FRAME
+from .placement import cursor
+from .terms import Binary, Bind, Contains, History, Kind, Long, Number, OneOf, Ref, Step, fail, ok
+
+
+SUITE = "encrypted-catalog"
+RECORDS = "records"
+ESC = "enxcol_.records.esc"
+ECOC = "enxcol_.records.ecoc"
+STATES = {"escCollection": ESC, "ecocCollection": ECOC}
+CLUSTER = {"key": {"_id": 1}, "unique": True}
+QUERY = {"queryType": "equality", "contention": Long(2)}
+RANGE = {"queryType": "range", "min": 1.0, "max": 100.0, "sparsity": Long(2), "precision": 2,
+         "trimFactor": 1, "contention": Long(0)}
+# No records are encrypted or decrypted in this family. This value
+# occupies the required binary slot in the empty metadata fixture.
+INERT = Binary(bytes(range(32)))
+REJECT = Contains({"ok": Number(0), "code": Kind.INTEGER, "errmsg": Kind.NONEMPTY}, ("stats",))
+
+
+def encrypted(query=QUERY, *, array=False, **extra):
+    field = {**FIELD, "queries": [query] if array else query}
+    if query.get("queryType") == "range":
+        field["bsonType"] = "double"
+    return {"fields": [field], **extra}
+
+
+def schema(options):
+    # Both forms are declared. Insist on exactly one query and its
+    # complete explicit content, including numeric bounds and widths.
+    item, = options["fields"]
+    query = item["queries"]
+    if type(query) is list:
+        query, = query
+    one = Contains(query)
+    variant = OneOf((Contains({**item, "queries": one}), Contains({**item, "queries": [one]})))
+    return Contains({**STATES, "fields": [variant]})
+
+
+def statistics():
+    return {"ecoc": {"read": Long(0), "deleted": Long(0)},
+            "esc": {k: Long(0) for k in ("read", "inserted", "updated", "deleted")}}
+
+
+@dataclass
+class Catalog:
+    label: str
+    steps: list = field(default_factory=list)
+
+    @property
+    def db(self):
+        return "catalog_qe_" + self.label
+
+    def add(self, rule, request, outcome):
+        self.steps.append(Step((*FRAME, "qe." + rule), {**request, "$db": self.db}, outcome))
+
+    def listed(self, name, exists):
+        self.add("catalog", {"listCollections": 1, "nameOnly": True, "filter": {"name": name}},
+                 cursor([{"name": name, "type": "collection"}] if exists else []))
+
+    def inspect(self, opts, *, initial=False):
+        uid = Bind("owner", Kind.UUID) if initial else Ref("owner", Kind.UUID)
+        item = Contains({"name": RECORDS, "type": "collection", "info": Contains({"uuid": uid}),
+                         "options": Contains({"encryptedFields": schema(opts)})})
+        self.add("catalog", {"listCollections": 1, "nameOnly": False, "filter": {"name": RECORDS}}, cursor([item]))
+
+    def create(self, opts):
+        self.add("create", {"create": RECORDS, "encryptedFields": opts}, ok())
+        self.inspect(opts, initial=True)
+
+    def auxiliary(self):
+        self.add("setup", {"createIndexes": RECORDS, "indexes": [
+            {"key": {"__safeContent__": 1}, "name": "__safeContent___1"}]}, ok())
+        for name in (ESC, ECOC):
+            self.add("setup", {"create": name, "clusteredIndex": CLUSTER}, ok())
+            self.listed(name, True)
+
+    def empty(self):
+        for name in (RECORDS, ESC, ECOC):
+            self.listed(name, True)
+            self.add("empty", {"find": name, "filter": {}}, cursor([], self.db + "." + name))
+        self.listed(ECOC + ".compact", False)
+
+    def finish(self):
+        return History("qe_" + self.label, tuple(self.steps), "replica")
+
+
+def declaration(label, opts):
+    c = Catalog(label)
+    c.create(opts)
+    return c.finish()
+
+
+def reject(label, opts, code=None, **options):
+    c = Catalog("reject_" + label)
+    c.add("invalid", {"create": RECORDS, "encryptedFields": opts, **options}, fail(code) if code else REJECT)
+    for name in (RECORDS, ESC, ECOC):
+        c.listed(name, False)
+    return c.finish()
+
+
+def compact(label, *, token=INERT, factor=None, information=False, accepted=True):
+    c = Catalog("compact_" + label)
+    opts = encrypted(**STATES)
+    c.create(opts)
+    c.auxiliary()
+    c.empty()
+    request = {COMPACT: RECORDS, "compactionTokens": {} if token is None else {"private": token}}
+    if factor is not None:
+        request["anchorPaddingFactor"] = factor
+    if information:
+        request["encryptionInformation"] = {"type": 1, "schema": {c.db + "." + RECORDS: opts},
+                                            "crudProcessed": False}
+    c.add("compact" if accepted else "deny", request, ok(stats=statistics()) if accepted else REJECT)
+    c.inspect(opts)
+    c.empty()
+    return c.finish()
+
+
+def histories():
+    yield declaration("equality", encrypted())
+    yield declaration("legacy_name", encrypted(eccCollection="enxcol_.records.ecc"))
+    for array in (False, True):
+        yield declaration("range_array" if array else "range", encrypted(RANGE, array=array, **STATES))
+    for label, code, options in (("view", 6346401, {"viewOn": "source"}),
+                                 ("series", 6346401, {"timeseries": {"timeField": "time"}}),
+                                 ("capped", 6367301, {"capped": True, "size": 100000}),
+                                 ("warn", 2, {"validationAction": "warn"}),
+                                 ("off", 2, {"validationLevel": "off"}),
+                                 ("moderate", 2, {"validationLevel": "moderate"})):
+        yield reject(label, encrypted(), code, **options)
+    for key, ext, parse, binding in (("escCollection", "esc", 7406900, 13049800),
+                                     ("ecocCollection", "ecoc", 7406902, 13049801)):
+        yield reject(ext + "_format", encrypted(**{key: "records." + ext}), parse)
+        yield reject(ext + "_owner", encrypted(**{key: "enxcol_.wrong." + ext}), binding)
+    for key, value in (("contention", Long(-1)), ("sparsity", Long(0)), ("sparsity", Long(5)),
+                       ("precision", -1), ("trimFactor", -1)):
+        yield reject(key + "_" + str(int(value)).replace("-", "minus"), encrypted({**RANGE, key: value}))
+    yield compact("default")
+    yield compact("zero", factor=0.0)
+    yield compact("one", factor=1.0, information=True)
+    yield compact("missing", token=None, accepted=False)
+    yield compact("bad_type", token="not-binary", accepted=False)
+    yield compact("below", factor=-0.01, accepted=False)
+    yield compact("above", factor=1.01, accepted=False)

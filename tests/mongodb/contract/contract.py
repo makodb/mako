@@ -76,6 +76,7 @@ from mongo80 import status_options
 from mongo80 import identity_options
 from mongo80 import collection_management, index_conversion
 from mongo80 import restricted_admin
+from mongo80 import encrypted_catalog
 from mongo80 import primary_catchup
 from mongo80 import oplog_replay
 from mongo80 import collection_guards
@@ -1818,6 +1819,8 @@ def _suites():
     rs.extend(deadlines)
     empty_changes = date_cases.empty()
     rs.append(empty_changes)
+    encrypted_catalog_wire = list(encrypted_catalog.histories())
+    rs.extend(encrypted_catalog_wire)
     oplog_replay_wire = list(oplog_replay.histories())
     rs.extend(oplog_replay_wire)
     parameter_restart = cluster_parameters.recovery()
@@ -2605,6 +2608,7 @@ def _suites():
             "identity-options": [*identity_options_wire, *identity_options_clients],
             "index-conversion": [*index_conversion_wire, *index_conversion_clients, converted_restart],
             "restricted-admin": [*restricted_admin_wire, *restricted_admin_clients],
+            encrypted_catalog.SUITE: encrypted_catalog_wire,
             oplog_replay.SUITE: oplog_replay_wire,
             collection_guards.SUITE: identity_wire,
             collection_guards.STATEMENTS: numbered_wire,
