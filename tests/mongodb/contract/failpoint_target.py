@@ -20,15 +20,24 @@ class Connections:
         self.pending = {}
         self.before = {i - 1: s for i, s in enumerate(plan.steps, 1) if s.start_before == 1}
 
+    def connection(self, lane):
+        if lane not in self.connections:
+            self.connections[lane] = self.sockets.enter_context(wire.connect(self.port))
+        return self.connections[lane]
+
     def send(self, index, step):
-        if step.lane not in self.connections:
-            self.connections[step.lane] = self.sockets.enter_context(wire.connect(self.port))
-        conn = self.connections[step.lane]
+        conn = self.connection(step.lane)
         start = time.monotonic_ns()
         wire.dispatch(conn, index, step, self.bindings)
         self.pending[index] = (conn, start)
 
     def check(self, index, step):
+        if step.pending:
+            if (step.command != "find" or "failpoint.commit" not in step.rules or step.dropped
+                    or index in self.before or step.start_before or step.elapsed or step.lane != fail_points.OTHER):
+                raise ValueError("only the independent pre-retry read may wait for commit visibility")
+            wire.exchange(self.connection(step.lane), index, step, self.bindings)
+            return
         if index in self.before:
             self.send(index + 1, self.before[index])
         if not step.start_before:

@@ -186,6 +186,7 @@ def interrupted():
     documents = [op["arguments"]["document"] for op in (first, second)]
     code = row["fault"]["errorCode"]
     req = {"database": "transaction-tests", "collection": "test", "documents": row["documents"],
+           "initialData": {"writeConcern": {"w": "majority"}, "advanceClusterTime": True},
            "inserts": documents, "install": server_retries.fail("insert", errorCode=code),
            "off": server_faults.OFF, "labels": [pin_faults.TRANSIENT, pin_faults.UNKNOWN]}
     events = []
@@ -204,7 +205,7 @@ def interrupted():
     start = Bind("entries", Kind.NONNEGATIVE)
     result = {"code": code, "codeName": pin_faults.CODES[code], "labels": Labels((), tuple(req["labels"]))}
     expect = {"install": ok(count=start), "off": ok(count=Metric(Ref(start.name, start.kind), 1)),
-              "insertedId": documents[0]["_id"], "exception": result, "events": events,
+              "clusterTimeAdvanced": True, "insertedId": documents[0]["_id"], "exception": result, "events": events,
               "documents": [*req["documents"], documents[0]]}
     step = Check("insert", req, (INTERRUPTED,), expect)
     return Program("helper-" + primary.name, (step,), server_routers.PROFILE, server_routers.BODY, 0)

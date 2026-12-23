@@ -202,9 +202,20 @@ def helper_phase(stage):
         raise diagnostic(stage, error) from None
 
 
+def advance_after_setup(session, initial_time):
+    if not initial_time or "clusterTime" not in initial_time:
+        raise Violation("missing cluster time after sharded transaction setup")
+    session.advance_cluster_time(initial_time)
+    clock = session.cluster_time
+    if not clock or "clusterTime" not in clock or clock["clusterTime"] < initial_time["clusterTime"]:
+        raise Violation("session cluster time precedes the sharded transaction setup")
+    return True
+
+
 def interrupted(ports, req):
     from pymongo import MongoClient
     from pymongo.errors import OperationFailure
+    from pymongo.write_concern import WriteConcern
     routers = tuple(("127.0.0.1", p) for p in ports)
     options = {"heartbeatFrequencyMS": 500, "serverSelectionTimeoutMS": 10000, "socketTimeoutMS": 10000}
     listener = observer(routers)
@@ -213,13 +224,20 @@ def interrupted(ports, req):
                     for host, p in routers]
         setup = controls[0][req["database"]]
         name = req["collection"]
-        with helper_phase("transaction setup"):
-            seed(setup, {name: req["documents"]})
+        initial = req["initialData"]
+        with helper_phase("transaction setup"), controls[0].start_session() as seeding:
+            concern = WriteConcern(**initial["writeConcern"])
+            seed_collection = setup[name].with_options(write_concern=concern)
+            result = seed_collection.insert_many([native(d) for d in req["documents"]], session=seeding)
+            if not result.acknowledged:
+                raise Violation("unacknowledged transaction setup")
+            initial_time = seeding.cluster_time
         hosts = [f"{host}:{p}" for host, p in routers]
         client = stack.enter_context(MongoClient(hosts, event_listeners=[listener], **options))
         collection = client[req["database"]][name]
         first, second = req["inserts"]
         with client.start_session() as session:
+            advanced = initial["advanceClusterTime"] and advance_after_setup(session, initial_time)
             session.start_transaction()
             listener.active = True
             with helper_phase("initial insert"):
@@ -244,7 +262,8 @@ def interrupted(ports, req):
                     control.enable(False)
         with helper_phase("readback"):
             rows = [symbolic(row) for row in setup[name].find().sort("_id", 1)]
-        return {**control.results, "insertedId": inserted.inserted_id, "exception": exception,
+        return {**control.results, "clusterTimeAdvanced": advanced,
+                "insertedId": inserted.inserted_id, "exception": exception,
                 "events": listener.events, "documents": rows}
 
 

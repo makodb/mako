@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import contract
 import driver
+import failpoint_target
 import native_links
 import obligations
 import run
@@ -63,6 +64,31 @@ class ServerFaultTests(unittest.TestCase):
             self.assertEqual(read.expect.fields["cursor"].fields["firstBatch"], [{"_id": 1, "n": expected}])
             self.assertFalse(retry.dropped)
         self.assertEqual(steps[-4].request["data"], {"closeConnection": False})
+
+    def test_only_previous_singleton_can_precede_commit_visibility(self):
+        steps = server_commit.preflight()
+        (index, wait), = [(i, s) for i, s in enumerate(steps) if s.pending]
+        self.assertEqual(steps[index + 1].request, steps[index - 2].request)
+        self.assertTrue(steps[index - 2].dropped)
+        sockets = failpoint_target.Connections(None, 1234, model.bootstrap())
+        sockets.connections[wait.lane] = object()
+
+        def observed(*values):
+            return {"ok": 1.0, "cursor": {"id": Long(0), "firstBatch": [{"_id": 1, "n": n} for n in values]}}
+
+        with patch("wire.observe", side_effect=[observed(1), observed(2)]) as observe, patch("wire.time.sleep"):
+            sockets.check(index, wait)
+            self.assertEqual(observe.call_count, 2)
+            self.assertEqual(observe.call_args_list[0], observe.call_args_list[1])
+        for invalid in (observed(), observed(0), observed(3), observed(1, 2), observed("1"), {"ok": 0}):
+            with patch("wire.observe", side_effect=[invalid]) as observe, self.assertRaises(Violation):
+                sockets.check(index, wait)
+            self.assertEqual(observe.call_count, 1)
+        with (patch("wire.observe", return_value=observed(1)), patch("wire.time.monotonic", side_effect=[0, 30]),
+              self.assertRaisesRegex(TimeoutError, "committed write")):
+            sockets.check(index, wait)
+        with self.assertRaises(ValueError):
+            sockets.check(index, replace(wait, lane=fail_points.WORKER))
 
     def test_member_write_attempts_and_commit_counts(self):
         programs = [p for p in self.plans if any(server_commit.RULE in s.rules for s in p.steps)]

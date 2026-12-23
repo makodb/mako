@@ -1,6 +1,7 @@
 from copy import deepcopy
 from dataclasses import replace
 import unittest
+from unittest.mock import Mock
 
 import contract
 import helper_links
@@ -13,6 +14,20 @@ from mongo80.terms import Binary, Long, Violation, check
 
 
 class DriverHelpers(unittest.TestCase):
+    def test_sharded_transaction_uses_setup_cluster_time(self):
+        step, = model.interrupted().steps
+        self.assertEqual(step.request["initialData"], {
+            "writeConcern": {"w": "majority"}, "advanceClusterTime": True})
+        initial = {"clusterTime": 42, "signature": {}}
+        session = Mock(cluster_time={"clusterTime": 43})
+        self.assertTrue(helper_target.advance_after_setup(session, initial))
+        session.advance_cluster_time.assert_called_once_with(initial)
+        for seed, clock in ((None, initial), ({}, initial), (initial, None), (initial, {"clusterTime": 41})):
+            with self.assertRaises(Violation):
+                helper_target.advance_after_setup(Mock(cluster_time=clock), seed)
+        with self.assertRaises(Violation):
+            check(step.expect["clusterTimeAdvanced"], False, {})
+
     def test_unexpected_error_identifies_phase_without_payloads(self):
         error = ValueError("withheld connection details")
         error.code = 26

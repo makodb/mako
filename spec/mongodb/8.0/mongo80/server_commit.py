@@ -18,8 +18,8 @@ def preflight():
     session = {"id": Binary(bytes.fromhex("ce8e47271ccb47238258f957375815af"), 4)}
     steps = []
 
-    def send(request, expect, lane=fp.CONTROL, dropped=False):
-        steps.append(fp.probe("commit", request, expect, lane=lane, dropped=dropped))
+    def send(request, expect, lane=fp.CONTROL, dropped=False, pending=None):
+        steps.append(fp.probe("commit", request, expect, lane=lane, dropped=dropped, pending=pending))
 
     def point(mode, count, data=None):
         command = {fp.CONFIGURE: server_faults.PRIMARY, "mode": mode}
@@ -27,9 +27,12 @@ def preflight():
             command["data"] = data
         send({**command, "$db": "admin"}, ok(count=Number(count, True)))
 
-    def value(n):
+    def visible(n):
+        return ok(cursor=Contains({"id": Long(0), "firstBatch": [{"_id": 1, "n": n}]}))
+
+    def value(n, *, pending=None):
         read = {"find": collection, "filter": {"_id": 1}, "$db": fp.DB}
-        send(read, ok(cursor=Contains({"id": Long(0), "firstBatch": [{"_id": 1, "n": n}]})), fp.OTHER)
+        send(read, visible(n), fp.OTHER, pending=pending)
 
     entry = {"insert": collection, "documents": [{"_id": 1, "n": 0}], "$db": fp.DB}
     update = {"findAndModify": collection, "query": {"_id": 1}, "update": {"$inc": {"n": 1}}, "lsid": session}
@@ -42,7 +45,9 @@ def preflight():
         write = {**update, "txnNumber": Long(initial + 1), "$db": fp.DB}
         send(write, Contains({"disconnected": True}), fp.WORKER, dropped=True)
         point("off", initial + 1)
-        value(initial if before else initial + 1)
+        # Disconnect can precede visibility on the other socket. Wait only on the
+        # previous singleton and prove the commit before issuing any retry.
+        value(initial if before else initial + 1, pending=None if before else visible(initial))
         send(write, ok(value={"_id": 1, "n": initial}), fp.WORKER)
         value(initial + 1)
     point({"times": 1}, 2, {"closeConnection": False})

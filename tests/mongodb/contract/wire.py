@@ -232,6 +232,8 @@ def exchange(connection, number, step, env, *, workload=None, moving=None):
                 ranges = 2 if dedicated_auto.QUEUED in step.rules else 1
                 window, interval = ranges * 900 + 120, 1
             if time.monotonic() - started >= window:
+                if "failpoint.commit" in step.rules:
+                    raise TimeoutError("committed write invisible before retry for 30 seconds")
                 if dedicated_auto.WAIT in step.rules:
                     raise TimeoutError("application range still on draining config shard after 120 seconds")
                 if partition_drain.WAIT in step.rules:
