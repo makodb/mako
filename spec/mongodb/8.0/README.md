@@ -183,6 +183,7 @@ Each [inventory](inventory/) file contains one JSON object per line.
 | `decimal` | Decimal128 source vectors verified during extraction against the value model and BSON codec | Counts each case once. Lossy text is checked separately from lossless BSON. |
 | `bson_tags` | Signed query selectors and aliases joined to native libbson bytes and enum names | Each row records manual and header lines, deprecation and an optional storage witness. |
 | `oid_times` | Four ObjectId time assertions extracted from libbson C tests and checked against the time model | Includes the cases conditional on a 64-bit time type |
+| `bson_time` | Six libbson time declarations with header locations, argument lists and return types | Separate from the libmongoc entry-point totals |
 | `derivative` | Three hourly rates extracted from the manual's paired readings and checked as doubles | The last rate distinguishes the order of unit scaling and division |
 | `scores` | Five student score arrays with median and quartile outputs extracted from two published examples | The evaluator must satisfy both results for every student |
 | `hashed_keys` | A published signed 64-bit key and an equivalence class of numeric inputs | Finite index examples only |
@@ -614,6 +615,11 @@ to check the [loaded C library](interface.md#c-driver-runtime-and-release)
 and its process lifetime. Deployment runs that use the C adapter also
 record a separate `driverRuntime` preflight with the release, history
 name, digest and call count.
+
+Use `driver-model --offline --suite bson-time` to check the four published
+ObjectId timestamps, valid and invalid hex lengths and signed date
+milliseconds with the actual libbson library. The six programs run
+locally and require no database.
 
 Use `driver-model --offline --suite log-settings` for the
 [structured logging settings](interface.md#local-structured-logging-settings)

@@ -65,6 +65,11 @@ def histories():
         yield run(name + "_units", limits(), [moves(op), moves(op, timezone="-0530")])
         yield run(name + "_pre_epoch", before_epoch(), [moves(op), moves(op, timezone="+04:45")])
         yield run(name + "_pre_epoch_zero", before_epoch(), [project(result=move(op, "second", 0))])
+        yield run(name + "_pre_epoch_millis", before_epoch(), [
+            project(same=move(op, "millisecond", 0), second=move(op, "millisecond", 1000),
+                    back=move(op, "millisecond", -1000), parts={"$millisecond": "$v"})])
+        yield run(name + "_whole_seconds", docs(Millis(-2000), Millis(-1000), Millis(0), Millis(1)), [
+            project(same=move(op, "second", 0), second=move(op, "second", 1), back=move(op, "second", -1))])
         yield run(name + "_numbers", [{"_id": i, "v": Millis(1), "n": n}
                   for i, n in enumerate((-2, Long(3), 0.0, -2.0, parse("2.000")), 1)],
                   [project(result=move(op, "minute", "$n"))])

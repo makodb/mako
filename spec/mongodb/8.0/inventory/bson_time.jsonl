@@ -1,0 +1,6 @@
+{"name": "bson_oid_is_valid", "return": "bool", "arguments": "const char *str, size_t length", "path": "src/libbson/src/bson/bson-oid.h", "line": 41}
+{"name": "bson_oid_get_time_t", "return": "time_t", "arguments": "const bson_oid_t *oid", "path": "src/libbson/src/bson/bson-oid.h", "line": 43}
+{"name": "bson_oid_init_from_string", "return": "void", "arguments": "bson_oid_t *oid, const char *str", "path": "src/libbson/src/bson/bson-oid.h", "line": 51}
+{"name": "bson_oid_to_string", "return": "void", "arguments": "const bson_oid_t *oid, char str[25]", "path": "src/libbson/src/bson/bson-oid.h", "line": 53}
+{"name": "bson_append_date_time", "return": "bool", "arguments": "bson_t *bson, const char *key, int key_length, int64_t value", "path": "src/libbson/src/bson/bson.h", "line": 1183}
+{"name": "bson_iter_date_time", "return": "int64_t", "arguments": "const bson_iter_t *iter", "path": "src/libbson/src/bson/bson-iter.h", "line": 398}

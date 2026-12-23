@@ -971,6 +971,9 @@ int main(int argc, char **argv) {
     if (argc != 2 && !pooled && !error_api && !x509_client) {
         return 2;
     }
+    if (argc == 2 && !strcmp(argv[1], "--bson-time")) {
+        return driver_bson_time_main();
+    }
     if (argc == 2 && (!strcmp(argv[1], "--driver-runtime") || !strcmp(argv[1], "--log-settings"))) {
         return driver_runtime_main(!strcmp(argv[1], "--log-settings"));
     }

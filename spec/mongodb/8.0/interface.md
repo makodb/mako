@@ -4270,7 +4270,13 @@ as 64-bit integers. Only seconds affect the date. The
 [ObjectId specification](https://specifications.readthedocs.io/en/latest/bson-objectid/objectid/)
 defines an unsigned big-endian four-byte timestamp. Use it in both
 date conversion and component extraction, up to 2106. Source extraction
-checks all four time cases in libbson against this rule.
+checks all four time cases in libbson against this rule. The
+[local time programs](mongo80/bson_time.py) parse the hex strings,
+compare all twelve bytes, render them and check the returned seconds
+through the real public C functions with 64-bit `time_t`. Run the
+same boundary instants as BSON dates and logical timestamps in separate
+aggregation controls. Keep the unsigned requirement on ObjectId input
+and on the monitored C cursor.
 
 The [date conversion](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/toDate/)
 accepts signed long milliseconds, truncated fractional milliseconds,
@@ -4321,8 +4327,13 @@ seconds. Scope this rule to the example hours on March 13 and 14, 2021.
 For an input of `t` milliseconds use `q = floor(t / 1000)` and
 `r = t - 1000q`. Whole-unit shifts of a second or more change the
 seconds and preserve `r`. At one millisecond before the epoch, adding
-a second must yield 999 milliseconds. Both raw and C driver checks
-remain mandatory during the source review for negative timestamps.
+a second must yield 999 milliseconds. The release cases show
+[pre-epoch decomposition](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/query/datetime/date_time_support_test.cpp#L422-L434)
+and [second and millisecond additions](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/query/datetime/date_time_support_test.cpp#L2934-L2962).
+Check zero displacement, whole-second inputs and a displacement
+of 1,000 milliseconds separately. The libbson append and iterator
+checks cover the same negative values and the signed int64 limits.
+The raw and C cursor checks retain the exact signed date predictions.
 
 For fixed offsets and UTC, number aligned units in local time.
 Subtract the start index from the end index to count boundaries,

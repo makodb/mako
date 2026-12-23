@@ -68,7 +68,8 @@ from mongo80 import runner_crud, runner_sensitive, runner_sessions, runner_trans
 from mongo80 import implicit_reads
 from mongo80 import commit_programs, transaction_catalog, transaction_faults, transaction_writes
 from mongo80 import legacy_hello
-from mongo80 import client_compression, driver_runtime, socket_calls, tls_streams, uri_parser, uri_settings, wire_compression
+from mongo80 import bson_time, client_compression, driver_runtime, socket_calls, tls_streams
+from mongo80 import uri_parser, uri_settings, wire_compression
 from mongo80 import uri_release
 from mongo80 import log_settings
 from mongo80 import status_options
@@ -1473,12 +1474,13 @@ DRIVER_SUITES = {"insert_many": (client_batches, {"insert"}), "exhaust": (client
 
 
 LOCAL_SUITES = (driver_runtime.SUITE, log_settings.SUITE, uri_parser.SUITE, uri_release.SUITE, uri_settings.SUITE,
-                socket_calls.SUITE, tls_streams.SUITE)
+                socket_calls.SUITE, tls_streams.SUITE, bson_time.SUITE)
 
 
 @cache
 def local_cases():
     return {driver_runtime.SUITE: [driver_runtime.program(sources.C_DRIVER["version"])],
+            bson_time.SUITE: bson_time.histories(sources.rows("oid_times")),
             log_settings.SUITE: log_settings.histories(),
             uri_parser.SUITE: uri_parser.histories(sources.rows("uri_cases")),
             uri_release.SUITE: uri_release.histories(sources.rows("uri_cases")),
@@ -1488,25 +1490,29 @@ def local_cases():
 
 def local_inventory(rules):
     exports = {name for h in sources.rows("client") if h["via"] is not None for name in h["exports"]}
+    bson_exports = {row["name"] for row in sources.rows("bson_time")}
     active = set()
     names = set()
     groups = {}
     for suite, programs in local_cases().items():
         calls = Counter()
+        api_names = bson_exports if suite == bson_time.SUITE else exports
         for program in programs:
             if program.name in names or program.profile != uri_parser.PROFILE or not program.steps:
                 raise ValueError("invalid local program identity")
             names.add(program.name)
             for step in program.steps:
                 api = step.request["api"]
-                if api not in exports or step.command is not None or step.expect.fields["events"] != [] or not step.rules:
+                if api not in api_names or step.command is not None or step.expect.fields["events"] != [] or not step.rules:
                     raise ValueError("invalid local driver call")
                 calls[api] += 1
                 active.update(step.rules)
+        if suite == bson_time.SUITE and set(calls) != bson_exports:
+            raise ValueError("libbson time declarations and calls differ")
         groups[suite] = {"cases": len(programs), "calls": dict(sorted(calls.items()))}
     if active != {key for key, r in rules.items() if r.get("witness") == uri_parser.PROFILE}:
         raise ValueError("local driver rules and programs disagree")
-    return {"suites": groups, "rules": sorted(active),
+    return {"suites": groups, "rules": sorted(active), "libbson": sorted(bson_exports),
             "uriSkips": [{k: r[k] for k in ("suite", "index", "skip")} for r in sources.rows("uri_cases") if r["skip"]],
             "mandatoryReviews": {k: rules[k]["mandatoryReview"] for k in sorted(active)
                                  if "mandatoryReview" in rules[k]}}

@@ -51,7 +51,7 @@ def compile_adapter(directory, offline):
     sources = [
         HOME / "driver.c", HOME / "driver_bulk.c", HOME / "driver_session.c", HOME / "driver_stream.c",
         HOME / "driver_bulk_handles.c", HOME / "driver_collection_bulk.c", HOME / "driver_apm.c",
-        HOME / "driver_logging.c", HOME / "driver_pool.c", HOME / "driver_runtime.c",
+        HOME / "driver_logging.c", HOME / "driver_pool.c", HOME / "driver_runtime.c", HOME / "driver_bson_time.c",
         HOME / "driver_cursor.c", HOME / "driver_catalog.c", HOME / "driver_grid.c", HOME / "driver_copy.c",
         HOME / "driver_grid_files.c", HOME / "driver_grid_partial.c", HOME / "driver_uri.c",
         HOME / "driver_uri_options.c", HOME / "driver_socket.c",
@@ -179,6 +179,15 @@ def invoke_runtime(binary, plan):
     if canonical(term(plan)) != canonical(term(expected)):
         raise ValueError("unregistered C driver runtime program")
     return _invoke_direct(binary, expected, "--driver-runtime", "driver runtime")
+
+
+def invoke_bson_time(binary, plan):
+    import contract
+    from contract_export import canonical, term
+    expected = next((p for p in contract.local_cases()[contract.bson_time.SUITE] if p.name == plan.name), None)
+    if expected is None or canonical(term(plan)) != canonical(term(expected)):
+        raise ValueError("unregistered libbson time program")
+    return _invoke_direct(binary, expected, "--bson-time", "libbson time")
 
 
 def invoke_log_settings(binary, plan):

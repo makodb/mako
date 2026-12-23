@@ -130,6 +130,14 @@
         "api.flag_presence"
       ]
     },
+    "calendar.unsigned": {
+      "kind": "requirement",
+      "reason": "The BSON ObjectId specification and four libbson cases require unsigned big-endian seconds through 2106. Validate parsing in a separate local C process. Preserve high-bit server aggregation and monitored cursor failures against the unsigned value.",
+      "related": [
+        "client.oid_parse",
+        "client.oid_time"
+      ]
+    },
     "client.chunk_size": {
       "kind": "release",
       "reason": "The generic C command exposes the server reply. Require the exact numeric MiB value through the C interface and retain the documented integer encoding as an independent test.",
@@ -149,12 +157,27 @@
       "kind": "requirement",
       "reason": "Release examples and the manual use a single copy of every occupied grid position. A generated second copy still violates the contract even when it has no original ID. Keep wire and C checks mandatory."
     },
+    "client.oid_unsigned": {
+      "kind": "requirement",
+      "reason": "The BSON ObjectId specification and four libbson cases require unsigned big-endian seconds through 2106. Validate parsing in a separate local C process. Preserve high-bit server aggregation and monitored cursor failures against the unsigned value.",
+      "related": [
+        "client.oid_parse",
+        "client.oid_time"
+      ]
+    },
     "client.pool_election": {
       "kind": "release",
       "reason": "The 8.0 manual prescribes a longer stepdown than catch-up. Both the C driver fixture and the 8.0.38 majority test explicitly expect equal periods to succeed with caught-up electable secondaries. Check the longer schedule too and reject a catch-up period exceeding stepdown.",
       "related": [
         "client.primary_longer",
         "voter.period"
+      ]
+    },
+    "client.pre_epoch": {
+      "kind": "requirement",
+      "reason": "BSON dates are signed milliseconds. UTC date parts use a nonnegative millisecond remainder before 1970. Whole-second additions preserve that remainder and a zero displacement is the identity. Test millisecond and whole-second controls independently. Keep every discrepant shift mandatory.",
+      "related": [
+        "client.bson_date"
       ]
     },
     "client.primary_equal": {
@@ -241,6 +264,13 @@
       "related": [
         "convert.uuid_null",
         "convert.uuid_nonstring"
+      ]
+    },
+    "date.pre_epoch": {
+      "kind": "requirement",
+      "reason": "BSON dates are signed milliseconds. UTC date parts use a nonnegative millisecond remainder before 1970. Whole-second additions preserve that remainder and a zero displacement is the identity. Test millisecond and whole-second controls independently. Keep every discrepant shift mandatory.",
+      "related": [
+        "client.bson_date"
       ]
     },
     "dedicated.index_first": {

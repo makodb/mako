@@ -55,6 +55,11 @@ def histories():
     yield run("date_absent", [{"_id": 1}, {"_id": 2, "v": None}], [forms("$toDate"), timestamp()])
     yield run("stamp_parts", stamps(), [timestamp(), forms("$toDate"), components()])
     yield run("oid_epoch", identifiers(0, 0x5ab9c3da, 0x7fffffff), [forms("$toDate"), components()])
+    seconds = (0, 0x7fffffff, 0x80000000, 0xffffffff)
+    yield run("unsigned_seconds_dates", docs(*(Millis(n * 1000) for n in seconds)),
+              [components(), forms("$toString")])
+    yield run("unsigned_seconds_stamps", docs(*(Timestamp(n << 32 | 1) for n in seconds)),
+              [forms("$toDate"), components()])
     for name, when in (("boundary", 0x80000000), ("last", 0xffffffff)):
         for kind, pipeline in (("convert", forms("$toDate")), ("parts", components())):
             yield run(f"oid_{name}_{kind}", identifiers(when), [pipeline])

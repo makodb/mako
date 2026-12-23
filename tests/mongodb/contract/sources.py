@@ -626,6 +626,28 @@ def case_rows(root):
                "tests": len(data["tests"]), "operations": operations}
 
 
+def bson_time_declarations(root):
+    """Verify the public signatures used by the separate local libbson programs."""
+    symbols = {"bson-oid.h": {"bson_oid_is_valid", "bson_oid_init_from_string", "bson_oid_to_string",
+                              "bson_oid_get_time_t"},
+               "bson.h": {"bson_append_date_time"}, "bson-iter.h": {"bson_iter_date_time"}}
+    declaration = re.compile(r"^BSON_EXPORT\((\w+)\)\s+(bson_\w+)\(([^;]+?)\);", re.M)
+    for filename, required in symbols.items():
+        path = "src/libbson/src/bson/" + filename
+        text = (root / path).read_text()
+        seen = set()
+        for item in declaration.finditer(text):
+            if item[2] not in required:
+                continue
+            if item[2] in seen:
+                raise ValueError("duplicate libbson time declaration")
+            seen.add(item[2])
+            yield {"name": item[2], "return": item[1], "arguments": " ".join(item[3].split()),
+                   "path": path, "line": text.count("\n", 0, item.start()) + 1}
+        if seen != required:
+            raise ValueError(f"missing libbson time declarations {sorted(required - seen)}")
+
+
 def oid_examples(root):
     from mongo80 import calendar
     from mongo80.terms import ObjectId
@@ -1194,6 +1216,7 @@ def inventory(offline, write):
                    "script_averages": accumulator_examples(docs),
                    "split_events": split_examples(docs),
                    "oid_times": oid_examples(root), "derivative": derivative_examples(docs),
+                   "bson_time": bson_time_declarations(root),
                    "scores": score_examples(docs), "schema": schema_rows(docs)}
         output = {key: "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in records)
                   for key, records in entries.items()}
@@ -1283,6 +1306,7 @@ def summary():
         "decimalValues": sum(s["valid"] for s in rows("decimal")),
         "decimalParseErrors": sum(s["parseErrors"] for s in rows("decimal")),
         "objectIdTimeExamples": len(rows("oid_times")),
+        "bsonTimeFunctions": len(rows("bson_time")),
         "hourlyDerivativeExamples": len(rows("derivative")),
         "scoreExamples": len(rows("scores")),
         "auditedDriverExamples": sum(t["status"] == "checked" for t in rows("examples")),
