@@ -184,6 +184,12 @@ def markdown(report):
            "a required success and a required error. Item errors, command alternatives with a success "
            "branch and client-side rejections do not establish a command error.")
     yield "No command is certified complete."
+    gated = report["prerequisites"]
+    yield ""
+    yield (f"Separate [prerequisite contracts](prerequisites.md) contain {gated['rules']} rules in "
+           f"{len(gated['programs'])} programs, with {gated['commands']} command operations and "
+           f"{gated['observations']} other observations. They are excluded from all scheduled counts "
+           "and have no live verdicts. Use `export --prerequisites` for the canonical predicates.")
     yield ""
     release = report["declarations"]
     forms, types = release["commands"], release["types"]

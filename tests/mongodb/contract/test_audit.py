@@ -19,6 +19,25 @@ class AuditTests(unittest.TestCase):
                 with self.assertRaises(Violation):
                     check(step.expect, bad, {})
 
+    def test_module_and_command_catalogs_are_required_for_community_only_errors(self):
+        build, before, read, write, post, after = audit.community().steps
+        missing = (read, write, post)
+        self.assertEqual(before, after)
+        catalog = {"buildInfo": {}, "listCommands": {}}
+        check(before.expect, {"ok": 1, "commands": catalog}, {})
+        check(build.expect, {"ok": 1, "modules": []}, {})
+        for wrong in ({"ok": 1}, {"ok": 1, "modules": ["enterprise"]}):
+            with self.assertRaises(Violation):
+                check(build.expect, wrong, {})
+        for cmd in missing:
+            with self.assertRaises(Violation):
+                check(before.expect, {"ok": 1, "commands": {**catalog, cmd.command: {}}}, {})
+            value = {"ok": 0, "errmsg": "absent", "code": 59, "codeName": "CommandNotFound"}
+            check(cmd.expect, value, {})
+            for changes in ({"code": 13}, {"codeName": "Unauthorized"}, {"writeConcernError": {}}):
+                with self.assertRaises(Violation):
+                    check(cmd.expect, {**value, **changes}, {})
+
     def test_c_rejection_requires_error_and_identity_check(self):
         plan = audit.denied()
         self.assertEqual(plan.steps[-3], plan.steps[-1])

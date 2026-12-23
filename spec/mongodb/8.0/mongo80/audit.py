@@ -3,7 +3,7 @@
 from .client import ClientHistory
 from .locks import admin
 from .secure import Access, handshake
-from .terms import Contains, History, Kind, Number
+from .terms import Contains, History, Kind, Number, ok
 
 MESSAGE = {"logApplicationMessage": "private audit check"}
 
@@ -20,6 +20,20 @@ def configuration():
                                    "filter": {"atype": {"$in": ["createCollection", "dropCollection"]}},
                                    "auditAuthorizationSuccess": False}, unavailable())
     return History("audit_disabled", (read, update, read))
+
+
+def community():
+    """Separate the pinned unextended Community build from the disabled case."""
+    names = ("getAuditConfig", "setAuditConfig", "logApplicationMessage")
+    build = admin("audit.community", {"buildInfo": 1}, ok(modules=[]))
+    catalog = admin("audit.community", {"listCommands": 1},
+                    ok(commands=Contains({"buildInfo": Kind.DOCUMENT, "listCommands": Kind.DOCUMENT}, names)))
+    unknown = Contains({"ok": Number(0), "code": Number(59, True), "codeName": "CommandNotFound",
+                        "errmsg": Kind.NONEMPTY}, ("writeErrors", "writeConcernError"))
+    _, change, _ = configuration().steps
+    missing = [admin("audit.missing", body, unknown)
+               for body in ({"getAuditConfig": 1}, {k: v for k, v in change.request.items() if k != "$db"}, MESSAGE)]
+    return History("audit_community", (build, catalog, *missing, catalog))
 
 
 def no_role():

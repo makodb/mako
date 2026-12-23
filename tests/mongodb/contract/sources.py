@@ -1112,6 +1112,7 @@ def inventory(offline, write):
         import write_concern_tables
         import default_tables
         rules = rulebook(docs, root)
+        rulebook(docs, root, prerequisites=True)
         header = (root / MONGOC / "mongoc-client-private.h").read_text()
         wire = int(re.search(r"^#define WIRE_VERSION_8_0 (\d+)", header, re.M)[1])
         table = docs["drivers/wireversion-featurelist/wireversion-featurelist.md"]

@@ -90,8 +90,8 @@ describe the implementation we inherited. They carry no conformance credit.
 
 ## Current review cycle
 
-Use the [full checkpoint with paired indexes and shard outages](../../spec/mongodb/8.0/progress.md#full-checkpoint-with-paired-indexes-and-shard-outages)
-for deployment evidence. Later focused checks cover only their named
+Use the [reference audits](../../spec/mongodb/8.0/validation/README.md)
+for MongoDB and driver evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
 
@@ -103,10 +103,14 @@ has separate raw BSON, C driver and published shell method histories.
 Keep option semantics and operating conditions open even where every
 documented request field has an input.
 
-The next release review should start with the
-[source questions](../../spec/mongodb/8.0/coverage.md#source-questions),
-the [C driver audit](../../spec/mongodb/8.0/progress.md#private-logging-configuration)
-and [interruption schedules](../../spec/mongodb/8.0/interface.md#known-commit-boundaries-on-durable-mako).
+The [source decisions](../../spec/mongodb/8.0/reviews.json) address
+the 117 original questions. Keep the public checks alongside the
+release checks. The [prerequisite contracts](../../spec/mongodb/8.0/prerequisites.md)
+cover enabled auditing separately. Validate these only on a deployment
+meeting the specified conditions. The Community checks establish
+availability and rejection on the pinned build. The next release
+review should include recovery after a resharding failure, additional
+driver conditions and repeatable treatment of the audit discrepancies.
 For each failed obligation, record the controlling source, applicable
 profile and whether the failure interrupted any later observations.
 Count only checked steps. Keep diagnostic follow-ups outside the verdict.
@@ -117,7 +121,7 @@ checks select 633 and isolated checks select the other 134. Two
 deprecated hints remain in the headers without symbols. Track
 argument forms and results separately from those counts.
 
-On contract `72b214447d7543d4`, all 910 ordinary 8.0 candidates and 148 conditional
+On contract `a6d33883d880d0fd`, all 910 ordinary 8.0 candidates and 148 conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server

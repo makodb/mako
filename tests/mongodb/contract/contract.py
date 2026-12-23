@@ -398,7 +398,7 @@ def validate_rules(data, commands, files, reviews, *, limits=None, docs=None, dr
     return rules
 
 
-@lru_cache(maxsize=1)
+@lru_cache(maxsize=2)
 def validate_offline(data, manifest, commands, bounds, reviews):
     """Cache successful validation within this process, keyed by all inputs."""
     files = sources.parse_manifest(manifest.decode())
@@ -406,8 +406,8 @@ def validate_offline(data, manifest, commands, bounds, reviews):
     validate_rules(data, map(json.loads, commands.splitlines()), files, reviews, limits=limits)
 
 
-def rulebook(docs=None, driver=None):
-    data = (sources.SPEC / "rules.json").read_bytes()
+def rulebook(docs=None, driver=None, *, prerequisites=False):
+    data = (sources.SPEC / ("prerequisites.json" if prerequisites else "rules.json")).read_bytes()
     reviews = tuple(ledger.fields.ROW_REVIEWS.items())
     if docs is not None or driver is not None:
         # Re-extraction always checks each cited line against the full sources.
@@ -1378,8 +1378,9 @@ def validate(plans, rules, layer="wire"):
             if not any(p.name == plan.name and canonical(encode(p)) == canonical(encode(plan)) for p in allowed):
                 raise ValueError("unexpected restricted administration request")
         if any(s.command in ("getAuditConfig", "setAuditConfig", "logApplicationMessage") for s in plan.steps):
-            allowed = (audit.configuration(), audit.no_role()) if layer == "wire" else (audit.denied(),)
-            if plan not in allowed:
+            from mongo80.terms import same_pattern
+            allowed = (audit.configuration(), audit.community(), audit.no_role()) if layer == "wire" else (audit.denied(),)
+            if not any(same_pattern(plan, expected) for expected in allowed):
                 raise ValueError("unexpected audit precondition")
         if plan.profile in rotation.MODES or any(s.command == "logRotate" for s in plan.steps):
             allowed = ((*rotation.histories(), operational_options.rotate()) if layer == "wire" else
@@ -2212,7 +2213,7 @@ def _suites():
     plans.extend(reloads)
     shutdowns = lifecycle.histories()
     plans.extend(shutdowns)
-    audits = [audit.configuration(), audit.no_role()]
+    audits = [audit.configuration(), audit.community(), audit.no_role()]
     plans.extend(audits)
     series = [*measurements.histories(), *series_changes.histories()]
     plans.extend(series)
@@ -3234,11 +3235,13 @@ def mandatory_reviews(plans, registry):
 
 def coverage(details=False, command=None):
     import declaration_coverage
+    import prerequisites
     import review_ledger
     # Separately selected replica fixtures still observe public commands.
     # Keep their startup and control commands out of the usage counts.
     plans = compile_plans("all") + [p for suite in PRIVATE_SUITES for p in compile_plans(suite)]
     field_stats, entries = ledger.options(plans, command)
+    reserved = prerequisites.describe(entries)
     if command is not None or details:
         declarations = declaration_coverage.crosswalk(plans, entries, handles=handles, include_generic=command is None)
     if command is not None:
@@ -3255,6 +3258,7 @@ def coverage(details=False, command=None):
     registry = rulebook()
     commands = [row for row in sources.rows("commands") if not row["removed"]]
     result = {"specSHA256": contract_id(), "inventory": sources.summary(), "fieldLedger": field_stats,
+              "prerequisites": reserved,
               "driverModel": driver_cases(registry),
               "driverLocal": local_inventory(registry),
               "poolEvents": {p.name: p.profile for p in compile_plans("pool-events")},

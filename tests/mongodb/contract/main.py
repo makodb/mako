@@ -17,6 +17,8 @@ def check(jobs=offline_checks.DEFAULT_JOBS):
     # once here so every dependent test need not repeat the same failure.
     start = time.monotonic()
     contract.compile_plans("all")
+    import prerequisites
+    prerequisites.verify()
     tests = unittest.defaultTestLoader.discover(str(sources.HOME))
     preparation = round(time.monotonic() - start, 3)
     print(f"Compiled contract and discovered tests in {preparation:.3f}s", file=sys.stderr, flush=True)
@@ -49,6 +51,8 @@ def command_line():
     selection = export.add_mutually_exclusive_group(required=True)
     selection.add_argument("--case", help="canonical JSON for one named history")
     selection.add_argument("--manifest", action="store_true", help="SHA-256 of each canonical history")
+    selection.add_argument("--prerequisites", action="store_true",
+                           help="publish separate contracts requiring unavailable deployment preconditions")
     coverage = actions.add_parser("coverage", help="report the source inventory and open work")
     views = coverage.add_mutually_exclusive_group()
     views.add_argument("--details", action="store_true")
@@ -253,7 +257,10 @@ def main():
     if args.action == "sources":
         sources.inventory(args.offline, args.write_inventory)
     elif args.action == "export":
-        if args.manifest:
+        if args.prerequisites:
+            import prerequisites
+            sys.stdout.buffer.write(prerequisites.export())
+        elif args.manifest:
             sys.stdout.write(contract_export.manifest(contract_export.hashes(contract_export.models())))
         else:
             sys.stdout.buffer.write(contract_export.line(contract_export.selected(args.case)))

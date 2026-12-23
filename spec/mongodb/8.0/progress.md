@@ -8606,6 +8606,21 @@ histories and 1,680/1,680 steps in `applied-concerns` after the
 structured header check. These are defaults tests and do not imply
 coverage of every concern option.
 
+**Separate enabled auditing from Community availability**
+(`a6d33883d880d0fd`, 5,815 ordinary histories, 1,865 locked documents).
+Five [prerequisite programs](prerequisites.md) model the Enterprise
+startup, runtime, role, event and restart requirements with 13 rules,
+29 command calls and 13 external observations. They have a separate
+canonical digest and no live credit. They include both strict v1 and
+unsupported write concern predictions for the three audit commands.
+
+Both exports agreed under independent seeds. All 2,137 offline tests
+passed. MongoDB Community 8.0.38 passed 4/4 scheduled histories and
+17/17 steps in `audit`. The build reported no add-on modules. All
+three commands were absent from the catalog and rejected with
+CommandNotFound. These errors give no evidence of enabled auditing,
+filter behavior or role checks on an enabled server.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

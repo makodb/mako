@@ -15,6 +15,11 @@ check verifies their consistency and runs rejecting examples. Use
 [profile matrix](coverage.md) for a snapshot. Coverage
 reports describe the model independently of any endpoint verdict.
 
+The separate [prerequisite contracts](prerequisites.md) specify cases
+which need an environment unavailable to the current audit. They have
+their own canonical export, evidence, rejected examples and digest.
+They contribute no live verdict or ordinary history coverage.
+
 ## Quick offline iteration
 
 For a focused edit run the relevant test modules by exact filename

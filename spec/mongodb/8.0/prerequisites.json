@@ -1,0 +1,179 @@
+[
+  {
+    "id": "edition.start",
+    "layer": "server",
+    "commands": [],
+    "obligation": "Use a newly started member with file output in JSON and the mongo schema. Specify either the static read and write filter or distributed management with neither a static filter nor a static authorization option.",
+    "evidence": [
+      "manual/core/auditing.txt#L21-L40",
+      "manual/reference/audit-message.txt#L19-L39",
+      "manual/tutorial/configure-auditing.txt#L124-L153",
+      "manual/includes/fact-enable-runtime-audit-configuration.rst#L1-L18",
+      "manual/reference/command/setAuditConfig.txt#L176-L196"
+    ]
+  },
+  {
+    "id": "edition.conflict",
+    "layer": "server",
+    "commands": [],
+    "obligation": "After a clean control startup, reject a fresh instance with runtime management and either a static filter or an explicitly false auditAuthorizationSuccess setting. Observe a configuration error in the log.",
+    "evidence": [
+      "manual/includes/fact-enable-runtime-audit-configuration.rst#L8-L23",
+      "manual/tutorial/configure-audit-filters.txt#L57-L85"
+    ]
+  },
+  {
+    "id": "edition.registered",
+    "layer": "server",
+    "commands": [
+      "listCommands"
+    ],
+    "obligation": "Check availability before measuring an enabled installation. All three audit commands must be listed with no version 1 membership under the pinned manual and release command descriptor rule.",
+    "evidence": [
+      "manual/reference/command/listCommands.txt#L19-L23",
+      "manual/reference/command/listCommands.txt#L41-L47",
+      "manual/reference/stable-api-changelog.txt#L44-L124",
+      "release/jstests/core/version_api_list_commands_verification.js#L10-L16",
+      "manual/core/auditing.txt#L21-L31"
+    ]
+  },
+  {
+    "id": "edition.current",
+    "layer": "server",
+    "commands": [
+      "getAuditConfig"
+    ],
+    "obligation": "Read the active filter and authorization flag on the primary. In static mode require the startup settings. In runtime mode require the latest accepted update on this member. If present the example generation is an ObjectId. No synchronous visibility on a polling router is inferred.",
+    "evidence": [
+      "manual/reference/command/getAuditConfig.txt#L47-L74",
+      "manual/reference/command/getAuditConfig.txt#L102-L125",
+      "manual/tutorial/configure-auditing.txt#L321-L338"
+    ]
+  },
+  {
+    "id": "edition.change",
+    "layer": "server",
+    "commands": [
+      "setAuditConfig"
+    ],
+    "obligation": "Accept an event filter and a Boolean authorization setting on the runtime primary. Use both a single event and the collection event pair. Verify the change with a separate read.",
+    "evidence": [
+      "manual/reference/command/setAuditConfig.txt#L27-L33",
+      "manual/reference/command/setAuditConfig.txt#L51-L57",
+      "manual/reference/command/setAuditConfig.txt#L75-L108",
+      "manual/reference/command/setAuditConfig.txt#L119-L135",
+      "manual/tutorial/configure-audit-filters.txt#L29-L46"
+    ]
+  },
+  {
+    "id": "edition.ddl",
+    "layer": "server",
+    "commands": [
+      "create",
+      "drop"
+    ],
+    "obligation": "Create and drop the private inventory collection on the single measured connection. The second mutation supplies a later event against which the filter exclusion can be tested.",
+    "evidence": [
+      "manual/reference/command/create.txt#L53-L58",
+      "manual/reference/command/drop.txt#L44-L52",
+      "manual/reference/command/setAuditConfig.txt#L137-L170",
+      "manual/core/auditing.txt#L76-L91"
+    ]
+  },
+  {
+    "id": "edition.post",
+    "layer": "server",
+    "commands": [
+      "logApplicationMessage"
+    ],
+    "obligation": "Accept a string message with authorization off or with the cluster administrator role. A filter may exclude an otherwise accepted message. Use distinct included and excluded markers.",
+    "evidence": [
+      "manual/reference/command/logApplicationMessage.txt#L19-L25",
+      "manual/reference/command/logApplicationMessage.txt#L41-L56",
+      "manual/reference/audit-message/mongo.txt#L893-L903"
+    ]
+  },
+  {
+    "id": "edition.identity",
+    "layer": "server",
+    "commands": [],
+    "obligation": "In the authorization program verify the sole database-qualified role of each test principal before its commands. Administrative setup and message posting have separate principals.",
+    "evidence": [
+      "manual/reference/built-in-roles.txt#L629-L635",
+      "manual/reference/built-in-roles.txt#L1121-L1136",
+      "manual/reference/built-in-roles.txt#L1192-L1199",
+      "manual/reference/command/logApplicationMessage.txt#L19-L25"
+    ]
+  },
+  {
+    "id": "edition.role",
+    "layer": "server",
+    "commands": [
+      "logApplicationMessage"
+    ],
+    "obligation": "Deny the authenticated user administrator with Unauthorized on an installation that has the command. On the same installation exercise the identical operation with clusterAdmin.",
+    "evidence": [
+      "manual/reference/command/logApplicationMessage.txt#L19-L25",
+      "manual/reference/built-in-roles.txt#L1121-L1136",
+      "manual/reference/error-codes.txt#L54-L55"
+    ]
+  },
+  {
+    "id": "edition.events",
+    "layer": "server",
+    "commands": [],
+    "obligation": "Wait for the final expected event. Project the indicated actions and markers from the measured connection in file order from opening up to and including that event. Check successful event types, namespace or literal message, order and multiplicity. A missing marker or evidence from a reply alone is insufficient.",
+    "evidence": [
+      "manual/reference/audit-message/mongo.txt#L17-L31",
+      "manual/reference/audit-message/mongo.txt#L299-L323",
+      "manual/reference/audit-message/mongo.txt#L421-L449",
+      "manual/reference/audit-message/mongo.txt#L893-L903",
+      "manual/core/auditing.txt#L76-L100",
+      "manual/reference/command/logApplicationMessage.txt#L54-L56"
+    ]
+  },
+  {
+    "id": "edition.persist",
+    "layer": "server",
+    "commands": [],
+    "obligation": "After a clean restart with the same data and runtime settings wait for a writable primary and require the last committed filter and authorization setting.",
+    "evidence": [
+      "manual/tutorial/configure-auditing.txt#L321-L327",
+      "manual/reference/command/getAuditConfig.txt#L56-L74"
+    ]
+  },
+  {
+    "id": "edition.strict",
+    "layer": "server",
+    "commands": [
+      "getAuditConfig",
+      "setAuditConfig",
+      "logApplicationMessage"
+    ],
+    "obligation": "On the enabled primary with these commands outside Stable API v1, reject a strict v1 request with APIStrictError. Preserve the current filter and emit no measured application event for a failed post.",
+    "evidence": [
+      "manual/reference/stable-api.txt#L615-L620",
+      "manual/reference/stable-api-changelog.txt#L44-L124",
+      "manual/reference/error-codes.txt#L646-L647",
+      "release/jstests/core/version_api_v1_command_coverage.js#L23-L39"
+    ]
+  },
+  {
+    "id": "edition.write_concern",
+    "layer": "server",
+    "commands": [
+      "getAuditConfig",
+      "setAuditConfig",
+      "logApplicationMessage"
+    ],
+    "obligation": "Require InvalidOptions at command level on an explicit w of one. The release table establishes exclusion. Error code and phase are predictions from the public command controls. Read back the filter after each rejection.",
+    "evidence": [
+      "manual/reference/write-concern.txt#L20-L30",
+      "release/jstests/libs/write_concern_all_commands.js#L1433",
+      "release/jstests/libs/write_concern_all_commands.js#L1753",
+      "release/jstests/libs/write_concern_all_commands.js#L2424",
+      "release/jstests/core/commands_that_do_not_write_do_not_accept_wc.js#L14-L60",
+      "release/src/mongo/base/error_codes.yml#L122"
+    ]
+  }
+]
