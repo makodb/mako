@@ -18,7 +18,7 @@ import driver
 import log_target
 import map_observer
 import pipe_target
-from mongo80 import external_pipes, member_discovery
+from mongo80 import external_pipes, member_discovery, search_service
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
 from mongo80 import driver_helpers, index_cleanup, retention, transfer_handoff, transfer_restart
@@ -380,6 +380,9 @@ def execute(target, plans, deployment, report, adapter):
                             matched = None
                         elif type(step) is external_pipes.Input:
                             with pipe_target.feeds(deployment, step):
+                                matched = wire.exchange(connection, index, step, env)
+                        elif type(step) is search_service.Exchange:
+                            with deployment.search.exchange(step, env):
                                 matched = wire.exchange(connection, index, step, env)
                         elif index_cleanup.DROP in step.rules:
                             matched = check_cleanup(connection, deployment, plan, index, env)

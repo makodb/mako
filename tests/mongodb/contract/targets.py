@@ -18,8 +18,9 @@ import time
 
 from sources import CACHE, HOME, obtain
 import transport
-from mongo80 import catalog_storage, external_pipes, index_forms, query_telemetry
+from mongo80 import catalog_storage, external_pipes, index_forms, query_telemetry, search_service
 import pipe_target
+import search_target
 from mongo80 import configured, fail_points, fusion_cases, lifecycle, measurements, owners, replica, rotation
 from mongo80 import boundaries, server_faults, server_routers
 
@@ -183,6 +184,10 @@ class Deployment:
         try:
             if self.profile in replica.MULTI_SHARD:
                 self._start_shards(replica_port)
+            elif self.profile == search_service.PROFILE:
+                self.search = self.stack.enter_context(search_target.listen())
+                child = server(self.target, self.binary, self.data, self.profile, search_port=self.search.port)
+                self.endpoint = self.stack.enter_context(child)
             else:
                 child = server(self.target, self.binary, self.data, self.profile, replica_port)
                 self.endpoint = self.stack.enter_context(child)
@@ -414,7 +419,7 @@ def mongos(binary, data, member, *, controls=False):
 
 @contextmanager
 def server(target, binary, data, profile, replica_port=None, *, peer_port=None, data_member=False,
-           oplog_mb=replica.OPLOG_MB):
+           oplog_mb=replica.OPLOG_MB, search_port=None):
     """Each target gets an empty temporary directory, never the user's data."""
     if ((oplog_mb is not None and type(oplog_mb) is not int)
             or (oplog_mb != replica.OPLOG_MB and (profile != "replica" or not replica_port
@@ -485,6 +490,10 @@ def server(target, binary, data, profile, replica_port=None, *, peer_port=None, 
         args.extend(["--setParameter", catalog_storage.FLAG + "=true"])
     elif profile == query_telemetry.PROFILE:
         args.extend(["--setParameter", query_telemetry.LIMIT + "=-1"])
+    elif profile == search_service.PROFILE:
+        if type(search_port) is not int or not 0 < search_port <= 65535:
+            raise ValueError("private search peer missing")
+        args.extend(["--setParameter", f"searchIndexManagementHostAndPort=127.0.0.1:{search_port}"])
     elif profile == index_forms.PROFILE:
         args.extend(["--setParameter", index_forms.FLAG + "=true"])
     elif profile == external_pipes.PROFILE:

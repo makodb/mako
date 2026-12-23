@@ -23,16 +23,7 @@ from mongo80 import implicit_reads, runner_cases
 from mongo80.terms import Contains, Violation, check
 import run as deployments
 import targets
-
-
-def reply(request, sequence, document, *, greeting=False, more=False):
-    ident, = struct.unpack_from("<i", request, 4)
-    if greeting:
-        opcode, body = 1, struct.pack("<iqii", 0, 0, 0, 1)
-    else:
-        opcode, body = 2013, struct.pack("<IB", 2 * int(more), 0)
-    payload = body + bsoncodec.encode(document)
-    return struct.pack("<iiii", 16 + len(payload), sequence, ident, opcode) + payload
+from wire import answer as reply
 
 
 def verify_batch(message, event, limits, bindings=None):

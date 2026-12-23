@@ -76,6 +76,7 @@ from mongo80 import status_options
 from mongo80 import identity_options
 from mongo80 import collection_management, index_conversion
 from mongo80 import restricted_admin
+from mongo80 import search_service
 from mongo80 import query_telemetry
 from mongo80 import index_forms
 from mongo80 import snapshot_cursors
@@ -1177,7 +1178,7 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError(f"invalid compression negotiation or framing in {plan.name}")
         if plan.profile not in ("standalone", "configured", "secure", scripting_cases.DISABLED, fusion_cases.PROFILE,
                                  catalog_storage.PROFILE, index_forms.PROFILE, external_pipes.PROFILE,
-                                 query_telemetry.PROFILE,
+                                 query_telemetry.PROFILE, search_service.PROFILE,
                                  *replica.SETUPS, *rotation.MODES, replica.CERTS, replica.X509, lifecycle.PROFILE,
                                  measurements.DRIVER, *boundaries.DEPTH_CONTROLS):
             raise ValueError(f"unknown deployment {plan.profile}")
@@ -1187,6 +1188,12 @@ def validate(plans, rules, layer="wire"):
             expected = next((p for p in external_pipes.histories() if p.name == plan.name), None)
             if layer != "wire" or not same_pattern(plan, expected):
                 raise ValueError(f"invalid external data source in {plan.name}")
+        if (plan.profile == search_service.PROFILE or plan.name.startswith("search_peer_")
+                or any(isinstance(s, search_service.Exchange) for s in plan.steps)):
+            from mongo80.terms import same_pattern
+            expected = next((p for p in search_service.histories() if p.name == plan.name), None)
+            if layer != "wire" or not same_pattern(plan, expected):
+                raise ValueError(f"invalid search peer in {plan.name}")
         if plan.profile == query_telemetry.PROFILE or plan.name.startswith(("stats_group_", "stats_cursor_")):
             from mongo80.terms import same_pattern
             choices = query_telemetry.histories()
@@ -2145,6 +2152,8 @@ def _suites():
     plans.extend(identity_wire)
     plans.extend(numbered_wire)
     plans.extend(restricted_admin_wire)
+    search_service_wire = list(search_service.histories())
+    plans.extend(search_service_wire)
     query_telemetry_wire = list(query_telemetry.histories())
     plans.extend(query_telemetry_wire)
     index_forms_wire = list(index_forms.histories())
@@ -2815,6 +2824,7 @@ def _suites():
             "identity-options": [*identity_options_wire, *identity_options_clients],
             "index-conversion": [*index_conversion_wire, *index_conversion_clients, converted_restart],
             "restricted-admin": [*restricted_admin_wire, *restricted_admin_clients],
+            search_service.SUITE: search_service_wire,
             query_telemetry.SUITE: query_telemetry_wire,
             index_forms.SUITE: index_forms_wire,
             snapshot_cursors.SUITE: snapshot_cursors_wire,

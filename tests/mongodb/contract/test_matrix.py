@@ -80,7 +80,7 @@ class MatrixTests(unittest.TestCase):
     def test_source_scope_is_independent_of_witness_status(self):
         for name, status, label in (("unsetSharding", "removed", "internal"),
                                     ("currentOp", "partial", "deprecated 6.2"),
-                                    ("dropSearchIndex", "rejection only", "Atlas only"),
+                                    ("dropSearchIndex", "partial", "Atlas only"),
                                     ("lockInfo", "partial", "internal"),
                                     ("whatsmyuri", "partial", "internal"),
                                     ("applyOps", "partial", "internal")):

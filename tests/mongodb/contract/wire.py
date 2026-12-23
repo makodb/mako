@@ -42,6 +42,17 @@ def frame(request_id, request, sequence=None, flags=0, *, copies=0):
     return msg
 
 
+def answer(request, sequence, document, *, greeting=False, more=False):
+    """A scripted server's reply to a legacy greeting or a modern message."""
+    ident, = struct.unpack_from("<i", request, 4)
+    if greeting:
+        opcode, body = 1, struct.pack("<iqii", 0, 0, 0, 1)
+    else:
+        opcode, body = 2013, struct.pack("<IB", 2 * int(more), 0)
+    payload = body + encode(document)
+    return struct.pack("<iiii", 16 + len(payload), sequence, ident, opcode) + payload
+
+
 def reply(msg, request_id, negotiated=()):
     return message(msg, request_id, negotiated, allow_more=False)[0]
 
