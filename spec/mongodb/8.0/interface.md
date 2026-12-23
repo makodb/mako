@@ -2167,6 +2167,20 @@ A durable history flushes the catalog and reopens the store before
 reading it again. Actual permission checks, cross-database inheritance,
 built-in privilege definitions and cache propagation remain open.
 
+The [resource cases](mongo80/role_resources.py) exercise registration
+of read-only grants with no user assignment. On the private server
+check a cluster resource, the internal universal selector and four
+bucket scopes. A named database and an exact bucket selector survive
+serialization. With `system_buckets`, an omitted database and an empty
+one select the same databases. Require the implicit form on output
+using the release
+[privilege round trip](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/auth/privilege_parser_test.cpp#L212-L304).
+Keep an explicit empty bucket string when the selector covers all
+buckets. Check replacement, repeated grant, exact revocation and
+removal. A malformed resource must leave no new role and preserve
+an existing role. An ordinary database cannot define a cluster-wide
+grant. These cases establish role metadata only.
+
 ## User administration
 
 The [account model](mongo80/users.py) uses a database and username as
