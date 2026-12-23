@@ -67,13 +67,18 @@ class SuiteTests(unittest.TestCase):
                             (full, observers, controls, native, routers, discovery, controlled)))
         self.assertCountEqual(helpers, [p.name for p in suites[driver_helpers.SUITE]])
         self.assertEqual(len(full), len(suites["all"]))
+        from mongo80 import primary_catchup
+        catchup = {primary_catchup.NAME: primary_catchup.history()}
+        self.assertTrue(full.keys().isdisjoint(catchup))
+        self.assertEqual(suites[primary_catchup.SUITE], list(catchup.values()))
         for name, plans in suites.items():
             with self.subTest(suite=name):
                 self.assertTrue(plans)
                 self.assertEqual(len({h.name for h in plans}), len(plans))
                 registry = {"pool-events": observers, fail_points.SUITE: controls, driver_helpers.SUITE: helpers,
                             server_faults.SUITE: native, server_routers.SUITE: routers,
-                            server_discovery.SUITE: discovery, pool_faults.SUITE: controlled}.get(name, full)
+                            server_discovery.SUITE: discovery, pool_faults.SUITE: controlled,
+                            primary_catchup.SUITE: catchup}.get(name, full)
                 for h in plans:
                     self.assertIn(h.name, registry, h.name)
                     self.assertEqual(h, registry[h.name], h.name)

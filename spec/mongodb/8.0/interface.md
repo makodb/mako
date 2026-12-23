@@ -1799,6 +1799,33 @@ with zero. Insert on the new primary, then check both the prefix and
 the new row on every member. Test rejection of an abort separately on
 a stable set where no primary catch-up is taking place.
 
+### Aborting primary catch-up
+
+The separate [election history](mongo80/primary_catchup.py) requires
+three fresh MongoDB voters. Use the
+[published lag fixture](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/replsets/rslib.js#L694-L739)
+to arrange three distinct prefixes. Confirm the seed on every member.
+Suspend replication on the right, write with two acknowledgements,
+then verify the left has this write and the right has only the seed.
+Suspend replication on the left. Insert three primary-only rows and
+confirm the left still lacks them. Every pause requires evidence that
+the replication producer entered the selected failpoint.
+
+Elect the left member. Require primary state, an active catch-up count
+and a nonwritable greeting. Send
+[replSetAbortPrimaryCatchUp](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/replsets/catchup.js#L226-L256)
+on that member. Check all seven
+[conclusion counters](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/replsets/libs/election_metrics.js#L65-L88)
+against their pre-election values. Only the explicit abort counter
+may increase and it must increase once. Require a writable greeting,
+confirm the primary-only suffix is absent and release both producers.
+After a new write with three acknowledgements verify identical records
+and the expected role on all three members.
+
+The exported history includes prerequisite actions. They carry no
+public command credit. The harness rejects any changed prerequisite,
+deployment target or schedule before sending a control.
+
 ### Failure and rejoin
 
 Request [journal acknowledgment](https://www.mongodb.com/docs/v8.0/reference/write-concern/)

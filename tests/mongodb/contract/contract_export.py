@@ -92,7 +92,8 @@ def models(name=None):
     plans = [*contract.compile_plans("all"), *contract.compile_plans("pool-events"),
              *contract.compile_plans("failpoints"), *contract.compile_plans("server-faults"),
              *contract.compile_plans("router-faults"), *contract.compile_plans("discovery-faults"),
-             *contract.compile_plans("pool-faults"), *contract.compile_plans("driver-helpers")]
+             *contract.compile_plans("pool-faults"), *contract.compile_plans("driver-helpers"),
+             *contract.compile_plans("primary-catchup")]
     for group in contract.local_cases().values():
         plans.extend(group)
     for plan in plans:

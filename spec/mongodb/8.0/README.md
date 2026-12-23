@@ -1308,6 +1308,12 @@ public checks is `public-difference` (exit 3). The report lists
 permitted C driver `publishedExamples`. A decision alone confers no
 passing credit.
 
+The separate [primary catch-up suite](interface.md#aborting-primary-catch-up)
+uses fresh MongoDB members with replication controls enabled. Select
+`run mongodb --offline --suite primary-catchup` explicitly. Its public
+commands are included in the field inventory. The default deployment
+selection excludes this fixture.
+
 The [voters suite](mongo80/voters.py) uses three loopback members with
 separate data directories on a private deployment named `specRS`.
 It requires a persistent target. A deployment adapter selects a single

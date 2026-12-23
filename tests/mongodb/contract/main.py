@@ -183,6 +183,7 @@ def command_line():
                                           "ttl-removal",
                                           "series-routing",
                                           "voters",
+                                          "primary-catchup",
                                           "query-samples",
                                           "image-expiry", "projection", "date-updates", "bitwise", "settings", "fast", "all"],
                      default="all")

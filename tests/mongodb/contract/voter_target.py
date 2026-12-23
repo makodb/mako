@@ -8,8 +8,8 @@ import signal
 import subprocess
 import time
 
-from mongo80 import live_quorum, replica, voters
-from mongo80.terms import Violation
+from mongo80 import live_quorum, primary_catchup, replica, voters
+from mongo80.terms import Step, Violation, check
 import targets
 import wire
 
@@ -19,10 +19,22 @@ def require_pending(inflight):
         raise Violation("index creation replied or closed before the quorum change")
 
 
+def catchup_selection(group):
+    if not any(p.name == primary_catchup.NAME or any(isinstance(s, primary_catchup.Controlled)
+                                                    for s in p.steps) for p in group):
+        return False
+    if list(group) != [voters.bootstrap(), primary_catchup.history()]:
+        raise ValueError("unexpected primary catch-up fixture")
+    return True
+
+
 class Group:
     profile = replica.VOTERS
 
-    def __init__(self, target, binary, data):
+    def __init__(self, target, binary, data, *, catchup=False):
+        if catchup and target != "mongodb":
+            raise ValueError("catch-up fixture requires a private MongoDB group")
+        self.catchup = catchup
         if target not in ("mongodb", "durable"):
             raise ValueError("three voters require persistent storage")
         self.target, self.binary, self.data = target, binary, data
@@ -44,6 +56,8 @@ class Group:
             args.extend(["--bind_ip", "127.0.0.1", "--port", port, "--dbpath", path,
                          "--logpath", path / "mongod.log", "--logappend",
                          "--wiredTigerCacheSizeGB", "0.25", "--nounixsocket"])
+            if self.catchup:
+                args.extend(["--setParameter", "enableTestCommands=1"])
         else:
             args.extend(["--bind", "127.0.0.1:" + port, "--dbpath", path / "mako", "--makoRaftPeers", self.raft])
             if fresh:
@@ -140,6 +154,17 @@ class Group:
         return voters.bindings(self.addresses, self.roles)
 
     def transition(self, step):
+        if type(step) is primary_catchup.Controlled:
+            if not self.catchup or self.roles is None or step not in primary_catchup.history().steps:
+                raise ValueError("unexpected election control")
+            for i, control in enumerate(step.before, 1):
+                port = self.ports[self.roles[control.via]]
+                with wire.connect(port) as connection:
+                    connection.settimeout(20)
+                    command = Step((), control.request, control.expect)
+                    value = wire.observe(connection, i, command, {})
+                    check(control.expect, value, {}, "election fixture " + command.command)
+            return
         plans = (voters.loss(), *live_quorum.histories())
         if self.roles is None or step not in [s for plan in plans for s in plan.steps if s.member_event]:
             raise ValueError("unexpected voter transition")
