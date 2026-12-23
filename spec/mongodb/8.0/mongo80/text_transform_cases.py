@@ -1,14 +1,12 @@
 """Literal transformations in projections, writes and client cursors."""
 
-from dataclasses import replace
-
-from .aggregate_cases import run
+from .aggregate_cases import published, run
 from .array_cases import project
 from .client import Client
 from .collation_cases import base, french
 from .histories import read_all
 from .model import Model
-from .terms import OneOf, SourceReview, fail
+from .terms import fail
 from .text_transform import WHITESPACE
 
 
@@ -47,12 +45,15 @@ def substitutions(**changes):
     return project(first={"$replaceOne": arg}, every={"$replaceAll": arg})
 
 
-def trim_probe():
-    h = run("trim_units", [{"_id": 1, "v": "éaé", "chars": "é" * 2049}],
-            [project(result={"$trim": {"input": "$v", "chars": "$chars"}})])
-    setup, attempt, read = h.steps
-    review = SourceReview("text.trim_characters", attempt.expect)
-    return replace(h, steps=(setup, replace(attempt, expect=OneOf((attempt.expect, fail())), review=review), read))
+def trim_probe(op="$trim", width=4098):
+    name = "trim_units" if (op, width) == ("$trim", 4098) else f"units_{op[1:]}_{width}"
+    chars = "é" * (width // 2) + "x" * (width % 2)
+    h = run(name, [{"_id": 1, "v": "éaé", "chars": chars}],
+            [project(result={op: {"input": "$v", "chars": "$chars"}})])
+    if width == 4096:
+        return h
+    chars_result = {"$trim": "a", "$ltrim": "aé", "$rtrim": "éa"}[op]
+    return published(h, "text.trim_characters", [{"_id": 1, "result": chars_result}])
 
 
 def histories():
@@ -73,9 +74,13 @@ def histories():
         for op in ("$ltrim", "$rtrim", "$trim"):
             yield run(f"chars_{op[1:]}_{size}", [{"_id": 1, "v": "xax", "chars": "x" * size}],
                       [project(result={op: {"input": "$v", "chars": "$chars"}})])
-    yield trim_probe()
-    for i, args in enumerate((["$n", "."], ["word", "$n"], ["$nil", "."], ["word", "$nil"])):
-        yield run(f"bad_split_{i}", [{"_id": 1, "n": 7, "nil": None}], [project(bad={"$split": args})])
+    for op in ("$trim", "$ltrim", "$rtrim"):
+        for width in (4096, 4097, 4098):
+            yield trim_probe(op, width)
+    for i, args in enumerate((["$n", "."], ["word", "$n"], ["$nil", "."], ["word", "$nil"],
+                              ["$missing", "."], ["word", "$missing"], ["word", ""])):
+        h = run(f"bad_split_{i}", [{"_id": 1, "n": 7, "nil": None}], [project(bad={"$split": args})])
+        yield published(h, "text.split_null", fail()) if i in (2, 3) else h
     m = base("literal_replace", french(), patterns())
     for pipeline in (substitutions(), substitutions(find="Cafe"), substitutions(find="cafe\u0301", replacement="")):
         m.issue({"aggregate": m.collection, "pipeline": pipeline, "cursor": {}})

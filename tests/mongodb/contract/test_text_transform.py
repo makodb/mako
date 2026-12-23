@@ -22,17 +22,18 @@ class TransformationTests(unittest.TestCase):
         for other, sign in (("z", -1), ("EMIT", 0), ("e", 1)):
             self.assertEqual(evaluate({"$strcasecmp": ["emit", other]}), sign)
 
-    def test_concat_propagates_missing_but_split_requires_strings(self):
+    def test_nullable_concat_and_split_preserve_the_field_and_reject_wrong_types(self):
         for row in ({}, {"x": None}):
             self.assertIsNone(evaluate({"$concat": ["a", "$x", "b"]}, **row))
         self.assertEqual(evaluate({"$split": ["界::ab::::", "::"]}), ["界", "ab", "", ""])
         self.assertEqual(evaluate({"$split": ["café", "e"]}), ["café"])
-        for bad, rule in ((7, "text.split_type"), (None, "text.split_null")):
-            for pair in ([bad, "a"], ["a", bad]):
-                with self.assertRaisesRegex(ExpressionFailure, rule):
-                    evaluate({"$split": pair})
-        with self.assertRaises(Unsupported):
-            evaluate({"$split": ["abc", ""]})
+        for item in (None, "$absent"):
+            for pair in ([item, "a"], ["a", item]):
+                self.assertIsNone(evaluate({"$split": pair}))
+        for pair, code in (([7, "a"], 40085), (["a", 7], 40086), (["abc", ""], 40087)):
+            with self.assertRaises(ExpressionFailure) as caught:
+                evaluate({"$split": pair})
+            self.assertEqual(caught.exception.code, code)
 
     def test_replace_ignores_normalization_and_cannot_evaluate_an_unmodeled_nested_comparison(self):
         data = [{"_id": 1, "v": "caféCafecafe\u0301café"}]
@@ -71,20 +72,24 @@ class TransformationTests(unittest.TestCase):
             self.assertEqual(evaluate({op: {"input": "xx", "chars": "x" * 4096}}), "")
             with self.assertRaisesRegex(ExpressionFailure, "text.trim_length"):
                 evaluate({op: {"input": "xx", "chars": "x" * 4097}})
-            with self.assertRaises(Unsupported):
+            self.assertEqual(evaluate({op: {"input": "é", "chars": "é" * 2048}}), "")
+            with self.assertRaisesRegex(ExpressionFailure, "text.trim_unit"):
                 evaluate({op: {"input": "abc", "chars": "界" * 2000}})
         step = cases.trim_probe().steps[1]
-        check(step.expect, {"ok": 0}, {})
+        check(step.expect, {"ok": 0, "code": 12066800, "errmsg": "trim set too long"}, {})
+        with self.assertRaises(Violation):
+            check(step.expect, {"ok": 0, "code": 2, "errmsg": "some error"}, {})
         with self.assertRaises(Violation):
             check(step.review.expect, {"ok": 0}, {})
         def reply(v):
             return {"ok": 1, "cursor": {"id": Long(0), "ns": "contract.agg_trim_units",
                                         "firstBatch": [{"_id": 1, "result": v}]}}
-        check(step.expect, reply("a"), {})
+        with self.assertRaises(Violation):
+            check(step.expect, reply("a"), {})
         check(step.review.expect, reply("a"), {})
         for wrong in ("", "éaé", "éa", None):
             with self.assertRaises(Violation):
-                check(step.expect, reply(wrong), {})
+                check(step.review.expect, reply(wrong), {})
 
     def test_pipeline_write_checks_the_exact_new_labels(self):
         final = next(h for h in cases.histories() if h.name == "transform-write").steps[-1]

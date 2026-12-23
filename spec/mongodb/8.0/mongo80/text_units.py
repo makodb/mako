@@ -1,6 +1,6 @@
 """UTF-8 bytes, Unicode scalar values and BSON content lengths."""
 
-from .terms import Binary, Long, require
+from .terms import Binary, Long, Millis, require
 
 
 LENGTH = {"$strLenBytes", "$strLenCP"}
@@ -46,19 +46,35 @@ def substring(op, value, start, count, rules):
 
     if op == "$substr":
         require(type(value) is str and value.isascii(), "legacy ASCII substring")
+    if op == "$substrCP":
+        for i, bound in enumerate((start, count)):
+            if type(bound) not in (int, Long, float):
+                raise ExpressionFailure("text.cp_bounds", 34450 + i * 2)
+            if not (-(2**31) <= bound < 2**31 and int(bound) == bound):
+                raise ExpressionFailure("text.cp_bounds", 34451 + i * 2)
+            if bound < 0:
+                raise ExpressionFailure("text.cp_bounds", 34455 - i)
+        start, count = int(start), int(count)
+    else:
+        require(all(type(n) in (int, Long, float) and -(2**31) <= n < 2**31 for n in (start, count)),
+                "bounded numeric byte positions")
         if start < 0:
-            rules.add("text.legacy_start")
-            return ""
-        return value[start:] if count < 0 else value[start:start + count]
-    require(start >= 0 and count >= 0, "nonnegative substring position and count")
+            raise ExpressionFailure("text.invalid_start")
+        if count < 0 or int(start) != start or int(count) != count:
+            rules.add("text.byte_positions")
+        start, count = int(start), int(count)
     if value is MISSING or value is None:
         return ""
+    if type(value) in (list, dict):
+        raise ExpressionFailure("text.structured")
     if type(value) is not str:
-        raise ExpressionFailure("text.structured" if type(value) in (list, dict) else "text.substring_type")
+        require(type(value) in (int, Long) or value == Millis(0), "bounded substring coercion")
+        rules.add("text.substring_coercion")
+        value = str(value) if type(value) in (int, Long) else "1970-01-01T00:00:00.000Z"
     if op == "$substrCP":
         return value[start:start + count]
     data = value.encode("utf-8")
-    end = start + count
+    end = len(data) if count < 0 else start + count
     # Validate both endpoints even for an empty slice.
     for i in (start, end):
         if i < len(data) and data[i] & 0xc0 == 0x80:
@@ -100,6 +116,6 @@ def calculate(op, arg, evaluate, rules):
     if op in SLICE:
         require(len(arg) == 3, "substring, start and length")
         value, start, count = map(evaluate, arg)
-        return substring(op, value, offset(start), offset(count), rules)
+        return substring(op, value, start, count, rules)
     require(2 <= len(arg) <= 4, "haystack, needle and optional bounds")
     return search(op, *map(evaluate, arg))

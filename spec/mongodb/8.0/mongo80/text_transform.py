@@ -27,14 +27,11 @@ def trim(op, arg, evaluate, rules):
         chars = evaluate(arg["chars"])
         require(type(chars) is str, "trim set")
         width = len(chars.encode("utf-8"))
-        if width > 4096 and len(chars) <= 4096:
-            require((op, text, chars) == ("$trim", "éaé", "é" * 2049), "disputed trim length unit")
-            rules.add("text.trim_unit")
-        elif width >= 4096:
-            require(chars.isascii() and width <= 4097, "ASCII limit and successor")
-            rules.add("text.trim_length")
+        if width >= 4096:
+            rule = "text.trim_length" if chars.isascii() else "text.trim_unit"
+            rules.add(rule)
             if width > 4096:
-                raise ExpressionFailure("text.trim_length")
+                raise ExpressionFailure(rule, 12066800)
     if not chars:
         return text
     if op != "$rtrim":
@@ -67,11 +64,11 @@ def replace(op, arg, evaluate, rules):
     text, pattern, replacement = values = tuple(evaluate(arg[k]) for k in keys)
     require(replacement is not MISSING, "explicit replacement")
     if type(pattern) is Regex:
+        require(type(text) is str and type(replacement) is str, "isolated pattern error")
+        rules.add("wire.regex")
         if op == "$replaceAll":
-            require(type(text) is str and type(replacement) is str, "isolated pattern error")
-            rules.add("wire.regex")
             raise ExpressionFailure("text.replace_all_pattern")
-        return patterns.replace_word(text, pattern, replacement, rules)
+        raise ExpressionFailure("text.string_find", 51745)
     if any(item is None or item is MISSING for item in values):
         require(all(item is None or item is MISSING or type(item) is str for item in values),
                 "no competing type errors")
@@ -111,13 +108,16 @@ def calculate(op, arg, evaluate, rules):
     require(len(args) == 2, "two string operands")
     left, right = args
     if op == "$split":
-        require(all(x is None or type(x) in (str, int) for x in args)
-                and sum(type(x) is not str for x in args) <= 1, "isolated split operands")
-        if None in args:
-            raise ExpressionFailure("text.split_null")
-        if any(type(x) is int for x in args):
-            raise ExpressionFailure("text.split_type")
-        require(right, "nonempty split delimiter")
+        if any(x is None or x is MISSING for x in args):
+            require(all(x is None or x is MISSING or type(x) is str for x in args), "nullable strings")
+            rules.add("text.split_nullable")
+            return None
+        require(all(type(x) in (str, int) for x in args)
+                and sum(type(x) is int for x in args) <= 1, "isolated split operands")
+        if type(left) is int or type(right) is int:
+            raise ExpressionFailure("text.split_type", 40085 if type(left) is int else 40086)
+        if not right:
+            raise ExpressionFailure("text.split_empty", 40087)
         return left.split(right)
     require(all(type(x) is str and x.isascii() and (not x or x.isalpha()) for x in args),
             "ASCII word comparison")

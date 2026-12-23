@@ -44,6 +44,10 @@ def integer(n, width, rules):
         if not plain_string(n):
             raise InvalidConversion()
         n = int(n)
+    elif type(n) is float and width == 32 and not (-2**31 <= n <= 2**31 - 1):
+        if -2**31 - 1 < n < 2**31:
+            rules.add("convert.double_bounds")
+        raise InvalidConversion()
     elif type(n) in (int, Long, float, bool):
         n = int(n)
     elif type(n) in (list, dict):
@@ -54,8 +58,6 @@ def integer(n, width, rules):
     if not -bound <= n < bound:
         raise InvalidConversion()
     if width == 32 and n in (-bound, bound - 1):
-        if type(source) is float and source != n:
-            rules.add("convert.double_edge")
         if type(source) is Decimal128 and top != n * bottom:
             rules.add("convert.decimal_edge")
     return Long(n) if width == 64 else int(n)
@@ -208,4 +210,5 @@ def calculate(op, arg, evaluate, rules):
         if "onError" in arg:
             rules.add("convert.fallback")
             return evaluate(arg["onError"])
-        raise ExpressionFailure("convert.error") from error
+        code = 241 if target == "int" and type(n) is float and not (-2**31 <= n <= 2**31 - 1) else None
+        raise ExpressionFailure("convert.error", code) from error

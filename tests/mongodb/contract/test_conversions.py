@@ -12,15 +12,21 @@ def cast(x, target, **opts):
 
 
 class ConversionTests(unittest.TestCase):
-    def test_int32_range_is_checked_after_discarding_the_fraction(self):
+    def test_int32_range_precedes_double_truncation_and_follows_decimal_truncation(self):
         for n in (-2**31, 2**31 - 1):
-            for source, rule in ((n + (0.5 if n > 0 else -0.5), "convert.double_edge"),
-                                 (parse(str(n) + ".99"), "convert.decimal_edge")):
-                rules = set()
-                converted = value(cases.conversion("int", onError=None), {"v": source}, rules)
-                check(n, converted, {})
-                self.assertIn(rule, rules)
-                self.assertNotIn("convert.fallback", rules)
+            outside = n + (0.5 if n > 0 else -0.5)
+            rules = set()
+            self.assertIsNone(value(cases.conversion("int", onError=None), {"v": outside}, rules))
+            self.assertTrue({"convert.double_bounds", "convert.fallback"} <= rules)
+            with self.assertRaises(ExpressionFailure) as caught:
+                cast(outside, "int")
+            self.assertEqual(caught.exception.code, 241)
+            check(n, cast(float(n), 16, onError=None), {})
+            rules.clear()
+            converted = value(cases.conversion("int", onError=None), {"v": parse(str(n) + ".99")}, rules)
+            check(n, converted, {})
+            self.assertIn("convert.decimal_edge", rules)
+            self.assertNotIn("convert.fallback", rules)
         for n in (-2147483649.0, 2147483648.0):
             self.assertIsNone(cast(n, 16, onError=None))
 

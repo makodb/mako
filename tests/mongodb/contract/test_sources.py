@@ -14,7 +14,8 @@ class SourceTests(unittest.TestCase):
     def test_release_evidence_is_declarative_or_test_only_and_version_pinned(self):
         sha = sources.digest(b"evidence")
         revision = sources.ORIGINS["release"]["revision"]
-        for path in ("src/mongo/s/analyze_shard_key_cmd.idl", "jstests/core/example.js", "jstests/data/cases.json"):
+        for path in ("src/mongo/s/analyze_shard_key_cmd.idl", "jstests/core/example.js", "jstests/data/cases.json",
+                     "src/mongo/db/pipeline/expression_test.cpp"):
             name = "release/" + path
             self.assertEqual(sources.parse_manifest(sha + "  " + name), {name: sha})
             with patch.object(sources, "obtain") as get:
@@ -23,7 +24,9 @@ class SourceTests(unittest.TestCase):
             with patch.dict(sources.ORIGINS["release"], version="8.1.0"), self.assertRaisesRegex(ValueError, "release"):
                 sources.fetch((name, sha), True)
         for path in ("src/mongo/command.cpp", "jstests/file.py", "jstests/../file.js", "src/mongo/.//a.idl",
-                     "src/mongo2/file.idl", "src/mongo/command.js", "elsewhere/test.json"):
+                     "src/mongo2/file.idl", "src/mongo/command.js", "elsewhere/test.json",
+                     "src/mongo/db/expression.cpp", "src/mongo/db/expression_test_helper.cpp",
+                     "src/mongo/db/expression_test.cpp.old", "src/mongo/db/../expression_test.cpp"):
             with self.assertRaisesRegex(ValueError, "bad source"):
                 sources.parse_manifest(sha + "  release/" + path)
 

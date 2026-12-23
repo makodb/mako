@@ -23,7 +23,8 @@ MONGOC = "src/libmongoc/src/mongoc"
 CACHE = Path(os.environ.get("CARGO_TARGET_DIR", "/mako-target")) / "mongodb-spec"
 VALIDATION = "ietf/draft-fge-json-schema-validation-00.txt"
 FAIL_COMMAND = "wiki/The-failCommand-fail-point.md"
-RELEASE_FILE = re.compile(r"release/(?:src/mongo/[\w./-]+\.idl|jstests/[\w./-]+\.(?:js|json))")
+RELEASE_FILE = re.compile(r"release/(?:src/mongo/[\w./-]+\.idl|jstests/[\w./-]+\.(?:js|json)"
+                          r"|src/mongo/(?:[\w-]+/)*[\w-]+_test\.cpp)")
 
 
 def digest(data):

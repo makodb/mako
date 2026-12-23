@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from .aggregate_cases import run
+from .aggregate_cases import published, run
 from .array_cases import project
 from .client import Client
 from .terms import Binary, Contains, Long, Millis, ObjectId, SourceReview, fail, ok
@@ -75,8 +75,15 @@ def histories():
     yield run("ascii_legacy", [{"_id": 1, "v": "parts-18"}], [project(
         part={"$substr": ["$v", 1, 4]}, tail={"$substr": ["$v", 3, -1]},
         same={"$substrBytes": ["$v", 1, 4]})])
-    yield run("ascii_negative_start", [{"_id": 1, "v": "parts-18"}],
-              [project(none={"$substr": ["$v", -1, 2]})])
+    legacy = run("ascii_negative_start", [{"_id": 1, "v": "parts-18"}],
+                 [project(none={"$substr": ["$v", -1, 2]})])
+    yield published(legacy, "text.legacy_start", [{"_id": 1, "none": ""}])
+    yield run("byte_positions", [{"_id": 1, "v": "abcd"}], [
+        project(negative={"$substrBytes": ["$v", -1, 0]}),
+        project(part={"$substrBytes": ["$v", 1.9, 2.9]}, tail={"$substrBytes": ["$v", 2, -5]},
+                empty={"$substrBytes": ["$v", Long(10), -1]})])
+    yield run("cp_positions", [{"_id": 1, "v": "abc"}], [project(part={"$substrCP": ["$v", i, n]})
+                for i, n in (("a", 1), (0, "b"), (2.2, 2), (0, 1.1), (-1, 3), (1, -3), (1.0, Long(2)))])
     for i, op in enumerate(("$strLenBytes", "$strLenCP")):
         for j, row in enumerate(strings[:2]):
             yield run(f"length_missing_{i}_{j}", [row], [project(x={op: "$v"})])
@@ -86,7 +93,12 @@ def histories():
         project(x={"$substrBytes": ["$v", start, count]})
         for start, count in ((2, 3), (0, 2), (3, 1), (4, 1), (1, 4))])
     for op in ("$substrBytes", "$substrCP"):
-        yield run("invalid_" + op[1:], [{"_id": 1, "v": 12}], [project(x={op: ["$v", 0, 1]})])
+        numeric = run("invalid_" + op[1:], [{"_id": 1, "v": 12}], [project(x={op: ["$v", 0, 1]})])
+        yield published(numeric, "text.substring_type", fail())
+        cast = run("coerce_" + op[1:], [{"_id": i, "v": value}
+                   for i, value in enumerate((123, Long(-12345), Millis(0)), 1)],
+                   [project(x={op: ["$v", 1, 1]}, all={op: ["$v", 0, 1000]})])
+        yield published(cast, "text.substring_type", fail())
         yield run("invalid_structured_" + op[1:], [{"_id": 1, "v": [], "w": {"x": 1}}],
                   [project(x={op: [path, 0, 1]}) for path in ("$v", "$w")])
     for op in ("$indexOfBytes", "$indexOfCP"):

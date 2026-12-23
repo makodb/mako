@@ -50,10 +50,11 @@ def encode(value, form, rules):
 def decode(value, form, subtype, rules):
     require(type(subtype) is int and subtype in (0, 4), "generic binary or standard UUID target")
     if type(value) is Binary:
-        require(len(value.data) == 16 and (value.subtype, subtype, form) in
-                ((0, 4, "uuid"), (4, 0, "base64")), "8.0 generic binary and UUID subtype changes")
-        rules.add("convert.binary_identity")
-        return value
+        require(value.subtype in (0, 4) and len(value.data) == 16 and
+                (form is None or (subtype, form) in ((4, "uuid"), (0, "base64"))),
+                "16 bytes under the generic and standard UUID subtypes")
+        rules.add("convert.binary_relabel")
+        return Binary(value.data, subtype)
     if type(value) is int:
         raise InvalidFormat()
     require(type(value) is str and form in FORMATS, "text with format")

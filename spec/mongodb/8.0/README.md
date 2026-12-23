@@ -112,10 +112,12 @@ revision to review it.
 - The [MongoDB 8.0.38 release](https://github.com/mongodb/mongo/tree/11d6674e73e4b36060314e68d7a12656d6a12aab)
   supplements the manual with declarative interface definitions and
   published tests. The release must match the reference binary version.
-  Each selected file is independently hashed. Only `.idl` declarations in
-  `src/mongo` and test data or scripts in `jstests` are eligible.
+  Each selected file is independently hashed. Eligible sources are
+  `.idl` declarations and published `*_test.cpp` assertions under
+  `src/mongo`, and test data or scripts under `jstests`.
   The extractor uses PyYAML's node representation in the build container.
-  It never runs upstream scripts. A release test can specify a narrower
+  It reads these files without compiling or executing upstream code.
+  A release test can specify a narrower
   versioned outcome. A single live response cannot.
 - The [JSON Schema page](https://www.mongodb.com/docs/v8.0/reference/operator/query/jsonSchema/)
   names a specific [draft 4 validation document](https://www.ietf.org/archive/id/draft-fge-json-schema-validation-00.txt).

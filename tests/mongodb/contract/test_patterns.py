@@ -94,11 +94,22 @@ class PatternTests(unittest.TestCase):
 
     def test_word_replacement_changes_first_word_only(self):
         expr = cases.substitute()[-1]["$project"]["word"]
-        self.assertEqual(value(expr, {"s": "blueberry blue blue"}, set()), "blueberry navy blue")
-        self.assertEqual(value(expr, {"s": "Blue  blue"}, set()), "Blue  navy")
+        pattern = expr["$replaceOne"]["find"]
+        self.assertEqual(patterns.replace_word("blueberry blue blue", pattern, "navy", set()), "blueberry navy blue")
+        self.assertEqual(patterns.replace_word("Blue  blue", pattern, "navy", set()), "Blue  navy")
+        with self.assertRaisesRegex(ExpressionFailure, "text.string_find"):
+            value(expr, {"s": "blueberry blue blue"}, set())
         with self.assertRaisesRegex(ExpressionFailure, "text.replace_all_pattern"):
             value({"$replaceAll": expr["$replaceOne"]}, {"s": "blue"}, set())
         dynamic = {"$cond": ["$choose", Regex(r"\bblue\b"), Regex(r"\bgreen\b")]}
         expr = cases.substitute(pattern=dynamic)[-1]["$project"]["word"]
-        self.assertEqual(value(expr, {"s": "green blue", "choose": True}, set()), "green navy")
-        self.assertEqual(value(expr, {"s": "green blue", "choose": False}, set()), "navy blue")
+        for choose in (True, False):
+            with self.assertRaises(ExpressionFailure) as caught:
+                value(expr, {"s": "green blue", "choose": choose}, set())
+            self.assertEqual(caught.exception.code, 51745)
+        step = next(h for h in cases.histories() if h.name == "aggregate-regex_replace_field").steps[1]
+        reply = {"ok": 1, "cursor": {"ns": "contract.agg_regex_replace_field", "id": Long(0), "firstBatch": [
+            {"_id": 1, "word": "green navy"}, {"_id": 2, "word": "navy blue"}]}}
+        check(step.review.expect, reply, {})
+        with self.assertRaises(Violation):
+            check(step.expect, reply, {})

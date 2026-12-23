@@ -73,7 +73,7 @@ class TextUnitTests(unittest.TestCase):
                 value({op: ["a", None]}, {}, set())
             with self.assertRaises(Unsupported):
                 value({op: ["abc", ""]}, {}, set())
-        for start, count, expected in ((-1, 2, ""), (2, -1, "cdef"), (2, 1, "c")):
+        for start, count, expected in ((2, -1, "cdef"), (2, 1, "c")):
             self.assertEqual(value({"$substr": ["abcdef", start, count]}, {}, set()), expected)
         with self.assertRaises(Unsupported):
             value({"$substr": ["界", 0, 1]}, {}, set())
@@ -97,15 +97,33 @@ class TextUnitTests(unittest.TestCase):
             value({"$indexOfBytes": ["abc", "b", -1]}, {}, set())
 
     def test_negative_start_and_input_rejections_are_independent(self):
-        rules = set()
-        self.assertEqual(value({"$substr": ["abc", -1, 1]}, {}, rules), "")
-        self.assertIn("text.legacy_start", rules)
-        for name in ("$substrBytes", "$substrCP"):
-            for operand in (10, Long(1), True, 1.5, {}, []):
-                with self.assertRaises(ExpressionFailure):
-                    value({name: ["$x", 0, 1]}, {"x": operand}, set())
-            with self.assertRaises(Unsupported):
+        for name in ("$substr", "$substrBytes"):
+            with self.assertRaisesRegex(ExpressionFailure, "text.invalid_start"):
                 value({name: ["abc", -1, 1]}, {}, set())
+            self.assertEqual(value({name: ["abcd", 1.9, 2.9]}, {}, set()), "bc")
+            self.assertEqual(value({name: ["abcd", 2, -5]}, {}, set()), "cd")
+        for name in ("$substrBytes", "$substrCP"):
+            for operand, result in ((10, "10"), (Long(-1234), "-1234"), (Millis(0), "1970-01-01T00:00:00.000Z")):
+                self.assertEqual(value({name: ["$x", 0, 1000]}, {"x": operand}, set()), result)
+            for operand in ({}, []):
+                with self.assertRaisesRegex(ExpressionFailure, "text.structured"):
+                    value({name: ["$x", 0, 1]}, {"x": operand}, set())
+            for operand in (True, 1.5, Millis(1)):
+                with self.assertRaises(Unsupported):
+                    value({name: ["$x", 0, 1]}, {"x": operand}, set())
+
+    def test_codepoint_offset_and_count_failures_have_distinct_codes(self):
+        for start, length, code in (("a", 1, 34450), (1.5, 1, 34451), (0, "a", 34452),
+                                    (0, 1.5, 34453), (1, -1, 34454), (-1, 1, 34455)):
+            with self.assertRaises(ExpressionFailure) as caught:
+                value({"$substrCP": ["abc", start, length]}, {}, set())
+            self.assertEqual(caught.exception.code, code)
+        h = next(h for h in text_cases.histories() if h.name == "aggregate-ascii_negative_start")
+        old = {"ok": 1, "cursor": {"ns": "contract.agg_ascii_negative_start", "id": Long(0),
+                                    "firstBatch": [{"_id": 1, "none": ""}]}}
+        check(h.steps[1].review.expect, old, {})
+        with self.assertRaises(Violation):
+            check(h.steps[1].expect, old, {})
 
     def test_c_projection_preserves_boundaries_across_getmore(self):
         history, _ = text_cases.clients()

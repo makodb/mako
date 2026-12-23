@@ -21,6 +21,10 @@ MISSING = Missing.VALUE
 class ExpressionFailure(ValueError):
     """A documented command error, separate from an unmodeled expression."""
 
+    def __init__(self, rule, code=None):
+        super().__init__(rule)
+        self.code = code
+
 
 def path(current, parts):
     for part in parts:

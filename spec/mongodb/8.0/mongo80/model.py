@@ -263,7 +263,7 @@ class Model:
                                               sources=sources, indexes=state.catalog.indexes)
             except (aggregation.buckets.InvalidBucket, aggregation.windows.InvalidWindow, ExpressionFailure) as error:
                 rules.add(str(error))
-                return fail(), None
+                return fail(error.code if isinstance(error, ExpressionFailure) else None), None
             size = nat(request["cursor"].get("batchSize", 101))
             return self._batch(state, values, size, False, "firstBatch", rules)
         if command in ("count", "distinct"):

@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from .aggregate_cases import run
+from .aggregate_cases import published, run
 from .array_cases import project
 from .client import Client
 from .conversion_cases import conversion, docs
@@ -46,9 +46,14 @@ def histories():
     yield run("uuid_text", docs(Binary(bytes.fromhex(STANDARD.replace("-", "")), 4)),
               [text("uuid"), project(short={"$toString": "$v"})])
     yield run("uuid_nested", identifiers(), [project(roundtrip={"$toString": {"$toUUID": "$v"}})])
-    yield run("uuid_from_binary", docs(Binary(bytes(range(16)))), [project(out=conversion(UUID, format="uuid"))])
-    yield run("binary_from_uuid", docs(Binary(bytes(range(16)), 4)),
-              [project(out=conversion(5, format="base64", onError="bad"))])
+    for label, source, target, opts in (("uuid_from_binary", 0, UUID, {"format": "uuid"}),
+                                        ("binary_from_uuid", 4, 5, {"format": "base64", "onError": "bad"})):
+        b = Binary(bytes(range(16)), source)
+        for suffix, options in (("", opts), ("_implicit", {})):
+            h = run(label + suffix, docs(b), [project(out=conversion(target, **options))])
+            yield published(h, "convert.binary_identity", [{"_id": 1, "out": b}])
+        same = UUID if source else "binData"
+        yield run(label + "_same", docs(b), [project(out=conversion(same))])
     yield null_probe()
     for form, inputs in (("base64", ["AA==", "AAE=", "+//v", "hn3uUsMxSE6S0cVkebjmfg=="]),
                          ("base64url", ["-__v", "YWJj", "____"]), ("hex", ["001122", "9099", "00"]),

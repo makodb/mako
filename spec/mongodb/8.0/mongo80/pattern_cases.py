@@ -2,11 +2,12 @@
 
 from dataclasses import replace
 
-from .aggregate_cases import run
+from .aggregate_cases import published, run
 from .array_cases import project
 from .client import Client
 from .collation_cases import base, french
 from .histories import read_all
+from .patterns import replace_word
 from .terms import Regex
 
 
@@ -41,6 +42,15 @@ def substitute(op="$replaceOne", pattern=Regex(r"\bblue\b")):
     return project(word={op: {"input": "$s", "find": pattern, "replacement": "navy"}})
 
 
+def regex_replace(name, documents, stage):
+    h = run(name, documents, [stage])
+    rows = []
+    for doc in documents:
+        pattern = Regex(r"\bblue\b") if doc.get("choose", True) else Regex(r"\bgreen\b")
+        rows.append({"_id": doc["_id"], "word": replace_word(doc["s"], pattern, "navy", set())})
+    return published(h, "text.replace_pattern", rows)
+
+
 def histories():
     yield run("regex_groups", names(), [search("(C(ar)*)ol"), search(Regex("(C(ar)*)ol"))])
     yield run("regex_variants", docs("métier work vocation", "line link", "🚀linelink", "", "LINE"),
@@ -68,10 +78,10 @@ def histories():
     for selector in selectors():
         m.issue({"find": m.collection, "sort": {"_id": 1}, "filter": {"s": selector}})
     yield m.finish()
-    yield run("regex_replace", whole_words(), [substitute()])
+    yield regex_replace("regex_replace", whole_words(), substitute())
     varying = {"$cond": ["$choose", Regex(r"\bblue\b"), Regex(r"\bgreen\b")]}
     words = [{"_id": 1, "s": "green blue", "choose": True}, {"_id": 2, "s": "green blue", "choose": False}]
-    yield run("regex_replace_field", words, [substitute(pattern=varying)])
+    yield regex_replace("regex_replace_field", words, substitute(pattern=varying))
     yield run("regex_replace_all", whole_words(), [substitute("$replaceAll")])
 
 

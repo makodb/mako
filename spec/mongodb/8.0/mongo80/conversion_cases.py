@@ -1,6 +1,8 @@
 """Exact scalar conversions, explicit null and error paths and typed writes."""
 
-from .aggregate_cases import run
+from math import inf, nextafter
+
+from .aggregate_cases import published, run
 from .array_cases import project
 from .client import Client
 from .conversions import NAMES, TYPES
@@ -61,9 +63,19 @@ def histories():
               [forms("$toInt")])
     for name, item in (("positive_double", 2147483647.5), ("negative_double", -2147483648.5),
                        ("positive_decimal", parse("2147483647.99")), ("negative_decimal", parse("-2147483648.99"))):
-        yield run("int_" + name, docs(item), [forms("$toInt")])
-    yield run("int_guarded", docs(-2147483648.5, 2147483647.5, -2147483649.0, 2147483648.0),
-              [project(value=conversion("int", onError="outside"))])
+        h = run("int_" + name, docs(item), [forms("$toInt")])
+        if type(item) is float:
+            rows = [{"_id": 1, "short": int(item), "named": int(item), "numeric": int(item)}]
+            h = published(h, "convert.double_edge", rows)
+        yield h
+    for name, inputs in (("int_guarded", (-2147483648.5, 2147483647.5, -2147483649.0, 2147483648.0)),
+                         ("int_neighbors", (nextafter(-2**31, -inf), nextafter(2**31 - 1, inf),
+                                            -2147483648.0, 2147483647.0,
+                                            nextafter(-2**31, inf), nextafter(2**31 - 1, -inf)))):
+        h = run(name, docs(*inputs), [project(value=conversion("int", onError="outside"))])
+        rows = [{"_id": i, "value": int(n) if -2**31 <= int(n) < 2**31 else "outside"}
+                for i, n in enumerate(inputs, 1)]
+        yield published(h, "convert.double_edge", rows)
     yield run("long_edges", docs(str(-(2**63)), str(2**63 - 1), parse("-9223372036854775808.5"),
                                 parse("9223372036854775807.5"), Long(-(2**63)), Long(2**63 - 1)),
               [forms("$toLong")])

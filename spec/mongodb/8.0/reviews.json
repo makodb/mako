@@ -204,6 +204,21 @@
         "cluster_catalog.configured"
       ]
     },
+    "convert.binary_identity": {
+      "kind": "release",
+      "reason": "The 8.0 release tests show both generic and UUID target subtypes on identical bytes. Retain the manual 8.0 identity claim separately on every subtype change.",
+      "related": [
+        "convert.binary_relabel"
+      ]
+    },
+    "convert.double_edge": {
+      "kind": "release",
+      "reason": "The release tests exercise both nearest doubles outside the int32 boundaries, including fallback. Preserve the manual truncation-first prediction while testing decimal separately.",
+      "related": [
+        "convert.double_bounds",
+        "convert.error"
+      ]
+    },
     "convert.uuid_default": {
       "kind": "interpretation",
       "reason": "Apply the explicitly specified conversion shorthand including its default onNull branch before ordinary type checking. Test the conflicting broad error sentence separately on null. Keep non-null non-string rejection.",
@@ -322,11 +337,52 @@
         "sampler.visible"
       ]
     },
+    "text.legacy_start": {
+      "kind": "release",
+      "reason": "Apply the documented alias before the byte operator's start rule. Score the deprecated empty-string example independently.",
+      "related": [
+        "text.invalid_start",
+        "text.byte_positions",
+        "text.cp_bounds"
+      ]
+    },
     "text.negative_error": {
       "kind": "release",
       "reason": "Both negative start and negative end are rejected with 40097 by the release tests. Preserve the conflicting example value of minus one separately.",
       "related": [
         "text.negative_example"
+      ]
+    },
+    "text.replace_pattern": {
+      "kind": "release",
+      "reason": "The release identifies non-string find as error 51745. Keep the manual whole-word result for both literal and dynamically selected regex values.",
+      "related": [
+        "text.string_find"
+      ]
+    },
+    "text.split_null": {
+      "kind": "release",
+      "reason": "The 8.0.38 tests distinguish null or absent operands from actual non-string values. Keep both explicit null error predictions separately.",
+      "related": [
+        "text.split_nullable",
+        "text.split_type",
+        "text.split_empty"
+      ]
+    },
+    "text.substring_type": {
+      "kind": "release",
+      "reason": "The byte tests explicitly coerce integers. The paired unit tests coerce the same date on both operators. Apply the same integral string rendering on the code point path as a testable inference and retain the manual rejection for both.",
+      "related": [
+        "text.substring_coercion",
+        "text.structured"
+      ]
+    },
+    "text.trim_characters": {
+      "kind": "interpretation",
+      "reason": "Use the unit named by the published diagnostic and the release error code for all three operators. Score the character-count reading on isolating multibyte inputs.",
+      "related": [
+        "text.trim_unit",
+        "text.trim_length"
       ]
     },
     "txn.catalog_automatic": {

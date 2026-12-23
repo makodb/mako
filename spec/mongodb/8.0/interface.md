@@ -4212,8 +4212,12 @@ selects `onError` or stops the command. Evaluate a selected fallback
 in the same row. Inputs outside the defined domain have no prediction,
 including when an error fallback exists.
 
-Truncate finite decimal and double fractions toward zero before
-checking signed 32-bit or 64-bit range. Integer text requires a
+Truncate finite decimal fractions toward zero before checking signed
+32-bit or 64-bit range. For double to int32, apply the closed range
+to the original value, then truncate toward zero. The [release tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/pipeline/expression_convert_test.cpp#L1593-L1625)
+exercise the nearest doubles outside both endpoints. Verify code 241
+and explicit fallback values. Apply the manual's truncation-first
+reading independently to these inputs. Integer text requires a
 base-ten integer, so a trailing decimal point and fraction fail.
 Require an exact binary value for a successful conversion to double.
 For decimal output preserve input precision and isolate the manual's
@@ -4232,10 +4236,12 @@ bytes in [standard order](https://specifications.readthedocs.io/en/latest/bson-b
 Check UTF-8, hex, canonical base64 and base64url with full three-byte
 groups. Check only numeric hex output digits where letter case would be
 unspecified. With `$toString`, generic bytes produce base64 and UUIDs
-produce hyphenated hexadecimal text. Apply the version-specific 8.0
-note to conversions between generic binary and UUID values. Retain
-the original subtype in both directions. The earlier strings-only
-condition applies to creating binary data from a nonbinary source.
+produce hyphenated hexadecimal text. For 16-byte binary input the
+[release assertions](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/expressions/convert_bindata.js#L121-L152)
+use the requested subtype even on conversion between generic bytes
+and UUIDs. Check the resulting subtype and every byte with and without
+a format. Independently test the 8.0 manual's subtype-preservation
+claim on each changed subtype.
 
 The [UUID shorthand](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/toUUID/)
 calls non-string inputs errors and defines an equivalent conversion.
@@ -4339,8 +4345,16 @@ sequence. It does no normalization. A combining mark and a four-byte
 supplementary character each contribute one code point. Lengths include
 embedded zero bytes. For [byte slices](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/substrBytes/)
 validate both endpoints before decoding, including an empty slice.
-Code-point slices cannot split a scalar. Limit the deprecated
-`$substr` form and its negative start and length cases to ASCII.
+Code-point slices cannot split a scalar. Check separate errors for a
+non-numeric, fractional or negative index or count. The [byte tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/bugs/substr.js#L27-L76)
+discard fractional components and use the remaining bytes for negative
+integral lengths. Apply the byte constraint on negative starts to the
+ASCII alias `$substr` and test the old empty-string prediction separately.
+Both [date cases](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/pipeline/expression_test.cpp#L2423-L2430)
+use the UTC rendering of date zero. Check decimal rendering of integers
+in both units. The code-point case extends the explicit integer byte
+test by inference. Keep the manual's scalar rejection as an independent
+check, and require rejection of arrays and objects.
 
 Search a bounded interval for the first complete nonempty substring.
 Return an absolute position in the specified units or `-1`. Missing
@@ -4367,8 +4381,12 @@ their flat-document restriction.
 
 In [this domain](mongo80/text_transform.py) concatenation propagates
 null and absence. [Split](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/split/)
-requires two strings. Cut at every nonoverlapping occurrence of a
-nonempty delimiter, preserving empty parts. Case conversion accepts
+returns null for a null or missing operand paired with a string in
+the [release cases](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/expressions/split.js#L36-L78).
+Score the two-string rule separately for explicit null. Check codes
+40085 and 40086 for integer operands and 40087 for an empty delimiter.
+Cut at every nonoverlapping occurrence of a nonempty delimiter,
+preserving empty parts. Case conversion accepts
 ASCII strings and maps null to the empty string. Case-insensitive
 ordering covers ASCII words. Literal replacement consumes the first
 or all exact occurrences of a nonempty search string, without case
@@ -4380,10 +4398,11 @@ For [trim](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/trim
 use the listed 20 Unicode scalar values. Supplying a character set
 replaces that list. Strip the maximal prefix, suffix or both while
 preserving the interior. From 8.0.22 the limit on the supplied set is
-4,096 in ASCII. Prose counts characters and its diagnostic counts bytes.
-For 2,049 repetitions of U+00E9 trimming `éaé`, accept only `a` or a
-command error and report the character reading separately. Other
-multibyte cases straddling the two limits remain outside the profile.
+4,096 bytes according to the published diagnostic. Check the exact trimmed
+string at the limit and [error 12066800](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/expressions/trim.js#L174-L178)
+above it. Repeat for all three operators using sets of 4,096, 4,097
+and 4,098 UTF-8 bytes. When the two units differ, check the prose
+character-count interpretation separately.
 
 ### Regular expressions
 
@@ -4410,7 +4429,10 @@ histories require the same types in command-started events.
 
 The [whole-word replacement example](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/replaceOne/)
 has a separate rule for a BSON boundary pattern over space-separated
-ASCII words. Check constant and conditional patterns independently.
+ASCII words. The [release type checks](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/expressions/replace_one.js#L119-L138)
+classify a non-string find operand as 51745. Require this error and
+score the published first-word replacement separately on both constant
+and conditional BSON patterns.
 The all-occurrences operator requires a string or null search value
 and rejects a BSON pattern. More general regex replacements, zero-length matches,
 arbitrary PCRE2 patterns and Unicode case folding remain open.

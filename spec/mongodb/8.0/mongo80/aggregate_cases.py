@@ -1,7 +1,9 @@
 """Standalone read-only pipeline witnesses and state preservation checks."""
 
+from dataclasses import replace
+
 from .model import Model
-from .terms import Long
+from .terms import Contains, Long, SourceReview, ok, require
 
 
 def run(name, documents, pipelines):
@@ -12,6 +14,18 @@ def run(name, documents, pipelines):
         m.issue({"aggregate": c, "pipeline": stages, "cursor": {}})
     m.issue({"find": c, "sort": {"_id": 1}})
     return m.finish()
+
+
+def published(history, rule, comparison, index=1):
+    """Score an independent published reply on the same aggregate and preserve the readback."""
+    attempt = history.steps[index]
+    require(attempt.command == "aggregate" and attempt.review is None, "single aggregate comparison")
+    if type(comparison) is list:
+        ns = attempt.request["$db"] + "." + attempt.request["aggregate"]
+        comparison = ok(cursor=Contains({"id": Long(0), "ns": ns, "firstBatch": comparison}))
+    require(type(comparison) is Contains and comparison != attempt.expect, "distinct published reply")
+    step = replace(attempt, review=SourceReview(rule, comparison))
+    return replace(history, steps=(*history.steps[:index], step, *history.steps[index + 1:]))
 
 
 def histories():

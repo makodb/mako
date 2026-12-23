@@ -44,15 +44,17 @@ class BinaryConversionTests(unittest.TestCase):
             with self.assertRaises(Unsupported):
                 convert("A=", "binData", fmt, onError="hidden")
 
-    def test_8_0_does_not_relabel_existing_bytes(self):
+    def test_binary_targets_keep_all_bytes_and_use_the_requested_subtype(self):
         original = Binary(bytes(range(16)))
-        self.assertEqual(convert(original, cases.UUID, "uuid"), original)
         uuid = Binary(original.data, 4)
-        self.assertEqual(convert(uuid, 5, "base64", onError=None), uuid)
+        self.assertEqual(convert(original, cases.UUID, "uuid"), uuid)
+        self.assertEqual(convert(uuid, 5, "base64", onError=None), original)
         with self.assertRaises(Violation):
-            check(convert(original, cases.UUID, "uuid"), uuid, {})
+            check(convert(original, cases.UUID, "uuid"), original, {})
         with self.assertRaises(Violation):
-            check(convert(uuid, 5, "base64"), original, {})
+            check(convert(uuid, 5, "base64"), uuid, {})
+        with self.assertRaises(Violation):
+            check(convert(original, cases.UUID, "uuid"), Binary(bytes(16), 4), {})
         with self.assertRaises(Unsupported):
             convert(Binary(b"short"), cases.UUID, "uuid", onError=None)
 
