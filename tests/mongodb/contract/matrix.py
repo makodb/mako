@@ -446,6 +446,10 @@ def markdown(report):
            f"{len(report['authMonitoring'])} authenticated standalone programs. "
            "These check public pool and server discovery events separately from the replica retry cases.")
     yield ""
+    yield (f"The [balanced pool suite](README.md#load-balanced-services) checks "
+           f"{len(report['balancedPools']) - 1} programs on one or two private services. "
+           "The observer reports pool events even when the C runner omits them.")
+    yield ""
     yield (f"The separate [pool event suite](README.md#pool-events) covers {len(report['poolEvents'])} "
            "published cases with a second driver. Run it explicitly. The default deployment "
            "and libmongoc totals exclude those programs.")

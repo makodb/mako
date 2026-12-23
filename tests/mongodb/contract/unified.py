@@ -238,6 +238,7 @@ def validate_links(rows, deployed, peers, guards=None):
     """A published case can point only to a real plan on an admitted profile."""
     import published_auth_retries
     import published_auth_monitor
+    import published_balance
     import helper_links
     import native_links
     import pool_links
@@ -274,6 +275,11 @@ def validate_links(rows, deployed, peers, guards=None):
                 plan = published_auth_monitor.linked(row)
                 if deployed.get(name) != plan.profile or name in peers:
                     raise ValueError("authenticated monitoring requires private standalone")
+                continue
+            if row["suite"] in published_balance.FILES:
+                plan = published_balance.linked(row)
+                if deployed.get(name) != plan.profile or name in peers:
+                    raise ValueError("load balanced pool requires the private routers")
                 continue
             if row["suite"] in published_auth_retries.SUITES:
                 plan = published_auth_retries.linked(row)

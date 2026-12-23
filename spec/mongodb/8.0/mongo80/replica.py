@@ -20,7 +20,9 @@ SHARD_ROUTERS = "two-shard-routers"
 MULTI_SHARD = {SHARDS, SHARD_ROUTERS}
 PRESET = "preset-router"
 BALANCED = "balanced-routers"
-ROUTED = {ROUTER, ROUTERS, PRESET, BALANCED, *MULTI_SHARD}
+AUTH_BALANCED = "auth-balanced-routers"
+PROXIED = (BALANCED, AUTH_BALANCED)
+ROUTED = {ROUTER, ROUTERS, PRESET, *PROXIED, *MULTI_SHARD}
 STORE = "session-store"
 STORE_INIT = STORE + "-init"
 SAMPLING = "sampling"
@@ -31,13 +33,14 @@ AUTH_REPLICA = "auth-replica"
 SETUPS = {"replica": BOOTSTRAP, SECURE: SECURE_INIT, ROUTER: ROUTER_INIT, SHARDS: SHARDS_INIT, STORE: STORE_INIT,
           AUTH_REPLICA: AUTH_REPLICA + "-init",
           BALANCED: BALANCED + "-init",
+          AUTH_BALANCED: AUTH_BALANCED + "-init",
           SAMPLING: SAMPLING_INIT, VOTERS: VOTER_INIT, ROUTERS: ROUTERS_INIT,
           SHARD_ROUTERS: SHARD_ROUTERS + "-init", PRESET: PRESET + "-init"}
 REOPEN = {"replica", STORE, SHARDS}
 CERTS = "tls-files"
 X509 = "certificate-users"
 AUTH_SINGLE = "auth-standalone"
-TLS = {"secure", SECURE, CERTS, X509, AUTH_REPLICA, AUTH_SINGLE}
+TLS = {"secure", SECURE, CERTS, X509, AUTH_REPLICA, AUTH_SINGLE, AUTH_BALANCED}
 MEMBER = Ref("member")
 PRIVATE_COMMANDS = {"setDefaultRWConcern", "replSetReconfig", "replSetStepDown", "replSetMaintenance",
                     "replSetSyncFrom", "setQuerySettings", "removeQuerySettings",

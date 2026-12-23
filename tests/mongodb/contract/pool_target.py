@@ -93,7 +93,7 @@ class Recording:
         return [e for e in self.cmap if next(iter(e)) in names]
 
 
-def listeners(log, *, checkout=False):
+def listeners(log, *, checkout=False, checkout_failures=False):
     from pymongo import monitoring
     from pymongo.errors import NetworkTimeout
 
@@ -123,7 +123,10 @@ def listeners(log, *, checkout=False):
             log.connection(extra.CREATED, event)
 
         pool_closed = pool_created
-        connection_check_out_failed = pool_created
+
+        def connection_check_out_failed(self, event):
+            if checkout_failures:
+                log.connection("connectionCheckOutFailedEvent", event)
 
         def connection_check_out_started(self, event):
             if checkout:

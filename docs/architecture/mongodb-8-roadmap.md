@@ -111,14 +111,15 @@ For each failed obligation, record the controlling source, applicable
 profile and whether the failure interrupted any later observations.
 Count only checked steps. Keep diagnostic follow-ups outside the verdict.
 
-On contract `74daa6533e049128`, all 910 ordinary 8.0 candidates and 63 conditional
+On contract `0f9df22653dc7fd0`, all 910 ordinary 8.0 candidates and 99 conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
 selection and load balancer options on ordinary endpoints have an
-initial mapping. Live load balancing remains a separate profile.
-Of 8,705 individual assertion sites, 5,604 have a complete source mapping,
-3,099 are gated and two explicitly ignore both result and error. No
+initial mapping. [Private load balancers](../../spec/mongodb/8.0/README.md#load-balanced-services)
+now cover 36 additional cases with one or two routers.
+Of 8,705 individual assertion sites, 6,091 have a complete source mapping,
+2,612 are gated and two explicitly ignore both result and error. No
 currently selected site is partial or open. These numbers measure
 traceability. Ten sites have [additional example checks](../../spec/mongodb/8.0/README.md#exact-published-examples)
 for a specific order or choice among permitted matches.
@@ -302,8 +303,8 @@ An execution verdict belongs to a specific contract, adapter and profile.
 
    The [driver helper suite](../../spec/mongodb/8.0/README.md#driver-helpers)
    separately checks 17 by-name downloads and four disabled-retry
-   clients across 19 programs. All 202 applicable retryable-read
-   assertions now have a source mapping. Another 416 remain gated.
+   clients across 19 programs. With the authenticated replica,
+   all 618 retryable-read assertions now have a source mapping.
    Seven further helper programs cover GridFS renames and write
    concern failures, plus wildcard index drops in a causal session
    and under a write concern error. Nine more exercise the public
@@ -318,7 +319,7 @@ An execution verdict belongs to a specific contract, adapter and profile.
    All 58 ordinary logging and monitoring cases have a named witness.
    Among the 319 assertion sites in this family, 270 have a full
    mapping and 49 are gated. Each of the 534 discovery sites now
-   has a full mapping (431) or a gate (103). The supplemental
+   has a full mapping (500) or a gate (34). The supplemental
    [connection identifiers](../../spec/mongodb/8.0/interface.md#public-log-identifiers)
    require a separate execution on a driver with pool monitoring.
 

@@ -77,6 +77,8 @@ class SuiteTests(unittest.TestCase):
         separate[auth.SUITE] = {p.name: p for p in (auth.bootstrap(), *auth.histories())}
         monitor = contract.auth_monitor
         separate[monitor.SUITE] = {p.name: p for p in monitor.histories()}
+        proxied = contract.lb_programs
+        separate[proxied.SUITE] = {p.name: p for p in (proxied.bootstrap(), *proxied.histories())}
         for label, schedules in separate.items():
             self.assertTrue(full.keys().isdisjoint(schedules))
             self.assertEqual(suites[label], list(schedules.values()))

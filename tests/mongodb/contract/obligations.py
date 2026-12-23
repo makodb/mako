@@ -33,6 +33,9 @@ def disposition(row, site):
     import published_auth_monitor
     if published_auth_monitor.selected(row):
         return published_auth_monitor.disposition(row, site)
+    import published_balance
+    if row.get("suite") in published_balance.FILES:
+        return published_balance.disposition(row, site)
     if "publicHelper" in row and site["path"] in row["publicHelper"]["paths"]:
         import helper_links
         if (kind, subject) != helper_links.selected(row)[site["path"]]:
@@ -529,6 +532,9 @@ def installation(row):
     import published_auth_monitor
     if published_auth_monitor.selected(row):
         return published_auth_monitor.linked(row).name
+    import published_balance
+    if row.get("suite") in published_balance.FILES:
+        return published_balance.linked(row).name
     return row.get("serverFault", row.get("poolFault"))["history"]
 
 

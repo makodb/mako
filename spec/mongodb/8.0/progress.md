@@ -7876,6 +7876,31 @@ Additional published predictions are scored independently in each run.
   programs. Keep all 36 URI, one socket and 17 peer failures. These
   are separate verdicts for the pinned C driver.
 
+### Private load balancer and pool programs
+
+- On contract `74daa6533e049128` and again at `0f9df22653dc7fd0`,
+  all 45 endpoint steps passed, including the checked C driver
+  service getters. The ordinary endpoint control passed 14 steps.
+- The six connection pool series added 36 programs and 487 checked
+  source mappings. One commit operation explicitly ignores its
+  result. The retry events and checkout count remain mandatory.
+  Of 8,705 sites, 6,091 have a check, 1,828 require an additional
+  deployment, 731 target other versions, 53 are deliberately skipped
+  upstream and two are explicitly ignored.
+- In two runs, 33 of 36 programs and all 36 setups passed. Both
+  [cursor errors](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/load_balancers/cursors.json#L346-L700)
+  showed zero connections checked out before explicit close. Keep
+  the required count of one. The network case also has a direct
+  [pinning requirement](https://specifications.readthedocs.io/en/latest/load-balancers/load-balancers/#behaviour-with-cursors).
+  The [authenticated case](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/load_balancers/sdam-error-handling.json#L326-L391)
+  reported pool clear after both close and checkout failure in three
+  isolated repetitions. Preserve all three failures. The remaining
+  observations in those programs, including activation counts,
+  matched. Attribute these observations to the pinned PyMongo
+  observer. Its independent standalone checkout discrepancy remains.
+- All 1,950 offline checks passed. The 78 replica retry programs
+  passed again.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

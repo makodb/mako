@@ -19,7 +19,7 @@ import log_target
 import map_observer
 import pipe_target
 from mongo80 import auth_monitor, auth_retries, external_pipes, member_discovery, range_cases, search_service
-from mongo80 import balanced
+from mongo80 import balanced, lb_programs
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
 from mongo80 import driver_helpers, index_cleanup, retention, transfer_handoff, transfer_restart
@@ -74,6 +74,8 @@ def selected(suite, case):
             origin = suite if profile in (replica.PRESET, replica.AUTH_REPLICA) else "wire"
             if profile == replica.BALANCED:
                 origin = balanced.SUITE
+            elif profile == replica.AUTH_BALANCED:
+                origin = lb_programs.SUITE
             setup, = (p for p in contract.compile_plans(origin) if p.name == name)
             plans = [setup, *plans]
     return plans
@@ -244,6 +246,10 @@ def record_failure(target, failures, plan, index, step, error, *, continued=Fals
     sensitive = plan.profile in replica.TLS or any(
         s.command in ("createUser", "updateUser", "usersInfo") for s in plan.steps)
     reason = "Account history failed (payload withheld)" if sensitive else str(error)[:600]
+    if plan.profile == replica.AUTH_BALANCED:
+        from balanced_target import LateClear
+        if type(error) is LateClear:
+            reason = "Expected pool clear before close. Observed close and checkout failure before pool clear."
     if plan.profile == replica.AUTH_SINGLE:
         from auth_monitor_target import ClosedBeforeClear
         if type(error) is ClosedBeforeClear:
@@ -291,6 +297,13 @@ def execute(target, plans, deployment, report, adapter):
                 port = deployment.router_ports if plan.profile == server_routers.PROFILE else deployment.port
                 tools = adapter if isinstance(adapter, Adapters) else Adapters(adapter)
                 check(step.expect, helper_target.observe(port, plan, tools.rust, tools.legacy), env, "helper")
+                passed.update(step.rules)
+                report["passedSteps"] += 1
+            elif type(plan) is pool_events.Program and plan.profile in replica.PROXIED:
+                import balanced_target
+                index = 1
+                observed = balanced_target.observe(deployment, plan)
+                balanced_target.verify(plan, observed)
                 passed.update(step.rules)
                 report["passedSteps"] += 1
             elif type(plan) is pool_events.Program and plan.profile in (replica.AUTH_REPLICA, replica.AUTH_SINGLE):
@@ -682,10 +695,18 @@ def deployment_groups(plans):
             for plan in repeated:
                 yield profile, [group[0], plan]
             continue
-        if profile == replica.BALANCED:
+        if profile in replica.PROXIED:
+            from mongo80.terms import same_pattern
             setup, *cases = group
-            if setup != balanced.bootstrap():
+            secure = profile == replica.AUTH_BALANCED
+            required = lb_programs.bootstrap() if secure else balanced.bootstrap()
+            if not same_pattern(setup, required):
                 raise ValueError("missing private load balancer setup")
+            allowed = {p.name: p for p in lb_programs.histories() if p.profile == profile}
+            if not secure:
+                allowed.update({p.name: p for p in (*balanced.wire_cases()[1:], balanced.client())})
+            if any(p.name not in allowed or not same_pattern(p, allowed[p.name]) for p in cases):
+                raise ValueError("unregistered load balanced program")
             if not cases:
                 yield profile, [setup]
             for p in cases:

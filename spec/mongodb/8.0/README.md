@@ -1644,4 +1644,17 @@ local to the history. For an undeclared initial greeting the
 comments on a disconnect but calls a helper requiring success
 without serviceId. The rule follows the executable assertion.
 
+Run `--suite balanced-pools` on MongoDB for the six published
+[pool and pinning series](mongo80/lb_programs.py). The 36 programs
+use the pinned PyMongo observer for the full event sequences.
+The [pinned C test runner](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/unified/runner.c#L1495-L1501)
+skips CMAP assertions. Keep this observer's result separate from C
+driver behavior. Use public command cursors for the exact metadata
+batch sizes. Each program checks outcomes, required checkout counts
+and the specified order within each event channel. A client event
+stream ends before cleanup. For failCommand, install through the named
+client, disable again and confirm the activation count across the
+fresh pair. The SASL continuation test uses TLS, private member keys
+and one temporary SCRAM account.
+
 For the current milestone record see [progress](progress.md).

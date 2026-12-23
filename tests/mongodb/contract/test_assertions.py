@@ -126,6 +126,8 @@ class PublishedAssertionTests(unittest.TestCase):
         controls.extend(p.name for p in auth_retries.published())
         from mongo80 import auth_monitor
         controls.extend(p.name for p in auth_monitor.histories())
+        from mongo80 import lb_programs
+        controls.extend(p.name for p in lb_programs.histories() if "disable" in p.steps[0].request)
         self.assertCountEqual(controls, [s["serverHistory"] for s in sites if "serverHistory" in s])
         for site in sites:
             if "serverHistory" in site:

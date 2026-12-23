@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `74daa6533e049128`. Regenerate with `coverage --matrix`.
+Snapshot `0f9df22653dc7fd0`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 153 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -534,6 +534,8 @@ The [authenticated retry suite](README.md#authenticated-retries) has 78 pool obs
 
 The [authentication monitoring suite](README.md#authentication-monitoring) runs 7 authenticated standalone programs. These check public pool and server discovery events separately from the replica retry cases.
 
+The [balanced pool suite](README.md#load-balanced-services) checks 36 programs on one or two private services. The observer reports pool events even when the C runner omits them.
+
 The separate [pool event suite](README.md#pool-events) covers 28 published cases with a second driver. Run it explicitly. The default deployment and libmongoc totals exclude those programs.
 
 The 435 unified files contain 1629 cases and 3890 operation nodes, including callbacks and thread bodies. Candidate means the published requirements admit an ordinary single, replica or sharded 8.0 deployment. Conditional cases require a different topology or additional settings. A source audit checks selected assertions against the model offline. Named history counts audited cases linked to a deployment or a synthetic peer. A link records an executable obligation, independent of its verdict. See [the case index](README.md#published-driver-cases) for scope and source links.
@@ -551,7 +553,7 @@ The 435 unified files contain 1629 cases and 3890 operation nodes, including cal
 | crud | 364 | 238 | 0 | 126 | 0 | 0 | 0 | 238 | 238 |
 | gridfs | 6 | 6 | 0 | 0 | 0 | 0 | 2 | 6 | 6 |
 | index-management | 13 | 13 | 0 | 0 | 0 | 0 | 0 | 13 | 13 |
-| load_balancers | 39 | 2 | 36 | 0 | 0 | 1 | 4 | 2 | 2 |
+| load_balancers | 39 | 2 | 36 | 0 | 0 | 1 | 4 | 38 | 38 |
 | mongodb-handshake | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 1 |
 | read_write_concern | 33 | 28 | 5 | 0 | 0 | 0 | 5 | 28 | 28 |
 | retryable_reads | 68 | 36 | 32 | 0 | 0 | 0 | 21 | 68 | 68 |
@@ -562,9 +564,9 @@ The 435 unified files contain 1629 cases and 3890 operation nodes, including cal
 | transactions | 93 | 91 | 0 | 0 | 0 | 2 | 0 | 91 | 91 |
 | unified | 62 | 52 | 4 | 5 | 0 | 1 | 4 | 52 | 52 |
 | versioned_api | 41 | 37 | 4 | 0 | 0 | 0 | 0 | 41 | 41 |
-| Total | 1629 | 910 | 523 | 188 | 0 | 8 | 98 | 973 | 973 |
+| Total | 1629 | 910 | 523 | 188 | 0 | 8 | 98 | 1009 | 1009 |
 
-The [C runner exclusions](README.md#c-runner-exclusions) are an independent column. Of 69 static selectors, 2 repeat an earlier entry and 3 have no match in this corpus. The rest cover 98 cases, including 81 ordinary candidates and 92 cases with a named contract history. A runner exclusion leaves the contract obligation in place.
+The [C runner exclusions](README.md#c-runner-exclusions) are an independent column. Of 69 static selectors, 2 repeat an earlier entry and 3 have no match in this corpus. The rest cover 98 cases, including 81 ordinary candidates and 96 cases with a named contract history. A runner exclusion leaves the contract obligation in place.
 
 ### Published assertions
 
@@ -572,16 +574,16 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 
 | Kind | Sites | Modeled | Partial | Open | Gated | Ignored |
 |---|---|---|---|---|---|---|
-| success | 2269 | 1481 | 0 | 0 | 788 | 0 |
-| result | 921 | 508 | 0 | 0 | 413 | 0 |
-| error | 698 | 404 | 0 | 0 | 294 | 0 |
+| success | 2269 | 1632 | 0 | 0 | 637 | 0 |
+| result | 921 | 515 | 0 | 0 | 406 | 0 |
+| error | 698 | 420 | 0 | 0 | 278 | 0 |
 | ignored | 2 | 0 | 0 | 0 | 0 | 2 |
-| eventGroups | 1201 | 789 | 0 | 0 | 412 | 0 |
-| events | 2953 | 1927 | 0 | 0 | 1026 | 0 |
+| eventGroups | 1201 | 850 | 0 | 0 | 351 | 0 |
+| events | 2953 | 2179 | 0 | 0 | 774 | 0 |
 | expectLogMessages | 50 | 44 | 0 | 0 | 6 | 0 |
 | messages | 144 | 123 | 0 | 0 | 21 | 0 |
 | outcome | 467 | 328 | 0 | 0 | 139 | 0 |
-| Total | 8705 | 5604 | 0 | 0 | 3099 | 2 |
+| Total | 8705 | 6091 | 0 | 0 | 2612 | 2 |
 
 | Suite group | Sites | Modeled | Partial | Open | Gated | Ignored |
 |---|---|---|---|---|---|---|
@@ -596,7 +598,7 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 | crud | 1248 | 834 | 0 | 0 | 414 | 0 |
 | gridfs | 21 | 21 | 0 | 0 | 0 | 0 |
 | index-management | 39 | 39 | 0 | 0 | 0 | 0 |
-| load_balancers | 492 | 2 | 0 | 0 | 489 | 1 |
+| load_balancers | 492 | 489 | 0 | 0 | 2 | 1 |
 | mongodb-handshake | 8 | 8 | 0 | 0 | 0 | 0 |
 | read_write_concern | 70 | 60 | 0 | 0 | 10 | 0 |
 | retryable_reads | 618 | 618 | 0 | 0 | 0 | 0 |
@@ -607,7 +609,7 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 | transactions | 715 | 683 | 0 | 0 | 32 | 0 |
 | unified | 312 | 290 | 0 | 0 | 21 | 1 |
 | versioned_api | 145 | 145 | 0 | 0 | 0 | 0 |
-| Total | 8705 | 5604 | 0 | 0 | 3099 | 2 |
+| Total | 8705 | 6091 | 0 | 0 | 2612 | 2 |
 
 ## C driver entry points
 

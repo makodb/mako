@@ -230,6 +230,7 @@ def command_line():
                                           "authenticated-retries",
                                           "authentication-monitoring",
                                           "balanced-endpoints",
+                                          "balanced-pools",
                                           "query-samples",
                                           "sample-markers",
                                           "image-expiry", "projection", "date-updates", "bitwise", "settings", "fast", "all"],
