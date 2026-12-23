@@ -76,6 +76,7 @@ from mongo80 import status_options
 from mongo80 import identity_options
 from mongo80 import collection_management, index_conversion
 from mongo80 import restricted_admin
+from mongo80 import forwarded_options
 from mongo80 import session_context
 from mongo80 import search_service
 from mongo80 import query_telemetry
@@ -1405,10 +1406,16 @@ def validate(plans, rules, layer="wire"):
         seen_commands = set()
         drops = 0
         agreements = {}
+        forwarded = plan.name.startswith(("forward_vars_", "forward_planner_"))
+        if forwarded:
+            from mongo80.terms import same_pattern
+            if layer != "wire" or not any(p.name == plan.name and same_pattern(p, plan)
+                                          for p in forwarded_options.histories()):
+                raise ValueError("invalid forwarded option schedule")
         for index, step in enumerate(plan.steps):
             if getattr(step, "on_member", False) and plan.profile not in (*replica.MULTI_SHARD, replica.ROUTERS) and (
                     plan.profile != replica.ROUTER or layer != "wire"
-                    or not marked and not plan.name.startswith("prepared_")
+                    or not marked and not forwarded and not plan.name.startswith("prepared_")
                     and plan.name != replica.ROUTER_INIT and step.command != "shardingState"
                     and plan not in (routing_admin.refresh("member", True), routing_admin.cleanup(),
                                      routing_admin.cleanup_ordinary())
@@ -2167,6 +2174,8 @@ def _suites():
     plans.extend(identity_wire)
     plans.extend(numbered_wire)
     plans.extend(restricted_admin_wire)
+    forwarded_options_wire = list(forwarded_options.histories())
+    plans.extend(forwarded_options_wire)
     search_service_wire = list(search_service.histories())
     plans.extend(search_service_wire)
     query_telemetry_wire = list(query_telemetry.histories())
@@ -2841,6 +2850,7 @@ def _suites():
             "identity-options": [*identity_options_wire, *identity_options_clients],
             "index-conversion": [*index_conversion_wire, *index_conversion_clients, converted_restart],
             "restricted-admin": [*restricted_admin_wire, *restricted_admin_clients],
+            forwarded_options.SUITE: forwarded_options_wire,
             session_context.SUITE: session_context_wire,
             search_service.SUITE: search_service_wire + role_clients,
             query_telemetry.SUITE: query_telemetry_wire,

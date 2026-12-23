@@ -168,6 +168,7 @@ def command_line():
                                           "identity-options",
                                           "index-conversion",
                                           "restricted-admin",
+                                          "forwarded-options",
                                           "session-context",
                                           "search-service",
                                           "query-stats-live",
