@@ -1,11 +1,20 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `a42d18d501b040e3`. Regenerate with `coverage --matrix`.
+Snapshot `da1db335bdd4fb90`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 147 have a required successful reply, 0 lack a raw example and 3 were removed.
 Rejection cases alone cover 10 pages. Other checks without a required success cover 1.
 No command is certified complete.
+
+## Release declarations
+
+MongoDB 8.0.38 supplies 103 direct command declarations, 5 named requests and 1 argument options structure. 49 active pages have no direct IDL binding. The [inventory](inventory/declarations.jsonl) also identifies 9 command aliases, 53 reply bindings, 145 structures, 22 enumerations and 71 types.
+
+Of the command-specific input paths, 347 occur in a raw request requiring a successful command envelope, 32 occur only in other requests and 309 have no example. 56 paths are internal or ignored. 370 paths have no exact name match in the manual option and syntax ledgers. Neither path presence nor a successful envelope proves that the option took effect.
+
+Across generic request paths, 18 have a required success, 0 have other inputs only and 42 are absent. Use `coverage --command NAME` for release fields, provenance, type expressions, counts and a named witness. Generic fields have a separate list in the detailed report.
+The command list and IDL differ on Stable API membership for `bulkWrite`.
 
 The pinned manual marks 3 commands as Atlas only, 5 as internal and 9 as deprecated. These notices can overlap removal and coverage status. Each notice links to its source. An unlabeled row still needs a scope review.
 

@@ -159,6 +159,32 @@ def markdown(report):
                f"Other checks without a required success cover {stats['no required success']}.")
     yield "No command is certified complete."
     yield ""
+    release = report["declarations"]
+    forms, types = release["commands"], release["types"]
+    paths, generic = release["inputs"], release["generic"]
+    yield "## Release declarations"
+    yield ""
+    yield (f"MongoDB {release['version']} supplies {forms['commands']} direct command declarations, "
+           f"{forms['request']} named requests and {forms['options']} argument options structure. "
+           f"{forms['manual']} active pages have no direct IDL binding. The "
+           "[inventory](inventory/declarations.jsonl) also identifies "
+           f"{forms['aliases']} command aliases, {forms['replies']} reply bindings, "
+           f"{types['structs']} structures, {types['enums']} enumerations and {types['types']} types.")
+    yield ""
+    yield (f"Of the command-specific input paths, {paths['success']} occur in a raw request requiring "
+           f"a successful command envelope, {paths['other']} occur only in other requests and "
+           f"{paths['absent']} have no example. {paths['internal']} paths are internal or ignored. "
+           f"{paths['outsideManualInputs']} paths have no exact name match in the manual option and syntax "
+           "ledgers. Neither path presence nor a successful envelope proves that the option took effect.")
+    yield ""
+    yield (f"Across generic request paths, {generic.get('success', 0)} have a required success, "
+           f"{generic.get('other', 0)} have other inputs only and {generic.get('absent', 0)} are absent. "
+           "Use `coverage --command NAME` for release fields, provenance, type expressions, "
+           "counts and a named witness. Generic fields have a separate list in the detailed report.")
+    if release["apiDisagreement"]:
+        yield ("The command list and IDL differ on Stable API membership for " +
+               ", ".join(f"`{n}`" for n in release["apiDisagreement"]) + ".")
+    yield ""
     labels = Counter(label.split()[0] for row in rows.values() for label in row["notices"])
     yield (f"The pinned manual marks {labels['Atlas']} commands as Atlas only, "
            f"{labels['internal']} as internal and {labels['deprecated']} as deprecated. "

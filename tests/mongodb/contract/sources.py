@@ -1124,6 +1124,7 @@ def inventory(offline, write):
         import obligations
         obligations.summarize(unified_rows, sites)
         import published_uri
+        import release_idl
         if (root / "VERSION_CURRENT").read_text().strip() != C_DRIVER["version"]:
             raise ValueError("libmongoc release file disagrees with the archive pin")
         entries = {"versions": [{"server": "8.0", "libmongoc": C_DRIVER["version"], "wire": wire}],
@@ -1133,6 +1134,7 @@ def inventory(offline, write):
                    "gridfs": gridfs_rows(docs),
                    "gridfs_downloads": gridfs_downloads(docs),
                    "commands": commands, "syntax": syntax_rows(docs, commands), "operators": operators,
+                   "declarations": release_idl.extract(docs, commands),
                    "references": operator_references(docs, operators),
                    "stable": stable_rows(docs),
                    "client": headers, "functions": functions,

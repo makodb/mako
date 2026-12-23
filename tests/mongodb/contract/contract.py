@@ -2697,8 +2697,11 @@ def mandatory_reviews(plans, registry):
 
 
 def coverage(details=False, command=None):
+    import declaration_coverage
     plans = compile_plans("all")
     field_stats, entries = ledger.options(plans, command)
+    if command is not None or details:
+        declarations = declaration_coverage.crosswalk(plans, entries)
     if command is not None:
         return entries
     operators = ledger.operator_sources(rulebook())
@@ -2736,6 +2739,7 @@ def coverage(details=False, command=None):
                             "callbackGetters": sorted(getters),
                             "withoutHistory": len(commands) - len(usage)}}
     if details:
+        result["declarations"] = declarations
         result["matrix"] = matrix.collect(plans, entries)
         result["inconsistencies"] = sources.rows("inconsistencies")
         result["operatorUsage"] = operator_usage.collect(plans, operators)

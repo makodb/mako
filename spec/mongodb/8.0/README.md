@@ -109,6 +109,14 @@ revision to review it.
   location of the notice and any referenced include. The matrix links
   to the notice independently of the command's witness status. An
   environment list that mentions Atlas does not establish exclusivity.
+- The [MongoDB 8.0.38 release](https://github.com/mongodb/mongo/tree/11d6674e73e4b36060314e68d7a12656d6a12aab)
+  supplements the manual with declarative interface definitions and
+  published tests. The release must match the reference binary version.
+  Each selected file is independently hashed. Only `.idl` declarations in
+  `src/mongo` and test data or scripts in `jstests` are eligible.
+  The extractor uses PyYAML's node representation in the build container.
+  It never runs upstream scripts. A release test can specify a narrower
+  versioned outcome. A single live response cannot.
 - The [JSON Schema page](https://www.mongodb.com/docs/v8.0/reference/operator/query/jsonSchema/)
   names a specific [draft 4 validation document](https://www.ietf.org/archive/id/draft-fge-json-schema-validation-00.txt).
   Verify the manual's include, the draft reference and the archived text.
@@ -150,6 +158,7 @@ Each [inventory](inventory/) file contains one JSON object per line.
 | `snapshot_errors` | 12 [snapshot rejections](interface.md#snapshot-rejections) | Verify server error origin, callback pairing and data after rejection |
 | `commit_programs` | Ten [commit schedules](interface.md#published-commit-sequences) | Check public transaction states, causal bounds, command order, error labels and final data |
 | `commands` | Name, declaration line, index category, removal version and field tables | A table can describe input, output or a nested object. The field ledger resolves placeholders. Includes and prose may describe more fields. |
+| `declarations` | One binding decision per manual command, then the transitive closure of IDL structures, enums and BSON types | The release also declares generic arguments and replies. Internal fields, ignored fields and textual defaults retain their qualification. Missing declarations imply no default behavior. |
 | `syntax` | Command templates, selected nested inputs, flags and pattern cells for pages without standard tables | The manual supplies the positions and names. Reviewed forms describe positive inputs to the checker. |
 | `operators` | Page, directive kind, symbol, line and explicit scope notices | A page may declare multiple roles or none |
 | `references` | MQL index and shared table references by role, symbol and line | A role mismatch stays unresolved even for the same name |
@@ -874,7 +883,26 @@ additional symbols at reviewed source lines. It retains three exceptions
 without a template. It includes the argument itself, array members and
 parents of nested fields. A literal in an example supplies one positive
 form. Rejecting every other form would require additional evidence.
-Use `coverage --command collMod` to inspect bindings. Keep the supplemental
+Use `coverage --command collMod` to inspect bindings. The separate
+`release` entry follows the declaration's chains, arrays and variants.
+Each named path carries declaration lines and type expressions.
+References resolve by `symbol` in [declarations.jsonl](inventory/declarations.jsonl).
+A `manual` decision means that no direct IDL binding was identified.
+`request` denotes a named request structure. The `options` decision
+for `getParameter` covers only its object argument. Generic arguments
+and replies are represented once, outside the per-command totals.
+The spelling of enum literals such as `off` must survive YAML parsing.
+Defaults and validator bounds retain their source spelling. A callback
+name identifies a constraint that needs independent semantic evidence.
+
+A path counts at most once per request, even inside an array. `success`
+requires an example with a successful command envelope, which can
+include item errors. `other` covers any remaining supplied path.
+`absent` means no raw example. These labels measure input presence.
+They give no credit for a particular variant, the effect of a field,
+an omitted default or a release validation result. Include every
+branch in the definition list when variants share a path.
+Keep the supplemental
 counts separate from table totals. Additional prose, nested includes,
 overloads and pages that also have field tables still need review.
 
