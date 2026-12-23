@@ -8725,6 +8725,18 @@ passed 37/37 histories and 67/67 steps in `hello-fields` and 1/1 and
 36/36 in `member-discovery`. Required release reply paths reached
 394/512.
 
+**Undefined write mode on an initialized primary** (`bc89c7d922927471`,
+5,840 histories, 1,879 documents). Nine pairs distinguish a successful
+majority acknowledgment from an unconfigured write mode. Check
+the same records, indexes and outputs in both cases. Require code 79
+and provenance inside a write concern error for the undefined mode.
+On standalone keep the separate command rejection and unchanged state.
+Restrict the new replay entries to the two exact replacement histories.
+
+Both seeds agreed. All 2,162 offline tests passed. MongoDB 8.0.38
+passed 19/19 histories and 88/88 steps in `named-concerns` and 22/22
+and 213/213 in `write-concern-options`, including deployment setup.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

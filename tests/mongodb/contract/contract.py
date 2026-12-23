@@ -122,6 +122,7 @@ from mongo80 import initial_sync, member_discovery, replica_options
 from mongo80 import reshard_recovery, retry_timeouts
 from mongo80 import index_progress
 from mongo80 import admission, concern_options, concern_rejections, operational_options, oplog_replay
+from mongo80 import named_concerns
 from mongo80 import collection_guards
 from mongo80 import analysis_command, shard_analysis
 from mongo80 import address_rules
@@ -1380,6 +1381,7 @@ def validate(plans, rules, layer="wire"):
                next(iter(s.request["command"]), None) in restricted for s in plan.steps):
             allowed = ((restricted_admin.anonymous(), restricted_admin.malformed(), *oplog_replay.histories(),
                         concern_options.standalone("applyOps"), *catalog_storage.temporary(),
+                        *named_concerns.replays(),
                         operational_options.replay(), operational_options.sharding(), reshard_recovery.history())
                        if layer == "wire"
                        else (restricted_admin.reader(),))
@@ -2058,6 +2060,7 @@ def _suites():
     strict_commands = [api_continuations.strict_catalog(stable_list), api_continuations.strict_sessions()]
     concern = [*concerns.writes(), *concerns.reads()]
     concern_options_wire = list(concern_options.histories())
+    named_wire = list(named_concerns.histories())
     concern_rejections_wire = list(concern_rejections.histories())
     session_wire = list(sessions.histories())
     store_wire = [session_store.bootstrap(), session_store.synced(),
@@ -2236,6 +2239,7 @@ def _suites():
     owners_wire = owners.histories()
     plans.extend(owners_wire)
     plans.extend(concern_options_wire)
+    plans.extend(named_wire)
     read_concern_wire = list(read_admission.histories())
     plans.extend(read_concern_wire)
     applied_wire = list(applied_defaults.histories())
@@ -3117,6 +3121,7 @@ def _suites():
             "ranges": ranges + range_clients,
             "aggregate": aggregate, "stable": stable + api_clients, "concern": concern + concern_clients,
             concern_options.SUITE: concern_options_wire,
+            named_concerns.SUITE: named_wire,
             read_admission.SUITE: read_concern_wire,
             applied_defaults.SUITE: applied_wire,
             concern_rejections.SUITE: concern_rejections_wire,

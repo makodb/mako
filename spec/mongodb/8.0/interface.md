@@ -7036,6 +7036,19 @@ The release tests give the standalone rejection phase and leave
 the exact code open. These cases check visible state while the server
 is running. Durability through process recovery is checked separately.
 
+On an initialized primary the [replica examples](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/replsets/commands_that_write_accept_wc.js#L169-L196)
+check the same final state after a majority acknowledgment and a
+request naming an unknown mode. In the [replica programs](mongo80/named_concerns.py)
+replace the applyOps insert by replacement of a known identifier.
+Start each case in its own namespace. Require the ordinary operation
+result in both cases. Only the unknown mode adds
+[`writeConcernError` with code 79](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/replsets/libs/tags.js#L216-L223).
+Check the name, message, client-supplied mode and absence of a timeout
+flag. An unknown mode cannot be satisfied by waiting. In particular,
+check the new index, completed output and unchanged input after that
+acknowledgment error. The single-voter profile covers mode lookup and
+the resulting local state. Replication is checked separately.
+
 For the larger command set, the [release test table](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/libs/write_concern_all_commands.js#L84-L3018)
 classifies commands that do not accept write concern. In a selected
 state S that permits a command, add `{w: 1}` as its only extra

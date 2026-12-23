@@ -84,8 +84,8 @@ def attempts(plan, index, before):
     return replace(plan, steps=(*steps, *plan.steps[index + 1:]))
 
 
-def output(action):
-    o = Output("wc_" + action)
+def output_fixture(action, label):
+    o = Output(label)
     o.insert(o.source, map_reduce.input_rows())
     o.inspect()
     o.read(o.source)
@@ -98,14 +98,15 @@ def output(action):
         o.run([{"$sort": {"_id": 1}}, {"$out": o.destination.collection}])
         o.read(o.destination)
         o.read(o.source)
-    return attempts(o.finish(), index, o.steps[1:index])
+    return o.finish(), index, o.steps[1:index]
 
 
-def standalone(action):
-    require(action in ACTIONS, "standalone write concern fixture")
+def fixture(action, label, *, replica_set=False):
+    """Prepare the same input and predicted postconditions before choosing the concern."""
+    require(action in ACTIONS, "write concern fixture")
     if action in ("aggregate", "mapReduce"):
-        return output(action)
-    m = Model("wc_write_" + action, "items", "catalog_wc_write_" + action)
+        return output_fixture(action, label)
+    m = Model(label, "items", "catalog_" + label)
     c, doc, extra = m.collection, {"_id": 1, "type": "oak"}, {"_id": 2, "type": "willow"}
     m.issue({"insert": c, "documents": [doc]})
 
@@ -127,12 +128,22 @@ def standalone(action):
         change = {"$set": {"type": "ginkgo"}}
         op = {"remove": True} if action == "remove" else {"update": [change] if action == "pipeline" else change}
         m.issue({"findAndModify": c, "query": {"_id": 1}, **op})
+    elif replica_set:
+        replacement = {"_id": 1, "type": "willow"}
+        op = oplog_replay.entry(m, "u", replacement, o2={"_id": 1})
+        m.steps.append(routing.admin("mode.replay", {"applyOps": [op]}, oplog_replay.applied(1)))
+        m.state.data[1] = replacement
     else:
         op = oplog_replay.entry(m, "i", extra)
         m.steps.append(routing.admin("wc.apply", {"applyOps": [op]}, oplog_replay.applied(1)))
         m.state.data[extra["_id"]] = extra
     observe()
-    return attempts(m.finish(), index, m.steps[1:index])
+    return m.finish(), index, m.steps[1:index]
+
+
+def standalone(action):
+    prefix = "wc_" if action in ("aggregate", "mapReduce") else "wc_write_"
+    return attempts(*fixture(action, prefix + action))
 
 
 MAJORITY = {"w": "majority", "wtimeout": 8000}
