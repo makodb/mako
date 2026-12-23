@@ -4,8 +4,8 @@ import unittest
 import c_headers
 import driver
 import sources
-from mongo80 import library
-from mongo80.terms import Long, Violation, check
+from mongo80 import encryption_options, library
+from mongo80.terms import Long, Unsupported, Violation, check
 
 
 class LibraryCalls(unittest.TestCase):
@@ -14,7 +14,7 @@ class LibraryCalls(unittest.TestCase):
         cls.plans = {s.name.removeprefix("driver-library-"): s for s in library.histories()}
 
     def test_declared_surface_and_replacements(self):
-        self.assertEqual(len(self.plans), 7)
+        self.assertEqual(len(self.plans), 17)
         names = {step.request["api"] for plan in self.plans.values() for step in plan.steps}
         declarations = {r["name"]: r for r in sources.rows("functions")}
         self.assertTrue(names <= declarations.keys())
@@ -57,3 +57,35 @@ class LibraryCalls(unittest.TestCase):
         check(log[-2].expect.fields["value"], [], {})
         with self.assertRaises(Violation):
             check(log[3].expect.fields["value"], [], {})
+
+    def test_all_legacy_calls_have_an_exact_modern_equivalent(self):
+        declarations = {r["name"]: r for r in sources.rows("functions")}
+        matched = set()
+        for shape in encryption_options.SHAPES:
+            suffix = "-".join(shape)
+            old = self.plans["text-" + suffix]
+            current = self.plans["string-" + suffix]
+            for source, new in zip(old.steps, current.steps, strict=True):
+                api = source.request["api"]
+                if api != new.request["api"]:
+                    target = new.request["api"]
+                    self.assertEqual(declarations[api]["deprecation"], f"BSON_DEPRECATED_FOR({target})")
+                    self.assertEqual(dict(source.request, api=target), new.request)
+                    matched.add(api)
+                self.assertEqual(source.expect, new.expect)
+        self.assertEqual(len(matched), 21)
+
+    def test_incompatible_string_modes_and_untyped_flags(self):
+        for shape, flag in [(("prefix", "substring"), True), (("secondary",), True), (("prefix",), 1)]:
+            with self.assertRaises(Unsupported):
+                list(encryption_options.string_steps("string", shape, case_sensitive=flag, diacritic_sensitive=False))
+
+    def test_callback_storage_must_keep_the_original_function(self):
+        steps = self.plans["connect-data"].steps
+        queries = [s for s in steps if s.request["api"].endswith("_get_user_data")]
+        self.assertEqual([s.expect.fields["value"] for s in queries], ["first", "second", "none"])
+        funcs = [s for s in steps if s.request["api"].endswith("_get_fn")]
+        self.assertEqual(len(funcs), 3)
+        for step in funcs:
+            with self.assertRaises(Violation):
+                check(step.expect.fields["value"], False, {})

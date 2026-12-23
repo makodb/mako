@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `e196a24bc2f00af3`. Regenerate with `coverage --matrix`.
+Snapshot `10ad8753bbc633a7`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 153 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -52,7 +52,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Sampled-que
 | private-shutdown | 4 | 1 | 9 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | queryable-encryption | 147 | 0 | 4 | 0 | 0 | 0 | 4517 | 0 | 1760 | 0 |
 | rank-fusion | 11 | 0 | 43 | 0 | 0 | 0 | 6 | 0 | 10 | 0 |
-| replica | 889 | 7 | 3431 | 0 | 0 | 9 | 4250 | 765 | 2331 | 20 |
+| replica | 903 | 7 | 3487 | 0 | 0 | 9 | 4250 | 765 | 2331 | 20 |
 | replicated-record-ids | 1 | 0 | 15 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | router | 334 | 0 | 2368 | 11 | 0 | 0 | 421 | 24 | 196 | 0 |
 | sampled-queries | 4 | 0 | 42 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
@@ -167,14 +167,14 @@ No separate review predicates are registered.
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `wire.balance_probe` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 |
 | `wire.batch_size` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 |
-| `wire.body` | 21 | 33 | 12 | 18 | 30 | 38 | 12 | 0 | 4 | 4 | 8 | 6 | 19 | 0 | 26 | 9 | 4 | 43 | 3431 | 15 | 2379 | 42 | 35 | 68 | 30 | 2 | 44 | 7856 | 22 | 68 | 22 | 9167 | 218 |
+| `wire.body` | 21 | 33 | 12 | 18 | 30 | 38 | 12 | 0 | 4 | 4 | 8 | 6 | 19 | 0 | 26 | 9 | 4 | 43 | 3487 | 15 | 2379 | 42 | 35 | 68 | 30 | 2 | 44 | 7856 | 22 | 68 | 22 | 9167 | 218 |
 | `wire.bson` | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 14 | 0 | 4 | 2 | 0 | 18 | 787 | 0 | 318 | 0 | 4 | 0 | 0 | 0 | 4 | 2877 | 0 | 22 | 0 | 1266 | 0 |
 | `wire.bson_native` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 100 | 0 | 0 | 0 | 0 | 0 |
 | `wire.checksum` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 5 | 0 | 0 | 0 | 0 | 0 | 0 | 16 | 0 | 0 | 0 | 0 | 0 |
 | `wire.decimal` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 |
 | `wire.envelope` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 54 | 0 | 0 | 0 | 0 | 0 |
 | `wire.exhaust` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 0 | 13 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 0 | 0 | 0 | 0 | 0 |
-| `wire.frame` | 21 | 33 | 12 | 18 | 30 | 38 | 12 | 0 | 4 | 4 | 8 | 6 | 19 | 0 | 26 | 6 | 4 | 43 | 3431 | 15 | 2379 | 42 | 35 | 68 | 30 | 2 | 44 | 7856 | 22 | 68 | 22 | 9149 | 218 |
+| `wire.frame` | 21 | 33 | 12 | 18 | 30 | 38 | 12 | 0 | 4 | 4 | 8 | 6 | 19 | 0 | 26 | 6 | 4 | 43 | 3487 | 15 | 2379 | 42 | 35 | 68 | 30 | 2 | 44 | 7856 | 22 | 68 | 22 | 9149 | 218 |
 | `wire.legacy_role` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 0 |
 | `wire.legacy_tags` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 108 | 0 | 0 | 0 | 0 | 0 |
 | `wire.negotiate` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 |
@@ -216,7 +216,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 | `compact` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 5 | 4 | 7 | 4/4 |
 | `compactStructuredEncryptionData` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 5 | 4 | 1/1 |
 | `convertToCapped` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 3/3 |
-| `create` | partial | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 252 | 2 | 177 | 0 | 4 | 9 | 0 | 0 | 0 | 235 | 0 | 0 | 0 | 17 | 1 | 624 | 75 | 832 | 22/22 |
+| `create` | partial | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 266 | 2 | 177 | 0 | 4 | 9 | 0 | 0 | 0 | 235 | 0 | 0 | 0 | 17 | 1 | 624 | 89 | 832 | 22/22 |
 | `createIndexes` | partial | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 132 | 0 | 83 | 0 | 0 | 0 | 0 | 0 | 0 | 246 | 0 | 0 | 0 | 98 | 7 | 513 | 56 | 313 | 24/24 |
 | `currentOp` | partial, [deprecated 6.2](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/currentOp.txt#L21) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 15 | 0 | 0 | 0 | 0 | 0 | 14 | 1 | 0 | 4/4 |
 | `drop` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 22 | 0 | 0 | 0 | 8 | 0 | 39 | 2 | 107 | 2/2 |
@@ -232,7 +232,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 | `getParameter` | partial | 1 | 0 | 1 | 0 | 20 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 9 | 23 | 1 | 25 | 4 | 0 | 0 | 0 | 0 | 0 | 71 | 0 | 1 | 1 | 44 | 3 | 216 | 1 | 7 | 2/2 |
 | `killCursors` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 44 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 21 | 0 | 0 | 0 | 4 | 0 | 70 | 0 | 77 | 2/2 |
 | `killOp` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 2/2 |
-| `listCollections` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 429 | 5 | 96 | 0 | 2 | 9 | 0 | 0 | 0 | 440 | 0 | 0 | 0 | 329 | 3 | 1310 | 5 | 288 | 4/4 |
+| `listCollections` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 471 | 5 | 96 | 0 | 2 | 9 | 0 | 0 | 0 | 440 | 0 | 0 | 0 | 329 | 3 | 1352 | 5 | 288 | 4/4 |
 | `listDatabases` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 9 | 0 | 0 | 0 | 1 | 0 | 23 | 0 | 29 | 4/4 |
 | `listIndexes` | partial | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 72 | 0 | 116 | 0 | 0 | 0 | 0 | 0 | 0 | 402 | 0 | 0 | 0 | 519 | 11 | 1125 | 2 | 250 | 2/2 |
 | `logRotate` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 2 | 1 | 1/1 |
@@ -619,13 +619,13 @@ The [conditional contracts](inventory/conditional.jsonl) cover the remaining 375
 
 ## C driver entry points
 
-Local C programs select 88 additional libmongoc entry points and 6 [libbson time functions](inventory/bson_time.jsonl) outside the deployment totals. The URI runner excludes 22 [published cases](inventory/uri_cases.jsonl). The local results carry no deployment credit.
+Local C programs select 136 additional libmongoc entry points and 6 [libbson time functions](inventory/bson_time.jsonl) outside the deployment totals. The URI runner excludes 22 [published cases](inventory/uri_cases.jsonl). The local results carry no deployment credit.
 
 | Local suite | Programs | API calls | Distinct functions |
 |---|---|---|---|
 | bson-time | 6 | 53 | 6 |
 | driver-runtime | 1 | 13 | 7 |
-| library | 7 | 68 | 23 |
+| library | 17 | 216 | 73 |
 | log-settings | 9 | 208 | 12 |
 | socket-calls | 10 | 250 | 27 |
 | tls-streams | 8 | 286 | 24 |
@@ -663,7 +663,7 @@ The pinned build installs 52 headers declaring 770 functions. The public include
 
 Each explicitly modeled call counts once, even if the driver rejects it locally or sends multiple commands. Callback getters have separate counts for results checked inside a callback. Incidental adapter calls receive no credit. Use `coverage --details` for each declaration, its source location and counts by profile.
 
-Of the public declarations, 613 have deployment calls, 88 more have only local calls, 66 callable declarations have no check and 2 deprecated names have no symbol in the pinned builds. The driver action verifies both types and linkage.
+Of the public declarations, 613 have deployment calls, 136 more have only local calls, 18 callable declarations have no check and 2 deprecated names have no symbol in the pinned builds. The driver action verifies both types and linkage.
 
 | Header | Deployment | Local only | Open | Declaration only |
 |---|---|---|---|---|
@@ -673,7 +673,7 @@ Of the public declarations, 613 have deployment calls, 88 more have only local c
 | `mongoc-change-stream.h` | 4 | 0 | 0 | 0 |
 | `mongoc-client-pool.h` | 15 | 0 | 1 | 0 |
 | `mongoc-client-session.h` | 41 | 0 | 0 | 0 |
-| `mongoc-client-side-encryption.h` | 50 | 0 | 64 | 0 |
+| `mongoc-client-side-encryption.h` | 50 | 48 | 16 | 0 |
 | `mongoc-client.h` | 43 | 1 | 1 | 0 |
 | `mongoc-collection.h` | 43 | 0 | 0 | 0 |
 | `mongoc-cursor.h` | 18 | 0 | 0 | 2 |

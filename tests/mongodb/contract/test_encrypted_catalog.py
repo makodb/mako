@@ -6,6 +6,25 @@ from mongo80.terms import Long, Violation, check
 
 
 class EncryptedDeclarations(unittest.TestCase):
+    def test_query_type_version_boundary(self):
+        for kind in (*qe.STRING_QUERIES, "rangePreview"):
+            for array in (False, True):
+                step, *checks = qe.unsupported_query(kind, array).steps
+                self.assertEqual(qe.QUERY["queryType"], "equality")
+                self.assertEqual(qe.RANGE["queryType"], "range")
+                positive = qe.encrypted(qe.RANGE if kind == "rangePreview" else qe.QUERY, array=array)
+                request = step.request["encryptedFields"]
+                item = request["fields"][0]
+                query = item["queries"][0] if array else item["queries"]
+                self.assertEqual(query["queryType"], kind)
+                query["queryType"] = "range" if kind == "rangePreview" else "equality"
+                self.assertEqual(request, positive)
+                self.assertEqual([s.request["filter"]["name"] for s in checks], [qe.RECORDS, qe.ESC, qe.ECOC])
+                with self.assertRaises(Violation):
+                    check(step.expect, {"ok": 1}, {})
+                with self.assertRaises(Violation):
+                    check(step.expect, {"ok": 0}, {})
+
     def test_plain_field_operations_have_one_schema_at_the_declared_level(self):
         for verb in encrypted_crud.VERBS:
             for variant in ("explicit", "default", "missing", "type", "unknown"):

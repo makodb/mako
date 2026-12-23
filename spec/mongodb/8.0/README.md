@@ -1940,4 +1940,18 @@ checks. The [schema histories](mongo80/classic_special.py) check
 metadata lookup, explicitly supplied schema maps, the published binary
 read cases and the unmodified stored documents.
 
+### Version-specific encryption options
+
+The driver library suite covers construction, nesting, copying and
+destruction for the current string-query options and all 21 deprecated
+text aliases. It exercises the allowed combinations of prefix, suffix
+and substring with both sensitivity flags. The opaque handles expose
+no getters for their contents. The checks assert successful allocation,
+completion and lifetime ordering only.
+
+The [8.0 catalog histories](mongo80/encrypted_catalog.py) independently
+require rejection of those string query names and the retired range
+preview spelling, both singularly and in an array. Each check verifies
+that the data and state collection names are still unused.
+
 For the current milestone record see [progress](progress.md).

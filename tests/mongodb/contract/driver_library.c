@@ -227,10 +227,11 @@ bool library_query(const char *api, const bson_t *req, bson_t *out) {
     if (!strncmp(api, "mongoc_log", 10)) return logging(api, req, out);
     if (!strncmp(api, "mongoc_rand_", 12)) return entropy(api, req, out);
     if (!strncmp(api, "mongoc_stream_", 14)) return file_call(api, req, out);
+    if (crypto_option(api, req, out)) return true;
     if (!strncmp(api, "mongoc_client_", 14)) return scan_call(api, req, out);
     return false;
 }
 
 bool library_closed(void) {
-    return !probe.client && !file;
+    return !probe.client && !file && crypto_options_closed();
 }

@@ -120,6 +120,8 @@ int driver_uri_main(void);
 int driver_runtime_main(const char *mode);
 bool library_query(const char *api, const bson_t *req, bson_t *out);
 bool library_closed(void);
+bool crypto_option(const char *api, const bson_t *req, bson_t *out);
+bool crypto_options_closed(void);
 int driver_bson_time_main(void);
 int driver_socket_main(bool tls);
 bool driver_uri_option(mongoc_uri_t *uri, const bson_t *req, bson_t *out);

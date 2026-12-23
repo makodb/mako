@@ -26,6 +26,7 @@ REJECT = Contains({"ok": Number(0), "code": Kind.INTEGER, "errmsg": Kind.NONEMPT
 
 
 def encrypted(query=QUERY, *, array=False, **extra):
+    query = dict(query)
     field = {**FIELD, "queries": [query] if array else query}
     if query.get("queryType") == "range":
         field["bsonType"] = "double"
@@ -144,8 +145,25 @@ def compact(label, *, token=INERT, factor=None, information=False, accepted=True
     return c.finish()
 
 
+STRING_QUERIES = ("prefix", "suffix", "substring", "prefixPreview", "suffixPreview", "substringPreview")
+
+
+def unsupported_query(kind, array):
+    c = Catalog("version_" + kind + ("_array" if array else ""))
+    opts = encrypted(RANGE if kind == "rangePreview" else QUERY, array=array)
+    queries = opts["fields"][0]["queries"]
+    (queries[0] if array else queries)["queryType"] = kind
+    c.add("query_version", {"create": RECORDS, "encryptedFields": opts}, REJECT)
+    for name in (RECORDS, ESC, ECOC):
+        c.listed(name, False)
+    return c.finish()
+
+
 def histories():
     yield declaration("equality", encrypted())
+    for kind in (*STRING_QUERIES, "rangePreview"):
+        for array in (False, True):
+            yield unsupported_query(kind, array)
     legacy = Catalog("legacy_name")
     legacy.add("removed", {"create": RECORDS, "encryptedFields": encrypted(eccCollection=OLD_CACHE)}, REJECT)
     for name in (RECORDS, ESC, OLD_CACHE, ECOC):

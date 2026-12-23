@@ -8234,6 +8234,21 @@ includes 613 public functions in deployment histories and another
 88 in isolated processes. The other 66 linkable declarations concern
 encryption. A local call cannot establish server support.
 
+### Encryption options and version boundaries
+
+Contract `10ad8753bbc633a7` has 5,313 distinct histories. The first
+offline test exposed shared mutation of the query document in the
+new negative cases. Copying the document before changing its type
+restored independent positive and negative cases. The manifest was
+rebuilt before the first deployment run.
+
+Both builds of the catalog histories passed all 44 programs and 347
+steps on 8.0.38. These include 14 negative query-type declarations.
+The combined snapshot passed 2,042 offline tests and 17 local C
+programs with 216 calls. The new programs select 42 option functions
+and six KMS callback registration and identity functions. The ledger
+has 749 of 767 linkable public functions with a modeled call.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
