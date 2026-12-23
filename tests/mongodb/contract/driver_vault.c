@@ -32,6 +32,71 @@ static int32_t integer(const bson_t *doc, const char *name) {
     return bson_iter_int32(&it);
 }
 
+static struct {
+    int calls;
+    bool wrong_context;
+    bool nonempty_params;
+    bool nonempty_output;
+    enum { EMPTY, PROVIDED, CUSTOM_ERROR, NO_DETAIL } response;
+    uint8_t key[96];
+} credentials;
+
+static bool provide_local(void *data, const bson_t *params, bson_t *providers, bson_error_t *error) {
+    credentials.calls++;
+    if (data != &credentials) credentials.wrong_context = true;
+    if (!params || !bson_empty(params)) credentials.nonempty_params = true;
+    if (!providers || !bson_empty(providers)) credentials.nonempty_output = true;
+    if (credentials.response == CUSTOM_ERROR) {
+        bson_set_error(error, MONGOC_ERROR_CLIENT_SIDE_ENCRYPTION, 1729, "local credential callback declined");
+        return false;
+    }
+    if (credentials.response == NO_DETAIL) return false;
+    if (credentials.response == PROVIDED) {
+        bson_t local;
+        BSON_APPEND_DOCUMENT_BEGIN(providers, "local", &local);
+        BSON_APPEND_BINARY(&local, "key", BSON_SUBTYPE_BINARY, credentials.key, sizeof credentials.key);
+        bson_append_document_end(providers, &local);
+    }
+    return true;
+}
+
+static void install_provider(const bson_t *req) {
+    const char *behavior = text(req, "behavior");
+    if (!strcmp(behavior, "empty")) credentials.response = EMPTY;
+    else if (!strcmp(behavior, "error")) credentials.response = CUSTOM_ERROR;
+    else if (!strcmp(behavior, "silent")) credentials.response = NO_DETAIL;
+    else if (!strcmp(behavior, "provide")) {
+        bson_iter_t it;
+        const bson_value_t *value = argument(&it, req, "material");
+        if (value->value_type != BSON_TYPE_BINARY || value->value.v_binary.subtype != BSON_SUBTYPE_BINARY ||
+            value->value.v_binary.data_len != sizeof credentials.key) exit(2);
+        memcpy(credentials.key, value->value.v_binary.data, sizeof credentials.key);
+        credentials.response = PROVIDED;
+    } else exit(2);
+    if (automatic) mongoc_auto_encryption_opts_set_kms_credential_provider_callback(automatic, provide_local, &credentials);
+    else mongoc_client_encryption_opts_set_kms_credential_provider_callback(options, provide_local, &credentials);
+}
+
+void vault_observe(const bson_t *req, bson_t *out) {
+    if (!bson_has_field(req, "observeCredentials")) return;
+    bson_t data;
+    BSON_APPEND_DOCUMENT_BEGIN(out, "credentials", &data);
+    BSON_APPEND_INT32(&data, "calls", credentials.calls);
+    BSON_APPEND_BOOL(&data, "sameContext", !credentials.wrong_context);
+    BSON_APPEND_BOOL(&data, "emptyParams", !credentials.nonempty_params);
+    BSON_APPEND_BOOL(&data, "emptyOutput", !credentials.nonempty_output);
+    bson_append_document_end(out, &data);
+}
+
+static void empty_tls(const bson_t *req) {
+    bson_t tls;
+    subdoc(req, "tls", &tls);
+    if (!bson_empty(&tls)) exit(2);
+    if (automatic) mongoc_auto_encryption_opts_set_tls_opts(automatic, &tls);
+    else mongoc_client_encryption_opts_set_tls_opts(options, &tls);
+    bson_destroy(&tls);
+}
+
 static void local_provider(const bson_t *req) {
     bson_t providers;
     bson_iter_t entry;
@@ -39,6 +104,11 @@ static void local_provider(const bson_t *req) {
     if (bson_empty(&providers) || !bson_iter_init(&entry, &providers)) exit(2);
     while (bson_iter_next(&entry)) {
         bson_iter_t it;
+        if (bson_has_field(req, "onDemand")) {
+            if (strcmp(bson_iter_key(&entry), "local") || !BSON_ITER_HOLDS_DOCUMENT(&entry) ||
+                !bson_iter_recurse(&entry, &it) || bson_iter_next(&it) || bson_iter_next(&entry)) exit(2);
+            break;
+        }
         if (!local_name(bson_iter_key(&entry)) || !BSON_ITER_HOLDS_DOCUMENT(&entry) ||
             !bson_iter_recurse(&entry, &it) || !bson_iter_next(&it) || strcmp(bson_iter_key(&it), "key") ||
             !BSON_ITER_HOLDS_BINARY(&it)) exit(2);
@@ -54,11 +124,16 @@ static void local_provider(const bson_t *req) {
     bson_destroy(&providers);
 }
 
-static void invoke_queryable(mongoc_client_t *client, const bson_t *req, bson_t *out) {
+static void invoke_queryable(mongoc_client_t *client, mongoc_client_t *vault, const bson_t *req, bson_t *out) {
     const char *api = text(req, "api");
     bson_error_t error = {0};
     bool ok = true;
-    if (!automatic) {
+    if (!automatic && !strcmp(api, "mongoc_client_get_crypt_shared_version")) {
+        BSON_APPEND_BOOL(out, "loaded", mongoc_client_get_crypt_shared_version(client) != NULL);
+    } else if (!automatic && !strcmp(api, "mongoc_usleep_default_impl")) {
+        if (integer(req, "usec") != 50000) exit(2);
+        mongoc_usleep_default_impl(50000, NULL);
+    } else if (!automatic) {
         if (strcmp(api, "mongoc_auto_encryption_opts_new") || !vault_closed()) exit(2);
         automatic = mongoc_auto_encryption_opts_new();
         ok = automatic != NULL;
@@ -66,6 +141,25 @@ static void invoke_queryable(mongoc_client_t *client, const bson_t *req, bson_t 
         mongoc_auto_encryption_opts_set_keyvault_namespace(automatic, text(req, "database"), text(req, "collection"));
     } else if (!strcmp(api, "mongoc_auto_encryption_opts_set_kms_providers")) {
         local_provider(req);
+    } else if (!strcmp(api, "mongoc_auto_encryption_opts_set_keyvault_client")) {
+        if (!vault || client == vault || integer(req, "slot") != 1) exit(2);
+        mongoc_auto_encryption_opts_set_keyvault_client(automatic, vault);
+    } else if (!strcmp(api, "mongoc_auto_encryption_opts_set_key_expiration")) {
+        int32_t expiry = integer(req, "keyExpirationMS");
+        if (expiry < 0) exit(2);
+        mongoc_auto_encryption_opts_set_key_expiration(automatic, (uint64_t)expiry);
+    } else if (!strcmp(api, "mongoc_auto_encryption_opts_set_tls_opts")) {
+        empty_tls(req);
+    } else if (!strcmp(api, "mongoc_auto_encryption_opts_set_kms_credential_provider_callback")) {
+        install_provider(req);
+    } else if (!strcmp(api, "mongoc_auto_encryption_opts_set_extra")) {
+        bson_t extra;
+        bson_iter_t it;
+        subdoc(req, "extra", &extra);
+        if (!bson_iter_init_find(&it, &extra, "mongocryptdBypassSpawn") || !BSON_ITER_HOLDS_BOOL(&it) ||
+            !bson_iter_bool(&it) || bson_count_keys(&extra) != 1) exit(2);
+        mongoc_auto_encryption_opts_set_extra(automatic, &extra);
+        bson_destroy(&extra);
     } else if (!strcmp(api, "mongoc_auto_encryption_opts_set_bypass_query_analysis")) {
         bson_iter_t it;
         if (!bson_iter_init_find(&it, req, "bypassQueryAnalysis") || !BSON_ITER_HOLDS_BOOL(&it) ||
@@ -255,9 +349,39 @@ static bool rewrap_operation(const char *method, const bson_t *req, bson_t *out,
     exit(2);
 }
 
-void invoke_vault(mongoc_client_t *client, const bson_t *req, bson_t *out) {
+static bool create_encrypted(mongoc_client_t *client, const bson_t *req, bson_t *out, bson_error_t *error) {
+    const char *provider = text(req, "provider");
+    bson_iter_t it;
+    if (!local_name(provider) || !bson_iter_init_find(&it, req, "returnOptions") || !BSON_ITER_HOLDS_BOOL(&it)) exit(2);
+    bool return_options = bson_iter_bool(&it);
+    bson_t in, options_out;
+    subdoc(req, "opts", &in);
+    mongoc_database_t *db = mongoc_client_get_database(client, text(req, "database"));
+    mongoc_collection_t *coll = mongoc_client_encryption_create_encrypted_collection(
+        encryption, db, text(req, "collection"), &in, return_options ? &options_out : NULL, provider, NULL, error);
+    BSON_APPEND_DOCUMENT(out, "input", &in);
+    if (return_options) {
+        BSON_APPEND_DOCUMENT(out, "output", &options_out);
+        bson_destroy(&options_out);
+    }
+    bool ok = coll != NULL;
+    if (ok) {
+        BSON_APPEND_UTF8(out, "name", mongoc_collection_get_name(coll));
+        mongoc_collection_destroy(coll);
+    } else {
+        BSON_APPEND_BOOL(out, "serverError", error->domain == MONGOC_ERROR_SERVER);
+        BSON_APPEND_BOOL(out, "invalidArgument", error->domain == MONGOC_ERROR_COMMAND &&
+                         error->code == MONGOC_ERROR_COMMAND_INVALID_ARG);
+        BSON_APPEND_UTF8(out, "message", error->message);
+    }
+    mongoc_database_destroy(db);
+    bson_destroy(&in);
+    return ok;
+}
+
+void invoke_vault(mongoc_client_t *client, mongoc_client_t *vault, const bson_t *req, bson_t *out) {
     if (bson_has_field(req, "queryable")) {
-        invoke_queryable(client, req, out);
+        invoke_queryable(client, vault, req, out);
         return;
     }
     const char prefix[] = "mongoc_client_encryption_";
@@ -286,6 +410,10 @@ void invoke_vault(mongoc_client_t *client, const bson_t *req, bson_t *out) {
             mongoc_client_encryption_opts_set_keyvault_namespace(options, text(req, "database"), text(req, "collection"));
         } else if (!strcmp(method, "opts_set_kms_providers")) {
             local_provider(req);
+        } else if (!strcmp(method, "opts_set_kms_credential_provider_callback")) {
+            install_provider(req);
+        } else if (!strcmp(method, "opts_set_tls_opts")) {
+            empty_tls(req);
         } else if (!strcmp(method, "opts_set_key_expiration")) {
             int32_t ms = integer(req, "keyExpirationMS");
             if (ms < 0) exit(2);
@@ -332,6 +460,10 @@ void invoke_vault(mongoc_client_t *client, const bson_t *req, bson_t *out) {
         } else {
             exit(2);
         }
+    } else if (!strcmp(method, "get_crypt_shared_version")) {
+        BSON_APPEND_BOOL(out, "loaded", mongoc_client_encryption_get_crypt_shared_version(encryption) != NULL);
+    } else if (!strcmp(method, "create_encrypted_collection")) {
+        ok = create_encrypted(client, req, out, &error);
     } else if (!strcmp(method, "get_keys")) {
         mongoc_cursor_t *cursor = mongoc_client_encryption_get_keys(encryption, &error);
         ok = cursor && drain(cursor, out, &error);

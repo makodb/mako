@@ -4,7 +4,8 @@
 #include "driver.h"
 #ifdef MONGODB_ENCRYPTION_ADAPTER
 bool vault_closed(void);
-void invoke_vault(mongoc_client_t *client, const bson_t *req, bson_t *out);
+void invoke_vault(mongoc_client_t *client, mongoc_client_t *vault, const bson_t *req, bson_t *out);
+void vault_observe(const bson_t *req, bson_t *out);
 #endif
 #include <stdio.h>
 #include <stdlib.h>
@@ -1178,7 +1179,7 @@ int main(int argc, char **argv) {
         } else if (bson_has_field(req, "vault") || bson_has_field(req, "queryable")) {
             if (pooled || actor->session || (actor != actors && (actor != actors + 1 ||
                 !bson_has_field(req, "vault") || bson_has_field(req, "queryable")))) return 2;
-            invoke_vault(actor->client, req, &result);
+            invoke_vault(actor->client, actors[1].client, req, &result);
 #endif
         } else if (bson_has_field(req, "bulkHandle")) {
             invoke_bulk_handle(actor->client, actor->session, actor->descriptions.id, &actor->bulk, req, &result);
@@ -1242,6 +1243,9 @@ int main(int argc, char **argv) {
             monitor.checkout_failures = NULL;
         }
         bson_destroy(&checkout);
+#ifdef MONGODB_ENCRYPTION_ADAPTER
+        vault_observe(req, &result);
+#endif
         if (bson_has_field(req, "iterateWatch")) {
             bson_t empty = BSON_INITIALIZER;
             BSON_APPEND_ARRAY(&result, "continuations", &events);

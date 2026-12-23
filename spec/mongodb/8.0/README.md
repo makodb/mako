@@ -1920,6 +1920,21 @@ corresponding stored BSON through a separate client. The source
 contracts preserve automatic analysis and the original provider where
 required.
 
+[Collection creation](mongo80/qe_generated.py) models the observable
+order of key creation, catalog changes and index creation. It checks
+the returned options and the original options independently. In the
+8.0 partial failure case a generated key and two supporting collections
+survive the rejection. A second client reads both namespaces.
+
+[Credential callbacks](mongo80/qe_credentials.py) exercise the local
+provider with absent, empty, failing and successful callbacks. The
+observer records call count, context identity and whether the input and
+output were initially empty. An explicit key request cannot write on
+failure. During automatic decryption, the pinned library requests
+credentials after the application read and before any key lookup.
+Further checks contrast disabled expiry with a one millisecond lifetime
+and require the corresponding key reads on a separate client.
+
 ### Conditional case audit
 
 [Conditional contracts](inventory/conditional.jsonl) supply the

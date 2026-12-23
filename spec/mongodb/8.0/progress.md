@@ -8249,6 +8249,34 @@ programs with 216 calls. The new programs select 42 option functions
 and six KMS callback registration and identity functions. The ledger
 has 749 of 767 linkable public functions with a modeled call.
 
+### Full reference checkpoint and on-demand providers
+
+The single-revision reference audit at `c69eb27cf` (contract
+`27a95e9e14852b01`) reconciled 5,282 distinct histories. Of 4,279
+default histories 4,246 passed, with 44,872 of 44,907 steps. The
+35 failed steps in 33 histories were unchanged since the previous
+audit. All subsequent steps ran. Separate public checks matched
+33 of 308 times and all ten narrower examples matched.
+
+Of 1,147 scheduled histories in 19 additional MongoDB suites, 1,142
+passed, with 11,560 of 11,565 steps. These totals include repeated
+setup. Besides four known pool observer discrepancies, a monitor
+network error test recorded five entries into a four-use failpoint.
+In 20 fresh runs the exact count passed 15 times. In 25 more, it
+passed 18 times and every other predicate passed all 25 times when
+checked separately. Retain the exact count and the failed verdict.
+The 29 isolated C suites passed 609 of 663 programs. Their set of
+failed programs was unchanged.
+
+Contract `7495e3a046162f25` adds 20 programs. Eight creation
+histories passed 109 steps on 8.0.38 including partial catalog state.
+The initial draft predicted a vault query before a failed callback.
+The pinned library requires credentials before requesting key
+documents. The corrected 12 histories passed 201 steps, including
+the absence of a vault lookup on all four automatic failures. Both
+hash seeds agreed on 5,333 histories. All 2,046 offline tests passed.
+The public function ledger now covers 759 of 767 callable declarations.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
