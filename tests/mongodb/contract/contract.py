@@ -76,6 +76,7 @@ from mongo80 import status_options
 from mongo80 import identity_options
 from mongo80 import collection_management, index_conversion
 from mongo80 import restricted_admin
+from mongo80 import database_sizes
 from mongo80 import shared_arguments
 from mongo80 import participant_options
 from mongo80 import placement_versions
@@ -2122,6 +2123,8 @@ def _suites():
     plans.extend(identity_wire)
     plans.extend(numbered_wire)
     plans.extend(restricted_admin_wire)
+    database_sizes_wire = list(database_sizes.histories())
+    plans.extend(database_sizes_wire)
     shared_arguments_wire = list(shared_arguments.histories())
     plans.extend(shared_arguments_wire)
     participant_options_wire = list(participant_options.histories())
@@ -2779,6 +2782,7 @@ def _suites():
             "identity-options": [*identity_options_wire, *identity_options_clients],
             "index-conversion": [*index_conversion_wire, *index_conversion_clients, converted_restart],
             "restricted-admin": [*restricted_admin_wire, *restricted_admin_clients],
+            database_sizes.SUITE: database_sizes_wire,
             shared_arguments.SUITE: shared_arguments_wire,
             participant_options.SUITE: participant_options_wire,
             placement_versions.SUITE: placement_versions_wire,

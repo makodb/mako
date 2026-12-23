@@ -29,7 +29,8 @@ class DiagnosticsTests(unittest.TestCase):
     def test_host_and_launch_metadata_reject_invalid_shapes(self):
         system = diagnostic({"hostInfo": 1}).expect.fields["system"].fields
         for field, invalid in (("currentTime", 123), ("cpuAddrSize", 16), ("numCores", 0),
-                               ("memSizeMB", True), ("hostname", "")):
+                               ("memSizeMB", True), ("hostname", ""), ("numPhysicalCores", 0),
+                               ("numNumaNodes", -1), ("numCpuSockets", 0), ("numaEnabled", 1)):
             with self.assertRaises(Violation):
                 check(system[field], invalid, {})
         opts = diagnostic({"getCmdLineOpts": 1}).expect
@@ -129,9 +130,11 @@ class DiagnosticsTests(unittest.TestCase):
         value = {"ok": 1, "db": m.database, "collections": 1, "views": 0, "objects": 3,
                  "avgObjSize": 128, "dataSize": 384, "scaleFactor": 1, "indexes": 1,
                  "storageSize": 4096, "indexSize": 1024, "totalSize": 5120,
+                 "fsUsedSize": 5000, "fsTotalSize": 8000,
                  "freeStorageSize": 512, "indexFreeStorageSize": 2, "totalFreeStorageSize": 514}
         check(expected, value, {})
         for bad in ({"totalSize": 4096}, {"totalFreeStorageSize": 513}, {"storageSize": -1},
+                    {"fsUsedSize": 0}, {"fsTotalSize": 4999}, {"fsTotalSize": float("inf")},
                     {"indexSize": float("inf"), "totalSize": float("inf")}, {"dataSize": 768}):
             env = {}
             with self.assertRaises(Violation):

@@ -168,6 +168,7 @@ def command_line():
                                           "identity-options",
                                           "index-conversion",
                                           "restricted-admin",
+                                          "database-sizes",
                                           "shared-arguments",
                                           "participant-options",
                                           "placement-versions",

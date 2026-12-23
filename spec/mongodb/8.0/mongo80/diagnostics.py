@@ -32,9 +32,11 @@ def diagnostic(request):
         rules.append("diagnostic.host")
         system = Contains({"currentTime": Kind.WALL_TIME, "hostname": Kind.NONEMPTY,
                            "cpuAddrSize": Kind.ADDRESS_BITS, "numCores": Kind.POSITIVE,
-                           "numCoresAvailableToProcess": IfPresent(Kind.INTEGER), "cpuArch": Kind.NONEMPTY,
+                           "numCoresAvailableToProcess": Kind.POSITIVE, "cpuArch": Kind.NONEMPTY,
+                           "numPhysicalCores": Kind.POSITIVE, "numCpuSockets": Kind.POSITIVE,
+                           "numNumaNodes": Kind.POSITIVE,
                            "memSizeMB": Kind.POSITIVE, "memLimitMB": IfPresent(Kind.NONNEGATIVE),
-                           "numaEnabled": IfPresent(Kind.BOOLEAN)})
+                           "numaEnabled": Kind.BOOLEAN})
         os = Contains({"type": Kind.NONEMPTY, "name": IfPresent(Kind.STRING), "version": IfPresent(Kind.STRING)})
         reply = ok(system=system, os=os, extra=IfPresent(Kind.DOCUMENT))
     elif command == "getCmdLineOpts":

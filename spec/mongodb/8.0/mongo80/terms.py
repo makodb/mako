@@ -559,6 +559,18 @@ class VersionString:
 
 
 @dataclass(frozen=True)
+class DiskMiB:
+    """A nonnegative int64 size in whole mebibytes, derived from the byte total."""
+    octets: Ref
+
+
+@dataclass(frozen=True)
+class Capacity:
+    """Filesystem capacity must cover the used space on this device and scale."""
+    used: Ref
+
+
+@dataclass(frozen=True)
 class Total:
     parts: tuple[Ref, ...]
 
@@ -925,6 +937,14 @@ def _match(pattern, value, env, path):
         raise Violation(f"{path} did not reach the minimum retention interval")
     if type(pattern) is ConfigVersion:
         pattern = Number(resolve(pattern, env), True)
+    if type(pattern) is DiskMiB:
+        size = resolve(pattern.octets, env)
+        if Kind.COUNTER.accepts(size) and Kind.COUNTER.accepts(value) and value == size // (1 << 20):
+            return
+    if type(pattern) is Capacity:
+        used = resolve(pattern.used, env)
+        if Kind.NONNEGATIVE_NUMBER.accepts(used) and Kind.NONNEGATIVE_NUMBER.accepts(value) and 0 < used <= value:
+            return
     if type(pattern) is SameInteger:
         bound = resolve(pattern.reference, env)
         if not Kind.INTEGER.accepts(bound):

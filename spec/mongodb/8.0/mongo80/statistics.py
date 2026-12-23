@@ -1,7 +1,7 @@
 """Logical BSON sizes and relations among implementation-defined allocations."""
 
 from .model import Model
-from .terms import Binary, Bind, Contains, Kind, Long, Millis, Number, ObjectId, Ref, Step, Total, ok, require
+from .terms import Binary, Bind, Capacity, Contains, Kind, Long, Millis, Number, ObjectId, Ref, Step, Total, ok, require
 
 
 def payload(value):
@@ -109,7 +109,10 @@ def database(m, other=None, *, scale=None, free=None):
     available = allocation(len(m.steps), "freeStorageSize", "indexFreeStorageSize", "totalFreeStorageSize",
                            exact=int(factor) == 1)
     rules.append("stats.free" if free else "stats.no_free")
+    rules.append("stats.filesystem")
+    used = Ref(f"filesystem{len(m.steps)}", Kind.NONNEGATIVE_NUMBER)
     reply = ok(db=m.database, collections=Number(len(live)), views=Number(0), objects=Number(len(rows)),
+               fsUsedSize=Bind(used.name, used.kind), fsTotalSize=Capacity(used),
                avgObjSize=avg, dataSize=size, scaleFactor=Number(int(factor)), indexes=Number(indexes),
                **allocated, **(available if free else {}))
     if not free:
