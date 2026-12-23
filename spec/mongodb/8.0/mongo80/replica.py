@@ -18,7 +18,8 @@ SHARDS = "two-shards"
 SHARDS_INIT = SHARDS + "-init"
 SHARD_ROUTERS = "two-shard-routers"
 MULTI_SHARD = {SHARDS, SHARD_ROUTERS}
-ROUTED = {ROUTER, ROUTERS, *MULTI_SHARD}
+PRESET = "preset-router"
+ROUTED = {ROUTER, ROUTERS, PRESET, *MULTI_SHARD}
 STORE = "session-store"
 STORE_INIT = STORE + "-init"
 SAMPLING = "sampling"
@@ -27,7 +28,7 @@ VOTERS = "voters"
 VOTER_INIT = VOTERS + "-init"
 SETUPS = {"replica": BOOTSTRAP, SECURE: SECURE_INIT, ROUTER: ROUTER_INIT, SHARDS: SHARDS_INIT, STORE: STORE_INIT,
           SAMPLING: SAMPLING_INIT, VOTERS: VOTER_INIT, ROUTERS: ROUTERS_INIT,
-          SHARD_ROUTERS: SHARD_ROUTERS + "-init"}
+          SHARD_ROUTERS: SHARD_ROUTERS + "-init", PRESET: PRESET + "-init"}
 REOPEN = {"replica", STORE, SHARDS}
 CERTS = "tls-files"
 X509 = "certificate-users"

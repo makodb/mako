@@ -174,6 +174,7 @@ import operator_usage
 
 
 VOTER_CONTROLS = (primary_catchup, record_replication, member_discovery)
+PRIVATE_SUITES = (*(m.SUITE for m in VOTER_CONTROLS), resharding_fields.CONTROL)
 
 
 # Each family contributes to the raw aggregate suite, the monitored
@@ -1344,6 +1345,10 @@ def validate(plans, rules, layer="wire"):
             raise ValueError("invalid explicit sample schedule")
         if plan.name == replica.ROUTER_INIT and plan != routing.bootstrap():
             raise ValueError("invalid config server bootstrap")
+        if plan.profile == replica.PRESET or any("layout.control" in s.rules for s in plan.steps):
+            from mongo80.terms import same_pattern
+            if layer != "wire" or not any(same_pattern(plan, p) for p in resharding_fields.controlled()):
+                raise ValueError("invalid preset resharding schedule")
         if plan.profile == replica.SHARDS:
             if plan not in paired_schedules(layer):
                 raise ValueError("invalid two-shard schedule")
@@ -1384,7 +1389,7 @@ def validate(plans, rules, layer="wire"):
                  or s.command in ("commitReshardCollection", "abortReshardCollection", "abortMoveCollection",
                                   "abortUnshardCollection") for s in plan.steps):
             if layer != "wire" or plan not in (*redistribution.schedules(), redistribution.stop_unshard(),
-                                              *resharding_fields.active(),
+                                              *resharding_fields.active(), resharding_fields.submit("preset"),
                                               collection_move.move(), collection_move.move(cancel=True),
                                               collection_move.move(restart=True), applier_tasks.movement()):
                 raise ValueError("invalid private resharding schedule")
@@ -1413,7 +1418,8 @@ def validate(plans, rules, layer="wire"):
                                           for p in forwarded_options.histories()):
                 raise ValueError("invalid forwarded option schedule")
         for index, step in enumerate(plan.steps):
-            if getattr(step, "on_member", False) and plan.profile not in (*replica.MULTI_SHARD, replica.ROUTERS) and (
+            if getattr(step, "on_member", False) and plan.profile not in (
+                    *replica.MULTI_SHARD, replica.ROUTERS, replica.PRESET) and (
                     plan.profile != replica.ROUTER or layer != "wire"
                     or not marked and not forwarded and not plan.name.startswith("prepared_")
                     and plan.name != replica.ROUTER_INIT and step.command != "shardingState"
@@ -2363,8 +2369,9 @@ def _suites():
     storage.append(engine_options_restart)
     scan_restart = scan_resume.restart()
     storage.append(scan_restart)
-    voter_controls = {m.SUITE: [m.history()] for m in VOTER_CONTROLS}
-    validate(plans + storage + [p for group in voter_controls.values() for p in group], rules)
+    private_controls = {m.SUITE: [m.history()] for m in VOTER_CONTROLS}
+    private_controls[resharding_fields.CONTROL] = resharding_fields.controlled()
+    validate(plans + storage + [p for group in private_controls.values() for p in group], rules)
     ledger.options(plans + storage)
     clients = list(stable_client.ordinary([
         *client_histories(), *bulk_client_histories(), *atomic_client_histories()]))
@@ -2906,7 +2913,7 @@ def _suites():
             "ttl-removal": [removal],
             "series-routing": routed_series + routed_series_clients,
             "voters": voter_wire + voter_clients + pooled_clients(replica.VOTERS),
-            **voter_controls,
+            **private_controls,
             "no-scripting": disabled_wire + disabled_clients,
             "proximity": proximity_wire + proximity_clients + [proximity_restart],
             "regions": regions_wire + regions_clients + [regions_restart],
@@ -3051,7 +3058,7 @@ def coverage(details=False, command=None):
     import review_ledger
     # Separately selected replica fixtures still observe public commands.
     # Keep their startup and control commands out of the usage counts.
-    plans = compile_plans("all") + [p for m in VOTER_CONTROLS for p in compile_plans(m.SUITE)]
+    plans = compile_plans("all") + [p for suite in PRIVATE_SUITES for p in compile_plans(suite)]
     field_stats, entries = ledger.options(plans, command)
     if command is not None or details:
         declarations = declaration_coverage.crosswalk(plans, entries, include_generic=command is None)

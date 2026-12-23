@@ -1,10 +1,35 @@
+from dataclasses import replace
 import unittest
+
+import contract
+import run
 
 from mongo80 import resharding_fields as layout
 from mongo80.terms import Binary, Violation, check
 
 
 class ReshardingFields(unittest.TestCase):
+    def test_preset_is_effective_only_on_its_own_cluster(self):
+        setup, plan = layout.controlled()
+        profile = layout.replica.PRESET
+        self.assertEqual([p.profile for p in (setup, plan)], [profile, profile])
+        self.assertEqual(run.selected(layout.CONTROL, plan.name), [setup, plan])
+        self.assertEqual(list(run.deployments([setup, plan])), [(profile, [setup, plan])])
+        operation, = [s for s in plan.steps if "layout.control" in s.rules]
+        self.assertNotIn("numInitialChunks", operation.request)
+        self.assertEqual(operation.request["_presetReshardedChunks"], [layout.PRESET])
+        other = replace(operation, request={**operation.request, "numInitialChunks": 1})
+        for bad in (replace(plan, profile=layout.replica.ROUTER),
+                    replace(plan, steps=tuple(other if s is operation else s for s in plan.steps))):
+            with self.assertRaisesRegex(ValueError, "preset resharding"):
+                contract.validate([bad], contract.rulebook())
+        default, = [p for p in layout.histories() if any("layout.disabled" in s.rules for s in p.steps)]
+        refused, = [s for s in default.steps if "layout.disabled" in s.rules]
+        self.assertEqual(default.profile, layout.replica.ROUTER)
+        self.assertNotIn("numInitialChunks", refused.request)
+        with self.assertRaises(Violation):
+            check(refused.expect, {"ok": 1}, {})
+
     def test_source_and_replacement_are_distinct_across_both_retries(self):
         plan = layout.submit("interval")
         started, = [s for s in plan.steps if "layout.replace" in s.rules]

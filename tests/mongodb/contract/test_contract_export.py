@@ -18,7 +18,7 @@ class ExportTests(unittest.TestCase):
         rows = export.verify(export.models(), complete=True)
         suites = ("all", "pool-events", "failpoints", "server-faults", "router-faults",
                   "discovery-faults", "pool-faults", "driver-helpers", "primary-catchup", "record-replication",
-                  "member-discovery")
+                  "member-discovery", "preset-resharding")
         self.assertEqual(len(rows), sum(len(contract.compile_plans(s)) for s in suites) +
                          sum(map(len, contract.local_cases().values())) +
                          sum(len(model.CASES) for model, _ in contract.DRIVER_SUITES.values()))

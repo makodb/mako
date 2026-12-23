@@ -2,11 +2,12 @@
 
 from dataclasses import replace
 
-from . import placement, redistribution as reshape, refinement, sessions, shard_fields as guard
+from . import placement, redistribution as reshape, refinement, replica, routing, sessions, shard_fields as guard
 from .routing import SHARD, WIRE, admin
 from .terms import Bind, BsonLimit, Kind, OrderedDocument, Ref, Step, fail, ok, require
 
 SUITE = "resharding-fields"
+CONTROL = "preset-resharding"
 NEXT = Ref("replacement", Kind.UUID)
 LEFT, RIGHT = {"v": BsonLimit.MIN_KEY}, {"v": BsonLimit.MAX_KEY}
 WHOLE = {"min": LEFT, "max": RIGHT}
@@ -28,14 +29,18 @@ def invalid():
     yield "missing", {"shardDistribution": [{"shard": "unknown", **WHOLE}]}, 70
     yield "zone", {"zones": [{"zone": "Unknown", "min": a, "max": b}]}, 405
     yield "preset", {"_presetReshardedChunks": [PRESET]}, 2
+    yield "disabled", {"_presetReshardedChunks": [PRESET]}, None
 
 
 def rejection(label, opts, code):
     p = refinement.Refinement("distribution_" + label)
     guard.identify(p)
-    # The preset form conflicts with the explicit number of initial chunks.
-    p.m.steps.append(admin("layout." + ("preset" if label == "preset" else "invalid"),
-                           {**reshape.command(p), **opts}, fail(code)))
+    # Separate the conflicting chunk count from the test command requirement.
+    body = reshape.command(p)
+    if label == "disabled":
+        del body["numInitialChunks"]
+    rule = label if label in ("preset", "disabled") else "invalid"
+    p.m.steps.append(admin("layout." + rule, {**body, **opts}, fail(code)))
     guard.inspect(p)
     return refinement.finish(p)
 
@@ -46,13 +51,16 @@ def config(p, table, query, row):
 
 
 def submit(mode):
-    require(mode in ("interval", "implicit", "zone"), "one recipient map")
+    require(mode in ("interval", "implicit", "zone", "preset"), "one recipient map")
     p = refinement.Refinement("replacement_" + mode)
     steps = p.m.steps
     steps.append(reshape.toggle(False))
     guard.identify(p)
     body = reshape.command(p)
-    if mode == "zone":
+    if mode == "preset":
+        del body["numInitialChunks"]
+        body["_presetReshardedChunks"] = [PRESET]
+    elif mode == "zone":
         steps.append(admin("zone.add", {"addShardToZone": SHARD, "zone": ZONE}, ok()))
         body.update(zones=[{"zone": ZONE, **WHOLE}])
     else:
@@ -64,7 +72,7 @@ def submit(mode):
     steps.append(reshape.observe(p.ns, reshape.NEW))
     p.insert((4, 15))
     steps.append(admin("reshape.commit", {"commitReshardCollection": p.ns}, ok()))
-    result = admin("layout.replace", command, ok())
+    result = admin("layout.control" if mode == "preset" else "layout.replace", command, ok())
     steps.append(replace(result, start_before=len(steps) - start))
     reshape.publish(p, reshape.NEW)
     guard.list_id(p, p.c, Bind(NEXT.name, NEXT.kind, fresh=True))
@@ -80,7 +88,13 @@ def submit(mode):
         config(p, "tags", {"ns": p.ns}, {"tag": ZONE, **WHOLE})
     steps.append(reshape.toggle(True))
     p.insert((5, 20))
-    return refinement.finish(p)
+    plan = refinement.finish(p)
+    return replace(plan, profile=replica.PRESET) if mode == "preset" else plan
+
+
+def controlled():
+    setup = replace(routing.bootstrap(), profile=replica.PRESET, name=replica.SETUPS[replica.PRESET])
+    return [setup, submit("preset")]
 
 
 def active():

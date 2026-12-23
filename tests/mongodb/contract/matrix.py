@@ -229,6 +229,7 @@ def markdown(report):
            "No-scripting disables server-side JavaScript. Replica uses one voting "
            "member. Voters uses three private data-bearing processes and needs persistent storage. "
            "The optional member-discovery history adds an arbiter to its own group. "
+           "Preset-router enables test commands only on the private config shard and its router. "
            "Session-store shortens the logical session refresh period. Sampling uses a private "
            "replica with shorter sample refresh, write and retention intervals. Router adds a query "
            "router and one config shard. Two-shards uses a separate replica set and process "

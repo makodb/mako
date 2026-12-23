@@ -226,6 +226,7 @@ def command_line():
                                           "primary-catchup",
                                           "record-replication",
                                           "member-discovery",
+                                          "preset-resharding",
                                           "query-samples",
                                           "sample-markers",
                                           "image-expiry", "projection", "date-updates", "bitwise", "settings", "fast", "all"],

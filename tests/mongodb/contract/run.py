@@ -70,7 +70,8 @@ def selected(suite, case):
         plans = [setup, *plans]
     for profile, name in replica.SETUPS.items():
         if any(p.profile == profile for p in plans) and not any(p.name == name for p in plans):
-            setup, = (p for p in contract.compile_plans("wire") if p.name == name)
+            origin = suite if profile == replica.PRESET else "wire"
+            setup, = (p for p in contract.compile_plans(origin) if p.name == name)
             plans = [setup, *plans]
     return plans
 
@@ -637,9 +638,9 @@ def deployment_groups(plans):
             for plan in repeated:
                 yield profile, [group[0], plan]
             continue
-        if profile == replica.ROUTER:
+        if profile in (replica.ROUTER, replica.PRESET):
             setup, *others = group
-            if setup.name != replica.ROUTER_INIT:
+            if setup.name != replica.SETUPS[profile]:
                 raise ValueError("missing or out-of-order router setup")
             shared, private = [], []
             for plan in others:
@@ -861,7 +862,7 @@ def run(args):
     version = contract.contract_id()
     harness = contract.harness_id()
     plans = selected(args.suite, args.case)
-    if args.suite in {m.SUITE for m in contract.VOTER_CONTROLS} and args.target != "mongodb":
+    if args.suite in contract.PRIVATE_SUITES and args.target != "mongodb":
         raise ValueError(f"{args.suite} requires a private MongoDB replica fixture")
     excluded = []
     if args.target == "memory":

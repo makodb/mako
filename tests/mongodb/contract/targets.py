@@ -238,7 +238,7 @@ class Deployment:
             # Start the router only after the member has passed its
             # initiation, primary election and feature version checks.
             child = mongos(self.binary.with_name("mongos"), self.data, self.endpoint,
-                           controls=self.profile == server_routers.PROFILE)
+                           controls=self.profile in (server_routers.PROFILE, replica.PRESET))
             try:
                 self.router_stack = self.stack.enter_context(ExitStack())
                 self.endpoint.router_port = self.router_stack.enter_context(child)
@@ -457,6 +457,10 @@ def server(target, binary, data, profile, replica_port=None, *, peer_port=None, 
             if target != "mongodb":
                 args.extend(["--makoConfig", f"{replica.SET_NAME}/localhost:{peer_port}"])
         elif profile in server_routers.ROUTED:
+            if profile == replica.PRESET:
+                if target != "mongodb":
+                    raise ValueError("preset router requires the private MongoDB fixture")
+                args.extend(["--setParameter", "enableTestCommands=1"])
             args.extend(["--configsvr"] if target == "mongodb" else ["--makoRouter", "127.0.0.1:0"])
             if profile in server_routers.PAIRS and target != "mongodb":
                 args.extend(["--makoSecondRouter", "127.0.0.1:0"])

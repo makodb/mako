@@ -68,6 +68,9 @@ class SuiteTests(unittest.TestCase):
         self.assertCountEqual(helpers, [p.name for p in suites[driver_helpers.SUITE]])
         self.assertEqual(len(full), len(suites["all"]))
         separate = {m.SUITE: {m.NAME: m.history()} for m in contract.VOTER_CONTROLS}
+        model = contract.resharding_fields
+        separate[model.CONTROL] = {p.name: p for p in model.controlled()}
+        self.assertEqual(set(separate), set(contract.PRIVATE_SUITES))
         for label, schedules in separate.items():
             self.assertTrue(full.keys().isdisjoint(schedules))
             self.assertEqual(suites[label], list(schedules.values()))
