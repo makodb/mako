@@ -168,6 +168,7 @@ def command_line():
                                           "identity-options",
                                           "index-conversion",
                                           "restricted-admin",
+                                          "shared-arguments",
                                           "participant-options",
                                           "placement-versions",
                                           "split-aggregates",

@@ -76,6 +76,7 @@ from mongo80 import status_options
 from mongo80 import identity_options
 from mongo80 import collection_management, index_conversion
 from mongo80 import restricted_admin
+from mongo80 import shared_arguments
 from mongo80 import participant_options
 from mongo80 import placement_versions
 from mongo80 import split_aggregates
@@ -1380,7 +1381,8 @@ def validate(plans, rules, layer="wire"):
                     and plan not in (routing_admin.refresh("member", True), routing_admin.cleanup(),
                                      routing_admin.cleanup_ordinary())
                     and plan not in bucket_rewrites.histories() and plan not in sample_markers.original_cases()
-                    and plan not in placement_versions.histories() and plan not in participant_options.histories()):
+                    and plan not in placement_versions.histories() and plan not in participant_options.histories()
+                    and plan not in shared_arguments.histories()):
                 raise ValueError("invalid config member request")
             if layer == "client" and "clientSlot" in step.request:
                 slot = step.request["clientSlot"]
@@ -2120,6 +2122,8 @@ def _suites():
     plans.extend(identity_wire)
     plans.extend(numbered_wire)
     plans.extend(restricted_admin_wire)
+    shared_arguments_wire = list(shared_arguments.histories())
+    plans.extend(shared_arguments_wire)
     participant_options_wire = list(participant_options.histories())
     plans.extend(participant_options_wire)
     placement_versions_wire = list(placement_versions.histories())
@@ -2775,6 +2779,7 @@ def _suites():
             "identity-options": [*identity_options_wire, *identity_options_clients],
             "index-conversion": [*index_conversion_wire, *index_conversion_clients, converted_restart],
             "restricted-admin": [*restricted_admin_wire, *restricted_admin_clients],
+            shared_arguments.SUITE: shared_arguments_wire,
             participant_options.SUITE: participant_options_wire,
             placement_versions.SUITE: placement_versions_wire,
             split_aggregates.SUITE: split_aggregates_wire,

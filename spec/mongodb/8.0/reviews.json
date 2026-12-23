@@ -122,6 +122,21 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "shared.creation": {
+      "kind": "profile",
+      "reason": "The shard fixture disallows implicit creation by default in the sharded procedure. The direct-connection test inserts into a missing collection. Check the stronger interpretation of the disabled metadata flag independently of the unversioned connection's direct insert and its surviving document.",
+      "related": [
+        "shared.direct"
+      ]
+    },
+    "shared.strict_audit": {
+      "kind": "release",
+      "reason": "The common entry-point arguments declare the audit value as IDLAnyType. The generic argument list declares an object. Check the strict object prediction separately from the read using a scalar, and require rejection of malformed fields inside an actual object.",
+      "related": [
+        "shared.scalar",
+        "shared.shape"
+      ]
+    },
     "phases.scope": {
       "kind": "profile",
       "reason": "The declaration confines coordinated phases to shards. Test rejection outside that scope separately from the hypothesis that repeating the existing version on an ordinary replica is a no-op after parsing. The published no-op test omits phase. No version transition is inferred.",
