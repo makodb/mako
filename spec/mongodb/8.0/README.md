@@ -1667,4 +1667,34 @@ insert and failed find, compare the service id in each structured
 message with the hexadecimal form of the ObjectId in the public C
 command callbacks. Verify the insert with a separate readback.
 
+## Explicit encryption
+
+Use MongoDB Community with the [public C driver](https://www.mongodb.com/docs/languages/c/c-driver/current/security/in-use-encryption/)
+and an isolated build of libmongocrypt. Populate the cache once
+and run the private replica suite offline.
+
+```sh
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh driver --encryption
+scripts/mongodb_container.sh --staged bash scripts/test_mongodb.sh run mongodb --offline --suite key-vault
+```
+
+Each [key management program](mongo80/key_vault.py) uses a new
+one-member replica set, a private database and one C process. Match
+the UUID, BSON types, dates and key bytes across inserts and lookups.
+Require majority reads and writes, document preimages, cursor exhaustion,
+and a full read after each sequence of changes. The fixture contains
+public test data only. One document names AWS and is used exclusively
+for metadata operations. The only configured key provider is local.
+The [source checks](../../../tests/mongodb/contract/published_vault.py)
+project each program onto the published case and reject changes to
+its inputs, results, events or collection outcome.
+
+The [build](../../../tests/mongodb/contract/vault_build.py) verifies
+the two source archives, builds the library and driver in a separate
+prefix and checks the installed package versions. The report records
+the adapter and three shared object digests. The regular adapter
+continues to use the original build. The suite uses no cloud account,
+external query analyzer or Enterprise server. Credentials and key
+payloads stay out of diagnostics.
+
 For the current milestone record see [progress](progress.md).

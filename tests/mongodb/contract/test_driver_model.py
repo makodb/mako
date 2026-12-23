@@ -33,7 +33,7 @@ def observed(plan, *, count, indices=()):
 
 class DriverModelTests(unittest.TestCase):
     def test_private_build_links_every_driver_source_and_stops_on_compile_failure(self):
-        for failed in (False, True):
+        for failed, encrypted in ((False, False), (True, False), (False, True), (True, True)):
             linked = []
 
             def compiler(args, *, env, check):
@@ -43,6 +43,7 @@ class DriverModelTests(unittest.TestCase):
                     source = args[args.index("-c") + 1]
                     self.assertIn("-Werror", args)
                     self.assertIn("-I/headers", args)
+                    self.assertEqual("-DMONGODB_ENCRYPTION_ADAPTER" in args, encrypted)
                     self.assertNotIn("-lmongoc2", args)
                     if failed and source.name == "driver_cursor.c":
                         raise subprocess.CalledProcessError(1, args)
@@ -52,15 +53,18 @@ class DriverModelTests(unittest.TestCase):
                     linked.extend(p.read_text() for p in args if isinstance(p, Path) and p.suffix == ".o")
 
             with (tempfile.TemporaryDirectory() as tmp, patch.object(driver.build_driver, "build"),
+                  patch.object(driver.vault_build, "build"),
                   patch.object(driver.subprocess, "check_output", side_effect=["-I/headers", "-lmongoc2"]),
                   patch.object(driver.subprocess, "run", side_effect=compiler)):
                 if failed:
                     with self.assertRaises(subprocess.CalledProcessError):
-                        driver.compile_adapter(tmp, True)
+                        driver.compile_adapter(tmp, True, encryption=encrypted)
                     self.assertEqual(linked, [])
                 else:
-                    self.assertEqual(driver.compile_adapter(tmp, True), Path(tmp) / "driver")
-                    self.assertCountEqual(linked, [p.name for p in driver.HOME.glob("driver*.c")])
+                    binary = driver.vault_build.ADAPTER if encrypted else "driver"
+                    self.assertEqual(driver.compile_adapter(tmp, True, encryption=encrypted), Path(tmp) / binary)
+                    self.assertCountEqual(linked, [p.name for p in driver.HOME.glob("driver*.c")
+                                                   if encrypted or p.name != "driver_vault.c"])
                     self.assertEqual(linked[0], "driver.c")
                 self.assertEqual(list(Path(tmp).iterdir()), [])
 

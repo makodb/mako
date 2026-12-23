@@ -39,6 +39,9 @@ def disposition(row, site):
     import published_balanced_logs
     if published_balanced_logs.selected(row):
         return published_balanced_logs.disposition(row, site)
+    import published_vault
+    if row.get("suite") in published_vault.FILES:
+        return published_vault.disposition(row, site)
     if "publicHelper" in row and site["path"] in row["publicHelper"]["paths"]:
         import helper_links
         if (kind, subject) != helper_links.selected(row)[site["path"]]:

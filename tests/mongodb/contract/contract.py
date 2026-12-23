@@ -115,7 +115,7 @@ from mongo80 import catalog_declarations
 from mongo80 import catalog_storage
 from mongo80 import encrypted_crud
 from mongo80 import encrypted_catalog
-from mongo80 import auth_monitor, auth_retries, balanced, balanced_logs, lb_programs, primary_catchup
+from mongo80 import auth_monitor, auth_retries, balanced, balanced_logs, key_vault, lb_programs, primary_catchup
 from mongo80 import record_replication
 from mongo80 import member_discovery
 from mongo80 import index_progress
@@ -175,7 +175,7 @@ import operator_usage
 
 VOTER_CONTROLS = (primary_catchup, record_replication, member_discovery)
 PRIVATE_SUITES = (*(m.SUITE for m in VOTER_CONTROLS), resharding_fields.CONTROL,
-                  balanced.SUITE, balanced_logs.SUITE)
+                  balanced.SUITE, balanced_logs.SUITE, key_vault.SUITE)
 OBSERVER_SUITES = (auth_retries.SUITE, auth_monitor.SUITE, lb_programs.SUITE)
 
 
@@ -846,8 +846,13 @@ def discovery_program(plan):
     return True
 
 
+def vault_programs():
+    return key_vault.histories(sources.rows("vault_keys"))
+
+
 def validate(plans, rules, layer="wire"):
     names = set()
+    vault = None
     used = Counter()
     batches = None
     causal_cases_by_name = None
@@ -1383,6 +1388,14 @@ def validate(plans, rules, layer="wire"):
             raise ValueError(f"invalid secure replica setup in {plan.name}")
         if plan.profile == replica.AUTH_REPLICA and (layer != "wire" or plan != auth_retries.bootstrap()):
             raise ValueError("invalid authenticated control setup")
+        if (plan.profile == replica.VAULT or isinstance(plan, key_vault.Program)
+                or layer == "client" and any("vault" in s.request or s.request["api"].startswith(key_vault.PREFIX)
+                                              for s in plan.steps)):
+            from mongo80.terms import same_pattern
+            if vault is None:
+                vault = {p.name: p for p in (vault_programs() if layer == "client" else [key_vault.bootstrap()])}
+            if not same_pattern(vault.get(plan.name), plan):
+                raise ValueError("invalid key vault history")
         if plan.profile == replica.AUTH_BALANCED and (layer != "wire" or plan != lb_programs.bootstrap()):
             raise ValueError("invalid authenticated router setup")
         if plan.profile == replica.BALANCED or any(isinstance(s, balanced.Socket) for s in plan.steps):
@@ -1756,7 +1769,8 @@ def isolated():
                     continue
                 if node.module == "json" and [alias.name for alias in node.names] == ["loads"]:
                     continue
-                if node.module == "base64" and [alias.name for alias in node.names] == ["b64decode", "b64encode"]:
+                if node.module == "base64" and [alias.name for alias in node.names] in (
+                        ["b64decode"], ["b64decode", "b64encode"]):
                     continue
                 if (path.name == "query_telemetry.py" and node.module == "hmac"
                         and [alias.name for alias in node.names] == ["digest"]):
@@ -2385,6 +2399,7 @@ def _suites():
     private_controls = {m.SUITE: [m.history()] for m in VOTER_CONTROLS}
     private_controls[resharding_fields.CONTROL] = resharding_fields.controlled()
     private_controls[balanced.SUITE] = balanced.wire_cases()
+    private_controls[key_vault.SUITE] = [key_vault.bootstrap()]
     validate(plans + storage + [p for group in private_controls.values() for p in group]
              + [auth_retries.bootstrap(), lb_programs.bootstrap()], rules)
     ledger.options(plans + storage)
@@ -2755,7 +2770,9 @@ def _suites():
     private_controls[balanced.SUITE].append(balanced.client())
     balanced_observers = balanced_logs.histories()
     private_controls[balanced_logs.SUITE] = balanced_observers
-    validate([*clients, balanced.client(), *balanced_observers], rules, "client")
+    key_clients = vault_programs()
+    private_controls[key_vault.SUITE].extend(key_clients)
+    validate([*clients, balanced.client(), *balanced_observers, *key_clients], rules, "client")
     examples = published_examples(clients, programs, sources.rows("assertions"))
     guards = {c.name: ("versioned_api/" + c.suite + ".json", c.index, c.parameters)
               for c in api_peer.CASES if c.suite}
@@ -2770,7 +2787,7 @@ def _suites():
     discovery = native_programs(rules, programs, server_discovery)
     deployed = {p.name: p.profile for p in
                 plans + clients + storage + pools + native + targets + discovery + controlled + helpers
-                + authenticated + monitored + proxied + balanced_observers}
+                + authenticated + monitored + proxied + balanced_observers + key_clients}
     unified.validate_links(sources.rows("unified"), deployed, peers, guards)
     # Focused iteration uses the same steps and predicates as the full run.
     # Keep clock-dependent read workloads, background purges and restarts

@@ -19,7 +19,7 @@ import log_target
 import map_observer
 import pipe_target
 from mongo80 import auth_monitor, auth_retries, external_pipes, member_discovery, range_cases, search_service
-from mongo80 import balanced, balanced_logs, lb_programs
+from mongo80 import balanced, balanced_logs, key_vault, lb_programs
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
 from mongo80 import driver_helpers, index_cleanup, retention, transfer_handoff, transfer_restart
@@ -71,7 +71,7 @@ def selected(suite, case):
         plans = [setup, *plans]
     for profile, name in replica.SETUPS.items():
         if any(p.profile == profile for p in plans) and not any(p.name == name for p in plans):
-            origin = suite if profile in (replica.PRESET, replica.AUTH_REPLICA) else "wire"
+            origin = suite if profile in (replica.PRESET, replica.AUTH_REPLICA, replica.VAULT) else "wire"
             if profile == replica.BALANCED:
                 origin = balanced.SUITE
             elif profile == replica.AUTH_BALANCED:
@@ -246,6 +246,8 @@ def record_failure(target, failures, plan, index, step, error, *, continued=Fals
     sensitive = plan.profile in replica.TLS or any(
         s.command in ("createUser", "updateUser", "usersInfo") for s in plan.steps)
     reason = "Account history failed (payload withheld)" if sensitive else str(error)[:600]
+    if plan.profile == replica.VAULT:
+        reason = "Key vault history failed (payload withheld)"
     if plan.profile == replica.AUTH_BALANCED:
         from balanced_target import LateClear
         if type(error) is LateClear:
@@ -672,6 +674,18 @@ def deployment_groups(plans):
             for case in cases:
                 yield profile, [setup, case]
             continue
+        if profile == replica.VAULT:
+            from mongo80.terms import same_pattern
+            setup, *cases = group
+            allowed = {p.name: p for p in contract.vault_programs()}
+            if not same_pattern(setup, key_vault.bootstrap()) or any(
+                    not same_pattern(p, allowed.get(p.name)) for p in cases):
+                raise ValueError("unregistered key vault program")
+            if not cases:
+                yield profile, [setup]
+            for case in cases:
+                yield profile, [setup, case]
+            continue
         if profile == replica.SECURE:
             first, *cases = group
             if first != replica.secure_bootstrap():
@@ -977,8 +991,16 @@ def run(args):
             report[identity] = pool_target.prepare(args.offline)
         adapter = None
         if any("api" in h.steps[0].request for h in plans):
-            adapter = driver.compile_adapter(tools, args.offline)
-            report["driverSHA256"] = targets.binary_id(adapter)
+            encryption = any(isinstance(h, key_vault.Program) for h in plans)
+            if encryption:
+                import vault_build
+                adapter = driver.compile_adapter(tools, args.offline, encryption=True)
+                report["vaultDriverSHA256"] = targets.binary_id(adapter)
+                report.update(vault_build.identities())
+                report["libmongocryptVersion"] = vault_build.LIB["version"]
+            else:
+                adapter = driver.compile_adapter(tools, args.offline)
+                report["driverSHA256"] = targets.binary_id(adapter)
             report["driverRuntime"] = verify_runtime(adapter)
         shell = rust = legacy = None
         if any(type(s) is shard_analysis.Analyze for h in plans for s in h.steps):

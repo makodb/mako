@@ -63,6 +63,7 @@ def command_line():
                        help="refresh extracted metadata from locked sources only")
     driver = actions.add_parser("driver", help="build the official C driver only")
     driver.add_argument("--offline", action="store_true")
+    driver.add_argument("--encryption", action="store_true", help="build the isolated ClientEncryption driver")
     model = actions.add_parser("driver-model", help="exercise libmongoc against a local specification peer")
     model.add_argument("--offline", action="store_true")
     model.add_argument("--suite", choices=(*contract.DRIVER_SUITES, *contract.LOCAL_SUITES, "local", "all"),
@@ -232,6 +233,7 @@ def command_line():
                                           "balanced-endpoints",
                                           "balanced-pools",
                                           "balanced-logging",
+                                          "key-vault",
                                           "query-samples",
                                           "sample-markers",
                                           "image-expiry", "projection", "date-updates", "bitwise", "settings", "fast", "all"],
@@ -281,9 +283,13 @@ def main():
         else:
             print(json.dumps(report, indent=2))
     elif args.action == "driver":
-        import build_driver
-        build_driver.build(args.offline)
-        print(json.dumps(build_driver.audit(), indent=2))
+        if args.encryption:
+            import vault_build
+            print(json.dumps(vault_build.build(args.offline), indent=2))
+        else:
+            import build_driver
+            build_driver.build(args.offline)
+            print(json.dumps(build_driver.audit(), indent=2))
     elif args.action == "reference-report":
         import reference_report
         print(json.dumps(reference_report.publish(args.directory), indent=2, sort_keys=True))

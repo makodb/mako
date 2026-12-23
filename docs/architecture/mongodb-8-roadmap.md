@@ -111,15 +111,17 @@ For each failed obligation, record the controlling source, applicable
 profile and whether the failure interrupted any later observations.
 Count only checked steps. Keep diagnostic follow-ups outside the verdict.
 
-On contract `86297bd7085cc196`, all 910 ordinary 8.0 candidates and 103 conditional
+On contract `9973453d7a6647f9`, all 910 ordinary 8.0 candidates and 124 conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
 selection and load balancer options on ordinary endpoints have an
 initial mapping. [Private load balancers](../../spec/mongodb/8.0/README.md#load-balanced-services)
 now cover 40 additional cases with one or two routers.
-Of 8,705 individual assertion sites, 6,123 have a complete source mapping,
-2,580 are gated and two explicitly ignore both result and error. No
+The [key vault](../../spec/mongodb/8.0/README.md#explicit-encryption)
+uses an independent build of the C driver with a local key provider.
+Of 8,705 individual assertion sites, 6,215 have a complete source mapping,
+2,488 are gated and two explicitly ignore both result and error. No
 currently selected site is partial or open. These numbers measure
 traceability. Ten sites have [additional example checks](../../spec/mongodb/8.0/README.md#exact-published-examples)
 for a specific order or choice among permitted matches.

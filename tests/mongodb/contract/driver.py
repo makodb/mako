@@ -14,6 +14,8 @@ from urllib.parse import quote
 
 import bsoncodec
 import build_driver
+import vault_build
+from mongo80 import key_vault
 import client_frames
 import loss
 import monitor_relay
@@ -37,9 +39,16 @@ class MalformedReply(ValueError):
         super().__init__(f"malformed C adapter output for call {index}: {reason}")
 
 
-def compile_adapter(directory, offline):
-    build_driver.build(offline)
-    env = build_driver.env()
+def adapter_env(binary):
+    if isinstance(binary, (str, Path)) and Path(binary).name == vault_build.ADAPTER:
+        return vault_build.env()
+    return build_driver.env()
+
+
+def compile_adapter(directory, offline, *, encryption=False):
+    build = vault_build if encryption else build_driver
+    build.build(offline)
+    env = build.env()
 
     def flags(option):
         return shlex.split(subprocess.check_output(
@@ -47,7 +56,7 @@ def compile_adapter(directory, offline):
 
     cflags = ["-std=c11", "-D_POSIX_C_SOURCE=200809L", "-Wall", "-Wextra", "-Werror",
               "-pthread", *flags("--cflags")]
-    binary = Path(directory) / "driver"
+    binary = Path(directory) / (vault_build.ADAPTER if encryption else "driver")
     sources = [
         HOME / "driver.c", HOME / "driver_bulk.c", HOME / "driver_session.c", HOME / "driver_stream.c",
         HOME / "driver_bulk_handles.c", HOME / "driver_collection_bulk.c", HOME / "driver_apm.c",
@@ -58,6 +67,9 @@ def compile_adapter(directory, offline):
         HOME / "driver_description.c", HOME / "driver_settings.c", HOME / "driver_policy.c",
         HOME / "driver_owner.c", HOME / "driver_modify.c", HOME / "driver_txn_opts.c", HOME / "driver_callback.c",
     ]
+    if encryption:
+        cflags.append("-DMONGODB_ENCRYPTION_ADAPTER")
+        sources.append(HOME / "driver_vault.c")
     # The temporary build is private to this invocation. Keep the link
     # order stable even when translation units finish out of order.
     with tempfile.TemporaryDirectory(dir=directory) as work:
@@ -237,7 +249,7 @@ def invoke_tls(binary, plan):
 
 def _invoke_direct(binary, plan, mode, label, *, cwd=None, env=None):
     try:
-        result = subprocess.run([binary, mode], env=build_driver.env() if env is None else env,
+        result = subprocess.run([binary, mode], env=adapter_env(binary) if env is None else env,
                                 input=b"".join(inputs(plan)),
                                 capture_output=True, timeout=10, **({"cwd": cwd} if cwd else {}))
     except subprocess.TimeoutExpired as error:
@@ -574,6 +586,14 @@ def command_timeout(plan):
 
 def connection_string(port, plan, trust):
     import contract
+    if (plan.profile == replica.VAULT or isinstance(plan, key_vault.Program) or any(
+            "vault" in s.request or s.request.get("api", "").startswith(key_vault.PREFIX) for s in plan.steps)):
+        from mongo80.terms import same_pattern
+        if (type(port) is not int or not 0 < port < 65536 or trust is not None or
+                not any(same_pattern(p, plan) for p in contract.vault_programs())):
+            raise ValueError("key vault requires a registered private replica program")
+        return (f"mongodb://127.0.0.1:{port}/?replicaSet={replica.SET_NAME}&retryWrites=false&retryReads=false"
+                f"&serverSelectionTimeoutMS=5000&socketTimeoutMS={command_timeout(plan) * 1000}")
     if plan.profile == replica.BALANCED and type(plan) is not ordinary_connection.Connection:
         from mongo80 import balanced_logs
         from mongo80.terms import same_pattern
@@ -873,7 +893,7 @@ def invoke(binary, port, plan, *, trust=None, rtt=None):
             args.append("--pool")
         elif client_errors.selected(plan, allow_peer=True):
             args.append("--error-api")
-        env = build_driver.env()
+        env = adapter_env(binary)
         if server_discovery.matches(plan) or type(plan) in (
                 heartbeat_modes.Monitor, monitor_recovery.Recovery, primary_change.Election):
             # The published cases require a non-serverless process.
@@ -891,6 +911,8 @@ def invoke(binary, port, plan, *, trust=None, rtt=None):
     except subprocess.TimeoutExpired as error:
         raise ValueError(f"libmongoc adapter did not respond within {wait + 25} seconds") from error
     if result.returncode:
+        if plan.profile == replica.VAULT:
+            raise ValueError(f"key vault adapter exited {result.returncode}")
         if trust or any(s.command in ("createUser", "updateUser", "usersInfo") for s in steps):
             raise ValueError(f"account adapter exited {result.returncode}")
         detail = result.stderr.decode(errors="replace")[-800:]

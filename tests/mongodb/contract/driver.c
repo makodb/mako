@@ -2,6 +2,10 @@
  * One local BSON request in, one BSON observation out. All ordinary protocol
  * work (including cursor iteration and command monitoring) uses libmongoc. */
 #include "driver.h"
+#ifdef MONGODB_ENCRYPTION_ADAPTER
+bool vault_closed(void);
+void invoke_vault(mongoc_client_t *client, const bson_t *req, bson_t *out);
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1151,6 +1155,11 @@ int main(int argc, char **argv) {
             BSON_APPEND_BOOL(&result, "success", true);
         } else if (!actor->client) {
             return 2;
+#ifdef MONGODB_ENCRYPTION_ADAPTER
+        } else if (bson_has_field(req, "vault")) {
+            if (pooled || actor != actors || actor->session) return 2;
+            invoke_vault(actor->client, req, &result);
+#endif
         } else if (bson_has_field(req, "bulkHandle")) {
             invoke_bulk_handle(actor->client, actor->session, actor->descriptions.id, &actor->bulk, req, &result);
         } else if (!invoke_apm(actor->client, &probe, req, &result) &&
@@ -1223,6 +1232,9 @@ int main(int argc, char **argv) {
         bson_destroy(&result);
     }
     bson_reader_destroy(reader);
+#ifdef MONGODB_ENCRYPTION_ADAPTER
+    if (!vault_closed()) return 2;
+#endif
     bson_destroy(label_reply);
     if (pooled) pool_finish(pool);
     if (logs.options) {

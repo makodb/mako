@@ -33,6 +33,12 @@
       "version": "2.8.0"
     }
   ],
+  "libmongocrypt": {
+    "repository": "mongodb/libmongocrypt",
+    "version": "1.21.3",
+    "url": "https://codeload.github.com/mongodb/libmongocrypt/tar.gz/refs/tags/1.21.3",
+    "sha256": "c8a0d11ab08c6e8591ca2eb6a35a360762691aefff86dc9f296dff30133b5107"
+  },
   "libmongoc": {
     "repository": "mongodb/mongo-c-driver",
     "revision": "278b25d8387b3d8454098dde4f27152b81961d1e",

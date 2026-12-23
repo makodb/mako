@@ -191,7 +191,13 @@ def audit_one(key, plans, report, registry, hashes):
             require(report.get("driverRuntime") == {"calls": len(runtime.steps), "history": runtime.name,
                     "historySHA256": hashes[runtime.name], "libmongoc": sources.C_DRIVER["version"]},
                     "missing driver version preflight")
-            require("driverSHA256" in report, "missing driver adapter digest")
+            if suite == contract.key_vault.SUITE:
+                import vault_build
+                require(report.get("libmongocryptVersion") == vault_build.LIB["version"]
+                        and all(k + "SHA256" in report for k in ("vaultDriver", *vault_build.LIBRARIES)),
+                        "missing explicit encryption identities")
+            else:
+                require("driverSHA256" in report, "missing driver adapter digest")
         if any(p.profile in replica.ROUTED for p in plans):
             require("routerBinarySHA256" in report, "missing router identity")
         if suite in contract.OBSERVER_SUITES:

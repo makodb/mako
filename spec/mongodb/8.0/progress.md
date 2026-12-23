@@ -7915,6 +7915,20 @@ Additional published predictions are scored independently in each run.
   deployment support, 784 are skipped or outside this version and
   two explicitly ignore both result and error.
 
+### Public ClientEncryption key management
+
+- At `9973453d7a6647f9`, the 21 key management cases and 21
+  private replica setups passed 321 steps twice on Community
+  MongoDB 8.0.38. The second run included 1,959 offline checks.
+  The separate libmongoc 2.6.1 build uses libmongocrypt 1.21.3.
+- These six C driver suites specify 92 more assertions. Each case
+  has an exact source projection. The local provider creates data
+  keys. The reads, deletes and alias updates use the published
+  opaque documents. Extra reads check the whole stored document
+  after the last alias is removed and after repeated deletion.
+- 6,215 of 8,705 assertion sites have mappings. 399 conditional
+  cases remain, including 393 encryption and six OIDC cases.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

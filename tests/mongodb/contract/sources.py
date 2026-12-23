@@ -1013,6 +1013,7 @@ def inventory(offline, write):
         import published_auth_monitor
         import published_balance
         import published_balanced_logs
+        import published_vault
         import published_recovery
         import published_primary
         import published_runner
@@ -1086,6 +1087,8 @@ def inventory(offline, write):
         audited.extend(published_auth_monitor.extract(root))
         audited.extend(published_balance.extract(root))
         audited.extend(published_balanced_logs.extract(root))
+        vault_inputs = published_vault.inputs(root)
+        audited.extend(published_vault.extract(root, vault_inputs))
         audited.extend(published_recovery.handshakes(root))
         audited.extend(published_primary.extract(root))
         audited.extend(published_runner.extract(root))
@@ -1175,6 +1178,7 @@ def inventory(offline, write):
                    "uri_option_types": published_uri.option_types(root),
                    "examples": audited, "unified": unified_rows, "assertions": sites,
                    "runner_skips": skips,
+                   "vault_keys": vault_inputs,
                    "runner_crud": runner_crud,
                    "collection_batches": batch_inputs,
                    "bulk_failures": bulk_error_inputs,
