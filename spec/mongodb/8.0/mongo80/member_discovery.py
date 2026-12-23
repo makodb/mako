@@ -1,0 +1,92 @@
+"""Discovery of a visible follower, hidden delayed follower and arbiter."""
+
+from dataclasses import dataclass, replace
+
+from . import replica, voters
+from .terms import (Bag, Bind, Contains, History, IfPresent, Kind, Number, Ref, TimeFloor, ok, require)
+
+
+SUITE = "member-discovery"
+NAME = "discovery_member_roles"
+ROLES = ("primary", "passive", "hidden", "arbiter")
+HOSTS = tuple(Ref("discoveryHost" + str(i), Kind.STRING) for i in range(len(ROLES)))
+VERSION = Ref("discoveryVersion", Kind.POSITIVE)
+AFTER = Ref("discoveryWrite", Kind.LOGICAL_TIME)
+OPTIONS = ({}, {"priority": 0}, {"priority": 0, "hidden": True, "secondaryDelaySecs": 3,
+                                  "buildIndexes": False}, {"arbiterOnly": True})
+COMMANDS = ("hello", "isMaster", "ismaster")
+
+
+def bindings(addresses):
+    require(len(addresses) == len(set(addresses)) == len(HOSTS)
+            and all(type(s) is str and s for s in addresses), "four distinct members")
+    return {key.name: address for key, address in zip(HOSTS, addresses)}
+
+
+@dataclass(frozen=True)
+class Greeting(voters.MemberStep):
+    @property
+    def command(self):
+        # Both OP_MSG aliases use the hello declaration. Keep the actual
+        # spelling in the frozen request and send it unchanged.
+        return "hello"
+
+
+def role(index, spelling, *, initial=False):
+    require(spelling in COMMANDS, "member greeting")
+    primary, passive, _, arbiter = HOSTS
+    leader, follower, delayed, voting_only = index == 0, index in (1, 2), index == 2, index == 3
+    legacy = spelling != "hello"
+    role_key = "ismaster" if legacy else "isWritablePrimary"
+    delay_key = "slaveDelay" if legacy else "secondaryDelaySecs"
+    fields = {role_key: leader, "secondary": follower, "me": HOSTS[index],
+              "primary": primary, "hosts": [primary], "passives": [passive], "arbiters": [arbiter],
+              "setVersion": Bind(VERSION.name, VERSION.kind) if initial else VERSION,
+              "setName": replica.SET_NAME, "maxBsonObjectSize": Number(16777216, True),
+              "localTime": Kind.WALL_TIME, "readOnly": IfPresent(False)}
+    if follower:
+        fields["passive"] = True
+    if voting_only:
+        fields["arbiterOnly"] = True
+    if delayed:
+        fields.update({"hidden": True, "buildIndexes": False, delay_key: Number(3, True)})
+    names = ("ismaster", "isWritablePrimary", "passive", "arbiterOnly", "hidden", "tags",
+             "buildIndexes", "slaveDelay", "secondaryDelaySecs", "isImplicitDefaultMajorityWC", "cwwc")
+    rules = [*voters.WIRE, "members.greeting"]
+    if not initial and not voting_only:
+        position = Contains({"ts": TimeFloor(AFTER), "t": Kind.INT64})
+        fields["lastWrite"] = Contains({"opTime": position, "lastWriteDate": Kind.WALL_TIME,
+                                        "majorityOpTime": position, "majorityWriteDate": Kind.WALL_TIME})
+        rules.append("members.latest")
+    base = ok(**fields)
+    result = replace(base, absent=(*base.absent, *(key for key in names if key not in fields)))
+    return Greeting(tuple(rules), {spelling: 1, "$db": "admin"}, result, via=ROLES[index])
+
+
+def history():
+    members = [{"_id": i, "host": host, **OPTIONS[i]} for i, host in enumerate(HOSTS)]
+    config = {"_id": replica.SET_NAME, "members": members}
+    first = voters.MemberStep((*voters.WIRE, "members.setup"), {"replSetInitiate": config, "$db": "admin"},
+                              ok(), via="initiator")
+
+    def option(key, value):
+        if key in ("priority", "secondaryDelaySecs"):
+            return Number(value)
+        return value
+
+    expected = Bag([Contains({key: option(key, val) for key, val in m.items()}) for m in members])
+    view = ok(config=Contains({"_id": replica.SET_NAME, "version": VERSION, "members": expected}))
+    read = voters.MemberStep((*voters.WIRE, "members.setup"), {"replSetGetConfig": 1, "$db": "admin"}, view)
+    steps = [first, role(0, "hello", initial=True), read]
+    rows = [{"_id": 1}]
+    insert = {"insert": voters.COLL, "documents": rows, "writeConcern": {"w": "majority", "wtimeout": 20000},
+              "$db": voters.DB}
+    steps.append(voters.MemberStep((*voters.WIRE, "members.fence"), insert,
+                                  ok(n=Number(1, True), operationTime=Bind(AFTER.name, AFTER.kind))))
+    for member in ROLES[:-1]:
+        query = voters.read(member, rows)
+        body = {**query.request, "readConcern": {"level": "majority", "afterClusterTime": AFTER},
+                "maxTimeMS": 20000}
+        steps.append(replace(query, rules=(*voters.WIRE, "members.fence"), request=body))
+    steps.extend(role(i, spelling) for i in range(len(ROLES)) for spelling in COMMANDS)
+    return History(NAME, tuple(steps), replica.VOTERS)

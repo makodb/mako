@@ -219,6 +219,7 @@ def command_line():
                                           "voters",
                                           "primary-catchup",
                                           "record-replication",
+                                          "member-discovery",
                                           "query-samples",
                                           "sample-markers",
                                           "image-expiry", "projection", "date-updates", "bitwise", "settings", "fast", "all"],

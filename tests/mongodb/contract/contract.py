@@ -111,6 +111,7 @@ from mongo80 import encrypted_crud
 from mongo80 import encrypted_catalog
 from mongo80 import primary_catchup
 from mongo80 import record_replication
+from mongo80 import member_discovery
 from mongo80 import index_progress
 from mongo80 import oplog_replay
 from mongo80 import collection_guards
@@ -166,7 +167,7 @@ import matrix
 import operator_usage
 
 
-VOTER_CONTROLS = (primary_catchup, record_replication)
+VOTER_CONTROLS = (primary_catchup, record_replication, member_discovery)
 
 
 # Each family contributes to the raw aggregate suite, the monitored
@@ -1334,6 +1335,8 @@ def validate(plans, rules, layer="wire"):
                 *stable_client.ordinary([voters.client()]), *pooled_clients(replica.VOTERS))
             from mongo80.terms import same_pattern
             if not any(p.name == plan.name and same_pattern(p, plan) for p in allowed):
+                if plan.name == member_discovery.NAME:
+                    raise ValueError("invalid member discovery schedule")
                 raise ValueError("invalid three-voter schedule")
         elif any(isinstance(step, voters.MemberStep) for step in plan.steps):
             raise ValueError("member addressing outside three-voter profile")
@@ -1364,8 +1367,9 @@ def validate(plans, rules, layer="wire"):
         if type(plan) is descriptions.View:
             bound[descriptions.ADDRESS.name] = descriptions.ADDRESS.kind
         if plan.profile == replica.VOTERS:
-            bound = {ref.name: ref.kind for ref in (*voters.HOSTS, *voters.MEMBERS.values(),
-                                                     *voters.MEMBER_IDS.values())}
+            refs = member_discovery.HOSTS if plan.name == member_discovery.NAME else (
+                *voters.HOSTS, *voters.MEMBERS.values(), *voters.MEMBER_IDS.values())
+            bound = {ref.name: ref.kind for ref in refs}
         if plan.profile in replica.ROUTED:
             bound["configConnection"] = Kind.STRING
         if plan.profile in replica.MULTI_SHARD:

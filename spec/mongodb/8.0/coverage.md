@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `05247fb6700af06d`. Regenerate with `coverage --matrix`.
+Snapshot `9639eedab5958fe5`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 150 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -17,9 +17,9 @@ Of the command-specific input paths, 601 occur in a raw request requiring a succ
 
 Across generic request paths, 59 have a required success, 1 have other inputs only and 0 are absent. Use `coverage --command NAME` for release fields, provenance, type expressions, counts and a named witness. Generic fields have a separate list in the detailed report.
 
-Of 512 command-specific reply paths, 347 are required on at least one successful response, 23 have only conditional positive checks, 7 are checked for omission only on success, 0 occur only on other outcomes and 135 lack explicit checks.
+Of 512 command-specific reply paths, 361 are required on at least one successful response, 24 have only conditional positive checks, 9 are checked for omission only on success, 0 occur only on other outcomes and 118 lack explicit checks.
 
-Of 19 generic reply paths, 14 are required on at least one successful response, 0 have only conditional positive checks, 2 are checked for omission only on success, 0 occur only on other outcomes and 3 lack explicit checks.
+Of 19 generic reply paths, 14 are required on at least one successful response, 1 have only conditional positive checks, 2 are checked for omission only on success, 0 occur only on other outcomes and 2 lack explicit checks.
 
 These counts track named predicates in primary OP_MSG replies. An optional field, a possible alternative or an element of a possibly empty array gives no required-field credit. Empty reply declarations impose no field obligations through this inventory.
 The command list and IDL differ on Stable API membership for `bulkWrite`.
@@ -55,7 +55,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | two-routers | 76 | 0 | 68 | 0 | 0 | 0 | 925 | 86 | 395 | 0 |
 | two-shard-routers | 7 | 0 | 22 | 0 | 0 | 0 | 228 | 0 | 102 | 0 |
 | two-shards | 258 | 47 | 8942 | 0 | 0 | 0 | 776 | 0 | 446 | 0 |
-| voters | 21 | 2 | 198 | 0 | 0 | 0 | 76 | 158 | 13 | 0 |
+| voters | 22 | 2 | 217 | 0 | 0 | 0 | 76 | 158 | 13 | 0 |
 
 ### Source questions
 
@@ -150,14 +150,14 @@ No separate review predicates are registered.
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `wire.balance_probe` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 |
 | `wire.batch_size` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 |
-| `wire.body` | 21 | 18 | 30 | 38 | 12 | 0 | 8 | 6 | 19 | 9 | 43 | 3341 | 15 | 2255 | 35 | 30 | 2 | 44 | 7783 | 22 | 68 | 22 | 8942 | 198 |
+| `wire.body` | 21 | 18 | 30 | 38 | 12 | 0 | 8 | 6 | 19 | 9 | 43 | 3341 | 15 | 2255 | 35 | 30 | 2 | 44 | 7783 | 22 | 68 | 22 | 8942 | 217 |
 | `wire.bson` | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 14 | 2 | 18 | 751 | 0 | 313 | 4 | 0 | 0 | 4 | 2877 | 0 | 22 | 0 | 1242 | 0 |
 | `wire.bson_native` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 100 | 0 | 0 | 0 | 0 | 0 |
 | `wire.checksum` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 5 | 0 | 0 | 0 | 0 | 16 | 0 | 0 | 0 | 0 | 0 |
 | `wire.decimal` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 |
 | `wire.envelope` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 54 | 0 | 0 | 0 | 0 | 0 |
 | `wire.exhaust` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 0 | 13 | 0 | 0 | 0 | 0 | 13 | 0 | 0 | 0 | 0 | 0 |
-| `wire.frame` | 21 | 18 | 30 | 38 | 12 | 0 | 8 | 6 | 19 | 6 | 43 | 3341 | 15 | 2255 | 35 | 30 | 2 | 44 | 7783 | 22 | 68 | 22 | 8924 | 198 |
+| `wire.frame` | 21 | 18 | 30 | 38 | 12 | 0 | 8 | 6 | 19 | 6 | 43 | 3341 | 15 | 2255 | 35 | 30 | 2 | 44 | 7783 | 22 | 68 | 22 | 8924 | 217 |
 | `wire.legacy_role` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 0 |
 | `wire.legacy_tags` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 108 | 0 | 0 | 0 | 0 | 0 |
 | `wire.negotiate` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 |
@@ -311,9 +311,9 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 18 | 0 | 12 | 0 | 2 | 0 | 0 | 68 | 0 | 0 | 0 | 0 | 0 | 85 | 15 | 95 | 21/21 |
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 36 | 0 | 22 | 0 | 0 | 0 | 0 | 108 | 0 | 0 | 0 | 19 | 1 | 163 | 20 | 200 | 10/10 |
-| `find` | partial | 6 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 8 | 1 | 9 | 641 | 3 | 369 | 2 | 0 | 0 | 6 | 2084 | 0 | 14 | 0 | 4227 | 83 | 7306 | 167 | 2117 | 22/22 |
+| `find` | partial | 6 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 8 | 1 | 9 | 641 | 3 | 369 | 2 | 0 | 0 | 6 | 2084 | 0 | 14 | 0 | 4227 | 86 | 7309 | 167 | 2117 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 25 | 0 | 10 | 0 | 0 | 0 | 0 | 70 | 0 | 0 | 0 | 15 | 0 | 88 | 32 | 141 | 15/15 |
-| `insert` | partial | 2 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 7 | 1 | 9 | 374 | 1 | 293 | 2 | 0 | 0 | 1 | 1349 | 0 | 8 | 0 | 396 | 26 | 2426 | 38 | 1805 | 6/6 |
+| `insert` | partial | 2 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 7 | 1 | 9 | 374 | 1 | 293 | 2 | 0 | 0 | 1 | 1349 | 0 | 8 | 0 | 396 | 27 | 2427 | 38 | 1805 | 6/6 |
 | `update` | partial | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 66 | 0 | 23 | 1 | 0 | 0 | 0 | 284 | 0 | 4 | 0 | 485 | 1 | 842 | 21 | 462 | 16/16 |
 
 ### Replication Commands
@@ -322,12 +322,12 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `appendOplogNote` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 1 | 1 | 1/1 |
 | `applyOps` | partial, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/applyOps.txt#L22) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 16 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 10 | 1 | — |
-| `hello` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 43 | 0 | 73 | 4 | 17 | 1 | 2 | 104 | 16 | 3 | 5 | 278 | 15 | 536 | 25 | 78 | — |
+| `hello` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 43 | 0 | 73 | 4 | 17 | 1 | 2 | 104 | 16 | 3 | 5 | 278 | 28 | 549 | 25 | 78 | — |
 | `replSetAbortPrimaryCatchUp` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 1 | 3 | 0 | — |
 | `replSetFreeze` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 2 | 1 | 0 | — |
-| `replSetGetConfig` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 0 | 1 | 1 | 0 | 0 | 1 | 0 | 0 | 1 | 2 | 2 | 1 | 22 | 0 | 2 | 2/2 |
+| `replSetGetConfig` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 0 | 1 | 1 | 0 | 0 | 1 | 0 | 0 | 1 | 2 | 2 | 2 | 23 | 0 | 2 | 2/2 |
 | `replSetGetStatus` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 29 | 0 | 0 | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 19 | 50 | 0 | 1 | — |
-| `replSetInitiate` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 1 | 1 | 0 | 1 | 1 | 0 | 0 | 1 | 2 | 2 | 1 | 11 | 0 | 0 | — |
+| `replSetInitiate` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 1 | 1 | 0 | 1 | 1 | 0 | 0 | 1 | 2 | 2 | 2 | 12 | 0 | 0 | — |
 | `replSetMaintenance` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 4 | 3 | 0 | — |
 | `replSetReconfig` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 2 | 0 | 2/2 |
 | `replSetResizeOplog` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 15 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 4 | 1 | 2/2 |

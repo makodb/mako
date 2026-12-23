@@ -18,7 +18,7 @@ import driver
 import log_target
 import map_observer
 import pipe_target
-from mongo80 import external_pipes
+from mongo80 import external_pipes, member_discovery
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
 from mongo80 import driver_helpers, index_cleanup, retention, transfer_handoff, transfer_restart
@@ -57,6 +57,9 @@ def selected(suite, case):
         plans = [h for h in plans if h.name == case]
     if not plans:
         raise ValueError(f"no such history {case}")
+    if suite == member_discovery.SUITE:
+        # This history contains its own four-member initialization.
+        return plans
     for model in (server_faults, server_routers):
         if (suite in (model.SUITE, server_discovery.SUITE, pool_faults.SUITE, driver_helpers.SUITE)
                 and any(p.profile == model.PROFILE for p in plans)
@@ -498,6 +501,9 @@ def deployment_groups(plans):
             yield profile, [*setup, *(p for p in group if p.name != certificate_users.SETUP)]
             continue
         if profile == replica.VOTERS:
+            if voter_target.discovery_selection(group):
+                yield profile, group
+                continue
             if group[0].name != replica.VOTER_INIT:
                 raise ValueError("missing or out-of-order voting group setup")
             first, *cases = group
@@ -622,9 +628,7 @@ def run_group(target, binary, profile, group, report, adapter):
     with tempfile.TemporaryDirectory(prefix="mongo-contract-") as tmp, ExitStack() as processes:
         try:
             if profile == replica.VOTERS:
-                deployment = processes.enter_context(voter_target.Group(
-                    target, binary, Path(tmp), catchup=voter_target.catchup_selection(group),
-                    record_ids=voter_target.record_selection(group)))
+                deployment = processes.enter_context(voter_target.deployment(target, binary, Path(tmp), group))
             else:
                 deployment = processes.enter_context(targets.Deployment(target, binary, Path(tmp), profile))
         except targets.StartupError as error:

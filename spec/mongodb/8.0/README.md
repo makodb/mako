@@ -1322,6 +1322,15 @@ the setting on every member before exercising the option. Require the
 same mapping for 500 keys across the set. Inspect the local oplogs
 using filters restricted to this fixture's collection and two keys.
 
+The [member discovery suite](mongo80/member_discovery.py) starts a
+separate MongoDB group with a primary, visible passive secondary, hidden
+delayed secondary and arbiter. Select
+`run mongodb --offline --suite member-discovery`. This history includes
+its own initialization. Bind member addresses before any replies arrive.
+After majority reads on all data members, compare the two write positions
+with the earlier acknowledged insert. Check the advertised address lists
+and the role fields independently for all three OP_MSG spellings.
+
 The [voters suite](mongo80/voters.py) uses three loopback members with
 separate data directories on a private deployment named `specRS`.
 It requires a persistent target. A deployment adapter selects a single

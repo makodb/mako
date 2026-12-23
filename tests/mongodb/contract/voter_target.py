@@ -1,4 +1,4 @@
-"""Own three local data-bearing processes of exactly one implementation."""
+"""Own one voting group. Each optional topology has its own exact schedule."""
 
 from contextlib import ExitStack
 import os
@@ -9,7 +9,8 @@ import subprocess
 import time
 
 from mongo80 import catalog_storage, index_progress, live_quorum, primary_catchup, record_replication, replica, voters
-from mongo80.terms import Step, Violation, check, same_pattern
+from mongo80 import member_discovery
+from mongo80.terms import Step, Violation, check, ok, same_pattern
 import targets
 import wire
 
@@ -37,8 +38,24 @@ def record_selection(group):
     return True
 
 
+def discovery_selection(group):
+    if not any(p.name == member_discovery.NAME or any(isinstance(s, member_discovery.Greeting)
+                                                     for s in p.steps) for p in group):
+        return False
+    if not same_pattern(list(group), [member_discovery.history()]):
+        raise ValueError("unexpected member discovery fixture")
+    return True
+
+
+def deployment(target, binary, data, group):
+    if discovery_selection(group):
+        return DiscoveryGroup(target, binary, data)
+    return Group(target, binary, data, catchup=catchup_selection(group), record_ids=record_selection(group))
+
+
 class Group:
     profile = replica.VOTERS
+    size = 3
 
     def __init__(self, target, binary, data, *, catchup=False, record_ids=False):
         if record_ids and (target != "mongodb" or catchup):
@@ -50,7 +67,7 @@ class Group:
         if target not in ("mongodb", "durable"):
             raise ValueError("three voters require persistent storage")
         self.target, self.binary, self.data = target, binary, data
-        self.ports = tuple(targets.available_port() for _ in range(3))
+        self.ports = tuple(targets.available_port() for _ in range(self.size))
         self.addresses = tuple(f"localhost:{port}" for port in self.ports)
         self.raft = ",".join(f"{host}@127.0.0.1:{targets.available_port()}" for host in self.addresses)
         self.number = str(secrets.randbelow(2 ** 63 - 1) + 1)
@@ -129,16 +146,16 @@ class Group:
 
     def __enter__(self):
         try:
-            for i in range(3):
+            for i in range(self.size):
                 self.launch(i, True)
-            for i in range(3):
+            for i in range(self.size):
                 self.ready(i)
             self.initiator = self.initializer()
             return self
         except BaseException as error:
             self.close()
             if isinstance(error, (RuntimeError, OSError, ValueError, subprocess.SubprocessError)):
-                raise targets.StartupError("owned three-voter deployment did not start") from error
+                raise targets.StartupError("owned voting group did not start") from error
             raise
 
     def close(self):
@@ -202,17 +219,20 @@ class Group:
         except (RuntimeError, OSError, subprocess.SubprocessError) as error:
             raise targets.StartupError(f"voter {i} failed during {step.member_event} ({error})") from error
 
+    def assignment(self, samples):
+        return voters.assignment(samples)
+
     def elect(self, step):
         deadline = time.monotonic() + 60
         with ExitStack() as sockets:
             peers = [sockets.enter_context(wire.connect(port)) for port in self.ports]
             while True:
                 samples = [wire.observe(peer, 1, step, {}) for peer in peers]
-                roles = voters.assignment(samples)
+                roles = self.assignment(samples)
                 if roles is not None:
                     return roles
                 if time.monotonic() >= deadline:
-                    raise TimeoutError("three voters did not elect a primary within 60 seconds")
+                    raise TimeoutError("voters did not converge within 60 seconds")
                 time.sleep(0.1)
 
     def select(self, step, env):
@@ -233,3 +253,30 @@ class Group:
                 raise TimeoutError("election exclusion expired before role checks finished")
         if "voter.release" in step.rules:
             self.exclusions.pop(step.via)
+
+
+class DiscoveryGroup(Group):
+    size = len(member_discovery.ROLES)
+
+    def __init__(self, target, binary, data):
+        if target != "mongodb":
+            raise ValueError("member discovery requires a private MongoDB group")
+        super().__init__(target, binary, data)
+
+    def bindings(self):
+        return member_discovery.bindings(self.addresses)
+
+    def assignment(self, samples):
+        # Wait for initial sync and agreement only. Neither member lists
+        # nor observed addresses can choose the expected roles or values.
+        if len(samples) != self.size:
+            raise Violation("one observation per member required")
+        for response in samples:
+            check(ok(), response, {})
+        if len({r.get("setVersion") for r in samples}) != 1 or "setVersion" not in samples[0]:
+            return None
+        if len({r.get("primary") for r in samples}) != 1 or "primary" not in samples[0]:
+            return None
+        if not all(r.get("secondary") or r.get("isWritablePrimary") or r.get("arbiterOnly") for r in samples):
+            return None
+        return {name: i for i, name in enumerate(member_discovery.ROLES)}
