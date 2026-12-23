@@ -1,0 +1,86 @@
+# MongoDB 8.0 interface completion plan
+
+The current work is specification and MongoDB validation only. The
+[roadmap](../../../docs/architecture/mongodb-8-roadmap.md) retains the
+longer implementation plan. Keep Mako development and validation on
+hold. The starting point is commit `44b526e77`, contract
+`04eb770d7eb64168`, with 2,529 rules and 3,903 histories. The previous
+full reference run predates the last ten local driver programs.
+
+## Evidence and decisions
+
+Use the pinned 8.0 manual, driver specifications and public C driver
+documents, source and tests. Where the manual omits the raw protocol or
+leaves the applicable release ambiguous, identify the matching MongoDB
+8.0.38 declarative interface or published test explicitly. Label any
+release-specific restriction. Keep the public requirement visible if an
+executable profile conflicts with it. A test result alone cannot define
+a rule. No captured response, implementation comparison or previous
+target verdict can supply a request or expected value.
+
+A rule specifies its inputs, applicable profile, preconditions, state
+transition, reply predicate, permitted variation, failure effect and
+citations. For variable outcomes require independent evidence and
+observable invariants on every branch. Keep a rejecting counterexample
+for each new distinction. Preserve BSON types, document order where
+significant and identity across calls. Freeze the complete generated
+history before running the corresponding live check.
+
+## Milestones
+
+1. **Reproduce the baseline.** Verify source extraction and the history
+   manifest offline. Run the default MongoDB audit, seven separate
+   control and observer suites and all private C driver programs.
+   Account for every scheduled history, omitted prerequisite, failed
+   step, subsequent unexecuted step and unresolved source question.
+2. **Close the command and option inventory.** Review all 161 command
+   pages including removed, internal, deprecated and managed-service
+   surfaces. Supply sourced raw BSON for the remaining shell-only
+   case. Distinguish a clean exit, command errors, item errors and
+   success. Review arguments, options outside field tables and
+   operator roles separately from command success.
+3. **Resolve disputed semantics.** Triage all 117 initially flagged
+   rules by authority and deployment. Fix demonstrable specification
+   or adapter errors. For a documented conflict preserve a falsifiable
+   public rule and record exactly which release, profile and source
+   are implicated. Separate a lack of evidence from an upstream
+   defect. Revisit failures that masked later postconditions.
+4. **Complete executable coverage.** Reconcile wire features, BSON
+   behavior, operator forms, sessions and stateful deployment changes
+   with explicit positive and rejecting cases. Audit the pinned C
+   interface and all published assertion sites. Identify the actual
+   prerequisites of any gated case and recover usable cases where
+   the private deployments can provide them.
+5. **Validate and publish.** Reproduce extraction and canonical
+   histories under distinct hash seeds. Run the complete offline gate,
+   all applicable MongoDB profiles and the real C driver independently
+   on a frozen revision. Publish digests, counts, failures and specific
+   remaining limitations. Every claimed behavior needs an authority,
+   an executable witness and an accounted-for result. Unsupported
+   prerequisites carry no passing credit. Any unresolved in-scope
+   semantics keep the completion claim open.
+
+## Iteration
+
+Work on one source family at a time. Start with the missing raw command
+and high-impact conflicts. Validate focused cases after each freeze,
+then run the full suite at checkpoints. Moving a failure into an
+unexecuted profile, omitting an observation or broadening a predicate
+without a controlling source cannot close a gap. Re-run the relevant
+checks after every change to their source or adapter.
+
+```sh
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh sources --offline
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh check
+scripts/mongodb_container.sh --staged bash scripts/test_mongodb.sh run mongodb --offline
+for suite in failpoints server-faults router-faults discovery-faults pool-faults pool-events driver-helpers
+do
+  scripts/mongodb_container.sh --staged bash scripts/test_mongodb.sh run mongodb --offline --suite "$suite"
+done
+scripts/mongodb_container.sh --staged bash scripts/test_mongodb.sh driver-model --offline --suite all
+```
+
+Each command has its own result. Status 1 records a failed check or
+execution error. Status 3 reports remaining review obligations. Inspect
+the report and follow up both statuses before claiming completion. See
+the [coverage matrix](coverage.md) and [milestone log](progress.md).

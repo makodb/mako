@@ -1,5 +1,9 @@
 # MongoDB 8.0 interface contract
 
+The [active plan](completion.md) covers the specification and its
+independent MongoDB and C driver audits. The deployment commands for
+Mako below are retained for the later implementation phase.
+
 This directory is the boundary between published MongoDB behavior and
 the Mako implementation. See the [roadmap](../../../docs/architecture/mongodb-8-roadmap.md)
 for milestones, scope and the rule for handling disagreements.

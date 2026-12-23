@@ -1,5 +1,9 @@
 # MongoDB 8.0 compatibility roadmap
 
+**Active phase** — Follow the [interface completion plan](../../spec/mongodb/8.0/completion.md).
+Validate the formal specification against MongoDB 8.0 and the pinned C
+driver. Mako implementation and validation are deferred for this phase.
+
 The [versioned interface contract](../../spec/mongodb/8.0/README.md) governs
 development on `feature/mongodb-8` from checkpoint `f053e95be` onward.
 The [earlier plan](mongodb-8-plan.md) and [handoff](mongodb-8-status.md)
