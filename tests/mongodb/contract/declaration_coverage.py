@@ -127,6 +127,7 @@ def mention(pattern, segments):
 def replies(paths, requests):
     """A positive witness requires a field on every branch of a required successful response."""
     by_path = defaultdict(list)
+    excluded = {}
     for path, item in paths:
         by_path[path].append(item)
     for path, variants in sorted(by_path.items()):
@@ -143,6 +144,17 @@ def replies(paths, requests):
                "observations": dict(sorted(counts.items())), "internal": all(f["privatePath"] for f in variants)}
         if examples:
             row["example"] = examples[status]
+        # The declaration is shared. A command can explicitly disallow
+        # a whole alternative (e.g. find and the exchange cursor array).
+        # Preserve zero child observations and identify the actual check.
+        if status == ABSENT:
+            excluded[path.replace("[]", ".[]")] = {"path": path, "example": examples[ABSENT]}
+        if status == "unmentioned":
+            for n in range(len(segments) - 1, 0, -1):
+                parent = ".".join(segments[:n])
+                if parent in excluded:
+                    row.update(status="excluded", excludedBy=excluded[parent])
+                    break
         yield row
 
 

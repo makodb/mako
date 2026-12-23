@@ -3,7 +3,7 @@
 from dataclasses import replace
 
 from .routing import admin
-from .terms import Bind, BsonLimit, Contains, History, Kind, Long, OneOf, Ref, Step, fail, ok
+from .terms import Bind, BsonLimit, Contains, History, IfPresent, Kind, Long, OneOf, Ref, Step, fail, ok
 
 SUITE = "exchange"
 COLL = "records"
@@ -44,10 +44,15 @@ def consumers(label, policy, *, reverse=False, preserve=False):
     cmd = request(spec, stages=[{"$sort": {"_id": 1}}])
     opened = []
     for key in ("first", "second"):
-        item = Contains({"id": Bind(key, Kind.LIVE_CURSOR, fresh=True), "ns": ns, "firstBatch": []})
+        item = Contains({"id": Bind(key, Kind.LIVE_CURSOR, fresh=True), "ns": ns, "firstBatch": [],
+                         "invalidated": IfPresent(False), "partialResultsReturned": IfPresent(False),
+                         "type": IfPresent("results")},
+                        ("atClusterTime", "metrics", "postBatchResumeToken", "$_wasStatementExecuted"))
         opened.append(Contains({"ok": True, "cursor": item}))
     expected = ok(cursors=opened)
-    steps.append(command(db, "open", cmd, replace(expected, absent=(*expected.absent, "cursor"))))
+    response = replace(expected, absent=(*expected.absent, "cursor", "vars", "type"))
+    step = command(db, "open", cmd, response)
+    steps.append(replace(step, rules=(*step.rules, "cursor.distributed")))
     for i, key in enumerate(("first", "second")):
         get = {"getMore": Ref(key, Kind.LIVE_CURSOR), "collection": COLL, "batchSize": 16}
         if policy == "roundrobin":

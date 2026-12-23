@@ -116,6 +116,21 @@ class Declarations(unittest.TestCase):
         self.assertEqual(rows[3]["example"], "error")
         self.assertNotIn("example", rows[-1])
 
+    def test_parent_omission_is_never_a_child_observation(self):
+        paths = [(name, {"privatePath": False}) for name in ("cursors[].cursor.id", "cursors", "cursors[].cursor")]
+        ordinary = SimpleNamespace(expect=Contains({"ok": Number(1)}, ("cursors",)))
+        parent, nested, identifier = coverage.replies(paths, [(ordinary, "ordinary")])
+        self.assertEqual(parent["status"], "forbidden")
+        for child in (nested, identifier):
+            self.assertEqual(child["status"], "excluded")
+            self.assertEqual(child["excludedBy"], {"path": "cursors", "example": "ordinary"})
+            self.assertEqual(child["occurrences"], 0)
+            self.assertEqual(child["observations"], {})
+            self.assertNotIn("example", child)
+        mixed = [(ordinary, "ordinary"), (SimpleNamespace(expect=ok(cursors=[])), "empty")]
+        self.assertEqual([r["status"] for r in coverage.replies(paths, mixed)],
+                         ["required", "unmentioned", "unmentioned"])
+
     def test_release_reply_crosswalk_keeps_unbound_and_empty_replies_explicit(self):
         name = contract.coverage(command="find")["find"]["release"]
         reply = {r["path"]: r for r in name["replies"]}

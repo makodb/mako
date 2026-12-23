@@ -197,12 +197,14 @@ def markdown(report):
         yield (f"Of {sum(counts.values())} {label} reply paths, {counts.get('required', 0)} are required "
                f"on at least one successful response, {counts.get('conditional', 0)} have only conditional "
                f"positive checks, {counts.get('forbidden', 0)} are checked for omission only on success, "
+               f"{counts.get('excluded', 0)} are under an explicitly forbidden parent, "
                f"{counts.get('other', 0)} occur only on other outcomes and {counts.get('unmentioned', 0)} "
                "lack explicit checks.")
         yield ""
     yield ("These counts track named predicates in primary OP_MSG replies. An optional field, a "
            "possible alternative or an element of a possibly empty array gives no required-field "
-           "credit. Empty reply declarations impose no field obligations through this inventory.")
+           "credit. Children of an excluded field have no observations of their own. "
+           "Empty reply declarations impose no field obligations through this inventory.")
     if release["apiDisagreement"]:
         yield ("The command list and IDL differ on Stable API membership for " +
                ", ".join(f"`{n}`" for n in release["apiDisagreement"]) + ".")

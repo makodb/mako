@@ -76,6 +76,7 @@ from mongo80 import status_options
 from mongo80 import identity_options
 from mongo80 import collection_management, index_conversion
 from mongo80 import restricted_admin
+from mongo80 import snapshot_cursors
 from mongo80 import analysis_workload
 from mongo80 import database_sizes
 from mongo80 import shared_arguments
@@ -2128,6 +2129,8 @@ def _suites():
     plans.extend(identity_wire)
     plans.extend(numbered_wire)
     plans.extend(restricted_admin_wire)
+    snapshot_cursors_wire = list(snapshot_cursors.histories())
+    plans.extend(snapshot_cursors_wire)
     analysis_workload_wire = list(analysis_workload.histories())
     plans.extend(analysis_workload_wire)
     database_sizes_wire = list(database_sizes.histories())
@@ -2790,6 +2793,7 @@ def _suites():
             "identity-options": [*identity_options_wire, *identity_options_clients],
             "index-conversion": [*index_conversion_wire, *index_conversion_clients, converted_restart],
             "restricted-admin": [*restricted_admin_wire, *restricted_admin_clients],
+            snapshot_cursors.SUITE: snapshot_cursors_wire,
             analysis_workload.SUITE: analysis_workload_wire,
             database_sizes.SUITE: database_sizes_wire,
             shared_arguments.SUITE: shared_arguments_wire,
