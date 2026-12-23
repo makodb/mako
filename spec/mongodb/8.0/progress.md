@@ -7500,6 +7500,30 @@ Additional published predictions are scored independently in each run.
   cases (41 steps). Check UUID continuity and retry cleanup. This
   covers empty metadata with inert binary input only.
 
+- `adf2ace85c68e749` passed 1,778 offline checks and 30 catalog
+  histories (291 steps). Three C helper programs checked all command
+  events, both clustered state collections, supporting indexes, failed
+  owner creation and repeated cleanup without enabling automatic
+  encryption.
+- In `4649def16951ea87` two metadata requests incorrectly asked
+  findAndModify for a postimage. The supported operations table
+  requires a preimage and forbids a projection. Both positive and
+  rejecting cases passed on rerun. A multi-delete on plain fields
+  succeeded although the encryption feature table excludes that use.
+  Keep that comparison separate in the supplemental ledger.
+  `7b130bd95b7f7831` passed 1,782 offline tests and all 47 MongoDB
+  histories (559 steps). The independent rejection check failed.
+  Both documents were deleted and all state collections remained empty.
+- In `a0eac480c573eda8` 25 of 26 declaration cases and all six
+  conversion histories passed. The release example disables the primary
+  index only in the local database. Added both contexts, repeated explicit
+  builds and startup controls for record ID replication. At
+  `ab9a5b55d9ffd478` all 1,786 offline tests, 27 declaration histories
+  (128 steps), six storage histories (39 steps), 14 replay histories
+  (45 steps) and four restricted administration histories (37 steps)
+  passed. The temporary collection fixture is limited to a fixed create
+  entry and three same-database rename options.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
