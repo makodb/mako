@@ -126,6 +126,12 @@ class Declarations(unittest.TestCase):
         for cmd in ("count", "serverStatus"):
             self.assertEqual(contract.coverage(command=cmd)[cmd]["release"]["replies"], [])
 
+    def test_every_command_input_has_at_least_one_literal_request(self):
+        summary = contract.coverage(details=True)["declarations"]["inputs"]
+        self.assertEqual(summary["absent"], 0)
+        self.assertEqual(summary["success"] + summary["other"], 688)
+        self.assertGreater(summary["other"], 0)
+
     def test_internal_sample_does_not_mark_the_router_connection(self):
         inputs = contract.coverage(command="find")["find"]["release"]["inputs"]
         fields = {r["path"]: r for r in inputs}

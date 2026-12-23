@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `a27c686e61811627`. Regenerate with `coverage --matrix`.
+Snapshot `216e9a1e06259b7f`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 150 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -12,14 +12,14 @@ No command is certified complete.
 MongoDB 8.0.38 supplies 103 direct command declarations, 5 named requests and 1 argument options structure. 49 active pages have no direct IDL binding. The [inventory](inventory/declarations.jsonl) also identifies 9 command aliases, 53 reply bindings, 145 structures, 22 enumerations and 71 types.
 Across those aliases and the deprecated shardcollection request name, 10 of 10 spellings occur as the literal first BSON key in requests requiring success. Each request counts once under the corresponding canonical command.
 
-Of the command-specific input paths, 599 occur in a raw request requiring a successful command envelope, 87 occur only in other requests and 2 have no example. 56 paths are internal or ignored. 370 paths have no exact name match in the manual option and syntax ledgers. Neither path presence nor a successful envelope proves that the option took effect.
-40 successful command-specific paths require an internal-client greeting in every positive witness. The detailed inventory marks these separately from fields explicitly declared internal or ignored.
+Of the command-specific input paths, 601 occur in a raw request requiring a successful command envelope, 87 occur only in other requests and 0 have no example. 56 paths are internal or ignored. 370 paths have no exact name match in the manual option and syntax ledgers. Neither path presence nor a successful envelope proves that the option took effect.
+42 successful command-specific paths require an internal-client greeting in every positive witness. The detailed inventory marks these separately from fields explicitly declared internal or ignored.
 
-Across generic request paths, 40 have a required success, 0 have other inputs only and 20 are absent. Use `coverage --command NAME` for release fields, provenance, type expressions, counts and a named witness. Generic fields have a separate list in the detailed report.
+Across generic request paths, 43 have a required success, 0 have other inputs only and 17 are absent. Use `coverage --command NAME` for release fields, provenance, type expressions, counts and a named witness. Generic fields have a separate list in the detailed report.
 
 Of 512 command-specific reply paths, 321 are required on at least one successful response, 16 have only conditional positive checks, 6 are checked for omission only on success, 0 occur only on other outcomes and 169 lack explicit checks.
 
-Of 19 generic reply paths, 9 are required on at least one successful response, 0 have only conditional positive checks, 0 are checked for omission only on success, 0 occur only on other outcomes and 10 lack explicit checks.
+Of 19 generic reply paths, 12 are required on at least one successful response, 0 have only conditional positive checks, 0 are checked for omission only on success, 0 occur only on other outcomes and 7 lack explicit checks.
 
 These counts track named predicates in primary OP_MSG replies. An optional field, a possible alternative or an element of a possibly empty array gives no required-field credit. Empty reply declarations impose no field obligations through this inventory.
 The command list and IDL differ on Stable API membership for `bulkWrite`.
@@ -45,7 +45,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | rank-fusion | 11 | 0 | 43 | 0 | 0 | 0 | 6 | 0 | 10 | 0 |
 | replica | 867 | 7 | 3308 | 0 | 0 | 9 | 4250 | 765 | 2331 | 20 |
 | replicated-record-ids | 1 | 0 | 15 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| router | 279 | 0 | 1993 | 11 | 0 | 0 | 421 | 24 | 196 | 0 |
+| router | 284 | 0 | 2045 | 11 | 0 | 0 | 421 | 24 | 196 | 0 |
 | sampling | 3 | 0 | 35 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | secure | 19 | 0 | 30 | 0 | 0 | 0 | 210 | 0 | 170 | 0 |
 | secure-replica | 29 | 0 | 2 | 0 | 0 | 0 | 793 | 0 | 546 | 0 |
@@ -148,14 +148,14 @@ No separate review predicates are registered.
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `wire.balance_probe` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 |
 | `wire.batch_size` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 |
-| `wire.body` | 21 | 18 | 30 | 38 | 12 | 0 | 8 | 6 | 19 | 9 | 43 | 3308 | 15 | 2004 | 35 | 30 | 2 | 44 | 7776 | 22 | 68 | 22 | 8942 | 198 |
-| `wire.bson` | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 14 | 2 | 18 | 745 | 0 | 295 | 4 | 0 | 0 | 4 | 2875 | 0 | 22 | 0 | 1242 | 0 |
+| `wire.body` | 21 | 18 | 30 | 38 | 12 | 0 | 8 | 6 | 19 | 9 | 43 | 3308 | 15 | 2056 | 35 | 30 | 2 | 44 | 7776 | 22 | 68 | 22 | 8942 | 198 |
+| `wire.bson` | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 14 | 2 | 18 | 745 | 0 | 309 | 4 | 0 | 0 | 4 | 2875 | 0 | 22 | 0 | 1242 | 0 |
 | `wire.bson_native` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 100 | 0 | 0 | 0 | 0 | 0 |
 | `wire.checksum` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 5 | 0 | 0 | 0 | 0 | 16 | 0 | 0 | 0 | 0 | 0 |
 | `wire.decimal` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 |
 | `wire.envelope` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 54 | 0 | 0 | 0 | 0 | 0 |
 | `wire.exhaust` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 0 | 13 | 0 | 0 | 0 | 0 | 13 | 0 | 0 | 0 | 0 | 0 |
-| `wire.frame` | 21 | 18 | 30 | 38 | 12 | 0 | 8 | 6 | 19 | 6 | 43 | 3308 | 15 | 2004 | 35 | 30 | 2 | 44 | 7776 | 22 | 68 | 22 | 8924 | 198 |
+| `wire.frame` | 21 | 18 | 30 | 38 | 12 | 0 | 8 | 6 | 19 | 6 | 43 | 3308 | 15 | 2056 | 35 | 30 | 2 | 44 | 7776 | 22 | 68 | 22 | 8924 | 198 |
 | `wire.legacy_role` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 0 |
 | `wire.legacy_tags` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 108 | 0 | 0 | 0 | 0 | 0 |
 | `wire.negotiate` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 |
@@ -197,7 +197,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 | `compact` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 2 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 5 | 4 | 7 | 4/4 |
 | `compactStructuredEncryptionData` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 5 | 1 | 1/1 |
 | `convertToCapped` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 3/3 |
-| `create` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 248 | 2 | 155 | 4 | 0 | 0 | 0 | 227 | 0 | 0 | 0 | 9 | 1 | 573 | 73 | 349 | 22/22 |
+| `create` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 248 | 2 | 160 | 4 | 0 | 0 | 0 | 227 | 0 | 0 | 0 | 9 | 1 | 578 | 73 | 349 | 22/22 |
 | `createIndexes` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 129 | 0 | 75 | 0 | 0 | 0 | 0 | 239 | 0 | 0 | 0 | 98 | 7 | 496 | 51 | 221 | 24/24 |
 | `currentOp` | partial, [deprecated 6.2](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/currentOp.txt#L21) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 15 | 0 | 0 | 0 | 0 | 0 | 14 | 1 | 0 | 4/4 |
 | `drop` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 0 | 0 | 0 | 0 | 0 | 22 | 0 | 0 | 0 | 8 | 0 | 39 | 2 | 50 | 2/2 |
@@ -210,7 +210,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 | `getAuditConfig` | rejection only, [deprecated 7.1](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/deprecated-get-set-auditconfig.rst#L1) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | — |
 | `getClusterParameter` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 45 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 46 | 3 | 12 | — |
 | `getDefaultRWConcern` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 27 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 27 | 0 | 3 | 2/2 |
-| `getParameter` | partial | 0 | 0 | 20 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 9 | 23 | 1 | 21 | 0 | 0 | 0 | 0 | 70 | 0 | 1 | 1 | 44 | 3 | 204 | 1 | 7 | 2/2 |
+| `getParameter` | partial | 0 | 0 | 20 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 9 | 23 | 1 | 22 | 0 | 0 | 0 | 0 | 70 | 0 | 1 | 1 | 44 | 3 | 205 | 1 | 7 | 2/2 |
 | `killCursors` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 44 | 0 | 0 | 0 | 0 | 0 | 0 | 21 | 0 | 0 | 0 | 4 | 0 | 69 | 0 | 77 | 2/2 |
 | `killOp` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 2/2 |
 | `listCollections` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 429 | 5 | 91 | 2 | 0 | 0 | 0 | 437 | 0 | 0 | 0 | 329 | 3 | 1291 | 5 | 97 | 4/4 |
@@ -235,7 +235,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 
 | Command | Status | certificate-users | compute | configured | depth-hundred | depth-minimum | historical-series | log-rename | log-reopen | no-scripting | private-shutdown | rank-fusion | replica | replicated-record-ids | router | sampling | secure | secure-replica | session-store | standalone | tls-files | two-routers | two-shard-routers | two-shards | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `aggregate` | partial | 0 | 17 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 16 | 144 | 0 | 182 | 13 | 0 | 0 | 14 | 1079 | 0 | 0 | 0 | 201 | 0 | 1171 | 497 | 559 | 12/12 |
+| `aggregate` | partial | 0 | 17 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 16 | 144 | 0 | 186 | 13 | 0 | 0 | 14 | 1079 | 0 | 0 | 0 | 201 | 0 | 1175 | 497 | 559 | 12/12 |
 | `count` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 9 | 0 | 24 | 0 | 0 | 0 | 0 | 24 | 0 | 0 | 0 | 41 | 0 | 79 | 19 | 25 | 8/8 |
 | `distinct` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 20 | 0 | 10 | 0 | 0 | 0 | 0 | 32 | 0 | 0 | 0 | 15 | 0 | 64 | 13 | 34 | 7/7 |
 | `mapReduce` | partial, [deprecated 5.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/fact-use-aggregation-not-map-reduce.rst#L1) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 20 | 0 | 0 | 0 | 0 | 0 | 12 | 10 | 7 | 15/15 |
@@ -307,11 +307,11 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 
 | Command | Status | certificate-users | compute | configured | depth-hundred | depth-minimum | historical-series | log-rename | log-reopen | no-scripting | private-shutdown | rank-fusion | replica | replicated-record-ids | router | sampling | secure | secure-replica | session-store | standalone | tls-files | two-routers | two-shard-routers | two-shards | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 18 | 0 | 10 | 0 | 2 | 0 | 0 | 68 | 0 | 0 | 0 | 0 | 0 | 83 | 15 | 95 | 21/21 |
+| `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 18 | 0 | 12 | 0 | 2 | 0 | 0 | 68 | 0 | 0 | 0 | 0 | 0 | 85 | 15 | 95 | 21/21 |
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 36 | 0 | 21 | 0 | 0 | 0 | 0 | 108 | 0 | 0 | 0 | 19 | 1 | 162 | 20 | 200 | 10/10 |
-| `find` | partial | 6 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 8 | 1 | 9 | 634 | 3 | 281 | 2 | 0 | 0 | 6 | 2083 | 0 | 14 | 0 | 4227 | 83 | 7219 | 158 | 2117 | 22/22 |
+| `find` | partial | 6 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 8 | 1 | 9 | 634 | 3 | 307 | 2 | 0 | 0 | 6 | 2083 | 0 | 14 | 0 | 4227 | 83 | 7243 | 160 | 2117 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 25 | 0 | 9 | 0 | 0 | 0 | 0 | 70 | 0 | 0 | 0 | 15 | 0 | 87 | 32 | 141 | 15/15 |
-| `insert` | partial | 2 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 7 | 1 | 9 | 367 | 1 | 253 | 2 | 0 | 0 | 1 | 1348 | 0 | 8 | 0 | 396 | 26 | 2386 | 30 | 1805 | 6/6 |
+| `insert` | partial | 2 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 7 | 1 | 9 | 367 | 1 | 258 | 2 | 0 | 0 | 1 | 1348 | 0 | 8 | 0 | 396 | 26 | 2391 | 30 | 1805 | 6/6 |
 | `update` | partial | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 66 | 0 | 21 | 1 | 0 | 0 | 0 | 284 | 0 | 4 | 0 | 485 | 1 | 840 | 21 | 462 | 16/16 |
 
 ### Replication Commands
@@ -320,7 +320,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `appendOplogNote` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 1 | 1 | 1/1 |
 | `applyOps` | partial, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/applyOps.txt#L22) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 16 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 10 | 1 | — |
-| `hello` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 43 | 0 | 47 | 4 | 17 | 1 | 2 | 104 | 16 | 3 | 5 | 278 | 15 | 510 | 25 | 78 | — |
+| `hello` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 43 | 0 | 51 | 4 | 17 | 1 | 2 | 104 | 16 | 3 | 5 | 278 | 15 | 514 | 25 | 78 | — |
 | `replSetAbortPrimaryCatchUp` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 1 | 3 | 0 | — |
 | `replSetFreeze` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 2 | 1 | 0 | — |
 | `replSetGetConfig` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 0 | 1 | 1 | 0 | 0 | 1 | 0 | 0 | 1 | 2 | 2 | 1 | 22 | 0 | 2 | 2/2 |
@@ -382,7 +382,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 | `configureCollectionBalancing` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 28 | 0 | 36 | 0 | 4 | 4/4 |
 | `configureQueryAnalyzer` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 37 | 0 | 24 | 4 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 56 | 10 | 9 | 2/2 |
 | `enableSharding` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 280 | 0 | 276 | 9 | 64 | 1/1 |
-| `flushRouterConfig` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 3 | — |
+| `flushRouterConfig` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 3 | — |
 | `getShardMap` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 2 | 1 | 1 | — |
 | `isdbgrid` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 1 | — |
 | `listShards` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 38 | 0 | 0 | 0 | 0 | 1 | 0 | 3 | 6 | 129 | 0 | 175 | 2 | 8 | — |
@@ -397,7 +397,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 | `removeShardFromZone` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 9 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 4 | 2 | 1/1 |
 | `reshardCollection` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 25 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 17 | 0 | 7/7 |
 | `setAllowMigrations` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 20 | 0 | 24 | 0 | 2 | 1/1 |
-| `shardCollection` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 120 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 143 | 0 | 241 | 22 | 27 | 8/8 |
+| `shardCollection` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 124 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 143 | 0 | 245 | 22 | 27 | 8/8 |
 | `shardingState` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 3 | 57 | 0 | 63 | 1 | 0 | — |
 | `split` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 41 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 254 | 0 | 289 | 6 | 33 | 3/3 |
 | `transitionFromDedicatedConfigServer` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 16 | 0 | 19 | 0 | 0 | — |

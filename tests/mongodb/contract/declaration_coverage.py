@@ -165,7 +165,9 @@ def crosswalk(plans, entries, *, include_generic=True):
                 if socket in internal and not step.start_before:
                     site["internalHandshake"] = True
                 requests[step.command].append((step, site))
-    counts, paths, generic, stable = Counter(), Counter(), Counter(), []
+    counts, stable = Counter(), []
+    paths = Counter(success=0, other=0, absent=0)
+    generic = paths.copy()
     aliases = {}
     generic_fields = types["GenericArguments"]
     all_requests = [item for items in requests.values() for item in items] if include_generic else []

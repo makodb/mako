@@ -76,6 +76,7 @@ from mongo80 import status_options
 from mongo80 import identity_options
 from mongo80 import collection_management, index_conversion
 from mongo80 import restricted_admin
+from mongo80 import placement_versions
 from mongo80 import split_aggregates
 from mongo80 import bucket_rewrites
 from mongo80 import supplied
@@ -1377,7 +1378,8 @@ def validate(plans, rules, layer="wire"):
                     and plan.name != replica.ROUTER_INIT and step.command != "shardingState"
                     and plan not in (routing_admin.refresh("member", True), routing_admin.cleanup(),
                                      routing_admin.cleanup_ordinary())
-                    and plan not in bucket_rewrites.histories() and plan not in sample_markers.original_cases()):
+                    and plan not in bucket_rewrites.histories() and plan not in sample_markers.original_cases()
+                    and plan not in placement_versions.histories()):
                 raise ValueError("invalid config member request")
             if layer == "client" and "clientSlot" in step.request:
                 slot = step.request["clientSlot"]
@@ -2117,6 +2119,8 @@ def _suites():
     plans.extend(identity_wire)
     plans.extend(numbered_wire)
     plans.extend(restricted_admin_wire)
+    placement_versions_wire = list(placement_versions.histories())
+    plans.extend(placement_versions_wire)
     split_aggregates_wire = list(split_aggregates.histories())
     plans.extend(split_aggregates_wire)
     bucket_rewrites_wire = list(bucket_rewrites.histories())
@@ -2768,6 +2772,7 @@ def _suites():
             "identity-options": [*identity_options_wire, *identity_options_clients],
             "index-conversion": [*index_conversion_wire, *index_conversion_clients, converted_restart],
             "restricted-admin": [*restricted_admin_wire, *restricted_admin_clients],
+            placement_versions.SUITE: placement_versions_wire,
             split_aggregates.SUITE: split_aggregates_wire,
             bucket_rewrites.SUITE: bucket_rewrites_wire,
             supplied.SUITE: supplied_wire,
