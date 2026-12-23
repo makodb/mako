@@ -4,7 +4,7 @@ from collections import Counter, defaultdict
 
 from mongo80 import apm, legacy_hello, shard_analysis
 
-from mongo80.terms import ByteCount, CommandList, Contains, IfPresent, InterruptCommit, Number, OneOf, ProcessExit
+from mongo80.terms import CommandList, Contains, IfPresent, InterruptCommit, Number, OneOf, ProcessExit
 import sources
 
 
@@ -19,7 +19,7 @@ def outcome(pattern):
     if isinstance(pattern, OneOf):
         variants = {outcome(choice) for choice in pattern.choices}
         return variants.pop() if len(variants) == 1 else "alternative"
-    if isinstance(pattern, (ByteCount, CommandList)):
+    if isinstance(pattern, CommandList):
         return "ok"
     if isinstance(pattern, Contains):
         ok = pattern.fields.get("ok")

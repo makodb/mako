@@ -8834,13 +8834,25 @@ of allocated sizes within the same reply. For dbStats require the free
 space fields only when requested. Allocation and compression are local
 to the storage engine.
 
-The [range model](mongo80/range_size.py) selects documents strictly
-between two keys. No document equals a boundary. Use actual encoded bytes
-for an exact request, or collection-wide average bytes times the match
-count for an estimate. The [dataSize manual](https://www.mongodb.com/docs/v8.0/reference/command/dataSize/)
-leaves the output label unspecified. Bind the one top-level field with
-the correct initial byte count and require it to carry all subsequent
-precomputed counts. Missing indexes reject the range.
+The [range model](mongo80/range_size.py) selects records at or above
+the lower key and below the upper key. Use exact encoded bytes or
+multiply the collection-wide average by the match count for an
+[estimate](https://www.mongodb.com/docs/v8.0/reference/command/dataSize/).
+Use the [8.0 reply declaration](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/dbcommands.idl#L37-L58)
+to require `size`, `numObjects` and nonnegative `millis`. Check inferred
+and explicit index keys. Reject missing indexes, unpaired bounds and
+scalar endpoints. Include the first record that takes the total above
+a positive object or byte limit. Require `maxReached` there and check an
+unlimited read afterwards.
+
+The [storage cases](mongo80/storage_statistics.py) select numeric
+WiredTiger statistics, retaining cache counters while suppressing the
+creation string and metadata. Verify totals for both verbosity choices
+and waiting policies with no competing lock. Exercise the lock dump
+switch as a command option only. On a time series, inspect the mixed
+schema flag through the internal bucket catalog before enabling it,
+with it enabled and after clearing it. Read the logical measurements and
+check the public collection options at every stage.
 
 The [database checksum model](mongo80/database_hash.py) works within
 one immutable catalog. Match each collection to its listCollections

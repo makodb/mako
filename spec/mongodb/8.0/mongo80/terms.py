@@ -543,13 +543,6 @@ class CommandList:
 
 
 @dataclass(frozen=True)
-class ByteCount:
-    """Require a consistent top-level byte count across dataSize replies."""
-    field: Bind | Ref
-    count: int
-
-
-@dataclass(frozen=True)
 class LogEntries:
     total: Ref
 
@@ -1083,17 +1076,6 @@ def _match(pattern, value, env, path):
                 and len(value) == min(total, 1024) and all(valid_record(item) for item in value)):
             return
         raise Violation(f"{path} expected a bounded buffer of structured log records")
-    elif type(pattern) is ByteCount:
-        _match(ok(), value, env, path)
-        if type(pattern.field) is Bind:
-            keys = [k for k, v in value.items() if k != "ok" and type(v) in (int, Long, float)
-                    and v == pattern.count]
-            if len(keys) != 1:
-                raise Violation(f"{path} expected one field reporting {pattern.count} bytes")
-            _match(pattern.field, keys[0], env, path)
-        key = resolve(Ref(pattern.field.name), env)
-        _match(Number(pattern.count), value.get(key), env, f"{path}.{key}")
-        return
     elif type(pattern) is CommandList:
         _match(ok(), value, env, path)
         for listing in value.values():
@@ -1285,7 +1267,7 @@ class InterruptCommit:
 class Step:
     rules: tuple[str, ...]
     request: dict
-    expect: Contains | OneOf | CommandList | ByteCount | ProcessExit | InterruptCommit | None
+    expect: Contains | OneOf | CommandList | ProcessExit | InterruptCommit | None
     sequence: str | tuple[str, ...] | None = None
     flags: int = 0
     reopen_before: bool = False

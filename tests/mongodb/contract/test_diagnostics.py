@@ -67,22 +67,28 @@ class DiagnosticsTests(unittest.TestCase):
         for bad in ({"ok": 1, "measure": 3}, {"ok": 1, "x": 384, "y": 384}, {"ok": 0, "measure": 384}):
             with self.assertRaises(Violation):
                 check(reply, bad, env)
-        check(reply, {"ok": 1, "measure": Long(384)}, env)
+        totals = {"ok": 1, "numObjects": Long(3), "millis": 0}
+        with self.assertRaises(Violation):
+            check(reply, {**totals, "measure": Long(384)}, env)
+        check(reply, {**totals, "size": Long(384)}, env)
+        two = {**totals, "numObjects": 2}
         m.measure("v", 5, 25)
         with self.assertRaises(Violation):
-            check(m.model.steps[-1].expect, {"ok": 1, "measure": 192}, env)
+            check(m.model.steps[-1].expect, {**two, "size": 192}, env)
         m.model.issue({"createIndexes": "items", "indexes": [{"name": "by_value", "key": {"v": 1}}]})
         m.measure("v", 5, 25)
         exact = m.model.steps[-1].expect
         m.measure("v", 5, 25, True)
         estimate = m.model.steps[-1].expect
-        check(exact, {"ok": 1, "measure": 192}, env)
-        check(estimate, {"ok": 1, "measure": 256}, env)
-        for bad in ({"ok": 1, "measure": 192}, {"ok": 1, "other": 256}):
+        check(exact, {**two, "size": 192}, env)
+        check(estimate, {**two, "size": 256, "estimate": True}, env)
+        for bad in ({**two, "size": 192}, {**two, "other": 256}, {**two, "size": 256, "estimate": False}):
             with self.assertRaises(Violation):
                 check(estimate, bad, env)
+        m.measure("v", 10, 30)
+        check(m.model.steps[-1].expect, {**two, "size": 192}, env)
         with self.assertRaises(Unsupported):
-            m.measure("v", 10, 30)
+            m.measure("v", 30, 10)
 
     def test_hash_selection_and_repeatability(self):
         m = DatabaseHash()

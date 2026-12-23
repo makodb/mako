@@ -76,6 +76,7 @@ from mongo80 import status_options
 from mongo80 import identity_options
 from mongo80 import collection_management, index_conversion
 from mongo80 import restricted_admin
+from mongo80 import storage_statistics
 from mongo80 import catalog_declarations
 from mongo80 import catalog_storage
 from mongo80 import encrypted_crud
@@ -2028,6 +2029,8 @@ def _suites():
     plans.extend(identity_wire)
     plans.extend(numbered_wire)
     plans.extend(restricted_admin_wire)
+    storage_statistics_wire = list(storage_statistics.histories())
+    plans.extend(storage_statistics_wire)
     catalog_declarations_wire = list(catalog_declarations.histories())
     plans.extend(catalog_declarations_wire)
     catalog_storage_wire = catalog_storage.histories()
@@ -2627,6 +2630,7 @@ def _suites():
             "identity-options": [*identity_options_wire, *identity_options_clients],
             "index-conversion": [*index_conversion_wire, *index_conversion_clients, converted_restart],
             "restricted-admin": [*restricted_admin_wire, *restricted_admin_clients],
+            storage_statistics.SUITE: storage_statistics_wire,
             catalog_declarations.SUITE: catalog_declarations_wire,
             catalog_storage.SUITE: catalog_storage_wire,
             encrypted_crud.SUITE: encrypted_crud_wire,

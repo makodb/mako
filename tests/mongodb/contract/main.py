@@ -167,6 +167,7 @@ def command_line():
                                           "identity-options",
                                           "index-conversion",
                                           "restricted-admin",
+                                          "storage-statistics",
                                           "catalog-declarations",
                                           "catalog-storage",
                                           "encrypted-crud",
