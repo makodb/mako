@@ -128,6 +128,8 @@ static bool transaction(mongoc_client_session_t *session, const char *api, setti
         bson_t issue = BSON_INITIALIZER;
         BSON_APPEND_BOOL(&issue, "invalidState", error.domain == MONGOC_ERROR_TRANSACTION &&
                          error.code == MONGOC_ERROR_TRANSACTION_INVALID_STATE);
+        BSON_APPEND_BOOL(&issue, "server", error.domain == MONGOC_ERROR_SERVER);
+        BSON_APPEND_INT32(&issue, "code", (int32_t)error.code);
         if (bson_has_field(req, "transferFaults")) {
             BSON_APPEND_BOOL(&issue, "streamSocket", error.domain == MONGOC_ERROR_STREAM &&
                              error.code == MONGOC_ERROR_STREAM_SOCKET);

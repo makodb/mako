@@ -231,6 +231,13 @@
         "client.fusion_off"
       ]
     },
+    "client.handoff_repeat": {
+      "kind": "release",
+      "reason": "The recovery router test rejects an empty token with NoSuchTransaction. Check the most recently delivered document before selecting the repetition predicate. Keep unconditional repeat success independently scored and verify exactly one transfer after either branch.",
+      "related": [
+        "client.handoff_token"
+      ]
+    },
     "client.id_dotted": {
       "kind": "release",
       "reason": "The server field-name assertions and the driver's insertOne example both admit the literal dotted identifier. The general restrictions still predict an item error. Score both the failure and empty collection predictions independently. Check the direct, nested and non-identifier dollar cases separately.",

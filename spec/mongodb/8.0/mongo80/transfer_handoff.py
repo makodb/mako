@@ -3,7 +3,9 @@
 from dataclasses import replace
 
 from . import owners, replica, routed_txn, routing, stable_client, transfer_loss
-from .terms import Bind, DifferentFrom, Ref, require
+from .client import ComparedCall
+from .pin_faults import TRANSIENT, UNKNOWN
+from .terms import Bind, Contains, DifferentFrom, Kind, Labels, Long, RecoveryResult, Ref, fail, ok, require
 
 
 SUITE = "transfer-handoff"
@@ -11,6 +13,7 @@ READY = "owners.router_pair"
 RECOVER = "client.transfer_handoff"
 REPIN = "client.transfer_repin"
 REPEAT = "client.handoff_repeat"
+DECISION = "client.handoff_token"
 DESTINATION = Ref("replacementRouter")
 SCRIPTS = tuple(pair for pair in transfer_loss.SCRIPTS if pair[0] == "lose")
 
@@ -54,8 +57,6 @@ def program(debit, actions):
     initial, repeat = [i for i, s in enumerate(steps) if s.command == "commitTransaction"]
     steps[initial] = handoff(steps[initial])
     steps[repeat] = explicit(steps[repeat])
-    if steps[initial].expect.fields["success"]:
-        steps[repeat] = replace(steps[repeat], rules=(*steps[repeat].rules, REPEAT))
     for i in range(initial + 1, len(steps)):
         step = steps[i]
         if step.request["api"] == "mongoc_client_session_get_server_id":
@@ -66,6 +67,37 @@ def program(debit, actions):
     return replace(base, steps=tuple(steps), profile=replica.SHARD_ROUTERS)
 
 
+def after_recovery(plan):
+    first, repeat = [s for s in plan.steps if s.command == "commitTransaction"]
+    if not first.expect.fields["success"]:
+        return plan
+    fields = repeat.expect.fields
+    token = fields["events"][0]["command"].fields["recoveryToken"]
+    require(token == first.expect.fields["reply"].fields["recoveryToken"], "latest delivered recovery token")
+    start, end = fields["routerEvents"]
+    failure = Contains({**fail(251).fields, "codeName": "NoSuchTransaction",
+                        "errorLabels": Labels((TRANSIENT,), (UNKNOWN,))},
+                       ("writeErrors", "writeConcernError", "recoveryToken"))
+    failed = Contains({"phase": "failed", "commandName": "commitTransaction", "server": DESTINATION,
+                       "requestId": end.fields["requestId"], "failure": failure}, ("recoveryToken",))
+    rejected = Contains({"success": False, "events": fields["events"], "routerEvents": [start, failed],
+                         "commitLabels": {TRANSIENT: True, UNKNOWN: False}, "reply": failure,
+                         "error": Contains({"server": True, "code": 251, "message": Kind.NONEMPTY,
+                                            "invalidState": False})})
+    accepted = replace(repeat.expect, fields={**fields, "commitLabels": {TRANSIENT: False, UNKNOWN: False}})
+    result = replace(repeat, request={**repeat.request, "inspectCommitLabels": True},
+                     rules=(*repeat.rules, DECISION), expect=RecoveryResult(token, accepted, rejected))
+    steps = list(plan.steps)
+    steps[steps.index(repeat)] = ComparedCall.alongside(
+        result, REPEAT, Contains({"success": True, "reply": ok()}, ("error",)))
+    final = max(i for i, s in enumerate(steps) if REPIN in s.rules)
+    owner = steps[final].expect
+    unpinned = replace(owner, fields={**owner.fields, "value": Long(0)})
+    steps[final] = replace(steps[final], expect=RecoveryResult(token, owner, unpinned))
+    return replace(plan, steps=tuple(steps))
+
+
 def histories():
-    return list(stable_client.ordinary(program(first, actions) for first in (routing.SHARD, owners.SHARD)
-                                       for actions in SCRIPTS))
+    plans = stable_client.ordinary(program(first, actions) for first in (routing.SHARD, owners.SHARD)
+                                   for actions in SCRIPTS)
+    return [after_recovery(plan) for plan in plans]

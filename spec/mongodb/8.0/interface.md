@@ -631,9 +631,17 @@ unknown commit outcome. Read both balances, explicitly retry the
 commit on the surviving route and read both balances again. Require
 a single transfer and a pin to the replacement on final success.
 Repeat in each direction. No router process is terminated by this
-client-side experiment. The explicit retry after successful recovery
-on the second router remains under mandatory review. A server rejecting
-that retry does not grant the driver permission to reuse an older token.
+client-side experiment.
+
+After successful recovery bind the token from that response. The driver
+must copy it intact even if it is empty. The server predicate checks
+the [empty token case](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/s/transaction_router_test.cpp#L3405-L3425) separately.
+Require `NoSuchTransaction` (251) in both callback and reply, the
+transient transaction label, no unknown commit result and a zero pin.
+For a [nonempty recovery token](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/sharding/txn_recover_decision_using_recovery_router.js#L595-L603)
+require success. The public unconditional repeat-success prediction
+remains visible on both paths. Verify both balances again even after
+the empty-token rejection.
 
 ### Transaction accounting by role
 

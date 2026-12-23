@@ -120,6 +120,7 @@ from mongo80 import concerns, replica, retry, retry_client, session_access, sess
 from mongo80 import session_store
 from mongo80 import cluster_parameters, expiry, oplog, read_limits, transaction_client, transactions, write_block
 from mongo80.terms import Bind, CatalogPage, Contains, Elements, FreshPassword, IfPresent, Kind, Number, OneOf, Ref
+from mongo80.terms import RecoveryResult
 from mongo80.terms import InterruptCommit, Long, ProcessExit
 import ledger
 import matrix
@@ -216,6 +217,22 @@ def handles(pattern, *, allow_agreement=False):
         if any(type(term) is Bind for term in terms):
             raise ValueError("optional terms cannot introduce handles")
         yield from terms
+    elif isinstance(pattern, RecoveryResult):
+        if (type(pattern.token) is not Ref or pattern.token.kind is not Kind.DOCUMENT
+                or pattern.nonempty.fields["events"] != pattern.empty.fields["events"]):
+            raise ValueError("recovery choices require a delivered document and the same outgoing commands")
+        yield pattern.token
+        for branch in (pattern.nonempty, pattern.empty):
+            local = {}
+            for term in handles(branch):
+                if type(term) is Bind:
+                    if term.name in local or term.name == pattern.token.name:
+                        raise ValueError("duplicate recovery binding")
+                    local[term.name] = term.kind
+                elif term.name not in local:
+                    yield term
+                elif term.kind is not None and local[term.name] != term.kind:
+                    raise ValueError("incompatible recovery binding")
     elif isinstance(pattern, OneOf):
         if pattern.agreement is not None and not allow_agreement:
             raise ValueError("an agreement must be a top-level wire predicate")

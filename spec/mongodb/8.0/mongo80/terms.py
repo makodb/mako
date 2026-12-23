@@ -428,6 +428,19 @@ class Contains:
 
 
 @dataclass(frozen=True)
+class RecoveryResult:
+    """Choose by a prior delivered token. Keep callback bindings local to this call."""
+    token: Ref
+    nonempty: Contains
+    empty: Contains
+
+    @property
+    def fields(self):
+        # Command/event validation sees the identical outgoing request on either path.
+        return self.nonempty.fields
+
+
+@dataclass(frozen=True)
 class NamedEntry:
     """A mapping between a shard name and a private deployment address."""
     key: str | Ref
@@ -739,6 +752,11 @@ def resolve(value, bindings):
 
 
 def _match(pattern, value, env, path):
+    if type(pattern) is RecoveryResult:
+        token = resolve(pattern.token, env)
+        if type(token) is not dict:
+            raise Violation(f"{path} missing recovery document")
+        return _match(pattern.nonempty if token else pattern.empty, value, dict(env), path)
     if type(pattern) is WindowExecution:
         _match(Contains({"stage": Kind.NONEMPTY, "nReturned": Number(pattern.returned, True)}), value, env, path)
         current = value

@@ -4,6 +4,7 @@ from dataclasses import dataclass, replace
 
 from .histories import seed
 from .terms import Bag, Bind, CarryRows, Contains, IfPresent, Kind, Long, Number, Ref, Sample, SourceReview, require
+from .terms import RecoveryResult
 from . import aggregation, catalog, collation, geo_near, query, reads, writes
 
 
@@ -12,7 +13,7 @@ class Call:
     rules: tuple[str, ...]
     command: str | None
     request: dict
-    expect: Contains
+    expect: Contains | RecoveryResult
 
 
 @dataclass(frozen=True)

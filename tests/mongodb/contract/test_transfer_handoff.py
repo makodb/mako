@@ -93,7 +93,9 @@ class TransferHandoff(unittest.TestCase):
             self.assertTrue(first.request["disableFirstRouter"])
             self.assertEqual(first.request["transferFaults"][0], "lose")
             self.assertEqual(first.expect.fields["commitRoutes"], ["original", "replacement", "replacement"])
-            self.assertEqual(model.REPEAT in again.rules, first.expect.fields["success"])
+            self.assertEqual(model.DECISION in again.rules, first.expect.fields["success"])
+            if first.expect.fields["success"]:
+                self.assertEqual(again.review.rule, model.REPEAT)
             last = "succeeded" if first.expect.fields["success"] else "failed"
             wanted = first.expect.fields["routerEvents"]
             trace = [event("started", 71, 12), event("failed", 71, 12), event("started", 72, 23), event(last, 72, 23)]
@@ -118,6 +120,47 @@ class TransferHandoff(unittest.TestCase):
             owner, final = [s for s in plan.steps if model.REPIN in s.rules]
             check(owner.expect.fields["value"], Long(23 if last == "succeeded" else 0), initial)
             check(final.expect.fields["value"], Long(23), initial)
+
+    def test_only_the_latest_delivered_token_selects_the_outcome_and_pin(self):
+        plan = self.plans[1]
+        _, repeat = [s for s in plan.steps if s.command == "commitTransaction"]
+        _, final = [s for s in plan.steps if model.REPIN in s.rules]
+        pattern = repeat.expect
+        start = {"phase": "started", "commandName": "commitTransaction", "server": Long(23),
+                 "requestId": Long(73)}
+        error = {"ok": 0, "code": 251, "errmsg": "no recovery shard", "codeName": "NoSuchTransaction",
+                 "errorLabels": [model.TRANSIENT]}
+        for empty in (True, False):
+            token = {} if empty else {"generation": 72}
+            env = {pattern.token.name: token, "explicit5": 47, model.DESTINATION.name: Long(23)}
+            command = {"commitTransaction": 1, "lsid": {"id": 47}, "txnNumber": Long(1), "autocommit": False,
+                       "writeConcern": {"w": "majority", "wtimeout": 10000}, "recoveryToken": token}
+            event = {"name": "commitTransaction", "database": "admin", "command": command}
+            labels = {model.TRANSIENT: empty, model.UNKNOWN: False}
+            terminal = {**start, "phase": "succeeded", "recoveryToken": {"generation": 73}}
+            if empty:
+                terminal = {**start, "phase": "failed", "failure": error}
+            actual = {"success": not empty, "events": [event], "routerEvents": [start, terminal],
+                      "commitLabels": labels, "reply": error if empty else {"ok": 1, "recoveryToken": {"generation": 73}}}
+            if empty:
+                actual["error"] = {"invalidState": False, "server": True, "code": 251, "message": "missing"}
+            before = dict(env)
+            check(pattern, actual, env)
+            self.assertEqual(before, env)
+            owner = {"success": True, "events": [], "value": Long(0 if empty else 23)}
+            check(final.expect, owner, env)
+            with self.assertRaises(Violation):
+                check(final.expect, {**owner, "value": Long(23 if empty else 0)}, env)
+            for wrong in ({"success": empty}, {"routerEvents": [start, {**terminal, "server": Long(12)}]},
+                          {"reply": {**error, "code": 252} if empty else {"ok": 1, "recoveryToken": token}},
+                          {"commitLabels": {**labels, model.UNKNOWN: True}},
+                          {"events": [{**event, "command": {**command, "recoveryToken": {"generation": 4}}}]}):
+                with self.assertRaises(Violation):
+                    check(pattern, {**actual, **wrong}, env)
+            other = {"generation": 71} if empty else {}
+            with self.assertRaises(Violation):
+                check(pattern, {**actual, "events": [{**event, "command": {**command, "recoveryToken": other}}]},
+                      {**env, pattern.token.name: other})
 
     def test_only_first_route_disabled_and_only_after_a_complete_response(self):
         for ports in ((31000, 31001), (31001, 31000)):
