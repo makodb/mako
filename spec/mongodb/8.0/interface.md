@@ -992,9 +992,17 @@ rows after ownership changes. Match shard entries in any order with
 exact multiplicity. Under the 8.0 rule, a database primary with
 neither chunks nor orphaned rows has no entry.
 
-Run the calculation on variable widths and a control set whose labels
-have equal encoded lengths. Keep the same exact checks in both cases.
-The calculated byte totals for variable widths remain under review.
+For each sample in this suite run
+[the storage statistics stage](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/sharding/sharded_data_distribution.js#L9-L23)
+on the corresponding members. Check the physical count, exact total
+bytes and orphan count against the model. If the mean is fractional,
+allow only the exact quotient or an adjacent whole byte. The manual
+does not specify a rounding direction. Bind the checked mean to
+this sample of this member. The [8.0.38 calculation](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/sharding/sharded_data_distribution.js#L43-L66)
+multiplies that mean by the respective owned and orphan counts.
+Check these products as integers. Independently compare both reported
+fields with the exact BSON sums. Uniform labels force both predictions
+to agree. No statistic selects a request or supplies fixture data.
 
 * After blocking deletion, expect zero orphan counts and bytes.
   Exercise shared and sole ownership. Remeasure after updates that

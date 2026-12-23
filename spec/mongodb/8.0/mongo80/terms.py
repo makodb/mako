@@ -343,9 +343,36 @@ class DifferentFrom:
 
 
 @dataclass(frozen=True)
+class RecordMean:
+    """Exact physical mean or an adjacent whole byte when the quotient is fractional."""
+    size: int
+    count: int
+
+    def __post_init__(self):
+        require(type(self.count) is int and self.count > 0 and type(self.size) is int
+                and self.size >= self.count, "nonempty physical record set")
+
+    def accepts(self, value):
+        low, rest = divmod(self.size, self.count)
+        return (Kind.NONNEGATIVE_NUMBER.accepts(value)
+                and value in (self.size / self.count, low, low + int(bool(rest))))
+
+
+@dataclass(frozen=True)
+class DistributedBytes:
+    """The release distribution stage multiplies the same shard's mean by its count."""
+    mean: Ref
+    count: int
+
+    def __post_init__(self):
+        require(type(self.mean) is Ref and type(self.count) is int and self.count >= 0,
+                "observed mean and nonnegative record count")
+
+
+@dataclass(frozen=True)
 class Bind:
     name: str
-    kind: Kind | TimeFloor | WallFloor | NamespaceIn | Metric | Advanced | WriteNumber | DifferentFrom
+    kind: Kind | TimeFloor | WallFloor | NamespaceIn | Metric | Advanced | WriteNumber | DifferentFrom | RecordMean
     fresh: bool = False
 
 
@@ -879,6 +906,11 @@ def _match(pattern, value, env, path):
                 _match(Increment(number, 1), value, env, path)
                 return
         return
+    if type(pattern) is DistributedBytes:
+        average = resolve(pattern.mean, env)
+        if not Kind.NONNEGATIVE_NUMBER.accepts(average):
+            raise Violation(f"{path} invalid bound average")
+        return _match(Number(pattern.count * average, True), value, env, path)
     if type(pattern) is Increment:
         baseline = resolve(pattern.base, env)
         if not Kind.COUNTER.accepts(baseline) or type(pattern.amount) is not int or pattern.amount < 0:
@@ -898,7 +930,7 @@ def _match(pattern, value, env, path):
             raise Violation(f"{path} reused value for fresh handle {pattern.name}")
         env[pattern.name] = value
         return
-    if type(pattern) in (Kind, NamespaceIn, Privileges, GrantedActions):
+    if type(pattern) in (Kind, NamespaceIn, Privileges, GrantedActions, RecordMean):
         if pattern.accepts(value):
             return
     elif type(pattern) is OneOf:

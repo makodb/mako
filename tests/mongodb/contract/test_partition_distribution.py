@@ -8,7 +8,8 @@ from mongo80.terms import Kind, Long, Millis, Ref, Unsupported, Violation, Withi
 
 
 def metrics(step):
-    row, = step.expect.fields["cursor"].fields["firstBatch"]
+    literal = step.review.expect if step.review else step.expect
+    row, = literal.fields["cursor"].fields["firstBatch"]
     return {r.fields["shardName"]: {key: v.value for key, v in r.fields.items() if key != "shardName"}
             for r in row.fields["shards"].members}
 
@@ -18,6 +19,44 @@ def records(plan):
 
 
 class PhysicalDistributionTests(unittest.TestCase):
+    def test_distribution_must_use_the_checked_average_for_its_own_member(self):
+        plan = model.program("sole")
+        i = next(i for i, step in enumerate(plan.steps) if model.TOTALS in step.rules)
+        snapshot, result = plan.steps[i-1:i+1]
+        self.assertTrue(snapshot.on_member)
+        self.assertIn(model.PHYSICAL, snapshot.rules)
+        physical, = snapshot.expect.fields["cursor"].fields["firstBatch"]
+        ns = physical.fields["ns"]
+        total = metrics(result)["config"]["ownedSizeBytes"]
+        count = metrics(result)["config"]["numOwnedDocuments"]
+        self.assertGreater(total % count, 0)
+        avg = total // count
+        storage = {"size": total, "count": count, "avgObjSize": avg, "numOrphanDocs": 0}
+        def stats_reply(**change):
+            data = {"ns": ns, "storageStats": {**storage, **change}}
+            return {"ok": 1, "cursor": {"id": Long(0), "ns": ns, "firstBatch": [data]}}
+        def report(size):
+            item = {"shardName": "config", **metrics(result)["config"], "ownedSizeBytes": size}
+            return {"ok": 1, "cursor": {"id": Long(0), "ns": "admin.$cmd.aggregate",
+                                        "firstBatch": [{"ns": ns, "shards": [item]}]}}
+        for wrong in ({"count": count + 1}, {"size": total - 1}, {"numOrphanDocs": 1},
+                      {"avgObjSize": avg - 1}, {"avgObjSize": True}, {"avgObjSize": avg + 0.1}):
+            with self.assertRaises(Violation):
+                check(snapshot.expect, stats_reply(**wrong), {})
+        for mean in (avg, avg + 1, total / count):
+            env = {}
+            check(snapshot.expect, stats_reply(avgObjSize=mean), env)
+            predicted = int(count * mean)
+            check(result.expect, report(predicted), env)
+            with self.assertRaises(Violation):
+                check(result.expect, report(predicted + 1), env)
+            if predicted != total:
+                with self.assertRaises(Violation):
+                    check(result.expect, report(total), env)
+                with self.assertRaises(Violation):
+                    check(result.review.expect, report(predicted), {})
+        check(result.review.expect, report(total), {})
+
     def test_equal_width_control_includes_all_five_metrics(self):
         size = model.octets(model.new_row(1, True))
         for plan in model.histories():
@@ -62,6 +101,7 @@ class PhysicalDistributionTests(unittest.TestCase):
         self.assertEqual(first["config"], moved["east"])
         self.assertEqual(written["east"]["numOwnedDocuments"], 5)
         one, _ = [s for s in plan.steps if model.ORPHANS in s.rules]
+        one = replace(one, expect=one.review.expect)
         donor, recipient = [{"shardName": k, **moved[k]} for k in ("config", "east")]
         row, = one.expect.fields["cursor"].fields["firstBatch"]
 

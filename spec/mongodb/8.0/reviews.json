@@ -433,6 +433,16 @@
         "diagnostic.host_reply"
       ]
     },
+    "distribution.owners": {
+      "kind": "release",
+      "reason": "The release test multiplies each member's storageStats average by its owned and orphaned counts. Validate the average against a separately derived exact physical byte total. Freeze this arithmetic relationship before I/O. Preserve the alternative direct-sum interpretation as an independent exact check.",
+      "related": [
+        "distribution.physical",
+        "distribution.estimated",
+        "distribution.orphans",
+        "distribution.uniform"
+      ]
+    },
     "explain.output": {
       "kind": "release",
       "reason": "The release explicitly supports both execution verbosity modes with a non-writing terminal stage. Inspect the plan and destination and check both namespaces after the explanation. Retain the documented prohibition on each execution request.",

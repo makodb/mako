@@ -3,21 +3,44 @@
 from . import dedicated_auto, dedicated_ranges, owners, partitions, placement, replica, routing
 from .model import Model
 from .statistics import octets
-from .terms import Bag, Bind, Contains, History, Kind, Number, Ref, Step, WithinDelay, ok, require
+from .terms import (Bag, Bind, Contains, DistributedBytes, History, Kind, Number, RecordMean, Ref,
+                    SourceReview, Step, WithinDelay, ok, require)
 
 
 SUITE = "partition-distribution"
 LOCAL, EAST = routing.SHARD, owners.SHARD
-TOTALS = "distribution.owners"
+TOTALS = "distribution.estimated"
+PHYSICAL = "distribution.physical"
 ORPHANS = "distribution.orphans"
 CLOCK = "distribution.interval"
 
 
-def counts(shard, owned, orphans):
+def counts(shard, owned, orphans, mean=None):
+    def bytes_for(rows):
+        if mean is None:
+            return Number(sum(map(octets, rows)), True)
+        return DistributedBytes(mean, len(rows))
+
     return Contains({"shardName": shard, "numOwnedDocuments": Number(len(owned), True),
-                     "ownedSizeBytes": Number(sum(map(octets, owned)), True),
+                     "ownedSizeBytes": bytes_for(owned),
                      "numOrphanedDocs": Number(len(orphans), True),
-                     "orphanedSizeBytes": Number(sum(map(octets, orphans)), True)})
+                     "orphanedSizeBytes": bytes_for(orphans)})
+
+
+def physical(m, shard, owned, orphans):
+    """Check physical byte totals before using a member's own reported average."""
+    rows = [*owned, *orphans]
+    total = sum(map(octets, rows))
+    mean = Bind(f"recordMean{len(m.steps)}", RecordMean(total, len(rows)))
+    payload = Contains({"count": Number(len(rows), True), "size": Number(total),
+                        "avgObjSize": mean, "numOrphanDocs": Number(len(orphans), True)})
+    ns = m.database + "." + m.collection
+    result = placement.cursor([Contains({"ns": ns, "storageStats": payload})], ns)
+    command = {"aggregate": m.collection, "pipeline": [{"$collStats": {"storageStats": {}}}],
+               "cursor": {}, "$db": m.database}
+    kind = owners.DataStep if shard == EAST else Step
+    m.steps.append(kind((*routing.WIRE, "stats.bson", PHYSICAL), command, result, on_member=shard == LOCAL))
+    return Ref(mean.name)
 
 
 def inspect(m, ranges, *, retained=(), equal_sizes=False, manual=False):
@@ -28,20 +51,25 @@ def inspect(m, ranges, *, retained=(), equal_sizes=False, manual=False):
             len({d["_id"] for d in retained}) == len(retained), "retained documents belong to distinct moved rows")
     ns = m.database + "." + m.collection
     entries = []
+    literal = []
     for shard in (LOCAL, EAST):
         owned = [d for k, d in m.state.data.items() if ranges.owner(k) == shard]
         orphans = retained if shard == LOCAL else ()
         if shard in ranges.shards or orphans:
-            entries.append(counts(shard, owned, orphans))
+            mean = None if equal_sizes else physical(m, shard, owned, orphans)
+            entries.append(counts(shard, owned, orphans, mean))
+            literal.append(counts(shard, owned, orphans))
     stages = [{"$shardedDataDistribution": {}}, {"$match": {"ns": ns}}]
     command = {"aggregate": 1, "pipeline": stages, "cursor": {}, "$db": "admin"}
-    expected = placement.cursor([Contains({"ns": ns, "shards": Bag(entries)})])
+    def expected(rows):
+        return placement.cursor([Contains({"ns": ns, "shards": Bag(rows)})])
     if equal_sizes:
         require(len({octets(d) for d in (*m.state.data.values(), *retained)}) == 1, "uniform BSON sizes")
     clauses = ("distribution.uniform" if equal_sizes else TOTALS,)
     if retained:
         clauses += ("manual.retained" if manual else ORPHANS,)
-    m.steps.append(Step((*routing.WIRE, "stats.bson", *clauses), command, expected))
+    review = None if equal_sizes else SourceReview("distribution.owners", expected(literal))
+    m.steps.append(Step((*routing.WIRE, "stats.bson", *clauses), command, expected(entries), review=review))
 
 
 def equalize(m):
