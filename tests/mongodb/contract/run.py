@@ -566,7 +566,17 @@ def deployment_groups(plans):
         if profile == replica.ROUTERS:
             if group[0] != routed_txn.bootstrap():
                 raise ValueError("two-router bootstrap missing or out of order")
-            yield profile, group
+            # Commit category deltas are process-wide. Give each recovery
+            # its own router pair, including when the whole suite runs.
+            isolated = {p.name for p in routed_txn.recoveries()}
+            shared = [group[0]]
+            for plan in group[1:]:
+                if plan.name in isolated:
+                    yield profile, [group[0], plan]
+                else:
+                    shared.append(plan)
+            if len(shared) > 1 or len(group) == 1:
+                yield profile, shared
             continue
         if profile == replica.SAMPLING:
             if group[0].name != replica.SAMPLING_INIT:

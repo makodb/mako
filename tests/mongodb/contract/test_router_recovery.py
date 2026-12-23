@@ -21,7 +21,8 @@ class RouterRecovery(unittest.TestCase):
     def test_retry_changes_only_destination_and_concern(self):
         plans = run.selected(model.HANDOFF, None)
         self.assertEqual(plans, [model.bootstrap(), *model.recoveries()])
-        self.assertEqual(list(run.deployments(plans)), [(replica.ROUTERS, plans)])
+        self.assertEqual(list(run.deployments(plans)),
+                         [(replica.ROUTERS, [plans[0], plan]) for plan in plans[1:]])
         combinations = set()
         for plan in plans[1:]:
             self.assertEqual(run.selected(model.HANDOFF, plan.name), [plans[0], plan])
@@ -40,6 +41,14 @@ class RouterRecovery(unittest.TestCase):
             self.assertEqual(before.expect, after.expect)
             self.assertEqual(after.expect.fields["cursor"].fields["firstBatch"], [{"_id": 1}, {"_id": 2, "v": 3}])
         self.assertEqual(len(combinations), 4)
+
+    def test_ordinary_client_never_shares_a_counter_pair(self):
+        boot = model.bootstrap()
+        clients = list(model.clients(True))
+        one, two = model.recoveries()[:2]
+        groups = list(run.deployments([boot, one, *clients, two]))
+        self.assertEqual(groups, [(replica.ROUTERS, [boot, one]), (replica.ROUTERS, [boot, two]),
+                                  (replica.ROUTERS, [boot, *clients])])
 
     def test_per_listener_baselines_and_strict_recovery_category(self):
         env = {}
