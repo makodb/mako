@@ -7769,6 +7769,34 @@ Additional published predictions are scored independently in each run.
   requiring a successful envelope. The remaining 77 need separate
   review of the intended outcome.
 
+### What a failed reply leaves behind
+
+- At `c795fd926d2938fe` four suites ran all 2,308 steps. Of these,
+  31 failed in 29 histories. In particular, two additional pre-epoch
+  date checks failed. After a complete mismatched reply the runner
+  can now continue through independently specified postconditions.
+  A missing binding, partial frame or transport failure still stops
+  execution. The original failure always counts.
+- At `a729513295743e19` the migration suite passed all 36 histories
+  and 771 steps. Test both values of forceJumbo with oversized
+  unmarked and labeled ranges. With secondary throttling and an
+  unsatisfiable acknowledgement MongoDB reported error 100. In both
+  range variants the catalog and physical copies showed the transfer
+  had completed. The stronger no-effect reading failed six checks.
+  One consistent outcome across all three observations is mandatory.
+- At `4f0c36d9ea1253bf` both session suites passed all 38 histories
+  and 557 steps. A users or roles pattern without a session identifier
+  or digest closed both anonymous cursors. A named user in a direct
+  user list closed neither. Keep all ten stricter comparisons visible.
+- At `9851e83b5b6d04f0` all 1,924 offline checks passed. The
+  forwarded-options suite passed all 9 histories including setup
+  and 45 steps. On a private member, read projections, write filters
+  and stored post-images used the supplied clock and let bindings.
+  Query settings overrode a nonexistent index hint on find and
+  aggregate. Removing the setting caused the expected failure.
+  Of 688 command-specific inputs 667 now occur on requests requiring
+  a success envelope. Of 60 shared inputs 59 do.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
