@@ -6168,11 +6168,28 @@ environment-dependent metadata and pooled clients remain open.
 Resolve command membership by role using the
 [Stable API changelog](https://www.mongodb.com/docs/v8.0/reference/stable-api-changelog/).
 The entry for `db.collection.bulkWrite()` is a method. It does not add
-a command to the declaration set. The command table alone cannot certify
-every command option. Explicitly excluded stages fail under strict mode.
+a command to the declaration set. Independently, the
+[8.0.38 bulkWrite declaration](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/commands/bulk_write.idl#L308-L377)
+assigns v1 to the command. In strict v1 the tested stable operations
+are accepted both inline and as document sequences. An explicitly false
+`bypassEmptyTsReplacement` still supplies an unstable field and requires
+APIStrictError before any item executes. Check all counts, item outcomes
+and both namespaces. The command table alone cannot certify every command
+option. Explicitly excluded stages fail under strict mode.
 Record the API parameters at cursor creation and require them at each
 continuation. The mismatch case sends a cleanup request without assuming
 the server retained the cursor after rejecting a continuation.
+
+The [public error table](https://www.mongodb.com/docs/v8.0/reference/stable-api/)
+specifies InvalidOptions (72) for a true strict or deprecation flag
+without a version. The [8.0.38 parameter tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/api/api_version_parameters.js#L14-L50)
+require 4886600 for a flag supplied without a version, including explicit
+false. Enforce the release code and check the public condition
+independently whenever it applies. Neither error permits a partial write.
+A numeric API version or string flags with version `"1"` require
+TypeMismatch. Check all [17 find and aggregate options](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/api/api_version_unstable_fields.js#L16-L65)
+one at a time under strict v1. Supplying an unstable field requires
+APIStrictError even if its value is false or an empty document.
 
 The [versioned C client](mongo80/stable_client.py) accepts one declaration
 before its first application call. A second setter call fails locally.

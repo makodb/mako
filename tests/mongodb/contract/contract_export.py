@@ -65,6 +65,9 @@ def term(value):
 
 def clause(rule):
     # Findings and endpoint-specific commentary never enter the exported contract.
+    if "publishedAgainst" in rule:
+        return {"status": "published", **{k: rule[k] for k in
+                ("id", "layer", "commands", "obligation", "evidence", "publishedAgainst")}}
     status = "review" if "sourceReview" in rule else (
         "mandatoryReview" if "mandatoryReview" in rule else "mandatory")
     return {"status": status, **{k: rule[k] for k in ("id", "layer", "commands", "obligation", "evidence")}}

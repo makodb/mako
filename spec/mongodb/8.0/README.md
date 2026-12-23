@@ -1268,7 +1268,7 @@ checks, records whether it matched and returns 3 if no ordinary check
 failed. This includes the default full suite while a review is open.
 Review checks cannot bind handles. A source review blocks a clean verdict
 even if the current deployment meets the disputed requirement. See the
-open reviews for [Stable API](progress.md#4-sessions-and-deployments),
+review history for [Stable API](interface.md#stable-api-selection),
 [hostInfo](progress.md#diagnostics), [sparse indexes](progress.md#metadata-validation),
 [merge actions](progress.md#merge-action-combinations),
 [standard views](progress.md#standard-views),
@@ -1282,6 +1282,19 @@ the conflict is open. See [capped collections](progress.md#capped-collections),
 and [pipeline explanations](progress.md#pipeline-explanations).
 Only a new source review decision can close a review. Never substitute
 a value from an endpoint.
+
+The [decision ledger](reviews.json) tracks all 117 initial questions.
+Each decision names its basis and any additional rules whose sources
+support it. The checker rejects omitted questions, a decision on an
+open rule or an unpaired public comparison. When a release requirement
+contradicts a published condition, retain both checks. The
+`publishedAgainst` field names the independent required rule on the
+same step. Export both predicates before execution. A failed required
+rule remains an ordinary failure. A difference confined to these
+public checks is `public-difference` (exit 3). The report lists
+`publishedChecks` separately from unresolved `sourceReviews` and
+permitted C driver `publishedExamples`. A decision alone confers no
+passing credit.
 
 The [voters suite](mongo80/voters.py) uses three loopback members with
 separate data directories on a private deployment named `specRS`.

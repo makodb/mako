@@ -81,6 +81,7 @@ scripts/mongodb_container.sh --staged bash scripts/test_mongodb.sh driver-model 
 ```
 
 Each command has its own result. Status 1 records a failed check or
-execution error. Status 3 reports remaining review obligations. Inspect
+execution error. Status 3 reports remaining review obligations or a
+difference from a separately checked public requirement. Inspect
 the report and follow up both statuses before claiming completion. See
 the [coverage matrix](coverage.md) and [milestone log](progress.md).

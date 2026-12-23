@@ -5,7 +5,7 @@ from dataclasses import replace
 from .histories import seed
 from .model import Model
 from .query import fields
-from .terms import Contains, SourceReview, Step, fail, ok, require
+from .terms import Binary, Contains, SourceReview, Step, fail, ok, require
 
 
 API_KEYS = ("apiVersion", "apiStrict", "apiDeprecationErrors")
@@ -29,8 +29,8 @@ def classify(request, params, allowed, excluded):
     for key in API_KEYS[1:]:
         require(key not in params or type(params[key]) is bool, "boolean API option")
     if "apiVersion" not in params:
-        require(any(params.values()), "only missing-version cases with a true flag")
-        return "api.required"
+        require(params, "explicit versioning options")
+        return "api.required" if any(params.values()) else "api.flag_presence"
     require(type(params["apiVersion"]) is str, "string API version")
     if params["apiVersion"] != "1":
         return "api.version"
@@ -62,10 +62,10 @@ class Versioned:
         if reason:
             body = {**request, **params, "$db": self.model.database}
             review = None
-            expected = error(reason)
+            expected = fail(4886600) if reason in ("api.required", "api.flag_presence") else error(reason)
             if reason == "api.required":
-                review = SourceReview(reason, expected)
-                reason, expected = "api.missing", fail()
+                review = SourceReview(reason, error(reason))
+                reason = "api.missing"
             self.model.steps.append(Step(("wire.frame", "wire.body", reason), body, expected,
                                          review=review))
             return None
@@ -100,8 +100,8 @@ def histories(catalog):
     m.issue({"hello": 1})
     m.issue({"ping": 1}, V1)
     m.issue({"ping": 1}, {**V1, "apiStrict": False, "apiDeprecationErrors": False})
-    for i, invalid in enumerate(({"apiVersion": "99"}, {"apiStrict": True},
-                                {"apiDeprecationErrors": True})):
+    for i, invalid in enumerate(({"apiVersion": "99"}, {"apiStrict": True}, {"apiDeprecationErrors": True},
+                                {"apiStrict": False}, {"apiDeprecationErrors": False})):
         m.issue({"ping": 1}, invalid)
         m.issue({"insert": c, "documents": [{"_id": i + 10}]}, invalid)
     m.issue({"insert": c, "documents": seed()}, {**STRICT, "apiDeprecationErrors": True})
@@ -113,6 +113,10 @@ def histories(catalog):
     m.issue({"aggregate": c, "pipeline": [{"$indexStats": {}}], "cursor": {}})
     yield m.finish()
 
+    yield from parameter_types()
+    yield from unstable_fields()
+    yield from bulk_v1()
+
     m = Versioned("cursors", catalog)
     c = m.collection
     m.issue({"insert": c, "documents": seed()})
@@ -123,3 +127,49 @@ def histories(catalog):
     m.issue({"getMore": handle, "collection": c}, V1)
     m.release(handle)
     yield m.finish()
+
+
+def parameter_types():
+    m = Model("stable-types", "stable_types")
+    for params in ({"apiVersion": 1.0}, {**V1, "apiStrict": "true"}, {**V1, "apiDeprecationErrors": "false"}):
+        body = {"ping": 1, **params, "$db": m.database}
+        m.steps.append(Step(("wire.frame", "wire.body", "api.types"), body, fail(14)))
+    m.issue({"ping": 1})
+    yield m.finish()
+
+
+def unstable_fields():
+    aggregate = {"isMapReduceCommand": False, "$_requestReshardingResumeToken": False,
+                 "explain": True, "runtimeConstants": {"a": 1}, "collectionUUID": Binary(bytes(range(16)), 4)}
+    find = {"min": {"a": 1}, "max": {"a": 1}, "returnKey": False, "noCursorTimeout": False,
+            "showRecordId": False, "tailable": False, "oplogReplay": False, "awaitData": False,
+            "readOnce": False, "allowSpeculativeMajorityRead": False, "$_requestResumeToken": False,
+            "$_resumeAfter": {}}
+    for name, fields in (("aggregate", aggregate), ("find", find)):
+        m = Model("stable-unstable-" + name, "api_fields_" + name)
+        m.issue({"insert": m.collection, "documents": [{"_id": 1, "a": 1}]})
+        request = {name: m.collection}
+        if name == "aggregate":
+            request.update(pipeline=[], cursor={})
+        for key, value in fields.items():
+            body = {**request, **STRICT, key: value, "$db": m.database}
+            m.steps.append(Step(("wire.frame", "wire.body", "api.field"), body, error("api.strict")))
+        m.issue({"find": m.collection, "filter": {}})
+        yield m.finish()
+
+
+def bulk_v1():
+    from .bulk import Bulk
+    for sequences in (False, True):
+        m = Bulk("stable_bulk_" + ("sequences" if sequences else "inline"))
+        ops = [{"insert": 0, "document": {"_id": 1, "n": 0}}, {"insert": 1, "document": {"_id": 2}},
+               {"update": 0, "filter": {"_id": 1}, "updateMods": {"$inc": {"n": 1}}},
+               {"delete": 1, "filter": {"_id": 2}, "multi": False}]
+        m.issue(ops, ordered=True, sequences=sequences, errors_only=False)
+        call = m.steps.pop()
+        body = {**call.request, **STRICT, "apiDeprecationErrors": True}
+        forbidden = {**body, "bypassEmptyTsReplacement": False}
+        rules = ("wire.frame", "wire.body", "api.bulk_unstable")
+        m.steps.append(Step(rules, forbidden, error("api.strict"), call.sequence))
+        m.steps.append(replace(call, request=body, rules=(*call.rules, "api.bulk")))
+        yield m.finish()

@@ -221,6 +221,15 @@ def markdown(report):
                       for key, c in sorted(data["profiles"].items())))
     yield "### Source questions"
     yield ""
+    audit = report["reviewLedger"]
+    yield (f"Of {audit['opened']} original questions, {len(audit['decisions'])} have "
+           f"[recorded decisions](reviews.json) and {len(audit['remaining'])} remain open. "
+           f"{len(audit['additional'])} new questions are open. A decision identifies the applicable "
+           "rule. Its live result is recorded separately.")
+    yield ""
+    for key, record in sorted(report["publishedChecks"].items()):
+        yield (f"- `{key}` has {record['witnesses']} independent public checks alongside "
+               f"`{record['against']}`. {audit['decisions'][key]['reason']}")
     for key, review in sorted(report["sourceReviews"].items()):
         unit = "check" if review["witnesses"] == 1 else "checks"
         yield f"- `{key}` has {review['witnesses']} {unit} under review. {review['reason']}"

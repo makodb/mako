@@ -793,7 +793,16 @@ def run(args):
         raise RuntimeError("harness changed during the run")
     print(f"{args.target} {report['passedHistories']}/{len(scheduled)} histories, "
           f"{report['passedSteps']}/{report['steps']} steps in {report['secondsIncludingStartup']} s")
-    reviews = report["sourceReviews"]
+    import review_ledger
+    registry = contract.rulebook()
+    review_ledger.audit(registry)
+    reviews, published = review_ledger.split(report["sourceReviews"], registry)
+    report["sourceReviews"] = reviews
+    report["publishedChecks"] = published
+    different = [p for p in published if not p["matched"]]
+    if published:
+        print(f"Public requirements matched {len(published) - len(different)}/{len(published)} "
+              "independent checks alongside release requirements.")
     examples = example_verdict(scheduled, report)
     if examples:
         report["publishedExampleVerdict"] = examples
@@ -804,7 +813,8 @@ def run(args):
             if not result["matched"]:
                 print(f"Permitted API result differs from {result['suite']}#{result['path']}.")
     report["verdict"] = ("failed" if report["failures"] else
-                         "source-review" if reviews or mandatory_reviews or examples == "different" else "passed")
+                         "source-review" if reviews or mandatory_reviews or examples == "different" else
+                         "public-difference" if different else "passed")
     for key in mandatory_reviews:
         print(f"Mandatory rule {key} remains under source review. No clean verdict.")
     for rule in sorted({entry["rule"] for entry in reviews}):
@@ -814,5 +824,5 @@ def run(args):
     record(report)
     if report["failures"]:
         raise SystemExit(1)
-    if report["verdict"] == "source-review":
+    if report["verdict"] in ("source-review", "public-difference"):
         raise SystemExit(3)

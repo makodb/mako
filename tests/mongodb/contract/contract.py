@@ -1396,8 +1396,10 @@ def validate(plans, rules, layer="wire"):
                 rule = rules[key]
                 if "witness" in rule:
                     raise ValueError(f"driver-model obligation in a deployment plan {key}")
-                if bool(rule.get("sourceReview")) != bool(review and review.rule == key):
+                if bool(rule.get("sourceReview") or rule.get("publishedAgainst")) != bool(review and review.rule == key):
                     raise ValueError(f"unregistered source review in {plan.name} for {key}")
+                if "publishedAgainst" in rule and rule["publishedAgainst"] not in step.rules:
+                    raise ValueError(f"missing comparison obligation for {key} in {plan.name}")
                 if rule["commands"] and step.command not in rule["commands"]:
                     raise ValueError(f"{plan.name} uses {key} on {step.command}")
                 if (rule["layer"] == "client") != (layer == "client"):
@@ -2698,6 +2700,7 @@ def mandatory_reviews(plans, registry):
 
 def coverage(details=False, command=None):
     import declaration_coverage
+    import review_ledger
     plans = compile_plans("all")
     field_stats, entries = ledger.options(plans, command)
     if command is not None or details:
@@ -2729,8 +2732,11 @@ def coverage(details=False, command=None):
               "deploymentHistories": dict(Counter(plan.profile for plan in plans)),
               "operatorPagesCited": sum(bool(ids) for ids in operators.values()),
               "mandatoryReviews": mandatory_reviews(plans, registry),
+              "reviewLedger": review_ledger.audit(registry),
               "sourceReviews": {key: {"witnesses": n, "reason": registry[key]["sourceReview"]}
-                                for key, n in reviews.items()},
+                                for key, n in reviews.items() if "sourceReview" in registry[key]},
+              "publishedChecks": {key: {"witnesses": n, "against": registry[key]["publishedAgainst"]}
+                                  for key, n in reviews.items() if "publishedAgainst" in registry[key]},
               "generated": {"histories": len(plans), "steps": len(steps),
                             "shellCalls": sum(type(s) is shard_analysis.Analyze for s in steps),
                             "legacyHandshakes": sum(type(s) is legacy_hello.Greeting for s in steps),
