@@ -76,6 +76,7 @@ from mongo80 import status_options
 from mongo80 import identity_options
 from mongo80 import collection_management, index_conversion
 from mongo80 import restricted_admin
+from mongo80 import bucket_rewrites
 from mongo80 import supplied
 from mongo80 import version_phases
 from mongo80 import shard_streams
@@ -1374,7 +1375,8 @@ def validate(plans, rules, layer="wire"):
                     or not marked and not plan.name.startswith("prepared_")
                     and plan.name != replica.ROUTER_INIT and step.command != "shardingState"
                     and plan not in (routing_admin.refresh("member", True), routing_admin.cleanup(),
-                                     routing_admin.cleanup_ordinary())):
+                                     routing_admin.cleanup_ordinary())
+                    and plan not in bucket_rewrites.histories()):
                 raise ValueError("invalid config member request")
             if layer == "client" and "clientSlot" in step.request:
                 slot = step.request["clientSlot"]
@@ -2112,6 +2114,8 @@ def _suites():
     plans.extend(identity_wire)
     plans.extend(numbered_wire)
     plans.extend(restricted_admin_wire)
+    bucket_rewrites_wire = list(bucket_rewrites.histories())
+    plans.extend(bucket_rewrites_wire)
     supplied_wire = list(supplied.histories())
     plans.extend(supplied_wire)
     version_phases_wire = list(version_phases.histories())
@@ -2759,6 +2763,7 @@ def _suites():
             "identity-options": [*identity_options_wire, *identity_options_clients],
             "index-conversion": [*index_conversion_wire, *index_conversion_clients, converted_restart],
             "restricted-admin": [*restricted_admin_wire, *restricted_admin_clients],
+            bucket_rewrites.SUITE: bucket_rewrites_wire,
             supplied.SUITE: supplied_wire,
             version_phases.SUITE: version_phases_wire,
             shard_streams.SUITE: shard_streams_wire,

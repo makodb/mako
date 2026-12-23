@@ -168,6 +168,7 @@ def command_line():
                                           "identity-options",
                                           "index-conversion",
                                           "restricted-admin",
+                                          "bucket-rewrites",
                                           "supplied-upserts",
                                           "version-phases",
                                           "shard-streams",
