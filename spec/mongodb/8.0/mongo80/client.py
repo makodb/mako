@@ -3,7 +3,7 @@
 from dataclasses import dataclass, replace
 
 from .histories import seed
-from .terms import Bag, Bind, Contains, IfPresent, Kind, Long, Number, Ref, Sample, SourceReview, require
+from .terms import Bag, Bind, CarryRows, Contains, IfPresent, Kind, Long, Number, Ref, Sample, SourceReview, require
 from . import aggregation, catalog, collation, geo_near, query, reads, writes
 
 
@@ -248,7 +248,7 @@ class Client:
                                     sources=sources, indexes=self.catalog.indexes)
         commands = [command]
         if size := opts.get("batchSize"):
-            require(type(rows) is not Sample, "single default batch for sampled rows")
+            require(type(rows) not in (CarryRows, Sample), "single default batch for unordered carry or samples")
             length = len(rows.members) if type(rows) is Bag else len(rows)
             require(not length or length % size, "undetermined final getMore")
             command["cursor"]["batchSize"] = size

@@ -145,6 +145,10 @@
         "client.fault_commit"
       ]
     },
+    "client.occupied": {
+      "kind": "requirement",
+      "reason": "Release examples and the manual use a single copy of every occupied grid position. A generated second copy still violates the contract even when it has no original ID. Keep wire and C checks mandatory."
+    },
     "client.pool_election": {
       "kind": "release",
       "reason": "The 8.0 manual prescribes a longer stepdown than catch-up. Both the C driver fixture and the 8.0.38 majority test explicitly expect equal periods to succeed with caught-up electable secondaries. Check the longer schedule too and reject a catch-up period exceeding stepdown.",
@@ -161,11 +165,23 @@
         "voter.period"
       ]
     },
+    "client.quantile_maximum": {
+      "kind": "requirement",
+      "reason": "Both the published accumulator case and digest unit test require the actual maximum at one. A positive value above the greatest observation of a nonpositive group is outside that definition. Retain both mandatory checks."
+    },
     "client.router_map": {
       "kind": "requirement",
       "reason": "The field name restriction applies even if two roles have identical mappings. Retain the unique-name requirement and flag every duplicate. Validate the exact graph independently on all original name and value pairs, without converting repeated names to a dictionary.",
       "related": [
         "client.router_addresses"
+      ]
+    },
+    "client.single_deviation": {
+      "kind": "release",
+      "reason": "Check the typed removable window vector in a monitored C cursor, including a second batch. Keep the published double comparison as a separate full row check.",
+      "related": [
+        "client.removable_zero",
+        "window.removable_zero"
       ]
     },
     "client.uri_exception_canonical": {
@@ -248,6 +264,26 @@
       "related": [
         "placement.status"
       ]
+    },
+    "gaps.carry_order": {
+      "kind": "release",
+      "reason": "The release translates a carry-only fill directly to a window with no sort. Check the input order with and without an explicit preceding sort, and continue to require sortBy for linear fill.",
+      "related": [
+        "gaps.incoming",
+        "gaps.order"
+      ]
+    },
+    "gaps.empty_target": {
+      "kind": "interpretation",
+      "reason": "The strict declaration makes both instructions optional. Interpret an empty specification as contributing no assignment. Test the public rejection separately on empty-only and mixed output.",
+      "related": [
+        "gaps.no_instruction",
+        "gaps.target"
+      ]
+    },
+    "gaps.occupied": {
+      "kind": "requirement",
+      "reason": "Release examples and the manual use a single copy of every occupied grid position. A generated second copy still violates the contract even when it has no original ID. Keep wire and C checks mandatory."
     },
     "jumbo.size": {
       "kind": "release",
@@ -336,6 +372,10 @@
       "related": [
         "placement.status"
       ]
+    },
+    "quantile.maximum": {
+      "kind": "requirement",
+      "reason": "Both the published accumulator case and digest unit test require the actual maximum at one. A positive value above the greatest observation of a nonpositive group is outside that definition. Retain both mandatory checks."
     },
     "route.map": {
       "kind": "requirement",
@@ -460,6 +500,24 @@
       "related": [
         "view.closed",
         "view.single"
+      ]
+    },
+    "window.covariance_single": {
+      "kind": "release",
+      "reason": "The window tests and worked example require numeric zero for a single population pair and null for the sample. Retain the shared note's null prediction for the population as a separate check.",
+      "related": [
+        "window.covariancepop",
+        "window.covariancesamp"
+      ]
+    },
+    "window.single_deviation": {
+      "kind": "release",
+      "reason": "The removable accumulator asserts int32 zeros in its typed test vectors while the classic test uses a double. Keep the double comparison and isolate both plans with runtime controls and explain.",
+      "related": [
+        "window.removable_zero",
+        "window.classic_zero",
+        "window.engine",
+        "window.engine_plan"
       ]
     }
   }

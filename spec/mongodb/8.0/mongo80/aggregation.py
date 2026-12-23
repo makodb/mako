@@ -8,7 +8,7 @@ from . import fusion
 from .expressions import MISSING, bindings, path, truth, value
 from .query import fields, nat, order, simple
 from .reshape import transform
-from .terms import Bag, Long, require
+from .terms import Bag, CarryRows, Long, require
 
 
 def options(opts):
@@ -155,8 +155,14 @@ def pipeline(rows, stages, rules, let=None, mode=None, *, scope=None, ordered=Fa
         elif name == "$redact":
             rows = redaction.apply(rows, arg, rules, scope)
         elif name in ("$fill", "$densify"):
-            operation = gaps.fill if name == "$fill" else gaps.densify
-            rows = operation(rows, arg, rules, scope)
+            if name == "$fill":
+                rows = gaps.fill(rows, arg, rules, scope, ordered=ordered)
+                if type(rows) is CarryRows:
+                    require(position + 1 == len(stages), "unordered carry must be terminal")
+                    rules.add("stage.fill")
+                    return rows
+            else:
+                rows = gaps.densify(rows, arg, rules, scope)
             ordered = False
         elif name == "$setWindowFields":
             rows = windows.apply(rows, arg, rules, scope)

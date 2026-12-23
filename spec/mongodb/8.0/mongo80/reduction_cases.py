@@ -2,11 +2,11 @@
 
 from dataclasses import replace
 
-from .aggregate_cases import run
+from .aggregate_cases import published, run
 from .array_cases import project
-from .client import Client
+from .client import Client, ComparedCall
 from .conversion_cases import docs
-from .terms import Long, Millis, ObjectId, Timestamp
+from .terms import Contains, Elements, Kind, Long, Millis, Number, ObjectId, Step, Timestamp, WindowExecution, ok
 from .window_cases import ordered, stage
 
 
@@ -69,6 +69,46 @@ def sliding():
                          {"_id": 1}))
 
 
+def manual_rows():
+    """Independently evaluate the two bounded document frames in the published double type."""
+    numeric = (int, Long, float)
+    previous, output = {}, []
+    for row in groups():
+        key, current = row["part"], row.get("p")
+        prior = previous.get(key)
+        values = [x for x in (prior, current) if type(x) in numeric]
+        adjacent = abs(values[0] - values[-1]) / 2 if values else None
+        output.append({**row, "adjacent": adjacent, "prior": 0.0 if type(prior) in numeric else None})
+        previous[key] = current
+    return output
+
+
+def engine_controls():
+    key = "internalQueryFrameworkControl"
+    wire = ("wire.frame", "wire.body")
+    for control in ("forceClassicEngine", "trySbeEngine"):
+        h = run("window_" + control, groups(), [sliding()])
+        insert, query, read = h.steps
+        set_mode = Step((*wire, "window.engine"), {"setParameter": 1, key: control, "$db": "admin"}, ok())
+        verify = Step((*wire, "window.engine"), {"getParameter": 1, key: 1, "$db": "admin"}, ok(**{key: control}))
+        body = dict(query.request)
+        db = body.pop("$db")
+        if control == "forceClassicEngine":
+            exported = Contains({"$_internalSetWindowFields": Contains({"output": Contains(
+                {"adjacent": Kind.DOCUMENT, "prior": Kind.DOCUMENT})}), "nReturned": Number(len(groups()), True)})
+            plan = ok(stages=Elements(Kind.DOCUMENT, 1, some=exported))
+            classic = ok(cursor=Contains({"id": Long(0), "ns": db + "." + body["aggregate"],
+                                          "firstBatch": manual_rows()}))
+            rules = tuple("window.classic_zero" if rule == "window.removable_zero" else rule for rule in query.rules)
+            query = replace(query, rules=rules, expect=classic)
+        else:
+            plan = ok(executionStats=Contains({"nReturned": Number(len(groups()), True),
+                                               "executionStages": WindowExecution(len(groups()))}))
+            query = published(h, "window.single_deviation", manual_rows()).steps[1]
+        explain = Step((*wire, "window.engine_plan"), {"explain": body, "verbosity": "executionStats", "$db": db}, plan)
+        yield replace(h, steps=(insert, set_mode, verify, explain, query, read))
+
+
 def histories():
     yield run("array_totals", totals(), [sums()])
     yield run("array_extremes", extremes(), [edges()])
@@ -85,7 +125,8 @@ def histories():
                 sample={"$stdDevSamp": ["$v", {"$add": ["$v", 4]}, {"$add": ["$v", 2]}, None]})])
     yield run("group_std", groups(), [grouped()])
     yield run("window_std", groups(), [window()])
-    yield run("window_std_single", groups(), [sliding()])
+    yield published(run("window_std_single", groups(), [sliding()]), "window.single_deviation", manual_rows())
+    yield from engine_controls()
 
 
 def clients():
@@ -100,4 +141,6 @@ def clients():
     c.insert(groups(), many=True)
     c.aggregate(sliding(), batchSize=5)
     h = c.finish()
-    yield replace(h, steps=(h.steps[0], replace(h.steps[1], rules=(*h.steps[1].rules, "client.single_deviation"))))
+    call = replace(h.steps[1], rules=(*h.steps[1].rules, "client.removable_zero"))
+    yield replace(h, steps=(h.steps[0], ComparedCall.alongside(
+        call, "client.single_deviation", Contains({"rows": manual_rows()}))))

@@ -1,10 +1,8 @@
 """Partition-local covariance, rates, area, smoothing and observation gaps."""
 
-from dataclasses import replace
-
-from .aggregate_cases import run
+from .aggregate_cases import published, run
 from .client import Client
-from .terms import Contains, Long, Millis, OneOf, SourceReview, ok
+from .terms import Millis
 from .window_cases import ordered, stage
 
 
@@ -24,12 +22,7 @@ def singleton():
     row = {"_id": 1, "x": 2, "y": 3}
     pipeline = ordered(stage({"p": {"$covariancePop": ["$x", "$y"]}}, {"_id": 1}, partition=False))
     h = run("one_covariance", [row], [pipeline])
-    setup, step, read = h.steps
-    other = ok(cursor=Contains({"id": Long(0), "ns": read.expect.fields["cursor"].fields["ns"],
-                                "firstBatch": [{**row, "p": None}]}))
-    step = replace(step, review=SourceReview("window.covariance_single", other),
-                   expect=OneOf((step.expect, other)))
-    return replace(h, steps=(setup, step, read))
+    return published(h, "window.covariance_single", [{**row, "p": None}])
 
 
 def samples(scale=60000):

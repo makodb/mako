@@ -132,7 +132,8 @@ def compute(rows, pos, keys, spec, sort, rules, scope):
     if op == "$stdDevPop" and window.get("documents", ["unbounded"])[0] != "unbounded":
         values = [value(arg, member, rules, scope) for member in members]
         if sum(type(x) in NUMBERS for x in values) == 1:
-            rules.add("window.single_deviation")
+            rules.add("window.removable_zero")
+            return 0
         return reduce_values(op, values)
     return fold(members, {op: arg}, bool(sort), rules, scope, role="window")
 

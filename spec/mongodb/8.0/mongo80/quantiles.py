@@ -36,7 +36,8 @@ def calculate(name, ps, values, approximate=False):
     numbers = sorted(v for v in values if type(v) in NUMBERS)
     require(numbers and all(abs(v) <= 2**50 for v in numbers), "nonempty bounded numeric sample")
     constant = numbers[0] == numbers[-1]
-    require(not approximate or constant, "no exact claim for nonconstant t-digest results")
+    require(not approximate or constant or all(p in (0, 1) for p in ps),
+            "only endpoints are exact for nonconstant t-digest inputs")
     answers = []
     for p in ps:
         top, bottom = p.as_integer_ratio()

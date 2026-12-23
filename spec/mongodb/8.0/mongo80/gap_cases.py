@@ -2,10 +2,10 @@
 
 from dataclasses import replace
 
-from .aggregate_cases import run
+from .aggregate_cases import published, run
 from .client import Client
 from .series_cases import gaps
-from .terms import Millis
+from .terms import Millis, fail
 
 
 SORT = {"$sort": {"_id": 1}}
@@ -71,9 +71,17 @@ def histories():
     yield run("fill_fields", [{**r, "b": False if r["_id"] == 1 else None, "s": "fixed"} for r in gaps()], [
         [fill({"v": LINEAR, "b": CARRY, "c": {"value": 0}}, sortBy={"x": 1},
               partitionByFields=["part", "s"]), SORT]])
-    yield run("fill_order", gaps(), [[fill({"v": how})] for how in (LINEAR, CARRY)])
-    yield run("fill_target", gaps(), [[fill({"v": spec}, sortBy={"x": 1})]
-              for spec in ({"method": "unknown"}, {"method": "locf", "value": 0}, {})])
+    h = run("fill_order", gaps(), [[fill({"v": how})] for how in (LINEAR, CARRY)])
+    yield published(h, "gaps.carry_order", fail(), 2)
+    for tag, direction in (("forward", 1), ("reverse", -1)):
+        h = run("fill_input_" + tag, gaps(), [
+            [{"$sort": {"_id": direction}}, fill({"v": CARRY}), SORT]])
+        yield published(h, "gaps.carry_order", fail())
+    h = run("fill_target", gaps(), [[fill({"v": spec}, sortBy={"x": 1})]
+            for spec in ({"method": "unknown"}, {"method": "locf", "value": 0}, {})])
+    yield published(h, "gaps.empty_target", fail(), 3)
+    h = run("fill_mixed_target", samples(), [[fill({"kind": {}, "count": {"value": 4}}), SORT]])
+    yield published(h, "gaps.empty_target", fail())
     yield run("fill_partition", gaps(), [[fill({"v": {"value": 3}}, partitionByFields=["part"], partitionBy="$part")],
               *[[fill({"v": {"value": 1}}, partitionByFields=[key])] for key in ("$part", 3)]])
     yield run("fill_duplicates", gaps(), [method("x", LINEAR),
@@ -84,6 +92,8 @@ def histories():
         [densify("full", keys=())], [densify([-1, 8], step=2, keys=())]])
     yield run("dense_scope", readings(), [[densify()], [densify([1, 4])], boundaries(), combined()])
     yield run("dense_occupied", readings(), [full()])
+    controls = [{"_id": i, "p": p, "x": x} for i, (p, x) in enumerate([(0, 0), (1, 0), (2, 10)], 1)]
+    yield run("dense_three_partitions", controls, [full()])
     yield run("dense_first", readings()[:1] + readings()[2:], [[densify("full", step=2)]])
     yield run("dense_off_axis", [{"_id": i, "p": p, "x": x} for i, (p, x) in enumerate([
         (1, 600), (1, 750), (1, 950), (2, 1250), (2, 1700)], 1)],

@@ -4,7 +4,7 @@ from . import series
 from .date_math import WIDTH
 from .expressions import ExpressionFailure, MISSING, value
 from .query import fields, simple
-from .terms import Millis, require
+from .terms import CarryRows, Millis, require
 
 
 def partition_fields(options):
@@ -37,7 +37,7 @@ def coordinate(item):
     return item
 
 
-def fill(rows, arg, rules, scope):
+def fill(rows, arg, rules, scope, *, ordered=False):
     fields(arg, ["output"], ["sortBy", "partitionBy", "partitionByFields"])
     if "partitionBy" in arg and "partitionByFields" in arg:
         raise ExpressionFailure("gaps.partition_mode")
@@ -45,19 +45,28 @@ def fill(rows, arg, rules, scope):
     sort = arg.get("sortBy", {})
     output = arg["output"]
     require(type(output) is dict and output and type(sort) is dict, "output and sort documents")
-    linear = False
+    linear, unsorted = False, False
     for name, spec in output.items():
         simple(name)
         require(name not in keys and name not in sort, "stable sort and partition fields")
         fields(spec, [], ["value", "method"])
         if not spec:
-            raise ExpressionFailure("gaps.empty_target")
+            rules.add("gaps.no_instruction")
+            continue
         if len(spec) != 1 or "method" in spec and spec["method"] not in ("linear", "locf"):
             raise ExpressionFailure("gaps.target")
         if "method" in spec:
             if not sort:
-                raise ExpressionFailure("gaps.carry_order" if spec["method"] == "locf" else "gaps.order")
+                if spec["method"] == "linear":
+                    raise ExpressionFailure("gaps.order")
+                unsorted = True
+                rules.add("gaps.incoming")
             linear |= spec["method"] == "linear"
+    if unsorted and not ordered:
+        require(len(output) == 1 and not keys and "partitionBy" not in arg, "one unordered carry operation")
+        return CarryRows(rows, next(iter(output)))
+    if not any(output.values()):
+        return [r.copy() for r in rows]
     if linear and len(sort) != 1:
         raise ExpressionFailure("gaps.linear_key")
     require(len(sort) <= 1 and all(type(n) is int and n in (-1, 1) for n in sort.values()), "one sort key")
@@ -80,6 +89,8 @@ def fill(rows, arg, rules, scope):
         for i, row in enumerate(group):
             new = row.copy()
             for key, spec in output.items():
+                if not spec:
+                    continue
                 if "method" in spec:
                     rules.add("gaps." + spec["method"])
                 if not series.absent(row.get(key, MISSING)):

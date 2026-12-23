@@ -3,7 +3,7 @@
 from dataclasses import replace
 
 from .model import Model
-from .terms import Contains, Long, SourceReview, ok, require
+from .terms import Contains, Long, SourceReview, ok, require, same_pattern
 
 
 def run(name, documents, pipelines):
@@ -23,7 +23,8 @@ def published(history, rule, comparison, index=1):
     if type(comparison) is list:
         ns = attempt.request["$db"] + "." + attempt.request["aggregate"]
         comparison = ok(cursor=Contains({"id": Long(0), "ns": ns, "firstBatch": comparison}))
-    require(type(comparison) is Contains and comparison != attempt.expect, "distinct published reply")
+    require(type(comparison) is Contains and not same_pattern(comparison, attempt.expect),
+            f"distinct published reply for {rule}")
     step = replace(attempt, review=SourceReview(rule, comparison))
     return replace(history, steps=(*history.steps[:index], step, *history.steps[index + 1:]))
 

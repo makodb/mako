@@ -47,6 +47,9 @@ def histories():
     yield run("percentile_group", constants(), [grouped()])
     yield run("percentile_group_zero", [{"_id": i, "part": 1, "v": 0} for i in range(2)], [grouped()])
     yield run("percentile_group_inner", constants(), [grouped([0.9, 0.2, 0, 0.5, 0.2])])
+    for tag, values in (("positive", (10, 5, 27)), ("negative", (-10, -5, -27)), ("zero", (-10, -5, 0))):
+        ends = {"$percentile": {"input": "$v", "method": "approximate", "p": [1, 0, 1]}}
+        yield run("percentile_edges_" + tag, docs(*values), [[{"$group": {"_id": None, "ends": ends}}]])
     yield run("percentile_window", samples(), [window()])
     yield run("percentile_rolling", constants(), [
         ordered(stage({k: {**v, "window": {kind: [-4, 0]}} for k, v in operands("$v").items()},

@@ -8,7 +8,7 @@ from .catalog import Catalog
 from .expressions import ExpressionFailure
 from .query import fields, nat, simple
 from .terms import Bag, Bind, CatalogPage, Contains, History, Kind, Long, NamespaceIn, Number, Ref, Sample, Step
-from .terms import Scores, fail, ok, require
+from .terms import CarryRows, Scores, fail, ok, require
 
 
 @dataclass
@@ -309,7 +309,7 @@ class Model:
         return ok(cursor=Contains({"id": cursor_id, "ns": ns, field: batch})), handle
 
     def _batch(self, state, rows, size, single, field_name, rules, previous=None):
-        if type(rows) in (Bag, Sample, Scores):
+        if type(rows) in (Bag, CarryRows, Sample, Scores):
             maximum = len(rows.population) if type(rows) is Sample else len(rows.members)
             require(size > maximum, "unordered result must fit one batch")
             rules.update(("cursor.reply", "cursor.end"))

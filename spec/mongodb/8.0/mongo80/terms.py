@@ -1,6 +1,6 @@
 """Typed observations, constrained variation and per-history opaque handles."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, fields, is_dataclass
 from enum import Enum
 from math import isfinite, isnan
 from typing import Any
@@ -569,6 +569,25 @@ class Bag:
 
 
 @dataclass(frozen=True)
+class WindowExecution:
+    """Follow executed stages only. Rejected plans and user documents are not evidence."""
+    returned: int
+
+
+@dataclass(frozen=True)
+class CarryRows:
+    """A single forward fill whose input order is not prescribed."""
+    members: list
+    field: str
+
+    def __post_init__(self):
+        require(type(self.members) is list and all(type(r) is dict and type(r.get("_id")) is int
+                                                   for r in self.members) and
+                len({r["_id"] for r in self.members}) == len(self.members), "distinct int32 input IDs")
+        require(type(self.field) is str and self.field and self.field != "_id", "one carry-forward field")
+
+
+@dataclass(frozen=True)
 class Scores:
     """Every matching row, ordered by a projected relevance score."""
     members: list
@@ -674,6 +693,14 @@ def resolve(value, bindings):
 
 
 def _match(pattern, value, env, path):
+    if type(pattern) is WindowExecution:
+        _match(Contains({"stage": Kind.NONEMPTY, "nReturned": Number(pattern.returned, True)}), value, env, path)
+        current = value
+        while type(current) is dict and type(current.get("stage")) is str:
+            if current["stage"] == "window":
+                return _match(Number(pattern.returned, True), current.get("nReturned"), env, path + ".window")
+            current = current.get("inputStage")
+        raise Violation(f"{path} missing an executed slot-based window stage")
     if type(pattern) is OrderedDocument:
         if type(value) is not dict or list(value) != list(pattern.fields):
             raise Violation(f"{path} expected key order {list(pattern.fields)}")
@@ -1081,6 +1108,20 @@ def _match(pattern, value, env, path):
         if sorted((pattern.counts[k] for k in seen), reverse=True) != top:
             raise Violation(f"{path} omitted a more frequent value")
         return
+    elif type(pattern) is CarryRows and type(value) is list:
+        source = {row["_id"]: row for row in pattern.members}
+        carried = None
+        for index, actual in enumerate(value):
+            key = actual.get("_id") if type(actual) is dict else None
+            if type(key) is not int or key not in source:
+                raise Violation(f"{path}[{index}] invalid or repeated fill ID")
+            original = source.pop(key)
+            if original.get(pattern.field) is not None:
+                carried = original[pattern.field]
+            _match({**original, pattern.field: carried}, actual, env, f"{path}[{index}]")
+        if source:
+            raise Violation(f"{path} missing {len(source)} original fill rows")
+        return
     elif type(pattern) is Sample and type(value) is list:
         if pattern.count is not None and len(value) != pattern.count:
             raise Violation(f"{path} expected {pattern.count} sampled documents")
@@ -1125,6 +1166,19 @@ def _match(pattern, value, env, path):
     elif type(pattern) is type(value) and pattern == value:
         return
     raise Violation(f"{path} expected {pattern!r}, got {type(value).__name__} {value!r}")
+
+
+def same_pattern(left, right):
+    """Structural equality of predicates, keeping numeric widths and BSON field order."""
+    if type(left) is not type(right):
+        return False
+    if is_dataclass(left):
+        return all(same_pattern(getattr(left, f.name), getattr(right, f.name)) for f in fields(left))
+    if type(left) is dict:
+        return same_pattern(tuple(left.items()), tuple(right.items()))
+    if type(left) in (tuple, list):
+        return len(left) == len(right) and all(same_pattern(a, b) for a, b in zip(left, right))
+    return left == right
 
 
 def check(pattern: Any, value: Any, bindings: dict, path="reply"):

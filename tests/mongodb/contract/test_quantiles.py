@@ -40,8 +40,13 @@ class QuantileTests(unittest.TestCase):
             with self.assertRaises(Violation):
                 check(answer, [x + 1, x], {})
         plans = contract.compile_plans("quantiles")
-        self.assertEqual(set(contract.mandatory_reviews(plans, contract.rulebook())),
-                         {"quantile.maximum", "client.quantile_maximum"})
+        keys = {r for h in plans for s in h.steps for r in s.rules}
+        self.assertTrue({"quantile.maximum", "client.quantile_maximum"} <= keys)
+        for x in (0, -5, 27):
+            ends = quantiles.calculate("$percentile", [1, 0, 1], [x, -27, -6], approximate=True)
+            check(ends, [x, -27, x], {})
+            with self.assertRaises(Violation):
+                check(ends, [2.2250738585072014e-308, -27, x], {})
 
     def test_approximate_and_interpolation_domains_stay_distinct(self):
         with self.assertRaisesRegex(Unsupported, "nonconstant"):

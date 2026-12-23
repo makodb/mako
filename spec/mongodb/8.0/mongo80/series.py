@@ -65,7 +65,7 @@ def covariance(op, pairs):
     if n <= int(sample):
         return None
     if n == 1:
-        require(len(pairs) == 1, "isolated population singleton review")
+        require(len(pairs) == 1, "isolated population singleton")
         return Number(0)
     a, b = zip(*usable)
     numerator = n * sum(x * y for x, y in usable) - sum(a) * sum(b)

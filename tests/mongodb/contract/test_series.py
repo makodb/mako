@@ -19,7 +19,7 @@ class SeriesTests(unittest.TestCase):
         check(out[1]["s"], -6.0, {})
         self.assertTrue(all(r["one"] is None for r in out))
 
-    def test_single_covariance_question_is_limited_to_two_answers(self):
+    def test_population_singleton_is_zero_and_the_shared_null_note_is_separate(self):
         setup, question, _ = cases.singleton().steps
         row = setup.request["documents"][0]
         cursor = question.review.expect.fields["cursor"].fields
@@ -27,12 +27,12 @@ class SeriesTests(unittest.TestCase):
         def response(p):
             return {"ok": 1, "cursor": {"id": Long(0), "ns": cursor["ns"], "firstBatch": [{**row, "p": p}]}}
 
-        for answer in (None, 0, 0.0):
+        for answer in (0, 0.0):
             check(question.expect, response(answer), {})
         check(question.review.expect, response(None), {})
         with self.assertRaises(Violation):
             check(question.review.expect, response(0), {})
-        for answer in (False, 1, -1, "0"):
+        for answer in (None, False, 1, -1, "0"):
             with self.assertRaises(Violation):
                 check(question.expect, response(answer), {})
 

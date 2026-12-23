@@ -18,10 +18,28 @@ class GapTests(unittest.TestCase):
             with self.assertRaises(Violation):
                 check(rows, rows + [{"p": 2, "x": 2}], {})
 
-    def test_carry_requires_a_sort_and_a_target_needs_one_instruction(self):
-        for spec, rule in ((cases.CARRY, "carry_order"), (cases.LINEAR, "order"), ({}, "empty_target")):
-            with self.assertRaisesRegex(ExpressionFailure, "gaps." + rule):
-                pipeline(cases.gaps(), [cases.fill({"v": spec})], set())
+    def test_carry_without_sort_follows_the_incoming_order_and_preserves_each_id(self):
+        source = [{"_id": 1, "v": 0}, {"_id": 2}, {"_id": 3, "v": False}, {"_id": 4, "v": None}]
+        stage = cases.fill({"v": cases.CARRY})
+        expected = pipeline(source, [stage], set())
+        forward = [source[0], {"_id": 2, "v": 0}, source[2], {"_id": 4, "v": False}]
+        backward = [source[-1], source[2], {"_id": 2, "v": False}, source[0]]
+        check(expected, forward, {})
+        check(expected, backward, {})
+        for invalid in (forward[:-1], forward * 2, [*forward[:3], {"_id": 4, "v": 0}],
+                        [source[2], *forward[1:]], [*backward[:2], source[1], source[0]]):
+            with self.assertRaises(Violation):
+                check(expected, invalid, {})
+        fixed = pipeline(source, [{"$sort": {"_id": 1}}, stage, cases.SORT], set())
+        check(fixed, forward, {})
+        with self.assertRaises(Violation):
+            check(fixed, backward, {})
+        with self.assertRaisesRegex(ExpressionFailure, "gaps.order"):
+            pipeline(source, [cases.fill({"v": cases.LINEAR})], set())
+        unchanged = pipeline(source, [cases.fill({"v": {}}), cases.SORT], set())
+        check(unchanged, source, {})
+        with self.assertRaises(Violation):
+            check(unchanged, forward, {})
 
     def test_explicit_bounds_are_half_open_and_original_rows_are_preserved(self):
         data = [{"_id": 1, "p": 1, "x": -2}, {"_id": 2, "p": 1, "x": 2},

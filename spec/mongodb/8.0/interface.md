@@ -4554,10 +4554,23 @@ values in one expression, group or window. For `n` observations set
 `y = 2x` and `S = n * sum(y²) - sum(y)²`. The population variance is
 `S / (4n²)` and the sample variance is `S / (4n(n-1))`. A single
 observation has zero population deviation and null sample deviation.
-Check the root as a BSON double only if the exact rational identity
-holds. The [cases](mongo80/reduction_cases.py) use bounded integer
-and half-integer data. Decimal reductions, inexact roots, nonfinite
-inputs and general array ordering remain open.
+For the removable singleton the [slot-based accumulator tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/exec/sbe/expressions/sbe_removable_stddev_test.cpp#L135-L161)
+give the zero an int32 tag. Require the typed result in the bounded
+frame and the monitored C cursor, including on the second batch.
+Score the manual's double prediction on every row separately. The
+[classic test](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/pipeline/window_function/window_function_std_dev_test.cpp#L72-L86)
+reads a double. Require the double in a separate controlled classic
+case. Keep double precision for the ordinary numeric roots when the
+rational identity holds exactly.
+
+The [controls](mongo80/reduction_cases.py) set and read back the
+[engine setting](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/query/query_knobs.idl#L45-L58)
+in a fresh process. Explain the same pipeline with execution statistics.
+Require the internal window stage for the forced classic plan, and an
+executed `window` node for the slot-based control. Check the row counts.
+A configuration value alone gives no evidence of plan selection.
+Decimal reductions, inexact roots, nonfinite inputs and general array
+ordering remain open.
 
 ### Medians and percentiles
 
@@ -4576,12 +4589,14 @@ windows with `n` observations, check endpoints and quartiles when
 [score inventory](inventory/scores.jsonl) checks the two worked
 examples for the same five students. In groups, the
 [approximate algorithm](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/percentile/)
-allows variation. Only check constant distributions, where every
-probability selects the common value. Require this invariant at the
-upper endpoint even for negative and zero samples. This interpretation
-of the [definition](https://www.mongodb.com/docs/v8.0/reference/glossary/#std-term-percentile)
-remains under mandatory source review. Compare numeric values without
-requiring a particular BSON numeric width. The
+allows variation. For constant distributions every probability selects
+the common value. Also require the true minimum and maximum at endpoints
+zero and one, including on nonconstant groups. This follows the
+[accumulator example](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/accumulators/percentiles_approx.js#L42-L56)
+and [digest tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/pipeline/percentile_algo_tdigest_test.cpp#L198-L220).
+Exercise positive, negative and zero maxima with repeated endpoints
+in request order. Compare numeric values without requiring a particular
+BSON numeric width. The
 [cases](mongo80/quantile_cases.py) include nested operand expressions,
 partitions and rolling windows. Accuracy bounds for general groups,
 interpolation, empty numeric inputs, decimals, nonfinite data and
@@ -4618,9 +4633,10 @@ and by `n(n-1)` for a sample. An empty window or insufficient
 sample yields null. The [population page](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/covariancePop/)
 includes a shared note saying null for one observation and shows zero
 in its example. The [sample page](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/covarianceSamp/)
-also attributes zero to the population operator. Isolate that case,
-require one of those two results and track the null interpretation
-separately.
+also attributes zero to the population operator. The
+[one-row release case](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/sources/setWindowFields/covariance.js#L16-L27)
+requires population zero and sample null. Retain the shared note's
+population null prediction separately.
 
 For the derivative require an explicit frame. Divide the change in
 height by the change in coordinate between its endpoints. With time
@@ -4651,10 +4667,17 @@ The [gap model](mongo80/gaps.py) partitions on present string or
 integer fields. [`$fill`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/fill/)
 keeps the same documents. Compute replacements from the original row
 or the observations in its partition. Only missing and null targets
-can change. A method requires ordering. Interpolation requires one
-unique sort key per partition. Permit the same coordinate across
-partitions for 8.0.20 onward. Check these constraints independently
-of value preservation and of the carry-forward operation.
+can change. Interpolation requires one unique sort key per partition.
+Permit the same coordinate across partitions for 8.0.20 onward.
+For carry-forward, the [release expansion](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/sources/fill/fill_parse.js#L60-L65)
+uses no sort if none is supplied. Check every input ID exactly once
+and carry only the last non-null value according to stream order.
+Also check explicit upstream sorts in both directions. The
+[field declaration](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/pipeline/document_source_fill.idl#L34-L54)
+makes both instructions optional. The specification interprets an
+empty instruction as leaving the field untouched, even alongside an
+active assignment. Independently score the manual's error predictions
+for a missing carry sort and an empty instruction.
 
 [`$densify`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/densify/)
 retains every input, including duplicates and documents with no
@@ -4662,8 +4685,11 @@ coordinate. Add one document for each absent grid position containing
 only the partition keys and coordinate. With explicit bounds use
 `lower + k * step` for nonnegative `k` while below the upper bound.
 Equal bounds add nothing in 8.0. With full or partition bounds, span
-the respective observed minimum through maximum. An off-grid original
-does not shift the grid. Check unordered output unless a following sort
+the respective observed minimum through maximum. The
+[full-range tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/sources/densify/partitions.js#L256-L317)
+require one copy of each occupied point on a grid without input
+duplicates. An off-grid original does not shift the grid.
+Check unordered output unless a following sort
 establishes a total order. The [cases](mongo80/gap_cases.py) select
 positive integer steps on int32 or fixed-duration UTC date axes and at
 most 128 candidate coordinates per partition. Nested paths, calendar
