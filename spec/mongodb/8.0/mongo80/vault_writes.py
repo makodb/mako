@@ -26,8 +26,8 @@ NAMED_QUERY = {v.NAMES: {"$eq": "local:name1_key"}}
 COUNTS = {"nInserted": 0, "nMatched": 1, "nModified": 1, "nRemoved": 0, "nUpserted": 0}
 
 
-def rewrite(key, provider):
-    ref = Ref("newMaterial", Kind.BINARY)
+def rewrite(key, provider, *, slot="newMaterial"):
+    ref = Ref(slot, Kind.BINARY)
     master = {"provider": provider}
     fields = {"masterKey": master, "keyMaterial": Bind(ref.name, ref.kind)}
     update = {"$set": fields, "$currentDate": {"updateDate": True}}
@@ -50,8 +50,9 @@ def rewrap(query, provider, key=None):
     return op, after
 
 
-def inspect(match):
-    pattern = Contains({**COUNTS, "upserted": IfPresent([]), "writeErrors": IfPresent([])})
+def inspect(match, *, count=1):
+    counts = {**COUNTS, "nMatched": count, "nModified": count}
+    pattern = Contains({**counts, "upserted": IfPresent([]), "writeErrors": IfPresent([])})
     expect = {"events": [], "success": True}
     if match:
         expect["reply"] = pattern

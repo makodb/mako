@@ -666,6 +666,17 @@ class Bag:
 
 
 @dataclass(frozen=True)
+class KeyUpdates:
+    """Update statements in any order with one known UUID selector per key."""
+    statements: list
+
+    def __post_init__(self):
+        selectors = [s.fields["q"] for s in self.statements]
+        require(selectors and all(set(q) == {"_id"} and Kind.UUID.accepts(q["_id"]) for q in selectors)
+                and len({q["_id"] for q in selectors}) == len(selectors), "distinct key selectors")
+
+
+@dataclass(frozen=True)
 class IndexSpecs:
     """Ready index specs must also equal a previously checked plain listing."""
     expected: Bag
@@ -1278,6 +1289,18 @@ def _match(pattern, value, env, path):
             raise Violation(f"{path} missing prior index specifications")
         return _match(Bag([Contains({"spec": s}, ("indexBuildInfo", "buildUUID")) for s in specs]),
                       value, env, path)
+    elif type(pattern) is KeyUpdates and type(value) is list:
+        by_id = {}
+        for row in value:
+            selector = row.get("q") if type(row) is dict else None
+            if (type(selector) is not dict or set(selector) != {"_id"}
+                    or not Kind.UUID.accepts(selector["_id"]) or selector["_id"] in by_id):
+                raise Violation(f"{path} missing or duplicate key selector")
+            by_id[selector["_id"]] = row
+        keys = [s.fields["q"]["_id"] for s in pattern.statements]
+        if set(keys) != set(by_id):
+            raise Violation(f"{path} wrong key selection")
+        return _match(pattern.statements, [by_id[key] for key in keys], env, path)
     elif type(pattern) is Bag and type(value) is list:
         remaining = list(value)
         for member in pattern.members:

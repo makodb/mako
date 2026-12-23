@@ -4,6 +4,7 @@ from unittest.mock import patch
 import unittest
 from urllib.parse import parse_qs, urlparse
 
+import bsoncodec
 import contract
 import driver
 from mongo80 import key_vault as model, replica
@@ -15,6 +16,22 @@ import sources
 
 
 class KeyVaultTests(unittest.TestCase):
+    def test_extended_json_status_is_an_int32_on_the_wire(self):
+        row, = sources.rows("vault_keys")
+        qe, = sources.rows("qe_inputs")
+        examples = [row["keyCache"]["documents"][0], row["namedKMS-explicit"]["documents"][0],
+                    qe["documents"][0], qe["examples"]["key"]]
+        for example in examples:
+            self.assertEqual(example["status"], {"$numberInt": "0"})
+            encoded = bsoncodec.encode(model.decoded(example))
+            restored = bsoncodec.decode(encoded)
+            self.assertIs(type(restored["status"]), int)
+            self.assertEqual(restored["status"], 0)
+            self.assertEqual(audit.ejson(restored), example)
+        for literal in (0, True, "2147483648", "-2147483649", "00"):
+            with self.assertRaises(ValueError):
+                model.decoded({"$numberInt": literal})
+
     def test_public_source_projections_are_complete_and_guarded(self):
         rows = [(r, e) for r, e in zip(sources.rows("unified"), sources.rows("assertions"), strict=True)
                 if r["suite"] in audit.FILES]

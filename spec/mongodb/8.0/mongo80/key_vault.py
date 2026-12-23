@@ -59,6 +59,11 @@ def decoded(x):
     if type(x) is list:
         return [decoded(v) for v in x]
     if type(x) is dict:
+        if set(x) == {"$numberInt"}:
+            literal = x["$numberInt"]
+            require(type(literal) is str and str(int(literal)) == literal and -(2**31) <= int(literal) < 2**31,
+                    "canonical int32 in a published fixture")
+            return int(literal)
         if set(x) == {"$binary"}:
             item = x["$binary"]
             require(set(item) == {"base64", "subType"} and item["subType"] in ("00", "04", "06"), "key vault binary")

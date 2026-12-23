@@ -228,8 +228,8 @@ static bool rewrap_operation(const char *method, const bson_t *req, bson_t *out,
         return rewrap != NULL;
     }
     if (!strcmp(method, "rewrap_many_datakey")) {
-        const char *provider = text(req, "provider");
-        if (!local_name(provider)) exit(2);
+        const char *provider = bson_has_field(req, "provider") ? text(req, "provider") : NULL;
+        if (provider && !local_name(provider)) exit(2);
         bson_t filter;
         subdoc(req, "filter", &filter);
         bool ok = mongoc_client_encryption_rewrap_many_datakey(encryption, &filter, provider, NULL, rewrap, error);
@@ -300,7 +300,12 @@ void invoke_vault(mongoc_client_t *client, const bson_t *req, bson_t *out) {
         datakey = mongoc_client_encryption_datakey_opts_new();
         ok = datakey != NULL;
     } else if (datakey) {
-        if (!strcmp(method, "datakey_opts_set_keyaltnames")) {
+        if (!strcmp(method, "datakey_opts_set_masterkey")) {
+            bson_t master;
+            subdoc(req, "masterKey", &master);
+            mongoc_client_encryption_datakey_opts_set_masterkey(datakey, &master);
+            bson_destroy(&master);
+        } else if (!strcmp(method, "datakey_opts_set_keyaltnames")) {
             key_names(req);
         } else if (!strcmp(method, "datakey_opts_set_keymaterial")) {
             bson_iter_t it;

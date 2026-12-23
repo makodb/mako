@@ -46,7 +46,11 @@ def ejson(x):
     if type(x) is Number:
         return x.value
     if type(x) is dict:
-        return {k: ejson(v) for k, v in x.items()}
+        result = {k: ejson(v) for k, v in x.items()}
+        # The explicit and QE examples write zero in canonical Extended JSON.
+        if "keyMaterial" in x and "masterKey" in x and type(x.get("status")) is int and x["status"] == 0:
+            result["status"] = {"$numberInt": "0"}
+        return result
     if type(x) is list:
         return list(map(ejson, x))
     return x

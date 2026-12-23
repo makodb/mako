@@ -8115,6 +8115,36 @@ checks now cover both started and succeeded commands in these histories.
 All 2,007 offline tests passed. The MongoDB queryable suite passed
 196/196 histories including setup and 3,803/3,803 steps.
 
+### Key provider options, key rotation and typed fixture correction
+
+Contract `59e4b288f3f7c95f` adds 32 provider cases with 99 assertion
+sites. Three cases cover only configuration. The conditional inventory
+now specifies 276/375 cases and 1,242/1,616 sites. There are 229 local
+counterparts. No cloud services or external credentials were used.
+
+The pinned C driver tests omit masterKey in two KMIP creations. The
+C option documentation and driver specification require the document.
+The model distinguishes the documented precondition from the driver's
+construction of the provider field when no other options are supplied.
+Credential substitution is symbolic and leaves literal and omitted
+fields untouched. The local invalid master key test passed 13 steps.
+
+Two additional histories passed 44 steps. They check updates by UUID
+regardless of statement order, the exact stored material, failure with
+no partial writes and fresh-handle decryption. The missing-provider
+analogue uses only local providers. External KMS error behavior remains
+conditional.
+
+A follow-up BSON audit found that four inputs modeled the canonical
+Extended JSON int32 zero in the status field as a subdocument. This
+affected 79 history digests even though earlier checks had passed.
+The decoder now requires the canonical int32 representation and tests
+round-trip all four inputs through BSON. We also restored the profile
+order required by the deployment test. Two hash seeds reproduced all
+5,234 histories. All 2,016 offline tests passed on the corrected inputs.
+MongoDB 8.0.38 passed 84/84 key-vault histories, 714/714 steps, and
+196/196 queryable histories, 3,803/3,803 steps.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -25,6 +25,8 @@ def ejson(x):
     if type(x) is list:
         return [ejson(val) for val in x]
     if type(x) is dict:
+        if "keyMaterial" in x and "masterKey" in x and type(x.get("status")) is int:
+            return v.ejson(x)
         return {k: ejson(val) for k, val in x.items()}
     return v.ejson(x)
 

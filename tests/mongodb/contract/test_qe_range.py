@@ -32,7 +32,7 @@ class RangeTests(unittest.TestCase):
         i = next(i for i, row in enumerate(rows) if conditional.key(row) == conditional.key(entry))
         assertions[i]["sites"][-1]["status"] = "modeled"
         with self.assertRaises(ValueError):
-            conditional.summarize(rows, assertions, sources.rows("conditional"), self.inputs)
+            conditional.summarize(rows, assertions, sources.rows("conditional"), self.inputs, sources.rows("vault_keys"))
 
     def test_type_identity_and_constraints(self):
         for name, zero in zip(r.TYPES, (Millis(0), decimal128.parse("0.0"), decimal128.parse("0.0"),

@@ -1874,4 +1874,20 @@ input contains only the collection name. A separate callback records
 success and counts for each command. The raw storage read and the
 decrypted read after range compaction are independent obligations.
 
+Provider contracts keep explicit fields, placeholders, omitted fields
+and empty documents distinct. Configuration examples with no operations
+have zero assertion sites. Nothing reads the environment for credentials.
+The C driver and the driver specification require masterKey for KMIP.
+Two published create examples omit it. The projection records the C
+path that still constructs a document containing the provider, while
+the documented precondition remains independently testable.
+
+The private key vault accepts local providers only. Additional histories
+check invalid master key options, retaining each current provider during
+a two-key rotation, and the absence of partial writes on a missing
+provider. The update matcher identifies each statement by its UUID,
+then compares its submitted value with the corresponding stored record.
+A fresh handle reads an independent public example after either branch.
+These histories do not exercise any external provider.
+
 For the current milestone record see [progress](progress.md).

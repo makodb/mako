@@ -8,6 +8,8 @@ for the original automatic operation.
 from collections import Counter
 import json
 
+import published_kms
+import published_kms_rotation
 import published_qe_bulk
 import published_qe_catalog
 import published_qe_compact
@@ -18,7 +20,7 @@ import published_qe_range
 import published_qe_validator
 
 
-def models(inputs, root=None):
+def models(inputs, vault_inputs, root=None):
     yield from published_qe_range.cases(inputs, root)
     yield from published_qe_crud.cases(inputs, root)
     yield from published_qe_fields.cases(inputs, root)
@@ -27,6 +29,8 @@ def models(inputs, root=None):
     yield from published_qe_equality.cases(inputs, root)
     yield from published_qe_bulk.cases(inputs, root)
     yield from published_qe_compact.cases(inputs, root)
+    yield from published_kms.cases(inputs, root)
+    yield from published_kms_rotation.cases(vault_inputs, root)
 
 
 def key(row):
@@ -64,10 +68,10 @@ def operation_sites(item):
                "subject": group["collectionName"], "database": group["databaseName"], "status": "gated"}
 
 
-def summarize(programs, assertions, cases, inputs):
+def summarize(programs, assertions, cases, inputs, vault_inputs):
     existing = {key(row): (row, entry) for row, entry in zip(programs, assertions, strict=True)
                 if row["gate"] == "conditional" and "history" not in row}
-    if not identical(cases, list(models(inputs))):
+    if not identical(cases, list(models(inputs, vault_inputs))):
         raise ValueError("conditional contracts disagree with the model")
     pending = set(existing)
     kinds = Counter()
