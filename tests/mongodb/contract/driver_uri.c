@@ -109,6 +109,11 @@ static bool parse_call(parser_t *parser, const bson_t *req, bson_t *out) {
         bson_error_t error = {0};
         parser->uri = mongoc_uri_new_with_error(text(req, "uri"), &error);
         BSON_APPEND_BOOL(out, "hasError", error.code != 0 && error.message[0]);
+        if (!parser->uri) {
+            const bool argument = error.domain == MONGOC_ERROR_COMMAND && error.code == MONGOC_ERROR_COMMAND_INVALID_ARG;
+            BSON_APPEND_BOOL(out, "invalidArgument", argument);
+            BSON_APPEND_BOOL(out, "invalidDatabase", argument && strstr(error.message, "Invalid database specifier"));
+        }
         return parser->uri != NULL;
     }
     if (!uri) return false;

@@ -61,7 +61,7 @@ class UriParsingTests(unittest.TestCase):
         expected = {"dotted": 4, "negative": 4, "canonical": 5, "eager": 25}
         for exception, count in expected.items():
             rule = "client.uri_exception_" + exception
-            self.assertIn("mandatoryReview", contract.rulebook()[rule])
+            self.assertNotIn("mandatoryReview", contract.rulebook()[rule])
             calls = [p.steps[0] for p in self.plans if rule in p.steps[0].rules]
             self.assertEqual(len(calls), count)
             for call in calls:

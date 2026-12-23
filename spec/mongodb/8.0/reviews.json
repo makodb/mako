@@ -129,6 +129,35 @@
         "api.missing",
         "api.flag_presence"
       ]
+    },
+    "client.uri_exception_canonical": {
+      "kind": "driver",
+      "reason": "Keep the published successful GSSAPI parses. The 2.6.1 parser instead requires the two legacy boolean spellings. Assert the invalid argument error independently.",
+      "related": [
+        "client.uri_release_canonical"
+      ]
+    },
+    "client.uri_exception_dotted": {
+      "kind": "driver",
+      "reason": "Keep the cross-driver success predicate. The separate 2.6.1 test requires the C runner's rejection with the invalid database argument diagnostic.",
+      "related": [
+        "client.uri_release_dotted"
+      ]
+    },
+    "client.uri_exception_eager": {
+      "kind": "driver",
+      "reason": "The general fixtures expect success and warning. The C parser rejects the recognized malformed values but accepts the two warning-only option cases. Require each outcome independently.",
+      "related": [
+        "client.uri_release_eager",
+        "client.uri_release_warning"
+      ]
+    },
+    "client.uri_exception_negative": {
+      "kind": "driver",
+      "reason": "Preserve the published warning check. The C runner logs its own warning after construction. Test the parser separately and verify that both getters preserve the negative value.",
+      "related": [
+        "client.uri_release_negative"
+      ]
     }
   }
 }

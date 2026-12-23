@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `05c62b53c146d28f`. Regenerate with `coverage --matrix`.
+Snapshot `0fc548d81c6f49cb`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 147 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -46,7 +46,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 
 ### Source questions
 
-Of 117 original questions, 1 have [recorded decisions](reviews.json) and 116 remain open. 0 new questions are open. A decision identifies the applicable rule. Its live result is recorded separately.
+Of 117 original questions, 5 have [recorded decisions](reviews.json) and 112 remain open. 0 new questions are open. A decision identifies the applicable rule. Its live result is recorded separately.
 
 - `api.required` has 4 independent public checks alongside `api.missing`. The manual gives InvalidOptions (72) for true flags without apiVersion. The 8.0.38 parameter tests require 4886600. Check the numeric release error, the public error and the absence of effects independently.
 - `cache.version` has 6 checks under review. The field definition and prototypes use numbers but the worked 8.0 inventory uses quoted engine identifiers. The numeric predicate did not validate independently. Test it separately while limiting mandatory values to version 1 or 2 in the two documented representations.
@@ -607,13 +607,10 @@ Local C programs select 75 additional entry points outside the deployment totals
 | socket-calls | 8 | 234 | 27 |
 | tls-streams | 8 | 286 | 24 |
 | uri-parser | 313 | 1057 | 21 |
+| uri-release | 60 | 153 | 9 |
 | uri-settings | 88 | 881 | 42 |
 
 - `client.socket_pair` remains mandatory during local source review. The accept and connect reference pages say milliseconds. The shared wait implementation uses a monotonic deadline in microseconds. The local schedules cover ready descriptors and an empty queue, leaving the positive timeout unit unresolved.
-- `client.uri_exception_canonical` remains mandatory during local source review. Five published inputs specify non-boolean hostname canonicalization values. The C runner documents legacy boolean support. All five inputs failed at construction before any property could be checked.
-- `client.uri_exception_dotted` remains mandatory during local source review. The four dotted database fixtures require success. Libmongoc rejects them, as anticipated in the C runner's dotted database exception. Keep the original validity requirement.
-- `client.uri_exception_eager` remains mandatory during local source review. The C runner permits early rejection for certain invalid option values. Twenty-three of 25 matching inputs failed the required successful parse. Two met their published requirements. Keep each warning and validity check independent.
-- `client.uri_exception_negative` remains mandatory during local source review. The upstream runner supplies its own warning for a negative timeout. Four cases produced no parser warning. The contract requires the actual driver callback.
 
 The separate `driver-model` check has 134 cases covering 47 rules against a synthetic peer. They are excluded from deployment, command and call totals.
 

@@ -3727,6 +3727,31 @@ independently of success. An absent or null warning leaves logging open.
 Use the driver's own warning callback. Preserve explicit expectations
 even for inputs where the [C tests permit exceptions](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/test-mongoc-connection-uri.c#L87-L158).
 
+The independent [uri-release profile](mongo80/uri_release.py) applies
+only to libmongoc 2.6.1. It exercises 38 exceptions to the published
+fixtures and 22 exclusions. Retain the published validity and warning
+checks for all original programs. No release result can supply a
+passing verdict for an excluded or failed public case.
+
+* Reject four dotted authentication database names with an invalid
+  database argument. Reject five non-boolean GSSAPI hostname modes.
+  The [mechanism checker](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-uri.c#L1942-L1958)
+  admits only the two legacy spellings.
+* Of 25 eager-error candidates, require rejection with command invalid
+  argument on 23. The malformed read preference tag list also warns.
+  Malformed `enableOverloadRetargeting` and unsupported `maxIdleTimeMS`
+  warn and leave the offending option absent. Their URIs are valid.
+* Four negative timeouts parse without a warning. Require both the
+  option document and the int32 accessor to preserve −2. The upstream
+  runner emits its own warning after parsing. It is never an observation
+  of a parser callback.
+* The [excluded inputs](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/test-mongoc-connection-uri.c#L388-L425)
+  include 21 unsupported pool, timeout and proxy configurations.
+  Require warnings, omission of unsupported fields and preservation
+  of recognized options in mixed inputs. The last case parses the
+  OIDC mechanism with the external source. It cannot establish client
+  authentication.
+
 For an accepted input, require the original URI string and the selected
 [host, credential and option fields](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/connection-string/tests/README.md#format).
 Compare the host multiset with the C runner's default port of 27017.

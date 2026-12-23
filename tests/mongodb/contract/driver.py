@@ -195,8 +195,11 @@ def invoke_log_settings(binary, plan):
 def invoke_parser(binary, plan):
     """The parser mode has no clients, sockets, or URI argument."""
     import contract
-    if not any(plan in contract.local_cases()[suite]
-               for suite in (contract.uri_parser.SUITE, contract.uri_settings.SUITE)):
+    from contract_export import canonical, term
+    from mongo80 import uri_release
+    suites = (contract.uri_parser.SUITE, uri_release.SUITE, contract.uri_settings.SUITE)
+    allowed = next((p for suite in suites for p in contract.local_cases()[suite] if p.name == plan.name), None)
+    if plan != allowed or canonical(term(plan)) != canonical(term(allowed)):
         raise ValueError("unregistered local URI program")
     return _invoke_direct(binary, plan, "--parse-uri", "URI parser")
 
