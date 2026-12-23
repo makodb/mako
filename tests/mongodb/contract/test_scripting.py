@@ -115,7 +115,7 @@ class AccumulatorTests(unittest.TestCase):
                 with self.assertRaises(Violation):
                     check(result, [{**expected[0], "state": bad}, expected[1]], {})
             weights = aggregation.pipeline(data, cases.group(dynamic=True), set())
-            check(weights, [{"_id": 1, "value": 10}, {"_id": 2, "value": 14}], {})
+            check(weights, [{"_id": 1, "value": 5}, {"_id": 2, "value": 14}], {})
 
     def test_automatic_buckets_allow_only_constant_init_values(self):
         from mongo80 import aggregation
@@ -149,16 +149,26 @@ class AccumulatorTests(unittest.TestCase):
             rows = [{"_id": 1, "value": first_value}, {"_id": 2, "value": 14}]
             return {"ok": 1, "cursor": {"id": Long(0), "ns": "contract.script_dynamic", "firstBatch": rows}}
 
-        for a, b in ((5, 10), (10, 5)):
-            env = {}
-            check(first.expect, reply(a), env)
-            check(second.expect, reply(a), env)
+        for step in (first, second):
+            check(step.expect, reply(5), {})
+            check(step.review.expect, reply(10), {})
             with self.assertRaises(Violation):
-                check(second.expect, reply(b), env)
+                check(step.expect, reply(10), {})
         with self.assertRaises(Violation):
             check(first.expect, reply(9), {})
         with self.assertRaises(Violation):
             check(first.review.expect, reply(5), {})
+
+    def test_init_argument_resolves_name_on_the_key(self):
+        from mongo80 import aggregation
+
+        for field, total in (("$alias", 10), ("$g", 5)):
+            result = aggregation.pipeline(cases.ratings(), cases.named_group("alias", field), set())
+            rows = [{"_id": {"alias": 1}, "value": total}, {"_id": {"alias": 2}, "value": 14}]
+            check(result, rows, {})
+            rows[0]["value"] = 15 - total
+            with self.assertRaises(Violation):
+                check(result, rows, {})
 
 
 class DisabledTests(unittest.TestCase):

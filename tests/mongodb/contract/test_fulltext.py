@@ -6,16 +6,28 @@ from mongo80.terms import Scores, Violation, check
 
 
 class FullTextTests(unittest.TestCase):
-    def test_find_disjunction_is_distinct_from_aggregation(self):
+    def test_query_disjunction_in_match_requires_indexes_even_with_text(self):
         index = cases.prepare("alternates").state.catalog.indexes
         for key, expected in ((3, [1, 2, 3, 13]), (14, [1, 2, 3, 13, 14])):
             selector = {"$or": [cases.search("tea"), {"_id": key}]}
             answer = fulltext.select(cases.data(), index, selector, {"_id": 1}, None, set())
             self.assertEqual([r["_id"] for r in answer], expected)
-            with self.assertRaisesRegex(fulltext.ExpressionFailure, "fulltext.aggregation_or"):
-                fulltext.pipeline(cases.data(), index, [{"$match": selector}], set())
-        self.assertEqual(set(contract.mandatory_reviews(contract.compile_plans("text-search"),
-                                                        contract.rulebook())), {"fulltext.aggregation_or"})
+            result = fulltext.pipeline(cases.data(), index, [{"$match": selector}], set())
+            check(result, list(reversed(answer)), {})
+            with self.assertRaises(Violation):
+                check(result, answer + [answer[0]], {})
+        with self.assertRaisesRegex(fulltext.ExpressionFailure, "fulltext.match_or"):
+            fulltext.pipeline(cases.data(), index, [{"$match": {"$or": [cases.search("tea"), {"flag": 1}]}}], set())
+        overlap, disjoint, errors = cases.aggregation_or()
+        for h in (overlap, disjoint):
+            self.assertEqual(h.steps[2].review.rule, "fulltext.aggregation_or")
+            check(h.steps[2].review.expect, {"ok": 0}, {})
+            with self.assertRaises(Violation):
+                check(h.steps[2].expect, {"ok": 0}, {})
+        for s in errors.steps[2:4]:
+            check(s.expect, {"ok": 0}, {})
+            with self.assertRaises(Violation):
+                check(s.expect, {"ok": 1}, {})
 
     def test_complete_terms_phrases_and_negation(self):
         m = cases.prepare("offline")

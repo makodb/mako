@@ -320,6 +320,15 @@
         "placement.status"
       ]
     },
+    "fulltext.aggregation_or": {
+      "kind": "interpretation",
+      "reason": "The aggregation restriction links to the expression operator. A leading match contains a query predicate and accepts the indexed query operator documented for find. Exercise overlapping and disjoint unions, the unindexed rejection and an actual expression rejection. Preserve the blanket prohibition as an additional comparison.",
+      "related": [
+        "fulltext.match_or",
+        "fulltext.expression_or",
+        "fulltext.disjunction"
+      ]
+    },
     "fusion.stage": {
       "kind": "release",
       "reason": "The 8.0.38 feature declarations default both rank fusion flags off. The release upgrade test sets both flags and gives a precise error for disabled use. Execute every valid wire and driver case in both configurations. Keep invalid-branch checks on the enabled deployment.",
@@ -348,6 +357,36 @@
     "gaps.occupied": {
       "kind": "requirement",
       "reason": "Release examples and the manual use a single copy of every occupied grid position. A generated second copy still violates the contract even when it has no original ID. Keep wire and C checks mandatory."
+    },
+    "geo.exclude_box": {
+      "kind": "release",
+      "reason": "The release geometry comparison test explicitly matches a stored GeoJSON Point with each legacy operand. Project only stored Points and preserve the distinct operand syntax and the original readings of the manual.",
+      "related": [
+        "geo.point_box",
+        "geo.point_center",
+        "geo.point_polygon",
+        "geo.region_syntax"
+      ]
+    },
+    "geo.exclude_center": {
+      "kind": "release",
+      "reason": "The release geometry comparison test explicitly matches a stored GeoJSON Point with each legacy operand. Project only stored Points and preserve the distinct operand syntax and the original readings of the manual.",
+      "related": [
+        "geo.point_box",
+        "geo.point_center",
+        "geo.point_polygon",
+        "geo.region_syntax"
+      ]
+    },
+    "geo.exclude_polygon": {
+      "kind": "release",
+      "reason": "The release geometry comparison test explicitly matches a stored GeoJSON Point with each legacy operand. Project only stored Points and preserve the distinct operand syntax and the original readings of the manual.",
+      "related": [
+        "geo.point_box",
+        "geo.point_center",
+        "geo.point_polygon",
+        "geo.region_syntax"
+      ]
     },
     "jumbo.size": {
       "kind": "release",
@@ -478,6 +517,15 @@
       "related": [
         "sampler.spelling",
         "sampler.visible"
+      ]
+    },
+    "script.scalar_init": {
+      "kind": "interpretation",
+      "reason": "The published example and release test evaluate a field of the document key for initialization. A scalar key has no named field. Test the weight in both input orders and distinguish a renamed field from the original name. Keep the original extrapolation as an additional comparison.",
+      "related": [
+        "script.scalar_weight",
+        "script.renamed_init",
+        "script.group_init"
       ]
     },
     "selection.empty": {

@@ -5340,9 +5340,14 @@ Other functions are outside the evaluator.
    and one elsewhere. Sum the products. Reject document-dependent
    initialization in `$bucketAuto`. The scripts are associative under
    merge and independent of row order. No invocation count is assumed.
-   For a scalar key, retain the original field-resolution prediction
-   as `script.scalar_init`. Both orders must choose the same branch of
-   the equality test. See the [published means](inventory/script_averages.jsonl)
+   Resolve the field in `initArgs` on the group key, as in the
+   [release accumulator example](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/accumulators/accumulator_js.js#L200-L233).
+   With a renamed key the alias supplies the value. The source name
+   is absent. A scalar key also exposes no named field. Neither can
+   satisfy the strict comparison with the preferred integer. Require
+   the unweighted result for both input orders in those cases. Retain
+   the original scalar extrapolation as `script.scalar_init`.
+   See the [published means](inventory/script_averages.jsonl)
    for the precision limits of the external example.
 4. Start a private standalone with `--noscripting`. Each execution
    request above and each `mapReduce` request must fail. Check both
@@ -7553,8 +7558,10 @@ For a spherical point at longitude and latitude (λ, φ), use radians in
 `p = (cos φ cos λ, cos φ sin λ, sin φ)`. The short angle between unit
 vectors is `atan2(|p × q|, p · q)`. This includes a short arc across the
 antimeridian. A cap compares that angle to its radius. The flat circle,
-box and polygon operate only on legacy pairs. Missing locations, null
-and empty arrays never select a point in these histories.
+box and polygon take legacy coordinate pairs in the query. For an
+unindexed stored GeoJSON Point, check coordinate ranges and apply the
+planar test to its coordinates. Missing locations, null and empty
+arrays never select a point in these histories.
 
 For strictly convex polygons, orient each edge normal toward the other
 vertices. Use homogeneous coordinates (x, y, 1) on the plane and unit
@@ -7565,9 +7572,13 @@ containment agree away from edges. Refuse predictions within 1e-9 of a
 tested distance threshold or limiting signed edge product. Nonconvex,
 degenerate, large-hemisphere and boundary cases remain open.
 
-The three exclusions of GeoJSON from planar predicates are under separate
-mandatory review. Each mixed example adds one GeoJSON Point with the same
-coordinates as a legacy pair, then checks the complete set of identifiers.
+The [release comparison tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/index/geo/geo_allowedcomparisons.js#L41-L70)
+distinguish point conversion from the required shape of the query.
+Each mixed example adds one GeoJSON Point with the same coordinates as
+a legacy pair and another outside the region. Check the complete result
+and retain the three manual exclusion predictions independently. Reject
+a Polygon document inside `$polygon` and bare coordinate arrays under
+`$geometry`. A correctly formed Polygon must still work afterwards.
 
 Region membership must survive creating a single index and, in the sphere
 recovery case, a restart. Require valid scalar precision for the planar
@@ -7667,9 +7678,13 @@ stem example. The `none` language keeps stop words and suffixes.
 The model includes document language overrides and independent
 case and accent switches. Reject forbidden hints, natural sorts and
 clause positions. Require an initial match stage in aggregation.
-For an ordinary find with a text disjunction, allow an indexed
-alternate equality and return each match once. The aggregation
-restriction on disjunctions remains under mandatory review.
+For an ordinary find or a leading `$match` query predicate with a text
+disjunction, allow an indexed alternate equality and return each match
+once. Check overlap, disjoint sets and rejection of an unindexed branch.
+The [match syntax](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/match/)
+distinguishes query predicates from expressions introduced with `$expr`.
+Reject `$text` inside the expression form of `$or`. Test the broader
+reading of the prohibition separately on both indexed predicates.
 
 [`$meta`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/meta/)
 with `textScore` requires text search. Project a finite number in

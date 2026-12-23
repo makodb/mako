@@ -123,15 +123,14 @@ def select(rows, indexes, selector, sort, projection, rules, aggregate=False):
         require(set(selector) == {"$or"} and len(selector["$or"]) == 2, "two text alternatives")
         first, other = selector["$or"]
         require(set(first) == {"$text"} and len(other) == 1, "text and scalar equality")
-        if aggregate:
-            raise ExpressionFailure("fulltext.aggregation_or")
         key, = other
         require(not projection and key in ("_id", "flag") and type(other[key]) is int,
                 "text or integer equality")
-        rules.add("fulltext.disjunction")
+        rule = "fulltext.match_or" if aggregate else "fulltext.disjunction"
+        rules.add(rule)
         if key != "_id":
             require(not any(key in i["key"] for i in indexes.values()), "unindexed text alternate")
-            raise ExpressionFailure("fulltext.disjunction")
+            raise ExpressionFailure(rule)
         matched = search(rows, indexes, first, rules)
         matched.extend(r for r in rows if r["_id"] == other[key] and r not in matched)
     elif has_text(selector):

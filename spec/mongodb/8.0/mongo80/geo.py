@@ -162,9 +162,11 @@ def clause(key, spec, rules):
     def match(row):
         item = row.get(key)
         if type(item) is dict and not sphere:
-            point(item, True)
-            rules.add("geo.exclude_" + next(iter(shape))[1:])
-            return False
+            # A stored Point supplies coordinates even when the operand
+            # must use legacy pairs. Validate its geographic bounds first.
+            coords = point(item, True)
+            rules.add("geo.point_" + next(iter(shape))[1:])
+            return inside(coords)
         if item in (None, []):
             return False
         return inside(point(item, sphere))

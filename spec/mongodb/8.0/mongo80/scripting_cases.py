@@ -7,7 +7,8 @@ from .array_cases import project
 from .client import Client
 from .histories import read_all
 from .model import Model
-from .terms import Code, Long, OneOf, SourceReview, Step, fail
+from .placement import cursor
+from .terms import Code, Long, Number, SourceReview, Step, fail
 
 
 def rows():
@@ -154,23 +155,24 @@ def group(*, dynamic=False):
     return [{"$group": {"_id": "$g", **outputs}}, {"$sort": {"_id": 1}}]
 
 
-def named_group():
-    return [{"$group": {"_id": {"g": "$g"}, "value": weighted("$g")}}]
+def named_group(field="g", arg="$g"):
+    return [{"$group": {"_id": {field: "$g"}, "value": weighted(arg)}}]
 
 
 def scalar_group():
     m = seed("dynamic", ratings())
+    # Independent extrapolation from the named example, using the original
+    # input field to initialize each weight before folding.
+    totals = {}
+    for row in ratings():
+        k = row["g"]
+        totals[k] = totals.get(k, 0) + (2 if k == 1 else 1) * row["v"]
+    comparison = cursor([{"_id": k, "value": Number(v)} for k, v in sorted(totals.items())],
+                        m.database + "." + m.collection)
     for prefix in ([], [{"$sort": {"_id": -1}}]):
-        stages = group(dynamic=True)
-        m.issue(aggregate(m.collection, prefix + stages))
+        m.issue(aggregate(m.collection, prefix + group(dynamic=True)))
         step = m.steps[-1]
-        # If a scalar group key supplies no named fields, the strict equality
-        # inside WEIGHT fails. Model that branch with a distinct constant.
-        alternate = seed("dynamic", ratings())
-        stages[0]["$group"]["value"] = weighted(0)
-        alternate.issue(aggregate(m.collection, prefix + stages))
-        choices = OneOf((step.expect, alternate.steps[-1].expect), agreement="scalar_group_key")
-        m.steps[-1] = replace(step, expect=choices, review=SourceReview("script.scalar_init", step.expect))
+        m.steps[-1] = replace(step, review=SourceReview("script.scalar_init", comparison))
     return m.finish()
 
 
@@ -184,6 +186,7 @@ def bucket(*, automatic, key=1):
 def reductions():
     yield scalar_group()
     for label, stages in (("means", group()), ("named", named_group()),
+                          ("alias", named_group("alias", "$alias")), ("original", named_group("alias")),
                           ("bucket", bucket(automatic=False)), ("automatic", bucket(automatic=True))):
         m = seed(label, ratings())
         m.issue(aggregate(m.collection, stages))

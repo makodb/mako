@@ -1,8 +1,11 @@
 """Text index selection, score projection, negative placement and restart."""
 
+from dataclasses import replace
+
 from .atomic_client import AtomicClient
 from .fulltext import SCORE
 from .model import Model
+from .terms import SourceReview, Step, fail
 
 
 def data():
@@ -98,11 +101,28 @@ def histories():
         m.issue({"aggregate": m.collection, "pipeline": stages, "cursor": {}})
     read(m, search("tea"))
     yield m.finish()
-    m = prepare("agg_or")
-    m.issue({"aggregate": m.collection, "pipeline": [{"$match": {"$or": [search("tea"), {"_id": 3}]}}],
-             "cursor": {}})
-    yield m.finish()
+    yield from aggregation_or()
     yield lifecycle()
+
+
+def aggregation_or():
+    # Keep the overlap and disjoint unions separate so a duplicate in
+    # one cannot hide a missing member in the other.
+    for key, label in ((3, "agg_or"), (14, "agg_or_disjoint")):
+        m = prepare(label)
+        match = {"$match": {"$or": [search("tea"), {"_id": key}]}}
+        m.issue({"aggregate": m.collection, "pipeline": [match], "cursor": {}})
+        m.steps[-1] = replace(m.steps[-1], review=SourceReview("fulltext.aggregation_or", fail()))
+        read(m, match["$match"])
+        yield m.finish()
+    m = prepare("agg_or_errors")
+    bad = {"$or": [search("tea"), {"flag": 1}]}
+    m.issue({"aggregate": m.collection, "pipeline": [{"$match": bad}], "cursor": {}})
+    expr = {"$expr": {"$or": [search("tea"), {"$eq": ["$_id", 3]}]}}
+    request = {"aggregate": m.collection, "pipeline": [{"$match": expr}], "cursor": {}, "$db": m.database}
+    m.steps.append(Step(("wire.frame", "wire.body", "fulltext.expression_or"), request, fail()))
+    read(m, search("tea"))
+    yield m.finish()
 
 
 def clients():

@@ -84,13 +84,19 @@ def accumulator(options, rows, evaluate, group_key, rules):
     key, preferred = initial
     if type(key) is str:
         require(key.startswith("$") and "." not in key, "field reference")
-        if group_key == {key[1:]: key}:
-            rules.add("script.group_init")
-        else:
+        if type(group_key) is not dict:
             require(key == group_key, "unrelated field for initArgs")
-            # The manual's example exposes a named field of a document key.
-            # Retain the scalar-key extrapolation as a separate question.
             rules.add("script.scalar_weight")
-        key = evaluate(key, rows[0])
+            # A scalar key has no named field equal to the preferred integer.
+            return Number(sum(numbers))
+        require(len(group_key) == 1, "single-field group key")
+        field, expr = next(iter(group_key.items()))
+        require(type(expr) is str and expr.startswith("$") and "." not in expr, "field-backed group key")
+        if key[1:] != field:
+            require(key == expr, "source or key name")
+            rules.add("script.renamed_init")
+            return Number(sum(numbers))
+        rules.add("script.group_init")
+        key = evaluate(expr, rows[0])
     weight = 2 if scalar(key) == scalar(preferred) else 1
     return Number(weight * sum(numbers))

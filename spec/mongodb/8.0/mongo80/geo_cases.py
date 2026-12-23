@@ -1,7 +1,10 @@
 """Bounded planar and spherical membership before and after index creation."""
 
+from dataclasses import replace
+
 from .atomic_client import AtomicClient
 from .model import Model
+from .terms import SourceReview, Step, fail
 
 
 def point(x, y):
@@ -79,15 +82,45 @@ def sphere(reopen=False):
     return region_search("2dsphere", world(), world_tests(), options, reopen)
 
 
+def mixed():
+    for query in (*plane_tests(), within("$centerSphere", [[0, 0], 0.1])):
+        shape = next(iter(query["place"]["$geoWithin"]))[1:]
+        name = "geo_mixed_" + shape
+        m = Model(name, name)
+        extra = [{"_id": 9, "place": point(0, 0)}, {"_id": 10, "place": point(12, 12)}]
+        m.issue({"insert": name, "documents": grid() + extra})
+        find = {"find": name, "filter": query, "sort": {"_id": 1}}
+        m.issue(find)
+        if shape != "centerSphere":
+            # The exclusion reading uses the identical predicate and
+            # namespace, evaluated solely over the legacy locations.
+            legacy = Model(name, name)
+            legacy.issue({"insert": name, "documents": grid()})
+            legacy.issue(find)
+            review = SourceReview("geo.exclude_" + shape, legacy.steps[-1].expect)
+            m.steps[-1] = replace(m.steps[-1], review=review)
+        m.issue({"find": name, "sort": {"_id": 1}})
+        yield m.finish()
+
+
+def invalid_operand():
+    name = "geo_region_syntax"
+    corners = ring(-5, -5, 5, 5)
+    polygon = {"type": "Polygon", "coordinates": [corners]}
+    m = Model(name, name)
+    m.issue({"insert": name, "documents": rows([(0, 0), (12, 12)], True)})
+    for key, shape in (("$polygon", polygon), ("$geometry", corners), ("$geometry", [[-5, -5], [5, 5]])):
+        request = {"find": name, "filter": within(key, shape), "$db": m.database}
+        m.steps.append(Step(("wire.frame", "wire.body", "geo.region_syntax"), request, fail()))
+    m.issue({"find": name, "filter": within("$geometry", polygon), "sort": {"_id": 1}})
+    return m.finish()
+
+
 def histories():
     yield region_search("2d", grid(), plane_tests(), {"bits": 24, "min": -100, "max": 100})
     yield sphere()
-    for query in (*plane_tests(), within("$centerSphere", [[0, 0], 0.1])):
-        name = "geo_mixed_" + next(iter(query["place"]["$geoWithin"]))[1:]
-        m = Model(name, name)
-        m.issue({"insert": m.collection, "documents": grid() + [{"_id": 9, "place": point(0, 0)}]})
-        m.issue({"find": m.collection, "filter": query, "sort": {"_id": 1}})
-        yield m.finish()
+    yield from mixed()
+    yield invalid_operand()
     for lower, upper in ((0, 30), (5, 5)):
         name = f"geo_levels_{lower}_{upper}"
         m = Model(name, "points", "catalog_" + name)

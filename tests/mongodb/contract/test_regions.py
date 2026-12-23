@@ -5,7 +5,7 @@ import contract
 from mongo80 import geo, geo_cases as cases
 from mongo80.model import Model
 from mongo80.predicate import predicate
-from mongo80.terms import Unsupported, Violation, check
+from mongo80.terms import Long, Unsupported, Violation, check
 
 
 def ids(query, data):
@@ -14,13 +14,29 @@ def ids(query, data):
 
 
 class RegionTests(unittest.TestCase):
-    def test_flat_shapes_only_select_legacy_pairs(self):
-        points = cases.grid() + [{"_id": 20, "place": cases.point(0, 0)}]
-        for query, answer in zip(cases.plane_tests(), [[1, 2, 3], [1, 2, 3, 5], [1, 2, 3, 8]], strict=True):
-            self.assertEqual(ids(query, points), answer)
+    def test_flat_shapes_project_stored_points_and_compare_the_manual_exclusion(self):
+        points = cases.grid() + [{"_id": 20, "place": cases.point(0, 0)}, {"_id": 21, "place": cases.point(12, 12)}]
+        for query, answer, h in zip(cases.plane_tests(), [[1, 2, 3], [1, 2, 3, 5], [1, 2, 3, 8]],
+                                    list(cases.mixed())[:3], strict=True):
+            self.assertEqual(ids(query, points), answer + [20])
+            seed, step, _ = h.steps
+            docs = seed.request["documents"]
+            for i, predicate in enumerate((step.review.expect, step.expect)):
+                for j, keys in enumerate((answer, answer + [9], answer + [9, 10])):
+                    reply = {"ok": 1, "cursor": {"id": Long(0), "ns": "contract." + h.name,
+                                                 "firstBatch": [d for d in docs if d["_id"] in keys]}}
+                    if i == j:
+                        check(predicate, reply, {})
+                    else:
+                        with self.assertRaises(Violation):
+                            check(predicate, reply, {})
         self.assertEqual(ids(cases.world_tests()[1], points), [1, 2, 3, 5, 20])
-        reviews = contract.mandatory_reviews(contract.compile_plans("regions"), contract.rulebook())
-        self.assertEqual(set(reviews), {"geo.exclude_box", "geo.exclude_center", "geo.exclude_polygon"})
+
+    def test_malformed_region_operands_are_separate_from_point_storage(self):
+        for step in cases.invalid_operand().steps[1:-1]:
+            check(step.expect, {"ok": 0}, {})
+            with self.assertRaises(Violation):
+                check(step.expect, {"ok": 1}, {})
 
     def test_short_arc_crosses_antimeridian(self):
         self.assertAlmostEqual(geo.separation((179, 0), (-179, 0)), radians(2))
