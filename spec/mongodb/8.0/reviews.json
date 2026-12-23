@@ -122,6 +122,13 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "statslive.timestamp": {
+      "kind": "release",
+      "reason": "The examples print Timestamp for asOf. The release tests require nonzero getTime readings. Check both positive BSON time types for this field and record the stricter example independently.",
+      "related": [
+        "statslive.clock"
+      ]
+    },
     "shared.position_present": {
       "kind": "release",
       "reason": "The release explicitly declares the position optional. Two published tests remove it before comparing other fields and describe it as shard-only. Neither asserts presence on every shard. Check that stronger interpretation independently from the metadata and command results.",

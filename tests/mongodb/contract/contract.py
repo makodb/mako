@@ -76,6 +76,7 @@ from mongo80 import status_options
 from mongo80 import identity_options
 from mongo80 import collection_management, index_conversion
 from mongo80 import restricted_admin
+from mongo80 import query_telemetry
 from mongo80 import index_forms
 from mongo80 import snapshot_cursors
 from mongo80 import analysis_workload
@@ -1176,6 +1177,7 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError(f"invalid compression negotiation or framing in {plan.name}")
         if plan.profile not in ("standalone", "configured", "secure", scripting_cases.DISABLED, fusion_cases.PROFILE,
                                  catalog_storage.PROFILE, index_forms.PROFILE, external_pipes.PROFILE,
+                                 query_telemetry.PROFILE,
                                  *replica.SETUPS, *rotation.MODES, replica.CERTS, replica.X509, lifecycle.PROFILE,
                                  measurements.DRIVER, *boundaries.DEPTH_CONTROLS):
             raise ValueError(f"unknown deployment {plan.profile}")
@@ -1185,6 +1187,11 @@ def validate(plans, rules, layer="wire"):
             expected = next((p for p in external_pipes.histories() if p.name == plan.name), None)
             if layer != "wire" or not same_pattern(plan, expected):
                 raise ValueError(f"invalid external data source in {plan.name}")
+        if plan.profile == query_telemetry.PROFILE or plan.name.startswith(("stats_group_", "stats_cursor_")):
+            from mongo80.terms import same_pattern
+            choices = query_telemetry.histories()
+            if layer != "wire" or not any(same_pattern(plan, h) for h in choices if plan.name == h.name):
+                raise ValueError("invalid sampled statistics fixture")
         if plan.profile == index_forms.PROFILE or plan.name.startswith("stored_columns_"):
             from mongo80.terms import same_pattern
             if layer != "wire" or not any(same_pattern(plan, index_forms.columns(flag)) for flag in (False, True)):
@@ -1705,6 +1712,9 @@ def isolated():
                     continue
                 if node.module == "base64" and [alias.name for alias in node.names] == ["b64decode", "b64encode"]:
                     continue
+                if (path.name == "query_telemetry.py" and node.module == "hmac"
+                        and [alias.name for alias in node.names] == ["digest"]):
+                    continue
                 if (path.name in ("sessions.py", "session_access.py") and node.module == "hashlib"
                         and [alias.name for alias in node.names] == ["sha256"]):
                     continue
@@ -2135,6 +2145,8 @@ def _suites():
     plans.extend(identity_wire)
     plans.extend(numbered_wire)
     plans.extend(restricted_admin_wire)
+    query_telemetry_wire = list(query_telemetry.histories())
+    plans.extend(query_telemetry_wire)
     index_forms_wire = list(index_forms.histories())
     plans.extend(index_forms_wire)
     routed_metadata = metadata.routed()
@@ -2803,6 +2815,7 @@ def _suites():
             "identity-options": [*identity_options_wire, *identity_options_clients],
             "index-conversion": [*index_conversion_wire, *index_conversion_clients, converted_restart],
             "restricted-admin": [*restricted_admin_wire, *restricted_admin_clients],
+            query_telemetry.SUITE: query_telemetry_wire,
             index_forms.SUITE: index_forms_wire,
             snapshot_cursors.SUITE: snapshot_cursors_wire,
             analysis_workload.SUITE: analysis_workload_wire,
