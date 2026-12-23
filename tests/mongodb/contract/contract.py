@@ -122,7 +122,7 @@ from mongo80 import initial_sync, member_discovery, replica_options
 from mongo80 import reshard_recovery, retry_timeouts
 from mongo80 import index_progress
 from mongo80 import admission, concern_options, concern_rejections, operational_options, oplog_replay
-from mongo80 import named_concerns
+from mongo80 import named_concerns, routed_concerns
 from mongo80 import collection_guards
 from mongo80 import analysis_command, shard_analysis
 from mongo80 import address_rules
@@ -598,6 +598,7 @@ def paired_schedules(layer):
     if layer == "wire":
         return (*owners.histories(), owners.recovery(), *dedicated.histories(), *dedicated.recovery(),
                 concern_options.primary(pair=True), collection_move.move(cancel=True, admission=True),
+                *routed_concerns.histories(),
                 api_exclusions.cluster(), api_exclusions.primary(), *result_cases.paired(),
                 *dedicated_load.histories(), *dedicated_load.recovery(),
                 *dedicated_ranges.histories(), *dedicated_ranges.recovery(),
@@ -1429,7 +1430,8 @@ def validate(plans, rules, layer="wire"):
             if layer != "wire" or not any(same_pattern(plan, p) for p in resharding_fields.controlled()):
                 raise ValueError("invalid preset resharding schedule")
         if plan.profile == replica.SHARDS:
-            if plan not in paired_schedules(layer):
+            from mongo80.terms import same_pattern
+            if not any(p.name == plan.name and same_pattern(p, plan) for p in paired_schedules(layer)):
                 raise ValueError("invalid two-shard schedule")
         elif not handoff and (plan.name == replica.SHARDS_INIT or any(isinstance(s, (owners.DataStep, outage.StopData))
                 or any(k.startswith("owners.") or k == "client.owners" for k in s.rules)
@@ -2061,6 +2063,7 @@ def _suites():
     concern = [*concerns.writes(), *concerns.reads()]
     concern_options_wire = list(concern_options.histories())
     named_wire = list(named_concerns.histories())
+    routed_modes = list(routed_concerns.histories())
     concern_rejections_wire = list(concern_rejections.histories())
     session_wire = list(sessions.histories())
     store_wire = [session_store.bootstrap(), session_store.synced(),
@@ -2240,6 +2243,7 @@ def _suites():
     plans.extend(owners_wire)
     plans.extend(concern_options_wire)
     plans.extend(named_wire)
+    plans.extend(routed_modes)
     read_concern_wire = list(read_admission.histories())
     plans.extend(read_concern_wire)
     applied_wire = list(applied_defaults.histories())
@@ -3122,6 +3126,7 @@ def _suites():
             "aggregate": aggregate, "stable": stable + api_clients, "concern": concern + concern_clients,
             concern_options.SUITE: concern_options_wire,
             named_concerns.SUITE: named_wire,
+            routed_concerns.SUITE: routed_modes,
             read_admission.SUITE: read_concern_wire,
             applied_defaults.SUITE: applied_wire,
             concern_rejections.SUITE: concern_rejections_wire,

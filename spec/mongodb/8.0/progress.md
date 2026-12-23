@@ -8404,7 +8404,7 @@ run, after missing on the earlier 127-step standalone selection.
 
 ### Full reference run with the linked C interface
 
-The [49 selections](validation/linked-driver.json) frozen at `08fd5430f`
+The [50 selections](validation/linked-driver.json) frozen at `08fd5430f`
 covered all 5,344 distinct histories of `58cac598b095e8f8`. The default
 selection passed 4,259/4,293 histories and 44,926/44,963 steps. The
 other 19 MongoDB selections passed 1,204/1,209 histories and
@@ -8554,7 +8554,7 @@ All 2,115 offline tests and 16/16 MongoDB 8.0.38 steps passed on the
 revised contract. Both seeds agreed. The 138 manual result rows have
 143 required paths and two conditional conversion-mode paths. These
 counts exclude results described only in prose. The additional
-`initial-sync` selection brings the reference audit to 50 selections.
+`initial-sync` selection brings the reference audit to 51 selections.
 
 **Read concern on writes and in transactions** (`159382b8cf3fe4e1`,
 5,758 histories). Exercise the 512 combinations in the release write
@@ -8636,7 +8636,7 @@ Both seeds agreed and 2,142 offline tests passed. MongoDB 8.0.38 passed
 1/1 private history and 43/43 steps. Cleanup happened automatically.
 No metadata was inserted into the catalog by the fixture, and this run
 gives no credit for the separate manual cleanup command. There are now
-51 selections in a complete audit.
+52 selections in a complete audit.
 
 **Manual request after automatic recovery** (`b26da8700ef09c32`,
 5,816 histories). Freeze six checks before and after an administrative
@@ -8683,7 +8683,7 @@ Both seeds agreed. All 2,150 offline tests passed. MongoDB 8.0.38 passed
 manual labels code 64 WriteConcernTimeout. The release error table
 and measured replies use WriteConcernFailed. The code is identical.
 The suite brings required command-specific reply paths to 387/512
-and the complete audit to 52 selections.
+and the complete audit to 53 selections.
 
 **Acknowledgment counters** (`ed648c42c13993c2`, 5,817 programs).
 Use the pinned server status tests to specify wait counts, timeout
@@ -8749,6 +8749,33 @@ members after the final operation time.
 
 Both seeds agreed. All 2,165 offline tests passed. MongoDB 8.0.38
 passed 163/163 steps in 54.409 seconds in `retry-timeouts`.
+
+**Write concern across two shards** (`0f432487997ea599`, 5,876
+histories and 1,882 documents). Link both majority and undefined
+modes to all eight replica and 18 sharded command cases in the two
+published tables. Check the data and index catalogs on each owner.
+Require an empty replacement destination and the actual merged sums
+after their respective command errors. Distinguish one member error
+from two combined errors. The driver allows stringified errors and
+the release assigns code 79 to UnknownReplWriteConcern. An early
+check incorrectly required an explicit number in the message.
+The revised check requires an error identity for each owner,
+rejecting duplicated owners, missing identities and conflicting codes.
+
+Both seeds agreed. All 2,177 offline tests passed. MongoDB Community
+8.0.38 passed 57/57 histories and 984/984 steps in `routed-concerns`
+and 19/19 and 88/88 in `named-concerns`. Both additional routed
+checks for `errInfo.writeConcern` disagreed. After a quota failure
+with six background groups, the repeat under a limit of 4,096 tasks
+peaked at 2,292. With quota-aware scheduling and a 2,048 limit the
+peak was 1,312, with no process allocation failures.
+
+The [recovery audit](validation/README.md#recovery-and-retry-timeouts)
+accounts for all 5,817 programs of the earlier `ed648c42c13993c2`
+revision, with 23 MongoDB selections and 30 private C selections.
+Corrected the historical selection counts using the saved reports.
+No MongoDB steps went unchecked. The 500 ms delay missed the
+threshold by 253,046 ns. Reserve its verdict as a failure.
 
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands

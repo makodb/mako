@@ -13,6 +13,7 @@ import release_idl
 import release_inputs
 import sources
 import write_concern_tables
+import mode_tables
 
 
 def field_paths(row, types, prefix="", ancestry=(), private=False):
@@ -333,6 +334,7 @@ def crosswalk(plans, entries, *, handles, include_generic=True):
             "strictAPI": dict(sorted(strict.items())),
             "manualResults": manual_results.bind(entries, requests, mention),
             "concernDefaults": default_tables.bind(entries, plans),
+            "namedConcerns": mode_tables.bind(entries, plans),
             "apiDisagreement": sorted(stable), "types": dict(Counter(t["kind"] for t in types.values())),
             "inputs": dict(sorted(paths.items())), "generic": dict(sorted(generic.items())),
             "inputDispositions": dict(sorted(limits.items())),

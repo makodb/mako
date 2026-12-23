@@ -47,8 +47,8 @@ cannot satisfy the single-revision gate.
 
 The [single-revision audit](linked-driver.json) covers 5,344 distinct
 programs at commit `08fd5430f216d4845f295f20297e3c37777fbaa9`,
-contract `58cac598b095e8f8`. All 49 selections passed the same 2,050
-offline tests. Server selections used MongoDB Community 8.0.38.
+contract `58cac598b095e8f8`. All 20 server selections passed the same
+2,050 offline tests and used MongoDB Community 8.0.38.
 The private C selections used libmongoc 2.6.1. Counts include repeated
 setup programs. A successful run of the auditor checks the accounting
 and leaves failures visible.
@@ -57,7 +57,7 @@ and leaves failures visible.
 |---|---:|---:|---:|---:|
 | MongoDB default | 4,259 / 4,293 | 44,926 / 44,963 | 36 | 1 |
 | Other 19 MongoDB suites | 1,204 / 1,209 | 12,183 / 12,190 | 5 | 2 |
-| 29 private C selections | 626 / 680 | Per program | Unmeasured | Unmeasured |
+| 30 private C selections | 626 / 680 | Per program | Unmeasured | Unmeasured |
 
 Default failures included numeric and date expressions, occupied
 densification bounds, chunk placement, log comments, shard draining
@@ -80,14 +80,14 @@ separately in the [milestone log](../progress.md).
 
 The [next audit](strict-api.json) covers 5,742 distinct programs at
 commit `77f6bc47845157cd6c20946dd168ac789527c162`, contract
-`9bbb15e0fec32cf9`. All 49 selections passed the same 2,102 offline
+`9bbb15e0fec32cf9`. All 20 server selections passed the same 2,102 offline
 tests. Every planned MongoDB step has a verdict.
 
 | Selection | Passed / scheduled | Passed / planned steps | Failed steps | Unchecked subsequent steps |
 |---|---:|---:|---:|---:|
 | MongoDB default | 4,682 / 4,716 | 48,259 / 48,296 | 37 | 0 |
 | Other 19 MongoDB suites | 1,205 / 1,209 | 12,190 / 12,194 | 4 | 0 |
-| 29 private C selections | 626 / 680 | Per program | Unmeasured | Unmeasured |
+| 30 private C selections | 626 / 680 | Per program | Unmeasured | Unmeasured |
 
 MongoDB Community 8.0.38 accepted a strict `movePrimary` and moved
 the database. Both the rejection and the placement postcondition
@@ -98,6 +98,32 @@ ran to completion. The four pool failures and 54 private libmongoc
 2.6.1 failures remain. Of 314 separately checked public requirements,
 33 matched. All ten published C examples matched. See the report for
 history names, applicable obligations and failed steps.
+
+## Recovery and retry timeouts
+
+The [recovery audit](recovery.json) covers 5,817 distinct programs at
+commit `67a561f95ac7526c0393e611d17299d47d8202dc`, contract
+`ed648c42c13993c2`. All 23 MongoDB selections passed the same 2,153
+offline tests. Every scheduled MongoDB step has a verdict. The 30
+private C selections report results per program.
+
+| Selection | Passed / scheduled | Passed / planned steps | Failed steps | Unchecked subsequent steps |
+|---|---:|---:|---:|---:|
+| MongoDB default | 4,819 / 4,853 | 51,620 / 51,657 | 37 | 0 |
+| Other 22 MongoDB suites | 1,207 / 1,212 | 12,377 / 12,382 | 5 | 0 |
+| 30 private C selections | 626 / 680 | Per program | Unmeasured | Unmeasured |
+
+Recovery after initial synchronization and after a donor failure,
+as well as the retry timeout cases, completed successfully. The
+default discrepancies include sample sizes, percentiles, densification,
+dates and identifiers, hashed chunks, log rotation, a paused shard drain
+and the strict API placement change. A 500 ms delayed ping took
+499,746,954 ns. Both subsequent steps ran. The four other failures
+involve pool observations during authentication or load balancing.
+The private C failures cover 36 URI inputs, one socket case and 17
+peer cases. Of 314 separate public checks, 33 matched. All ten
+specific published examples matched. The later metadata, handshake
+and named write concern cases require their own revision.
 
 ## Reproduce the current result
 

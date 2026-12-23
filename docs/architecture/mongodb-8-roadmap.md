@@ -111,9 +111,9 @@ the 117 original questions. Keep the public checks alongside the
 release checks. The [prerequisite contracts](../../spec/mongodb/8.0/prerequisites.md)
 cover enabled auditing separately. Validate these only on a deployment
 meeting the specified conditions. The Community checks establish
-availability and rejection on the pinned build. The next release
-review should include recovery after a resharding failure, additional
-driver conditions and repeatable treatment of the audit discrepancies.
+availability and rejection on the pinned build. The [recovery audit](../../spec/mongodb/8.0/validation/README.md#recovery-and-retry-timeouts)
+covers a donor failure, initial sync and retry limits. Continue reviewing
+additional driver conditions and repeatability of the discrepancies.
 For each failed obligation, record the controlling source, applicable
 profile and whether the failure interrupted any later observations.
 Count only checked steps. Keep diagnostic follow-ups outside the verdict.
@@ -124,7 +124,7 @@ checks select 633 and isolated checks select the other 134. Two
 deprecated hints remain in the headers without symbols. Track
 argument forms and results separately from those counts.
 
-On contract `a4bd2ef38a3adbf6`, all 910 ordinary 8.0 candidates and 148 conditional
+On contract `0f432487997ea599`, all 910 ordinary 8.0 candidates and 148 conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server

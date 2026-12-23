@@ -1110,6 +1110,7 @@ def inventory(offline, write):
         import published_responses
         import unified
         import write_concern_tables
+        import mode_tables
         import default_tables
         rules = rulebook(docs, root)
         rulebook(docs, root, prerequisites=True)
@@ -1121,6 +1122,7 @@ def inventory(offline, write):
         operators = list(operator_rows(docs))
         commands = list(command_rows(docs))
         write_concern_tables.attach(commands, docs)
+        mode_tables.attach(commands, docs)
         default_tables.attach(commands, docs)
         headers, functions = c_headers.inventory(root)
         audited = list(examples.extract(root))

@@ -24,7 +24,7 @@ from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage,
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
 from mongo80 import driver_helpers, index_cleanup, retention, transfer_handoff, transfer_restart
 from mongo80 import api_exclusions, cursor_outage_client, initial_sync, oplog
-from mongo80 import reshard_recovery, retry_timeouts
+from mongo80 import named_concerns, reshard_recovery, retry_timeouts, routed_concerns
 from mongo80.client import ComparedCall, PublishedCall
 from mongo80.terms import InterruptCommit, ProcessExit, Step, Violation, check, fail, same_pattern
 from sources import CACHE, C_DRIVER
@@ -207,6 +207,14 @@ def independent_tail(plan, index):
                 and any(same_pattern(p, plan) for p in fail_points.histories() if p.name == plan.name))
     if "owners.wait_balancer" in step.rules:
         return same_pattern(plan, owners.drain(paused=True))
+    if plan.name.startswith(("mode_", "output_mode_", "rmode_", "output_rmode_")):
+        # All post-write reads use literal namespace and key selectors.
+        # Never proceed from a setup failure, mutable cursor or modified plan.
+        if not (any("writeConcern" in s.request for s in plan.steps[:index])
+                and all(s.command in ("find", "listIndexes") for s in plan.steps[index:])):
+            return False
+        family = routed_concerns if plan.profile == replica.SHARDS else named_concerns
+        return any(same_pattern(plan, p) for p in family.histories() if p.name == plan.name)
     if "recover.manual" in step.rules:
         # Catalog and document reads refer only to the original source.
         # They remain valid after either answer to the cleanup request.
@@ -902,6 +910,19 @@ def private_replacement(plan):
         {"reshape.zone", "reshape.catalog"}.intersection(step.rules) for step in plan.steps)
 
 
+def mongo_workers(limit=Path("/sys/fs/cgroup/pids.max")):
+    """Budget threads for private mongod/mongos groups and the foreground."""
+    try:
+        quota = int(limit.read_text().strip())
+    except (OSError, ValueError):
+        # cgroup v2 uses "max" for unlimited. Keep the normal bound
+        # when no finite limit is visible in the process namespace.
+        return 6
+    # Six concurrent two-shard groups exceeded 2,200 tasks during
+    # startup. Allow for transient threads and the runner itself.
+    return min(6, max(0, (quota - 96) // 424 - 1))
+
+
 def evaluate_groups(target, binary, groups, adapter):
     """Overlap isolated deployments while preserving each group's schedule."""
     moves, controls, timers, private, voting = [], [], [], [], []
@@ -955,19 +976,24 @@ def evaluate_groups(target, binary, groups, adapter):
     # Mako hosts the router in the member process. Eight simultaneous
     # five-minute clocks still leave two slots for short deployments.
     # Keep the smaller pool for separate mongos and mongod processes.
-    with ThreadPoolExecutor(max_workers=10 if target in ("memory", "durable") else 6) as pool:
-        futures = [pool.submit(evaluate, i) for i in (*moves, *controls, *timers, *batches)]
-        # Bound voting deployments to six data processes in total,
-        # including initial elections, without reserving idle workers.
-        futures.extend(pool.submit(run_voters, voting[lane::2]) for lane in range(min(2, len(voting))))
-        futures.extend(pool.submit(evaluate, i) for i in private)
-        if batch_first is not None:
-            evaluate(batch_first)
+    workers = mongo_workers() if target == "mongodb" else 10
+    if not workers:
         for i in range(len(groups)):
-            if i != batch_first and i not in background:
-                evaluate(i)
-        for task in futures:
-            task.result()
+            evaluate(i)
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = [pool.submit(evaluate, i) for i in (*moves, *controls, *timers, *batches)]
+            # Bound voting deployments to six data processes in total,
+            # including initial elections, without reserving idle workers.
+            futures.extend(pool.submit(run_voters, voting[lane::2]) for lane in range(min(2, len(voting))))
+            futures.extend(pool.submit(evaluate, i) for i in private)
+            if batch_first is not None:
+                evaluate(batch_first)
+            for i in range(len(groups)):
+                if i != batch_first and i not in background:
+                    evaluate(i)
+            for task in futures:
+                task.result()
 
     # Preserve the order of the plan and count each bootstrap, independent
     # of which deployments finished first.

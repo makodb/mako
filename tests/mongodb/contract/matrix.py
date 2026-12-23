@@ -370,6 +370,13 @@ def markdown(report):
            "requirements still apply. The separate time-series table refers to another command in "
            f"{wc['viewOther']} case.")
     yield ""
+    modes = report["declarations"]["namedConcerns"]
+    yield (f"The named write concern tables define {modes['replica']} replica cases and "
+           f"{modes['router']} router cases. {modes['paired']} have both a majority and an undefined mode "
+           "with subsequent observations. See `writeConcern.modes` for source lines and paired steps. "
+           "These are modeled operations with private data, ranges and output keys. "
+           "The original JavaScript programs are not executed.")
+    yield ""
     application = report["declarations"]["concernDefaults"]
     yield (f"The default read and write concern test selects {application['test']} commands, "
            f"{application['read']} with a read check and {application['write']} with a write check. "

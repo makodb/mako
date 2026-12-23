@@ -70,10 +70,15 @@ unexecuted profile, omitting an observation or broadening a predicate
 without a controlling source cannot close a gap. Re-run the relevant
 checks after every change to their source or adapter.
 
-The default selection can approach a container quota of 2,048 threads
-while booting several local replica sets. On a host with enough
-capacity, set `MAKO_MONGODB_PIDS_LIMIT=4096` in the environment for
-that selection. The wrapper otherwise uses the engine's normal limit.
+The MongoDB runner checks the container's cgroup v2 process quota
+before starting independent deployments. For a limit of 2,048 tasks,
+it uses at most three background groups and one foreground group.
+This protects the default and `routed-concerns` selections during
+simultaneous replica set startup. A limit of 4,096, no visible quota
+or an unlimited cgroup permits up to six background groups. This
+estimate cannot guarantee a group fits. On a host with enough capacity,
+set `MAKO_MONGODB_PIDS_LIMIT=4096` for more concurrency. The wrapper
+otherwise uses the engine's normal limit.
 If startup exhausts a quota, repeat the entire affected selection with
 the frozen tree. An interrupted job without a report counts for nothing.
 

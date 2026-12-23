@@ -463,6 +463,57 @@ class TextIncludes:
 
 
 @dataclass(frozen=True)
+class ShardErrorMessages:
+    """One stringified error per shard in the driver's combined concern form."""
+    shards: tuple[str, ...]
+    code: int
+    name: str
+
+    def __post_init__(self):
+        require(type(self.shards) is tuple and len(self.shards) > 1
+                and all(type(s) is str and s for s in self.shards)
+                and len(set(self.shards)) == len(self.shards) and type(self.code) is int and self.code > 0,
+                "distinct error sources")
+        require(type(self.name) is str and self.name.isidentifier(), "error name")
+
+    def identifies(self, detail):
+        # The driver examples abbreviate the stringified errors. Resolve
+        # a symbolic status or explicit fields, never a number in prose.
+        detail = detail.strip()
+        prefix = "multiple errors reported"
+        if detail.casefold().startswith(prefix):
+            detail = detail[len(prefix):].lstrip(" :")
+        if not detail.startswith("{"):
+            return detail.startswith(self.name + ":")
+        if not detail.endswith("}"):
+            return False
+        found = set()
+        for item in detail[1:-1].split(","):
+            key, _, value = item.partition(":")
+            key = key.strip().strip('"')
+            if key in ("code", "codeName"):
+                if key in found:
+                    return False
+                if key == "code" and value.strip() != str(self.code):
+                    return False
+                if key == "codeName" and value.strip().strip('"') != self.name:
+                    return False
+                found.add(key)
+        return bool(found)
+
+    def accepts(self, value):
+        if type(value) is not str:
+            return False
+        unused = set(self.shards)
+        for entry in value.split(" :: and :: "):
+            detail, _, shard = entry.strip().rpartition(" at ")
+            if shard not in unused or not self.identifies(detail):
+                return False
+            unused.remove(shard)
+        return not unused
+
+
+@dataclass(frozen=True)
 class MessageWording:
     """A diagnostic must contain the selected phrase and omit the other."""
     required: str
@@ -1107,6 +1158,9 @@ def _match(pattern, value, env, path):
                 raise Violation(f"{path} inconsistent outcomes for {pattern.agreement}")
         env.update(trial)
         return
+    elif type(pattern) is ShardErrorMessages:
+        if pattern.accepts(value):
+            return
     elif type(pattern) is MessageWording:
         if type(value) is str and pattern.required in value and pattern.excluded not in value:
             return

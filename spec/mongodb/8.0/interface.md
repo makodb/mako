@@ -7073,6 +7073,37 @@ check the new index, completed output and unchanged input after that
 acknowledgment error. The single-voter profile covers mode lookup and
 the resulting local state. Replication is checked separately.
 
+The [router programs](mongo80/routed_concerns.py) use two owners and
+the [published operation table](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/sharding/commands_that_write_accept_wc_shards.js#L515-L559).
+Run each shape once with majority and once with an unknown mode.
+Check the partition map and both members before exercising a split
+collection. For index builds, read the resulting key patterns on
+each owner as well as through the router. A rename within the same
+database returns success even with the unknown mode. Check both
+namespaces and the destination index.
+
+An acknowledged insert spanning two owners can return a
+[combined concern error](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/read-write-concern/read-write-concern.md#L577-L580).
+With the unknown mode require code 64 and one error per owner,
+in either order. Identify code 79 by its number or the [release
+name](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/base/error_codes.yml#L129)
+in each stringified error. An update on one owner retains
+code 79. Require both inserts and the update to be visible. Check
+the supplied mode and its provenance if included. The [release schema](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/rpc/write_concern_error.idl#L37-L48)
+permits omission of `errInfo`. Check the manuals' stronger
+`errInfo.writeConcern` requirement separately under `rmode.details`.
+
+An unknown mode on a routed output operation produces a command
+error. Start the replacement cases with no destination rows and
+require that the destination still reads empty. For map-reduce
+merges send all emitted keys to one owner of the destination.
+Require the complete sums there and an unchanged sentinel on the
+other owner. Cover same-database and cross-database destinations.
+Read the input again in every case. A decoded write reply that
+violates a predicate still permits these fixed postcondition reads.
+The [inventory check](../../../tests/mongodb/contract/mode_tables.py)
+links both concerns to each of eight direct and 18 routed cases.
+
 For the larger command set, the [release test table](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/libs/write_concern_all_commands.js#L84-L3018)
 classifies commands that do not accept write concern. In a selected
 state S that permits a command, add `{w: 1}` as its only extra

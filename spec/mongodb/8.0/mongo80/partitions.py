@@ -53,8 +53,8 @@ def read_config(m, collection, criteria, fields, batch, **extra):
     m.steps.append(Step((*routing.WIRE, "partition.map"), request, placement.cursor(batch, "config." + collection)))
 
 
-def catalog(m, intervals, *, initial=False):
-    uuid = Ref("partitionId", Kind.UUID)
+def catalog(m, intervals, *, initial=False, identity="partitionId"):
+    uuid = Ref(identity, Kind.UUID)
     read_config(m, "collections", {"_id": m.database + "." + m.collection}, {"uuid": 1},
                 [{"uuid": Bind(uuid.name, uuid.kind) if initial else uuid}])
     read_config(m, "chunks", {"uuid": uuid}, {"shard": 1},

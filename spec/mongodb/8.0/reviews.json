@@ -122,6 +122,13 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "rmode.details": {
+      "kind": "release",
+      "reason": "The insert and update manuals list the effective concern under errInfo. The shared release IDL makes the entire object optional. The CRUD specification treats it as opaque when present. Check the stronger manual reading at both router batch sites independently of delivery and of the combined code required for several errors.",
+      "related": [
+        "rmode.batch"
+      ]
+    },
     "replay.typed": {
       "kind": "release",
       "reason": "The declaration names transaction metadata on a shared applyOps structure. The release forbids replaying transactional entries administratively. Test whether the mere presence of each metadata key is rejected, and retain the independent reading that a false flag or the actual count has no effect.",
