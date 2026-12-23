@@ -72,10 +72,10 @@ def internal_client():
                  ok(isWritablePrimary=True, maxWireVersion=Number(25, True)), member=True)
 
 
-def begin(label):
+def begin(label, documents=DOCS):
     s = Sampling(label)
     m = s.m
-    m.issue({"insert": m.collection, "documents": DOCS})
+    m.issue({"insert": m.collection, "documents": documents})
     identity(m)
     m.steps.append(internal_client())
     m.steps.extend(settings())

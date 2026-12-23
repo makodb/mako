@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 
 from mongo80 import command_aliases, legacy_hello, prepared, shard_analysis
 from mongo80.terms import Bag, Bind, Contains, Elements, IfPresent, IndexSpecs, LastField, OneOf, OrderedDocument
+from mongo80.terms import LongFrequencies
 import matrix
 import release_idl
 import sources
@@ -90,6 +91,8 @@ def mention(pattern, segments):
     if type(pattern) is IndexSpecs:
         return mention(pattern.expected, segments)
     if not segments:
+        return PRESENT
+    if type(pattern) is LongFrequencies and segments in (("[]", "value"), ("[]", "frequency")):
         return PRESENT
     if segments[0] == "[]":
         if type(pattern) is Bag:

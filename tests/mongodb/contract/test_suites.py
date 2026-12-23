@@ -91,6 +91,7 @@ class SuiteTests(unittest.TestCase):
         omitted.add(expiry.observe().name)
         omitted.add(retention.schedule().name)
         omitted.update(h.name for h in contract.compile_plans("query-samples"))
+        omitted.add("sampler_distribution")
         omitted.update(h.name for h in contract.compile_plans("shard-analysis"))
         omitted.update(h.name for h in contract.compile_plans("voters"))
         omitted.update(h.name for h in contract.compile_plans("live-quorum"))

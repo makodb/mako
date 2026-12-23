@@ -76,6 +76,7 @@ from mongo80 import status_options
 from mongo80 import identity_options
 from mongo80 import collection_management, index_conversion
 from mongo80 import restricted_admin
+from mongo80 import analysis_workload
 from mongo80 import database_sizes
 from mongo80 import shared_arguments
 from mongo80 import participant_options
@@ -1201,7 +1202,7 @@ def validate(plans, rules, layer="wire"):
             import contract_export
             if analysis_cases is None:
                 options = (analysis_command.clients() if layer == "client" else
-                           (*shard_analysis.histories(), *analysis_command.histories()))
+                           (*shard_analysis.histories(), *analysis_command.histories(), *analysis_workload.histories()))
                 analysis_cases = {p.name: p for p in options}
             allowed = analysis_cases.get(plan.name)
             if (plan != allowed or contract_export.canonical(contract_export.term(plan)) !=
@@ -1311,7 +1312,7 @@ def validate(plans, rules, layer="wire"):
                 observed_queries.bootstrap(), observed_queries.observe(), observed_queries.observe(True))):
             raise ValueError("invalid query sampling schedule")
         marked = any(sample_markers.WAIT in s.rules for s in plan.steps)
-        if marked and (layer != "wire" or plan not in sample_markers.cases()):
+        if marked and (layer != "wire" or (plan not in sample_markers.cases() and plan != analysis_workload.measured())):
             raise ValueError("invalid explicit sample schedule")
         if plan.name == replica.ROUTER_INIT and plan != routing.bootstrap():
             raise ValueError("invalid config server bootstrap")
@@ -2123,6 +2124,8 @@ def _suites():
     plans.extend(identity_wire)
     plans.extend(numbered_wire)
     plans.extend(restricted_admin_wire)
+    analysis_workload_wire = list(analysis_workload.histories())
+    plans.extend(analysis_workload_wire)
     database_sizes_wire = list(database_sizes.histories())
     plans.extend(database_sizes_wire)
     shared_arguments_wire = list(shared_arguments.histories())
@@ -2682,6 +2685,7 @@ def _suites():
     deferred = {h.name for h in (*deadlines, *limit_clients, expiry.observe(), removal)}
     deferred.update(h.name for h in sample_data)
     deferred.update(h.name for h in explicit_samples)
+    deferred.update(h.name for h in analysis_workload_wire if h.profile == replica.ROUTER)
     timed = redistribution.automatic()
     changes = redistribution_wire + redistribution_clients
     deferred.update(h.name for h in changes if long_replacement(h))
@@ -2782,6 +2786,7 @@ def _suites():
             "identity-options": [*identity_options_wire, *identity_options_clients],
             "index-conversion": [*index_conversion_wire, *index_conversion_clients, converted_restart],
             "restricted-admin": [*restricted_admin_wire, *restricted_admin_clients],
+            analysis_workload.SUITE: analysis_workload_wire,
             database_sizes.SUITE: database_sizes_wire,
             shared_arguments.SUITE: shared_arguments_wire,
             participant_options.SUITE: participant_options_wire,
