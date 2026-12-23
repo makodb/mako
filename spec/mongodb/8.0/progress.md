@@ -7446,6 +7446,33 @@ Additional published predictions are scored independently in each run.
   guard. The separate microsecond case passed. The ledger covers 105
   of the original 117 questions.
 
+### All 117 initial source questions classified
+
+- `5b733275bb81f1f9` passed seven handoff histories and 250 steps.
+  Both successful deliveries on a replacement router returned an
+  empty recovery token. The explicit repeats failed with code 251
+  and the transient label. Both balance pairs showed one transfer.
+  Neither unconditional repeat-success prediction matched.
+- `c9331955cbcfe5da` passed eight error histories and 28 steps.
+  The driver passed 8/11 metadata, 9/10 exhaust, 2/3 error API and
+  12/15 insert programs. Eight new 2.6.1 checks passed. The paired
+  protocol and public predictions failed in all eight cases.
+- The first GridFS revision `30ea5215f82ebe88` passed 21 MongoDB
+  histories and 849 steps. Private peer results were 2/3 for file
+  removal, 4/7 for short writes and 4/7 for upload errors. Three
+  projected ids exposed a noncanonical BSON array. The release
+  status cases correctly predicted the integer one, then both failed
+  because the adapter derives its Boolean by comparing that status
+  to zero. Keep both observations.
+- `7b691d2a67fb024b` passed 1,768 offline tests and eight MongoDB
+  partial transfer histories with 211 steps. Both 2.6.1 status
+  predictions now pass and both public zero predictions fail.
+  The [ledger](reviews.json) records 64 release decisions, 20 retained
+  requirements, 15 driver decisions, eight interpretations, five
+  guarantees, four profile distinctions and one correction. This
+  resolves the original review list. Upstream mismatches and the
+  declaration inventory remain separate work.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
