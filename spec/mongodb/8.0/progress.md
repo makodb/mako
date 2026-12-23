@@ -7828,6 +7828,33 @@ Additional published predictions are scored independently in each run.
   successful shutdown exits. None receive ordinary success credit.
   Presence alone establishes neither option precedence nor effect.
 
+### Authenticated retry and discovery programs
+
+- At `16ccd3550de2d118` all 52 literal C driver handshake fixtures
+  passed with the private pool observer. Each adjacent pair of source
+  programs has identical connection-close instructions. Only its
+  description differs. Test the distinct code 91 behavior separately
+  in 26 extra programs. The initial adapter shortened server selection
+  to one heartbeat interval. This caused 22 failures in those 26
+  controls. Restoring the default selection window and using a
+  one-second heartbeat for the extra controls brought all 78 through
+  the same assertions in 41 seconds. Count two failed commands, four
+  checkout starts and the exact published application events. Omit
+  sensitive commands from those events as the unified format requires.
+- At `c38ce2738f0b893f` all 1,940 offline checks and the repeated 234
+  authenticated replica steps passed. Six of seven standalone cases
+  passed. On authentication failure at checkout, the pinned public
+  observer delivered connectionClosedEvent before poolClearedEvent.
+  The [published order](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/server_discovery_and_monitoring/unified/pool-clear-checkout-error.json#L102-L145)
+  requires the reverse. Three isolated repetitions gave the same
+  ordering. The control count, failure and empty final collection
+  matched. Keep this case failed and expose only the callback names.
+- In the assertion ledger 5,604 of 8,705 sites now have an executable
+  mapping. The 745 newly linked sites come from 59 programs requiring
+  authentication. The [pinned observer](README.md#authenticated-retries)
+  supplies the public pool callbacks. Keep libmongoc's own exclusions
+  and the remaining 3,099 gated sites and two ignored sites visible.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
