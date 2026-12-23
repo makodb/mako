@@ -1224,6 +1224,11 @@ def validate(plans, rules, layer="wire"):
                 or runner_callbacks.RULE in s.rules for s in plan.steps):
             if plan not in callback_client.histories():
                 raise ValueError(f"invalid callback program in {plan.name}")
+        if layer == "wire" and any(isinstance(s, hello_fields.LegacyGreeting) or "greeting.negotiate" in s.rules
+                                   for s in plan.steps):
+            from mongo80.terms import same_pattern
+            if not any(same_pattern(plan, p) for p in hello_fields.negotiations()):
+                raise ValueError("invalid hello negotiation sequence")
         if layer == "wire" and any(isinstance(step, legacy_hello.Greeting)
                                    or step.command in ("isMaster", "ismaster")
                                    or "wire.query_hello" in step.rules for step in plan.steps):

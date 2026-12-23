@@ -8711,6 +8711,20 @@ Both seeds agreed, 2,157 offline tests passed and MongoDB 8.0.38 passed
 published readings in that selection still disagreed. The release
 matrix now requires 392 of 512 named command-specific reply paths.
 
+**Connection-scoped hello negotiation** (`88050f282cd13263`, 5,822
+histories and 1,875 documents). Negotiate both legacy spellings on
+standalone and router. Require no capability flag until requested,
+then true, the same connection ID across the switch to hello and the
+appropriate writable-role key. On a four-member deployment observe
+the error codes and terminology before and after negotiation on a
+passive follower. Probe two fresh connections and recheck the first.
+Read back the collection on both primary and follower.
+
+Both seeds agreed. All 2,159 offline tests passed. MongoDB 8.0.38
+passed 37/37 histories and 67/67 steps in `hello-fields` and 1/1 and
+36/36 in `member-discovery`. Required release reply paths reached
+394/512.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -2,7 +2,7 @@
 
 from collections import Counter
 
-from mongo80 import command_aliases, fields, idl_inputs, member_discovery, syntax
+from mongo80 import command_aliases, fields, hello_fields, idl_inputs, member_discovery, syntax
 import matrix
 
 
@@ -33,6 +33,8 @@ def spelling(name, step):
     key = next(iter(step.request))
     if type(step) is command_aliases.Alias:
         valid = command_aliases.NAMES.get(key) == name
+    elif type(step) is hello_fields.LegacyGreeting:
+        valid = name == "hello" and key in ("isMaster", "ismaster")
     elif type(step) is member_discovery.Greeting:
         valid = name == "hello" and key in member_discovery.COMMANDS
     else:

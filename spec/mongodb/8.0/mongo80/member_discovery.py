@@ -3,6 +3,7 @@
 from dataclasses import dataclass, replace
 
 from . import admission, concern_options, replica, voters
+from .terms import MessageWording, fail
 from .terms import (Bag, Bind, Contains, History, IfPresent, Kind, Number, Ref, TimeFloor, ok, require)
 
 
@@ -63,6 +64,36 @@ def role(index, spelling, *, initial=False):
     return Greeting(tuple(rules), {spelling: 1, "$db": "admin"}, result, via=ROLES[index])
 
 
+def negotiate(rows):
+    """One passive connection changes its vocabulary. A fresh one has no such state."""
+    role_step = role(1, "isMaster")
+    result = role_step.expect
+    plain = replace(role_step, rules=(*role_step.rules, "members.negotiate"),
+                    expect=replace(result, absent=(*result.absent, "helloOk")))
+    capable = replace(plain, request={"isMaster": 1, "helloOk": True, "$db": "admin"},
+                      expect=replace(result, fields={**result.fields, "helloOk": True}))
+
+    def errors(modern, *, fresh=False):
+        text = MessageWording("not primary", "not master") if modern else MessageWording("not master", "not primary")
+        insert = {"insert": voters.COLL, "documents": [{"_id": 2}]}
+        query = {"find": voters.COLL}
+        for cmd, code, label in ((insert, 10107, "NotWritablePrimary"), (query, 13435, "NotPrimaryNoSecondaryOk")):
+            reply = fail(code)
+            reply = replace(reply, fields={**reply.fields, "codeName": label, "errmsg": text})
+            yield voters.MemberStep((*voters.WIRE, "members.wording"), {**cmd, "$db": voters.DB},
+                                    reply, via="passive", fresh_client=fresh)
+
+    yield from errors(False)
+    yield plain
+    yield capable
+    yield from errors(True)
+    yield from errors(False, fresh=True)
+    yield from errors(True)
+    for member in ("primary", "passive"):
+        read = voters.read(member, rows)
+        yield replace(read, rules=(*voters.WIRE, "members.unchanged"))
+
+
 def uninitialized():
     reply = ok(isWritablePrimary=False, secondary=False, isreplicaset=True, info=Kind.NONEMPTY,
                clientSupportsHello=IfPresent(Kind.BOOLEAN))
@@ -100,5 +131,6 @@ def history():
         body = {**query.request, "readConcern": {"level": "majority", "afterClusterTime": AFTER},
                 "maxTimeMS": 20000}
         steps.append(replace(query, rules=(*voters.WIRE, "members.fence"), request=body))
+    steps.extend(negotiate(rows))
     steps.extend(role(i, spelling) for i in range(len(ROLES)) for spelling in COMMANDS)
     return History(NAME, tuple(steps), replica.VOTERS)

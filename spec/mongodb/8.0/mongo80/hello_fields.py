@@ -1,6 +1,9 @@
 """First OP_MSG greeting metadata and connection-scoped invariants."""
 
+from dataclasses import dataclass, replace
+
 from . import replica
+from .terms import Step
 from .placement import cursor
 from .routing import admin
 from .statistics import encoded_size
@@ -68,7 +71,38 @@ def descriptor():
                                        change("", ok(was=maximum)), read()))
 
 
+@dataclass(frozen=True)
+class LegacyGreeting(Step):
+    @property
+    def command(self):
+        return "hello"
+
+
+def negotiation(profile, spelling):
+    require(profile in ("standalone", replica.ROUTER) and spelling in ("isMaster", "ismaster"),
+            "unversioned legacy greeting")
+    topics = ("wire.frame", "wire.body", "greeting.negotiate")
+    extra = {"msg": "isdbgrid"} if profile == replica.ROUTER else {"readOnly": False}
+    steps = []
+    for i, offer in enumerate(({}, {"helloOk": True})):
+        identity = SameInteger(IDENTITY) if i else Bind(IDENTITY.name, IDENTITY.kind)
+        result = ok(ismaster=True, maxWireVersion=Number(25, True), connectionId=identity, **offer, **extra)
+        absent = ("isWritablePrimary",) if offer else ("helloOk", "isWritablePrimary")
+        steps.append(LegacyGreeting(topics, {spelling: 1, **offer, "$db": "admin"},
+                                    replace(result, absent=(*result.absent, *absent))))
+    status = ok(isWritablePrimary=True, maxWireVersion=Number(25, True), connectionId=SameInteger(IDENTITY), **extra)
+    steps.append(Step(topics, {"hello": 1, "$db": "admin"}, replace(status, absent=(*status.absent, "ismaster"))))
+    return History("greeting_negotiate_" + profile + ("_mixed" if spelling == "isMaster" else "_lower"),
+                   tuple(steps), profile)
+
+
+def negotiations():
+    return tuple(negotiation(profile, spelling) for profile in ("standalone", replica.ROUTER)
+                 for spelling in ("isMaster", "ismaster"))
+
+
 def histories():
+    yield from negotiations()
     yield connection()
     yield descriptor()
     yield first("minimal", BASE)

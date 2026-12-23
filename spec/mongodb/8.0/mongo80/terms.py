@@ -463,6 +463,17 @@ class TextIncludes:
 
 
 @dataclass(frozen=True)
+class MessageWording:
+    """A diagnostic must contain the selected phrase and omit the other."""
+    required: str
+    excluded: str
+
+    def __post_init__(self):
+        require(all(type(s) is str and s for s in (self.required, self.excluded))
+                and self.excluded not in self.required, "distinct diagnostic phrases")
+
+
+@dataclass(frozen=True)
 class IfPresent:
     """A document member or one array item may be absent. If supplied it must match."""
     pattern: Any
@@ -1096,6 +1107,9 @@ def _match(pattern, value, env, path):
                 raise Violation(f"{path} inconsistent outcomes for {pattern.agreement}")
         env.update(trial)
         return
+    elif type(pattern) is MessageWording:
+        if type(value) is str and pattern.required in value and pattern.excluded not in value:
+            return
     elif type(pattern) is TextIncludes:
         if (type(value) is str and pattern.fragments and
                 all(type(f) is str and f and f in value for f in pattern.fragments)):

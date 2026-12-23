@@ -1741,6 +1741,28 @@ and leave all rows intact. For the C client, supply three seeds,
 through the public driver, the insert and update command sequences
 and the updated result of a default read.
 
+### Negotiating hello
+
+For an unversioned [legacy handshake](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/mongodb-handshake/handshake.md#L51-L63),
+send `isMaster` or `ismaster` on a fresh connection. Require no
+`helloOk` in the response if the request omitted the field. Send it
+again with `helloOk: true` and require the [same flag in the reply](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/sharding/mongos_helloOk_protocol.js#L12-L21).
+Switch to `hello` on the same connection. On standalone and router
+require the connection ID and wire maximum to stay fixed, and the
+writable role field to change from `ismaster` to `isWritablePrimary`.
+
+The separate [member discovery program](mongo80/member_discovery.py)
+uses a passive follower, hidden delayed follower and arbiter alongside
+the primary. On the passive follower a rejected insert returns
+NotWritablePrimary (10107). A find without secondary permission
+returns NotPrimaryNoSecondaryOk (13435). The
+[reported wording](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/replsets/not_primary_errors_returned_if_client_sends_helloOk.js#L20-L71)
+must contain “not master” before negotiation and “not primary”
+afterward. Exclude the other wording on each check. Interleave
+two fresh connections between two post-negotiation pairs. Only
+the original one has negotiated. Read back the initial contents
+from the primary and the explicitly selected secondary.
+
 ### Maintenance on a secondary
 
 On a private three-member set, let `q = 0` be the number of outstanding
