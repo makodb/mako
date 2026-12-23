@@ -7797,6 +7797,37 @@ Additional published predictions are scored independently in each run.
   Of 688 command-specific inputs 667 now occur on requests requiring
   a success envelope. Of 60 shared inputs 59 do.
 
+### Remaining literal arguments in the release declarations
+
+- At `5574c8ed476ed1ab` the sample marker and replay suites passed
+  36 and 22 histories respectively, 384 steps in total. A nonmatching
+  original query on an internal insert did not filter the batch.
+  Transaction oplog entries carry a full logical session identity.
+  With that fixture correction, MongoDB returned all five distinct
+  [published errors](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/replsets/transaction_ops_disallowed_in_applyOps.js#L83-L105)
+  and kept the original row. On the administrative envelope even
+  false prepare and partialTxn flags and a count of one were rejected.
+  Keep the three literal no-op readings as independent differences.
+- At `fe9610b08855fe92` 30 catalog histories and 25 shared metadata
+  histories passed all 263 steps. A deprecated zero flags value left
+  neither flags nor temp in collection metadata. Direct client use of
+  either Boolean temp value failed. Replay has its own positive test.
+  An internal read on the private member accepted a qualified user
+  and role in audit metadata. Four stricter comparisons still failed.
+- At `874d61d88d249dc2` the preset range fixture passed 26 steps in
+  two histories. With test commands enabled, the replacement UUID
+  owned one chunk spanning the submitted bounds. With the normal
+  settings, rejection held even without an explicit initial count.
+  The ordinary resharding suite passed 28 histories and 293 steps.
+  Both suites ran concurrently and took about five minutes.
+- All 1,931 offline checks passed. Every generic input (60) and
+  674 of 688 command-specific inputs occur on requests requiring
+  a success envelope. Of the latter, 88 have only internal handshake
+  examples and four require the test router. The remaining 14 inputs
+  have mandatory outcomes and named rules for 12 rejections and two
+  successful shutdown exits. None receive ordinary success credit.
+  Presence alone establishes neither option precedence nor effect.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
