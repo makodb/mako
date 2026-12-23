@@ -42,7 +42,7 @@ class NumericTests(unittest.TestCase):
             self.assertIs(type(compute("round", Long(sign * 25), -1)), Long)
 
     def test_invalid_domains_do_not_mask_unsupported_cases(self):
-        for expression in (("sqrt", -1), ("pow", 0, -1), ("round", "3"), ("trunc", 1, 100)):
+        for expression in (("sqrt", -1), ("pow", 0, -1), ("round", "3"), ("trunc", 1, 101)):
             with self.assertRaises(ExpressionFailure):
                 compute(*expression)
         for expression in (("sqrt", 2), ("ln", 2), ("log", 5, 2), ("round", 0.1, 1)):
@@ -55,14 +55,24 @@ class NumericTests(unittest.TestCase):
     def test_invalid_commands_leave_source_history_intact(self):
         errors = next(p for p in numeric_cases.histories() if p.name == "aggregate-invalid_arithmetic")
         for step in errors.steps[1:-1]:
-            check(step.expect, {"ok": 0, "code": 2, "errmsg": "invalid"}, {})
+            rejection = {"ok": 0, "code": 2, "errmsg": "invalid"}
+            if step.review:
+                check(step.review.expect, rejection, {})
+                with self.assertRaises(Violation):
+                    check(step.expect, rejection, {})
+            else:
+                check(step.expect, rejection, {})
         self.assertEqual(errors.steps[-1].command, "find")
 
-    def test_both_operators_have_strict_precision_limits(self):
+    def test_both_operators_have_inclusive_precision_limits(self):
         for op in ("round", "trunc"):
-            for place in (-20, 100):
-                with self.assertRaisesRegex(ExpressionFailure, "numeric.precision"):
+            for place in (-21, 101, Long(-21), Long(101)):
+                with self.assertRaisesRegex(ExpressionFailure, "numeric.outside") as caught:
                     compute(op, 7, place)
+                self.assertEqual(caught.exception.code, 51083)
+            for n in (7, Long(7), 1.25):
+                check(type(n)(0), compute(op, n, -20), {})
+                check(n, compute(op, n, 100), {})
             self.assertEqual(compute(op, 7, -19), 0)
             self.assertEqual(compute(op, 7, 99), 7)
             self.assertEqual(compute(op, Long(7), 99), Long(7))

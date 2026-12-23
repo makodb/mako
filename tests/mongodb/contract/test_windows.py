@@ -104,16 +104,18 @@ class WindowTests(unittest.TestCase):
             pipeline(cases.samples(), [{"$group": {"_id": None, "t": {
                 "$top": {"sortBy": {"v": -1}, "output": "$_id"}}}}], set())
 
-    def test_selection_errors_are_mandatory_and_empty_results_require_present_fields(self):
+    def test_empty_selections_omit_the_field_while_null_arrays_keep_it(self):
         plans = {h.name: h for h in cases.selections()}
         for name in ("first", "last"):
-            self.assertIn("selection.empty", plans["aggregate-empty_array_" + name].steps[1].rules)
-        self.assertNotIn("selection.empty", plans["aggregate-absent_array_ends"].steps[1].rules)
+            step = plans["aggregate-empty_array_" + name].steps[1]
+            self.assertIn("selection.absent", step.rules)
+            self.assertEqual(step.review.rule, "selection.empty")
+        self.assertNotIn("selection.absent", plans["aggregate-absent_array_ends"].steps[1].rules)
         for step in plans["aggregate-bad_array_selections"].steps[1:-1]:
             self.assertTrue({"selection.count", "selection.input"}.intersection(step.rules))
             with self.assertRaises(Violation):
                 check(step.expect, {"ok": 1}, {})
         result = pipeline([{"_id": 1, "a": []}], cases.project(head={"$first": "$a"}), set())
-        self.assertEqual(result, [{"_id": 1, "head": None}])
+        self.assertEqual(result, [{"_id": 1}])
         with self.assertRaises(Violation):
-            check(result, [{"_id": 1}], {})
+            check(result, [{"_id": 1, "head": None}], {})

@@ -18,13 +18,15 @@ class ObjectExpressionTests(unittest.TestCase):
         with self.assertRaises(Violation):
             check(first, {**first, "dotted": 1}, {})
 
-    def test_missing_field_and_missing_object_are_distinct(self):
+    def test_get_field_distinguishes_null_from_absence_and_non_objects(self):
         expr = {"$getField": {"input": "$x", "field": "none"}}
-        self.assertIsNone(value(expr, {}, set()))
+        self.assertIs(value(expr, {}, set()), MISSING)
         self.assertIsNone(value(expr, {"x": None}, set()))
         self.assertIs(value(expr, {"x": {}}, set()), MISSING)
-        with self.assertRaises(ExpressionFailure):
-            value(expr, {"x": 3}, set())
+        for scalar in (True, 3, "name"):
+            self.assertIs(value(expr, {"x": scalar}, set()), MISSING)
+            with self.assertRaisesRegex(ExpressionFailure, "object.input"):
+                value({"$unsetField": expr["$getField"]}, {"x": scalar}, set())
         first, *rest = pipeline(cases.samples(), cases.fields(), set())
         self.assertEqual(first["removed"], first["equivalent"])
         self.assertNotIn("selected", rest[-1])
@@ -42,14 +44,21 @@ class ObjectExpressionTests(unittest.TestCase):
     def test_absent_key_missing_input_and_malformed_input_have_independent_obligations(self):
         samples = {p.name: p for p in cases.histories()}
         missing = samples["aggregate-missing_object"].steps[1]
-        self.assertIn("object.missing_input", missing.rules)
-        self.assertNotIn("object.missing_input", samples["aggregate-explicit_null_object"].steps[1].rules)
+        self.assertIn("object.absent_input", missing.rules)
+        self.assertEqual(missing.review.rule, "object.missing_input")
+        self.assertNotIn("object.absent_input", samples["aggregate-explicit_null_object"].steps[1].rules)
+        public = {"ok": 1, "cursor": {"id": Long(0), "ns": "contract.agg_missing_object",
+                                       "firstBatch": [{"_id": 1, "x": None}]}}
+        check(missing.review.expect, public, {})
+        with self.assertRaises(Violation):
+            check(missing.expect, public, {})
         invalid = samples["aggregate-invalid_object_fields"].steps[1]
-        self.assertIn("object.read_type", invalid.rules)
+        self.assertIn("object.scalar_input", invalid.rules)
+        self.assertEqual(invalid.review.rule, "object.read_type")
         with self.assertRaises(Violation):
             check(invalid.expect, {"ok": 1, "cursor": {"firstBatch": []}}, {})
         for step in samples["aggregate-invalid_object_mutations"].steps[1:-1]:
-            self.assertNotIn("object.read_type", step.rules)
+            self.assertNotIn("object.scalar_input", step.rules)
             self.assertIn("expr.setfield" if "expr.setfield" in step.rules else "expr.unsetfield", step.rules)
 
     def test_expression_and_accumulator_merge_have_distinct_rules(self):

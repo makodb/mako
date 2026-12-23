@@ -73,11 +73,14 @@ def object_value(name, arg, evaluate, rules):
     doc = evaluate(arg.get("input", "$$CURRENT"))
     if doc is MISSING or doc is None:
         if name == "$getField" and doc is MISSING:
-            rules.add("object.missing_input")
+            rules.add("object.absent_input")
+            return MISSING
         return None
     if type(doc) is not dict:
         if name == "$getField":
-            raise ExpressionFailure("object.read_type")
+            require(type(doc) in (int, str, bool), "boolean, integer or string input")
+            rules.add("object.scalar_input")
+            return MISSING
         raise ExpressionFailure("object.input")
     if name == "$getField":
         return doc.get(key, MISSING)

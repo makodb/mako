@@ -1,9 +1,9 @@
 """Field names are literal keys. Repeated pairs and ordered merges use the last value."""
 
-from .aggregate_cases import run
+from .aggregate_cases import published, run
 from .array_cases import project
 from .client import Client
-from .terms import Binary, Long, Millis, ObjectId
+from .terms import Binary, Long, Millis, ObjectId, fail
 
 
 def samples():
@@ -43,10 +43,20 @@ def conversion():
 
 def histories():
     yield run("objects", samples(), [fields(), special(), conversion()])
-    yield run("nullable_objects", [{"_id": 1, "choice": "k"}, {"_id": 2, "choice": "k", "obj": None}],
-              [fields()])
+    nullable = run("nullable_objects", [{"_id": 1, "choice": "k"}, {"_id": 2, "choice": "k", "obj": None}],
+                   [fields()])
+    yield published(nullable, "object.missing_input", [
+        {"_id": i, "selected": None, "current": "k", "modified": None, "removed": None, "equivalent": None}
+        for i in (1, 2)])
     yield run("explicit_null_object", [{"_id": 1, "choice": "k", "obj": None}], [fields()])
-    yield run("missing_object", [{"_id": 1}], [project(x={"$getField": {"field": "key", "input": "$obj"}})])
+    for name, source in (("missing_object", "$obj"), ("nested_missing_object", {"$getField": "absent"})):
+        lookup = {"$getField": {"field": "key", "input": source}}
+        h = run(name, [{"_id": 1}], [project(x=lookup)])
+        yield published(h, "object.missing_input", [{"_id": 1, "x": None}])
+    scalar = {"$getField": {"field": "k", "input": "$obj"}}
+    h = run("scalar_input", [{"_id": i, "obj": v} for i, v in enumerate((True, 3, "text"), 1)],
+            [project(kind={"$type": scalar}, x=scalar)])
+    yield published(h, "object.read_type", fail())
     yield run("missing_object_mutations", [{"_id": 1}], [
         project(added={"$setField": {"field": "k", "input": "$obj", "value": 1}},
                 removed={"$unsetField": {"field": "k", "input": "$obj"}})])
@@ -70,8 +80,9 @@ def histories():
            {"$unsetField": {"input": "$v", "field": "x"}},
            {"$setField": {"input": "$obj", "field": "$v", "value": 1}},
            {"$unsetField": {"input": "$obj", "field": 5}}]
-    yield run("invalid_object_fields", [{"_id": 1, "v": "name", "obj": {"name": 5}}],
-              [project(x=spec) for spec in bad])
+    h = run("invalid_object_fields", [{"_id": 1, "v": "name", "obj": {"name": 5}}],
+            [project(x=spec) for spec in bad])
+    yield published(h, "object.read_type", fail())
     yield run("invalid_object_mutations", [{"_id": 1, "v": "name", "obj": {"name": 5}}],
               [project(x=spec) for spec in bad[1:]])
 

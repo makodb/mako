@@ -120,8 +120,13 @@ def pipeline(rows, stages, rules, let=None, mode=None, *, scope=None, ordered=Fa
                     or name == "$project" and text_transform.literal_projection(arg),
                     "collated pipeline profile")
         if name == "$sample" or name == "$match" and type(arg) is dict and "$sampleRate" in arg:
-            require(position + 1 == len(stages), "sample must be terminal")
-            return sampling.choose(name, arg, rows, rules)
+            require(position + 1 == len(stages) or name == "$sample" and
+                    all(type(s) is dict and set(s) == {"$sample"} for s in stages[position + 1:]),
+                    "sample draws must be terminal")
+            rows = sampling.choose(name, arg, rows, rules)
+            if position + 1 == len(stages):
+                return rows
+            continue
         if name == "$match" and type(arg) is dict and "$expr" in arg:
             fields(arg, ["$expr"])
             rules.add("stage.expression")

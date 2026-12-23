@@ -1,6 +1,6 @@
 """Independent, bounded partitions and explicit post-window ordering."""
 
-from .aggregate_cases import run
+from .aggregate_cases import published, run
 from .array_cases import project
 from .client import Client
 from .terms import Millis
@@ -82,7 +82,8 @@ def selections():
     yield run("array_selections", vectors, [scalar, project(**ends("$n", "$a")), project(**ends(3, "$a"))])
     yield run("absent_array_ends", [{"_id": 1, "a": None}, {"_id": 2}], [scalar])
     for end in ("first", "last"):
-        yield run("empty_array_" + end, [{"_id": 1, "a": []}], [project(result={"$" + end: "$a"})])
+        h = run("empty_array_" + end, [{"_id": 1, "a": []}], [project(result={"$" + end: "$a"})])
+        yield published(h, "selection.empty", [{"_id": 1, "result": None}])
     bad = [project(result=op) for n, operand in [(0, "$a"), (-1, "$a"), (2, "$n")]
            for op in ends(n, operand).values()]
     yield run("bad_array_selections", vectors, bad)

@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `2e7f892e868e5975`. Regenerate with `coverage --matrix`.
+Snapshot `86e5844c55f501b5`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 147 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -37,7 +37,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | secure | 19 | 0 | 30 | 0 | 0 | 210 | 0 | 170 | 0 |
 | secure-replica | 25 | 0 | 2 | 0 | 0 | 669 | 0 | 456 | 0 |
 | session-store | 10 | 1 | 44 | 0 | 0 | 36 | 0 | 16 | 0 |
-| standalone | 1667 | 28 | 5582 | 6 | 1 | 8303 | 3230 | 3903 | 0 |
+| standalone | 1676 | 28 | 5624 | 6 | 1 | 8303 | 3230 | 3903 | 0 |
 | tls-files | 4 | 0 | 22 | 0 | 0 | 0 | 0 | 0 | 0 |
 | two-routers | 76 | 0 | 68 | 0 | 0 | 925 | 86 | 395 | 0 |
 | two-shard-routers | 7 | 0 | 22 | 0 | 0 | 228 | 0 | 102 | 0 |
@@ -46,7 +46,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 
 ### Source questions
 
-Of 117 original questions, 38 have [recorded decisions](reviews.json) and 79 remain open. 0 new questions are open. A decision identifies the applicable rule. Its live result is recorded separately.
+Of 117 original questions, 44 have [recorded decisions](reviews.json) and 73 remain open. 0 new questions are open. A decision identifies the applicable rule. Its live result is recorded separately.
 
 - `api.required` has 4 independent public checks alongside `api.missing`. The manual gives InvalidOptions (72) for true flags without apiVersion. The 8.0.38 parameter tests require 4886600. Check the numeric release error, the public error and the absence of effects independently.
 - `client.chunk_size` has 5 independent public checks alongside `client.range_size`. The generic C command exposes the server reply. Require the exact numeric MiB value through the C interface and retain the documented integer encoding as an independent test.
@@ -60,12 +60,17 @@ Of 117 original questions, 38 have [recorded decisions](reviews.json) and 79 rem
 - `dedicated.range_size` has 2 independent public checks alongside `placement.status`. The 8.0.38 reply declaration uses safeDouble for chunkSize. The numeric value in MiB must be exact. Check the manual's integer representation independently for every compliant, draining or imbalanced response.
 - `jumbo.size` has 3 independent public checks alongside `placement.status`. The 8.0.38 reply declaration uses safeDouble for chunkSize. The numeric value in MiB must be exact. Check the manual's integer representation independently for every compliant, draining or imbalanced response.
 - `merge.inert_accept` has 1 independent public check alongside `merge.inert`. The release test covers the combined actions explicitly, including error 51181 and an unchanged target. Retain independent action composition as a comparison only.
+- `numeric.precision` has 8 independent public checks alongside `numeric.endpoints`. The upper endpoint is a success case. The release rejects 101 and -21. Apply the inclusive interval to both operators, test both endpoints, and score the manual exclusive bounds separately.
+- `object.missing_input` has 3 independent public checks alongside `object.absent_input`. The release asserts omission for nested absent inputs and preserves explicit null. Keep the manual null prediction for both nested and direct absence.
+- `object.read_type` has 2 independent public checks alongside `object.scalar_input`. The scalar example omits the key for true. Exercise that example and its integer and string generalization while scoring the stated error separately. Preserve mutation errors.
 - `oplog.persist` has 2 independent public checks alongside `oplog.reopen`. The manual's normal restart claim and the process guide's unclean termination warning address different conditions. Verify normal exit before testing persistence with each startup setting. Keep the stronger assertion on controlled interruption as a separate comparison before and after a flush.
 - `owner_index.cleanup` has 8 independent public checks alongside `owner_index.partial`. The manual prescribes removing the inconsistent index through mongos. It promises no aggregate status. Release tests show suppression of missing-index errors on routed drops, propagation when no shard succeeds, and mixed raw statuses for index operations. Require the owning copy to be removed, restrict any 27 to the known missing peer and check overall success separately. A second drop must now fail on both owners.
 - `placement.compliant` has 7 independent public checks alongside `placement.status`. The 8.0.38 reply declaration uses safeDouble for chunkSize. The numeric value in MiB must be exact. Check the manual's integer representation independently for every compliant, draining or imbalanced response.
 - `route.map` has 1 independent public check alongside `route.addresses`. The field name restriction applies even if two roles have identical mappings. Retain the unique-name requirement and flag every duplicate. Validate the exact graph independently on all original name and value pairs, without converting repeated names to a dictionary.
+- `sample.zero` has 1 independent public check alongside `sample.empty`. The published JavaScript and unit tests require a successful empty draw at zero. Score the manual lower bound separately.
 - `sampler.ignored` has 1 independent public check alongside `sampler.off_rate`. The release suite requires InvalidOptions for a rate with off. Verify that the rate remains unchanged and that a subsequent rate-free disable succeeds. Keep the command table's ignored-field interpretation separate.
 - `sampler.ns_example` has 1 independent public check alongside `sampler.spelling`. The non-strict listing declaration defines only namespace. The original empty listing cannot establish alias support. Distinguish ns from namespace by filtering a known sample from a different collection.
+- `selection.empty` has 2 independent public checks alongside `selection.absent`. Both expressions omit the result key for an empty array in the release tests. Keep the manual null case distinct and retain null for null or missing operands.
 - `text.legacy_start` has 1 independent public check alongside `text.invalid_start`. Apply the documented alias before the byte operator's start rule. Score the deprecated empty-string example independently.
 - `text.negative_example` has 1 independent public check alongside `text.negative_error`. Both negative start and negative end are rejected with 40097 by the release tests. Preserve the conflicting example value of minus one separately.
 - `text.replace_pattern` has 2 independent public checks alongside `text.string_find`. The release identifies non-string find as error 51745. Keep the manual whole-word result for both literal and dynamically selected regex values.
@@ -128,18 +133,12 @@ Of 117 original questions, 38 have [recorded decisions](reviews.json) and 79 rem
 - `maint.same` remains mandatory during review. The 8.0 blocking rule covers a call made during active compaction. It gives no exception for an identical continuous configuration. The rejection did not validate independently on 8.0.38. Keep the rule open pending clarification of the meaning of active and the treatment of repeated enable requests.
 - `manual.throttle` remains mandatory during review. The moveChunk option table says writeConcern requires _secondaryThrottle true. A distinct recipient did not establish either required rejection with false in the independent 8.0.38 audit. The two enabled cases passed. Keep the explicit dependency while reviewing possible command-level and migration-level concern distinctions.
 - `migration.throttle` remains mandatory during review. The 8.0 manual requires enabled throttling for a migration concern. The same-owner rejection failed independent 8.0.38 testing. Validation order for no-op requests is unspecified. Distinct-recipient checks in manual.throttle also require review.
-- `numeric.precision` remains mandatory during review. The documented exclusive precision range did not validate in the independent 8.0.38 check. Preserve both excluded endpoints for round and trunc pending authoritative clarification.
-- `object.missing_input` remains mandatory during review. The explicit getField missing-input null result in the 8.0 manual did not validate on the independent 8.0.38 check. Preserve the documented rule pending clarification.
-- `object.read_type` remains mandatory during review. The explicit getField scalar-input rejection in the 8.0 manual did not validate on the independent 8.0.38 check. Preserve the documented rule pending clarification.
 - `owners.wait_balancer` remains mandatory during review. The 8.0 removeShard note requires an enabled balancer even for an empty shard. The independent 8.0.38 check did not stay in the draining state after an explicit stop. Keep the empty-shard barrier mandatory pending clarification of the published rule.
 - `profile.note` remains mandatory during review. The 8.0 return fields specify that a note appears only with a previous filter. This requirement failed an independent 8.0.38 check on requests changing the filter. Keep it mandatory.
 - `quantile.maximum` remains mandatory during review. Approximation allows small variations but a constant sample has no spread. The 8.0.38 source check failed the upper endpoint on a negative constant. Retain the constant-group invariant pending clarification.
 - `reshape.collation` remains mandatory during review. Both the command reference and shell method explicitly require failure if the collection has a default collation and the request omits simple collation. That rule failed independent 8.0.38 validation. Retain rejection pending a documentary resolution.
 - `reshape.zone` remains mandatory during review. The definition and zone procedure require removing associations first. The considerations also describe automatic zone removal. Keep the prerequisite and require rejection pending clarification of enforcement.
 - `route.recovered_count` remains mandatory during review. One independent 8.0.38 run observed a new singleShard initiation during a recovery after restart. The same frozen schedule also passed. Keep per-router attribution and all category checks mandatory while investigating isolation of router-wide counters.
-- `sample.fraction` remains mandatory during review. The size must be an integer according to the 8.0 manual. The independent 8.0.38 check did not reject 1.5. Keep the integer requirement pending clarification.
-- `sample.zero` remains mandatory during review. The 8.0 manual sets the minimum size at one. The 8.0.38 validation did not reject zero. Enforce the published lower bound while seeking clarification.
-- `selection.empty` remains mandatory during review. The 8.0 manual explicitly specifies null for first and last on empty arrays. The independent 8.0.38 check failed this assertion. Retain the documented requirement pending clarification.
 - `session.pattern` remains mandatory during review. The documented UUID-only lsid pattern did not validate on an independent 8.0.38 check. Preserve the explicit syntax pending authoritative clarification.
 - `voter.sync_status` remains mandatory during review. Source selection can be re-evaluated on oplog fetch and the documented override can expire on disconnect. A separate 8.0.38 run did not establish the requested source within 30 seconds after a replicated write. The status check cannot establish continuity of the internal sync connection. Keep both convergence checks mandatory.
 - `window.single_deviation` remains mandatory during review. The window result-type include specifies double and the single-value paragraph specifies zero. The independent 8.0.38 check failed the double-type requirement for a bounded frame. Preserve the explicit type for review.
@@ -150,14 +149,14 @@ Of 117 original questions, 38 have [recorded decisions](reviews.json) and 79 rem
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `wire.balance_probe` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 |
 | `wire.batch_size` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 |
-| `wire.body` | 21 | 30 | 0 | 6 | 4 | 19 | 9 | 2116 | 912 | 35 | 30 | 2 | 44 | 5582 | 22 | 68 | 22 | 8241 | 120 |
-| `wire.bson` | 0 | 3 | 0 | 0 | 0 | 14 | 2 | 611 | 180 | 4 | 0 | 0 | 4 | 2451 | 0 | 22 | 0 | 1162 | 0 |
+| `wire.body` | 21 | 30 | 0 | 6 | 4 | 19 | 9 | 2116 | 912 | 35 | 30 | 2 | 44 | 5624 | 22 | 68 | 22 | 8241 | 120 |
+| `wire.bson` | 0 | 3 | 0 | 0 | 0 | 14 | 2 | 611 | 180 | 4 | 0 | 0 | 4 | 2469 | 0 | 22 | 0 | 1162 | 0 |
 | `wire.bson_native` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 100 | 0 | 0 | 0 | 0 | 0 |
 | `wire.checksum` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 5 | 0 | 0 | 0 | 0 | 16 | 0 | 0 | 0 | 0 | 0 |
 | `wire.decimal` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 |
 | `wire.envelope` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 54 | 0 | 0 | 0 | 0 | 0 |
 | `wire.exhaust` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 13 | 0 | 0 | 0 | 0 | 13 | 0 | 0 | 0 | 0 | 0 |
-| `wire.frame` | 21 | 30 | 0 | 6 | 4 | 19 | 6 | 2116 | 912 | 35 | 30 | 2 | 44 | 5582 | 22 | 68 | 22 | 8223 | 120 |
+| `wire.frame` | 21 | 30 | 0 | 6 | 4 | 19 | 6 | 2116 | 912 | 35 | 30 | 2 | 44 | 5624 | 22 | 68 | 22 | 8223 | 120 |
 | `wire.legacy_role` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 0 |
 | `wire.legacy_tags` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 108 | 0 | 0 | 0 | 0 | 0 |
 | `wire.negotiate` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 |
@@ -167,7 +166,7 @@ Of 117 original questions, 38 have [recorded decisions](reviews.json) and 79 rem
 | `wire.regex` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 0 | 0 | 0 | 0 | 0 |
 | `wire.reply_codec` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 54 | 0 | 0 | 0 | 0 | 0 |
 | `wire.secure_init` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| `wire.sequence` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 30 | 2 | 0 | 0 | 0 | 0 | 423 | 0 | 0 | 0 | 31 | 0 |
+| `wire.sequence` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 30 | 2 | 0 | 0 | 0 | 0 | 432 | 0 | 0 | 0 | 31 | 0 |
 | `wire.silence` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 18 | 0 | 0 | 0 | 0 | 0 |
 | `wire.tls` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 17 | 1 | 0 | 0 | 16 | 0 | 0 | 0 | 0 |
 
@@ -237,7 +236,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 
 | Command | Status | certificate-users | configured | historical-series | log-rename | log-reopen | no-scripting | private-shutdown | replica | router | sampling | secure | secure-replica | session-store | standalone | tls-files | two-routers | two-shard-routers | two-shards | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `aggregate` | partial | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 127 | 80 | 13 | 0 | 0 | 14 | 913 | 0 | 0 | 0 | 128 | 0 | 877 | 399 | 547 | 12/12 |
+| `aggregate` | partial | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 127 | 80 | 13 | 0 | 0 | 14 | 937 | 0 | 0 | 0 | 128 | 0 | 895 | 405 | 547 | 12/12 |
 | `count` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 20 | 0 | 0 | 0 | 41 | 0 | 63 | 1 | 23 | 8/8 |
 | `distinct` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 20 | 0 | 0 | 0 | 0 | 0 | 22 | 0 | 0 | 0 | 15 | 0 | 52 | 4 | 33 | 7/7 |
 | `mapReduce` | partial, [deprecated 5.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/fact-use-aggregation-not-map-reduce.rst#L1) | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 20 | 0 | 0 | 0 | 0 | 0 | 12 | 10 | 7 | 15/15 |
@@ -311,9 +310,9 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 2 | 0 | 0 | 26 | 0 | 0 | 0 | 0 | 0 | 25 | 4 | 95 | 21/21 |
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 22 | 5 | 0 | 0 | 0 | 0 | 76 | 0 | 0 | 0 | 18 | 0 | 118 | 0 | 200 | 10/10 |
-| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 378 | 96 | 2 | 0 | 0 | 6 | 1671 | 0 | 14 | 0 | 3967 | 45 | 6092 | 103 | 2103 | 22/22 |
+| `find` | partial | 6 | 3 | 0 | 0 | 0 | 8 | 1 | 378 | 96 | 2 | 0 | 0 | 6 | 1680 | 0 | 14 | 0 | 3967 | 45 | 6101 | 103 | 2103 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 16 | 0 | 0 | 0 | 0 | 0 | 40 | 0 | 0 | 0 | 15 | 0 | 55 | 16 | 141 | 15/15 |
-| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 265 | 101 | 2 | 0 | 0 | 1 | 994 | 0 | 8 | 0 | 350 | 18 | 1721 | 11 | 1797 | 6/6 |
+| `insert` | partial | 2 | 1 | 0 | 0 | 0 | 7 | 1 | 265 | 101 | 2 | 0 | 0 | 1 | 1003 | 0 | 8 | 0 | 350 | 18 | 1730 | 11 | 1797 | 6/6 |
 | `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 52 | 6 | 1 | 0 | 0 | 0 | 209 | 0 | 4 | 0 | 423 | 0 | 685 | 2 | 460 | 16/16 |
 
 ### Replication Commands

@@ -1,9 +1,9 @@
 """Numeric type promotion, exact fractional inputs, rounding and date offsets."""
 
-from .aggregate_cases import run
+from .aggregate_cases import published, run
 from .array_cases import project
 from .client import Client
-from .terms import Long, Millis
+from .terms import Long, Millis, fail
 
 
 def rows():
@@ -54,7 +54,10 @@ def histories():
     ])
     invalid = [{"$round": ["$v", 1]}, {"$trunc": ["$v", 1]}, {"$round": [5, -20]},
                {"$trunc": [1, 100]}, {"$pow": [0, -2]}, {"$sqrt": [-1]}]
-    yield run("invalid_arithmetic", [{"_id": 1, "v": "12"}], [project(n=x) for x in invalid])
+    h = run("invalid_arithmetic", [{"_id": 1, "v": "12"}], [project(n=x) for x in invalid])
+    for index in (3, 4):
+        h = published(h, "numeric.precision", fail(), index)
+    yield h
     yield run("invalid_powers", [{"_id": 1}], [project(n=x) for x in invalid[-2:]])
     for op in ("$round", "$trunc"):
         name = op[1:] + "_place"
@@ -63,7 +66,12 @@ def histories():
             project(low={op: ["$v", -19]}, high={op: ["$v", 99]}),
         ])
         for side, place in (("min", -20), ("max", 100)):
-            yield run(name + "_" + side, sample, [project(n={op: ["$v", place]})])
+            h = run(name + "_" + side, sample, [project(n={op: ["$v", place]})])
+            yield published(h, "numeric.precision", fail())
+        yield run(name + "_outside", sample, [project(n={op: ["$v", p]}) for p in (-21, 101, Long(-21), Long(101))])
+        h = run(name + "_endpoints", [{"_id": i, "v": v} for i, v in enumerate((Long(9), 1.25), 1)],
+                [project(lo={op: ["$v", Long(-20)]}, hi={op: ["$v", Long(100)]})])
+        yield published(h, "numeric.precision", fail())
     yield run("numeric_folds", [{"_id": 1, "values": [1, 2, 5]}, {"_id": 2, "values": []}], [
         project(doubled={"$map": {"input": "$values", "in": {"$multiply": ["$$this", 2]}}},
                 total={"$reduce": {"input": "$values", "initialValue": 0, "in": {"$add": ["$$value", "$$this"]}}}),

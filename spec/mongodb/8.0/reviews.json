@@ -282,6 +282,29 @@
         "client.merge_inert"
       ]
     },
+    "numeric.precision": {
+      "kind": "release",
+      "reason": "The upper endpoint is a success case. The release rejects 101 and -21. Apply the inclusive interval to both operators, test both endpoints, and score the manual exclusive bounds separately.",
+      "related": [
+        "numeric.endpoints",
+        "numeric.outside"
+      ]
+    },
+    "object.missing_input": {
+      "kind": "release",
+      "reason": "The release asserts omission for nested absent inputs and preserves explicit null. Keep the manual null prediction for both nested and direct absence.",
+      "related": [
+        "object.absent_input"
+      ]
+    },
+    "object.read_type": {
+      "kind": "release",
+      "reason": "The scalar example omits the key for true. Exercise that example and its integer and string generalization while scoring the stated error separately. Preserve mutation errors.",
+      "related": [
+        "object.scalar_input",
+        "object.input"
+      ]
+    },
     "oplog.inclusive": {
       "kind": "release",
       "reason": "The size validator has an inclusive lower bound of 990, consistent with the command reference. Check the accepted capacity and verify that 989 has no effect.",
@@ -321,6 +344,22 @@
         "route.addresses"
       ]
     },
+    "sample.fraction": {
+      "kind": "requirement",
+      "reason": "The public integer requirement controls positive fractions. The release tests establish behavior for integral values and nonnumeric errors only. A server accepting 1.5 still fails this contract.",
+      "related": [
+        "sample.shape"
+      ]
+    },
+    "sample.zero": {
+      "kind": "release",
+      "reason": "The published JavaScript and unit tests require a successful empty draw at zero. Score the manual lower bound separately.",
+      "related": [
+        "sample.empty",
+        "sample.oversize",
+        "sample.repeat"
+      ]
+    },
     "sampler.ignored": {
       "kind": "release",
       "reason": "The release suite requires InvalidOptions for a rate with off. Verify that the rate remains unchanged and that a subsequent rate-free disable succeeds. Keep the command table's ignored-field interpretation separate.",
@@ -335,6 +374,13 @@
       "related": [
         "sampler.spelling",
         "sampler.visible"
+      ]
+    },
+    "selection.empty": {
+      "kind": "release",
+      "reason": "Both expressions omit the result key for an empty array in the release tests. Keep the manual null case distinct and retain null for null or missing operands.",
+      "related": [
+        "selection.absent"
       ]
     },
     "text.legacy_start": {

@@ -35,8 +35,8 @@ def array(name, arg, evaluate, rules):
             return None
         require(type(items) is list, "array input for first and last")
         if not items:
-            rules.add("selection.empty")
-            return None
+            rules.add("selection.absent")
+            return MISSING
         return items[0 if name == "$first" else -1]
     fields(arg, ["input", "n"])
     n = evaluate(arg["n"])

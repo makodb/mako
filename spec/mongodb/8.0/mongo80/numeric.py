@@ -41,11 +41,11 @@ def rounded(name, n, place):
 
     if type(n) not in NUMBERS:
         raise ExpressionFailure("numeric.operand")
-    require(type(place) is int, "int32 precision")
-    if not -20 < place < 100:
-        raise ExpressionFailure("numeric.precision")
-    require((type(n) is not float or -6 <= place <= 6) and abs(n) < 2**50
-            and int(n * 8) == n * 8, "integers or exact eighths at small scales")
+    require(type(place) in (int, Long), "integer precision")
+    if not -20 <= place <= 100:
+        raise ExpressionFailure("numeric.outside", 51083)
+    require(abs(n) < 2**50
+            and int(n * 8) == n * 8, "integers or exact eighths")
     # Scale an exact fraction, truncate the magnitude, then break half
     # ties by the parity of the retained digit. Truncation never rounds.
     top, bottom = abs(n).as_integer_ratio()
@@ -90,6 +90,8 @@ def calculate(name, arg, evaluate, rules):
     if name in ROUND:
         if len(args) == 2 and args[1] in (-19, 99):
             rules.add("numeric.inside")
+        if len(args) == 2 and args[1] in (-20, 100):
+            rules.add("numeric.endpoints")
         return rounded(name, x, args[1] if len(args) == 2 else 0)
     require(all(type(v) in NUMBERS and isfinite(v) for v in args), "finite arithmetic operands")
     if any(type(v) is float for v in args):

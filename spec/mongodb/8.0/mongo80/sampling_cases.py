@@ -1,7 +1,8 @@
 """Cardinality and membership obligations without a random seed or a reference trace."""
 
-from .aggregate_cases import run
+from .aggregate_cases import published, run
 from .client import Client
+from .terms import Long, fail
 
 
 def population():
@@ -24,8 +25,13 @@ def histories():
     yield run("random_count", population(), [[draw(n)] for n in (1, 3, 9)])
     yield run("random_filter", population(), [[even(), draw(n)] for n in (2, 5)])
     yield run("random_fraction", population(), [[even(), rate(p)] for p in (0.0, 1.0, 0.25)])
-    yield run("random_size_zero", population(), [[draw(0)]])
-    yield run("random_size_invalid", population(), [[draw(-1)]])
+    yield published(run("random_size_zero", population(), [[draw(0)]]), "sample.zero", fail())
+    yield run("random_size_invalid", population(), [[draw(n)] for n in (-1, -1.0, Long(-1))])
+    yield run("random_shape", population(), [[{"$sample": s}] for s in
+              ("string", {"size": "one"}, {"size": 1, "extra": 5}, {})])
+    yield run("random_oversize", population(), [[draw(10)], [even(), draw(Long(6))], [draw(9.0)]])
+    yield run("random_repeated", population(), [[draw(9), draw(1)], [draw(5), draw(2), draw(6)],
+                                                 [even(), draw(3), draw(4)]])
     yield run("random_size_fraction", population(), [[draw(1.5)]])
     yield run("random_rate_invalid", population(), [[rate(-0.1)], [rate(1.5)]])
 

@@ -4484,11 +4484,12 @@ Merge ignores null documents, preserves null field values and uses
 the last value for a repeated key. The accumulator requires a total
 input order. The expression merges operands from a single row.
 
-Follow [the 8.0 getField behavior clauses](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/getField/#behavior).
-Distinguish a missing key in an existing object from a missing object
-operand, an explicit null object operand and a scalar object operand.
-The missing input and scalar rejection clauses remain mandatory
-during source review. The [histories](mongo80/object_cases.py) include
+The [getField release tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/expressions/expression_get_field.js#L198-L225)
+distinguish explicit null from missing and boolean inputs. Require
+omission for an absent key, a missing input, and an input evaluating to
+a boolean, integer or string. Check the type alias `missing` on scalar
+input. Test the [published null and rejection clauses](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/getField/#behavior)
+separately. The [histories](mongo80/object_cases.py) include
 separate controls for mutations, BSON type names, numeric type tests
 and a C cursor. Error precedence, malformed pair encodings and the
 remaining BSON types still need coverage.
@@ -4502,10 +4503,12 @@ Addition of integral milliseconds to a date returns a date. Subtracting
 two dates returns the millisecond difference. The selected double
 inputs are exact binary fractions. The model rounds their rational
 representations with ties to even or truncates toward zero.
-Use the exclusive range `-20 < place < 100` given for
-[`$round`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/round/#definition)
-and [`$trunc`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/trunc/#definition).
-Keep the endpoint rejections mandatory under source review.
+For [`$round`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/round/#definition)
+and [`$trunc`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/trunc/#definition),
+check the inclusive range `-20 <= place <= 100`. The [release tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/expressions/round_trunc.js#L49-L124)
+exercise 100 and require 51083 at -21 and 101. Test both endpoints on
+int32, int64 and exact double inputs. Score the manual's exclusive
+bounds independently.
 
 The [cases](mongo80/numeric_cases.py) cover exact binary quotients,
 perfect squares, small powers, logarithms of exact powers, the
@@ -4688,10 +4691,11 @@ windows remain open.
 
 The array [first](https://www.mongodb.com/docs/v8.0/reference/expression/first/#behavior)
 and [last](https://www.mongodb.com/docs/v8.0/reference/expression/last/#behavior)
-rules require an explicit null on empty input. Keep that distinct from
-an out-of-range [arrayElemAt](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/arrayElemAt/#behavior),
-which returns no result. The empty cases have independent witnesses
-and a mandatory source review.
+pages prescribe explicit null on empty input. Score that prediction
+separately. The [8.0 examples](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/expressions/first_last.js#L7-L33)
+omit both fields for an empty array, as for out-of-range
+[arrayElemAt](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/arrayElemAt/#behavior).
+Require explicit null when the array operand itself is null or missing.
 
 ### Interval partitions
 
@@ -4795,20 +4799,24 @@ dotted array paths and collations remain open.
 
 For [`$sample`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/sample/)
 on at most 100 distinct input documents, accept any permutation
-of any subset of the stated positive size. Require unmodified
-documents. Each input ID can occur only once. The [selection
-predicate](mongo80/sampling.py) uses the population after any
-preceding filter. For
+of a subset of the prescribed size. Require unmodified documents.
+Each input ID can occur only once. The [selection predicate](mongo80/sampling.py)
+uses the population after any preceding filter. For consecutive draws,
+the cardinality is the minimum of the population size and all requested
+sizes. [Published release cases](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/bugs/server533.js#L16-L34)
+include zero, requests beyond the population and repeated sampling.
+Score the manual minimum of one independently for zero. For
 [`$sampleRate`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/sampleRate/)
 in a match stage, require no members at probability zero and all
 members at one. At any interior probability every subset is possible.
-Reject nonpositive and fractional sizes, and rates outside the closed unit interval.
-Track zero and fractional sizes separately under mandatory source review.
+Reject negative sizes and rates outside the closed unit interval.
+Retain rejection of 1.5 because the public type is integer. The release
+cases do not specify an alternative conversion. Distinguish malformed
+requests with error codes 28745 through 28749.
 
 The [histories](mongo80/sampling_cases.py) use terminal stages in
-a single batch. Distribution quality, successive independent draws,
-oversized requests, multi-batch samples, random cursors and sharded
-sampling remain open.
+a single batch. Distribution quality, multi-batch samples, random
+cursors and sharded sampling remain open.
 
 ### Reciprocal rank fusion
 
