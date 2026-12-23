@@ -17,6 +17,8 @@ import certificate_target
 import driver
 import log_target
 import map_observer
+import pipe_target
+from mongo80 import external_pipes
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
 from mongo80 import driver_helpers, index_cleanup, retention, transfer_handoff, transfer_restart
@@ -373,6 +375,9 @@ def execute(target, plans, deployment, report, adapter):
                         elif type(step) is shard_analysis.Analyze:
                             check(step.expect, shell_client.invoke(adapter.shell, port, step), env, "mongosh")
                             matched = None
+                        elif type(step) is external_pipes.Input:
+                            with pipe_target.feeds(deployment, step):
+                                matched = wire.exchange(connection, index, step, env)
                         elif index_cleanup.DROP in step.rules:
                             matched = check_cleanup(connection, deployment, plan, index, env)
                         elif {"sampler.read", "sampler.write"}.intersection(step.rules):

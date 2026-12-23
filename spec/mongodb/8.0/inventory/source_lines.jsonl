@@ -1464,6 +1464,7 @@
 {"source": "release/jstests/noPassthrough/change_stream_options.js", "lines": 202}
 {"source": "release/jstests/noPassthrough/collmod_index_noop.js", "lines": 230}
 {"source": "release/jstests/noPassthrough/create_indexes_return_on_start.js", "lines": 221}
+{"source": "release/jstests/noPassthrough/external_data_source.js", "lines": 560}
 {"source": "release/jstests/noPassthrough/ignore_notablescan.js", "lines": 67}
 {"source": "release/jstests/noPassthrough/kill_operations.js", "lines": 187}
 {"source": "release/jstests/noPassthrough/libs/index_build.js", "lines": 1094}

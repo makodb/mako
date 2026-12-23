@@ -76,6 +76,7 @@ from mongo80 import status_options
 from mongo80 import identity_options
 from mongo80 import collection_management, index_conversion
 from mongo80 import restricted_admin
+from mongo80 import external_pipes
 from mongo80 import resharding_fields
 from mongo80 import shard_fields
 from mongo80 import command_aliases
@@ -1158,10 +1159,16 @@ def validate(plans, rules, layer="wire"):
             if plan not in wire_compression.histories():
                 raise ValueError(f"invalid compression negotiation or framing in {plan.name}")
         if plan.profile not in ("standalone", "configured", "secure", scripting_cases.DISABLED, fusion_cases.PROFILE,
-                                 catalog_storage.PROFILE,
+                                 catalog_storage.PROFILE, external_pipes.PROFILE,
                                  *replica.SETUPS, *rotation.MODES, replica.CERTS, replica.X509, lifecycle.PROFILE,
                                  measurements.DRIVER, *boundaries.DEPTH_CONTROLS):
             raise ValueError(f"unknown deployment {plan.profile}")
+        if (plan.profile == external_pipes.PROFILE or plan.name.startswith("pipes_") or any(
+                isinstance(s, external_pipes.Input) or external_pipes.OPTION in s.request for s in plan.steps)):
+            from mongo80.terms import same_pattern
+            expected = next((p for p in external_pipes.histories() if p.name == plan.name), None)
+            if layer != "wire" or not same_pattern(plan, expected):
+                raise ValueError(f"invalid external data source in {plan.name}")
         if plan.profile == catalog_storage.PROFILE or plan.name.startswith(("record_ids_", "storage_temp_")):
             from contract_export import canonical, term as encode
             expected = next((p for p in catalog_storage.histories() if p.name == plan.name), None)
@@ -2097,6 +2104,8 @@ def _suites():
     plans.extend(identity_wire)
     plans.extend(numbered_wire)
     plans.extend(restricted_admin_wire)
+    external_pipes_wire = list(external_pipes.histories())
+    plans.extend(external_pipes_wire)
     resharding_fields_wire = list(resharding_fields.histories())
     plans.extend(resharding_fields_wire)
     shard_fields_wire = list(shard_fields.histories())
@@ -2736,6 +2745,7 @@ def _suites():
             "identity-options": [*identity_options_wire, *identity_options_clients],
             "index-conversion": [*index_conversion_wire, *index_conversion_clients, converted_restart],
             "restricted-admin": [*restricted_admin_wire, *restricted_admin_clients],
+            external_pipes.SUITE: external_pipes_wire,
             resharding_fields.SUITE: resharding_fields_wire,
             shard_fields.SUITE: shard_fields_wire,
             command_aliases.SUITE: command_aliases_wire,
