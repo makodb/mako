@@ -76,6 +76,7 @@ from mongo80 import status_options
 from mongo80 import identity_options
 from mongo80 import collection_management, index_conversion
 from mongo80 import restricted_admin
+from mongo80 import retry_receipts
 from mongo80 import prepared
 from mongo80 import child_sessions
 from mongo80 import exchange
@@ -2078,6 +2079,8 @@ def _suites():
     plans.extend(identity_wire)
     plans.extend(numbered_wire)
     plans.extend(restricted_admin_wire)
+    retry_receipts_wire = list(retry_receipts.histories())
+    plans.extend(retry_receipts_wire)
     prepared_wire = list(prepared.histories())
     plans.extend(prepared_wire)
     child_sessions_wire = list(child_sessions.histories())
@@ -2705,6 +2708,7 @@ def _suites():
             "identity-options": [*identity_options_wire, *identity_options_clients],
             "index-conversion": [*index_conversion_wire, *index_conversion_clients, converted_restart],
             "restricted-admin": [*restricted_admin_wire, *restricted_admin_clients],
+            retry_receipts.SUITE: retry_receipts_wire,
             prepared.SUITE: prepared_wire,
             child_sessions.SUITE: child_sessions_wire,
             exchange.SUITE: exchange_wire,
