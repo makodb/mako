@@ -3734,7 +3734,8 @@ body with the specified database, collection and cursor arguments.
   The [C driver's test](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/tests/test-mongoc-exhaust.c#L577-L605)
   explicitly expects bit 16. The
   [OP_MSG rule](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/message/OP_MSG.md#L151-L165)
-  prohibits this. Keep the protocol requirement mandatory.
+  prohibits this. Two separate one-batch programs check the entire
+  flag word for zero and for exactly bit 16 respectively.
 * `client.exhaust_receive` considers all three-bit words in
   `{0, 1}^3`. Each bit describes moreToCome on one nonterminal
   getMore reply. Push the next reply for 1 and require a fresh
@@ -3779,6 +3780,13 @@ require a false return, the server error, `s` prior successes and
 the raw command error in `errorReplies`. No subsequent command is
 allowed. The strict ordered item-error rule comes from
 [InsertManyOptions](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L1139-L1153).
+
+The separate [2.6.1 batch loop](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-write-command.c#L756-L775)
+uses command failure to stop an ordered write. For the same successful
+command envelopes with item errors it continues to the next slice.
+Check the sum of each slice's successful prefix and the first error
+in each affected slice at its original index. A pass here gives no
+credit toward the stop rule.
 
 ### The 8.0 handshake exception
 
@@ -6412,11 +6420,13 @@ Keep the documented return value mandatory.
 
 Apply the [driver rules for metadata updates](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/mongodb-handshake/handshake.md#L490-L563)
 to each ordered triple of name, version and platform. A repeated triple
-has no effect. The two positional rules require source review. The
+has no effect. Check both positional rules against the greeting. The
 [C concatenation helper](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-topology-scanner.c#L504-L535)
 can skip an empty version. The [duplicate check](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-topology-scanner.c#L711-L731)
 can combine matches from different triples. Keep the required empty
-position and distinct pairing in the contract. Truncation priority,
+position and distinct pairing in the contract. Separate direct client
+programs check both C helper predictions and late setter acceptance
+on an existing socket. Truncation priority,
 environment-dependent metadata and pooled clients remain open.
 
 ## Stable API selection
@@ -8244,7 +8254,8 @@ insertedId. The [error table](https://github.com/mongodb/mongo-c-driver/blob/278
 requires the command domain for version 1 and the server domain for
 version 2. The [write result fallback](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-write-command.c#L1060-L1070)
 selects the collection domain when no earlier error or override exists
-in legacy mode. Keep the documented domain under mandatory review.
+in legacy mode. Two programs with the same input independently check the
+public and 2.6.1 domains. Both retain the item and count predicates.
 
 ## Direct database calls
 

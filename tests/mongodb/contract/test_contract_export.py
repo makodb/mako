@@ -44,13 +44,14 @@ class ExportTests(unittest.TestCase):
     def test_closed_symbolic_case_has_no_endpoint_commentary(self):
         data = export.selected("ordered_first")
         ids = {r["id"]: r for r in data["clauses"]}
-        self.assertEqual(ids["client.split_stop"]["status"], "mandatoryReview")
+        self.assertEqual(ids["client.split_stop"]["status"], "mandatory")
         self.assertIn("exchanges", data["driverPeer"])
         self.assertNotIn("driverPeer", export.selected("driver-modify-local"))
         self.assertNotIn("reference server", str(data))
         rule = contract.rulebook()["client.split_stop"]
-        self.assertNotIn(rule["mandatoryReview"], str(data))
-        self.assertEqual(export.clause({**rule, "mandatoryReview": "new finding"}), export.clause(rule))
+        flagged = export.clause({**rule, "mandatoryReview": "new finding"})
+        self.assertNotIn("new finding", str(flagged))
+        self.assertEqual(flagged, {**export.clause(rule), "status": "mandatoryReview"})
         for key in ("obligation", "evidence"):
             self.assertNotEqual(export.clause({**rule, key: []}), export.clause(rule))
 

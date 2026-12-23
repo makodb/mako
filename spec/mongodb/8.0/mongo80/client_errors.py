@@ -56,17 +56,19 @@ def histories():
 class Case:
     """One item error on an acknowledged write to a collection containing _id 1."""
     version: int
+    release: bool = False
 
     def __post_init__(self):
         require(type(self.version) is int and self.version in (1, 2), "public error API version")
+        require(type(self.release) is bool and (not self.release or self.version == 1), "legacy fallback")
 
     @property
     def name(self):
-        return "peer_error_api_" + str(self.version)
+        return "peer_error_api_" + str(self.version) + ("_261" if self.release else "")
 
     @property
     def rules(self):
-        return (CURRENT if self.version == 2 else LEGACY,)
+        return ("client.legacy_collection_261" if self.release else CURRENT if self.version == 2 else LEGACY,)
 
     def hello(self):
         return estimated.Case(False).hello()
@@ -74,9 +76,11 @@ class Case:
     def compile(self):
         choice = assignment(self.version, False, self.rules[0])
         document = {"_id": 1}
-        request = {"api": APIS[1], "collection": self.name, "document": document}
-        started = event({"insert": self.name, "documents": [document]}, ("lsid", "txnNumber"))
-        issue = Contains({"domain": "server" if self.version == 2 else "command",
+        collection = "peer_error_api_" + str(self.version)
+        request = {"api": APIS[1], "collection": collection, "document": document}
+        started = event({"insert": collection, "documents": [document]}, ("lsid", "txnNumber"))
+        domain = "collection" if self.release else "server" if self.version == 2 else "command"
+        issue = Contains({"domain": domain,
                           "code": 11000, "message": Kind.NONEMPTY})
         summary = Contains({"insertedCount": 0, "writeErrors": [write_error(0, 11000)]},
                            ("insertedId", "writeConcernErrors"))
@@ -86,7 +90,7 @@ class Case:
         return ClientHistory(self.name, (choice, step)), (reply,)
 
 
-CASES = (Case(1), Case(2))
+CASES = (Case(1), Case(2), Case(1, release=True))
 
 
 def selected(plan, *, allow_peer=False):

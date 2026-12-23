@@ -32,7 +32,8 @@ class Exchange:
                 "known flag predicate")
         if self.request is not None:
             if self.request["name"] == "find":
-                require(not self.more and not self.flags, "initial cursor reply")
+                require(not self.more and (not self.flags or self.flag_mask == 0xffffffff),
+                        "initial cursor reply with an explicit flag verdict")
             else:
                 require(self.request["name"] == "getMore" and self.flags == ALLOWED
                         and self.flag_mask == 0xffffffff, "getMore must request exhaust")
@@ -49,18 +50,25 @@ class Case:
     # The initial find flag gets its own verdict. The eight handoff
     # predicates exclude that bit only on the first find in each case.
     handoffs: tuple[bool, ...] | None
+    release: bool = False
 
     def __post_init__(self):
+        require(type(self.release) is bool and (not self.release or self.handoffs is None),
+                "separate initial flag check")
         require(self.handoffs is None or type(self.handoffs) is tuple and len(self.handoffs) == 3
                 and all(type(x) is bool for x in self.handoffs), "three binary continuation choices")
 
     @property
     def name(self):
+        if self.release:
+            return "exhaust_find_flag_261"
         return ("exhaust_find_flag" if self.handoffs is None else
                 "exhaust_turns_" + "".join(str(int(x)) for x in self.handoffs))
 
     @property
     def rules(self):
+        if self.release:
+            return ("client.exhaust_find_261",)
         return ("client.exhaust_flag",) if self.handoffs is None else ("client.exhaust_receive",)
 
     def hello(self):
@@ -80,7 +88,8 @@ class Case:
                        "batchSize": Number(2, True)}, ABSENT)
         if self.handoffs is None:
             plan = ClientHistory(self.name, (call({}, opts, [first], data[:1]),))
-            return plan, (Exchange(first, batch(data[:1], first=True), False),)
+            return plan, (Exchange(first, batch(data[:1], first=True), False,
+                                   flags=ALLOWED if self.release else 0),)
 
         refresh = event({"getMore": CURSOR, "collection": COLLECTION, "batchSize": Long(2)}, ABSENT)
         script = [Exchange(first, batch(data[:2], first=True, live=True), False,
@@ -99,4 +108,4 @@ class Case:
         return ClientHistory(self.name, steps), tuple(script)
 
 
-CASES = (Case(None), *(Case(bits) for bits in product((False, True), repeat=3)))
+CASES = (Case(None), Case(None, release=True), *(Case(bits) for bits in product((False, True), repeat=3)))

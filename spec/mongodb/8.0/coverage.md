@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `5b733275bb81f1f9`. Regenerate with `coverage --matrix`.
+Snapshot `c9331955cbcfe5da`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 147 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -49,7 +49,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 
 ### Source questions
 
-Of 117 original questions, 106 have [recorded decisions](reviews.json) and 11 remain open. 0 new questions are open. A decision identifies the applicable rule. Its live result is recorded separately.
+Of 117 original questions, 112 have [recorded decisions](reviews.json) and 5 remain open. 0 new questions are open. A decision identifies the applicable rule. Its live result is recorded separately.
 
 - `api.required` has 4 independent public checks alongside `api.missing`. The manual gives InvalidOptions (72) for true flags without apiVersion. The 8.0.38 parameter tests require 4886600. Check the numeric release error, the public error and the absence of effects independently.
 - `backup.all` has 2 independent public checks alongside `backup.all_filtered`. The index build helper selects one operation by ID with $all true and the raw tenant command selects only inserts. Apply the filter to the expanded inventory. Retain the manual override prediction for the unused namespace and for absent inserts.
@@ -594,7 +594,7 @@ Local C programs select 75 additional libmongoc entry points and 6 [libbson time
 | uri-settings | 88 | 881 | 42 |
 
 
-The separate `driver-model` check has 134 cases covering 47 rules against a synthetic peer. They are excluded from deployment, command and call totals.
+The separate `driver-model` check has 142 cases covering 53 rules against a synthetic peer. They are excluded from deployment, command and call totals.
 
 | Driver suite | C entry point | Cases |
 |---|---|---|
@@ -603,17 +603,17 @@ The separate `driver-model` check has 134 cases covering 47 rules against a synt
 | commit | `mongoc_client_session_with_transaction` | 9 |
 | concern-events | `mongoc_collection_insert_one, mongoc_apm_callbacks_new, mongoc_apm_set_command_started_cb, mongoc_apm_set_command_succeeded_cb, mongoc_apm_set_command_failed_cb, mongoc_client_set_apm_callbacks, mongoc_apm_callbacks_destroy` | 1 |
 | count | `mongoc_collection_estimated_document_count` | 2 |
-| error-api | `mongoc_client_set_error_api, mongoc_collection_insert_one` | 2 |
-| exhaust | `mongoc_collection_find_with_opts` | 9 |
+| error-api | `mongoc_client_set_error_api, mongoc_collection_insert_one` | 3 |
+| exhaust | `mongoc_collection_find_with_opts` | 10 |
 | grid-reject | `mongoc_gridfs_bucket_new, mongoc_stream_file_new, mongoc_stream_file_get_fd, mongoc_gridfs_bucket_upload_from_stream_with_id, mongoc_stream_close, mongoc_stream_destroy, mongoc_gridfs_bucket_destroy` | 4 |
 | grid-removal | `mongoc_client_get_gridfs, mongoc_gridfs_remove_by_filename, mongoc_gridfs_destroy` | 3 |
 | grid-status | `mongoc_client_get_gridfs, mongoc_gridfs_find_one_by_filename, mongoc_stream_gridfs_new, mongoc_stream_flush, mongoc_stream_close, mongoc_stream_destroy, mongoc_gridfs_file_get_id, mongoc_gridfs_file_destroy, mongoc_gridfs_destroy` | 2 |
 | grid-write | `mongoc_gridfs_bucket_new, mongoc_gridfs_bucket_download_to_stream, mongoc_gridfs_bucket_destroy` | 4 |
 | heartbeat-outage | `mongoc_client_pool_new_with_error, mongoc_client_pool_set_error_api, mongoc_client_pool_set_apm_callbacks, mongoc_client_pool_set_structured_log_opts, mongoc_client_pool_pop, mongoc_client_pool_push, mongoc_client_pool_destroy, mongoc_structured_log_get_level_name, mongoc_structured_log_get_component_name, mongoc_structured_log_entry_get_message_string, mongoc_structured_log_entry_message_as_bson, mongoc_structured_log_entry_get_level, mongoc_structured_log_entry_get_component, mongoc_apm_server_heartbeat_failed_get_awaited` | 3 |
 | implicit-reads | `mongoc_collection_find_with_opts` | 5 |
-| insert_many | `mongoc_collection_insert_many` | 12 |
+| insert_many | `mongoc_collection_insert_many` | 15 |
 | log-redaction | `mongoc_structured_log_opts_new, mongoc_structured_log_opts_set_handler, mongoc_structured_log_opts_set_max_level_for_all_components, mongoc_structured_log_opts_set_max_level_for_component, mongoc_structured_log_opts_get_max_level_for_component, mongoc_structured_log_opts_set_max_document_length, mongoc_structured_log_opts_get_max_document_length, mongoc_client_set_structured_log_opts, mongoc_structured_log_opts_destroy, mongoc_database_command_simple, mongoc_structured_log_get_component_name, mongoc_structured_log_get_level_name, mongoc_structured_log_entry_message_as_bson, mongoc_structured_log_entry_get_component, mongoc_structured_log_entry_get_level, mongoc_structured_log_entry_get_message_string` | 14 |
-| metadata | `mongoc_client_append_metadata, mongoc_client_set_appname, mongoc_database_command_simple, mongoc_apm_callbacks_new, mongoc_apm_set_command_started_cb, mongoc_apm_set_command_succeeded_cb, mongoc_apm_set_command_failed_cb, mongoc_client_set_apm_callbacks, mongoc_apm_callbacks_destroy` | 8 |
+| metadata | `mongoc_client_append_metadata, mongoc_client_set_appname, mongoc_database_command_simple, mongoc_apm_callbacks_new, mongoc_apm_set_command_started_cb, mongoc_apm_set_command_succeeded_cb, mongoc_apm_set_command_failed_cb, mongoc_client_set_apm_callbacks, mongoc_apm_callbacks_destroy` | 11 |
 | selection-outage | `mongoc_client_pool_new_with_error, mongoc_client_pool_set_error_api, mongoc_client_pool_set_apm_callbacks, mongoc_client_pool_set_structured_log_opts, mongoc_client_pool_pop, mongoc_client_pool_push, mongoc_client_pool_destroy, mongoc_collection_insert_one, mongoc_collection_create_bulk_operation_with_opts, mongoc_bulk_operation_insert_with_opts, mongoc_bulk_operation_execute, mongoc_bulk_operation_destroy, mongoc_bulkwrite_execute, mongoc_structured_log_get_component_name, mongoc_structured_log_get_level_name, mongoc_structured_log_entry_message_as_bson, mongoc_structured_log_entry_get_component, mongoc_structured_log_entry_get_level, mongoc_structured_log_entry_get_message_string` | 4 |
 | silent-hints | `mongoc_collection_update_one, mongoc_collection_update_many, mongoc_collection_replace_one, mongoc_collection_delete_one, mongoc_collection_delete_many, mongoc_collection_find_and_modify_with_opts, mongoc_bulk_operation_execute` | 26 |
 | visibility | `mongoc_apm_callbacks_new, mongoc_apm_set_command_started_cb, mongoc_apm_set_command_succeeded_cb, mongoc_client_set_apm_callbacks, mongoc_apm_callbacks_destroy, mongoc_database_command_simple` | 9 |

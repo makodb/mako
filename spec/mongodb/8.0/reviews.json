@@ -214,6 +214,13 @@
         "client.range_size"
       ]
     },
+    "client.exhaust_flag": {
+      "kind": "driver",
+      "reason": "The OP_MSG rule restricts the bit to continuation and hello. The pinned C test explicitly asserts the opposite for find. Keep both full-mask checks separate.",
+      "related": [
+        "client.exhaust_find_261"
+      ]
+    },
     "client.fault_insert_entries": {
       "kind": "correction",
       "reason": "The control counter counts server entries. The retryable writes guide allows grouped insert commits and the published error case specifies failed attempts and unchanged data. Each induced socket loss needs at least one entry. The earlier exact upper bound assumed one commit attempt per request without a source.",
@@ -247,12 +254,40 @@
         "stored.fields"
       ]
     },
+    "client.legacy_write_error": {
+      "kind": "driver",
+      "reason": "The documented command domain remains mandatory. The release fallback returns the collection domain. Test both against identical replies.",
+      "related": [
+        "client.legacy_collection_261"
+      ]
+    },
     "client.logout_denied": {
       "kind": "profile",
       "reason": "The release test authenticates again before each successful logout. The method's no-effect statement concerns identity. It grants no anonymous privilege after the localhost exception ends. Require denial under the access rule and verify both identity and authorization after each attempt.",
       "related": [
         "client.logout",
         "logout.empty"
+      ]
+    },
+    "client.metadata_alignment": {
+      "kind": "driver",
+      "reason": "The handshake rule preserves positional alignment. The release helper retains its prior version string on an omitted input. Require both predictions separately.",
+      "related": [
+        "client.metadata_alignment_261"
+      ]
+    },
+    "client.metadata_late": {
+      "kind": "driver",
+      "reason": "The public API requires rejection after the handshake. Single-threaded background monitoring stays off. Test acceptance on a distinct program with the original socket still in use.",
+      "related": [
+        "client.metadata_late_261"
+      ]
+    },
+    "client.metadata_tuple": {
+      "kind": "driver",
+      "reason": "The handshake specification compares tuples. The release implementation tests membership for each component. The same three calls discriminate the two rules.",
+      "related": [
+        "client.metadata_tuple_261"
       ]
     },
     "client.occupied": {
@@ -338,6 +373,13 @@
       "related": [
         "client.socket_accept_us",
         "client.socket_accept_ms"
+      ]
+    },
+    "client.split_stop": {
+      "kind": "driver",
+      "reason": "The CRUD stop rule remains mandatory. Libmongoc checks the command return before merging successful replies with writeErrors. Score its continuation and absolute error offsets separately.",
+      "related": [
+        "client.split_continue_261"
       ]
     },
     "client.uri_exception_canonical": {

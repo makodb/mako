@@ -27,7 +27,7 @@ class ClientStreamModelTests(unittest.TestCase):
     def test_flag_check_and_receive_checks_cannot_share_credit(self):
         rules = contract.rulebook()
         registry = contract.driver_cases(rules)
-        self.assertIn("client.exhaust_flag", registry["mandatoryReviews"])
+        self.assertNotIn("client.exhaust_flag", registry["mandatoryReviews"])
         self.assertNotIn("client.exhaust_receive", registry["mandatoryReviews"])
         self.assertEqual(registry["suites"]["exhaust"]["cases"], [c.name for c in model.CASES])
         for case in model.CASES:
@@ -35,7 +35,8 @@ class ClientStreamModelTests(unittest.TestCase):
             self.assertTrue(all(s.rules == case.rules and s.request["api"] == model.API for s in plan.steps))
             self.assertEqual(script[0].request, plan.steps[0].expect.fields["events"][0])
             self.assertEqual(plan.steps[0].request["opts"]["exhaust"], True)
-            self.assertEqual(case.handoffs is None, "client.exhaust_flag" in case.rules)
+            self.assertEqual(case.handoffs is None and not case.release, "client.exhaust_flag" in case.rules)
+            self.assertEqual(case.release, "client.exhaust_find_261" in case.rules)
             self.assertEqual(case.handoffs is None, len(script) == 1)
         rules["client.exhaust_receive"] = {**rules["client.exhaust_receive"], "commands": ["insert"]}
         with self.assertRaisesRegex(ValueError, "wrong driver model rule"):
@@ -43,8 +44,8 @@ class ClientStreamModelTests(unittest.TestCase):
 
     @patch("driver_model.select.select", return_value=([], [], []))
     def test_each_handoff_replies_to_last_request_or_previous_push(self, _select):
-        self.assertEqual(len(model.CASES), 9)
-        for case in model.CASES[1:]:
+        self.assertEqual(len(model.CASES), 10)
+        for case in model.CASES[2:]:
             plan, script = case.compile()
             sock = connection(script)
             pushed = sum(case.handoffs)
@@ -66,7 +67,8 @@ class ClientStreamModelTests(unittest.TestCase):
             driver_model.verify_cursor_request(request(first, 9), first)
             if case.handoffs is None:
                 with self.assertRaisesRegex(Violation, "find flags"):
-                    driver_model.verify_cursor_request(request(first, 9, model.ALLOWED), first)
+                    wrong = 0 if case.release else model.ALLOWED
+                    driver_model.verify_cursor_request(request(first, 9, wrong), first)
             else:
                 driver_model.verify_cursor_request(request(first, 9, model.ALLOWED), first)
             for value in (1, 2, 4, 1 << 17, model.ALLOWED | 2):

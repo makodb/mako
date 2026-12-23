@@ -31,13 +31,17 @@ def accepted(info):
     return bool(info[0]) and all(DELIMITER not in s for s in arguments(info).values())
 
 
-def metadata(before, appname):
+def metadata(before, appname, release=False):
     wrappers = []
     for info in before:
+        if release and all(not value or any(prev[i] == value for prev in wrappers)
+                           for i, value in enumerate(info)):
+            continue
         if accepted(info) and info not in wrappers:
             wrappers.append(info)
     driver = {"name": DELIMITER.join(["mongoc", *(name for name, _, _ in wrappers)]),
-              "version": DELIMITER.join(["2.6.1", *(version or "" for _, version, _ in wrappers)])}
+              "version": DELIMITER.join(["2.6.1", *(version or "" for _, version, _ in wrappers
+                                                      if version or not release)])}
     require(len(driver["name"].encode()) <= 64 and len(driver["version"].encode()) <= 32,
             "untruncated name and version")
     fields = {"driver": Contains(driver), "os": Contains({"type": Kind.NONEMPTY})}
@@ -57,6 +61,7 @@ class Case:
     applications: tuple = ()
     late_name: str | None = None
     rules: tuple = (APPEND_RULE,)
+    release: bool = False
 
     def hello(self):
         return {"ok": 1.0, "ismaster": True, "helloOk": True, "minWireVersion": 0, "maxWireVersion": 25,
@@ -65,7 +70,7 @@ class Case:
 
     def greeting(self):
         application = next((v for v in self.applications if len(v.encode()) <= 128), None)
-        return Contains({**client_batches.GREETING.fields, "client": metadata(self.before, application),
+        return Contains({**client_batches.GREETING.fields, "client": metadata(self.before, application, self.release),
                          "clientBytes": Distance(5, 512)})
 
     def compile(self):
@@ -97,7 +102,8 @@ class Case:
         for info in self.after:
             local(APPEND, accepted(info), **arguments(info))
         if self.late_name is not None:
-            local(SET_APP, False, appName=self.late_name)
+            local(SET_APP, self.release and not assigned and len(self.late_name.encode()) <= 128,
+                  appName=self.late_name)
         if self.after or self.late_name is not None:
             ping()
         calls.append(apm.registration(apm.INSTALL, clear=True))
@@ -118,3 +124,6 @@ CASES = (
     Case("metadata_tuple", before=(("A", "1", None), ("B", "2", None), ("A", "2", None)),
          rules=("client.metadata_tuple",)),
 )
+CASES += tuple(replace(c, name=c.name + "_261", release=True, rules=(c.rules[0] + "_261",))
+               for c in CASES if c.rules[0] in ("client.metadata_late", "client.metadata_alignment",
+                                               "client.metadata_tuple"))

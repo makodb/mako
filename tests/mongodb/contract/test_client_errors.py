@@ -39,7 +39,7 @@ class DirectErrorAPI(unittest.TestCase):
 
     def test_peer_checks_both_versions_and_preserves_documented_conflict(self):
         groups = driver_model.select_suites("error-api")
-        self.assertEqual(len(groups["error-api"]), 2)
+        self.assertEqual(len(groups["error-api"]), 3)
         for case, plan, replies in groups["error-api"]:
             self.assertTrue(model.selected(plan, allow_peer=True))
             with self.assertRaisesRegex(ValueError, "error API"):
@@ -51,7 +51,7 @@ class DirectErrorAPI(unittest.TestCase):
             choice, insert = plan.steps
             self.assertEqual(choice.request["version"], case.version)
             error = insert.expect.fields["error"]
-            domain = "command" if case.version == 1 else "server"
+            domain = "collection" if case.release else "command" if case.version == 1 else "server"
             check(error, {"domain": domain, "code": 11000, "message": "duplicate"}, {})
             for wrong in {"query", "server", "collection", "command"} - {domain}:
                 with self.assertRaises(Violation):
@@ -63,7 +63,8 @@ class DirectErrorAPI(unittest.TestCase):
                 with self.assertRaises(Violation):
                     check(fields, {**reply, **change}, {})
             reviews = contract.mandatory_reviews([plan], contract.rulebook())
-            self.assertEqual(set(reviews), {model.LEGACY} if case.version == 1 else set())
+            self.assertFalse(reviews)
+            self.assertEqual(model.LEGACY in case.rules, case.version == 1 and not case.release)
 
     def test_rejects_unscheduled_settings_and_peer_substitution(self):
         with self.assertRaises(Unsupported):

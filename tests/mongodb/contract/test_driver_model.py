@@ -94,7 +94,9 @@ class DriverModelTests(unittest.TestCase):
         data = contract.driver_cases(rules)
         self.assertTrue(set(data["rules"]).isdisjoint(
             key for p in contract.compile_plans("all") for step in p.steps for key in step.rules))
-        self.assertIn("client.split_stop", data["mandatoryReviews"])
+        self.assertNotIn("client.split_stop", data["mandatoryReviews"])
+        self.assertIn("client.split_stop", data["cases"]["ordered_first"])
+        self.assertNotIn("client.split_stop", data["cases"]["ordered_first_261"])
         rules["extra.case"] = {**rules["client.split_count"], "id": "extra.case"}
         with self.assertRaisesRegex(ValueError, "registry disagree"):
             contract.driver_cases(rules)
@@ -125,6 +127,20 @@ class DriverModelTests(unittest.TestCase):
         self.assertEqual(len(bsoncodec.encode(doc)), 1524)
         self.assertLessEqual(2 * 1524 + 1024, case.hello()["maxMessageSizeBytes"])
         self.assertGreater(3 * 1524, case.hello()["maxMessageSizeBytes"])
+
+    def test_release_offsets_continue_across_failed_ordered_subcommands(self):
+        for name, count, indices in (("ordered_first", 5, (1, 7)), ("ordered_middle", 5, (4, 7)),
+                                     ("ordered_at_100000", 2, (1,))):
+            public, _ = example(name).compile()
+            plan, replies = example(name + "_261").compile()
+            self.assertEqual(plan.steps[0].request, public.steps[0].request)
+            self.assertEqual(sum(r["n"] for r in replies), count)
+            actual = observed(plan, count=count, indices=indices)
+            check(plan.steps[0].expect, actual, {})
+            with self.assertRaises(Violation):
+                check(public.steps[0].expect, actual, {})
+            with self.assertRaises(Violation):
+                check(plan.steps[0].expect, observed(plan, count=count, indices=(0,)), {})
 
     def test_ordered_error_stops_mid_batch_and_preserves_global_index(self):
         plan, replies = example("ordered_middle").compile()

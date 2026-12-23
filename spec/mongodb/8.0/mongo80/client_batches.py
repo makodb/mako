@@ -26,6 +26,7 @@ class Case:
     conflicts: tuple[int, ...] = ()
     padded: bool = False
     deny_at: int | None = None
+    release: bool = False
 
     def __post_init__(self):
         require(type(self.count) is int and 0 < self.count <= 100_001 and
@@ -36,6 +37,9 @@ class Case:
                                                      for i in self.conflicts)
                 and tuple(sorted(set(self.conflicts))) == self.conflicts, "unique conflict indices")
         require(not self.padded or self.count <= 10, "bounded padding")
+        require(type(self.release) is bool and (not self.release or self.ordered and self.conflicts
+                and self.conflicts[0] // self.width < (self.count - 1) // self.width),
+                "ordered item failure before the last batch")
         require(self.count <= 10 or self.limit == 100_000,
                 "bounded number of batches")
         if self.deny_at is not None:
@@ -51,7 +55,7 @@ class Case:
         if self.conflicts:
             ids.append("client.split_errors")
             if self.ordered and self.conflicts[0] // self.width < (self.count - 1) // self.width:
-                ids.append("client.split_stop")
+                ids.append("client.split_continue_261" if self.release else "client.split_stop")
         if self.deny_at is not None:
             ids.append("client.split_denied")
         return tuple(ids)
@@ -87,13 +91,22 @@ class Case:
             if local:
                 reply["writeErrors"] = [{"index": i, "code": 11000, "errmsg": "duplicate key"} for i in local]
             replies.append(reply)
-            if self.ordered and local:
+            if self.ordered and local and not self.release:
                 break
 
         # Derive the public result from the input positions independently of
         # the sequence offsets and counts used to construct protocol replies.
         errors = self.conflicts[:1] if self.ordered else self.conflicts
         count = errors[0] if errors and self.ordered else self.count - len(errors)
+        if self.release:
+            # Each ordered subcommand stops locally. The next begins at
+            # the original batch boundary, skipping any unsent suffix.
+            first = {}
+            for index in self.conflicts:
+                first.setdefault(index // self.width, index)
+            errors = tuple(first.values())
+            count = self.count - sum(min((group + 1) * self.width, self.count) - index
+                                     for group, index in first.items())
         fields = {"insertedCount": Number(count, True)}
         result = {"events": events, "success": not errors}
         if errors:
@@ -121,6 +134,9 @@ CASES = (
     Case("ordered_middle", 8, 3, True, (4, 7)),
     Case("ordered_last", 8, 3, True, (7,)),
     Case("ordered_at_100000", 100_001, 100_000, True, (1,)),
+    Case("ordered_first_261", 8, 3, True, (1, 7), release=True),
+    Case("ordered_middle_261", 8, 3, True, (4, 7), release=True),
+    Case("ordered_at_100000_261", 100_001, 100_000, True, (1,), release=True),
     Case("denied_first", 8, 3, deny_at=0),
     Case("denied_middle", 8, 3, deny_at=3),
     Case("unordered_offsets", 8, 3, False, (1, 3, 5, 7)),
