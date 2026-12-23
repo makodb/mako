@@ -24,7 +24,7 @@ from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage,
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
 from mongo80 import driver_helpers, index_cleanup, retention, transfer_handoff, transfer_restart
 from mongo80 import api_exclusions, cursor_outage_client, initial_sync, oplog
-from mongo80 import reshard_recovery
+from mongo80 import reshard_recovery, retry_timeouts
 from mongo80.client import ComparedCall, PublishedCall
 from mongo80.terms import InterruptCommit, ProcessExit, Step, Violation, check, fail, same_pattern
 from sources import CACHE, C_DRIVER
@@ -59,7 +59,7 @@ def selected(suite, case):
         plans = [h for h in plans if h.name == case]
     if not plans:
         raise ValueError(f"no such history {case}")
-    if suite in (member_discovery.SUITE, initial_sync.SUITE, reshard_recovery.SUITE):
+    if suite in (member_discovery.SUITE, initial_sync.SUITE, reshard_recovery.SUITE, retry_timeouts.SUITE):
         # Each has its own topology and initialization.
         return plans
     for model in (server_faults, server_routers):
@@ -281,6 +281,14 @@ def record_failure(target, failures, plan, index, step, error, *, continued=Fals
     print(f"{target} {plan.name} step {index} {step.command} {reason}", flush=True)
 
 
+def connection_key(port, step):
+    if isinstance(step, balanced.Socket):
+        return port, step.slot
+    if type(step) is retry_timeouts.Operation and step.slot:
+        return port, step.slot
+    return port
+
+
 def execute(target, plans, deployment, report, adapter):
     passed = Counter(report.get("passingWitnesses", {}))
     failures = report["failures"]
@@ -471,7 +479,7 @@ def execute(target, plans, deployment, report, adapter):
                             port = deployment.balanced[step.via]
                         else:
                             port = deployment.router_port if routed and not step.on_member else deployment.port
-                        channel = (port, step.slot) if isinstance(step, balanced.Socket) else port
+                        channel = connection_key(port, step)
                         if channel not in connections:
                             if plan.profile == replica.X509:
                                 present = plan.name != certificate_users.WITHOUT_LEAF
@@ -667,7 +675,7 @@ def deployment_groups(plans):
             continue
         if profile == replica.VOTERS:
             if (voter_target.discovery_selection(group) or voter_target.sync_selection(group)
-                    or voter_target.recovery_selection(group)):
+                    or voter_target.recovery_selection(group) or voter_target.timeout_selection(group)):
                 yield profile, group
                 continue
             if group[0].name != replica.VOTER_INIT:

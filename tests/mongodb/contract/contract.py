@@ -119,7 +119,7 @@ from mongo80 import auth_monitor, auth_retries, balanced, balanced_logs, key_vau
 from mongo80 import oidc, queryable
 from mongo80 import record_replication
 from mongo80 import initial_sync, member_discovery, replica_options
-from mongo80 import reshard_recovery
+from mongo80 import reshard_recovery, retry_timeouts
 from mongo80 import index_progress
 from mongo80 import admission, concern_options, concern_rejections, operational_options, oplog_replay
 from mongo80 import collection_guards
@@ -177,7 +177,8 @@ import matrix
 import operator_usage
 
 
-VOTER_CONTROLS = (primary_catchup, record_replication, member_discovery, initial_sync, reshard_recovery)
+VOTER_CONTROLS = (primary_catchup, record_replication, member_discovery, initial_sync, reshard_recovery,
+                  retry_timeouts)
 PRIVATE_SUITES = (*(m.SUITE for m in VOTER_CONTROLS), resharding_fields.CONTROL,
                   balanced.SUITE, balanced_logs.SUITE, key_vault.SUITE, oidc.SUITE, queryable.SUITE)
 OBSERVER_SUITES = (auth_retries.SUITE, auth_monitor.SUITE, lb_programs.SUITE)
@@ -354,7 +355,7 @@ def validate_rules(data, commands, files, reviews, *, limits=None, docs=None, dr
         native = (server or router or rule.get("witness") in
                   (server_discovery.SUITE, pool_faults.SUITE, *OBSERVER_SUITES)) and not controls
         admitted = names.union(fail_points.TEST_COMMANDS) if controls else names
-        if key == prepared.AUTHORITY:
+        if key in (prepared.AUTHORITY, "wait.prepare"):
             if (rule["commands"] != [prepared.SETUP] or rule["layer"] != "server" or
                     "release/jstests/core/txns/libs/prepare_helpers.js#L12-L25" not in rule["evidence"]):
                 raise ValueError("invalid prepareTransaction fixture authority")
@@ -988,6 +989,8 @@ def validate(plans, rules, layer="wire"):
                 for s in plan.steps):
             from contract_export import canonical, term
             expected = next((p for p in prepared.histories() if p.name == plan.name), None)
+            if plan.name == retry_timeouts.NAME:
+                expected = retry_timeouts.history()
             if layer != "wire" or expected is None or canonical(term(plan)) != canonical(term(expected)):
                 raise ValueError(f"invalid transaction preparation in {plan.name}")
         paired = plan.profile == replica.ROUTERS

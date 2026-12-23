@@ -8667,6 +8667,24 @@ passed. The separate MongoDB 8.0.38 `audit` and `reshard-recovery`
 reruns passed 17/17 and 50/50 steps respectively. Automatic cleanup
 again preceded the manual command. No prerequisite program ran live.
 
+**Retry after write concern timeout** (`6bd02d3cc702b7de`, 5,817
+scheduled programs and 1,873 documents). The separate `retry-timeouts`
+selection applies the release test to three voters. For each of eight
+operations, pause both secondaries, confirm each has entered the pause
+since activation and require five write concern timeouts on two
+connections. Advance each client's last operation before the final
+two attempts. Require identical prepare timestamps, a command error
+alongside the timeout on repeated aborts and exactly one effect after
+restoring replication. Each cycle ends with all-member confirmation
+and a majority read.
+
+Both seeds agreed. All 2,150 offline tests passed. MongoDB 8.0.38 passed
+99/99 steps, including 40 timed attempts, in 131.131 seconds. The
+manual labels code 64 WriteConcernTimeout. The release error table
+and measured replies use WriteConcernFailed. The code is identical.
+The suite brings required command-specific reply paths to 387/512
+and the complete audit to 52 selections.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

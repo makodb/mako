@@ -233,7 +233,7 @@ def command_line():
                                           "voters",
                                           "primary-catchup",
                                           "record-replication",
-                                          "member-discovery", "initial-sync", "reshard-recovery",
+                                          "member-discovery", "initial-sync", "reshard-recovery", "retry-timeouts",
                                           "preset-resharding",
                                           "authenticated-retries",
                                           "authentication-monitoring",

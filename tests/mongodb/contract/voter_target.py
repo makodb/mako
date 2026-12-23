@@ -11,6 +11,7 @@ import time
 from mongo80 import catalog_storage, index_progress, live_quorum, primary_catchup, record_replication, replica, voters
 from mongo80 import initial_sync, member_discovery
 from mongo80 import reshard_recovery as recovery
+from mongo80 import retry_timeouts as deadlines
 from mongo80.terms import Step, Violation, check, ok, same_pattern
 import targets
 import wire
@@ -65,7 +66,17 @@ def recovery_selection(group):
     return True
 
 
+def timeout_selection(group):
+    if not any(p.name == deadlines.NAME or any(type(s) is deadlines.Operation for s in p.steps) for p in group):
+        return False
+    if not same_pattern(list(group), [deadlines.history()]):
+        raise ValueError("unexpected write concern timeout fixture")
+    return True
+
+
 def deployment(target, binary, data, group):
+    if timeout_selection(group):
+        return TimeoutGroup(target, binary, data)
     if recovery_selection(group):
         return RecoveryGroup(target, binary, data)
     if sync_selection(group):
@@ -279,6 +290,56 @@ class Group:
                 raise TimeoutError("election exclusion expired before role checks finished")
         if "voter.release" in step.rules:
             self.exclusions.pop(step.via)
+
+
+class TimeoutGroup(Group):
+    controlled_members = (0, 1, 2)
+
+    def __init__(self, target, binary, data):
+        if target != "mongodb":
+            raise ValueError("write concern timeouts require a private MongoDB group")
+        super().__init__(target, binary, data)
+        self.paused = set()
+        self.allowed = tuple(s for s in deadlines.history().steps if getattr(s, "before", ()))
+
+    def fixture(self, item):
+        if self.roles is None or item.via not in ("left", "right"):
+            raise ValueError("expected an elected secondary for replication control")
+        port = self.ports[self.roles[item.via]]
+        with wire.connect(port) as connection:
+            connection.settimeout(35)
+            setting = item.request["mode"] == "alwaysOn"
+            if setting:
+                self.paused.add(item.via)
+            reply = wire.observe(connection, 1, Step((), item.request, item.expect), {})
+            check(item.expect, reply, {}, "replication fixture")
+            if setting:
+                wait = item.wait_after(reply["count"])
+                signal = wire.observe(connection, 2, Step((), wait.request, wait.expect), {})
+                check(wait.expect, signal, {}, "new replication pause")
+            else:
+                self.paused.remove(item.via)
+
+    def select(self, step, env):
+        if type(step) is deadlines.Operation and step.before:
+            if not any(same_pattern(step, allowed) for allowed in self.allowed):
+                raise ValueError("unrecognized write concern controls")
+            for item in step.before:
+                self.fixture(item)
+        return super().select(step, env)
+
+    def close(self):
+        try:
+            for item in deadlines.controls(False):
+                if item.via in self.paused:
+                    try:
+                        self.fixture(item)
+                    except (OSError, Violation, RuntimeError):
+                        # A failed observation cannot leave an owned
+                        # process running with replication disabled.
+                        pass
+        finally:
+            super().close()
 
 
 class RecoveryGroup(Group):
