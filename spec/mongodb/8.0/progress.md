@@ -7473,6 +7473,33 @@ Additional published predictions are scored independently in each run.
   resolves the original review list. Upstream mismatches and the
   declaration inventory remain separate work.
 
+- A frozen audit at `7b691d2a67fb024b` reconciled 4,133 histories
+  across 37 digest-verified reports. MongoDB passed 3,343 of 3,376
+  default histories and all 506 control histories. Of 38,340 default
+  steps, 38,271 passed, 33 failed and 36 went unchecked after a
+  failure. All 4,869 control steps passed. The C driver passed 609 of
+  663 programs. No history was blocked. This checkpoint predates
+  the separate primary catch-up profile.
+- `69ba6bb831432d53` passed 33 collection identity histories
+  (403 steps) and 40 statement identifier histories (240 steps).
+  Cover exact, retired and unrelated identities across 11 commands.
+  Preserve per-item write failures. Check statement bases, lists,
+  placeholders and invalid lengths.
+- `0410c7dcdf92c89c` passed 14 private CRUD replay histories
+  (45 steps) and four restricted administration histories (37 steps).
+  The positive replay inputs are bounded by a separate fixture policy.
+- `88b662d02bde9fe4` passed two primary catch-up histories
+  (32 steps each run) on four runs and both voter synchronization
+  histories (21 steps). Confirm each member's replication position
+  before election, then check votes, catch-up, abort and rollback.
+- `35cf6b2a0d7133a6` passed 25 of 27 encrypted catalog cases.
+  The removed ECC option failed and a failed compaction retained
+  its renamed queue. After reviewing the driver removal and coordinator
+  declarations, `3c7962b2f00e15ff` passed 1,777 offline tests,
+  all 27 expanded cases (268 steps) and five access and declaration
+  cases (41 steps). Check UUID continuity and retry cleanup. This
+  covers empty metadata with inert binary input only.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
