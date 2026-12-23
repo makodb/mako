@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `db9b47f447beafe7`. Regenerate with `coverage --matrix`.
+Snapshot `72b214447d7543d4`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 153 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -16,7 +16,7 @@ Across those aliases and the deprecated shardcollection request name, 10 of 10 s
 Of the command-specific input paths, 674 occur in a raw request requiring a successful command envelope, 14 occur only in other requests and 0 have no example. 56 paths are internal or ignored. 370 paths have no exact name match in the manual option and syntax ledgers. Neither path presence nor a successful envelope proves that the option took effect.
 88 successful command-specific paths require an internal-client greeting in every positive witness. The detailed inventory marks these separately from fields explicitly declared internal or ignored. 4 paths require the private preset-router fixture for every positive example.
 
-The release type audit covers 748 command and generic paths. It checks 39,545 values against declared BSON forms, enum literals and numeric bounds. Another 22,749 values encounter a custom parser or validator and 28,899 are explicitly ignored at this layer. These are value counts, including nested members and repeated uses.
+The release type audit covers 748 command and generic paths. It checks 40,804 values against declared BSON forms, enum literals and numeric bounds. Another 23,148 values encounter a custom parser or validator and 29,802 are explicitly ignored at this layer. These are value counts, including nested members and repeated uses.
 Of 145 values outside the declaration, 144 occur in requests requiring a command error across 113 paths. The remaining 1 has a second declaration and an independent rejection check. An expected command error need not have been caused by a particular field. See the domain entry for each path in `coverage --details`.
 
 The 14 paths without a successful command envelope have reviewed outcomes. Shutdown checks process exit for 2 options. The other 12 require a command error. These include the removed applyOps precondition, its three transaction fields, the retired encryption cache name, direct use of the temporary collection flag and six internal child session selectors. Each detailed entry identifies a rule and witness. The temporary flag also has a separate positive replay test.
@@ -60,9 +60,9 @@ Standalone uses defaults. Configured uses explicit startup settings. Sampled-que
 | private-shutdown | 5 | 1 | 15 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | queryable-encryption | 178 | 0 | 4 | 0 | 0 | 0 | 5018 | 22 | 1934 | 0 |
 | rank-fusion | 11 | 0 | 43 | 0 | 0 | 0 | 6 | 0 | 10 | 0 |
-| replica | 1130 | 7 | 5492 | 0 | 0 | 9 | 4250 | 765 | 2331 | 20 |
+| replica | 1151 | 7 | 5940 | 0 | 0 | 9 | 4250 | 765 | 2331 | 20 |
 | replicated-record-ids | 1 | 0 | 15 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| router | 366 | 0 | 4219 | 11 | 0 | 0 | 421 | 24 | 196 | 0 |
+| router | 387 | 0 | 4674 | 11 | 0 | 0 | 421 | 24 | 196 | 0 |
 | sampled-queries | 4 | 0 | 42 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | sampling | 3 | 0 | 35 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | search-peer | 10 | 0 | 79 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
@@ -175,14 +175,14 @@ No separate review predicates are registered.
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `wire.balance_probe` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 |
 | `wire.batch_size` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 |
-| `wire.body` | 21 | 44 | 12 | 18 | 30 | 38 | 12 | 0 | 4 | 4 | 12 | 6 | 19 | 0 | 26 | 15 | 4 | 43 | 5492 | 15 | 4230 | 42 | 35 | 79 | 43 | 2 | 44 | 8817 | 32 | 68 | 22 | 9390 | 290 |
+| `wire.body` | 21 | 44 | 12 | 18 | 30 | 38 | 12 | 0 | 4 | 4 | 12 | 6 | 19 | 0 | 26 | 15 | 4 | 43 | 5940 | 15 | 4685 | 42 | 35 | 79 | 43 | 2 | 44 | 8817 | 32 | 68 | 22 | 9390 | 290 |
 | `wire.bson` | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 14 | 0 | 4 | 2 | 0 | 18 | 1418 | 0 | 350 | 0 | 4 | 0 | 0 | 0 | 4 | 3191 | 0 | 22 | 0 | 1289 | 0 |
 | `wire.bson_native` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 100 | 0 | 0 | 0 | 0 | 0 |
 | `wire.checksum` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 5 | 0 | 0 | 0 | 0 | 0 | 0 | 16 | 0 | 0 | 0 | 0 | 0 |
 | `wire.decimal` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 |
 | `wire.envelope` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 54 | 0 | 0 | 0 | 0 | 0 |
 | `wire.exhaust` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 0 | 13 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 0 | 0 | 0 | 0 | 0 |
-| `wire.frame` | 21 | 44 | 12 | 18 | 30 | 38 | 12 | 0 | 4 | 4 | 12 | 6 | 19 | 0 | 26 | 11 | 4 | 43 | 5492 | 15 | 4230 | 42 | 35 | 79 | 43 | 2 | 44 | 8817 | 32 | 68 | 22 | 9372 | 290 |
+| `wire.frame` | 21 | 44 | 12 | 18 | 30 | 38 | 12 | 0 | 4 | 4 | 12 | 6 | 19 | 0 | 26 | 11 | 4 | 43 | 5940 | 15 | 4685 | 42 | 35 | 79 | 43 | 2 | 44 | 8817 | 32 | 68 | 22 | 9372 | 290 |
 | `wire.legacy_role` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 0 |
 | `wire.legacy_tags` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 108 | 0 | 0 | 0 | 0 | 0 |
 | `wire.negotiate` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 |
@@ -204,9 +204,9 @@ The profile columns count raw requests. **OK** and **Error** count required comm
 
 The release write concern table marks 107 commands as unsupported. 104 have a raw rejection requiring InvalidOptions without writeConcernError. Of 43 ordinary entries with a test definition, 43 require a successful raw response without writeConcernError for an explicit concern. 8 commands have other skip reasons. These counts concern individual requests. Output modes and deployment requirements still apply. The separate time-series table refers to another command in 1 case.
 
-The default read and write concern test selects 34 commands, 4 with a read check and 31 with a write check. It uses the profiler for 13 commands and the global log for 21. Across seven scenarios, 168/455 command, deployment and scenario combinations have an operation paired with its observation. All applicable combinations are modeled for 13 commands. See `concernDefaults` in each command record. A skip in this defaults table makes no claim about accepting an explicit concern.
+The default read and write concern test selects 34 commands, 4 with a read check and 31 with a write check. It uses the profiler for 13 commands and the global log for 21. Across seven scenarios, 455/455 command, deployment and scenario combinations have an operation paired with its observation. All applicable combinations are modeled for 34 commands. See `concernDefaults` in each command record. A skip in this defaults table makes no claim about accepting an explicit concern.
 
-First argument checks cover 158 of 158 current commands. The sources are 92 table rows, 38 templates, 3 alternate sources and 25 additional arguments from pages whose tables describe other fields. There are 28,896 requests with the documented form across all wire spellings and 2 deliberately malformed arguments. Direct success is required for 153 commands.
+First argument checks cover 158 of 158 current commands. The sources are 92 table rows, 38 templates, 3 alternate sources and 25 additional arguments from pages whose tables describe other fields. There are 29,799 requests with the documented form across all wire spellings and 2 deliberately malformed arguments. Direct success is required for 153 commands.
 
 Requests supply 92 of 92 argument rows and 461 of 461 option paths. 553 rows have type checks. 44 pages have no recognized field table. A supplied option may have only rejection cases.
 
@@ -244,7 +244,7 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 | `fsyncUnlock` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 14 | 0 | 0 | 0 | 0 | 0 | 12 | 2 | 2 | — |
 | `getAuditConfig` | rejection only, [deprecated 7.1](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/deprecated-get-set-auditconfig.rst#L1) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | — |
 | `getClusterParameter` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 50 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 2 | 0 | 52 | 5 | 12 | — |
-| `getDefaultRWConcern` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 39 | 0 | 15 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 52 | 2 | 3 | 2/2 |
+| `getDefaultRWConcern` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 60 | 0 | 36 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 94 | 2 | 3 | 2/2 |
 | `getParameter` | partial | 1 | 0 | 1 | 0 | 20 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 9 | 23 | 1 | 25 | 4 | 0 | 0 | 0 | 0 | 0 | 82 | 0 | 1 | 1 | 48 | 3 | 229 | 3 | 7 | 2/2 |
 | `killCursors` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 44 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 113 | 0 | 0 | 0 | 4 | 0 | 161 | 1 | 77 | 2/2 |
 | `killOp` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 3 | 5 | 0 | 2/2 |
@@ -258,10 +258,10 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 | `rotateCertificates` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 9 | 0 | 0 | 0 | 0 | 5 | 4 | 2 | 1/1 |
 | `setAuditConfig` | rejection only, [deprecated 7.1](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/deprecated-get-set-auditconfig.rst#L1) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 2/2 |
 | `setClusterParameter` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 51 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 48 | 5 | 16 | — |
-| `setDefaultRWConcern` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 23 | 0 | 13 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 30 | 6 | 2 | 4/4 |
+| `setDefaultRWConcern` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 51 | 0 | 41 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 86 | 6 | 2 | 4/4 |
 | `setFeatureCompatibilityVersion` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0 | 3 | 0 | 12 | 9 | 3 | — |
 | `setIndexCommitQuorum` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 3 | 11 | 1 | 3/3 |
-| `setParameter` | partial | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 44 | 0 | 0 | 0 | 0 | 0 | 0 | 34 | 0 | 0 | 0 | 15 | 0 | 91 | 8 | 0 | — |
+| `setParameter` | partial | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 42 | 0 | 86 | 0 | 0 | 0 | 0 | 0 | 0 | 34 | 0 | 0 | 0 | 15 | 0 | 175 | 8 | 0 | — |
 | `setQuerySettings` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 14 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 11 | 4 | 1 | 7/7 |
 | `setUserWriteBlockMode` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 27 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 18 | 9 | 17 | 2/2 |
 | `shutdown` | no required success | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 1 | 3/3 |
@@ -309,7 +309,7 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 | `dbStats` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 6 | 2 | 0 | 2/2 |
 | `explain` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 89 | 0 | 0 | 0 | 0 | 0 | 84 | 10 | 7 | 2/2 |
 | `getCmdLineOpts` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 2 | 2 | 1 | — |
-| `getLog` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 0 | 0 | 0 | 0 | 8 | 3 | 0 | — |
+| `getLog` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 147 | 0 | 140 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 0 | 0 | 0 | 0 | 295 | 3 | 0 | — |
 | `hostInfo` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 0 | 4 | 2 | 1 | — |
 | `listCommands` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 0 | 0 | 0 | 0 | 5 | 2 | 1 | — |
 | `lockInfo` | partial, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/lockInfo.txt#L22) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 | 8 | 3 | 1 | — |
@@ -342,18 +342,18 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 
 | Command | Status | balanced-routers | certificate-users | columnstore-enabled | compute | configured | depth-hundred | depth-minimum | historical-series | key-vault-replica | key-vault-write-concern | log-rename | log-reopen | no-scripting | oidc-local-peer | preset-router | private-shutdown | queryable-encryption | rank-fusion | replica | replicated-record-ids | router | sampled-queries | sampling | search-peer | secure | secure-replica | session-store | standalone | tls-files | two-routers | two-shard-routers | two-shards | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 18 | 0 | 12 | 0 | 0 | 0 | 2 | 0 | 0 | 68 | 0 | 0 | 0 | 0 | 0 | 85 | 15 | 97 | 21/21 |
-| `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 36 | 0 | 153 | 0 | 0 | 0 | 0 | 0 | 0 | 110 | 0 | 0 | 0 | 21 | 1 | 210 | 108 | 217 | 10/10 |
-| `find` | partial | 0 | 10 | 0 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 3 | 1 | 0 | 9 | 1029 | 3 | 1067 | 5 | 2 | 0 | 0 | 0 | 6 | 2282 | 0 | 14 | 0 | 4450 | 98 | 8816 | 191 | 2788 | 22/22 |
+| `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 25 | 0 | 19 | 0 | 0 | 0 | 2 | 0 | 0 | 68 | 0 | 0 | 0 | 0 | 0 | 99 | 15 | 97 | 21/21 |
+| `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 43 | 0 | 160 | 0 | 0 | 0 | 0 | 0 | 0 | 110 | 0 | 0 | 0 | 21 | 1 | 224 | 108 | 217 | 10/10 |
+| `find` | partial | 0 | 10 | 0 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 3 | 1 | 0 | 9 | 1050 | 3 | 1088 | 5 | 2 | 0 | 0 | 0 | 6 | 2282 | 0 | 14 | 0 | 4450 | 98 | 8858 | 191 | 2788 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 32 | 0 | 242 | 0 | 0 | 0 | 0 | 0 | 0 | 83 | 0 | 0 | 0 | 15 | 0 | 243 | 129 | 166 | 15/15 |
-| `insert` | partial | 0 | 2 | 0 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 3 | 1 | 0 | 9 | 1014 | 1 | 486 | 4 | 2 | 5 | 0 | 0 | 1 | 1502 | 0 | 8 | 0 | 419 | 32 | 3180 | 309 | 2195 | 6/6 |
-| `update` | partial | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 68 | 0 | 156 | 0 | 1 | 0 | 0 | 0 | 0 | 288 | 0 | 4 | 0 | 488 | 1 | 893 | 112 | 493 | 16/16 |
+| `insert` | partial | 0 | 2 | 0 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 3 | 1 | 0 | 9 | 1035 | 1 | 507 | 4 | 2 | 5 | 0 | 0 | 1 | 1502 | 0 | 8 | 0 | 419 | 32 | 3222 | 309 | 2195 | 6/6 |
+| `update` | partial | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 75 | 0 | 163 | 0 | 1 | 0 | 0 | 0 | 0 | 288 | 0 | 4 | 0 | 488 | 1 | 907 | 112 | 493 | 16/16 |
 
 ### Replication Commands
 
 | Command | Status | balanced-routers | certificate-users | columnstore-enabled | compute | configured | depth-hundred | depth-minimum | historical-series | key-vault-replica | key-vault-write-concern | log-rename | log-reopen | no-scripting | oidc-local-peer | preset-router | private-shutdown | queryable-encryption | rank-fusion | replica | replicated-record-ids | router | sampled-queries | sampling | search-peer | secure | secure-replica | session-store | standalone | tls-files | two-routers | two-shard-routers | two-shards | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `appendOplogNote` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 2 | 1 | 1/1 |
+| `appendOplogNote` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 2 | 1 | 1/1 |
 | `applyOps` | partial, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/applyOps.txt#L22) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 26 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 9 | 22 | 1 | — |
 | `hello` | partial | 10 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | 0 | 1 | 0 | 44 | 0 | 84 | 4 | 4 | 0 | 22 | 1 | 2 | 112 | 23 | 3 | 5 | 283 | 45 | 623 | 26 | 80 | — |
 | `replSetAbortPrimaryCatchUp` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 1 | 5 | 0 | — |
@@ -371,29 +371,29 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 
 | Command | Status | balanced-routers | certificate-users | columnstore-enabled | compute | configured | depth-hundred | depth-minimum | historical-series | key-vault-replica | key-vault-write-concern | log-rename | log-reopen | no-scripting | oidc-local-peer | preset-router | private-shutdown | queryable-encryption | rank-fusion | replica | replicated-record-ids | router | sampled-queries | sampling | search-peer | secure | secure-replica | session-store | standalone | tls-files | two-routers | two-shard-routers | two-shards | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `createRole` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 53 | 0 | 0 | 0 | 0 | 0 | 40 | 13 | 85 | 7/7 |
-| `dropAllRolesFromDatabase` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 9 | 0 | 0 | 0 | 0 | 0 | 8 | 2 | 1 | 2/2 |
-| `dropRole` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 25 | 0 | 0 | 0 | 0 | 0 | 23 | 2 | 0 | 2/2 |
-| `grantPrivilegesToRole` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 28 | 0 | 0 | 0 | 0 | 0 | 19 | 9 | 0 | 3/3 |
-| `grantRolesToRole` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 0 | 0 | 0 | 0 | 3 | 8 | 1 | 3/3 |
+| `createRole` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 14 | 0 | 14 | 0 | 0 | 0 | 0 | 0 | 0 | 53 | 0 | 0 | 0 | 0 | 0 | 68 | 13 | 85 | 7/7 |
+| `dropAllRolesFromDatabase` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 7 | 0 | 0 | 0 | 1 | 0 | 0 | 9 | 0 | 0 | 0 | 0 | 0 | 22 | 2 | 1 | 2/2 |
+| `dropRole` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 25 | 0 | 0 | 0 | 0 | 0 | 37 | 2 | 0 | 2/2 |
+| `grantPrivilegesToRole` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 28 | 0 | 0 | 0 | 0 | 0 | 33 | 9 | 0 | 3/3 |
+| `grantRolesToRole` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 0 | 0 | 0 | 0 | 17 | 8 | 1 | 3/3 |
 | `invalidateUserCache` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 2 | 2 | 0 | — |
-| `revokePrivilegesFromRole` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 20 | 0 | 0 | 0 | 0 | 0 | 13 | 7 | 0 | 3/3 |
-| `revokeRolesFromRole` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 5 | 3 | 1 | 3/3 |
+| `revokePrivilegesFromRole` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 20 | 0 | 0 | 0 | 0 | 0 | 27 | 7 | 0 | 3/3 |
+| `revokeRolesFromRole` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 19 | 3 | 1 | 3/3 |
 | `rolesInfo` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 190 | 0 | 0 | 0 | 0 | 0 | 188 | 2 | 6 | 4/4 |
-| `updateRole` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 36 | 0 | 0 | 0 | 0 | 0 | 23 | 13 | 2 | 7/7 |
+| `updateRole` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 36 | 0 | 0 | 0 | 0 | 0 | 37 | 13 | 2 | 7/7 |
 
 ### Session Commands
 
 | Command | Status | balanced-routers | certificate-users | columnstore-enabled | compute | configured | depth-hundred | depth-minimum | historical-series | key-vault-replica | key-vault-write-concern | log-rename | log-reopen | no-scripting | oidc-local-peer | preset-router | private-shutdown | queryable-encryption | rank-fusion | replica | replicated-record-ids | router | sampled-queries | sampling | search-peer | secure | secure-replica | session-store | standalone | tls-files | two-routers | two-shard-routers | two-shards | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `abortTransaction` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 318 | 0 | 115 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 146 | 99 | 94 | — |
-| `commitTransaction` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 145 | 0 | 130 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 62 | 0 | 223 | 104 | 106 | — |
-| `endSessions` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 336 | 0 | 61 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 4 | 0 | 48 | 0 | 449 | 4 | 9 | — |
+| `abortTransaction` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 325 | 0 | 122 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 160 | 99 | 94 | — |
+| `commitTransaction` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 152 | 0 | 137 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 62 | 0 | 237 | 104 | 106 | — |
+| `endSessions` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 343 | 0 | 68 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 4 | 0 | 48 | 0 | 463 | 4 | 9 | — |
 | `killAllSessions` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 3 | 2 | — |
 | `killAllSessionsByPattern` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 0 | 1 | 0 | 0 | 0 | 2 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 7 | 15 | — |
 | `killSessions` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 9 | 0 | 5 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 7 | 0 | — |
 | `refreshSessions` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 9 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 2 | 0 | — |
-| `startSession` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 360 | 0 | 61 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 4 | 0 | 66 | 0 | 495 | 2 | 0 | — |
+| `startSession` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 367 | 0 | 68 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 4 | 0 | 66 | 0 | 509 | 2 | 0 | — |
 
 ### Sharding Commands
 
@@ -416,7 +416,7 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 | `commitReshardCollection` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 2 | 0 | — |
 | `configureCollectionBalancing` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 12 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 38 | 0 | 48 | 2 | 4 | 4/4 |
 | `configureQueryAnalyzer` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 42 | 0 | 26 | 0 | 4 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 61 | 12 | 9 | 2/2 |
-| `enableSharding` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 26 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 301 | 0 | 318 | 10 | 64 | 1/1 |
+| `enableSharding` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 47 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 301 | 0 | 339 | 10 | 64 | 1/1 |
 | `flushRouterConfig` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 12 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 2 | 3 | — |
 | `getShardMap` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 3 | 2 | 1 | — |
 | `isdbgrid` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 2 | 3 | 1 | — |
@@ -445,12 +445,12 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 
 | Command | Status | balanced-routers | certificate-users | columnstore-enabled | compute | configured | depth-hundred | depth-minimum | historical-series | key-vault-replica | key-vault-write-concern | log-rename | log-reopen | no-scripting | oidc-local-peer | preset-router | private-shutdown | queryable-encryption | rank-fusion | replica | replicated-record-ids | router | sampled-queries | sampling | search-peer | secure | secure-replica | session-store | standalone | tls-files | two-routers | two-shard-routers | two-shards | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `createUser` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 16 | 0 | 0 | 0 | 0 | 0 | 15 | 2 | 145 | 11/11 |
-| `dropAllUsersFromDatabase` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 7 | 2 | 2 | 2/2 |
-| `dropUser` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 9 | 0 | 0 | 0 | 0 | 0 | 7 | 2 | 3 | 2/2 |
-| `grantRolesToUser` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 2 | 6 | 1 | 3/3 |
-| `revokeRolesFromUser` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 9 | 0 | 0 | 0 | 0 | 0 | 3 | 6 | 1 | 3/3 |
-| `updateUser` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 14 | 0 | 0 | 0 | 0 | 0 | 11 | 3 | 2 | 10/10 |
+| `createUser` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 14 | 0 | 14 | 0 | 0 | 0 | 1 | 0 | 0 | 16 | 0 | 0 | 0 | 0 | 0 | 43 | 2 | 145 | 11/11 |
+| `dropAllUsersFromDatabase` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 7 | 0 | 0 | 0 | 1 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 21 | 2 | 2 | 2/2 |
+| `dropUser` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 9 | 0 | 0 | 0 | 0 | 0 | 21 | 2 | 3 | 2/2 |
+| `grantRolesToUser` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 16 | 6 | 1 | 3/3 |
+| `revokeRolesFromUser` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 9 | 0 | 0 | 0 | 0 | 0 | 17 | 6 | 1 | 3/3 |
+| `updateUser` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 14 | 0 | 0 | 0 | 0 | 0 | 25 | 3 | 2 | 10/10 |
 | `usersInfo` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 73 | 0 | 0 | 0 | 0 | 0 | 69 | 4 | 11 | 6/6 |
 
 ## Sharding metadata diagnostics

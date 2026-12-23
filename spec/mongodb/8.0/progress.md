@@ -8589,6 +8589,23 @@ the published filter for an attributed entry. The corrected
 steps on MongoDB 8.0.38, including an independent check on the shard
 member for routed commands.
 
+**Concern provenance in server logs** (`72b214447d7543d4`, 5,814
+histories). Read effective write concern in a tagged operation's log
+attributes for 21 more commands. Require a complete structured record,
+matching command, comment, timeout, majority and provenance. Request
+echoes are insufficient. Discard raw logs and generate account secrets
+only on the disposable deployment. Check transaction outcomes and
+restore log verbosity before disposal.
+
+This covers the other 287 command, deployment and scenario combinations.
+All 455 cases from the release table now have a measured command and
+an observer. The three replica-only commands have seven combinations
+each. The other 31 commands have fourteen each. Both seeds agreed,
+2,128 offline tests passed and MongoDB 8.0.38 passed 112/112 scheduled
+histories and 1,680/1,680 steps in `applied-concerns` after the
+structured header check. These are defaults tests and do not imply
+coverage of every concern option.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

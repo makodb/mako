@@ -1,5 +1,6 @@
 from collections import Counter
 from dataclasses import replace
+import json
 import unittest
 
 import contract
@@ -114,3 +115,70 @@ class ObservedDefaultsTests(unittest.TestCase):
                 default_tables.bind(pages, [plan2])
         with self.assertRaises(ValueError):
             default_tables.bind(pages, [plan, plan])
+
+
+class RecordedDefaults(unittest.TestCase):
+    def test_only_one_matching_completed_command_in_the_global_log(self):
+        plan = applied.logged_writes("replica", "inherit")
+        i = next(i for i, s in enumerate(plan.steps) if s.command == "delete")
+        cmd, observer = plan.steps[i:i + 2]
+        marker = cmd.request["comment"]
+        self.assertNotIn("writeConcern", cmd.request)
+        self.assertEqual(observer.command, "getLog")
+        payload = {"delete": "items", "comment": marker}
+        wc = {"w": "majority", "wtimeout": 1234567, "provenance": "customDefault"}
+        attrs = {"command": payload, "writeConcern": wc}
+
+        header = {"t": {"$date": "2024-03-21T00:00:00Z"}, "s": "I", "id": 12345,
+                  "c": "COMMAND", "ctx": "conn10", "msg": "command"}
+
+        def verify(*items):
+            logs = [json.dumps({**header, "attr": {**a, "test": "private sentinel"}}) for a in items]
+            check(observer.expect, {"ok": 1, "log": logs}, {})
+
+        for line in (json.dumps({"attr": attrs}), json.dumps({**header, "attr": attrs})[:-1]):
+            with self.assertRaises(Violation):
+                check(observer.expect, {"ok": 1, "log": [line]}, {})
+
+        # A request echo lacks a separate effective concern.
+        echo = {"command": {**payload, "writeConcern": wc}}
+        other = {**attrs, "command": {**payload, "comment": marker + "2"}}
+        verify(echo, other, attrs)
+        for records in ((echo,), (other,), (attrs, attrs), ({**attrs, "errCode": 72},),
+                        ({**attrs, "command": {"update": "items", "comment": marker}},),
+                        ({**attrs, "writeConcern": {**wc, "provenance": "clientSupplied"}},),
+                        ({**attrs, "writeConcern": {**wc, "wtimeout": "1234567"}},)):
+            with self.assertRaises(Violation) as caught:
+                verify(*records)
+            self.assertNotIn("private sentinel", str(caught.exception))
+
+    def test_write_log_measurements_check_both_command_and_observer(self):
+        entries = {r["command"]: r for r in sources.rows("commands") if not r["removed"]}
+        totals = default_tables.bind(entries, list(applied.histories()))
+        self.assertEqual((totals["cases"], totals["measured"], totals["completeSets"]), (455, 455, 34))
+        for cmd, row in entries.items():
+            spec = row["concernDefaults"]
+            if spec["decision"] != "test":
+                self.assertNotIn("checks", spec)
+                continue
+            checks = spec["checks"]
+            self.assertEqual(len(checks), 7 if cmd in applied.REPL_ONLY else 14)
+            for site in checks:
+                self.assertEqual(site["observerStep"], site["step"] + 1)
+                self.assertIn(site["scenario"], applied.SCENARIOS)
+
+    def test_disposable_named_users_have_no_embedded_password_and_log_level_is_restored(self):
+        for profile in ("replica", "router"):
+            for factory in (applied.logged_writes, applied.accounts, applied.last):
+                p = factory(profile, "labeled")
+                controls = [s for s in p.steps if s.command == "setParameter"]
+                self.assertEqual([c.request["logLevel"] for c in controls], [1, 0])
+                self.assertTrue(all(c.on_member == (profile == "router") for c in controls))
+                for s in p.steps:
+                    if "pwd" in s.request:
+                        self.assertIsInstance(s.request["pwd"], applied.FreshPassword)
+                    if type(s) is applied.Application:
+                        self.assertEqual(s.request["writeConcern"], {**applied.TARGET_WRITE,
+                                                                     "provenance": "clientSupplied"})
+                        self.assertFalse(s.on_member)
+                self.assertEqual(p.steps[-1], controls[-1])

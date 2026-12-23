@@ -2,9 +2,9 @@
 
 from dataclasses import dataclass
 
-from . import replica, routing
+from . import child_sessions, read_admission, replica, routing
 from .placement import cursor
-from .terms import Bind, Contains, History, Kind, Long, Number, Ref, Step, ok, require
+from .terms import Bind, ConcernLog, Contains, FreshPassword, History, Kind, Long, Number, Ref, Step, ok, require
 
 SUITE = "applied-concerns"
 # The seven published combinations. Reset clears only the read default.
@@ -85,14 +85,20 @@ def observation(profile, step, effective):
     tag = step.request["comment"]
     db = tag.removesuffix("_" + step.command)
     require(tag == db + "_" + step.command and db.startswith("applied_"), "scoped concern marker")
+    if step.observer == "log":
+        result = ok(log=ConcernLog(step.command, tag, effective))
+        return routing.admin("applied.log", {"getLog": "global"}, result, member=profile == replica.ROUTER)
+    require(step.observer == "profile", "published observer")
     return profile_read("route_" + db, tag, effective, profile == replica.ROUTER)
 
 
 class Check:
-    def __init__(self, profile, scenario, observer):
+    def __init__(self, profile, scenario, family):
         require(profile in ("replica", replica.ROUTER) and scenario in SCENARIOS, "published defaults scenario")
-        self.profile, self.scenario, self.observer = profile, scenario, observer
-        self.name = f"applied_{observer}_{profile}_{scenario}"
+        require(family in ("profile", "log", "access", "final"), "known command family")
+        self.profile, self.scenario = profile, scenario
+        self.observer = "profile" if family == "profile" else "log"
+        self.name = f"applied_{family}_{profile}_{scenario}"
         self.db = "route_" + self.name
         self.member = profile == replica.ROUTER
         self.steps = [routing.enable(self.db, routing.SHARD)] if self.member else []
@@ -154,7 +160,84 @@ def profiled(profile, scenario):
     return p.finish()
 
 
+def log_level(p, enabled):
+    step = routing.admin("settings.write", {"setParameter": 1, "logLevel": int(enabled)}, ok(), member=p.member)
+    p.steps.append(step)
+
+
+def logged_writes(profile, scenario):
+    p = Check(profile, scenario, "log")
+    c, ns = "items", p.db + ".items"
+    one = Number(1, True)
+    doc = {"_id": 2, "x": 2}
+    p.issue({"insert": c, "documents": [{"_id": 1, "x": 1}], "writeConcern": {"w": 1}}, ok(n=one))
+    log_level(p, True)
+    p.measure({"update": c, "updates": [{"q": {"x": 1}, "u": {"$set": {"x": 3}}}]},
+              ok(n=one, nModified=one))
+    p.measure({"delete": c, "deletes": [{"q": {"x": 3}, "limit": 1}]}, ok(n=one))
+    result = Contains({"ok": Number(1), "idx": Number(0, True), "n": one})
+    batch = Contains({"id": Long(0), "firstBatch": [result], "ns": "admin.$cmd.bulkWrite"})
+    p.measure({"bulkWrite": 1, "ops": [{"insert": 0, "document": doc}], "nsInfo": [{"ns": ns}]},
+              ok(nInserted=one, nErrors=Number(0, True), cursor=batch), db="admin")
+    p.issue({"find": c}, cursor([doc], ns))
+    p.steps.append(child_sessions.start())
+    for number, commit in ((1, False), (2, True)):
+        row = {"_id": number + 2}
+        txn = read_admission.tx(number)
+        p.issue({"insert": c, "documents": [row], **txn, "startTransaction": True}, ok(n=one))
+        name = "commitTransaction" if commit else "abortTransaction"
+        p.measure({name: 1, **txn}, ok(), db="admin")
+        p.issue({"find": c, "filter": row}, cursor([row] if commit else [], ns))
+    p.steps.append(child_sessions.end())
+    if not p.member:
+        p.measure({"appendOplogNote": 1, "data": {"task": p.name}}, ok(), db="admin")
+    log_level(p, False)
+    return p.finish()
+
+
+def accounts(profile, scenario):
+    p = Check(profile, scenario, "access")
+    log_level(p, True)
+    inherited = {"role": "reader", "db": p.db}
+    privilege = {"resource": {"db": p.db, "collection": "items"}, "actions": ["find"]}
+    p.issue({"createRole": "reader", "privileges": [], "roles": [], "writeConcern": {"w": 1}}, ok())
+    p.measure({"createRole": "editor", "privileges": [], "roles": []}, ok())
+    p.measure({"grantPrivilegesToRole": "editor", "privileges": [privilege]}, ok())
+    p.measure({"revokePrivilegesFromRole": "editor", "privileges": [privilege]}, ok())
+    p.measure({"grantRolesToRole": "editor", "roles": [inherited]}, ok())
+    p.measure({"revokeRolesFromRole": "editor", "roles": [inherited]}, ok())
+    p.measure({"updateRole": "editor", "privileges": [privilege]}, ok())
+    p.measure({"createUser": "subject", "pwd": FreshPassword(), "roles": []}, ok())
+    p.measure({"grantRolesToUser": "subject", "roles": [inherited]}, ok())
+    p.measure({"revokeRolesFromUser": "subject", "roles": [inherited]}, ok())
+    p.measure({"updateUser": "subject", "pwd": FreshPassword()}, ok())
+    p.measure({"dropUser": "subject"}, ok())
+    p.issue({"createUser": "local", "pwd": FreshPassword(), "roles": [], "writeConcern": {"w": 1}}, ok())
+    p.measure({"dropAllUsersFromDatabase": 1}, ok(n=Number(1, True)))
+    p.measure({"dropRole": "editor"}, ok())
+    p.measure({"dropAllRolesFromDatabase": 1}, ok(n=Number(1, True)))
+    log_level(p, False)
+    return p.finish()
+
+
+def last(profile, scenario):
+    # The setting change itself has a provenance check. Isolate it to
+    # avoid setting defaults for any scenario scheduled after it.
+    p = Check(profile, scenario, "final")
+    state = SCENARIOS[scenario][0]
+    level = TARGET_READ if state == "target" else {"level": "local"}
+    write = {"fresh": {"w": "majority"}, "target": TARGET_WRITE}.get(state, DIFFERENT_WRITE)
+    log_level(p, True)
+    p.measure({"setDefaultRWConcern": 1, "defaultReadConcern": level, "defaultWriteConcern": write},
+              ok(defaultReadConcern=Contains(level)), db="admin")
+    log_level(p, False)
+    return p.finish()
+
+
 def histories():
     for profile in ("replica", replica.ROUTER):
         for scenario in SCENARIOS:
             yield profiled(profile, scenario)
+            yield logged_writes(profile, scenario)
+            yield accounts(profile, scenario)
+            yield last(profile, scenario)

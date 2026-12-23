@@ -33,8 +33,15 @@ class SettingsTests(unittest.TestCase):
                                       result_cases.occupied(),
                                       partition_drain.program("left", indexed=True, cleanup=True))}
         samples = {p.name: p for p in (*sample_markers.cases(), analysis_workload.measured())}
+        observed = {k: p for k, p in contract.applied_cases().items()
+                    if any(s.command == "setParameter" for s in p.steps)}
+        self.assertEqual(len(observed), 42)
         for profile, group in groups:
             if any(step.command == "setParameter" for h in group for step in h.steps):
+                if group[-1].name in observed:
+                    setup = routing.bootstrap() if profile == replica.ROUTER else replica.bootstrap()
+                    self.assertEqual(group, [setup, observed.pop(group[-1].name)])
+                    continue
                 if profile == replica.ROUTER:
                     self.assertEqual(group, [routing.bootstrap(), samples.pop(group[-1].name)])
                     continue
@@ -45,6 +52,7 @@ class SettingsTests(unittest.TestCase):
                 self.assertEqual(len(group), 1)
         self.assertFalse(private)
         self.assertFalse(samples)
+        self.assertFalse(observed)
         restart = next(h for h in plans if h.name == "settings_restart")
         self.assertTrue(restart.steps[-1].reopen_before)
         self.assertIn(restart, contract.compile_plans("storage"))

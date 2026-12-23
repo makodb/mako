@@ -5,7 +5,7 @@ from enum import Enum
 from math import isfinite, isnan
 from typing import Any
 
-from .log_records import valid_record
+from .log_records import concern_entries, valid_record
 
 
 class Unsupported(ValueError):
@@ -605,6 +605,14 @@ class CommandList:
 
 
 @dataclass(frozen=True)
+class ConcernLog:
+    """A single tagged operation with a server-selected concern in its log attributes."""
+    command: str
+    comment: str
+    effective: dict
+
+
+@dataclass(frozen=True)
 class LogEntries:
     total: Ref
 
@@ -1175,6 +1183,18 @@ def _match(pattern, value, env, path):
         if (Kind.NONNEGATIVE.accepts(patch) and type(value) is str and value.startswith(prefix)
                 and (len(value) == len(prefix) or not value[len(prefix)].isdigit())):
             return
+    elif type(pattern) is ConcernLog:
+        # No diagnostic includes any log record, even on failure.
+        if type(value) is not list or len(value) > 1024 or not all(type(line) is str for line in value):
+            raise Violation(f"{path} expected bounded log strings")
+        matching = list(concern_entries(value, pattern.command, pattern.comment))
+        if len(matching) != 1:
+            raise Violation(f"{path} expected one tagged concern record, found {len(matching)}")
+        try:
+            _match(Contains(pattern.effective, ("errCode",)), matching[0], {}, path)
+        except Violation:
+            raise Violation(f"{path} incorrect concern or provenance for {pattern.command}") from None
+        return
     elif type(pattern) is LogEntries:
         total = resolve(pattern.total, env)
         if (Kind.NONNEGATIVE.accepts(total) and type(value) is list
