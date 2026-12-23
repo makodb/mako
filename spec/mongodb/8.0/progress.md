@@ -8089,6 +8089,32 @@ and 3,668/3,668 steps including setup. The key vault regression passed
 78/78 histories and 645/645 steps. The manifest reproduced 5,226
 distinct histories from two hash seeds.
 
+### Encrypted bulk replacements and compaction
+
+Contract `fd94839e3ccdaa71` adds five conditional cases and 25 sites.
+The conditional inventory covers 244/375 cases and 1,143/1,616 sites.
+There are 226 separate local checks of their semantics. Two hash seeds
+reproduced 5,231 histories.
+
+One initial check assigned the automatic driver's error substring to
+the submitted two-replacement batch. The automatic test retains that
+substring. The 8.0 manual prohibits the submitted batch and the release
+error table names InvalidOptions. For the explicit check, classification
+as status 72 is a release hypothesis corroborated on MongoDB 8.0.38.
+The error reply and exception must agree and the plain client must find
+the collection empty. The first pass confirmed this postcondition too.
+A successful replacement preserves both neighbors.
+
+The C encryption library handles compaction without query analysis.
+Range insertion uses an explicit payload first. Compaction takes only
+the collection name from the caller. Require the driver to supply the
+published opaque values and include the schema only on the range case.
+The plain command lacks the required field and fails with 40414. Event
+checks now cover both started and succeeded commands in these histories.
+
+All 2,007 offline tests passed. The MongoDB queryable suite passed
+196/196 histories including setup and 3,803/3,803 steps.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

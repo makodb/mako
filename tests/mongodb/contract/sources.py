@@ -1110,6 +1110,8 @@ def inventory(offline, write):
         import published_qe_crud
         import published_qe_fields
         import published_qe_equality
+        import published_qe_compact
+        qe_inputs[0]["compaction"] = published_qe_compact.vectors(root)
         qe_inputs[0]["equality"] = published_qe_equality.vectors(root)
         qe_inputs[0]["rangeVectors"] = published_qe_crud.vectors(root)
         qe_inputs[0]["examples"] = published_qe_fields.examples(root)

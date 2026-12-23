@@ -82,13 +82,13 @@ def seed(keys):
         yield replace(cmd, rules=(PLAIN,), request={**cmd.request, "clientSlot": 1})
 
 
-def create(fields, *, coll=COLL, plain=True):
+def create(fields, *, coll=COLL, db=DB, plain=True):
     clustered = {"clusteredIndex": {"key": {"_id": 1}, "unique": True}}
-    commands = [event({"create": name, **clustered}) for name in state(coll).values()]
+    commands = [event({"create": name, **clustered}, db) for name in state(coll).values()]
     options = {"encryptedFields": fields}
-    commands.extend((event({"create": coll, **options}), event({"createIndexes": coll, "indexes": [INDEX]})))
+    commands.extend((event({"create": coll, **options}, db), event({"createIndexes": coll, "indexes": [INDEX]}, db)))
     return call(CREATE, "mongoc_database_create_collection", events=commands, result={"name": coll},
-                database=DB, collection=coll, opts=options, plain=plain)
+                database=db, collection=coll, opts=options, plain=plain)
 
 
 def configure(master, fields_map=None, *, schema_map=None):
@@ -158,7 +158,8 @@ def applies(plan):
 
 
 def histories(inputs):
-    from . import qe_catalog, qe_crud, qe_equality, qe_explicit, qe_fields, qe_prose, qe_validator
+    from . import qe_bulk, qe_catalog, qe_compact, qe_crud, qe_equality, qe_explicit, qe_fields, qe_prose, qe_validator
     return [bypass(inputs), *qe_explicit.histories(inputs), *qe_prose.histories(inputs),
             *qe_crud.histories(inputs), *qe_fields.histories(inputs), *qe_catalog.histories(inputs),
-            *qe_validator.histories(inputs), *qe_equality.histories(inputs)]
+            *qe_validator.histories(inputs), *qe_equality.histories(inputs), *qe_bulk.histories(inputs),
+            *qe_compact.histories(inputs)]

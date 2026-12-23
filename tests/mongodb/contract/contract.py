@@ -420,7 +420,16 @@ def rulebook(docs=None, driver=None):
 
 def driver_events(plan, step, seen, drops):
     summary = "client.sorted_reply" in step.rules
-    if (summary != ("observeWriteResult" in step.request) or summary != ("succeeded" in step.expect.fields)
+    compact = "client.qe_compact_apm" in step.rules
+    if compact:
+        from mongo80.terms import ok
+        expected = [{"name": e["name"], "reply": ok()} for e in step.expect.fields["events"]]
+        if (summary or type(plan) is not queryable.Program or plan.profile != queryable.PROFILE
+                or step.request.get("observeWriteResult") is not True or not expected
+                or step.request["api"] not in ("mongoc_collection_insert_one", "mongoc_database_command_simple")
+                or step.expect.fields.get("succeeded") != expected):
+            raise ValueError("invalid compaction success events")
+    elif (summary != ("observeWriteResult" in step.request) or summary != ("succeeded" in step.expect.fields)
             or summary and (step.request["observeWriteResult"] is not True
                             or step.command not in ("update", "bulkWrite")
                             or len(step.expect.fields["succeeded"]) != 1

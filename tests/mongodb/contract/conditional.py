@@ -8,7 +8,9 @@ for the original automatic operation.
 from collections import Counter
 import json
 
+import published_qe_bulk
 import published_qe_catalog
+import published_qe_compact
 import published_qe_crud
 import published_qe_equality
 import published_qe_fields
@@ -23,6 +25,8 @@ def models(inputs, root=None):
     yield from published_qe_catalog.cases(root)
     yield from published_qe_validator.cases(inputs, root)
     yield from published_qe_equality.cases(inputs, root)
+    yield from published_qe_bulk.cases(inputs, root)
+    yield from published_qe_compact.cases(inputs, root)
 
 
 def key(row):
