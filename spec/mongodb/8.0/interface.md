@@ -3788,6 +3788,37 @@ Check the sum of each slice's successful prefix and the first error
 in each affected slice at its original index. A pass here gives no
 credit toward the stop rule.
 
+### Expected collection identity
+
+The [identity histories](mongo80/collection_guards.py) bind the UUID in
+`listCollections` before issuing a command. Repeat each case with
+the UUID of a live neighbor, then with one from a dropped generation
+of the original name. The new generation must have a different UUID.
+On mismatch require code 361, database, supplied identity, expected
+name and actual name. The last field is null for a retired identity.
+Check all rows, indexes and identities again on both collections.
+Use a deliberately invalid insert to distinguish acceptance of a new
+validator from an unchanged collection. After rename check both names.
+
+For [individual writes](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/write/collection_uuid_write_commands.js#L10-L53)
+require one failed item at index zero and no effect. For `bulkWrite`
+put the UUID on the namespace entry and check the full error cursor
+and all six summary counts. For reads and catalog changes require
+a command error. These cases use a standalone and a single target.
+
+### Statement numbering
+
+Use two entries on each insert, update, delete and bulkWrite.
+[The write grammar](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/ops/write_ops.idl#L193-L213)
+assigns consecutive numbers from `stmtId` or uses one `stmtIds` entry
+per statement. Both forms together and mismatched lengths fail before
+any write. The [release tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/write/write_command_duplicate_stmt_ids_validation.js#L69-L100)
+allow repeated −1 placeholders and a mixture of placeholders and
+assigned numbers. An assigned number twice or a number below −1
+requires InvalidOptions. Test the original records after a failure
+and the full transformed result after success. Retry behavior on an
+identified session is a separate obligation.
+
 ### The 8.0 handshake exception
 
 The [server-only handshake histories](mongo80/legacy_hello.py) use

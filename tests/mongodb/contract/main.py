@@ -167,6 +167,7 @@ def command_line():
                                           "identity-options",
                                           "index-conversion",
                                           "restricted-admin",
+                                          "collection-guards", "statement-numbers",
                                           "shard-analysis", "shard-analysis-command",
                                           "address-rules",
                                           "internal-info",

@@ -76,6 +76,7 @@ from mongo80 import status_options
 from mongo80 import identity_options
 from mongo80 import collection_management, index_conversion
 from mongo80 import restricted_admin
+from mongo80 import collection_guards
 from mongo80 import analysis_command, shard_analysis
 from mongo80 import address_rules
 from mongo80 import internal_info
@@ -2001,6 +2002,10 @@ def _suites():
     index_conversion_wire = index_conversion.histories()
     plans.extend(index_conversion_wire)
     restricted_admin_wire = [restricted_admin.anonymous(), restricted_admin.malformed()]
+    identity_wire = collection_guards.histories()
+    numbered_wire = collection_guards.statement_histories()
+    plans.extend(identity_wire)
+    plans.extend(numbered_wire)
     plans.extend(restricted_admin_wire)
     shard_analysis_wire = list(shard_analysis.histories())
     plans.extend(shard_analysis_wire)
@@ -2594,6 +2599,8 @@ def _suites():
             "identity-options": [*identity_options_wire, *identity_options_clients],
             "index-conversion": [*index_conversion_wire, *index_conversion_clients, converted_restart],
             "restricted-admin": [*restricted_admin_wire, *restricted_admin_clients],
+            collection_guards.SUITE: identity_wire,
+            collection_guards.STATEMENTS: numbered_wire,
             "shard-analysis": [*shard_analysis_wire],
             analysis_command.SUITE: analysis_raw + analysis_clients,
             "address-rules": [*address_rules_wire, *address_rules_clients],
