@@ -76,6 +76,29 @@ of 4,096. Other selections used the engine's default limit. Subsequent
 timing diagnostics and changes to the specification are recorded
 separately in the [milestone log](../progress.md).
 
+## Strict API and command errors
+
+The [next audit](strict-api.json) covers 5,742 distinct programs at
+commit `77f6bc47845157cd6c20946dd168ac789527c162`, contract
+`9bbb15e0fec32cf9`. All 49 selections passed the same 2,102 offline
+tests. Every planned MongoDB step has a verdict.
+
+| Selection | Passed / scheduled | Passed / planned steps | Failed steps | Unchecked subsequent steps |
+|---|---:|---:|---:|---:|
+| MongoDB default | 4,682 / 4,716 | 48,259 / 48,296 | 37 | 0 |
+| Other 19 MongoDB suites | 1,205 / 1,209 | 12,190 / 12,194 | 4 | 0 |
+| 29 private C selections | 626 / 680 | Per program | Unmeasured | Unmeasured |
+
+MongoDB Community 8.0.38 accepted a strict `movePrimary` and moved
+the database. Both the rejection and the placement postcondition
+failed. Other default failures involved fractional sample sizes,
+percentiles, densification, dates and identifiers, hashed chunks,
+log rotation and draining. Both the replica sync and delay cases
+ran to completion. The four pool failures and 54 private libmongoc
+2.6.1 failures remain. Of 314 separately checked public requirements,
+33 matched. All ten published C examples matched. See the report for
+history names, applicable obligations and failed steps.
+
 ## Reproduce the current result
 
 Run the [independent selections](../completion.md#iteration) on one
