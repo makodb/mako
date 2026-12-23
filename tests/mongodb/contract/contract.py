@@ -120,7 +120,7 @@ from mongo80 import oidc, queryable
 from mongo80 import record_replication
 from mongo80 import member_discovery
 from mongo80 import index_progress
-from mongo80 import concern_options, oplog_replay
+from mongo80 import concern_options, concern_rejections, oplog_replay
 from mongo80 import collection_guards
 from mongo80 import analysis_command, shard_analysis
 from mongo80 import address_rules
@@ -2012,6 +2012,7 @@ def _suites():
     stable = list(stable_histories(sources.rows("stable")))
     concern = [*concerns.writes(), *concerns.reads()]
     concern_options_wire = list(concern_options.histories())
+    concern_rejections_wire = list(concern_rejections.histories())
     session_wire = list(sessions.histories())
     store_wire = [session_store.bootstrap(), session_store.synced(),
                   *(p for p in session_wire if p.profile == replica.STORE)]
@@ -2162,6 +2163,8 @@ def _suites():
     decimal_wire = decimal_cases.roundtrip()
     plans.append(decimal_wire)
     grid_vectors = sources.rows("gridfs")
+    concern_rejections_wire.append(concern_rejections.paired(
+        gridfs.explicit(grid_vectors, "grid_wc_read"), "filemd5"))
     legacy_file = gridfs.explicit(grid_vectors)
     file_errors = gridfs.invalid_chunks(grid_vectors)
     plans.extend((legacy_file, file_errors))
@@ -2185,6 +2188,7 @@ def _suites():
     owners_wire = owners.histories()
     plans.extend(owners_wire)
     plans.extend(concern_options_wire)
+    plans.extend(concern_rejections_wire)
     conversions = dedicated.histories()
     plans.extend(conversions)
     loaded = dedicated_load.histories()
@@ -3047,6 +3051,7 @@ def _suites():
             "ranges": ranges + range_clients,
             "aggregate": aggregate, "stable": stable + api_clients, "concern": concern + concern_clients,
             concern_options.SUITE: concern_options_wire,
+            concern_rejections.SUITE: concern_rejections_wire,
             "replica": rs + [shape_restart, *log_restarts, parameter_restart]
                        + [c for c in clients if c.profile == "replica"],
             "cluster-parameters": [*parameter_local, *parameters, parameter_restart, *parameter_clients],

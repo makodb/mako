@@ -166,3 +166,42 @@ class WriteConcernOptions(unittest.TestCase):
                 check(good.expect, failure, {})
         with self.assertRaisesRegex(ValueError, "invalid single-shard cardinality"):
             contract.validate([replace(single, steps=single.steps[1:])], contract.rulebook())
+
+
+class UnsupportedWriteConcern(unittest.TestCase):
+    def test_each_matched_pair_changes_only_the_explicit_concern(self):
+        from mongo80 import concern_rejections as cases
+        from mongo80.terms import same_pattern
+
+        actual = Counter()
+        source = {r["command"] for r in sources.rows("commands") if not r["removed"]
+                  and r["writeConcern"]["ordinary"]["decision"] == "unsupported"}
+        self.assertEqual(source, set(contract.rulebook()[cases.RULE]["commands"]))
+        for plan in cases.histories():
+            for index, step in enumerate(plan.steps):
+                if cases.RULE not in step.rules:
+                    continue
+                actual[step.command] += 1
+                self.assertIn(step.command, source)
+                control = plan.steps[index + 1]
+                self.assertNotIn("writeConcern", control.request)
+                self.assertTrue(same_pattern(step.request, wc.add(control.request, {"w": 1})))
+                value = {"ok": 0, "code": 72, "errmsg": "unsupported"}
+                check(step.expect, value, {})
+                with self.assertRaises(Violation):
+                    check(step.expect, {**value, "writeConcernError": {"code": 64}}, {})
+        for name in ("getMore", "killCursors", "fsyncUnlock", "dbHash", "rolesInfo", "logout"):
+            self.assertGreaterEqual(actual[name], 1)
+        self.assertGreaterEqual(len(actual), 35)
+
+    def test_refuse_a_missing_or_repeated_control(self):
+        from mongo80 import concern_rejections as cases
+        plan = next(cases.inspection())
+        with self.assertRaises(ValueError):
+            cases.paired(plan, "getMore")
+        with self.assertRaises(ValueError):
+            cases.paired(plan, "hostInfo", "hostInfo")
+        with self.assertRaises(ValueError):
+            cases.rejection(plan.steps[0])
+        with self.assertRaises(ValueError):
+            cases.rejection(replace(plan.steps[1], flags=1))

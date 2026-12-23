@@ -6936,6 +6936,18 @@ The release tests give the standalone rejection phase and leave
 the exact code open. These cases check visible state while the server
 is running. Durability through process recovery is checked separately.
 
+For the larger command set, the [release test table](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/libs/write_concern_all_commands.js#L84-L3018)
+classifies commands that do not accept write concern. In a selected
+state S that permits a command, add `{w: 1}` as its only extra
+option. Apply the command-level rejection predicate from the
+published find and ping tests. The error code for each additional
+command is a prediction to be checked. Removing that option must allow
+the original transition from S. Preserve the connection, cursor,
+session, namespace and other arguments. State checks cover only the
+observations that follow. For example, rejecting a getMore must leave
+the next batch available and rejecting an unlock must leave the
+original lock releasable.
+
 For the [majority cases](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/libs/write_concern_all_commands.js#L5718-L5737),
 use a healthy majority and an eight-second timeout. Inspect the
 oplog note, the database's current primary before and after a request

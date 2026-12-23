@@ -8382,6 +8382,26 @@ shard as current destination. MongoDB passed 22/22 histories and
 213/213 steps for admission and 4/4 histories and 43/43 steps for the
 overlapping index build.
 
+### Paired write concern rejections
+
+Contract `bb2a538d4a17c7c7` accounts for 5,403 distinct histories.
+All 2,077 offline tests passed. The suite pairs 73 added write
+concerns with omission controls in the same state, including sessions,
+catalog and cache operations, backup locks, open cursors, replica
+configuration, profiling and routing. Each strict error is an
+independent prediction based on the table classification, published
+read command tests and the router test. The member discovery profile
+adds a 74th command and checks that a rejected replica initiation
+leaves the member unconfigured. Including the four existing checks,
+78 of 107 unsupported entries have a required InvalidOptions response
+without a write concern error.
+
+MongoDB passed all 373 steps in 53 scheduled histories for the paired
+suite and 22 steps in the four-member history. Of five additional
+public checks, three on balancer compliance and one on default
+omission disagreed. The separate lockInfo reading matched in this
+run, after missing on the earlier 127-step standalone selection.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

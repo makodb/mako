@@ -17,7 +17,16 @@ class MemberDiscovery(unittest.TestCase):
         self.assertEqual(list(run.deployments(group)), [(plan.profile, group)])
         self.assertTrue(voter_target.discovery_selection(group))
         self.assertNotIn(plan, contract.compile_plans("all"))
-        self.assertEqual([s.command for s in plan.steps[:2]], ["hello", "replSetInitiate"])
+        self.assertEqual([s.command for s in plan.steps[:4]], ["hello", "replSetInitiate"] * 2)
+        before, bad, after, first = plan.steps[:4]
+        self.assertEqual(before, after)
+        self.assertEqual(bad.request, {**first.request, "writeConcern": {"w": 1}})
+        self.assertEqual(bad.via, first.via)
+        check(bad.expect, {"ok": 0, "code": 72, "errmsg": "unsupported"}, {})
+        with self.assertRaises(Violation):
+            check(bad.expect, {"ok": 1}, {})
+        with self.assertRaises(Violation):
+            check(first.expect, {"ok": 0, "code": 72, "errmsg": "unsupported"}, {})
         ghost = {"ok": 1., "isWritablePrimary": False, "secondary": False, "isreplicaset": True,
                  "info": "unconfigured"}
         check(plan.steps[0].expect, ghost, {})

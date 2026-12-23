@@ -107,7 +107,7 @@ def command_line():
                                           "views", "facet", "buckets", "array-expressions", "joins",
                                           *contract.AGGREGATE_FAMILIES, "windows", "roles", "users", "secure", "locks",
                                           "interrupt", "cache", "query-settings", "concern", "write-concern-options",
-                                          "defaults", "replica",
+                                          "concern-rejections", "defaults", "replica",
                                           "topology", "oplog", "sessions", "session-access", "write-block", "profiling",
                                           "cluster-parameters", "read-limits", "router", "placement", "ranges",
                                           "refinement",

@@ -5,8 +5,8 @@ from .terms import Bind, History, Kind, Ref, Step, ok, require
 
 
 class DatabaseHash:
-    def __init__(self):
-        self.database = "catalog_hash"
+    def __init__(self, database="catalog_hash"):
+        self.database = database
         self.steps = []
         self.identities = {}
         self.digests = {}

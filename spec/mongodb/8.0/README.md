@@ -230,6 +230,15 @@ For example, the [time-series updateUser reference](https://github.com/mongodb/m
 names updateRole. Preserve this as `otherCommand`. A skip, a test
 definition or a reference alone supplies no live coverage.
 
+Use `--suite concern-rejections` for the [paired requests](mongo80/concern_rejections.py).
+Each selects an omission control and adds only `writeConcern: {w: 1}`.
+The predicted error is tested independently of the release skip label.
+The plain operation and any later checks still have to pass. This
+includes a getMore on the original live cursor and an fsyncUnlock after
+the rejected unlock. The separate `member-discovery` fixture checks
+that the rejected replSetInitiate leaves a member unconfigured before
+the successful initiation of all four members.
+
 ### Test commands
 
 Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite failpoints`.
