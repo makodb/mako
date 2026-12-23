@@ -39,10 +39,31 @@ class EncryptedDeclarations(unittest.TestCase):
             if not h.name.startswith("qe_compact_"):
                 continue
             self.assertEqual(h.profile, "replica")
-            a, b = [s for s in h.steps if s.command == "listCollections" and not s.request["nameOnly"]]
+            descriptions = [s for s in h.steps if s.command == "listCollections" and not s.request["nameOnly"]]
+            a, *rest = [s for s in descriptions if s.request["filter"]["name"] == qe.RECORDS]
             def owner(s):
                 return s.expect.fields["cursor"].fields["firstBatch"][0].fields["info"].fields["uuid"]
             self.assertIsInstance(owner(a), qe.Bind)
-            self.assertIsInstance(owner(b), qe.Ref)
-            self.assertEqual(owner(a).name, owner(b).name)
+            self.assertEqual(len(rest), 2 if h.name == "qe_compact_bad_type" else 1)
+            for b in rest:
+                self.assertIsInstance(owner(b), qe.Ref)
+                self.assertEqual(owner(a).name, owner(b).name)
             self.assertEqual(h.steps[-1].request["filter"]["name"], qe.ECOC + ".compact")
+
+    def test_failed_compaction_keeps_the_original_queue_until_retry(self):
+        plan = qe.compact("bad_type", token="invalid", accepted=False)
+        a, b, c = [s for s in plan.steps if "qe.rename" in s.rules]
+        self.assertEqual([s.request["filter"]["name"] for s in (a, b, c)], [qe.ECOC, qe.TEMP, qe.ECOC])
+        env = {}
+        old = qe.Binary(b"a" * 16, 4)
+        new = qe.Binary(b"b" * 16, 4)
+        def verify(s, name, uid):
+            entry, = s.expect.fields["cursor"].fields["firstBatch"]
+            check(entry, {"name": name, "type": "collection", "info": {"uuid": uid}}, env)
+        verify(a, qe.ECOC, old)
+        with self.assertRaises(Violation):
+            verify(b, qe.TEMP, new)
+        verify(b, qe.TEMP, old)
+        with self.assertRaises(Violation):
+            verify(c, qe.ECOC, old)
+        verify(c, qe.ECOC, new)

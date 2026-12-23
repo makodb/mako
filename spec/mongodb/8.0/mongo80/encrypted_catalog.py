@@ -11,6 +11,8 @@ SUITE = "encrypted-catalog"
 RECORDS = "records"
 ESC = "enxcol_.records.esc"
 ECOC = "enxcol_.records.ecoc"
+TEMP = ECOC + ".compact"
+OLD_CACHE = "enxcol_.records.ecc"
 STATES = {"escCollection": ESC, "ecocCollection": ECOC}
 CLUSTER = {"key": {"_id": 1}, "unique": True}
 QUERY = {"queryType": "equality", "contention": Long(2)}
@@ -79,11 +81,22 @@ class Catalog:
             self.add("setup", {"create": name, "clusteredIndex": CLUSTER}, ok())
             self.listed(name, True)
 
-    def empty(self):
+    def queue(self, name, uuid):
+        entry = Contains({"name": name, "type": "collection", "info": Contains({"uuid": uuid})})
+        self.add("rename", {"listCollections": 1, "nameOnly": False, "filter": {"name": name}},
+                 cursor([entry]))
+        self.add("empty", {"find": name, "filter": {}}, cursor([], self.db + "." + name))
+
+    def empty(self, *, interrupted=False):
         for name in (RECORDS, ESC, ECOC):
             self.listed(name, True)
             self.add("empty", {"find": name, "filter": {}}, cursor([], self.db + "." + name))
-        self.listed(ECOC + ".compact", False)
+        self.listed(OLD_CACHE, False)
+        if interrupted:
+            self.queue(TEMP, Ref("originalQueue", Kind.UUID))
+            self.queue(ECOC, Bind("replacementQueue", Kind.UUID, fresh=True))
+        else:
+            self.listed(TEMP, False)
 
     def finish(self):
         return History("qe_" + self.label, tuple(self.steps), "replica")
@@ -92,6 +105,7 @@ class Catalog:
 def declaration(label, opts):
     c = Catalog(label)
     c.create(opts)
+    c.listed(OLD_CACHE, False)
     return c.finish()
 
 
@@ -109,6 +123,9 @@ def compact(label, *, token=INERT, factor=None, information=False, accepted=True
     c.create(opts)
     c.auxiliary()
     c.empty()
+    interrupted = type(token) is str
+    if interrupted:
+        c.queue(ECOC, Bind("originalQueue", Kind.UUID, fresh=True))
     request = {COMPACT: RECORDS, "compactionTokens": {} if token is None else {"private": token}}
     if factor is not None:
         request["anchorPaddingFactor"] = factor
@@ -117,13 +134,22 @@ def compact(label, *, token=INERT, factor=None, information=False, accepted=True
                                             "crudProcessed": False}
     c.add("compact" if accepted else "deny", request, ok(stats=statistics()) if accepted else REJECT)
     c.inspect(opts)
-    c.empty()
+    c.empty(interrupted=interrupted)
+    if interrupted:
+        retry = {COMPACT: RECORDS, "compactionTokens": {"private": INERT}}
+        c.add("resume", retry, ok(stats=statistics()))
+        c.inspect(opts)
+        c.empty()
     return c.finish()
 
 
 def histories():
     yield declaration("equality", encrypted())
-    yield declaration("legacy_name", encrypted(eccCollection="enxcol_.records.ecc"))
+    legacy = Catalog("legacy_name")
+    legacy.add("removed", {"create": RECORDS, "encryptedFields": encrypted(eccCollection=OLD_CACHE)}, REJECT)
+    for name in (RECORDS, ESC, OLD_CACHE, ECOC):
+        legacy.listed(name, False)
+    yield legacy.finish()
     for array in (False, True):
         yield declaration("range_array" if array else "range", encrypted(RANGE, array=array, **STATES))
     for label, code, options in (("view", 6346401, {"viewOn": "source"}),

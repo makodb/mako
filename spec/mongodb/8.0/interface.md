@@ -7812,9 +7812,29 @@ determines its placement. Check the C failure event and response and
 read the original document after each attempt. An unavailable command
 or rejected input can mask privilege enforcement.
 
-These checks supply rejection witnesses only. Valid encrypted collection
-setup, automatic and explicit encryption, encrypted queries, compaction
-effects and the dedicated C helpers remain open.
+The separate [catalog schedules](mongo80/encrypted_catalog.py) declare
+equality and range queries on a replica. Accept a query document or a
+singleton array and preserve explicit bounds, widths and state names.
+Check the field path, type and identifier on the stored schema. Reject
+incompatible collection options, invalid range parameters and state
+names belonging to another collection. Treat a supplied legacy ECC name
+as invalid in the current format. This is an interpretation of removal
+and the 2.6.1 absence check. It does not prescribe a server error number.
+
+Use empty clustered state collections, a supporting index and inert
+binary input to exercise compaction. Require zero counters and no
+temporary collection on success. Check both padding boundaries, a
+missing entry and out-of-range values. For a nonbinary value, the
+[coordinator phases](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/s/compact_structured_encryption_data_coordinator.idl#L39-L46)
+allow a rename before the failure. Check this ordering on the pinned
+release by binding the original queue UUID. Require that UUID under
+the temporary name and a distinct replacement queue. Retry with valid
+metadata, check zero work, verify the same application collection and
+require the temporary name to disappear.
+
+The fixture contains no key material or encrypted values. Automatic
+and explicit encryption, encrypted queries and compaction of nonempty
+encrypted state need separate evidence.
 
 ### Hosted search indexes on a self-managed replica
 
