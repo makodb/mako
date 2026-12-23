@@ -324,6 +324,27 @@ class Deployment:
         if survivor.proc.poll() is not None:
             raise StartupError("other voter exited during single-member recovery")
 
+    def reopen_oplog(self, plan, step):
+        """An owned replica primary must exit normally before its next lifetime."""
+        from mongo80 import oplog
+        if (self.profile != "replica" or self.target == "memory" or type(step) is not oplog.CleanRestart
+                or step.shutdown_signal != "SIGTERM" or type(step.exit_code) is not int or step.exit_code != 0
+                or (step.startup_mb is not None and type(step.startup_mb) is not int)
+                or plan not in oplog.orderly() or step not in plan.steps):
+            raise ValueError("unregistered clean replica restart")
+        port, proc = self.port, self.endpoint.proc
+        if proc.poll() is not None:
+            raise StartupError("replica primary exited before the shutdown request")
+        proc.terminate()
+        if proc.wait(timeout=60) != step.exit_code:
+            raise StartupError("clean replica restart requires a successful exit")
+        self.endpoint.stopped = True
+        self.stack.close()
+        self.endpoint = self.stack.enter_context(server(self.target, self.binary, self.data, self.profile, port,
+                                                        oplog_mb=step.startup_mb))
+        if self.port != port:
+            raise StartupError("oplog restart changed the private address")
+
     def reopen(self, *, interrupting_commit=False):
         if self.target == "memory":
             raise ValueError("in-memory storage has no recovery profile")
@@ -389,8 +410,13 @@ def mongos(binary, data, member, *, controls=False):
 
 
 @contextmanager
-def server(target, binary, data, profile, replica_port=None, *, peer_port=None, data_member=False):
+def server(target, binary, data, profile, replica_port=None, *, peer_port=None, data_member=False,
+           oplog_mb=replica.OPLOG_MB):
     """Each target gets an empty temporary directory, never the user's data."""
+    if ((oplog_mb is not None and type(oplog_mb) is not int)
+            or (oplog_mb != replica.OPLOG_MB and (profile != "replica" or not replica_port
+                                                  or oplog_mb not in (None, 1024)))):
+        raise ValueError("unexpected startup oplog size outside a replica restart")
     log = data / "startup.log"
     if target == "mongodb":
         port = replica_port or available_port()
@@ -411,8 +437,9 @@ def server(target, binary, data, profile, replica_port=None, *, peer_port=None, 
     elif data_member or peer_port is not None:
         raise ValueError("second data member outside two-shard profile")
     if profile in replica.SETUPS or profile in (server_faults.PROFILE, server_routers.PROFILE):
-        args.extend(["--replSet", owners.SET if data_member else replica.SET_NAME,
-                     "--oplogSize", str(replica.OPLOG_MB)])
+        args.extend(["--replSet", owners.SET if data_member else replica.SET_NAME])
+        if oplog_mb is not None:
+            args.extend(["--oplogSize", str(oplog_mb)])
         if profile == server_faults.PROFILE:
             args.extend(["--setParameter", "enableTestCommands=1"])
         elif profile == replica.SECURE:

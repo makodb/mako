@@ -1,6 +1,6 @@
 """Administrative changes on a disposable one-member replica with little data."""
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from . import replica
 from .model import Model
@@ -11,6 +11,13 @@ from .terms import fail, ok, require
 WIRE = ("wire.frame", "wire.body")
 OPLOG = "oplog.rs"
 MIB = 1024 * 1024
+
+
+@dataclass(frozen=True)
+class CleanRestart(Step):
+    shutdown_signal: str = "SIGTERM"
+    exit_code: int = 0
+    startup_mb: int | None = None
 
 
 def size_reply(megabytes, scale):
@@ -74,6 +81,18 @@ def recovery(*, flush=False):
         steps.append(Step((*WIRE, "storage.flush"), {"fsync": 1, "$db": "admin"}, ok()))
     steps.extend((restart, restored))
     return History("oplog_flush_restart" if flush else "oplog_restart", tuple(steps), "replica")
+
+
+def orderly():
+    """Separate clean shutdown from persistence after forced interruption."""
+    primary = replica.bootstrap().steps[1]
+    for label, size in (("original", replica.OPLOG_MB), ("omitted", None), ("updated", 1024)):
+        wait = CleanRestart((*primary.rules, "oplog.graceful"), primary.request, primary.expect,
+                            pending=primary.pending, reopen_before=True, startup_mb=size)
+        steps = (capacity(replica.OPLOG_MB), resize(size=1024.0), capacity(1024),
+                 Step((*WIRE, "storage.flush"), {"fsync": 1, "$db": "admin"}, ok()),
+                 wait, capacity(1024, rule="oplog.restored"), capacity(1024, scale=1, rule="oplog.restored"))
+        yield History("oplog_clean_" + label, steps, "replica")
 
 
 def note(marker, data, db="admin"):

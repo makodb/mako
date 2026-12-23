@@ -1,22 +1,54 @@
 from dataclasses import replace
+from contextlib import nullcontext
+from pathlib import Path
 import unittest
+from unittest.mock import Mock, patch
 
 import contract
 from mongo80 import oplog, replica
 from mongo80.terms import Long, Millis, Timestamp, Violation, check
 import run
+import targets
 
 
 class OplogTests(unittest.TestCase):
     def test_every_oplog_writer_gets_a_new_member(self):
         plans = run.selected("oplog", None)
         groups = list(run.deployments(plans))
-        self.assertEqual(len(groups), 8)
+        self.assertEqual(len(groups), 11)
         for profile, group in groups:
             self.assertEqual(profile, "replica")
             self.assertEqual(len(group), 2)
             self.assertEqual(group[0], replica.bootstrap())
             self.assertTrue(any(s.command in replica.PRIVATE_COMMANDS for s in group[1].steps))
+
+    def test_orderly_shutdown_needs_a_normal_exit_and_the_original_address(self):
+        for plan, startup in zip(oplog.orderly(), (64, None, 1024), strict=True):
+            wait, mib, raw = plan.steps[-3:]
+            self.assertEqual((wait.shutdown_signal, wait.exit_code, wait.startup_mb), ("SIGTERM", 0, startup))
+            self.assertEqual(mib.expect, oplog.size_reply(1024, oplog.MIB))
+            self.assertEqual(raw.expect, oplog.size_reply(1024, 1))
+            with self.assertRaises(Violation):
+                check(mib.expect, {"ok": 1, "ns": "local.oplog.rs", "capped": True, "maxSize": 64}, {})
+            deployment = targets.Deployment("mongodb", Path("mongod"), Path("private"), "replica")
+            proc = Mock()
+            proc.poll.return_value = None
+            deployment.endpoint = targets.Endpoint(proc, 22345)
+            with patch.object(targets, "server", return_value=nullcontext(targets.Endpoint(Mock(), 22345))) as start:
+                for change in (dict(startup_mb=123), dict(exit_code=False), dict(shutdown_signal="SIGKILL"),
+                               dict(startup_mb=float(startup or 64))):
+                    with self.assertRaises(ValueError):
+                        deployment.reopen_oplog(plan, replace(wait, **change))
+                proc.terminate.assert_not_called()
+                proc.wait.return_value = -15
+                with self.assertRaises(targets.StartupError):
+                    deployment.reopen_oplog(plan, wait)
+                start.assert_not_called()
+                proc.wait.return_value = 0
+                deployment.reopen_oplog(plan, wait)
+                self.assertEqual(start.call_args.args[-1], 22345)
+                self.assertEqual(start.call_args.kwargs, {"oplog_mb": startup})
+                deployment.stack.close()
 
     def test_size_minimum_requires_consecutive_consistent_outcomes(self):
         before, change, observe, smaller, after = oplog.boundary().steps

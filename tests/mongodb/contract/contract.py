@@ -398,7 +398,7 @@ def recovery_boundary(plan, index):
         # The preceding step verifies a clean process exit and flush.
         return
     # The two process-settings schedules test reset. The unflushed
-    # oplog experiment explicitly allows either capacity after restart.
+    # oplog experiment explicitly allows either capacity after interruption.
     if plan in (*settings.recovery(), configured.startup(True), oplog.recovery()):
         return
     if index:
@@ -454,7 +454,7 @@ def router_recoveries():
 
 @cache
 def replica_restarts():
-    return (query_settings.recovery(), oplog.recovery(), oplog.recovery(flush=True),
+    return (query_settings.recovery(), oplog.recovery(), oplog.recovery(flush=True), *oplog.orderly(),
             cluster_parameters.recovery(), session_store.synced(True), owners.recovery(),
             *dedicated_load.recovery(), *dedicated_ranges.recovery(), *dedicated_auto.recovery(),
             *dedicated.recovery(), dedicated_writes.recovery(), *jumbo.recovery(),
@@ -1765,7 +1765,7 @@ def _suites():
     rs.extend(members)
     log_admin = list(oplog.histories())
     rs.extend(log_admin)
-    log_restarts = [oplog.recovery(), oplog.recovery(flush=True)]
+    log_restarts = [oplog.recovery(), oplog.recovery(flush=True), *oplog.orderly()]
     blocks = list(write_block.histories())
     rs.extend(blocks)
     parameters = list(cluster_parameters.histories())

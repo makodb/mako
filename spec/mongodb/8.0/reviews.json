@@ -275,6 +275,15 @@
         "oplog.minimum"
       ]
     },
+    "oplog.persist": {
+      "kind": "profile",
+      "reason": "The manual's normal restart claim and the process guide's unclean termination warning address different conditions. Verify normal exit before testing persistence with each startup setting. Keep the stronger assertion on controlled interruption as a separate comparison before and after a flush.",
+      "related": [
+        "oplog.reopen",
+        "oplog.graceful",
+        "oplog.restored"
+      ]
+    },
     "owner_index.cleanup": {
       "kind": "interpretation",
       "reason": "The manual prescribes removing the inconsistent index through mongos. It promises no aggregate status. Release tests show suppression of missing-index errors on routed drops, propagation when no shard succeeds, and mixed raw statuses for index operations. Require the owning copy to be removed, restrict any 27 to the known missing peer and check overall success separately. A second drop must now fail on both owners.",

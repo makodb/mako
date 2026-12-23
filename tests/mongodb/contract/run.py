@@ -20,7 +20,7 @@ import map_observer
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
 from mongo80 import driver_helpers, index_cleanup, retention, transfer_handoff, transfer_restart
-from mongo80 import cursor_outage_client
+from mongo80 import cursor_outage_client, oplog
 from mongo80.client import ComparedCall, PublishedCall
 from mongo80.terms import InterruptCommit, ProcessExit, Violation, check, fail
 from sources import CACHE, C_DRIVER
@@ -309,7 +309,10 @@ def execute(target, plans, deployment, report, adapter):
                                 sockets.close()
                             else:
                                 sockets.close()
-                                deployment.reopen()
+                                if type(step) is oplog.CleanRestart:
+                                    deployment.reopen_oplog(plan, step)
+                                else:
+                                    deployment.reopen()
                             env = {key: env[key] for key in step.preserve}
                             if plan.profile in replica.REOPEN:
                                 env.update(member_bindings(deployment))

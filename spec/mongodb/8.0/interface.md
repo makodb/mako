@@ -1820,12 +1820,19 @@ uses an inclusive lower bound. Require success at 990, verify capacity,
 reject 989 with BadValue and verify 990 MiB still applies.
 
 The [startup option](https://www.mongodb.com/docs/v8.0/reference/program/mongod/#std-option-mongod.--oplogSize)
-and command pages give conflicting persistence guidance. After an
-interruption and restart using the original options, check for either
-the startup capacity or the new capacity and retain the persistence
-prediction separately. Repeat with an explicit flush. A controlled
-interruption does not establish orderly shutdown behavior. Retention
-under disk pressure, actual truncation and replication lag remain open.
+and command pages describe different stages in the member's life.
+Start each member with a 64 MiB oplog. Resize it to 1024 MiB, verify
+that capacity and flush. For an [orderly stop](https://www.mongodb.com/docs/v8.0/tutorial/manage-mongodb-processes/),
+send SIGTERM and require exit status zero. Reopen the same data and
+address, wait for a writable primary and require the resized capacity
+in bytes and MiB. Exercise separate restarts with the original size,
+no size option and the updated size.
+
+After forced interruption using the original options, check for either
+the startup capacity or the new capacity and record the stronger
+persistence prediction separately. Repeat with an explicit flush.
+Retention under disk pressure, actual truncation and replication lag
+remain open.
 
 ### User write blocking
 
