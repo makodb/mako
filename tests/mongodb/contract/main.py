@@ -196,6 +196,7 @@ def command_line():
                                           "primary-catchup",
                                           "record-replication",
                                           "query-samples",
+                                          "sample-markers",
                                           "image-expiry", "projection", "date-updates", "bitwise", "settings", "fast", "all"],
                      default="all")
     run.add_argument("--case", help="run one named history")

@@ -102,6 +102,7 @@ from mongo80 import renames
 from mongo80 import engine_options
 from mongo80 import query_analyzer
 from mongo80 import observed_queries
+from mongo80 import sample_markers
 from mongo80 import binary_cases, calendar_cases, conversion_cases, date_form_cases, date_math_cases
 from mongo80 import bson_cases
 from mongo80 import decimal_cases, gap_cases, graph_cases, pattern_cases, quantile_cases
@@ -1248,6 +1249,9 @@ def validate(plans, rules, layer="wire"):
         if plan.profile == replica.SAMPLING and (layer != "wire" or plan not in (
                 observed_queries.bootstrap(), observed_queries.observe(), observed_queries.observe(True))):
             raise ValueError("invalid query sampling schedule")
+        marked = any(sample_markers.WAIT in s.rules for s in plan.steps)
+        if marked and (layer != "wire" or plan not in sample_markers.cases()):
+            raise ValueError("invalid explicit sample schedule")
         if plan.name == replica.ROUTER_INIT and plan != routing.bootstrap():
             raise ValueError("invalid config server bootstrap")
         if plan.profile == replica.SHARDS:
@@ -1310,7 +1314,7 @@ def validate(plans, rules, layer="wire"):
         for index, step in enumerate(plan.steps):
             if getattr(step, "on_member", False) and plan.profile not in (*replica.MULTI_SHARD, replica.ROUTERS) and (
                     plan.profile != replica.ROUTER or layer != "wire"
-                    or plan.name != replica.ROUTER_INIT and step.command != "shardingState"
+                    or not marked and plan.name != replica.ROUTER_INIT and step.command != "shardingState"
                     and plan not in (routing_admin.refresh("member", True), routing_admin.cleanup(),
                                      routing_admin.cleanup_ordinary())):
                 raise ValueError("invalid config member request")
@@ -1383,7 +1387,8 @@ def validate(plans, rules, layer="wire"):
                 if (not replica_restart and not {"interrupt.observe", "reshape.observe",
                                                   "reshape.local"}.intersection(step.rules)
                         and (step.pending or {"stream.await", "expiry.await", "session.sync", *retention.WAITS,
-                                              *observed_queries.WAITS}.intersection(step.rules))):
+                                              *observed_queries.WAITS, sample_markers.WAIT,
+                                              sample_markers.READY, sample_markers.MEMBER}.intersection(step.rules))):
                     wait = (plan.profile in replica.SETUPS and not step.review and not step.flags
                             and not step.reopen_before and not step.sequence)
                     if {"maint.restart", "maint.immediate_stop"}.intersection(step.rules):
@@ -1417,8 +1422,8 @@ def validate(plans, rules, layer="wire"):
                                             "voter.maintenance_state", "voter.sync_status",
                                             "quorum.observe", "catchup.metrics"}.intersection(step.rules):
                             raise ValueError(f"invalid follower wait in {plan.name}")
-                    elif observed_queries.WAITS.intersection(step.rules):
-                        if not wait or plan.profile != replica.SAMPLING or not step.pending:
+                    elif observed_queries.WAITS.intersection(step.rules) or marked:
+                        if not wait or not (marked or plan.profile == replica.SAMPLING) or not step.pending:
                             raise ValueError(f"invalid sampler wait in {plan.name}")
                     elif "session.sync" in step.rules:
                         if not wait or plan.profile != replica.STORE or step.pending != session_store.batch([]):
@@ -1905,8 +1910,11 @@ def _suites():
     plans.extend(building)
     build_progress = index_progress.history()
     plans.append(build_progress)
+    explicit_samples = sample_markers.cases()
     sample_data = [observed_queries.bootstrap(), observed_queries.observe(), observed_queries.observe(True)]
     plans.extend(sample_data)
+    sample_edges = [sample_markers.unsupported(), sample_markers.bulk_write()]
+    plans.extend(sample_edges)
     barriers = list(locks.histories())
     plans.extend(barriers)
     interruptions = [interrupt.interrupted()]
@@ -1914,6 +1922,7 @@ def _suites():
     routed = [*routing.standalone(), routing.bootstrap(), *routing.histories()]
     placement = list(placement_cases.histories())
     plans.extend(routed)
+    plans.extend(explicit_samples)
     router_transactions = list(routed_txn.histories())
     plans.extend(router_transactions)
     plans.append(routed_txn.bootstrap())
@@ -2555,6 +2564,7 @@ def _suites():
     # in their own suites and in the default gate.
     deferred = {h.name for h in (*deadlines, *limit_clients, expiry.observe(), removal)}
     deferred.update(h.name for h in sample_data)
+    deferred.update(h.name for h in explicit_samples)
     timed = redistribution.automatic()
     changes = redistribution_wire + redistribution_clients
     deferred.update(h.name for h in changes if long_replacement(h))
@@ -2689,7 +2699,8 @@ def _suites():
             "search-stages": hosted_wire + hosted_clients,
             "cluster-catalog": cluster_replica + cluster_routed + cluster_clients,
             "query-analyzer": analyzer_wire + analyzer_clients,
-            "query-samples": sample_data,
+            "query-samples": [*sample_data, *explicit_samples],
+            sample_markers.SUITE: [*explicit_samples, *sample_edges],
             "router": routed + route_clients,
             "router-transactions": router_transactions + router_transaction_clients,
             "two-routers": [routed_txn.bootstrap(), *paired_router_clients],

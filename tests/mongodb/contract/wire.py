@@ -250,7 +250,8 @@ def exchange(connection, number, step, env, *, workload=None, moving=None):
                     raise TimeoutError("no completed TTL removal within the observation window")
                 if "sampler.purge" in step.rules:
                     raise TimeoutError("no completed sample purge within the test window")
-                if workload is not None or "sampler.ready" in step.rules:
+                if workload is not None or {"sampler.ready", "sampler.marker", "sampler.routed_ready",
+                                            "sampler.shard_ready"}.intersection(step.rules):
                     raise TimeoutError("no active analyzer or stored sample within the 30 second workload window")
                 if slow:
                     raise TimeoutError("no completed pre-image purge within the test window")
