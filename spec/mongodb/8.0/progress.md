@@ -7338,6 +7338,33 @@ orderly restarts. In each run one of two additional persistence checks
 after forced interruption failed. The [ledger](reviews.json) records
 31 of the original 117 decisions at this checkpoint.
 
+### MongoDB 8.0.38 expression, calendar and capacity review
+
+The five string and conversion suites passed 141 histories and 522
+steps, with 25 independent published expectations failing. Numeric,
+object and window checks passed 47 histories, with 15 discrepancies.
+Sampling passed ten of 11. The fractional-size requirement failed and
+the separate prediction for zero disagreed with the release. Window
+tests exercise both an explicit classic plan and an eligible slot-based
+plan. The classic run failed the double-zero requirement. The gap
+suite passed 23 of 27 histories, with four duplicate coordinate
+failures. The quantile suite passed 11 of 16. The maximum for zero
+and all-negative data still violates the specified endpoints.
+
+Direct calls to the pinned libbson library passed all six time programs
+and 53 calls. Nine of 34 date arithmetic histories and five of 20 calendar
+histories failed, including unsigned ObjectId seconds and pre-epoch
+values. Both default rejection and explicit enablement of rank fusion
+passed across 21 histories and 87 steps.
+
+On `a488b8a2a51cc2da` the 4,077 histories regenerated identically under
+two hash seeds. The depth parameter and reserve are extracted independently
+from pinned declarations. The release passed 33 capacity histories and
+140 steps at default and two constrained limits. All 20 additional
+predictions based on the manual's 100-level limit disagreed at the
+default setting. The [ledger](reviews.json) has decisions for 61 of the
+117 initial questions. A decision can retain a failing requirement.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
