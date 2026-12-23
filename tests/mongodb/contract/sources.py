@@ -1090,6 +1090,9 @@ def inventory(offline, write):
         vault_inputs = published_vault.inputs(root)
         import published_explicit
         vault_inputs[0].update(published_explicit.inputs(root))
+        import published_vault_writes
+        vault_inputs[0].update(published_vault_writes.inputs(root))
+        audited.extend(published_vault_writes.extract(root, vault_inputs))
         audited.extend(published_explicit.extract(root, vault_inputs))
         audited.extend(published_vault.extract(root, vault_inputs))
         audited.extend(published_recovery.handshakes(root))

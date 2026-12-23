@@ -242,6 +242,7 @@ def validate_links(rows, deployed, peers, guards=None):
     import published_balanced_logs
     import published_vault
     import published_explicit
+    import published_vault_writes
     import helper_links
     import native_links
     import pool_links
@@ -288,6 +289,11 @@ def validate_links(rows, deployed, peers, guards=None):
                 plan = published_balanced_logs.linked(row)
                 if deployed.get(name) != plan.profile or name in peers:
                     raise ValueError("load balanced logging requires the private routers")
+                continue
+            if published_vault_writes.selected(row):
+                if (published_vault_writes.linked(row) != name or name in peers
+                        or deployed.get(name) != published_vault_writes.profile(row)):
+                    raise ValueError("unregistered key vault write profile")
                 continue
             if row["suite"] in published_vault.FILES or published_explicit.selected(row):
                 module = published_vault if row["suite"] in published_vault.FILES else published_explicit

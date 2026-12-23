@@ -1698,6 +1698,20 @@ A 50 ms wait separates decrypt calls in the cache cases. A one
 millisecond lifetime requires two majority finds and disabling
 expiration requires one.
 
+The [rewrap and error cases](mongo80/vault_writes.py) keep unselected
+documents opaque. A missing alias yields a single find and no bulk
+write. A named local rewrap changes the provider, wrapped bytes and
+update date of one UUID. Check those bytes in the subsequent read.
+
+Only the five write concern cases use the private key vault profile
+with test commands. Require a successful one-shot installation,
+exactly one activation and explicit disable. After an injected
+acknowledgment error, the [majority snapshot](https://www.mongodb.com/docs/v8.0/reference/read-concern-majority/)
+can still precede the write. Require a complete old or new image there,
+then the complete new image on the primary. Require the new image
+under majority read concern after the same one-member primary has
+acknowledged a later majority write to a separate collection.
+
 The [build](../../../tests/mongodb/contract/vault_build.py) verifies
 the two source archives, builds the library and driver in a separate
 prefix and checks the installed package versions. The report records

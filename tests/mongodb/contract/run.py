@@ -71,7 +71,7 @@ def selected(suite, case):
         plans = [setup, *plans]
     for profile, name in replica.SETUPS.items():
         if any(p.profile == profile for p in plans) and not any(p.name == name for p in plans):
-            origin = suite if profile in (replica.PRESET, replica.AUTH_REPLICA, replica.VAULT) else "wire"
+            origin = suite if profile in (replica.PRESET, replica.AUTH_REPLICA, *replica.VAULT_PROFILES) else "wire"
             if profile == replica.BALANCED:
                 origin = balanced.SUITE
             elif profile == replica.AUTH_BALANCED:
@@ -246,7 +246,7 @@ def record_failure(target, failures, plan, index, step, error, *, continued=Fals
     sensitive = plan.profile in replica.TLS or any(
         s.command in ("createUser", "updateUser", "usersInfo") for s in plan.steps)
     reason = "Account history failed (payload withheld)" if sensitive else str(error)[:600]
-    if plan.profile == replica.VAULT:
+    if plan.profile in replica.VAULT_PROFILES:
         reason = "Key vault history failed (payload withheld)"
     if plan.profile == replica.AUTH_BALANCED:
         from balanced_target import LateClear
@@ -674,11 +674,11 @@ def deployment_groups(plans):
             for case in cases:
                 yield profile, [setup, case]
             continue
-        if profile == replica.VAULT:
+        if profile in replica.VAULT_PROFILES:
             from mongo80.terms import same_pattern
             setup, *cases = group
-            allowed = {p.name: p for p in contract.vault_programs()}
-            if not same_pattern(setup, key_vault.bootstrap()) or any(
+            allowed = {p.name: p for p in contract.vault_programs() if p.profile == profile}
+            if not same_pattern(setup, key_vault.bootstrap(profile)) or any(
                     not same_pattern(p, allowed.get(p.name)) for p in cases):
                 raise ValueError("unregistered key vault program")
             if not cases:

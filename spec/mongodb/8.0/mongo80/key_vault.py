@@ -1,8 +1,8 @@
 """Key management via the public ClientEncryption interface.
 
-The two imported documents are published opaque fixtures. No method
-contacts their wrapping providers. Newly created keys use the local
-provider and the C test runner's public 96-byte example value.
+Imported documents are published fixtures. No method contacts a
+remote provider. New keys use a local provider and the C test
+runner's public 96-byte example value.
 """
 
 from base64 import b64decode
@@ -46,8 +46,13 @@ class Program(ClientHistory):
     """Requires a private one-voter deployment and the encryption-enabled binary."""
 
 
-def bootstrap():
-    return replace(replica.bootstrap(), profile=PROFILE, name=replica.SETUPS[PROFILE])
+def bootstrap(profile=PROFILE):
+    require(profile in replica.VAULT_PROFILES, "private key vault replica")
+    return replace(replica.bootstrap(), profile=profile, name=replica.SETUPS[profile])
+
+
+def bootstraps():
+    return [bootstrap(profile) for profile in replica.VAULT_PROFILES]
 
 
 def decoded(x):
@@ -60,6 +65,10 @@ def decoded(x):
             return Binary(b64decode(item["base64"], validate=True), int(item["subType"], 16))
         if set(x) == {"$date"}:
             return Millis(int(x["$date"]["$numberLong"]))
+        if set(x) == {"$uuid"}:
+            value = bytes.fromhex(x["$uuid"].replace("-", ""))
+            require(len(value) == 16, "invalid UUID")
+            return Binary(value, 4)
         return {name: decoded(v) for name, v in x.items()}
     return x
 
@@ -92,13 +101,17 @@ def command(doc, expected, rule=SEED):
     return Call((rule,), next(iter(doc)), request, Contains(fields, ("error",)))
 
 
-def setup(keys, master, *, provider="local", extra=()):
+def setup(keys, master, *, provider="local", extra=(), additional=None):
+    providers = {provider: {"key": master}, **(additional or {})}
+    require(set(providers) <= {"local", "local:name1", "local:name2"}
+            and all(set(opts) == {"key"} and Kind.BINARY.accepts(opts["key"])
+                    and len(opts["key"].data) == 96 for opts in providers.values()), "local providers only")
     steps = [command({"create": COLL}, ok())]
     if keys:
         steps.append(command({"insert": COLL, "documents": keys, **WC}, ok(n=Number(len(keys), True))))
     steps.extend([call("opts_new"), call("opts_set_keyvault_client"),
                   call("opts_set_keyvault_namespace", database=DB, collection=COLL),
-                  call("opts_set_kms_providers", providers={provider: {"key": master}}),
+                  call("opts_set_kms_providers", providers=providers),
                   *extra, call("new"), call("opts_destroy")])
     return steps
 
@@ -160,13 +173,17 @@ def alias_steps(key, index, *, adding):
     yield readback({"find": COLL, "filter": {}, **RC}, [key])
 
 
+def erase(uid, count):
+    cmd = {"delete": COLL, "deletes": [{"q": {"_id": uid}, "limit": 1}], **WC}
+    result = Contains({"deletedCount": Number(count, True)})
+    return call("delete_key", DROP, id=uid, command=cmd, expect={"reply": result})
+
+
 def deletion(keys, index):
     uid = [NO_ID, keys[0]["_id"], keys[1]["_id"], keys[0]["_id"]][index]
     for _ in range(2 if index == 3 else 1):
         after = [k for k in keys if k["_id"] != uid]
-        cmd = {"delete": COLL, "deletes": [{"q": {"_id": uid}, "limit": 1}], **WC}
-        result = Contains({"deletedCount": Number(len(keys) - len(after), True)})
-        yield call("delete_key", DROP, id=uid, command=cmd, expect={"reply": result})
+        yield erase(uid, len(keys) - len(after))
         keys = after
     yield readback({"find": COLL, "filter": {}, "sort": {"_id": 1}, **RC}, keys)
 

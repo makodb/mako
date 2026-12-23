@@ -45,6 +45,9 @@ def disposition(row, site):
     import published_explicit
     if published_explicit.selected(row):
         return published_explicit.disposition(row, site)
+    import published_vault_writes
+    if published_vault_writes.selected(row):
+        return published_vault_writes.disposition(row, site)
     if "publicHelper" in row and site["path"] in row["publicHelper"]["paths"]:
         import helper_links
         if (kind, subject) != helper_links.selected(row)[site["path"]]:
@@ -535,6 +538,9 @@ def crud_disposition(site, audited, evidence):
 
 
 def installation(row):
+    import published_vault_writes
+    if published_vault_writes.installed(row):
+        return published_vault_writes.linked(row)
     import published_auth_retries
     if row.get("suite") in published_auth_retries.SUITES:
         return published_auth_retries.linked(row).name

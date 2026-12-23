@@ -586,7 +586,7 @@ def command_timeout(plan):
 
 def connection_string(port, plan, trust):
     import contract
-    if (plan.profile == replica.VAULT or isinstance(plan, key_vault.Program) or any(
+    if (plan.profile in replica.VAULT_PROFILES or isinstance(plan, key_vault.Program) or any(
             "vault" in s.request or s.request.get("api", "").startswith(key_vault.PREFIX) for s in plan.steps)):
         from mongo80.terms import same_pattern
         if (type(port) is not int or not 0 < port < 65536 or trust is not None or
@@ -911,7 +911,7 @@ def invoke(binary, port, plan, *, trust=None, rtt=None):
     except subprocess.TimeoutExpired as error:
         raise ValueError(f"libmongoc adapter did not respond within {wait + 25} seconds") from error
     if result.returncode:
-        if plan.profile == replica.VAULT:
+        if plan.profile in replica.VAULT_PROFILES:
             raise ValueError(f"key vault adapter exited {result.returncode}")
         if trust or any(s.command in ("createUser", "updateUser", "usersInfo") for s in steps):
             raise ValueError(f"account adapter exited {result.returncode}")

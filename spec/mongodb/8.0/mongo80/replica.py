@@ -31,9 +31,11 @@ VOTERS = "voters"
 VOTER_INIT = VOTERS + "-init"
 AUTH_REPLICA = "auth-replica"
 VAULT = "key-vault-replica"
+VAULT_FAULTS = "key-vault-write-concern"
+VAULT_PROFILES = (VAULT, VAULT_FAULTS)
 SETUPS = {"replica": BOOTSTRAP, SECURE: SECURE_INIT, ROUTER: ROUTER_INIT, SHARDS: SHARDS_INIT, STORE: STORE_INIT,
           AUTH_REPLICA: AUTH_REPLICA + "-init",
-          VAULT: VAULT + "-init",
+          **{profile: profile + "-init" for profile in VAULT_PROFILES},
           BALANCED: BALANCED + "-init",
           AUTH_BALANCED: AUTH_BALANCED + "-init",
           SAMPLING: SAMPLING_INIT, VOTERS: VOTER_INIT, ROUTERS: ROUTERS_INIT,

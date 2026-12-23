@@ -289,6 +289,11 @@ def handles(pattern, *, allow_agreement=False):
         if pattern.agreement is not None and not allow_agreement:
             raise ValueError("an agreement must be a top-level wire predicate")
         variants = [list(handles(choice)) for choice in pattern.choices]
+        if len(variants) >= 2 and all(type(term) is Ref for row in variants for term in row):
+            # Read-only branches may consult different earlier handles.
+            # Validate every reference even when its branch is not taken.
+            yield from dict.fromkeys(term for row in variants for term in row)
+            return
         if len(variants) < 2 or any(row != variants[0] for row in variants[1:]):
             raise ValueError("alternatives require the same handle contract")
         yield from variants[0]
@@ -352,6 +357,11 @@ def validate_rules(data, commands, files, reviews, *, limits=None, docs=None, dr
             admitted = names | {prepared.SETUP}
         if native:
             admitted = names.union([fail_points.CONFIGURE])
+        if key == "client.vault_control":
+            if (rule["layer"] != "client" or rule["commands"] != [fail_points.CONFIGURE]
+                    or not any(ref.startswith(sources.FAIL_COMMAND + "#") for ref in rule["evidence"])):
+                raise ValueError("unregistered key vault test control")
+            admitted = {fail_points.CONFIGURE}
         if (key in rules or not re.fullmatch(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*", key)
                 or rule["layer"] not in ("server", "wire", "client")
                 or not rule["obligation"].strip() or not rule["evidence"]
@@ -847,9 +857,9 @@ def discovery_program(plan):
 
 
 def vault_programs():
-    from mongo80 import vault_explicit
+    from mongo80 import vault_explicit, vault_writes
     rows = sources.rows("vault_keys")
-    return key_vault.histories(rows) + vault_explicit.histories(rows)
+    return key_vault.histories(rows) + vault_explicit.histories(rows) + vault_writes.histories(rows)
 
 
 def validate(plans, rules, layer="wire"):
@@ -1390,12 +1400,13 @@ def validate(plans, rules, layer="wire"):
             raise ValueError(f"invalid secure replica setup in {plan.name}")
         if plan.profile == replica.AUTH_REPLICA and (layer != "wire" or plan != auth_retries.bootstrap()):
             raise ValueError("invalid authenticated control setup")
-        if (plan.profile == replica.VAULT or isinstance(plan, key_vault.Program)
+        if (plan.profile in replica.VAULT_PROFILES or isinstance(plan, key_vault.Program)
+                or any("client.vault_control" in s.rules for s in plan.steps)
                 or layer == "client" and any("vault" in s.request or s.request["api"].startswith(key_vault.PREFIX)
                                               for s in plan.steps)):
             from mongo80.terms import same_pattern
             if vault is None:
-                vault = {p.name: p for p in (vault_programs() if layer == "client" else [key_vault.bootstrap()])}
+                vault = {p.name: p for p in (vault_programs() if layer == "client" else key_vault.bootstraps())}
             if not same_pattern(vault.get(plan.name), plan):
                 raise ValueError("invalid key vault history")
         if plan.profile == replica.AUTH_BALANCED and (layer != "wire" or plan != lb_programs.bootstrap()):
@@ -2401,7 +2412,7 @@ def _suites():
     private_controls = {m.SUITE: [m.history()] for m in VOTER_CONTROLS}
     private_controls[resharding_fields.CONTROL] = resharding_fields.controlled()
     private_controls[balanced.SUITE] = balanced.wire_cases()
-    private_controls[key_vault.SUITE] = [key_vault.bootstrap()]
+    private_controls[key_vault.SUITE] = key_vault.bootstraps()
     validate(plans + storage + [p for group in private_controls.values() for p in group]
              + [auth_retries.bootstrap(), lb_programs.bootstrap()], rules)
     ledger.options(plans + storage)

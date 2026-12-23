@@ -7942,6 +7942,26 @@ Additional published predictions are scored independently in each run.
   named-provider directions and both cache schedules matched
   independently.
 
+### Rewrap and write concern failures on private replicas
+
+- At `dbb4883d7b385216` all 1,970 offline checks passed. All 39
+  key vault programs and 39 private setups passed all 645 steps.
+  Compare two published rewrap programs and five server injection
+  schedules. The five installations, matching errors, activation
+  counts and explicit cleanup are independently witnessed.
+- On the first diagnostic run the application returned all five
+  expected errors. Immediate majority reads still saw the previous
+  documents. An acknowledgment failure offers no guarantee of
+  majority visibility. The revised histories require one complete
+  committed image before synchronization. They independently require
+  the changed documents on the sole primary and on a later majority
+  view after a separate acknowledged marker write. All five passed
+  these checks in a focused repeat and the suite.
+- Of 8,705 assertion sites, 6,262 have source mappings. 382
+  conditional cases remain, including 376 encryption and six OIDC.
+  The key vault programs account for 38 published tests and one
+  additional cache lifetime control.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -37,7 +37,7 @@ class KeyVaultTests(unittest.TestCase):
         programs = contract.vault_programs()
         setup = model.bootstrap()
         plans = run.selected(model.SUITE, None)
-        self.assertEqual(list(run.deployments(plans)), [(model.PROFILE, [setup, p]) for p in programs])
+        self.assertEqual(list(run.deployments(plans)), [(p.profile, [model.bootstrap(p.profile), p]) for p in programs])
         plan = programs[0]
         self.assertEqual(run.selected(model.SUITE, plan.name), [setup, plan])
         parsed = urlparse(driver.connection_string(32221, plan, None))
