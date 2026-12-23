@@ -1934,18 +1934,36 @@ check expiration with a read-only role, successful bypass with root,
 expiration for root with an explicit limit and ordinary reads after
 reset. No transport error can satisfy an expiration.
 
-Two separate questions stay open. Without access control the manual
-does not assign a bypass action to an unauthenticated principal. Retain
-the default expiration prediction and require either that error or the
-complete result. On a single voter, a timestamp 60 seconds beyond
-an issued snapshot is an unissued time. The
+On the unrestricted member check the absence of authenticated users
+and require the complete result without an explicit deadline. Retain
+the default expiration prediction as a separate comparison. On the
+authenticated member a positive override of 50 seconds must succeed
+for the same read. Using a readWrite user, require the read prefix
+of an aggregation to expire under the short default. Following the
+[release aggregation tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/auth/default_max_time_ms_aggregate.js#L64-L103),
+require that prefix with `$out` or `$merge` to succeed. Check that
+replacement removes a pre-existing unrelated row and merge preserves
+it. The one millisecond explicit limit still applies. Repeat identical
+writes to avoid assuming atomicity across an interrupted merge.
+
+For `dbHash`, create 16,384 rows on the member with a one KiB field
+each. Confirm the count. Require at least five milliseconds reported
+by the server for an unrestricted control. Bind both digest values
+and the collection UUID. A principal with only the database's
+`dbHash` privilege must hit the one millisecond default. A longer
+explicit limit, the bypass principal and a reset default must permit
+the original digests and UUID. Require expiration with an explicit
+one millisecond limit even on the bypass connection.
+
+On a single voter, a timestamp 60 seconds beyond an issued snapshot is
+an unissued time. The
 [snapshot manual](https://www.mongodb.com/docs/v8.0/reference/read-concern-snapshot/#read-concern-and-atclustertime)
-discusses waiting for a lagging replica. It does not establish admission
-of this synthetic value. Require failure without data, check the original
-expiration prediction separately and verify the earlier issued snapshot
-remains readable. Neither question proves deadline enforcement. Timed
-dbHash, output pipelines, subsequent cursor batches, delayed members and
-longer explicit limits still need deployment witnesses.
+discusses waiting for a lagging replica. For an unissued time the
+[release timestamp check](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/noPassthrough/readConcern_atClusterTime.js#L35-L44)
+requires `InvalidOptions`. Check admission separately from the original
+expiration prediction. Require no data in the rejection and verify the
+earlier issued snapshot remains readable. This does not test a delayed
+member or a deadline carried into later cursor batches.
 
 ### Write concern failures at the client boundary
 

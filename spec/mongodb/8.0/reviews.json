@@ -596,6 +596,24 @@
       "kind": "requirement",
       "reason": "Both the published accumulator case and digest unit test require the actual maximum at one. A positive value above the greatest observation of a nonpositive group is outside that definition. Retain both mandatory checks."
     },
+    "read_limit.default": {
+      "kind": "profile",
+      "reason": "Access control is disabled in the unrestricted deployment. Require a complete result there, and use explicit identities in a private secure replica to demonstrate default expiration, privilege bypass and short or long explicit overrides. Retain the unrestricted expiration claim as a separate comparison.",
+      "related": [
+        "read_limit.identity",
+        "client.limit_reader",
+        "client.limit_bypass",
+        "client.limit_explicit",
+        "client.limit_longer"
+      ]
+    },
+    "read_limit.wait": {
+      "kind": "release",
+      "reason": "The selected timestamp has never been issued. The release rejects future times with InvalidOptions both in the snapshot example and in an independent outside-transaction time check. Apply the admission rule to the three snapshot read forms. Keep the deadline prediction separate from lack of admission.",
+      "related": [
+        "read_limit.unreached"
+      ]
+    },
     "route.map": {
       "kind": "requirement",
       "reason": "The field name restriction applies even if two roles have identical mappings. Retain the unique-name requirement and flag every duplicate. Validate the exact graph independently on all original name and value pairs, without converting repeated names to a dictionary.",
