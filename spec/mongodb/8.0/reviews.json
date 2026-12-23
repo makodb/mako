@@ -130,6 +130,13 @@
         "api.flag_presence"
       ]
     },
+    "backup.all": {
+      "kind": "release",
+      "reason": "The index build helper selects one operation by ID with $all true and the raw tenant command selects only inserts. Apply the filter to the expanded inventory. Retain the manual override prediction for the unused namespace and for absent inserts.",
+      "related": [
+        "backup.all_filtered"
+      ]
+    },
     "block.release": {
       "kind": "release",
       "reason": "The IDL requires the original reason for release. An omitted reason uses Unspecified. Test explicit and implicit conflicts and matching release. Preserve the omitted-reason prediction independently.",
@@ -517,6 +524,14 @@
         "locks.parity"
       ]
     },
+    "log.comment": {
+      "kind": "requirement",
+      "reason": "The rotation page explicitly promises a log message at rotation. There is no sourced exemption for a server without auditing. Require newly appended bytes containing the marker on both server selectors and in both file modes. Keep missing messages as failures.",
+      "related": [
+        "log.rename",
+        "log.reopen"
+      ]
+    },
     "maint.immediate_stop": {
       "kind": "release",
       "reason": "The 8.0.38 compaction workload handles ObjectIsBusy during either transition and retries. Require eventual success on this isolated schedule with a separate 30 second test deadline. The single-call C program still checks immediate success.",
@@ -533,6 +548,15 @@
         "maint.start",
         "maint.stop",
         "client.maintenance"
+      ]
+    },
+    "maint.same": {
+      "kind": "guarantee",
+      "reason": "The release workload accepts success or ObjectIsBusy for concurrent enables. It does not promise idempotence. Check both outcomes against the same subsequent reconfiguration barrier, then disable, change options and inspect the records. Retain unconditional rejection as the stronger manual reading.",
+      "related": [
+        "maint.continuous",
+        "maint.busy",
+        "maint.restart"
       ]
     },
     "merge.inert_accept": {

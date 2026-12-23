@@ -1341,7 +1341,8 @@ def validate(plans, rules, layer="wire"):
                     wait = (plan.profile in replica.SETUPS and not step.review and not step.flags
                             and not step.reopen_before and not step.sequence)
                     if {"maint.restart", "maint.immediate_stop"}.intersection(step.rules):
-                        if plan not in (maintenance.background(), maintenance.background(reopen=True)):
+                        if plan not in (maintenance.background(), maintenance.background(reopen=True),
+                                        maintenance.unchanged_options()):
                             raise ValueError(f"invalid background compaction transition in {plan.name}")
                     elif plan.profile == replica.SHARDS and plan.name != replica.SHARDS_INIT:
                         if not wait or not (("owners.complete" in step.rules and step.pending == owners.ongoing())

@@ -8,7 +8,7 @@ from .client import ClientHistory, simple_commands
 from .histories import read_all
 from .locks import admin
 from .secure import Access, SHA256
-from .terms import Contains, FreshPassword, Kind, Step, fail, ok, require
+from .terms import Contains, FreshPassword, Kind, OneOf, SourceReview, Step, fail, ok, require
 
 WIRE = ("wire.frame", "wire.body")
 THRESHOLD = 1000
@@ -154,8 +154,13 @@ def unchanged_options():
     b.start()
     b.start()
     step = b.model.steps[-1]
-    b.model.steps[-1] = replace(step, rules=(*WIRE, "maint.same"))
+    b.model.steps[-1] = replace(step, rules=(*WIRE, "maint.continuous"),
+                                expect=OneOf((ok(), fail(314))), review=SourceReview("maint.same", fail()))
+    b.start(target=THRESHOLD + 1)
     b.stop()
+    b.start(target=THRESHOLD + 1)
+    b.stop()
+    observe(b.model)
     return b.finish()
 
 

@@ -7932,8 +7932,9 @@ the original file acquires a UTC suffix of the form
 the owner first moves the file and the server reopens the original
 name. Both modes require a distinct active file, preservation of the
 original bytes on the original file, and the supplied comment among
-new log entries. The comment obligation remains mandatory and under
-review. Both modes also run in separate deployments with the optional
+new log entries. Check the string selector `server` and the combined
+selector `1` in each mode. A missing comment fails the schedule even
+if rotation succeeded. Both modes also run in separate deployments with the optional
 comment omitted. A fresh connection must add activity only to the
 active file. No log content leaves the adapter. Audit destinations,
 signals, concurrent rotation, startup collisions and file errors are
@@ -7974,8 +7975,11 @@ Rebuilding is a standalone operation. A router rejects all three.
 
 The [background controller](https://www.mongodb.com/docs/v8.0/reference/command/autoCompact/)
 starts disabled. Starting continuous operation sets the active state.
-Reject a second enable while active. Stop or restart clears the state.
-An identical second enable remains under review. The [blocking rule](https://www.mongodb.com/docs/v8.0/reference/command/autoCompact/#blocking)
+Reject changing the target while active. Stop or restart clears the state.
+Check an identical second enable for success or a busy error. In
+both cases the changed target must still fail, then succeed after
+a stop. Check rejection of the identical request separately.
+The [blocking rule](https://www.mongodb.com/docs/v8.0/reference/command/autoCompact/#blocking)
 instructs clients to disable background work before changing options.
 The [release workload](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/concurrency/fsm_workloads/auto_compact.js#L85-L118)
 retries both transitions on ObjectIsBusy (314). On the wire require
@@ -8775,9 +8779,15 @@ The checks do not infer correctness from elapsed time.
 The legacy [`currentOp` command](https://www.mongodb.com/docs/v8.0/reference/command/currentOp/)
 requires admin. Check the lock flag and unlock information at every
 depth. A predicate for a namespace with no operations selects no rows.
-Under `$all: true`, the manual gives the flag precedence over output
-filters. The request must still have a nonempty inventory, just as the
-unfiltered control does. The source question remains mandatory.
+Under `$all: true`, the release
+[index build helper](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/noPassthrough/libs/index_build.js#L130-L138)
+selects a specific operation. The
+[tenant command test](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/serverless/native_tenant_data_isolation_curr_op.js#L28-L38)
+selects inserts. Require an empty result for the idle namespace and
+for inserts on this idle server. Require a nonempty result of commands
+only for the matching operation type. Bracket these requests with
+unfiltered, nonempty controls. Independently check the manual claim
+that the flag overrides output filters.
 The access policy for operation ownership still applies. No coverage
 of backup snapshots, lock persistence, write fairness or sharded
 backup coordination follows.

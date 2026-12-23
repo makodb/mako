@@ -54,16 +54,25 @@ class LockTests(unittest.TestCase):
         rows = model.finish().steps[-1].expect.fields["cursor"].fields["firstBatch"]
         self.assertEqual(rows, [{"_id": 2}])
 
-    def test_all_operations_override_namespace_selection(self):
+    def test_all_operations_and_selection_precedence(self):
         plans = {h.name: h for h in locks.histories()}
         filtered = plans["locks_filters"].steps[0]
-        control, all_ops = plans["locks_all"].steps
-        self.assertEqual(control.expect, all_ops.expect)
+        control, all_ops, inserts, commands, own, again = plans["locks_all"].steps
+        self.assertEqual(control, again)
+        self.assertEqual(control.expect, all_ops.review.expect)
         self.assertEqual(filtered.request["ns"], all_ops.request["ns"])
-        check(filtered.expect, {"ok": 1, "inprog": []}, {})
-        check(all_ops.expect, {"ok": 1, "inprog": [{"op": "command"}]}, {})
+        empty = {"ok": 1, "inprog": []}
+        present = {"ok": 1, "inprog": [{"op": "command"}]}
+        for s in (filtered, all_ops, inserts, own):
+            check(s.expect, empty, {})
+            with self.assertRaises(Violation):
+                check(s.expect, present, {})
+        check(commands.expect, present, {})
+        check(all_ops.review.expect, present, {})
         with self.assertRaises(Violation):
-            check(all_ops.expect, {"ok": 1, "inprog": []}, {})
+            check(all_ops.review.expect, empty, {})
+        with self.assertRaises(Violation):
+            check(commands.expect, {"ok": 1, "inprog": [{"op": "insert"}]}, {})
 
     def test_isolated_children_and_c_counts(self):
         cases = contract.compile_plans("locks")

@@ -129,9 +129,19 @@ class MaintenanceTests(unittest.TestCase):
             ("local", "compact"), ("build", "reIndex"), ("host", "autoCompact")})
 
     def test_unchanged_active_request_is_a_separate_claim(self):
-        start, again, stop = m.unchanged_options().steps[-3:]
+        start, again, changed, stop, restart, end = [
+            s for s in m.unchanged_options().steps if s.command == "autoCompact"]
         self.assertEqual(start.request, again.request)
-        self.assertIn("maint.same", again.rules)
-        self.assertFalse(stop.request["autoCompact"])
+        self.assertEqual("maint.same", again.review.rule)
+        check(again.expect, {"ok": 1}, {})
+        check(again.expect, {"ok": 0, "code": 314, "errmsg": "busy"}, {})
         with self.assertRaises(Violation):
-            check(again.expect, {"ok": 1}, {})
+            check(again.expect, {"ok": 0, "code": 13, "errmsg": "wrong failure"}, {})
+        self.assertFalse(stop.request["autoCompact"])
+        self.assertEqual(changed.request, restart.request)
+        self.assertFalse(end.request["autoCompact"])
+        with self.assertRaises(Violation):
+            check(again.review.expect, {"ok": 1}, {})
+        with self.assertRaises(Violation):
+            check(changed.expect, {"ok": 1}, {})
+        check(restart.expect, {"ok": 1}, {})

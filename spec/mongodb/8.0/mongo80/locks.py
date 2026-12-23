@@ -4,7 +4,7 @@ from dataclasses import replace
 
 from .client import simple_commands
 from .model import Model
-from .terms import Contains, Elements, History, Kind, Number, OneOf, Step, fail, ok, require
+from .terms import Contains, Elements, History, Kind, Number, OneOf, SourceReview, Step, fail, ok, require
 
 
 def admin(rule, command, result):
@@ -107,9 +107,18 @@ def histories():
     ))
     all_ops = {"currentOp": 1, "$all": True}
     result = ok(inprog=Elements(Kind.DOCUMENT, minimum=1))
+    def empty(**filters):
+        step = admin("backup.all_filtered", {**all_ops, **filters}, ok(inprog=[]))
+        return replace(step, review=SourceReview("backup.all", result))
+
+    commands = Elements(Contains({"op": "command"}), minimum=1)
     yield History("locks_all", (
         admin("backup.inventory", all_ops, result),
-        admin("backup.all", {**all_ops, "ns": query["ns"]}, result),
+        empty(ns=query["ns"]),
+        empty(op="insert"),
+        admin("backup.all_filtered", {**all_ops, "op": "command"}, ok(inprog=commands)),
+        admin("backup.all_filtered", {**all_ops, "$ownOps": True, "op": "insert"}, ok(inprog=[])),
+        admin("backup.inventory", all_ops, result),
     ))
 
 
