@@ -8055,6 +8055,16 @@ and 3,089 steps including fresh replica setups. It also passed 30/30
 encrypted-catalog histories and 291 steps. The late state collection
 name error preserved the two earlier clustered creates.
 
+### Collection validators and partial indexes
+
+Contract `e048403b0064eb7c` passed all 1,997 offline tests, including
+source validation of the 14 new cases, and reproduced 5,211 manifest
+entries. The conditional inventory covers 225 cases and 1,024 sites.
+MongoDB 8.0.38 passed all 156 histories and 3,223 steps in the
+Queryable Encryption run. The eight new histories require the
+persisted catalog definitions. The six automatic comparison
+rejections have source checks only.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

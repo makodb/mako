@@ -12,6 +12,7 @@ import published_qe_catalog
 import published_qe_crud
 import published_qe_fields
 import published_qe_range
+import published_qe_validator
 
 
 def models(inputs, root=None):
@@ -19,6 +20,7 @@ def models(inputs, root=None):
     yield from published_qe_crud.cases(inputs, root)
     yield from published_qe_fields.cases(inputs, root)
     yield from published_qe_catalog.cases(root)
+    yield from published_qe_validator.cases(inputs, root)
 
 
 def key(row):

@@ -72,6 +72,11 @@ static void invoke_queryable(mongoc_client_t *client, const bson_t *req, bson_t 
             !bson_iter_bool(&it)) exit(2);
         mongoc_auto_encryption_opts_set_bypass_query_analysis(automatic, true);
         bypass = true;
+    } else if (!strcmp(api, "mongoc_auto_encryption_opts_set_schema_map")) {
+        bson_t fields;
+        subdoc(req, "schemaMap", &fields);
+        mongoc_auto_encryption_opts_set_schema_map(automatic, &fields);
+        bson_destroy(&fields);
     } else if (!strcmp(api, "mongoc_auto_encryption_opts_set_encrypted_fields_map")) {
         bson_t fields;
         subdoc(req, "encryptedFieldsMap", &fields);

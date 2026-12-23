@@ -1845,4 +1845,13 @@ declares AWS placeholders. The live checks use the local provider and
 require no key operations. The conditional cases retain their original
 requirements.
 
+### Validators and partial filters
+
+The [model](mongo80/qe_validator.py) classifies each field against its
+classic JSON schema or encrypted field map. The [source comparison](../../../tests/mongodb/contract/published_qe_validator.py)
+requires all fourteen tests, including six automatic rejections for
+comparisons against encrypted fields. The other eight programs run
+with query analysis bypassed and check the resulting validators,
+index filters and collection sets through an independent client.
+
 For the current milestone record see [progress](progress.md).

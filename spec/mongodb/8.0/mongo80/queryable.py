@@ -91,7 +91,7 @@ def create(fields, *, coll=COLL, plain=True):
                 database=DB, collection=coll, opts=options, plain=plain)
 
 
-def configure(master, fields_map=None):
+def configure(master, fields_map=None, *, schema_map=None):
     def option(method, **args):
         return call(BYPASS, OPTS + method, queryable=True, **args)
 
@@ -101,6 +101,8 @@ def configure(master, fields_map=None):
     yield option("set_bypass_query_analysis", bypassQueryAnalysis=True)
     if fields_map is not None:
         yield option("set_encrypted_fields_map", encryptedFieldsMap=fields_map)
+    if schema_map is not None:
+        yield option("set_schema_map", schemaMap=schema_map)
     yield call(BYPASS, ENABLE, queryable=True)
     yield option("destroy")
 
@@ -156,6 +158,7 @@ def applies(plan):
 
 
 def histories(inputs):
-    from . import qe_catalog, qe_crud, qe_explicit, qe_fields, qe_prose
+    from . import qe_catalog, qe_crud, qe_explicit, qe_fields, qe_prose, qe_validator
     return [bypass(inputs), *qe_explicit.histories(inputs), *qe_prose.histories(inputs),
-            *qe_crud.histories(inputs), *qe_fields.histories(inputs), *qe_catalog.histories(inputs)]
+            *qe_crud.histories(inputs), *qe_fields.histories(inputs), *qe_catalog.histories(inputs),
+            *qe_validator.histories(inputs)]
