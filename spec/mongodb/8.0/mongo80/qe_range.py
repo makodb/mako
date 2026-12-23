@@ -70,6 +70,19 @@ class Domain:
         return {"fields": [{"keyId": q.FIRST, "path": self.path, "bsonType": self.bson, "queries": queries}]}
 
 
+class WholeValues(Domain):
+    """The CRUD and prose examples use exponent-zero decimal data."""
+
+    def value(self, n, *, wrong=False):
+        if self.bson == "decimal" and not wrong:
+            require(type(n) is int, "integer position in test domain")
+            return decimal128.parse(str(n))
+        return super().value(n, wrong=wrong)
+
+    def fields(self):
+        return Domain(self.name).fields()
+
+
 @dataclass(frozen=True)
 class Predicate:
     terms: tuple

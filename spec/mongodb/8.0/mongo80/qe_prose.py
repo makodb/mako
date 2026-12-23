@@ -1,6 +1,6 @@
 """Explicit range cases 1 through 8 of the C driver's prose test."""
 
-from . import decimal128, qe_explicit as x, qe_range as r, queryable as q
+from . import qe_explicit as x, qe_range as r, queryable as q
 from .terms import Bind, Kind, Ref
 
 
@@ -10,16 +10,13 @@ REJECT = "client.range_invalid"
 POSITIONS = (0, 6, 30, 200)
 
 
-class Domain(r.Domain):
+class Domain(r.WholeValues):
     # The C test writes the decimal values as integers but its collection
     # fixture spells the decimal schema limits with a trailing zero.
     def value(self, n, *, wrong=False):
         if wrong:
             return float(n) if self.name == "Int" else int(n)
-        return decimal128.parse(str(n)) if self.bson == "decimal" else super().value(n)
-
-    def fields(self):
-        return r.Domain(self.name).fields()
+        return super().value(n)
 
     def doc(self, n, *, wrong=False):
         return {"_id": POSITIONS.index(n), self.path: self.value(n, wrong=wrong)}

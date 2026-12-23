@@ -1807,4 +1807,24 @@ an aggregate expression in `$expr`, and invalid inputs. The
 Decimal128 values use exponent zero as constructed by the C test,
 while its schema bounds use a trailing zero.
 
+### Range writes and stored data
+
+The [range CRUD programs](mongo80/qe_crud.py) apply five actions to
+each of the seven configurations. Starting with values zero and one,
+a predicate above zero selects one document. Reads preserve both
+values. Update and find-and-modify change one to two, with the latter
+returning the pre-image. Delete removes one. After each operation the
+plain client checks every remaining encrypted value and its tag vector.
+The application independently checks the decrypted collection.
+
+The [source comparison](../../../tests/mongodb/contract/published_qe_crud.py)
+checks every expected operation and the complete five-event group.
+The public test vectors are stored once under `rangeVectors` in
+[qe_inputs](inventory/qe_inputs.jsonl). Each `$$qeInput` in the
+conditional inventory selects a value from that row by dotted path.
+The pinned vector digest covers the seven automatic query payloads and
+21 ordered tag lists. The live explicit query uses its own bound
+operands. The stored tags are checked byte for byte. A `storedTags`
+link records this separate obligation.
+
 For the current milestone record see [progress](progress.md).

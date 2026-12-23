@@ -8,11 +8,13 @@ for the original automatic operation.
 from collections import Counter
 import json
 
+import published_qe_crud
 import published_qe_range
 
 
 def models(inputs, root=None):
     yield from published_qe_range.cases(inputs, root)
+    yield from published_qe_crud.cases(inputs, root)
 
 
 def key(row):
@@ -34,6 +36,15 @@ def operation_sites(item):
             kind = "error"
             path += "/expectError"
         yield {"kind": kind, "path": path, "subject": operation["name"], "status": "gated"}
+    for i, group in enumerate(item.get("expectEvents", [])):
+        path = f"/tests/{item['testIndex']}/expectEvents/{i}"
+        yield {"kind": "eventGroups", "path": path, "subject": group["client"], "channel": "command",
+               "count": len(group["events"]), "ignoreExtra": group.get("ignoreExtraEvents", False),
+               "status": "gated"}
+        for j, event in enumerate(group["events"]):
+            subject, = event
+            yield {"kind": "events", "path": path + f"/events/{j}", "subject": subject, "channel": "command",
+                   "status": "gated"}
 
 
 def summarize(programs, assertions, cases, inputs):

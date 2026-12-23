@@ -1091,6 +1091,8 @@ def inventory(offline, write):
         audited.extend(published_oidc.extract(root))
         import published_queryable
         qe_inputs = published_queryable.inputs(root)
+        import published_qe_crud
+        qe_inputs[0]["rangeVectors"] = published_qe_crud.vectors(root)
         audited.extend(published_queryable.extract(root, qe_inputs))
         vault_inputs = published_vault.inputs(root)
         import published_explicit

@@ -8016,6 +8016,34 @@ precision modes. Neither the live server nor a recorded ciphertext can
 supply an expected value. The runner submits the next call only after
 checking all handles returned by the current call.
 
+### Full reference audit after the protocol suites
+
+Commit `c5536db82`, contract `35c565c6ba6fcd3e`, reconciled 5,132
+distinct histories. All 1,977 offline tests passed. MongoDB 8.0.38
+passed 4,246/4,279 default histories and 44,872/44,907 steps.
+The 35 failing steps in 33 histories matched the input inventory
+checkpoint exactly. The 18 other MongoDB suites passed 845/849
+histories and 6,391/6,395 steps. No step was blocked, unconfirmed or
+left unchecked. All ten published examples matched. The independent
+public checks matched on 32 of 308 observations.
+
+The Python observer disagreed with the pool-clear ordering in one
+authenticated checkout and one balanced checkout. It released the
+pinned connection earlier than expected in two error cases. The
+29 isolated driver suites passed 609/663 programs, with the same
+36 URI, one socket and 17 peer discrepancies as before. Neither the
+observer nor the isolated driver verdicts establish a server defect.
+
+### Range CRUD across seven BSON configurations
+
+Contract `7187913d8d6ee2df` adds all 35 automatic CRUD source
+projections and 35 independent explicit C programs. The source checks
+cover 194 conditional cases and 803 assertion sites. All 1,989 offline
+tests and both manifest builds passed. MongoDB 8.0.38 passed 110/110
+histories and 2,812/2,812 steps including the replica setups. The
+plaintext replies, raw tags and independent final values all matched.
+The automatic analysis requirement remains gated.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
