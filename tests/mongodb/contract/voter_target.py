@@ -300,6 +300,7 @@ class TimeoutGroup(Group):
             raise ValueError("write concern timeouts require a private MongoDB group")
         super().__init__(target, binary, data)
         self.paused = set()
+        self.shortened = set()
         self.allowed = tuple(s for s in deadlines.history().steps if getattr(s, "before", ()))
 
     def fixture(self, item):
@@ -309,16 +310,17 @@ class TimeoutGroup(Group):
         with wire.connect(port) as connection:
             connection.settimeout(35)
             setting = item.request["mode"] == "alwaysOn"
+            state = self.paused if item.request["configureFailPoint"] == deadlines.STOP else self.shortened
             if setting:
-                self.paused.add(item.via)
+                state.add(item.via)
             reply = wire.observe(connection, 1, Step((), item.request, item.expect), {})
             check(item.expect, reply, {}, "replication fixture")
-            if setting:
+            if item.increment:
                 wait = item.wait_after(reply["count"])
                 signal = wire.observe(connection, 2, Step((), wait.request, wait.expect), {})
                 check(wait.expect, signal, {}, "new replication pause")
-            else:
-                self.paused.remove(item.via)
+            elif not setting:
+                state.remove(item.via)
 
     def select(self, step, env):
         if type(step) is deadlines.Operation and step.before:
@@ -330,8 +332,9 @@ class TimeoutGroup(Group):
 
     def close(self):
         try:
-            for item in deadlines.controls(False):
-                if item.via in self.paused:
+            for item in (*deadlines.controls(False), *deadlines.polling(False)):
+                state = self.paused if item.request["configureFailPoint"] == deadlines.STOP else self.shortened
+                if item.via in state:
                     try:
                         self.fixture(item)
                     except (OSError, Violation, RuntimeError):

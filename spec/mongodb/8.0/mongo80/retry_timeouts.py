@@ -1,10 +1,10 @@
 """Write concern deadlines on an initial operation and both old and new retry connections."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from . import child_sessions, prepared, primary_catchup, replica, voters
 from .placement import cursor
-from .terms import Bind, Contains, History, Kind, Long, Number, Ref, ok, require, fail
+from .terms import Bind, Contains, History, Kind, Long, Metric, Number, Ref, ok, require, fail
 
 SUITE = "retry-timeouts"
 NAME = "voter_retry_timeouts"
@@ -14,6 +14,7 @@ ACTIONS = ("insert", "update", "delete", "findAndModify", "commit", "prepare", "
 ACK = {"w": "majority", "wtimeout": 200}
 BARRIER = {"w": 3, "wtimeout": 15000}
 STOP = primary_catchup.STOP
+POLL = "setSmallOplogGetMoreMaxTimeMS"
 ONE = Number(1, True)
 
 
@@ -33,6 +34,11 @@ class Replication:
         return primary_catchup.Fixture(self.via, request, ok())
 
 
+def polling(enabled):
+    command = {"configureFailPoint": POLL, "mode": "alwaysOn" if enabled else "off", "$db": "admin"}
+    return tuple(Replication(via, command, ok()) for via in ("left", "right"))
+
+
 def controls(enabled):
     command = {"configureFailPoint": STOP, "mode": "alwaysOn" if enabled else "off", "$db": "admin"}
     expected = ok(count=Kind.NONNEGATIVE) if enabled else ok()
@@ -50,11 +56,22 @@ def issue(rule, body, reply, *, db=DB, slot=0, before=()):
     return Operation((*voters.WIRE, rule), {**body, "$db": db}, reply, slot=slot, before=before)
 
 
+def concern_error(result, w, provenance, code):
+    require(code in (64, 100) and provenance in ("clientSupplied", "customDefault"), "known concern failure")
+    level = Number(w, True) if type(w) is int else w
+    effective = Contains({"w": level, "wtimeout": Number(200, True), "provenance": provenance})
+    if code == 64:
+        name = "WriteConcernFailed"
+        info = Contains({"wtimeout": True, "writeConcern": effective})
+    else:
+        name = "UnsatisfiableWriteConcern"
+        info = Contains({"writeConcern": effective}, ("wtimeout",))
+    error = Contains({"code": Number(code, True), "codeName": name, "errmsg": Kind.NONEMPTY, "errInfo": info})
+    return Contains({**result.fields, "writeConcernError": error}, ("writeErrors",))
+
+
 def timed(result):
-    effective = Contains({"w": "majority", "wtimeout": Number(200, True), "provenance": "clientSupplied"})
-    issue = Contains({"code": Number(64, True), "codeName": "WriteConcernFailed", "errmsg": Kind.NONEMPTY,
-                      "errInfo": Contains({"wtimeout": True, "writeConcern": effective})})
-    return Contains({**result.fields, "writeConcernError": issue}, ("writeErrors",))
+    return concern_error(result, "majority", "clientSupplied", 64)
 
 
 def marker(seq, slot=0, *, barrier=False, resume=False):
@@ -146,14 +163,81 @@ def cycle(index, action, rows):
     yield issue("wait.rows", query, cursor(list(rows), DB + "." + COLLECTION), slot=slot)
 
 
+def metrics(*, waits=None, elapsed=None, timeouts=0, inherited=0, impossible=0):
+    baseline = waits is None
+
+    def field(name, delta, kind=Kind.COUNTER):
+        return Bind(name, kind) if baseline else Metric(Ref(name, kind), delta)
+
+    stats = Contains({"num": field("waitCount", waits, Kind.NONNEGATIVE),
+                      "totalMillis": field("waitMillis", elapsed, Kind.NONNEGATIVE)})
+    source = Contains({"wtimeouts": field("defaultTimeouts", inherited),
+                       "unsatisfiable": field("defaultImpossible", impossible)})
+    values = Contains({"wtime": stats, "wtimeouts": field("wcTimeouts", timeouts), "default": source})
+    return issue("wait.counters", {"serverStatus": 1}, ok(metrics=Contains({"getLastError": values})),
+                 db="admin")
+
+
+def metric_operations():
+    """Check waiting time separately from timeout and impossibility counters."""
+    table = "concerns"
+
+    def change(w):
+        body = {"setDefaultRWConcern": 1, "defaultWriteConcern": {"w": w, "wtimeout": 200},
+                "writeConcern": {"w": 1}}
+        return issue("wait.change", body, ok(defaultWriteConcern=Contains({"w": Number(w, True),
+                                                                         "wtimeout": Number(200, True)})),
+                     db="admin")
+
+    def insert(key, w, *, explicit=True, error=0, before=()):
+        body = {"insert": table, "documents": [{"_id": key}]}
+        if explicit:
+            body["writeConcern"] = {"w": w, "wtimeout": 200}
+        result = ok(n=ONE)
+        if error in (64, 100):
+            provenance = "clientSupplied" if explicit else "customDefault"
+            result = concern_error(result, w, provenance, error)
+        elif error:
+            result = fail(error)
+        return issue("wait.counted", body, result, before=before)
+
+    yield issue("wait.collection", {"create": table, "writeConcern": BARRIER}, ok())
+    yield metrics()
+    yield insert(1, 1)
+    yield metrics(waits=0, elapsed=0)
+    yield insert(2, -11, error=9)
+    yield metrics(waits=0, elapsed=0)
+    yield insert(3, 2)
+    yield metrics(waits=1)
+    yield insert(4, 4, error=100)
+    yield metrics(waits=2)
+    yield change(2)
+    yield insert(5, 2, error=64, before=controls(True))
+    yield metrics(waits=3, timeouts=1)
+    yield insert(6, 2, error=64, explicit=False)
+    yield metrics(waits=4, timeouts=2, inherited=1)
+    yield replace(change(4), before=controls(False))
+    yield insert(7, 4, error=100)
+    yield metrics(waits=5, timeouts=2, inherited=1)
+    yield insert(8, 4, error=100, explicit=False)
+    yield metrics(waits=6, timeouts=2, inherited=1, impossible=1)
+    yield change(1)
+    yield marker(1000, barrier=True)
+    rows = [{"_id": k} for k in (1, 3, 4, 5, 6, 7, 8)]
+    request = {"find": table, "sort": {"_id": 1}, "readConcern": {"level": "majority"}}
+    yield issue("wait.distinct", request, cursor(rows, DB + "." + table))
+
+
 def history():
     steps = list(voters.bootstrap().steps)
     change = {"setDefaultRWConcern": 1, "defaultWriteConcern": {"w": 1}, "writeConcern": {"w": "majority"}}
-    steps.extend((issue("wait.default", change, ok(defaultWriteConcern=Contains({"w": ONE})), db="admin"),
+    steps.extend((issue("wait.default", change, ok(defaultWriteConcern=Contains({"w": ONE})),
+                        db="admin", before=polling(True)),
                   issue("wait.collection", {"create": COLLECTION, "writeConcern": BARRIER}, ok()),
                   voters.MemberStep(**vars(child_sessions.start()))))
     rows = []
     for index, action in enumerate(ACTIONS):
         steps.extend(cycle(index, action, rows))
-    steps.append(voters.MemberStep(**vars(child_sessions.end())))
+    steps.extend(metric_operations())
+    steps.append(Operation(**vars(child_sessions.end()), before=polling(False)))
     return History(NAME, tuple(steps), replica.VOTERS)

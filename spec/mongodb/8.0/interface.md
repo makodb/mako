@@ -2114,6 +2114,50 @@ code 79, one entry into the fault and the same stored output.
 Verify both original input rows through a separate client. These
 supplemental calls add no method to the C API.
 
+### Waiting for acknowledgment
+
+The [three-member test](mongo80/retry_timeouts.py) uses the
+[release retry schedule](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/replsets/retryable_write_concern.js#L27-L81).
+Pause both secondaries before the first request and verify each has
+entered the pause since activation. With the same session, transaction
+number and payload, send five requests on connections A, B, A, A, B.
+Advance both connections with unrelated local writes between attempts
+three and four. Require a majority deadline of 200 ms on each attempt.
+The reply must report code 64, a true timeout flag and the effective
+client-supplied concern. The pinned release calls this code
+WriteConcernFailed. The manual calls it WriteConcernTimeout.
+
+| Request | Further observations |
+|---|---|
+| Insert, increment, delete, upsert and return the new value | Same result on retries, including the upserted identifier. Require each change exactly once. |
+| Commit a transaction, prepared or ordinary | Command success on every attempt. Both inserted rows become visible. |
+| Prepare a transaction | A single stable timestamp. After replication resumes, abort with majority acknowledgment. Neither row becomes visible. |
+| Abort a prepared transaction | First command succeeds. Each retry returns NoSuchTransaction alongside the acknowledgment error. Neither row becomes visible. |
+
+Resume both secondaries after each group and require a marker write
+confirmed by all members before reading the complete relation at
+majority on B. Preparation and replication controls are private fixtures.
+
+Then take a baseline of the primary's
+[`metrics.getLastError`](https://www.mongodb.com/docs/v8.0/reference/command/serverStatus/#mongodb-serverstatus-serverstatus.metrics.getLastError).
+For each insert require the cumulative sum of the following
+[counter changes](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/replsets/server_status_metrics.js#L185-L254).
+Use a local acknowledgment for changes to the default.
+
+| Concern | Row effect | Waits | Timeouts | Default timeouts | Default unsatisfiable |
+|---|---|---|---|---|---|
+| One | Applied | 0 | 0 | 0 | 0 |
+| Negative | Rejected before application | 0 | 0 | 0 | 0 |
+| Two, replication active | Applied | 1 | 0 | 0 | 0 |
+| Four, explicit | Applied, code 100 | 1 | 0 | 0 | 0 |
+| Two, secondaries paused, explicit | Applied, code 64 | 1 | 1 | 0 | 0 |
+| Two, secondaries paused, inherited | Applied, code 64 | 1 | 1 | 1 | 0 |
+| Four, inherited | Applied, code 100 | 1 | 0 | 0 | 1 |
+
+Check the explicit four-member case both before and after pausing
+replication. Require the provenance on each error, then verify all
+seven applied rows and the absence of the rejected key.
+
 ### Global concern defaults
 
 The [settings state](mongo80/defaults.py) consists of two independently
@@ -8424,8 +8468,20 @@ one collection cannot perform cluster recovery. Send
 [`cleanupReshardCollection`](https://www.mongodb.com/docs/v8.0/reference/command/cleanupReshardCollection/)
 on the admin database and require an error. Separately give a private
 router an incomplete namespace and verify both the original ownership
-counts and all records. The documented successful case requires a
-failed resharding operation involving primary failover. It remains open.
+counts and all records.
+
+In the [failover case](mongo80/reshard_recovery.py), cause a donor
+error and observe the aborted recipient on the original primary
+before its local record is removed. Use the
+[release failover procedure](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/sharding/resharding_failover_during_abort.js#L27-L64)
+to elect another member. Require the original operation and a retry
+with the same identifier to fail with InternalError. On the new
+primary require removal of local participant records and no active
+coordinator. A quiesced retry record may remain. Issue the manual
+cleanup command through the router. Require success and check that
+the original collection UUID, shard key and rows survive. Automatic
+recovery precedes the administrative request. Removal of actual
+stranded metadata has a [separate precondition](prerequisites.md).
 
 The [internal command page](https://www.mongodb.com/docs/v8.0/reference/command/applyOps/)
 describes the purpose of oplog replay. The access probes use the

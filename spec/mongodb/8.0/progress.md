@@ -8685,6 +8685,20 @@ and measured replies use WriteConcernFailed. The code is identical.
 The suite brings required command-specific reply paths to 387/512
 and the complete audit to 52 selections.
 
+**Acknowledgment counters** (`ed648c42c13993c2`, 5,817 programs).
+Use the pinned server status tests to specify wait counts, timeout
+counts and the default-only timeout and unsatisfiable counts after
+each insert. Require explicit and inherited provenance separately.
+A negative count fails to parse. Confirm the seven other rows at
+majority, including inserts with impossible or timed-out concerns.
+Shorten oplog polling on the two private secondaries while preserving
+the acknowledgment deadline.
+
+Both manifests agreed and all 2,153 offline tests passed. MongoDB
+8.0.38 passed 122/122 steps in 53.512 seconds. The previous selection
+ran 99 steps in 131.131 seconds on the same host. These are single
+test runs, with no performance guarantee.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
