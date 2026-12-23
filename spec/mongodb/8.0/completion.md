@@ -70,6 +70,13 @@ unexecuted profile, omitting an observation or broadening a predicate
 without a controlling source cannot close a gap. Re-run the relevant
 checks after every change to their source or adapter.
 
+The default selection can approach a container quota of 2,048 threads
+while booting several local replica sets. On a host with enough
+capacity, set `MAKO_MONGODB_PIDS_LIMIT=4096` in the environment for
+that selection. The wrapper otherwise uses the engine's normal limit.
+If startup exhausts a quota, repeat the entire affected selection with
+the frozen tree. An interrupted job without a report counts for nothing.
+
 ```sh
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh sources --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh check

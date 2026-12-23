@@ -43,6 +43,39 @@ earlier failure. Each incorporated report was checked against its own
 harness and the complete frozen manifest. This mixed historical audit
 cannot satisfy the single-revision gate.
 
+## Linked C interface
+
+The [single-revision audit](linked-driver.json) covers 5,344 distinct
+programs at commit `08fd5430f216d4845f295f20297e3c37777fbaa9`,
+contract `58cac598b095e8f8`. All 49 selections passed the same 2,050
+offline tests. Server selections used MongoDB Community 8.0.38.
+The private C selections used libmongoc 2.6.1. Counts include repeated
+setup programs. A successful run of the auditor checks the accounting
+and leaves failures visible.
+
+| Selection | Passed / scheduled | Passed / planned steps | Failed steps | Unchecked subsequent steps |
+|---|---:|---:|---:|---:|
+| MongoDB default | 4,259 / 4,293 | 44,926 / 44,963 | 36 | 1 |
+| Other 19 MongoDB suites | 1,204 / 1,209 | 12,183 / 12,190 | 5 | 2 |
+| 29 private C selections | 626 / 680 | Per program | Unmeasured | Unmeasured |
+
+Default failures included numeric and date expressions, occupied
+densification bounds, chunk placement, log comments, shard draining
+and a replica sync source that did not converge. The last issue left
+one step unchecked. An early response in the failpoint delay test
+left two subsequent steps unchecked. The four other suite failures
+concerned pool observations during authentication and load balancing.
+Private C differences comprised 36 URI, one socket and 17 peer cases.
+Of 308 separately checked public requirements, 32 matched. All ten
+narrower published examples matched. These counts overlap histories
+and do not describe a percentage of the MongoDB interface.
+
+The first default attempt ran out of container threads and produced
+no report. The full repeat used the same tree and a process quota
+of 4,096. Other selections used the engine's default limit. Subsequent
+timing diagnostics and changes to the specification are recorded
+separately in the [milestone log](../progress.md).
+
 ## Reproduce the current result
 
 Run the [independent selections](../completion.md#iteration) on one

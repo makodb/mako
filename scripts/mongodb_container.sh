@@ -7,6 +7,14 @@ image=${MAKO_DOCKER_IMAGE:-mako-build:ubuntu24}
 target=${MAKO_MONGODB_TARGET_DIR:-$checkout/target-docker/mongodb}
 cargo_cache=${MAKO_MONGODB_CARGO_HOME:-$checkout/.cargo-docker}
 fast_target=${MAKO_MONGODB_FAST_TARGET_DIR:-}
+limits=()
+if [[ -n ${MAKO_MONGODB_PIDS_LIMIT:-} ]]; then
+  if [[ ! $MAKO_MONGODB_PIDS_LIMIT =~ ^[1-9][0-9]*$ ]]; then
+    echo "MAKO_MONGODB_PIDS_LIMIT must be a positive integer" >&2
+    exit 2
+  fi
+  limits+=("--pids-limit=$MAKO_MONGODB_PIDS_LIMIT")
+fi
 mkdir -p "$target" "$cargo_cache"
 mounts=(-v "$cargo_cache:/mako-cargo")
 if [ "${1:-}" = --staged ]; then
@@ -72,7 +80,7 @@ fi
 if [ "$#" -eq 0 ]; then
   set -- bash scripts/test_mongodb.sh
 fi
-command=("$engine" run --rm "${mounts[@]}" -w "$checkout" \
+command=("$engine" run --rm "${limits[@]}" "${mounts[@]}" -w "$checkout" \
   -e CARGO_HOME=/mako-cargo -e CARGO_TARGET_DIR=/mako-target \
   -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-8}" \
   "$image" bash scripts/mongodb_in_container.sh "$@")

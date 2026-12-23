@@ -8402,6 +8402,18 @@ public checks, three on balancer compliance and one on default
 omission disagreed. The separate lockInfo reading matched in this
 run, after missing on the earlier 127-step standalone selection.
 
+### Full reference run with the linked C interface
+
+The [49 selections](validation/linked-driver.json) frozen at `08fd5430f`
+covered all 5,344 distinct histories of `58cac598b095e8f8`. The default
+selection passed 4,259/4,293 histories and 44,926/44,963 steps. The
+other 19 MongoDB selections passed 1,204/1,209 histories and
+12,183/12,190 steps. The C suites passed 626/680 private programs.
+Three scheduled steps remained unchecked after failures. See the
+[run notes](validation/README.md#linked-c-interface) for scope,
+reproduction and source disagreements. No result for this digest
+supersedes validation of later revisions.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
