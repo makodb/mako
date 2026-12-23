@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `d8ee13249177d518`. Regenerate with `coverage --matrix`.
+Snapshot `27a95e9e14852b01`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 153 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -50,7 +50,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Sampled-que
 | oidc-local-peer | 9 | 0 | 0 | 0 | 0 | 0 | 80 | 60 | 9 | 0 |
 | preset-router | 2 | 0 | 26 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | private-shutdown | 4 | 1 | 9 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| queryable-encryption | 142 | 0 | 4 | 0 | 0 | 0 | 4448 | 0 | 1737 | 0 |
+| queryable-encryption | 147 | 0 | 4 | 0 | 0 | 0 | 4517 | 0 | 1760 | 0 |
 | rank-fusion | 11 | 0 | 43 | 0 | 0 | 0 | 6 | 0 | 10 | 0 |
 | replica | 889 | 7 | 3431 | 0 | 0 | 9 | 4250 | 765 | 2331 | 20 |
 | replicated-record-ids | 1 | 0 | 15 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
@@ -216,7 +216,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 | `compact` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 5 | 4 | 7 | 4/4 |
 | `compactStructuredEncryptionData` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 5 | 4 | 1/1 |
 | `convertToCapped` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 3/3 |
-| `create` | partial | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 252 | 2 | 177 | 0 | 4 | 9 | 0 | 0 | 0 | 235 | 0 | 0 | 0 | 17 | 1 | 624 | 75 | 829 | 22/22 |
+| `create` | partial | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 252 | 2 | 177 | 0 | 4 | 9 | 0 | 0 | 0 | 235 | 0 | 0 | 0 | 17 | 1 | 624 | 75 | 832 | 22/22 |
 | `createIndexes` | partial | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 132 | 0 | 83 | 0 | 0 | 0 | 0 | 0 | 0 | 246 | 0 | 0 | 0 | 98 | 7 | 513 | 56 | 313 | 24/24 |
 | `currentOp` | partial, [deprecated 6.2](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/currentOp.txt#L21) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 15 | 0 | 0 | 0 | 0 | 0 | 14 | 1 | 0 | 4/4 |
 | `drop` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 22 | 0 | 0 | 0 | 8 | 0 | 39 | 2 | 107 | 2/2 |
@@ -232,7 +232,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 | `getParameter` | partial | 1 | 0 | 1 | 0 | 20 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 9 | 23 | 1 | 25 | 4 | 0 | 0 | 0 | 0 | 0 | 71 | 0 | 1 | 1 | 44 | 3 | 216 | 1 | 7 | 2/2 |
 | `killCursors` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 44 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 21 | 0 | 0 | 0 | 4 | 0 | 70 | 0 | 77 | 2/2 |
 | `killOp` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 2/2 |
-| `listCollections` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 429 | 5 | 96 | 0 | 2 | 9 | 0 | 0 | 0 | 440 | 0 | 0 | 0 | 329 | 3 | 1310 | 5 | 286 | 4/4 |
+| `listCollections` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 429 | 5 | 96 | 0 | 2 | 9 | 0 | 0 | 0 | 440 | 0 | 0 | 0 | 329 | 3 | 1310 | 5 | 288 | 4/4 |
 | `listDatabases` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 9 | 0 | 0 | 0 | 1 | 0 | 23 | 0 | 29 | 4/4 |
 | `listIndexes` | partial | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 72 | 0 | 116 | 0 | 0 | 0 | 0 | 0 | 0 | 402 | 0 | 0 | 0 | 519 | 11 | 1125 | 2 | 250 | 2/2 |
 | `logRotate` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 2 | 1 | 1/1 |
@@ -328,9 +328,9 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 18 | 0 | 12 | 0 | 0 | 0 | 2 | 0 | 0 | 68 | 0 | 0 | 0 | 0 | 0 | 85 | 15 | 97 | 21/21 |
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 36 | 0 | 23 | 0 | 0 | 0 | 0 | 0 | 0 | 109 | 0 | 0 | 0 | 19 | 1 | 165 | 20 | 217 | 10/10 |
-| `find` | partial | 0 | 10 | 0 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 3 | 1 | 0 | 9 | 667 | 3 | 401 | 5 | 2 | 0 | 0 | 0 | 6 | 2088 | 0 | 14 | 0 | 4335 | 86 | 7487 | 171 | 2714 | 22/22 |
+| `find` | partial | 0 | 10 | 0 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 3 | 1 | 0 | 9 | 667 | 3 | 401 | 5 | 2 | 0 | 0 | 0 | 6 | 2088 | 0 | 14 | 0 | 4335 | 86 | 7487 | 171 | 2726 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 25 | 0 | 11 | 0 | 0 | 0 | 0 | 0 | 0 | 70 | 0 | 0 | 0 | 15 | 0 | 89 | 32 | 166 | 15/15 |
-| `insert` | partial | 0 | 2 | 0 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 3 | 1 | 0 | 9 | 389 | 1 | 310 | 4 | 2 | 5 | 0 | 0 | 1 | 1353 | 0 | 8 | 0 | 409 | 27 | 2488 | 38 | 2152 | 6/6 |
+| `insert` | partial | 0 | 2 | 0 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 3 | 1 | 0 | 9 | 389 | 1 | 310 | 4 | 2 | 5 | 0 | 0 | 1 | 1353 | 0 | 8 | 0 | 409 | 27 | 2488 | 38 | 2158 | 6/6 |
 | `update` | partial | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 68 | 0 | 28 | 0 | 1 | 0 | 0 | 0 | 0 | 284 | 0 | 4 | 0 | 485 | 1 | 849 | 21 | 493 | 16/16 |
 
 ### Replication Commands
@@ -615,7 +615,7 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 | versioned_api | 145 | 145 | 0 | 0 | 0 | 0 |
 | Total | 8705 | 6303 | 0 | 0 | 2400 | 2 |
 
-The [conditional contracts](inventory/conditional.jsonl) independently specify 359 additional cases covering 1563 gated assertions. 274 cases have a separate explicit encryption check. 29 individual operations in 16 other cases have independent server checks with published encrypted BSON. These checks cannot establish automatic query analysis. 16 conditional cases still lack a formal mapping.
+The [conditional contracts](inventory/conditional.jsonl) cover the remaining 375 conditional cases and 1,616 gated assertion sites. 279 cases link to 124 distinct local histories for separate checks. 13 server controls cover 29 operations in 16 other cases. The original prerequisites stay in effect. A successful control leaves the published case gated.
 
 ## C driver entry points
 

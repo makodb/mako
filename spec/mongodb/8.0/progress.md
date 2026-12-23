@@ -8191,6 +8191,30 @@ strict registration check covers the complete encrypted program,
 including its bulk handle lifetime. Automatic analysis errors keep
 their original prerequisites.
 
+### Complete conditional source inventory
+
+Contract `27a95e9e14852b01` specifies the remaining 16 conditional
+cases. All 375 have source models covering 1,616 gated sites. The
+new checks enforce an exhaustive partition by file and test index.
+They verify each applicable site without assigning a live verdict.
+Across all 1,629 cases there are 910 ordinary and 148 conditional
+cases with histories, these 375 additional conditional models, 188
+version exclusions and eight author skips.
+
+Of the 375, 279 refer to 124 distinct local programs. Another 16
+refer to 13 controls covering 29 individual operations. No local
+counterpart is claimed for the other 80. The new provider cases
+reconstruct the placeholder configuration, alias, field and selected
+key, typed result or error and any required events and outcomes.
+External provider operations were not run.
+
+The five new histories passed all 69 steps on MongoDB 8.0.38. They
+test a collection with no validator, a local schema map and the three
+published binary read cases. The check for each error requires the
+client encryption error domain, no returned record and unchanged
+raw contents. Both hash seeds reproduced 5,282 distinct histories.
+All 2,033 offline tests passed.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

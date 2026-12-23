@@ -2821,6 +2821,8 @@ def _suites():
     machine = oidc.histories()
     private_controls[oidc.SUITE] = machine
     qe_clients = queryable_programs()
+    import conditional
+    conditional.validate_references(sources.rows("conditional"), [*key_clients, *qe_clients])
     private_controls[queryable.SUITE].extend(qe_clients)
     validate([*clients, balanced.client(), *balanced_observers, *key_clients, *machine, *qe_clients], rules, "client")
     examples = published_examples(clients, programs, sources.rows("assertions"))

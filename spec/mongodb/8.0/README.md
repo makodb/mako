@@ -1908,4 +1908,24 @@ corresponding stored BSON through a separate client. The source
 contracts preserve automatic analysis and the original provider where
 required.
 
+### Conditional case audit
+
+[Conditional contracts](inventory/conditional.jsonl) supply the
+preconditions, operations, results or errors, command expectations and
+collection outcomes for all 375 conditional cases without a matching
+deployment. [The audit](../../../tests/mongodb/contract/conditional.py)
+checks source identity, file requirements and every operation, event
+and outcome location. It rejects incomplete coverage and missing or
+ambiguous links to local histories.
+
+The check linked by `explicitHistory` exercises related operations with
+the local provider or a separate client configuration. Multiple source
+inputs can exercise one general obligation. A `controlHistory` covers
+only the operation indexes in `controlOperations`. Neither linkage
+changes the verdict for the original case. External providers remain
+source-only. No credentials or service endpoints are needed by these
+checks. The [schema histories](mongo80/classic_special.py) check
+metadata lookup, explicitly supplied schema maps, the published binary
+read cases and the unmodified stored documents.
+
 For the current milestone record see [progress](progress.md).

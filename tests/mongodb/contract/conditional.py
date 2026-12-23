@@ -11,6 +11,8 @@ import json
 import published_classic
 import published_classic_crud
 import published_classic_predicates
+import published_classic_providers
+import published_classic_special
 import published_classic_types
 import published_kms
 import published_kms_rotation
@@ -39,6 +41,8 @@ def models(inputs, vault_inputs, root=None):
     yield from published_classic_types.cases(inputs, root)
     yield from published_classic_predicates.cases(inputs, root)
     yield from published_classic_crud.cases(inputs, root)
+    yield from published_classic_special.cases(inputs, root)
+    yield from published_classic_providers.cases(inputs, root)
 
 
 def key(row):
@@ -70,10 +74,17 @@ def operation_sites(item):
             yield {"kind": "events", "path": path + f"/events/{j}", "subject": subject, "channel": "command",
                    "status": "gated"}
 
-
     for i, group in enumerate(item.get("outcome", [])):
         yield {"kind": "outcome", "path": f"/tests/{item['testIndex']}/outcome/{i}",
                "subject": group["collectionName"], "database": group["databaseName"], "status": "gated"}
+
+
+def validate_references(cases, programs):
+    names = Counter(program.name for program in programs)
+    for item in cases:
+        for field in ("explicitHistory", "controlHistory"):
+            if field in item and names[item[field]] != 1:
+                raise ValueError(f"missing or ambiguous {field} for {key(item)}")
 
 
 def summarize(programs, assertions, cases, inputs, vault_inputs):
@@ -82,6 +93,8 @@ def summarize(programs, assertions, cases, inputs, vault_inputs):
     if not identical(cases, list(models(inputs, vault_inputs))):
         raise ValueError("conditional contracts disagree with the model")
     pending = set(existing)
+    if len(pending) != sum(row["gate"] == "conditional" and "history" not in row for row in programs):
+        raise ValueError("duplicate conditional source")
     kinds = Counter()
     explicit = Counter()
     control_cases = control_ops = 0
@@ -106,6 +119,13 @@ def summarize(programs, assertions, cases, inputs, vault_inputs):
                 raise ValueError("invalid server control selection")
             control_cases += 1
             control_ops += len(operations)
+    if pending:
+        raise ValueError(f"unmapped conditional case {min(pending)}")
+    histories = {r["explicitHistory"] for r in cases if "explicitHistory" in r}
+    controls = {r["controlHistory"] for r in cases if "controlHistory" in r}
+    if histories & controls:
+        raise ValueError("a server control cannot double as an encryption check")
     return {"cases": len(cases), "sites": sum(kinds.values()), "byKind": dict(sorted(kinds.items())),
+            "explicitHistories": len(histories), "controlHistories": len(controls),
             "controlCases": control_cases, "controlOperations": control_ops,
             "explicit": dict(sorted(explicit.items())), "remaining": len(pending)}

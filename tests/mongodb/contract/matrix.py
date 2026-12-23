@@ -498,13 +498,13 @@ def markdown(report):
         yield from table([header, "Sites", "Modeled", "Partial", "Open", "Gated", "Ignored"],
                          audit_rows(audit[key]))
     conditional = info["conditional"]
-    yield (f"The [conditional contracts](inventory/conditional.jsonl) independently specify "
-           f"{conditional['cases']} additional cases covering {conditional['sites']} gated assertions. "
-           f"{sum(conditional['explicit'].values())} cases have a separate explicit encryption check. "
-           f"{conditional['controlOperations']} individual operations in {conditional['controlCases']} other "
-           "cases have independent server checks with published encrypted BSON. "
-           "These checks cannot establish automatic query analysis. "
-           f"{conditional['remaining']} conditional cases still lack a formal mapping.")
+    yield (f"The [conditional contracts](inventory/conditional.jsonl) cover the remaining "
+           f"{conditional['cases']} conditional cases and {conditional['sites']:,} gated assertion sites. "
+           f"{sum(conditional['explicit'].values())} cases link to {conditional['explicitHistories']} distinct "
+           "local histories for separate checks. "
+           f"{conditional['controlHistories']} server controls cover {conditional['controlOperations']} operations "
+           f"in {conditional['controlCases']} other cases. The original prerequisites stay in effect. "
+           "A successful control leaves the published case gated.")
     yield ""
     yield "## C driver entry points"
     yield ""

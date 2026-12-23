@@ -111,7 +111,7 @@ For each failed obligation, record the controlling source, applicable
 profile and whether the failure interrupted any later observations.
 Count only checked steps. Keep diagnostic follow-ups outside the verdict.
 
-On contract `d8ee13249177d518`, all 910 ordinary 8.0 candidates and 148 conditional
+On contract `27a95e9e14852b01`, all 910 ordinary 8.0 candidates and 148 conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
@@ -123,13 +123,14 @@ uses an independent build of the C driver with a local key provider.
 The six [OIDC programs](../../spec/mongodb/8.0/README.md#oidc-protocol)
 use a local identity fixture. MongoDB supplies application replies and
 actual one-shot errors. Enterprise authentication remains unvalidated.
-The [conditional contracts](../../spec/mongodb/8.0/inventory/conditional.jsonl)
-model 359 gated cases at the source level. Of those, 274 have separate
-checks through the local encryption library and MongoDB. The original
-provider and automatic analysis prerequisites remain in force.
-Of 8,705 individual assertion sites, 6,303 have a complete source mapping,
-2,400 are gated and two explicitly ignore both result and error. No
-currently selected site is partial or open. These numbers measure
+account for the other 375 conditional cases and their 1,616 assertion
+sites. Of these cases, 279 have local counterparts and 16 others
+have separate controls for specific operations. The original provider
+and automatic analysis prerequisites remain in force.
+Of 8,705 individual assertion sites, 6,303 map to executable histories,
+1,616 have source contracts with unmet runtime requirements, 731
+apply to other versions and 53 have explicit author skips. Two sites
+explicitly ignore both result and error. These numbers measure
 traceability. Ten sites have [additional example checks](../../spec/mongodb/8.0/README.md#exact-published-examples)
 for a specific order or choice among permitted matches.
 An execution verdict belongs to a specific contract, adapter and profile.

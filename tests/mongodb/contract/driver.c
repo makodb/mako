@@ -686,6 +686,9 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
         BSON_APPEND_BOOL(&issue, "streamSocket", error.domain == MONGOC_ERROR_STREAM &&
                          error.code == MONGOC_ERROR_STREAM_SOCKET);
         BSON_APPEND_BOOL(&issue, "writeConcern", error.domain == MONGOC_ERROR_WRITE_CONCERN);
+        if (bson_has_field(req, "observeEncryptionError")) {
+            BSON_APPEND_BOOL(&issue, "clientEncryptionError", error.domain == MONGOC_ERROR_CLIENT_SIDE_ENCRYPTION);
+        }
         if (bson_has_field(req, "oidcCheck")) {
             BSON_APPEND_BOOL(&issue, "clientAuthenticate", error.domain == MONGOC_ERROR_CLIENT &&
                                                          error.code == MONGOC_ERROR_CLIENT_AUTHENTICATE);
