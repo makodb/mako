@@ -7584,6 +7584,23 @@ Additional published predictions are scored independently in each run.
   consumers, broadcast copies, both range orders, MaxKey and 14
   rejection paths. The complete schedule has 4,592 histories.
 
+- `2136da95d733fce8` passed 1,826 offline tests and 35 histories
+  (152 steps) including anonymous parent selectors, both child
+  formats, interrupted commits and routed recovery. An invalid child
+  selector left the child eligible to commit.
+- `48fef77dd129cc5d` passed 14 of 24 histories. Each preparation on
+  an ordinary replica failed with ShardingStateNotInitialized. Use the
+  published direct shard procedure on the only member of an initialized
+  config shard and keep unprepared cases on a regular replica.
+  `dc239a2f91762c40` passed 1,831 offline tests and 24 histories
+  (219 steps). Preparation steps are counted separately from manual
+  command coverage, including the repeated timestamp check.
+- `119b06add88e0ed8` passed 26 of 29 histories. The published
+  ordinary write tests require omission on initial submission. The
+  separate optional bulk vector may also be empty. Require exactly
+  the executed IDs after replay in either case. `d35969b3cf74f1f7`
+  passed 1,835 offline tests and all 29 histories (198 steps).
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
