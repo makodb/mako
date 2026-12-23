@@ -7657,6 +7657,36 @@ Additional published predictions are scored independently in each run.
   601 occur with a successful command envelope, 87 only in other
   cases. Of 60 shared paths, 43 have such a success and 17 are absent.
 
+- The full frozen run
+  at commit `7036830b7`, contract `96126046579b4d76`, reconciled
+  39 reports for 4,754 distinct histories. MongoDB passed 4,023 of
+  4,057 default histories and 43,227 of 43,298 steps. 34 failed and
+  37 subsequent steps went unchecked. No histories were blocked.
+  All 510 separate controls passed (4,946 steps). The C driver
+  passed 609 of 663 independent programs. The same 54 failed as at
+  `7b691d2a67fb024b`. All ten exact published examples matched.
+  32 of 277 separate comparisons matched.
+- The one new default failure at that checkpoint concerned a
+  `singleShard` counter on the original router after token recovery.
+  Three isolated reruns of that frozen suite passed all five histories
+  and 68 steps each. The cause is unconfirmed. With a fresh pair per
+  recovery at `84222294d`, 1,880 offline checks passed, as did eight
+  recovery histories (98 steps) and three ordinary two-router
+  histories (46 steps). Retain the zero increment requirement.
+- `dd3daa3c8d533139` passed 1,874 checks and 15 transaction histories
+  (106 steps). Test stale attempts, persistence of a nonzero counter,
+  omission at zero and continuation of a cursor on the participant.
+- `e9cfc4dbb3d99503` passed 19 of 22 shared metadata histories.
+  Distinguish the generic object declaration from the common parser,
+  the UserName value parser from an ordinary object, and a direct
+  insert from a routed creation. `d431bd5bb3d92b1f` passed 1,877
+  offline tests and all 22 histories (93 steps). Both separate
+  rejection checks differed. All 60 shared paths have examples,
+  including the malformed user field.
+- `c8750322113ccb09` passed 1,879 checks, five database size histories
+  (33 steps) and 47 diagnostics histories (296 steps). All nine
+  existing independent comparisons in diagnostics differed.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
