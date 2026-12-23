@@ -7365,6 +7365,47 @@ predictions based on the manual's 100-level limit disagreed at the
 default setting. The [ledger](reviews.json) has decisions for 61 of the
 117 initial questions. A decision can retain a failing requirement.
 
+### Frozen MongoDB validation and scoped follow-ups
+
+Commit `a70c223fa` freezes contract `a488b8a2a51cc2da`. All 1,749 offline
+tests passed. The reference reporter reconciled 37 independent reports
+against 4,077 distinct histories with the same manifest and harness.
+Repeated deployment prerequisites count in the schedules below.
+
+| Selection | Passed / scheduled | Passed steps / scheduled steps |
+| --- | ---: | ---: |
+| MongoDB default | 3,247 / 3,323 | 37,328 / 37,616 |
+| MongoDB fault and observer suites (7) | 506 / 506 | 4,869 / 4,869 |
+| Private C driver selections (29) | 592 / 645 | counted by program |
+
+The default selection had 76 failed steps and 212 subsequent unchecked
+steps. No history was blocked. The 31 open source comparisons differed.
+Three of 124 additional published predictions and all ten examples
+matched. The 53 C program failures include 36 URI expectations. The
+independent release-specific URI examples carry no credit toward
+those 36 expectations.
+
+The following focused runs used later specifications and leave the
+frozen numbers above unchanged.
+
+- `dfd571b30255a167` passed 64 histories and 313 steps for point queries,
+  group initialization and text disjunctions. Seven additional readings
+  disagreed.
+- `3cd9e55aa6511895` passed 76 histories and 696 steps across diagnostics,
+  cache, capped collections and defaults. All 21 additional predictions
+  disagreed.
+- `be41f860328a0b35` passed 49 session and access histories and 651 steps.
+  Ten additional checks of incomplete selectors and owner filtering
+  disagreed.
+- `a92c0ec66540294d` passed 37 profiler and write block histories and
+  289 steps. Thirteen additional predictions disagreed. Explicit release
+  with the original reason restored ordinary updates.
+- `6235d499ed8db131` passed all 1,758 offline tests and 20 cluster
+  parameter histories with 120 steps. The eight additional checks of
+  compound rejection, prior values and standalone rejection disagreed.
+  The [decision ledger](reviews.json) records 82 of the original 117
+  questions.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
