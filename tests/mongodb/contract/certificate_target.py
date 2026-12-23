@@ -3,7 +3,7 @@
 import log_target
 import transport
 import wire
-from mongo80 import certificates, replica, rotation
+from mongo80 import certificates, operational_options, replica, rotation
 from mongo80.terms import Violation
 
 
@@ -30,6 +30,8 @@ def perform(deployment, connection, index, step, env):
         return hello(connection)
     if step.command != certificates.COMMAND:
         raise ValueError("unexpected TLS file operation")
+    if step in operational_options.attempts(certificates.schedule("replace").steps[1]):
+        return wire.exchange(connection, index, step, env)
     server = private / "server.pem"
     if "cert.missing" in step.rules:
         server.unlink()

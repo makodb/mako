@@ -126,7 +126,10 @@ class MatrixTests(unittest.TestCase):
         row = self.data["commands"]["analyzeShardKey"]
         self.assertEqual(row["helperCalls"], {"replica": 9, "standalone": 1})
         self.assertEqual(self.report["generated"]["shellCalls"], 10)
-        self.assertEqual(row["wire"], {"replica": 23, "router": 1, "standalone": 1})
+        self.assertEqual(row["wire"], {"replica": 26, "router": 1, "standalone": 1})
+        calls = [s for p in contract.compile_plans("operational-options") for s in p.steps
+                 if s.command == "analyzeShardKey"]
+        self.assertEqual([matrix.outcome(s.expect) for s in calls], ["error", "error", "ok"])
         self.assertEqual(row["events"], {"replica": 1})
         self.assertEqual(row["status"], "partial")
         self.assertIn("analyzeShardKey", self.report["generated"]["partialCommands"])

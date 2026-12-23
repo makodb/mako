@@ -120,7 +120,7 @@ from mongo80 import oidc, queryable
 from mongo80 import record_replication
 from mongo80 import member_discovery
 from mongo80 import index_progress
-from mongo80 import admission, concern_options, concern_rejections, oplog_replay
+from mongo80 import admission, concern_options, concern_rejections, operational_options, oplog_replay
 from mongo80 import collection_guards
 from mongo80 import analysis_command, shard_analysis
 from mongo80 import address_rules
@@ -1248,7 +1248,8 @@ def validate(plans, rules, layer="wire"):
         if (plan.profile == search_service.PROFILE or plan.name.startswith("search_peer_")
                 or any(isinstance(s, search_service.Exchange) for s in plan.steps)):
             from mongo80.terms import same_pattern
-            expected = next((p for p in search_service.histories() if p.name == plan.name), None)
+            expected = next((p for p in (*search_service.histories(), operational_options.search())
+                             if p.name == plan.name), None)
             if layer != "wire" or not same_pattern(plan, expected):
                 raise ValueError(f"invalid search peer in {plan.name}")
         if plan.profile == query_telemetry.PROFILE or plan.name.startswith(("stats_group_", "stats_cursor_")):
@@ -1281,7 +1282,8 @@ def validate(plans, rules, layer="wire"):
             import contract_export
             if analysis_cases is None:
                 options = (analysis_command.clients() if layer == "client" else
-                           (*shard_analysis.histories(), *analysis_command.histories(), *analysis_workload.histories()))
+                           (*shard_analysis.histories(), *analysis_command.histories(), *analysis_workload.histories(),
+                            operational_options.analysis()))
                 analysis_cases = {p.name: p for p in options}
             allowed = analysis_cases.get(plan.name)
             if (plan != allowed or contract_export.canonical(contract_export.term(plan)) !=
@@ -1343,18 +1345,21 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError(f"invalid collection management program in {plan.name}")
         if plan.profile == lifecycle.PROFILE or any(
                 s.command == "shutdown" or type(s.expect) is ProcessExit for s in plan.steps):
-            allowed = ((*lifecycle.histories(), lifecycle.recovery()) if layer == "wire" else (lifecycle.denied(),))
+            allowed = ((*lifecycle.histories(), lifecycle.recovery(), operational_options.stop())
+                       if layer == "wire" else (lifecycle.denied(),))
             if plan not in allowed:
                 raise ValueError("unexpected private shutdown")
         if plan.profile == replica.CERTS or any(s.command == certificates.COMMAND for s in plan.steps):
-            if plan not in (certificates.histories() if layer == "wire" else (certificates.permissions(),)):
+            if plan not in ((*certificates.histories(), operational_options.reload())
+                            if layer == "wire" else (certificates.permissions(),)):
                 raise ValueError("unexpected private certificate operation")
         restricted = (restricted_admin.APPLY, restricted_admin.CLEANUP)
         if any(s.command in restricted or
                "api" in s.request and type(s.request.get("command")) is dict and
                next(iter(s.request["command"]), None) in restricted for s in plan.steps):
             allowed = ((restricted_admin.anonymous(), restricted_admin.malformed(), *oplog_replay.histories(),
-                        concern_options.standalone("applyOps"), *catalog_storage.temporary())
+                        concern_options.standalone("applyOps"), *catalog_storage.temporary(),
+                        operational_options.replay(), operational_options.sharding())
                        if layer == "wire"
                        else (restricted_admin.reader(),))
             from contract_export import canonical, term as encode
@@ -1365,7 +1370,7 @@ def validate(plans, rules, layer="wire"):
             if plan not in allowed:
                 raise ValueError("unexpected audit precondition")
         if plan.profile in rotation.MODES or any(s.command == "logRotate" for s in plan.steps):
-            allowed = (rotation.histories() if layer == "wire" else
+            allowed = ((*rotation.histories(), operational_options.rotate()) if layer == "wire" else
                        tuple(stable_client.ordinary([rotation.client()])))
             if plan not in allowed:
                 raise ValueError("unexpected private log rotation")
@@ -1407,7 +1412,8 @@ def validate(plans, rules, layer="wire"):
                 for s in plan.steps)):
             raise ValueError("second data member requires a two-shard profile")
         if any(s.command in (node_admin.FCV, node_admin.DROP) for s in plan.steps):
-            schedules = (*node_admin.histories(), *version_phases.histories()) if layer == "wire" else node_admin.clients()
+            schedules = ((*node_admin.histories(), *version_phases.histories(), operational_options.maintenance())
+                         if layer == "wire" else node_admin.clients())
             from mongo80.terms import same_pattern
             if not any(p.name == plan.name and same_pattern(p, plan) for p in schedules):
                 raise ValueError("invalid private node administration schedule")
@@ -1452,7 +1458,7 @@ def validate(plans, rules, layer="wire"):
         # Only interrupt the write started by this exact private schedule.
         # No literal IDs, early handle references, or arbitrary kill requests.
         if any(s.command == "killOp" or "interrupt.observe" in s.rules for s in plan.steps):
-            if layer != "wire" or plan != interrupt.interrupted():
+            if layer != "wire" or plan not in (interrupt.interrupted(), operational_options.cancel()):
                 raise ValueError("invalid private interruption schedule")
         elif any("quorum.observe" in s.rules or "quorum.change" in s.rules for s in plan.steps):
             if layer != "wire" or plan not in live_quorum.histories():
@@ -2220,6 +2226,8 @@ def _suites():
     plans.extend(moves)
     admission_wire = list(admission.histories())
     plans.extend(admission_wire)
+    operational_wire = list(operational_options.histories())
+    plans.extend(operational_wire)
     split_owners = partitions.histories()
     plans.extend(split_owners)
     index_diagnostics = metadata_indexes.histories()
@@ -3064,6 +3072,7 @@ def _suites():
             concern_options.SUITE: concern_options_wire,
             concern_rejections.SUITE: concern_rejections_wire,
             admission.SUITE: admission_wire,
+            operational_options.SUITE: operational_wire,
             api_continuations.SUITE: continuations,
             api_continuations.COMMANDS: [*strict_commands, certificate_users.versioned(), *concern_rejections_wire],
             "replica": rs + [shape_restart, *log_restarts, parameter_restart]

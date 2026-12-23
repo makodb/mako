@@ -8452,6 +8452,23 @@ InvalidOptions differed from the release-specific error. Each suite
 passed 2,088 offline tests. The additional command matrix checks and
 continuation tests passed together (16/16).
 
+### Operational command admission
+
+Contract `c4ba57e6e1957bb7` has 5,728 distinct histories. The 12
+operational histories and their setups passed 16/16 scheduled
+histories and 117/117 steps against MongoDB. All 2,094 offline tests
+passed. Strict command exclusions reach 92/131 and unsupported write
+concern checks reach 98/107. A rejected cleanup option does not
+exercise recovery after a failed resharding.
+
+The private TLS profile keeps the current leaf on both established
+and new connections after each denied reload. Log rejection keeps the
+same active file, exit rejection leaves the process responsive, and
+interrupt rejection leaves the same observed insert blocked until the
+valid cancellation. Search management requires silence on the private
+service for rejected commands and a checked request on acceptance.
+The resulting receipts establish no hosted indexing or ranking result.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

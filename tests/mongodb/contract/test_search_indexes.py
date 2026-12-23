@@ -90,7 +90,8 @@ class SearchIndexTests(unittest.TestCase):
     def test_ledger_checks_nested_models_but_keeps_table_cell(self):
         fields = contract.coverage(command="createSearchIndexes")["createSearchIndexes"]["fields"]
         paths = {f["path"]: f for f in fields}
-        for key, count in (("name", 8), ("type", 6), ("definition", 12)):
+        # The option checks each use an unnamed definition with the default type.
+        for key, count in (("name", 8), ("type", 6), ("definition", 15)):
             record = paths["indexes[]." + key]
             self.assertEqual(record["occurrences"], count)
             self.assertEqual(record["sourceCell"], "indexes." + key)
