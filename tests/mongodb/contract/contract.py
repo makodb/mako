@@ -1586,6 +1586,13 @@ def validate(plans, rules, layer="wire"):
                         identities.add(term.name)
         for name, positions in agreements.items():
             i, arity = positions[0]
+            if name == migration_fields.AGREEMENT and plan.profile == replica.SHARDS:
+                # Only the two frozen concern failures have three correlated
+                # observations of catalog ownership and physical placement.
+                if (layer != "wire" or positions != [(i + j, 2) for j in range(3)]
+                        or any(migration_fields.EFFECT not in s.rules for s in plan.steps[i:i+3])):
+                    raise ValueError(f"invalid migration ownership checks in {plan.name}")
+                continue
             if name == index_removal.AGREEMENT and plan.profile == replica.SHARDS:
                 # The exact two-owner schedule was checked above. Require
                 # one choice for the drop, both members and the router.

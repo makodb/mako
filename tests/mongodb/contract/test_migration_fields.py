@@ -1,10 +1,71 @@
 import unittest
 
-from mongo80 import migration_fields as migration, routing
-from mongo80.terms import Unsupported
+from mongo80 import jumbo, migration_fields as migration, owners, routing
+from mongo80.terms import Unsupported, Violation, check
 
 
 class MigrationFields(unittest.TestCase):
+    def test_force_setting_changes_both_ownership_and_physical_expectations(self):
+        for chunk in (True, False):
+            for marked in (False, True):
+                for force in (False, True):
+                    plan = migration.oversized(chunk, force, marked)
+                    move, catalog, routed, donor, recipient = plan.steps[-5:]
+                    self.assertEqual(move.command, "moveChunk" if chunk else "moveRange")
+                    self.assertIs(move.request["forceJumbo"], force)
+                    self.assertEqual(plan.steps.count(jumbo.observe(True, wait=True)), int(marked))
+                    self.assertEqual(move.expect.fields["ok"].value, int(force))
+                    self.assertTrue(donor.on_member)
+                    self.assertIsInstance(recipient, owners.DataStep)
+                    interval, = catalog.expect.fields["cursor"].fields["firstBatch"]
+                    self.assertEqual(interval["shard"], owners.SHARD if force else routing.SHARD)
+                    sizes = [len(s.expect.fields["cursor"].fields["firstBatch"]) for s in (routed, donor, recipient)]
+                    self.assertEqual(sizes, [16, 0, 16] if force else [16, 16, 0])
+        with self.assertRaises(Unsupported):
+            migration.oversized(False, 1, False)
+
+    def test_range_throttle_single_voter(self):
+        for throttle, w in ((True, 2), (True, 1), (False, 1)):
+            plan = migration.throttled(throttle, w)
+            move, = (s for s in plan.steps if s.command == "moveRange")
+            self.assertIs(move.request["secondaryThrottle"], throttle)
+            self.assertEqual(move.expect.fields["ok"].value, int(w == 1))
+            self.assertEqual("writeConcern" in move.request, throttle)
+            self.assertIsInstance(plan.steps[-2], owners.DataStep)
+            if w == 1:
+                self.assertTrue(plan.steps[-2].expect.fields["cursor"].fields["firstBatch"])
+            else:
+                self.assertEqual(move.expect.fields["code"].value, 100)
+        with self.assertRaises(Unsupported):
+            migration.throttled(True, True)
+
+    def test_acknowledgment_and_actual_ownership_are_separate_checks(self):
+        def response(cur):
+            return {"ok": 1, "cursor": cur.fields}
+
+        for aligned in (True, False):
+            plan = migration.throttled(True, 2, aligned=aligned)
+            catalog, donor, recipient = [s for s in plan.steps if migration.EFFECT in s.rules]
+            self.assertTrue(donor.on_member)
+            self.assertIsInstance(recipient, owners.DataStep)
+            initial = catalog.review.expect.fields["cursor"]
+            self.assertEqual(len(initial.fields["firstBatch"]), 3)
+            moved = catalog.expect.choices[1].fields["cursor"]
+            self.assertEqual(len(moved.fields["firstBatch"]), 3 if aligned else 5)
+            for i, cur in enumerate((initial, moved)):
+                env = {}
+                check(catalog.expect, response(cur), env)
+                for step in donor, recipient:
+                    options = [choice.fields["cursor"] for choice in step.expect.choices]
+                    with self.assertRaisesRegex(Violation, "inconsistent outcomes"):
+                        check(step.expect, response(options[1-i]), env)
+                    check(step.expect, response(options[i]), env)
+            rows = moved.fields["firstBatch"]
+            for change in ({"shard": "unknown"}, {"min": {"_id": 6}}):
+                bad = [rows[0], {**rows[1], **change}, *rows[2:]]
+                with self.assertRaises(Violation):
+                    check(catalog.expect, {"ok": 1, "cursor": {**moved.fields, "firstBatch": bad}}, {})
+
     def test_blocking_request_must_inspect_both_physical_copies(self):
         for chunk in False, True:
             for wait in False, True:

@@ -122,6 +122,14 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "manual.range_atomic": {
+      "kind": "interpretation",
+      "reason": "Write concern describes acknowledgment. The release moveChunk test keeps the original owner after an impossible concern. The moveRange test interrupts a majority write and explicitly notes a write concern override. Neither establishes rollback for moveRange with an impossible voter count. Check the no-effect interpretation separately against the complete catalog and both members. Require an exact and consistent state and all routed data on either path.",
+      "related": [
+        "manual.range_split",
+        "manual.range_ack"
+      ]
+    },
     "statslive.timestamp": {
       "kind": "release",
       "reason": "The examples print Timestamp for asOf. The release tests require nonzero getTime readings. Check both positive BSON time types for this field and record the stricter example independently.",
