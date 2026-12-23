@@ -122,6 +122,14 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "session.named_survival": {
+      "kind": "release",
+      "reason": "The manual describes users and roles as owner selectors. The release IDL identifies these fields as impersonation data. With no lsid or uid the release matcher has no session restriction. Retain the owner interpretation for the two unrelated anonymous cursors, alongside explicit identifier controls and the existing two authenticated users.",
+      "related": [
+        "session.context_data",
+        "session.context"
+      ]
+    },
     "manual.range_atomic": {
       "kind": "interpretation",
       "reason": "Write concern describes acknowledgment. The release moveChunk test keeps the original owner after an impossible concern. The moveRange test interrupts a majority write and explicitly notes a write concern override. Neither establishes rollback for moveRange with an impossible voter count. Check the no-effect interpretation separately against the complete catalog and both members. Require an exact and consistent state and all routed data on either path.",
