@@ -76,6 +76,7 @@ from mongo80 import status_options
 from mongo80 import identity_options
 from mongo80 import collection_management, index_conversion
 from mongo80 import restricted_admin
+from mongo80 import resharding_fields
 from mongo80 import shard_fields
 from mongo80 import command_aliases
 from mongo80 import applier_tasks
@@ -1333,6 +1334,7 @@ def validate(plans, rules, layer="wire"):
                  or s.command in ("commitReshardCollection", "abortReshardCollection", "abortMoveCollection",
                                   "abortUnshardCollection") for s in plan.steps):
             if layer != "wire" or plan not in (*redistribution.schedules(), redistribution.stop_unshard(),
+                                              *resharding_fields.active(),
                                               collection_move.move(), collection_move.move(cancel=True),
                                               collection_move.move(restart=True), applier_tasks.movement()):
                 raise ValueError("invalid private resharding schedule")
@@ -2095,6 +2097,8 @@ def _suites():
     plans.extend(identity_wire)
     plans.extend(numbered_wire)
     plans.extend(restricted_admin_wire)
+    resharding_fields_wire = list(resharding_fields.histories())
+    plans.extend(resharding_fields_wire)
     shard_fields_wire = list(shard_fields.histories())
     plans.extend(shard_fields_wire)
     command_aliases_wire = list(command_aliases.histories())
@@ -2732,6 +2736,7 @@ def _suites():
             "identity-options": [*identity_options_wire, *identity_options_clients],
             "index-conversion": [*index_conversion_wire, *index_conversion_clients, converted_restart],
             "restricted-admin": [*restricted_admin_wire, *restricted_admin_clients],
+            resharding_fields.SUITE: resharding_fields_wire,
             shard_fields.SUITE: shard_fields_wire,
             command_aliases.SUITE: command_aliases_wire,
             applier_tasks.SUITE: applier_tasks_wire,

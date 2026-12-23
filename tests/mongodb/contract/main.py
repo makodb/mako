@@ -168,6 +168,7 @@ def command_line():
                                           "identity-options",
                                           "index-conversion",
                                           "restricted-admin",
+                                          "resharding-fields",
                                           "shard-fields",
                                           "aliases",
                                           "applier-tasks",
