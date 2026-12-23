@@ -501,6 +501,8 @@ def markdown(report):
     yield (f"The [conditional contracts](inventory/conditional.jsonl) independently specify "
            f"{conditional['cases']} additional cases covering {conditional['sites']} gated assertions. "
            f"{sum(conditional['explicit'].values())} cases have a separate explicit encryption check. "
+           f"{conditional['controlOperations']} individual operations in {conditional['controlCases']} other "
+           "cases have independent server checks with published encrypted BSON. "
            "These checks cannot establish automatic query analysis. "
            f"{conditional['remaining']} conditional cases still lack a formal mapping.")
     yield ""

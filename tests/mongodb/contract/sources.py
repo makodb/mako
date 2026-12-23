@@ -1111,6 +1111,11 @@ def inventory(offline, write):
         import published_qe_fields
         import published_qe_equality
         import published_qe_compact
+        import published_classic
+        import published_classic_types
+        qe_inputs[0]["classic"] = published_classic.vectors(root)
+        qe_inputs[0]["classicAWS"] = published_classic.fixtures(root)
+        qe_inputs[0]["classicTypes"] = published_classic_types.vectors(root)
         qe_inputs[0]["compaction"] = published_qe_compact.vectors(root)
         qe_inputs[0]["equality"] = published_qe_equality.vectors(root)
         qe_inputs[0]["rangeVectors"] = published_qe_crud.vectors(root)

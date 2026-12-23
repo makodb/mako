@@ -1890,4 +1890,14 @@ then compares its submitted value with the corresponding stored record.
 A fresh handle reads an independent public example after either branch.
 These histories do not exercise any external provider.
 
+Classic encryption examples cover deterministic and randomized values,
+named providers, type admissibility, invalid schemas and query restrictions.
+For the source case labeled null the supplied value is Boolean true.
+Keep that literal and the source error intact. The explicit programs pass
+actual null and Boolean values separately and claim no equivalent for
+that source row. An additional 29 control operations on previously
+encrypted documents check only the server's part of 16 cases. They do
+not cover automatic query analysis. The non-array update checks BadValue
+against the 8.0 update unit test. The automatic test keeps its own text.
+
 For the current milestone record see [progress](progress.md).

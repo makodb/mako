@@ -8145,6 +8145,34 @@ order required by the deployment test. Two hash seeds reproduced all
 MongoDB 8.0.38 passed 84/84 key-vault histories, 714/714 steps, and
 196/196 queryable histories, 3,803/3,803 steps.
 
+### Classic encryption types and operation restrictions
+
+Contract `03d432a0925a94cd` models 323/375 conditional tests and
+1,394/1,616 sites. There are 248 separate explicit counterparts.
+An additional 29 operations in 16 other cases have server controls.
+The original automatic prerequisites and error messages remain visible.
+
+The two local and named-provider examples passed 56 steps with exact
+deterministic values, a bound randomized payload and independent
+decrypted and raw reads. The type programs passed 118 steps after
+closing the C adapter's encryption options before starting decryption.
+Eleven of 22 inputs were accepted for deterministic encryption, 17 for
+randomized encryption. The published example at tests/17 in types.json
+has an encrypted_null field with the literal true. The source mapping
+preserves both the literal and the expected error. No explicit case is
+claimed for this mismatch. The local programs check actual null too.
+
+The first server control run passed 12 of 13 histories. The array
+filter below a BSON encrypted field failed at item zero with BadValue
+and the non-array diagnostic, leaving both documents unchanged. The
+release test for UpdateArrayNode prescribes this non-array error.
+The independent control now requires code 2 and that field-specific
+message. The automatic case retains the encryption-specific text.
+
+All 2,024 offline tests passed, and MongoDB 8.0.38 passed all 230
+histories and 4,126 steps of the queryable profile including setup.
+Two hash seeds reproduced 5,251 distinct histories.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

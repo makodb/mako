@@ -8,6 +8,9 @@ for the original automatic operation.
 from collections import Counter
 import json
 
+import published_classic
+import published_classic_predicates
+import published_classic_types
 import published_kms
 import published_kms_rotation
 import published_qe_bulk
@@ -31,6 +34,9 @@ def models(inputs, vault_inputs, root=None):
     yield from published_qe_compact.cases(inputs, root)
     yield from published_kms.cases(inputs, root)
     yield from published_kms_rotation.cases(vault_inputs, root)
+    yield from published_classic.cases(inputs, root)
+    yield from published_classic_types.cases(inputs, root)
+    yield from published_classic_predicates.cases(inputs, root)
 
 
 def key(row):
@@ -76,6 +82,7 @@ def summarize(programs, assertions, cases, inputs, vault_inputs):
     pending = set(existing)
     kinds = Counter()
     explicit = Counter()
+    control_cases = control_ops = 0
     for item in cases:
         location = key(item)
         if location not in pending:
@@ -90,5 +97,13 @@ def summarize(programs, assertions, cases, inputs, vault_inputs):
         kinds.update(s["kind"] for s in entry["sites"])
         if "explicitHistory" in item:
             explicit[item["explicitCheck"]] += 1
+        if "controlHistory" in item:
+            operations = item["controlOperations"]
+            if ("explicitHistory" in item or not operations or sorted(set(operations)) != operations
+                    or any(type(i) is not int or not 0 <= i < len(item["operations"]) for i in operations)):
+                raise ValueError("invalid server control selection")
+            control_cases += 1
+            control_ops += len(operations)
     return {"cases": len(cases), "sites": sum(kinds.values()), "byKind": dict(sorted(kinds.items())),
+            "controlCases": control_cases, "controlOperations": control_ops,
             "explicit": dict(sorted(explicit.items())), "remaining": len(pending)}
