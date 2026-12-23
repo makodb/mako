@@ -18,7 +18,7 @@ import time
 
 from sources import CACHE, HOME, obtain
 import transport
-from mongo80 import catalog_storage, external_pipes
+from mongo80 import catalog_storage, external_pipes, index_forms
 import pipe_target
 from mongo80 import configured, fail_points, fusion_cases, lifecycle, measurements, owners, replica, rotation
 from mongo80 import boundaries, server_faults, server_routers
@@ -483,6 +483,8 @@ def server(target, binary, data, profile, replica_port=None, *, peer_port=None, 
         args.extend(fusion_cases.arguments())
     elif profile == catalog_storage.PROFILE:
         args.extend(["--setParameter", catalog_storage.FLAG + "=true"])
+    elif profile == index_forms.PROFILE:
+        args.extend(["--setParameter", index_forms.FLAG + "=true"])
     elif profile == external_pipes.PROFILE:
         args.extend(pipe_target.arguments(data))
     elif profile in boundaries.DEPTH_CONTROLS:

@@ -3,6 +3,7 @@
 from copy import deepcopy
 from dataclasses import replace
 
+from . import replica, routing
 from .atomic_client import AtomicClient
 from .client import Call
 from .model import Model
@@ -36,6 +37,28 @@ def check_metadata(catalogs, database=None, collection=None, *, strict=True, dep
     # at validateDBMetadata lines 264-280 and the C reply parser.
     expected = ok(apiVersionErrors=Bag(errors), hasMoreErrors=IfPresent(False))
     return Step((*WIRE, "metadata.scope", "metadata.result"), {**body, "$db": "admin"}, expected)
+
+
+def routed():
+    m = Model("metadata_router", "items", "catalog_meta_router")
+
+    def validate(strict=True):
+        catalogs = {(m.database, m.collection): m.state.catalog}
+        check = check_metadata(catalogs, m.database, m.collection, strict=strict)
+        fields = check.expect.fields
+        errors = Bag([Contains({**entry.fields, "shard": routing.SHARD})
+                      for entry in fields["apiVersionErrors"].members])
+        reply = replace(check.expect, fields={**fields, "apiVersionErrors": errors})
+        m.steps.append(replace(check, rules=(*check.rules, "metadata.shard"), expect=reply))
+
+    m.issue({"create": m.collection})
+    validate()
+    m.issue({"createIndexes": m.collection, "indexes": [TEXT]})
+    validate()
+    validate(False)
+    m.issue({"dropIndexes": m.collection, "index": TEXT["name"]})
+    validate()
+    return replace(m.finish(), profile=replica.ROUTER)
 
 
 def inventory():

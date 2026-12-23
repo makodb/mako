@@ -4,6 +4,7 @@ import unittest
 
 import contract
 from mongo80.catalog import Catalog
+from mongo80 import replica, routing
 from mongo80.metadata import SPARSE, TEXT, check_metadata, inventory
 from mongo80.terms import Long, Unsupported, Violation, check
 import run
@@ -58,9 +59,13 @@ class MetadataTests(unittest.TestCase):
 
     def test_global_scan_uses_a_private_catalog_and_a_repeated_check(self):
         all_groups = list(run.deployments(contract.compile_plans("all")))
-        for _, group in all_groups:
+        for profile, group in all_groups:
             if any(s.command == "validateDBMetadata" for h in group for s in h.steps):
-                self.assertEqual(len(group), 1)
+                if profile == replica.ROUTER:
+                    self.assertEqual(group[:-1], [routing.bootstrap()])
+                    self.assertEqual(group[-1].name, "metadata_router")
+                else:
+                    self.assertEqual(len(group), 1)
         plan = inventory()
         steps = [s for s in plan.steps if s.command == "validateDBMetadata"]
         self.assertEqual(steps[1].expect, steps[-3].expect)

@@ -76,6 +76,7 @@ from mongo80 import status_options
 from mongo80 import identity_options
 from mongo80 import collection_management, index_conversion
 from mongo80 import restricted_admin
+from mongo80 import index_forms
 from mongo80 import snapshot_cursors
 from mongo80 import analysis_workload
 from mongo80 import database_sizes
@@ -1174,7 +1175,7 @@ def validate(plans, rules, layer="wire"):
             if plan not in wire_compression.histories():
                 raise ValueError(f"invalid compression negotiation or framing in {plan.name}")
         if plan.profile not in ("standalone", "configured", "secure", scripting_cases.DISABLED, fusion_cases.PROFILE,
-                                 catalog_storage.PROFILE, external_pipes.PROFILE,
+                                 catalog_storage.PROFILE, index_forms.PROFILE, external_pipes.PROFILE,
                                  *replica.SETUPS, *rotation.MODES, replica.CERTS, replica.X509, lifecycle.PROFILE,
                                  measurements.DRIVER, *boundaries.DEPTH_CONTROLS):
             raise ValueError(f"unknown deployment {plan.profile}")
@@ -1184,6 +1185,10 @@ def validate(plans, rules, layer="wire"):
             expected = next((p for p in external_pipes.histories() if p.name == plan.name), None)
             if layer != "wire" or not same_pattern(plan, expected):
                 raise ValueError(f"invalid external data source in {plan.name}")
+        if plan.profile == index_forms.PROFILE or plan.name.startswith("stored_columns_"):
+            from mongo80.terms import same_pattern
+            if layer != "wire" or not any(same_pattern(plan, index_forms.columns(flag)) for flag in (False, True)):
+                raise ValueError("invalid columnstore fixture")
         if plan.profile == catalog_storage.PROFILE or plan.name.startswith(("record_ids_", "storage_temp_")):
             from contract_export import canonical, term as encode
             expected = next((p for p in catalog_storage.histories() if p.name == plan.name), None)
@@ -2130,6 +2135,10 @@ def _suites():
     plans.extend(identity_wire)
     plans.extend(numbered_wire)
     plans.extend(restricted_admin_wire)
+    index_forms_wire = list(index_forms.histories())
+    plans.extend(index_forms_wire)
+    routed_metadata = metadata.routed()
+    plans.append(routed_metadata)
     snapshot_cursors_wire = list(snapshot_cursors.histories())
     plans.extend(snapshot_cursors_wire)
     analysis_workload_wire = list(analysis_workload.histories())
@@ -2794,6 +2803,7 @@ def _suites():
             "identity-options": [*identity_options_wire, *identity_options_clients],
             "index-conversion": [*index_conversion_wire, *index_conversion_clients, converted_restart],
             "restricted-admin": [*restricted_admin_wire, *restricted_admin_clients],
+            index_forms.SUITE: index_forms_wire,
             snapshot_cursors.SUITE: snapshot_cursors_wire,
             analysis_workload.SUITE: analysis_workload_wire,
             database_sizes.SUITE: database_sizes_wire,
@@ -2911,7 +2921,7 @@ def _suites():
             "diagnostics": diagnostic + diag_clients,
             "profiling": profiler + profile_clients,
             "explain": explained + plan_clients,
-            "metadata": meta + meta_clients,
+            "metadata": [*meta, routed_metadata, *meta_clients],
             "capped": capped_wire + tail_clients + [capped_reopen],
             "tail": tail_wire + tail_clients,
             "reads": find_wire + find_clients,

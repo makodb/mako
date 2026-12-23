@@ -168,6 +168,7 @@ def command_line():
                                           "identity-options",
                                           "index-conversion",
                                           "restricted-admin",
+                                          "index-forms",
                                           "snapshot-cursors",
                                           "analysis-workload",
                                           "database-sizes",
