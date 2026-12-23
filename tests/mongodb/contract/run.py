@@ -527,7 +527,8 @@ def deployment_groups(plans):
             if group[0] != owners.bootstrap():
                 raise ValueError("missing or out-of-order two-shard bootstrap")
             repeated = [p for p in group[1:] if any(getattr(s, "reopen_before", False) or "jumbo.imbalance" in s.rules
-                        or s.command in ("setParameter", "removeShard", "movePrimary", "moveCollection", "moveChunk", "moveRange",
+                        or s.command in ("setParameter", "setFeatureCompatibilityVersion", "removeShard",
+                                         "movePrimary", "moveCollection", "moveChunk", "moveRange",
                                          "transitionToDedicatedConfigServer", "clearJumboFlag")
                         for s in p.steps)]
             ordinary = [p for p in group if p not in repeated]

@@ -76,6 +76,7 @@ from mongo80 import status_options
 from mongo80 import identity_options
 from mongo80 import collection_management, index_conversion
 from mongo80 import restricted_admin
+from mongo80 import version_phases
 from mongo80 import shard_streams
 from mongo80 import external_pipes
 from mongo80 import resharding_fields
@@ -557,6 +558,7 @@ def paired_schedules(layer):
                 *migration_fields.paired(),
                 *command_aliases.paired(),
                 *shard_streams.paired(),
+                version_phases.sequence(),
                 applier_tasks.moving(), applier_tasks.movement(),
                 *partition_admission.histories(), partition_admission.recovery(),
                 *partition_indexes.histories(), partition_indexes.recovery(),
@@ -1314,8 +1316,9 @@ def validate(plans, rules, layer="wire"):
                 for s in plan.steps)):
             raise ValueError("second data member requires a two-shard profile")
         if any(s.command in (node_admin.FCV, node_admin.DROP) for s in plan.steps):
-            schedules = node_admin.histories() if layer == "wire" else node_admin.clients()
-            if plan not in schedules:
+            schedules = (*node_admin.histories(), *version_phases.histories()) if layer == "wire" else node_admin.clients()
+            from mongo80.terms import same_pattern
+            if not any(p.name == plan.name and same_pattern(p, plan) for p in schedules):
                 raise ValueError("invalid private node administration schedule")
         if plan.profile == replica.VOTERS:
             allowed = (*voters.wire(), *live_quorum.histories(), index_progress.history(),
@@ -2108,6 +2111,8 @@ def _suites():
     plans.extend(identity_wire)
     plans.extend(numbered_wire)
     plans.extend(restricted_admin_wire)
+    version_phases_wire = list(version_phases.histories())
+    plans.extend(version_phases_wire)
     shard_streams_wire = list(shard_streams.histories())
     plans.extend(shard_streams_wire)
     external_pipes_wire = list(external_pipes.histories())
@@ -2751,6 +2756,7 @@ def _suites():
             "identity-options": [*identity_options_wire, *identity_options_clients],
             "index-conversion": [*index_conversion_wire, *index_conversion_clients, converted_restart],
             "restricted-admin": [*restricted_admin_wire, *restricted_admin_clients],
+            version_phases.SUITE: version_phases_wire,
             shard_streams.SUITE: shard_streams_wire,
             external_pipes.SUITE: external_pipes_wire,
             resharding_fields.SUITE: resharding_fields_wire,
