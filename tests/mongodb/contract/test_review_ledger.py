@@ -27,6 +27,19 @@ class ReviewTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unbound"):
             review_ledger.audit(rules)
 
+    def test_supplemental_comparisons_cannot_replace_or_lose_decisions(self):
+        rules = contract.rulebook()
+        data = json.loads((sources.SPEC / "reviews.json").read_text())
+        extra = data["supplemental"]
+        self.assertEqual(review_ledger.audit(rules, data)["supplemental"], extra)
+        extra["api.required"] = data["decisions"]["api.required"]
+        with self.assertRaisesRegex(ValueError, "supplemental"):
+            review_ledger.audit(rules, data)
+        extra.pop("api.required")
+        extra.pop("qe.delete_unsupported")
+        with self.assertRaisesRegex(ValueError, "unbound"):
+            review_ledger.audit(rules, data)
+
     def test_comparisons_need_their_paired_obligation(self):
         rules = contract.rulebook()
         plan = contract.compile_plans("stable")[0]

@@ -19,7 +19,12 @@ def audit(rules, ledger=None):
     decisions = ledger["decisions"]
     if set(initial) - outstanding != decisions.keys():
         raise ValueError("every closed question needs exactly one decision")
-    for key, decision in decisions.items():
+    supplemental = ledger.get("supplemental", {})
+    if (set(supplemental).intersection(initial) or set(supplemental) - rules.keys()
+            or any("publishedAgainst" not in rules[key] for key in supplemental)):
+        raise ValueError("supplemental decisions must identify new published comparisons")
+    resolved = {**decisions, **supplemental}
+    for key, decision in resolved.items():
         links = decision.get("related", [])
         if (decision.get("kind") not in DECISIONS or not decision.get("reason", "").strip()
                 or set(links) - rules.keys() or key in links or len(links) != len(set(links))):
@@ -30,8 +35,8 @@ def audit(rules, ledger=None):
     for key, rule in rules.items():
         if "publishedAgainst" in rule:
             anchor = rule["publishedAgainst"]
-            linked = (anchor in decisions.get(key, {}).get("related", [])
-                      or key in decisions.get(anchor, {}).get("related", []))
+            linked = (anchor in resolved.get(key, {}).get("related", [])
+                      or key in resolved.get(anchor, {}).get("related", []))
             if (not linked or anchor not in rules or anchor in outstanding or "publishedAgainst" in rules[anchor]
                     or rule["layer"] not in ("client", "server") or rules[anchor]["layer"] != rule["layer"]
                     or "witness" in rule or "witness" in rules[anchor]
@@ -39,7 +44,8 @@ def audit(rules, ledger=None):
                 raise ValueError(f"unbound published comparison {key}")
     return {"opened": len(initial), "remaining": sorted(set(initial) & outstanding),
             "additional": sorted(outstanding - set(initial)), "decisions": decisions,
-            "byKind": dict(Counter(row["kind"] for row in decisions.values()))}
+            "byKind": dict(Counter(row["kind"] for row in decisions.values())),
+            "supplemental": supplemental}
 
 
 def split(observations, rules):

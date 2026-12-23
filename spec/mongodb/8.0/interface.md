@@ -7843,6 +7843,31 @@ collections. In both branches drop state before owner and repeat the
 drop. Verify the empty catalog each time. These derived cases do not
 claim execution of the gated unified test.
 
+For [plain field reads and writes](mongo80/encrypted_crud.py), put
+`encryptionInformation` on the command or the single namespace entry
+for a bulk. Supply the map by itself or with version one and an explicit
+false recursion flag. Use the ordinary state transition for fields
+outside the declared encrypted path. Verify all resulting documents
+and both empty state collections. Reject a missing schema, unknown
+member or string recursion flag before executing the operation.
+An omitted encrypted field is legal. Storing plaintext at its path
+produces item error 121. Check immediate reuse of that primary key.
+
+Apply the [8.0 restrictions](https://www.mongodb.com/docs/v8.0/core/queryable-encryption/reference/supported-operations/)
+to this envelope. Require a preimage for a successful findAndModify
+and a separate read of the changed document. Reject a projection or
+postimage. Reject a multi-update and a two-namespace bulk. Check the
+unaffected namespace as well.
+
+Keep a separate [scope decision](reviews.json) for multi-delete.
+The supported operations table covers encryption-capable drivers.
+Check the stronger reading that the wire request itself must fail.
+In parallel apply the raw
+[limit-zero declaration](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/ops/write_ops.idl#L327-L341)
+to two ordinary documents. Require the exact deleted count and read
+all three collections. A successful raw command supplies no evidence
+that encrypted multi-delete is supported.
+
 The fixture contains no key material or encrypted values. Automatic
 and explicit encryption, encrypted queries and compaction of nonempty
 encrypted state need separate evidence.

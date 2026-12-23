@@ -121,6 +121,15 @@
     "view.single_accept",
     "window.covariance_single"
   ],
+  "supplemental": {
+    "qe.delete_unsupported": {
+      "kind": "profile",
+      "reason": "The supported operations table describes drivers using encryption. Check the stronger reading that an unsupported multi-delete also fails on the wire. Independently apply the release limit-zero declaration to unencrypted records and verify the count and both state collections. This does not assert support for encrypted multi-delete.",
+      "related": [
+        "qe.delete_raw"
+      ]
+    }
+  },
   "decisions": {
     "api.required": {
       "kind": "release",

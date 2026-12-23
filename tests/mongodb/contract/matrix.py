@@ -227,11 +227,12 @@ def markdown(report):
            f"{len(audit['additional'])} new questions are open. A decision identifies the applicable "
            "rule. Its live result is recorded separately.")
     yield ""
+    decisions = {**audit["decisions"], **audit["supplemental"]}
     for key, record in sorted(report["publishedChecks"].items()):
-        question = key if key in audit["decisions"] else record["against"]
+        question = key if key in decisions else record["against"]
         unit = "check" if record["witnesses"] == 1 else "checks"
         yield (f"- `{key}` has {record['witnesses']} independent public {unit} alongside "
-               f"`{record['against']}`. {audit['decisions'][question]['reason']}")
+               f"`{record['against']}`. {decisions[question]['reason']}")
     for key, review in sorted(report["sourceReviews"].items()):
         unit = "check" if review["witnesses"] == 1 else "checks"
         yield f"- `{key}` has {review['witnesses']} {unit} under review. {review['reason']}"

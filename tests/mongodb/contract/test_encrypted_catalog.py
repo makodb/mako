@@ -1,10 +1,35 @@
 import unittest
 
 from mongo80 import encrypted_catalog as qe
+from mongo80 import encrypted_crud
 from mongo80.terms import Long, Violation, check
 
 
 class EncryptedDeclarations(unittest.TestCase):
+    def test_plain_field_operations_have_one_schema_at_the_declared_level(self):
+        for verb in encrypted_crud.VERBS:
+            for variant in ("explicit", "default", "missing", "type", "unknown"):
+                plan = encrypted_crud.history(verb, variant)
+                step, after, esc, ecoc = plan.steps[-4:]
+                self.assertEqual((step.command, after.command), (verb, "find"))
+                self.assertEqual([e.request["find"] for e in (esc, ecoc)], [qe.ESC, qe.ECOC])
+                cmd = step.request
+                if verb == "bulkWrite":
+                    self.assertNotIn("encryptionInformation", cmd)
+                    cmd, = cmd["nsInfo"]
+                info = cmd["encryptionInformation"]
+                if variant != "missing":
+                    self.assertEqual(list(info["schema"]), [after.request["$db"] + "." + qe.RECORDS])
+                self.assertEqual("type" in info, variant in ("explicit", "missing"))
+                if variant == "explicit":
+                    self.assertIs(info["crudProcessed"], False)
+                if variant in ("missing", "type", "unknown"):
+                    check(step.expect, {"ok": 0, "code": 14, "errmsg": "bad schema"}, {})
+                    with self.assertRaises(Violation):
+                        check(step.expect, {"ok": 1, "writeErrors": [{"code": 14}]}, {})
+                    rows = after.expect.fields["cursor"].fields["firstBatch"]
+                    check(rows, [{"_id": 1, "score": 3}, {"_id": 2, "score": 4}], {})
+
     def test_driver_lifecycle_checks_order_owner_and_cleanup(self):
         for program in qe.clients():
             initial, create, *rest = program.steps
@@ -31,6 +56,36 @@ class EncryptedDeclarations(unittest.TestCase):
                 check(event["command"], command, {})
                 with self.assertRaises(Violation):
                     check(event["command"], {**command, **create.request["opts"]}, {})
+
+    def test_unsupported_multi_delete_and_raw_limit_zero_are_independent(self):
+        h = encrypted_crud.restricted("multi_delete")
+        step, read = h.steps[-4:-2]
+        self.assertEqual(step.review.rule, "qe.delete_unsupported")
+        success = {"ok": 1, "n": 2}
+        check(step.expect, success, {})
+        with self.assertRaises(Violation):
+            check(step.review.expect, success, {})
+        failure = {"ok": 0, "code": 2, "errmsg": "multi"}
+        check(step.review.expect, failure, {})
+        with self.assertRaises(Violation):
+            check(step.expect, failure, {})
+        check(read.expect.fields["cursor"].fields["firstBatch"], [], {})
+
+    def test_modified_postimage_is_checked_separately_from_allowed_preimage(self):
+        valid = encrypted_crud.history("findAndModify", "explicit")
+        step, read = valid.steps[-4:-2]
+        self.assertIs(step.request["new"], False)
+        check(step.expect.fields["value"], {"_id": 1, "score": 3}, {})
+        rows = read.expect.fields["cursor"].fields["firstBatch"]
+        check(rows, [{"_id": 1, "score": 4}, {"_id": 2, "score": 4}], {})
+        for option, label in (("new", "postimage"), ("fields", "projection")):
+            invalid = encrypted_crud.restricted(label)
+            bad, read = invalid.steps[-4:-2]
+            self.assertTrue(bad.request[option])
+            with self.assertRaises(Violation):
+                check(bad.expect, {"ok": 1, "value": {"_id": 1, "score": 4}}, {})
+            rows = read.expect.fields["cursor"].fields["firstBatch"]
+            check(rows, [{"_id": 1, "score": 3}, {"_id": 2, "score": 4}], {})
 
     def test_single_query_with_exact_range_parameters(self):
         for array in (False, True):

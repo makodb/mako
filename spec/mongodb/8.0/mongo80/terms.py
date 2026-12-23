@@ -1264,7 +1264,7 @@ def check(pattern: Any, value: Any, bindings: dict, path="reply"):
 @dataclass(frozen=True)
 class SourceReview:
     rule: str
-    expect: Contains
+    expect: Contains | OneOf
 
 
 @dataclass(frozen=True)
