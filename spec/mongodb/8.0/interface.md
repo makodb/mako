@@ -8349,6 +8349,25 @@ reads through a dependent view. Dropping a leaf view leaves the source
 intact. Full listings expose the source, pipeline and read-only status.
 Check reads and catalog membership after a durable restart.
 
+Use the [aggregation command index](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/interface/)
+to check one population with four operations. The view admits rows
+with nonnegative value. The caller selects a positive group key.
+On the base collection combine both predicates. Each match contributes
+one to the count and one value to the sum for its key. Require
+`distinct` to return every matching key exactly once. Require one
+group per key with its count and sum, ordered by key after sorting.
+On the collection, inline map-reduce must return the same key and
+sum pairs in any order. Calculate all expected replies in advance.
+
+The [paired histories](mongo80/view_cases.py) begin with four matches
+across three keys. Move a negative value to zero, move one key to
+zero and make another value negative. The view and base queries now
+select three records across two keys. After deleting the positive
+keys, require empty distinct, aggregate and inline results and exact
+zero counts even though one record remains. Read the base in primary
+key order after each round. Exercise the same transitions through
+the C driver's simple command interface in another database.
+
 An omitted view collation uses binary comparison even over a collection
 with a non-simple default. A view over a view must have the same
 collation, and reads cannot override it. A forbidden output stage

@@ -196,6 +196,8 @@ def sources_by_role():
     for ref in sources.rows("references"):
         item = items.setdefault((ref["role"], ref["symbol"]), {"declaration": None, "page": None})
         item["references"] = ref["references"]
+        if "stageDescription" in ref:
+            item["stageDescription"] = ref["stageDescription"]
     return items
 
 
@@ -214,10 +216,24 @@ def commands(step):
         yield event["name"], event["command"], "optionalC" if optional else "requiredC"
 
 
-def collect(plans, citations):
+def cites(evidence, source):
+    """Match the pinned line within an explicit citation on the same rule."""
+    page, line = source.rsplit("#L", 1)
+    for span in evidence:
+        path, lines = span.rsplit("#L", 1)
+        if path == page:
+            start, _, end = lines.partition("-L")
+            if int(start) <= int(line) <= int(end or start):
+                return True
+    return False
+
+
+def collect(plans, citations, rules):
     by_role = sources_by_role()
     for key, row in by_role.items():
         row.update(occurrences=Counter(), profiles=Counter(), examples={}, citedOnStep=Counter())
+        if "stageDescription" in row:
+            row["stageCitations"] = Counter()
     for plan in plans:
         for index, step in enumerate(plan.steps, 1):
             for name, body, category in commands(step):
@@ -231,4 +247,9 @@ def collect(plans, citations):
                     for rule in step.rules:
                         if rule in citations.get(row["page"], ()):
                             row["citedOnStep"][rule] += 1
+                        if "stageDescription" in row:
+                            refs = rules[rule]["evidence"]
+                            if (cites(refs, row["stageDescription"]["source"])
+                                    and any(cites(refs, source) for source in row["references"])):
+                                row["stageCitations"][rule] += 1
     return {role + " " + name: row for (role, name), row in sorted(by_role.items())}

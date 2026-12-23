@@ -132,3 +132,47 @@ class ViewTests(unittest.TestCase):
         self.assertEqual(grouped.expect.fields["rows"], [{"_id": 1, "total": 90}])
         self.assertEqual(last.expect.fields["rows"][0], {"_id": 1, "score": 50})
         self.assertNotEqual(write.request["collection"], last.request["collection"])
+
+
+class SummaryCommands(unittest.TestCase):
+    def test_joint_population_recomputed_on_collection_and_view(self):
+        from mongo80.view_cases import summary
+
+        plan = summary()
+        expected = ([(1, 1, 5), (2, 2, 11), (3, 1, 9)], [(1, 2, 5), (2, 1, 4)], [])
+        for first, groups in zip((2, 11, 20), expected, strict=True):
+            program = plan.steps[first:first + 8]
+            self.assertEqual([s.command for s in program],
+                             ["count", "distinct", "aggregate"] * 2 + ["mapReduce", "find"])
+            total = sum(n for _, n, _ in groups)
+            keys = [k for k, _, _ in groups]
+            values = [{"_id": k, "n": n, "value": v} for k, n, v in groups]
+            for offset, name in ((0, "base"), (3, "eligible")):
+                count, distinct, group = program[offset:offset + 3]
+                self.assertEqual(count.request["count"], name)
+                check(count.expect, {"ok": 1, "n": total}, {})
+                check(distinct.expect, {"ok": 1, "values": list(reversed(keys))}, {})
+                check(batch(group), values, {})
+                with self.assertRaises(Violation):
+                    check(count.expect, {"ok": 1, "n": len(groups) + (not groups)}, {})
+                with self.assertRaises(Violation):
+                    check(distinct.expect, {"ok": 1, "values": keys + [1]}, {})
+                with self.assertRaises(Violation):
+                    check(batch(group), values + [{"_id": 0, "n": 1, "value": 9}], {})
+            rows = [{"_id": k, "value": float(v)} for k, _, v in reversed(groups)]
+            check(program[6].expect, {"ok": 1, "results": rows}, {})
+            with self.assertRaises(Violation):
+                check(program[6].expect, {"ok": 1, "results": rows + [{"_id": 1, "value": 0}]}, {})
+        self.assertEqual(batch(plan.steps[-1]), [{"_id": 4, "g": 0, "v": 9}])
+
+    def test_client_events_cover_every_transition_and_observation(self):
+        from mongo80.view_cases import summary
+
+        client = summary(client=True)
+        self.assertEqual(len(client.steps), 28)
+        for step in client.steps:
+            event, = step.expect.fields["events"]
+            self.assertEqual(event["name"], step.command)
+            self.assertEqual(event["database"], "catalog_views_summary_client")
+            self.assertEqual(event["command"].fields, step.request["command"])
+            self.assertIn("reply", step.expect.fields)

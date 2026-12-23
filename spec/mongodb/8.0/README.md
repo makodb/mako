@@ -936,6 +936,18 @@ representative history and one-based step per outcome, the source
 declaration, typed references and rule citations on the same step.
 `coverage --details` includes the whole table under `operatorUsage`.
 
+The [aggregation stage index](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/extracts-agg-stages.yaml#L253-L280)
+lists three search stages without corresponding pipeline directives.
+Keep their declarations empty. For each one, `stageDescription` records
+the sentence that calls it a stage. `stageCitations` requires a rule
+on that input to cite both this sentence and the typed index entry.
+Preserve the separate expression directive for `$vectorSearch` with a
+rejection test. The aggregation interface page indexes four commands
+tested [together](interface.md#standard-views). The [Atlas logging
+instructions](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/queryStats/toggle-logging/)
+describe a deployment setting with no operator input or server
+command of their own.
+
 The [syntax walk](../../../tests/mongodb/contract/operator_usage.py)
 reads contract inputs and required or optional command-started events.
 It counts a role at most once per input even if it appears many times.

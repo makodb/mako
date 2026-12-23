@@ -206,8 +206,8 @@
 {"role": "pipeline", "symbol": "$replaceRoot", "references": ["manual/includes/extracts-agg-stages.yaml#L139", "manual/includes/extracts-agg-stages.yaml#L148", "manual/includes/extracts-agg-stages.yaml#L159", "manual/includes/list-update-agg-stages.rst#L5"], "page": "aggregation/replaceRoot.txt"}
 {"role": "pipeline", "symbol": "$replaceWith", "references": ["manual/includes/extracts-agg-stages.yaml#L147", "manual/includes/extracts-agg-stages.yaml#L150", "manual/includes/extracts-agg-stages.yaml#L158", "manual/includes/list-update-agg-stages.rst#L5"], "page": "aggregation/replaceWith.txt"}
 {"role": "pipeline", "symbol": "$sample", "references": ["manual/includes/extracts-agg-stages.yaml#L161"], "page": "aggregation/sample.txt"}
-{"role": "pipeline", "symbol": "$search", "references": ["manual/includes/extracts-agg-stages.yaml#L253"], "page": null}
-{"role": "pipeline", "symbol": "$searchMeta", "references": ["manual/includes/extracts-agg-stages.yaml#L262"], "page": null}
+{"role": "pipeline", "symbol": "$search", "references": ["manual/includes/extracts-agg-stages.yaml#L253"], "page": null, "stageDescription": {"page": "aggregation/search.txt", "source": "manual/reference/operator/aggregation/search.txt#L10"}}
+{"role": "pipeline", "symbol": "$searchMeta", "references": ["manual/includes/extracts-agg-stages.yaml#L262"], "page": null, "stageDescription": {"page": "aggregation/searchMeta.txt", "source": "manual/reference/operator/aggregation/searchMeta.txt#L25"}}
 {"role": "pipeline", "symbol": "$set", "references": ["manual/includes/extracts-agg-stages.yaml#L166", "manual/includes/extracts-agg-stages.yaml#L169", "manual/includes/extracts-agg-stages.yaml#L174", "manual/includes/extracts-agg-stages.yaml#L24", "manual/includes/list-update-agg-stages.rst#L1"], "page": "aggregation/set.txt"}
 {"role": "pipeline", "symbol": "$setWindowFields", "references": ["manual/includes/extracts-agg-stages.yaml#L176", "manual/reference/mql/expressions.txt#L161", "manual/reference/mql/window-functions.txt#L10"], "page": "aggregation/setWindowFields.txt"}
 {"role": "pipeline", "symbol": "$shardedDataDistribution", "references": ["manual/includes/extracts-agg-stages.yaml#L364"], "page": "aggregation/shardedDataDistribution.txt"}
@@ -217,7 +217,7 @@
 {"role": "pipeline", "symbol": "$unionWith", "references": ["manual/includes/extracts-agg-stages.yaml#L203"], "page": "aggregation/unionWith.txt"}
 {"role": "pipeline", "symbol": "$unset", "references": ["manual/includes/extracts-agg-stages.yaml#L128", "manual/includes/extracts-agg-stages.yaml#L209", "manual/includes/extracts-agg-stages.yaml#L213", "manual/includes/list-update-agg-stages.rst#L3"], "page": "aggregation/unset.txt"}
 {"role": "pipeline", "symbol": "$unwind", "references": ["manual/includes/extracts-agg-stages.yaml#L216"], "page": "aggregation/unwind.txt"}
-{"role": "pipeline", "symbol": "$vectorSearch", "references": ["manual/includes/extracts-agg-stages.yaml#L271"], "page": null}
+{"role": "pipeline", "symbol": "$vectorSearch", "references": ["manual/includes/extracts-agg-stages.yaml#L271"], "page": null, "stageDescription": {"page": "aggregation/vectorSearch.txt", "source": "manual/reference/operator/aggregation/vectorSearch.txt#L15"}}
 {"role": "projection", "symbol": "$", "references": ["manual/reference/mql/projection.txt#L27"], "page": "projection/positional.txt"}
 {"role": "projection", "symbol": "$elemMatch", "references": ["manual/reference/mql/projection.txt#L30", "manual/reference/mql/projection.txt#L31"], "page": "projection/elemMatch.txt"}
 {"role": "projection", "symbol": "$slice", "references": ["manual/reference/mql/projection.txt#L36"], "page": "projection/slice.txt"}

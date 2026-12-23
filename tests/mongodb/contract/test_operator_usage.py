@@ -77,3 +77,35 @@ class OperatorUsageTests(unittest.TestCase):
                 self.assertTrue(any(c == category and name == item["command"] and
                                     tuple(label.split()) in set(usage.command(name, data))
                                     for name, data, c in usage.commands(step)), label)
+
+
+class StageEvidence(unittest.TestCase):
+    def test_description_is_extra_evidence_without_a_new_declaration(self):
+        rows = contract.coverage(details=True)["operatorUsage"]
+        extra = {k: v for k, v in rows.items() if v.get("stageCitations")}
+        self.assertEqual(set(extra), {"pipeline $search", "pipeline $searchMeta", "pipeline $vectorSearch"})
+        for name, row in extra.items():
+            self.assertIsNone(row["declaration"])
+            self.assertIsNone(row["page"])
+            self.assertFalse(row["citedOnStep"])
+            self.assertEqual(row["stageDescription"]["page"], "aggregation/" + name.split("$")[1] + ".txt")
+        self.assertNotIn("stageDescription", rows["expression $vectorSearch"])
+
+    def test_both_citations_must_belong_to_the_rule_on_the_matching_step(self):
+        from mongo80 import search_service
+        import sources
+
+        rules = contract.rulebook()
+        vector = search_service.vector()
+        refs = rules["searchpeer.vector"]["evidence"]
+        source = usage.sources_by_role()["pipeline", "$vectorSearch"]["stageDescription"]["source"]
+        self.assertTrue(usage.cites(refs, source))
+        for line in (source, "manual/includes/extracts-agg-stages.yaml#L271"):
+            narrowed = [ref for ref in refs if not usage.cites([ref], line)]
+            changed = {**rules, "searchpeer.vector": {"evidence": narrowed}}
+            item = usage.collect([vector], {}, changed)["pipeline $vectorSearch"]
+            self.assertFalse(item["stageCitations"])
+            self.assertTrue(item["occurrences"]["ok"])
+        with self.assertRaisesRegex(ValueError, "stage description"):
+            sources.stage_description({"manual/reference/operator/aggregation/search.txt":
+                                       "See the ``$search`` aggregation pipeline stage."}, "$search")

@@ -8809,6 +8809,24 @@ new controlled cases passed. The full `failpoints` selection passed
 the insert took 79,729,717 ns, short of the specified minimums.
 All later steps ran. Required release reply paths reached 398/512.
 
+**Aggregation command index and stage evidence** (`0b32f3e8cd7559d5`,
+5,894 histories). For each of three data states predict the count,
+distinct key set, grouped counts and sums on a collection and its
+filtered view. Require the same key and sum pairs in inline map-reduce
+on the collection. Exercise the program through raw requests and
+simple C commands. Distinguish the three hosted search stages
+described in prose from the 44 stages with a pipeline declaration.
+Require both the typed reference line and the descriptive sentence
+on one rule at a step using that stage. Leave the vector expression
+rejection visible. The only remaining uncited page describes an
+Atlas settings procedure.
+
+Both seeds agreed. All 2,189 offline tests passed. MongoDB Community
+8.0.38 passed 12/12 histories and 205/205 steps in `views`, 11/11
+and 74/74 in `search-service` and 11/11 and 34/34 in `search-stages`.
+The separate `view.single_accept` and `view.natural` checks still
+disagreed. Search service checks use a local scripted peer.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

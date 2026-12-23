@@ -486,7 +486,9 @@ def markdown(report):
            "symbol per raw request or required C command event. **OK** counts forms with at least one "
            "required successful command envelope, excluding explicit item errors. "
            "**C event** includes required started events on failure paths. "
-           "**Linked** requires an occurrence and a rule citing its declaration page on the same step. "
+           "**Declared** requires an occurrence and a rule citing its declaration page on the same step. "
+           "**Stage text** counts only roles without a pipeline declaration where a rule on that step "
+           "cites both the typed reference and the description of the stage on its page. "
            "No count implies a successful run or complete semantics.")
     yield ""
     roles = defaultdict(Counter)
@@ -499,10 +501,12 @@ def markdown(report):
         counts["ok"] += bool(events.get("ok"))
         counts["c"] += bool(events.get("requiredC"))
         counts["linked"] += bool(row["citedOnStep"])
+        counts["text"] += bool(row.get("stageCitations"))
         if not events.get("ok"):
             missing.append(label)
-    yield from table(["Role", "Forms", "OK", "C event", "Linked"],
-                     ([name, c["total"], c["ok"], c["c"], c["linked"]] for name, c in sorted(roles.items())))
+    yield from table(["Role", "Forms", "OK", "C event", "Declared", "Stage text"],
+                     ([name, c["total"], c["ok"], c["c"], c["linked"], c["text"]]
+                      for name, c in sorted(roles.items())))
     if missing:
         yield "Forms without a required successful raw example include " + ", ".join(f"`{x}`" for x in missing) + "."
         yield ""
@@ -513,7 +517,9 @@ def markdown(report):
     yield "### Operator notices and uncited pages"
     yield ""
     yield ("Include every page with a scope or deprecation notice and every page lacking rule evidence. "
-           "A source notice never contributes a witness. A missing notice leaves the scope open.")
+           "A source notice never contributes a witness. The aggregation interface page indexes four "
+           "commands. The queryStats logging page describes an Atlas settings procedure and supplies "
+           "no database command or operator.")
     yield ""
     notices = info["operatorNotices"]
     yield from table(["Page", "Notice", "Citing rules"],

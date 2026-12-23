@@ -3323,7 +3323,7 @@ def coverage(details=False, command=None):
         result["declarations"] = declarations
         result["matrix"] = matrix.collect(plans, entries, result["driverLocal"])
         result["inconsistencies"] = sources.rows("inconsistencies")
-        result["operatorUsage"] = operator_usage.collect(plans, operators)
+        result["operatorUsage"] = operator_usage.collect(plans, operators, registry)
         result["fields"] = entries
         result["operatorSources"] = operators
         result["driverOptionOccurrences"] = ledger.driver_options(plans)

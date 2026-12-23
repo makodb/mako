@@ -1,6 +1,8 @@
 """Live materialization, chain, write and recovery histories for standard views."""
 
-from .client import Call, Client, ClientHistory, event
+from dataclasses import replace
+
+from .client import Call, Client, ClientHistory, event, simple_commands
 from .collation_cases import french, restaurants, SELECT, SIMPLE
 from .terms import Contains, Kind
 from .views import Views
@@ -129,7 +131,54 @@ def arrays():
     return v.finish()
 
 
+def aggregate_summary(v):
+    """Count, key set and grouped sums for one projected population."""
+    from . import map_reduce
+    from .terms import Bag, ok
+
+    population = {"v": {"$gte": 0}, "g": {"$gte": 1}}
+    query = {"g": {"$gte": 1}}
+    for name, predicate in (("base", population), ("eligible", query)):
+        for request in ({"count": name, "query": predicate},
+                        {"distinct": name, "key": "g", "query": predicate},
+                        {"aggregate": name, "cursor": {}, "pipeline": [
+                            {"$match": predicate},
+                            {"$group": {"_id": "$g", "n": {"$sum": 1}, "value": {"$sum": "$v"}}},
+                            {"$sort": {"_id": 1}}]}):
+            if name == "base":
+                v.issue(name, request)
+            else:
+                v.read(request)
+            last = v.steps[-1]
+            v.steps[-1] = replace(last, rules=(*last.rules, "summary.commands"))
+    cmd = map_reduce.command("base", map_reduce.INLINE, query=population)
+    keys = {"map.functions", "map.inline", "summary.commands"}
+    totals = map_reduce.totals(v.rows("base"), cmd, keys)
+    rows = Bag([map_reduce.document(k, value) for k, value in sorted(totals.items())])
+    v.step(cmd, ok(results=rows), *sorted(keys))
+    v.issue("base", read("base"))
+
+
+def summary(*, client=False):
+    from . import map_reduce
+
+    v = Views("summary_client" if client else "summary")
+    v.issue("base", {"insert": "base", "documents": map_reduce.input_rows()})
+    v.define("eligible", "base", [{"$match": {"v": {"$gte": 0}}}])
+    aggregate_summary(v)
+    v.issue("base", {"update": "base", "updates": [
+        {"q": {"_id": 3}, "u": {"$set": {"v": 0}}},
+        {"q": {"_id": 4}, "u": {"$set": {"g": 0}}},
+        {"q": {"_id": 5}, "u": {"$set": {"v": -1}}}]})
+    aggregate_summary(v)
+    v.issue("base", {"delete": "base", "deletes": [{"q": {"g": {"$gte": 1}}, "limit": 0}]})
+    aggregate_summary(v)
+    plan = v.finish()
+    return simple_commands(plan.name, "client.summary", plan.steps) if client else plan
+
+
 def histories():
+    yield summary()
     yield lifecycle()
     yield chain()
     yield readonly()
@@ -165,6 +214,7 @@ def client_create(v, name, source, pipeline):
 
 
 def clients():
+    yield summary(client=True)
     source = Client("view_base")
     dest = Client("view_scores")
     v = Views("client")

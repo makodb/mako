@@ -516,6 +516,21 @@ def operator_rows(docs):
         yield {"page": key, "declarations": declarations, **({"notices": notices} if notices else {})}
 
 
+def stage_description(docs, name):
+    """A stage cited in the index can lack a pipeline directive on its own page."""
+    if name not in ("$search", "$searchMeta", "$vectorSearch"):
+        return None
+    page = "aggregation/" + name[1:] + ".txt"
+    source = operator_path(page)
+    text = docs.get(source, "")
+    marker = "``" + name + "`` aggregation pipeline stage"
+    prefix = marker + " performs " if name == "$search" else "The " + marker + " is only available"
+    lines = [n for n, line in enumerate(text.splitlines(), 1) if line.lstrip().startswith(prefix)]
+    if len(lines) != 1:
+        raise ValueError(f"review aggregation stage description for {name}")
+    return {"page": page, "source": source + "#L" + str(lines[0])}
+
+
 def operator_references(docs, operators):
     """Cross-check explicit roles from MQL indexes and their shared tables."""
     pages = {(role, name): op["page"] for op in operators for role, name, _ in op["declarations"]}
@@ -534,7 +549,10 @@ def operator_references(docs, operators):
                 name = raw.replace(r"\<", "<").replace(r"\>", ">")
                 refs.setdefault((role, name), set()).add(f"{source}#L{line}")
     for key, locations in sorted(refs.items()):
-        yield {"role": key[0], "symbol": key[1], "references": sorted(locations), "page": pages.get(key)}
+        entry = {"role": key[0], "symbol": key[1], "references": sorted(locations), "page": pages.get(key)}
+        if key[0] == "pipeline" and key not in pages and (description := stage_description(docs, key[1])):
+            entry["stageDescription"] = description
+        yield entry
 
 
 def option_rows(root):
