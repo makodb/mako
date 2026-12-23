@@ -247,6 +247,17 @@ def markdown(report):
                f"{counts.get('other', 0)} occur only on other outcomes and {counts.get('unmentioned', 0)} "
                "lack explicit checks.")
         yield ""
+    manual = release["manualResults"]
+    yield (f"The {manual['rows']} manual result rows refer to {sum(manual.values()) - manual['rows']} "
+           f"reply paths. Of these, {manual.get('required', 0)} are required on success, "
+           f"{manual.get('conditional', 0)} have conditional positive checks, "
+           f"{manual.get('forbidden', 0)} have omission checks only on success, "
+           f"{manual.get('pending', 0)} have checks on intermediate polls, "
+           f"{manual.get('other', 0)} have other outcomes only and {manual.get('unmentioned', 0)} lack checks. "
+           "See `fields[].replyBindings` for the wire command, full path and example steps. Both lock "
+           "queues and both replica set clocks have separate entries. Cleanup progress in the removeShard "
+           "table belongs to transitionToDedicatedConfigServer.")
+    yield ""
     yield ("These counts track named predicates in primary OP_MSG replies. An optional field, a "
            "possible alternative or an element of a possibly empty array gives no required-field "
            "credit. Children of an excluded field have no observations of their own. "

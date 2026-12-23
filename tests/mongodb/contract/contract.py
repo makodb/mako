@@ -150,7 +150,7 @@ from mongo80.bulk import histories as bulk_histories
 from mongo80.bulk_client import histories as bulk_client_histories
 from mongo80.aggregate_cases import histories as aggregate_histories
 from mongo80.atomic_client import histories as atomic_client_histories
-from mongo80 import api_continuations, api_exclusions
+from mongo80 import api_continuations, api_exclusions, result_cases
 from mongo80.stable import histories as stable_histories
 from mongo80 import capped, configured, database_hash, diagnostics, explain, logging, metadata, profiling, range_size
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
@@ -566,7 +566,7 @@ def replica_restarts():
 @cache
 def cluster_maintenance():
     return (routing_admin.registration(), routing_admin.dedicated(), owners.bootstrap(),
-            migration_fields.destination(), api_exclusions.cluster(),
+            migration_fields.destination(), api_exclusions.cluster(), result_cases.occupied(),
             command_aliases.remove(),
             owners.drain(), owners.drain(paused=True), *dedicated.histories(), *dedicated.recovery(),
             *dedicated_load.histories(), *dedicated_load.recovery(),
@@ -584,7 +584,7 @@ def paired_schedules(layer):
     if layer == "wire":
         return (*owners.histories(), owners.recovery(), *dedicated.histories(), *dedicated.recovery(),
                 concern_options.primary(pair=True), collection_move.move(cancel=True, admission=True),
-                api_exclusions.cluster(), api_exclusions.primary(),
+                api_exclusions.cluster(), api_exclusions.primary(), *result_cases.paired(),
                 *dedicated_load.histories(), *dedicated_load.recovery(),
                 *dedicated_ranges.histories(), *dedicated_ranges.recovery(),
                 *dedicated_auto.histories(), *dedicated_auto.recovery(),
@@ -1284,7 +1284,7 @@ def validate(plans, rules, layer="wire"):
             if analysis_cases is None:
                 options = (analysis_command.clients() if layer == "client" else
                            (*shard_analysis.histories(), *analysis_command.histories(), *analysis_workload.histories(),
-                            operational_options.analysis()))
+                            operational_options.analysis(), result_cases.analysis()))
                 analysis_cases = {p.name: p for p in options}
             allowed = analysis_cases.get(plan.name)
             if (plan != allowed or contract_export.canonical(contract_export.term(plan)) !=
@@ -1460,7 +1460,8 @@ def validate(plans, rules, layer="wire"):
         # Only interrupt the write started by this exact private schedule.
         # No literal IDs, early handle references, or arbitrary kill requests.
         if any(s.command == "killOp" or "interrupt.observe" in s.rules for s in plan.steps):
-            if layer != "wire" or plan not in (interrupt.interrupted(), operational_options.cancel()):
+            if layer != "wire" or plan not in (interrupt.interrupted(), operational_options.cancel(),
+                                               result_cases.queues()):
                 raise ValueError("invalid private interruption schedule")
         elif any("quorum.observe" in s.rules or "quorum.change" in s.rules for s in plan.steps):
             if layer != "wire" or plan not in (*live_quorum.histories(), replica_options.quorum()):
@@ -2235,6 +2236,8 @@ def _suites():
     api_exclusion_wire = list(api_exclusions.histories(sources.rows("commands"), stable_list,
                                                       sources.rows("declarations")))
     plans.extend(api_exclusion_wire)
+    reply_fields = result_cases.histories()
+    plans.extend(reply_fields)
     split_owners = partitions.histories()
     plans.extend(split_owners)
     index_diagnostics = metadata_indexes.histories()
@@ -3082,6 +3085,7 @@ def _suites():
             admission.SUITE: admission_wire,
             operational_options.SUITE: operational_wire,
             api_exclusions.SUITE: api_exclusion_wire,
+            result_cases.SUITE: reply_fields,
             api_continuations.SUITE: continuations,
             api_continuations.COMMANDS: [*strict_commands, certificate_users.versioned(), *concern_rejections_wire],
             "replica": rs + [shape_restart, *log_restarts, parameter_restart]

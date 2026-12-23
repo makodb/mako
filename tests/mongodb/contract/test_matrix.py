@@ -30,8 +30,13 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual((stats["listed"], stats["listedChecked"]), (26, 26))
         self.assertEqual((stats["additional"], stats["additionalChecked"]), (1, 1))
         self.assertEqual(stats["outside"], 131)
-        self.assertGreaterEqual(stats["outsideChecked"], 76)
+        self.assertGreaterEqual(stats["outsideChecked"], 128)
         checks = {k: v["strictAPI"] for k, v in report["fields"].items() if not v["removed"]}
+        audit = {"getAuditConfig", "setAuditConfig", "logApplicationMessage"}
+        self.assertEqual({k for k, v in checks.items() if not v["checked"]}, audit)
+        concerns = {k: report["fields"][k]["writeConcern"] for k in checks}
+        self.assertEqual({k for k, v in concerns.items() if v["ordinary"]["decision"] == "unsupported"
+                          and not v["observations"].get("unsupported")}, audit)
         self.assertEqual({k for k, v in checks.items() if v["v1"] and not v["manual"]}, {"bulkWrite"})
         for cmd in ("create", "find", "aggregate", "bulkWrite"):
             self.assertEqual(checks[cmd]["required"], "success")
@@ -42,6 +47,32 @@ class MatrixTests(unittest.TestCase):
             self.assertEqual(checks[cmd]["required"], "strictError")
             self.assertTrue(checks[cmd]["checked"])
             self.assertGreater(checks[cmd]["examples"]["strictError"]["step"], 0)
+
+    def test_result_tables_follow_nested_scopes_and_cross_command_notes(self):
+        paths = {}
+        for name, command in self.report["fields"].items():
+            for field in command["fields"]:
+                if field["role"] == "result":
+                    self.assertTrue(field["evidence"])
+                    for check in field["replyBindings"]:
+                        key = (check["command"], check["path"])
+                        self.assertNotIn(key, paths)
+                        paths[key] = check["status"]
+                        if check["status"] == "required":
+                            self.assertGreater(check["examples"]["required"]["step"], 0)
+        totals = self.report["declarations"]["manualResults"]
+        self.assertEqual(totals["rows"], 138)
+        self.assertEqual(len(paths), 145)
+        self.assertEqual(dict(Counter(paths.values())), {k: v for k, v in totals.items() if k != "rows"})
+        self.assertEqual({k for k, v in paths.items() if v == "conditional"},
+                         {("lockInfo", f"lockInfo[].{q}[].convertMode") for q in ("pending", "granted")})
+        self.assertTrue(all(cmd == "replSetGetStatus" and key.startswith("initialSyncStatus.initialSyncAttempts[].")
+                            for (cmd, key), status in paths.items() if status == "unmentioned"))
+        for cmd, path in (("transitionToDedicatedConfigServer", "firstNonEmptyCollection"),
+                          ("replSetGetConfig", "$clusterTime"), ("bulkWrite", "cursor.firstBatch[].errmsg"),
+                          ("listCollections", "cursor.firstBatch[].idIndex"), ("listShards", "shards[].tags"),
+                          ("top", "totals.{namespace}.queries"), ("findAndModify", "lastErrorObject.upserted")):
+            self.assertEqual(paths[cmd, path], "required")
 
     def test_each_current_page_has_a_first_element_predicate(self):
         stats = self.report["declarations"]["firstArguments"]
@@ -126,7 +157,7 @@ class MatrixTests(unittest.TestCase):
         row = self.data["commands"]["analyzeShardKey"]
         self.assertEqual(row["helperCalls"], {"replica": 9, "standalone": 1})
         self.assertEqual(self.report["generated"]["shellCalls"], 10)
-        self.assertEqual(row["wire"], {"replica": 26, "router": 1, "standalone": 1})
+        self.assertEqual(row["wire"], {"replica": 26, "router": 1, "two-shards": 1, "standalone": 1})
         calls = [s for p in contract.compile_plans("operational-options") for s in p.steps
                  if s.command == "analyzeShardKey"]
         self.assertEqual([matrix.outcome(s.expect) for s in calls], ["error", "error", "ok"])

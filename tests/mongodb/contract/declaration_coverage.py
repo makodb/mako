@@ -6,6 +6,7 @@ from mongo80 import command_aliases, legacy_hello, prepared, replica, shard_anal
 from mongo80.terms import Bag, Bind, Contains, Elements, IfPresent, IndexSpecs, LastField, OneOf, OrderedDocument
 from mongo80.terms import Kind, LongFrequencies, Number
 import command_arguments
+import manual_results
 import matrix
 import release_idl
 import release_inputs
@@ -158,6 +159,12 @@ def mention(pattern, segments):
         return ABSENT
     if type(pattern) in (Contains, OrderedDocument, LastField):
         pattern = pattern.fields
+    if type(pattern) is dict and key == "{namespace}":
+        # A top namespace is one literal document key, including its dot.
+        # Count only fields of an explicitly named database and collection.
+        uses = {mention(value, segments[1:]) for name, value in pattern.items()
+                if type(name) is str and "." in name and all(name.split(".", 1))}
+        return next((k for k in (PRESENT, SOMETIMES, ABSENT) if k in uses), None)
     if type(pattern) is dict and key in pattern:
         return mention(pattern[key], segments[1:])
     return None
@@ -321,6 +328,7 @@ def crosswalk(plans, entries, *, handles, include_generic=True):
             "firstArguments": dict(sorted(arguments.items())),
             "writeConcern": dict(sorted(concerns.items())),
             "strictAPI": dict(sorted(strict.items())),
+            "manualResults": manual_results.bind(entries, requests, mention),
             "apiDisagreement": sorted(stable), "types": dict(Counter(t["kind"] for t in types.values())),
             "inputs": dict(sorted(paths.items())), "generic": dict(sorted(generic.items())),
             "inputDispositions": dict(sorted(limits.items())),

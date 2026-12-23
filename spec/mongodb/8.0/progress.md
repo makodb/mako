@@ -8513,6 +8513,24 @@ Both hash seeds emitted 1,850 matching documents. All 2,102 offline
 tests passed. MongoDB 8.0.38 passed 6/6 histories and 121/121 steps in
 `replica-options` and 1/1 and 24/24 in `member-discovery`.
 
+**Result-table paths and state-dependent replies** (`82cc9eca89a6890f`,
+5,747 histories). Resolve all 138 manual result rows to 145 paths.
+Separate both lock queues and both clocks, follow nested cursor arrays
+and namespace keys, and attribute the config-shard cleanup fields on
+the removeShard page to transitionToDedicatedConfigServer. Keep
+intermediate, conditional, omission and required observations separate.
+Require a nonempty granted and pending queue on the same resource. Also
+check the two clocks after a majority write, zero orphan records after a
+synchronous move, defragmentation details with the balancer stopped, and
+a local sentinel left on the drained config shard. Require that sentinel
+to block conversion and verify completion after its removal.
+
+There are 137 paths required on at least one successful primary reply.
+Two conversion modes remain conditional. Six initial sync attempt fields
+still lack predicates. The counts refer only to selected result tables.
+Both hash seeds agreed. All 2,110 offline tests passed. MongoDB 8.0.38
+passed all 9 scheduled histories and 187 steps in `reply-fields`.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
