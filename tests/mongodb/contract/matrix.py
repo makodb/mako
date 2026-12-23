@@ -2,7 +2,7 @@
 
 from collections import Counter, defaultdict
 
-from mongo80 import apm, legacy_hello, shard_analysis
+from mongo80 import apm, legacy_hello, prepared, shard_analysis
 
 from mongo80.terms import CommandList, Contains, IfPresent, InterruptCommit, Number, OneOf, ProcessExit
 import sources
@@ -109,6 +109,9 @@ def collect(plans, fields):
                 continue
             if type(step) is legacy_hello.Greeting:
                 counts["legacyHandshakes"] += 1
+                continue
+            if step.command == prepared.SETUP:
+                counts["transactionPreparations"] += 1
                 continue
             counts["wireSteps"] += 1
             row = rows[step.command]
@@ -224,12 +227,14 @@ def markdown(report):
            "storage and are included in the totals. Shell calls exercise a published collection "
            "method. They receive no raw command, option or C event credit. "
            "The 8.0 OP_QUERY handshake exception is counted separately from OP_MSG operations. "
+           "The private prepareTransaction fixture receives no public command credit. "
            "OP_MSG steps and C events count logical refreshes even when a server pushes a batch. "
            "See responseStreams in a target report for actual stream request and reply counts.")
     yield ""
-    yield from table(["Profile", "Histories", "With recovery", "OP_MSG steps", "OP_QUERY handshakes", "Shell calls", "C calls",
+    yield from table(["Profile", "Histories", "With recovery", "Public OP_MSG steps", "Prepare steps",
+                      "OP_QUERY handshakes", "Shell calls", "C calls",
                       "Callback getters", "Required C events", "Optional C events"],
-                     ([key, c["histories"], c["recoveryHistories"], c["wireSteps"],
+                     ([key, c["histories"], c["recoveryHistories"], c["wireSteps"], c["transactionPreparations"],
                        c["legacyHandshakes"], c["shellCalls"], c["clientCalls"], c["callbackCalls"],
                        c["events"], c["optionalEvents"]]
                       for key, c in sorted(data["profiles"].items())))

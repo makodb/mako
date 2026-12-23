@@ -2,7 +2,7 @@
 
 from collections import Counter, defaultdict
 
-from mongo80 import legacy_hello, shard_analysis
+from mongo80 import legacy_hello, prepared, shard_analysis
 from mongo80.terms import Bag, Bind, Contains, Elements, IfPresent, IndexSpecs, LastField, OneOf, OrderedDocument
 import matrix
 import release_idl
@@ -153,7 +153,8 @@ def crosswalk(plans, entries, *, include_generic=True):
     for plan in plans:
         internal = set()
         for index, step in enumerate(plan.steps, 1):
-            if "api" not in step.request and type(step) not in (legacy_hello.Greeting, shard_analysis.Analyze):
+            if ("api" not in step.request and step.command != prepared.SETUP and
+                    type(step) not in (legacy_hello.Greeting, shard_analysis.Analyze)):
                 if step.reopen_before:
                     internal.clear()
                 socket = (type(step), step.on_member, getattr(step, "via", None))

@@ -2,7 +2,7 @@
 
 from collections import Counter, defaultdict
 
-from mongo80 import fields, legacy_hello, shard_analysis, syntax
+from mongo80 import fields, legacy_hello, prepared, shard_analysis, syntax
 from mongo80.terms import Contains, Number
 import sources
 
@@ -43,7 +43,8 @@ def options(plans, only=None):
     negatives = set()
     for plan in plans:
         for step in plan.steps:
-            if "api" not in step.request and type(step) not in (shard_analysis.Analyze, legacy_hello.Greeting):
+            if ("api" not in step.request and step.command != prepared.SETUP and
+                    type(step) not in (shard_analysis.Analyze, legacy_hello.Greeting)):
                 if step.invalid_type is not None:
                     if (type(step.invalid_type) is not str or not step.invalid_type
                             or type(step.expect) is not Contains or step.expect.fields.get("ok") != Number(0)):

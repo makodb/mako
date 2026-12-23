@@ -37,7 +37,7 @@ PRIVATE_COMMANDS = {"setDefaultRWConcern", "replSetReconfig", "replSetStepDown",
                     "replSetSyncFrom", "setQuerySettings", "removeQuerySettings",
                     "killAllSessions", "killAllSessionsByPattern", "appendOplogNote", "replSetResizeOplog",
                     "setUserWriteBlockMode", "setClusterParameter", "setFeatureCompatibilityVersion",
-                    "dropConnections"}
+                    "dropConnections", "prepareTransaction"}
 
 
 def simple_admin(name, rule, steps):

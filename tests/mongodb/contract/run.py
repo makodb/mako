@@ -539,7 +539,7 @@ def deployment_groups(plans):
             for plan in others:
                 # Cluster-wide settings and global consistency checks need
                 # a fresh deployment even if an earlier history failed.
-                isolated = any(s.command in ("balancerStart", "balancerStop", "addShardToZone",
+                isolated = any(s.command in ("prepareTransaction", "balancerStart", "balancerStop", "addShardToZone",
                                              "removeShardFromZone", "updateZoneKeyRange", "reshardCollection",
                                              "unshardCollection", "moveCollection", "movePrimary",
                                              "addShard", "removeShard", "transitionToDedicatedConfigServer",

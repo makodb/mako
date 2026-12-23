@@ -76,6 +76,7 @@ from mongo80 import status_options
 from mongo80 import identity_options
 from mongo80 import collection_management, index_conversion
 from mongo80 import restricted_admin
+from mongo80 import prepared
 from mongo80 import child_sessions
 from mongo80 import exchange
 from mongo80 import cursor_metrics
@@ -316,6 +317,11 @@ def validate_rules(data, commands, files, reviews, *, limits=None, docs=None, dr
                     or server and key in ("failpoint.commit", "failpoint.checkout"))
         native = (server or router or rule.get("witness") in (server_discovery.SUITE, pool_faults.SUITE)) and not controls
         admitted = names.union(fail_points.TEST_COMMANDS) if controls else names
+        if key == prepared.AUTHORITY:
+            if (rule["commands"] != [prepared.SETUP] or rule["layer"] != "server" or
+                    "release/jstests/core/txns/libs/prepare_helpers.js#L12-L25" not in rule["evidence"]):
+                raise ValueError("invalid prepareTransaction fixture authority")
+            admitted = names | {prepared.SETUP}
         if native:
             admitted = names.union([fail_points.CONFIGURE])
         if (key in rules or not re.fullmatch(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*", key)
@@ -876,6 +882,13 @@ def validate(plans, rules, layer="wire"):
             if plan not in router_recoveries():
                 raise ValueError(f"invalid router recovery schedule in {plan.name}")
         database_helpers = layer == "client" and database_api.authorized(plan)
+        if plan.name.startswith("prepared_") or any(
+                s.command == prepared.SETUP or any(key.startswith("prepared.") for key in s.rules)
+                for s in plan.steps):
+            from contract_export import canonical, term
+            expected = next((p for p in prepared.histories() if p.name == plan.name), None)
+            if layer != "wire" or expected is None or canonical(term(plan)) != canonical(term(expected)):
+                raise ValueError(f"invalid transaction preparation in {plan.name}")
         paired = plan.profile == replica.ROUTERS
         if handoff:
             if plan not in (handoff_cases() if layer == "client" else (transfer_handoff.bootstrap(),)):
@@ -1326,7 +1339,8 @@ def validate(plans, rules, layer="wire"):
         for index, step in enumerate(plan.steps):
             if getattr(step, "on_member", False) and plan.profile not in (*replica.MULTI_SHARD, replica.ROUTERS) and (
                     plan.profile != replica.ROUTER or layer != "wire"
-                    or not marked and plan.name != replica.ROUTER_INIT and step.command != "shardingState"
+                    or not marked and not plan.name.startswith("prepared_")
+                    and plan.name != replica.ROUTER_INIT and step.command != "shardingState"
                     and plan not in (routing_admin.refresh("member", True), routing_admin.cleanup(),
                                      routing_admin.cleanup_ordinary())):
                 raise ValueError("invalid config member request")
@@ -2064,6 +2078,8 @@ def _suites():
     plans.extend(identity_wire)
     plans.extend(numbered_wire)
     plans.extend(restricted_admin_wire)
+    prepared_wire = list(prepared.histories())
+    plans.extend(prepared_wire)
     child_sessions_wire = list(child_sessions.histories())
     plans.extend(child_sessions_wire)
     exchange_wire = list(exchange.histories())
@@ -2689,6 +2705,7 @@ def _suites():
             "identity-options": [*identity_options_wire, *identity_options_clients],
             "index-conversion": [*index_conversion_wire, *index_conversion_clients, converted_restart],
             "restricted-admin": [*restricted_admin_wire, *restricted_admin_clients],
+            prepared.SUITE: prepared_wire,
             child_sessions.SUITE: child_sessions_wire,
             exchange.SUITE: exchange_wire,
             cursor_metrics.SUITE: cursor_metrics_wire,
@@ -2875,6 +2892,7 @@ def coverage(details=False, command=None):
     operators = ledger.operator_sources(rulebook())
     steps = [step for plan in plans for step in plan.steps]
     usage = Counter(step.command for step in steps if "api" not in step.request
+                    and step.command != prepared.SETUP
                     and type(step) not in (shard_analysis.Analyze, legacy_hello.Greeting))
     getters = {name for step in steps if "api" in step.request for name in apm.getters(step)}
     apis = sorted({step.request["api"] for step in steps if "api" in step.request} | getters)
@@ -2905,6 +2923,7 @@ def coverage(details=False, command=None):
               "generated": {"histories": len(plans), "steps": len(steps),
                             "shellCalls": sum(type(s) is shard_analysis.Analyze for s in steps),
                             "legacyHandshakes": sum(type(s) is legacy_hello.Greeting for s in steps),
+                            "transactionPreparations": sum(s.command == prepared.SETUP for s in steps),
                             "ruleCount": len(ids), "partialCommands": sorted(usage),
                             "partialClientCalls": apis,
                             "callbackGetters": sorted(getters),
