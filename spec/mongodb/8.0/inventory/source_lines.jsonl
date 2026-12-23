@@ -1716,6 +1716,7 @@
 {"source": "release/src/mongo/db/auth/auth_types.idl", "lines": 78}
 {"source": "release/src/mongo/db/auth/parsed_privilege.idl", "lines": 76}
 {"source": "release/src/mongo/db/auth/privilege_parser_test.cpp", "lines": 321}
+{"source": "release/src/mongo/db/auth/resource_pattern_search_list_test.cpp", "lines": 113}
 {"source": "release/src/mongo/db/auth/user_management_commands_parser.idl", "lines": 68}
 {"source": "release/src/mongo/db/basic_types.idl", "lines": 525}
 {"source": "release/src/mongo/db/catalog/clustered_collection_options.idl", "lines": 82}

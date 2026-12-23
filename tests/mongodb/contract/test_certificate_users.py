@@ -148,3 +148,86 @@ class CertificateUserTests(unittest.TestCase):
         self.assertEqual(first, last)
         with self.assertRaises(Violation):
             check(absent.expect, {"ok": 1}, {})
+
+
+class CertificateResourceTests(unittest.TestCase):
+    def test_pairs_have_disjoint_accounts_and_bootstraps(self):
+        plans = run.selected(cert.SCOPE_SUITE, None)
+        self.assertEqual(len(plans), 12)
+        pairs = list(run.deployments(plans))
+        self.assertEqual(len(pairs), 6)
+        for scope, (profile, (setup, case)) in zip(cert.SCOPES, pairs, strict=True):
+            self.assertEqual(profile, replica.X509)
+            self.assertEqual(setup, cert.registration(scope))
+            self.assertEqual(case, cert.scoped_history(scope))
+            self.assertEqual(run.selected(cert.SCOPE_SUITE, case.name), [setup, case])
+            self.assertEqual(run.selected(cert.SCOPE_SUITE, setup.name), [setup])
+            self.assertNotIn("tlsCertificateKeyFile", driver.connection_string(2345, setup, Path("/ca.pem")))
+            create, external = [bsoncodec.decode(item)["command"] for item in list(driver.inputs(setup))[-2:]]
+            self.assertNotIn("pwd", external)
+            self.assertEqual(create["createRole"], external["roles"][0]["role"])
+            self.assertEqual(create["roles"], [])
+            self.assertEqual(create["privileges"], [cert.privilege(scope)])
+            self.assertEqual(external["roles"], [cert.scoped_role(scope)])
+            self.assertEqual(setup.steps[-1].expect.fields["events"][0]["command"], {})
+            with self.assertRaisesRegex(ValueError, "registration"):
+                list(run.deployments([cert.registration(), case]))
+
+    def test_reported_grant_does_not_rely_on_client_summary(self):
+        for scope in cert.SCOPES:
+            steps = cert.scoped_history(scope).steps
+            inspect = steps[3]
+            self.assertEqual(steps[12], inspect)
+            self.assertTrue(inspect.request["showPrivileges"])
+            grant = cert.privilege(scope)
+            resource = {k: v for k, v in grant["resource"].items() if k != "db" or v}
+            row = {"actions": grant["actions"], "resource": resource}
+            info = {"authenticatedUsers": [{"db": cert.EXTERNAL, "user": cert.SUBJECT}],
+                    "authenticatedUserRoles": [cert.scoped_role(scope)]}
+            check(steps[2].expect, {"ok": 1, "authInfo": info}, {})
+            for grants in ([row], [], [row, row], [dict(row, actions=["insert"])],
+                           [dict(row, resource=dict(resource, db="other"))]):
+                reply = {"ok": 1, "authInfo": dict(info, authenticatedUserPrivileges=grants)}
+                if grants == [row]:
+                    check(inspect.expect, reply, {})
+                    with self.assertRaises(Violation):
+                        check(steps[2].expect, reply, {})
+                else:
+                    with self.assertRaises(Violation):
+                        check(inspect.expect, reply, {})
+
+    def test_action_matrix_checks_cross_database_and_sibling_names(self):
+        expected = {
+            "cluster": "1000000", "any": "0111111", "bucket_db": "0011000",
+            "bucket_all": "0011011", "bucket_collection": "0010010", "bucket_exact": "0010000",
+        }
+        self.assertEqual(set(expected), set(cert.SCOPES))
+        for scope, bits in expected.items():
+            steps = cert.scoped_history(scope).steps
+            commands = [s for s in steps if "x509.access" in s.rules]
+            self.assertEqual([s.command for s in commands[:8]], ["serverStatus", *(["find"] * 6), "insert"])
+            self.assertEqual(commands[-1].command, "serverStatus" if scope == "cluster" else "find")
+            for bit, op in zip(bits + "00", commands, strict=True):
+                error = {"ok": 0, "code": 13, "errmsg": "unauthorized"}
+                if bit == "0":
+                    check(op.expect, error, {})
+                    with self.assertRaises(Violation):
+                        check(op.expect, {**error, "code": 26}, {})
+                else:
+                    with self.assertRaises(Violation):
+                        check(op.expect, error, {})
+
+    def test_grants_are_compared_at_bson_type_precision(self):
+        plan = cert.registration("cluster")
+        create = plan.steps[-2]
+        command = {**create.request["command"], "privileges": [
+            {"resource": {"cluster": 1}, "actions": ["serverStatus"]}]}
+        step = replace(create, request={**create.request, "command": command})
+        wrong = replace(plan, steps=(*plan.steps[:-2], step, plan.steps[-1]))
+        self.assertEqual(plan, wrong)
+        with self.assertRaisesRegex(ValueError, "certificate"):
+            contract.validate([wrong], contract.rulebook(), "client")
+        with self.assertRaisesRegex(ValueError, "certificate"):
+            list(driver.inputs(wrong))
+        with self.assertRaisesRegex(ValueError, "registration"):
+            list(run.deployments([wrong]))

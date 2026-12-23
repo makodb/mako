@@ -67,9 +67,12 @@ def selected(suite, case):
                 and any(p.profile == model.PROFILE for p in plans)
                 and not any(p.name == model.INIT for p in plans)):
             plans = [model.bootstrap(), *plans]
-    if any(p.profile == replica.X509 for p in plans) and not any(p.name == certificate_users.SETUP for p in plans):
-        setup, = (p for p in contract.compile_plans("x509") if p.name == certificate_users.SETUP)
-        plans = [setup, *plans]
+    registrations = {certificate_users.setup_name(p.name) for p in plans if p.profile == replica.X509}
+    missing = registrations.difference(p.name for p in plans)
+    if missing:
+        setups = [certificate_users.registration(scope) for scope, name in certificate_users.REGISTRATIONS.items()
+                  if name in missing]
+        plans = [*setups, *plans]
     for profile, name in replica.SETUPS.items():
         if any(p.profile == profile for p in plans) and not any(p.name == name for p in plans):
             own = (replica.PRESET, replica.AUTH_REPLICA, *replica.VAULT_PROFILES, replica.QUERYABLE)
@@ -612,7 +615,7 @@ def execute(target, plans, deployment, report, adapter):
                 step = plan.steps[index - 1]
             record_failure(target, failures, plan, index, step, error)
             if (not safe_to_reuse or plan.name in (server_faults.INIT, server_routers.INIT)
-                    or plan.name in replica.SETUPS.values() or plan.name == certificate_users.SETUP
+                    or plan.name in replica.SETUPS.values() or plan.name in certificate_users.REGISTRATIONS.values()
                     or isinstance(error, targets.StartupError)):
                 report.setdefault("blocked", []).extend(h.name for h in plans[position + 1:])
                 break
@@ -676,10 +679,16 @@ def deployment_groups(plans):
                 yield profile, [plan]
             continue
         if profile == replica.X509:
-            setup = [p for p in group if p.name == certificate_users.SETUP]
-            if setup != [certificate_users.registration()]:
-                raise ValueError("certificate account registration required")
-            yield profile, [*setup, *(p for p in group if p.name != certificate_users.SETUP)]
+            # Distinct role assignments never coexist. Each group has
+            # a fresh administrator, certificate and one external user.
+            for scope, name in certificate_users.REGISTRATIONS.items():
+                cases = [p for p in group if certificate_users.setup_name(p.name) == name]
+                if not cases:
+                    continue
+                setup = [p for p in cases if p.name == name]
+                if not same_pattern(setup, [certificate_users.registration(scope)]):
+                    raise ValueError("certificate account registration required")
+                yield profile, [*setup, *(p for p in cases if p.name != name)]
             continue
         if profile == replica.VOTERS:
             if (voter_target.discovery_selection(group) or voter_target.sync_selection(group)
@@ -703,7 +712,6 @@ def deployment_groups(plans):
                 yield profile, [plan]
             continue
         if profile == replica.AUTH_SINGLE:
-            from mongo80.terms import same_pattern
             allowed = {p.name: p for p in auth_monitor.histories()}
             if any(p.name not in allowed or not same_pattern(p, allowed[p.name]) for p in group):
                 raise ValueError("invalid authenticated monitoring schedule")
@@ -711,7 +719,6 @@ def deployment_groups(plans):
                 yield profile, [p]
             continue
         if profile == replica.AUTH_REPLICA:
-            from mongo80.terms import same_pattern
             setup, *cases = group
             allowed = {p.name: p for p in auth_retries.histories()}
             if (not same_pattern(setup, auth_retries.bootstrap())
@@ -723,7 +730,6 @@ def deployment_groups(plans):
                 yield profile, [setup, case]
             continue
         if profile == oidc.PROFILE:
-            from mongo80.terms import same_pattern
             allowed = {p.name: p for p in oidc.histories()}
             if any(not same_pattern(p, allowed.get(p.name)) for p in group):
                 raise ValueError("unregistered OIDC protocol program")
@@ -731,7 +737,6 @@ def deployment_groups(plans):
                 yield profile, [plan]
             continue
         if profile in (*replica.VAULT_PROFILES, replica.QUERYABLE):
-            from mongo80.terms import same_pattern
             setup, *cases = group
             qe = profile == replica.QUERYABLE
             required = queryable.bootstrap() if qe else key_vault.bootstrap(profile)
@@ -769,7 +774,6 @@ def deployment_groups(plans):
                 yield profile, [group[0], plan]
             continue
         if profile in replica.PROXIED:
-            from mongo80.terms import same_pattern
             setup, *cases = group
             secure = profile == replica.AUTH_BALANCED
             required = lb_programs.bootstrap() if secure else balanced.bootstrap()

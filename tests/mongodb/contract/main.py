@@ -221,7 +221,7 @@ def command_line():
                                           "shard-analysis", "shard-analysis-command",
                                           "address-rules",
                                           "internal-info",
-                                          "x509",
+                                          "x509", "x509-resources",
                                           "logout",
                                           "encrypted-metadata",
                                           "router-options", "router-transactions", "two-routers", "pinning",

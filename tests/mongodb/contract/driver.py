@@ -786,7 +786,7 @@ def connection_string(port, plan, trust):
         uri += "&tls=true&tlsCAFile=" + quote(str(other), safe="")
     elif trust is not None:
         uri += "&tls=true&tlsCAFile=" + quote(str(trust), safe="")
-        if plan.profile == replica.X509 and plan.name != certificate_users.SETUP:
+        if plan.profile == replica.X509 and plan.name not in certificate_users.REGISTRATIONS.values():
             uri += "&tlsCertificateKeyFile=" + quote(str(Path(trust).with_name("client.pem")), safe="")
     return uri
 

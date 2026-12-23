@@ -8777,6 +8777,20 @@ Corrected the historical selection counts using the saved reports.
 No MongoDB steps went unchecked. The 500 ms delay missed the
 threshold by 253,046 ns. Reserve its verdict as a failure.
 
+**Effective certificate privileges** (`c732562bde3ff5fb`, 5,888
+histories and 1,883 documents). Give each private subject a single
+read-only privilege. Test cluster status, universal find and the four
+system bucket resource selectors on six separate deployments.
+Inspect identity with and without privileges, apply each action across
+two database names and two series names, reject an insert and repeat
+a permitted command after logout. Match each registration exactly.
+
+Both manifests agreed. An offline run caught a local import shadowing
+the shared schedule checker. After removal all 2,181 offline tests
+passed. MongoDB Community 8.0.38 passed `x509-resources` at 12/12
+histories and 126/126 steps and `x509` at 15/15 and 110/110.
+Required command-specific reply paths reached 397/512.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -752,7 +752,8 @@ def pooled_clients(profile=None):
 
 def check_certificate_client(plan):
     import contract_export
-    allowed = next((p for p in certificate_users.all_clients() if p.name == plan.name), None)
+    candidates = (*certificate_users.all_clients(), *certificate_users.registrations())
+    allowed = next((p for p in candidates if p.name == plan.name), None)
     if allowed is None or contract_export.canonical(contract_export.term(plan)) != contract_export.canonical(
             contract_export.term(allowed)):
         raise ValueError("unexpected certificate identity or deployment")
@@ -1319,8 +1320,11 @@ def validate(plans, rules, layer="wire"):
                 for s in plan.steps):
             if layer == "client":
                 check_certificate_client(plan)
-            elif plan not in certificate_users.histories():
-                raise ValueError("unexpected certificate identity or deployment")
+            else:
+                from mongo80.terms import same_pattern
+                allowed = (*certificate_users.histories(), *certificate_users.scoped_histories())
+                if not any(p.name == plan.name and same_pattern(plan, p) for p in allowed):
+                    raise ValueError("unexpected certificate identity or deployment")
         legacy = layer == "client" and (plan.name.startswith("driver-" + grid_files.PREFIX) or any(
             key.startswith("client.grid_files_") for s in plan.steps for key in s.rules))
         if legacy:
@@ -2430,6 +2434,8 @@ def _suites():
     plans.extend(internal_info_wire)
     x509_wire = list(certificate_users.histories())
     plans.extend(x509_wire)
+    resource_wire = certificate_users.scoped_histories()
+    plans.extend(resource_wire)
     logout_wire = [logout.empty()]
     plans.extend(logout_wire)
     identifiers = list(stored_keys.identifier_fields())
@@ -2699,6 +2705,8 @@ def _suites():
     clients.extend(internal_info_clients)
     x509_clients = list(certificate_users.all_clients())
     clients.extend(x509_clients)
+    resource_clients = certificate_users.registrations()
+    clients.extend(resource_clients)
     logout_clients = [logout.reader()]
     clients.extend(logout_clients)
     encrypted_metadata_clients = [*stable_client.ordinary([encrypted_metadata.declare()]), encrypted_metadata.restricted()]
@@ -3093,6 +3101,7 @@ def _suites():
             "address-rules": [*address_rules_wire, *address_rules_clients],
             "internal-info": [*internal_info_wire, *internal_info_clients],
             "x509": [*x509_wire, *x509_clients],
+            certificate_users.SCOPE_SUITE: [*resource_wire, *resource_clients],
             "logout": [*logout_wire, *logout_clients],
             "encrypted-metadata": [*encrypted_metadata_wire, *encrypted_metadata_clients],
             "router-options": [*router_options_wire, *router_options_clients],

@@ -2371,7 +2371,7 @@ The private keys stay in the deployment's temporary directory.
 Register the RFC2253 client subject as a [user of
 `$external`](https://www.mongodb.com/docs/v8.0/tutorial/configure-x509-client-authentication/)
 through a disposable administrator on a separate TLS connection.
-Assign just the read role on the test database. All subsequent
+In the first deployment assign just the read role on the test database. Subsequent
 histories use fresh connections. Check anonymous identity before
 the [authenticate command](https://www.mongodb.com/docs/v8.0/reference/command/authenticate/).
 Use the [driver conversation](https://specifications.readthedocs.io/en/latest/auth/auth/#mongodb-x509)
@@ -2396,6 +2396,27 @@ Test both blocking and immediate checkout. Require the same subject,
 role, read access and write denial on the first borrower, then return
 it and destroy the pool. No authentication or configuration operation
 may appear among the four monitored application commands.
+
+In `x509-resources` use a separate deployment for each of six private
+read-only roles. Give the registered subject one role without inherited
+roles. Require the single grant in [connectionStatus](https://www.mongodb.com/docs/v8.0/reference/command/connectionStatus/)
+only when requested. In the returned bucket selectors omit an empty
+database name and keep an empty bucket selector. Derive effective
+access from the [resource matching tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/auth/resource_pattern_search_list_test.cpp#L58-L98).
+
+| Action and resource | Permitted probes |
+|---|---|
+| `serverStatus` on the cluster | Server status with process and clock fields |
+| `find` on any resource | Both databases, regular and physical bucket namespaces |
+| `find` on `system_buckets` | Only physical buckets matching the optional database and series names |
+
+Use the four combinations of exact and unrestricted selectors for
+the bucket probes. Read two different bucket names in each database
+and a normal namespace with the first series name. Each authorized
+find on these absent collections returns a closed empty cursor.
+Require code 13 for the remaining probes and a regular insert.
+Verify that the denial preserves the reported action and resource.
+After logout repeat a formerly permitted operation and require code 13.
 
 Complex subject escaping, certificate revocation, renewal during a
 session and membership authentication remain open.

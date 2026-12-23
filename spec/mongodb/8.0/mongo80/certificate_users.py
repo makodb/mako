@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, replace
 
-from . import replica, selection_logs
+from . import replica, role_resources, selection_logs, status_options
 from .client import Call, ClientHistory
 from .logout import anonymous
 from .secure import Access, OPEN
@@ -21,11 +21,85 @@ READ = {"find": COLL, "filter": {}}
 WRITE = {"insert": COLL, "documents": [{"_id": 1}]}
 
 
-def registration():
+SCOPE_SUITE = "x509-resources"
+SCOPES = tuple(role_resources.RESOURCES)
+REGISTRATIONS = {None: SETUP, **{scope: SETUP + "_" + scope for scope in SCOPES}}
+SCOPED = {"x509_resource_" + scope: scope for scope in SCOPES}
+
+
+def setup_name(name):
+    if name in REGISTRATIONS.values():
+        return name
+    return REGISTRATIONS[SCOPED.get(name)]
+
+
+def scoped_role(scope):
+    require(scope in SCOPES, "reviewed resource")
+    return {"role": "observer_" + scope, "db": "admin"}
+
+
+def privilege(scope):
+    return {"resource": dict(role_resources.RESOURCES[scope]),
+            "actions": ["serverStatus" if scope == "cluster" else "find"]}
+
+
+def registration(scope=None):
     a = Access()
     a.bootstrap()
-    a.send("client.x509_seed", EXTERNAL, {"createUser": SUBJECT, "roles": [ROLE]}, ok())
-    return ClientHistory(SETUP, tuple(a.calls), profile=replica.X509)
+    role = ROLE if scope is None else scoped_role(scope)
+    if scope is not None:
+        a.send("client.x509_role", "admin", {"createRole": role["role"], "roles": [],
+                                             "privileges": [privilege(scope)]}, ok())
+    a.send("client.x509_seed", EXTERNAL, {"createUser": SUBJECT, "roles": [role]}, ok())
+    return ClientHistory(REGISTRATIONS[scope], tuple(a.calls), profile=replica.X509)
+
+
+def registrations():
+    return tuple(registration(scope) for scope in SCOPES)
+
+
+def resource_matches(resource, db, collection):
+    """The resource search list for a normal or system.buckets namespace."""
+    if resource.get("anyResource") is True:
+        return True
+    prefix = "system.buckets."
+    return ("system_buckets" in resource and collection.startswith(prefix)
+            and resource.get("db", "") in ("", db)
+            and resource["system_buckets"] in ("", collection[len(prefix):]))
+
+
+def scoped_history(scope):
+    # Each account lives in a fresh deployment. Reads address absent
+    # collections, so permission and data contents are independent.
+    grant = privilege(scope)
+    resource = grant["resource"]
+    identity = {"authenticatedUsers": [{"user": SUBJECT, "db": EXTERNAL}],
+                "authenticatedUserRoles": [scoped_role(scope)]}
+    simple = Contains(identity, ("authenticatedUserPrivileges",))
+    full = {**identity, "authenticatedUserPrivileges": [role_resources.canonical(grant)]}
+    before = step("x509.identity", "admin", STATUS, anonymous())
+    visible = step("x509.scope", "admin", {**STATUS, "showPrivileges": True}, ok(authInfo=full))
+    health = {"serverStatus": 1}
+    steps = [before, step("x509.login", EXTERNAL, login(True), ok(dbname=EXTERNAL, user=SUBJECT)),
+             step("x509.scope", "admin", STATUS, ok(authInfo=simple)), visible,
+             step("x509.access", "admin", health, ok(**status_options.BASE) if scope == "cluster" else fail(13))]
+    local = role_resources.LOCAL
+    for db in (local, local + "_second"):
+        for coll in ("readings", "system.buckets.readings", "system.buckets.other"):
+            request = {"find": coll, "filter": {}}
+            result = fail(13)
+            if resource_matches(resource, db, coll):
+                result = ok(cursor=Contains({"ns": db + "." + coll, "id": Long(0), "firstBatch": []}))
+            steps.append(step("x509.access", db, request, result))
+    steps.extend([step("x509.access", local, WRITE, fail(13)), visible,
+                  step("x509.identity", EXTERNAL, {"logout": 1}, ok()), before])
+    db, request = ("admin", health) if scope == "cluster" else (local, {"find": "system.buckets.readings"})
+    steps.append(step("x509.access", db, request, fail(13)))
+    return History("x509_resource_" + scope, tuple(steps), replica.X509)
+
+
+def scoped_histories():
+    return tuple(scoped_history(scope) for scope in SCOPES)
 
 
 def authenticated():
