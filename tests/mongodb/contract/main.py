@@ -168,6 +168,7 @@ def command_line():
                                           "identity-options",
                                           "index-conversion",
                                           "restricted-admin",
+                                          "participant-options",
                                           "placement-versions",
                                           "split-aggregates",
                                           "bucket-rewrites",
