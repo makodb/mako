@@ -8572,6 +8572,23 @@ in `read-admission`. The global setting cases each ran in private
 deployments. Observing provenance in profiler entries and logs is a
 separate requirement.
 
+**Concern provenance in the profiler** (`db9b47f447beafe7`,
+5,772 histories, 1,860 locked documents). Encode the release defaults
+table independently of the history generator. For each applicable
+command and topology check all seven combinations of supplied,
+inherited, tagged, overridden and reset concerns. Profiled commands
+cover 168 of 455 entries. Other commands require server log evidence.
+The write concern on `collMod` permits a named concern as well as a
+number.
+
+Both seeds agreed and 2,125 offline tests passed. The first run
+exposed a visibility race and multiple subordinate operations for
+`$out`. Wait for a causal majority read before measurement and apply
+the published filter for an attributed entry. The corrected
+`applied-concerns` run passed 28/28 scheduled histories and 525/525
+steps on MongoDB 8.0.38, including an independent check on the shard
+member for routed commands.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

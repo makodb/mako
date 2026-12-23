@@ -364,6 +364,16 @@ def markdown(report):
            "requirements still apply. The separate time-series table refers to another command in "
            f"{wc['viewOther']} case.")
     yield ""
+    application = report["declarations"]["concernDefaults"]
+    yield (f"The default read and write concern test selects {application['test']} commands, "
+           f"{application['read']} with a read check and {application['write']} with a write check. "
+           f"It uses the profiler for {application['profile']} commands and the global log for "
+           f"{application['log']}. Across seven scenarios, {application['measured']}/{application['cases']} "
+           f"command, deployment and scenario combinations have an operation paired with its observation. "
+           f"All applicable combinations are modeled for {application['completeSets']} commands. "
+           "See `concernDefaults` in each command record. A skip in this defaults table makes no claim "
+           "about accepting an explicit concern.")
+    yield ""
     total = sum(first[key] for key in ("table", "inputs", "alternate", "supplement"))
     yield (f"First argument checks cover {first['witnessed']} of {total} current commands. "
            f"The sources are {first['table']} table rows, {first['inputs']} templates, "

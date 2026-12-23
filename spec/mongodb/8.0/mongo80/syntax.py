@@ -134,7 +134,7 @@ SUPPLEMENT = {
         414: {"cappedMax": "number"},
         436: {"changeStreamPreAndPostImages": "document", "changeStreamPreAndPostImages.enabled": "boolean"},
         464: {"comment": "any"},
-        481: {"writeConcern.w": "integer"},  # The C append function resolves the enclosing document.
+        481: {"writeConcern.w": "integer or write concern name"},
     },
 }
 
@@ -170,6 +170,8 @@ def accepts(label, value):
         return value == "off" or fields.compatible("number", value)
     if label == "object id or integer":
         return accepts("object id", value) or Kind.INTEGER.accepts(value)
+    if label == "integer or write concern name":
+        return Kind.INTEGER.accepts(value) or Kind.NONEMPTY.accepts(value)
     if label in ("uuid", "binary", "object id"):
         kind = {"uuid": Kind.UUID, "binary": Kind.BINARY, "object id": Kind.OBJECT_ID}[label]
         return value.kind is kind if type(value) is Ref else kind.accepts(value)

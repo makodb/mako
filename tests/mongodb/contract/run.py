@@ -770,7 +770,8 @@ def deployment_groups(plans):
             for plan in others:
                 # Cluster-wide settings and global consistency checks need
                 # a fresh deployment even if an earlier history failed.
-                isolated = any(s.command in ("prepareTransaction", "balancerStart", "balancerStop", "addShardToZone",
+                isolated = plan.name in contract.applied_cases() or any(
+                               s.command in ("prepareTransaction", "balancerStart", "balancerStop", "addShardToZone",
                                              "removeShardFromZone", "updateZoneKeyRange", "reshardCollection",
                                              "unshardCollection", "moveCollection", "movePrimary",
                                              "addShard", "removeShard", "transitionToDedicatedConfigServer",
@@ -820,7 +821,8 @@ def deployment_groups(plans):
                 continue
             shared, private = [], []
             for plan in rest:
-                isolated = type(plan) in (pool_events.Program, driver_helpers.Program) or any(
+                isolated = plan.name in contract.applied_cases() or type(plan) in (
+                    pool_events.Program, driver_helpers.Program) or any(
                     step.command in replica.PRIVATE_COMMANDS for step in plan.steps)
                 (private if isolated else shared).append(plan)
             if shared or not private:

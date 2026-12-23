@@ -151,6 +151,7 @@ from mongo80.bulk_client import histories as bulk_client_histories
 from mongo80.aggregate_cases import histories as aggregate_histories
 from mongo80.atomic_client import histories as atomic_client_histories
 from mongo80 import api_continuations, api_exclusions, read_admission, result_cases
+from mongo80 import applied_defaults
 from mongo80.stable import histories as stable_histories
 from mongo80 import capped, configured, database_hash, diagnostics, explain, logging, metadata, profiling, range_size
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
@@ -561,6 +562,11 @@ def replica_restarts():
             partition_admission.recovery(), partition_indexes.recovery(), owner_indexes.recovery(),
             index_removal.recovery(), *index_cleanup.recovery(),
             partition_reduce.history(reopen=True))
+
+
+@cache
+def applied_cases():
+    return {p.name: p for p in applied_defaults.histories()}
 
 
 @cache
@@ -1435,6 +1441,10 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError("invalid three-voter schedule")
         elif any(isinstance(step, voters.MemberStep) for step in plan.steps):
             raise ValueError("member addressing outside three-voter profile")
+        if plan.name in applied_cases() or any(type(s) is applied_defaults.Application for s in plan.steps):
+            from mongo80.terms import same_pattern
+            if layer != "wire" or not same_pattern(plan, applied_cases().get(plan.name)):
+                raise ValueError("invalid default concern schedule")
         if plan.name in read_admission_cases() or any("rc.seed" in s.rules for s in plan.steps):
             from mongo80.terms import same_pattern
             if layer != "wire" or not same_pattern(plan, read_admission_cases().get(plan.name)):
@@ -1517,7 +1527,7 @@ def validate(plans, rules, layer="wire"):
             if getattr(step, "on_member", False) and plan.profile not in (
                     *replica.MULTI_SHARD, replica.ROUTERS, replica.PRESET, *replica.PROXIED) and (
                     plan.profile != replica.ROUTER or layer != "wire"
-                    or plan.name not in read_admission_cases()
+                    or plan.name not in read_admission_cases() and plan.name not in applied_cases()
                     and not marked and not forwarded and not single_primary and not plan.name.startswith("prepared_")
                     and plan.name != replica.ROUTER_INIT and step.command != "shardingState"
                     and plan not in (routing_admin.refresh("member", True), routing_admin.cleanup(),
@@ -2216,6 +2226,8 @@ def _suites():
     plans.extend(concern_options_wire)
     read_concern_wire = list(read_admission.histories())
     plans.extend(read_concern_wire)
+    applied_wire = list(applied_defaults.histories())
+    plans.extend(applied_wire)
     allowed = {row["symbol"] for row in stable_list if row["role"] == "dbcommand" and row["v1"]}
     concern_rejections_wire = [api_continuations.paired(p, allowed) for p in concern_rejections_wire]
     plans.extend(concern_rejections_wire)
@@ -3094,6 +3106,7 @@ def _suites():
             "aggregate": aggregate, "stable": stable + api_clients, "concern": concern + concern_clients,
             concern_options.SUITE: concern_options_wire,
             read_admission.SUITE: read_concern_wire,
+            applied_defaults.SUITE: applied_wire,
             concern_rejections.SUITE: concern_rejections_wire,
             admission.SUITE: admission_wire,
             operational_options.SUITE: operational_wire,
