@@ -175,5 +175,79 @@
       "release/jstests/core/commands_that_do_not_write_do_not_accept_wc.js#L14-L60",
       "release/src/mongo/base/error_codes.yml#L122"
     ]
+  },
+  {
+    "id": "residue.incident",
+    "layer": "server",
+    "commands": [],
+    "obligation": "Require an existing sharded source with known data, a failed operation across a change of writable primary, no continuing recovery or test control and no fixture edits to the catalog. This narrows the manual example to a testable incident. The observation requires independent deployment evidence.",
+    "evidence": [
+      "manual/reference/command/cleanupReshardCollection.txt#L19-L26",
+      "manual/reference/command/cleanupReshardCollection.txt#L56-L66",
+      "manual/reference/command/reshardCollection.txt#L55-L78",
+      "manual/reference/command/hello.txt#L107-L115",
+      "manual/reference/command/hello.txt#L303-L306",
+      "manual/reference/command/hello.txt#L336-L344",
+      "release/jstests/sharding/resharding_failover_during_abort.js#L47-L64"
+    ]
+  },
+  {
+    "id": "residue.remaining",
+    "layer": "server",
+    "commands": [
+      "find"
+    ],
+    "obligation": "Before intervening require the source to retain resharding fields and a coordinator with the same operation identifier, namespace and source UUID. Use an aborting state and captured failure as a sufficient precondition for this program. Exclude quiesced results and require an actual retained record.",
+    "evidence": [
+      "manual/reference/command/find.txt#L22-L43",
+      "manual/reference/command/cleanupReshardCollection.txt#L19-L26",
+      "release/src/mongo/s/resharding/common_types.idl#L39-L53",
+      "release/src/mongo/s/resharding/common_types.idl#L102-L129",
+      "release/src/mongo/s/resharding/common_types.idl#L144-L157",
+      "release/src/mongo/s/resharding/type_collection_fields.idl#L90-L104",
+      "release/jstests/sharding/resharding_coordinator_recovers_abort_decision.js#L60-L67"
+    ]
+  },
+  {
+    "id": "residue.clean",
+    "layer": "server",
+    "commands": [
+      "cleanupReshardCollection"
+    ],
+    "obligation": "On an authorized private router submit the public admin command for this failed namespace. Require a successful reply and follow with independent catalog and data checks.",
+    "evidence": [
+      "manual/reference/command/cleanupReshardCollection.txt#L19-L26",
+      "manual/reference/command/cleanupReshardCollection.txt#L43-L51",
+      "manual/reference/command/cleanupReshardCollection.txt#L59-L66",
+      "release/src/mongo/s/request_types/cleanup_reshard_collection.idl#L38-L44",
+      "release/jstests/auth/lib/commands_lib.js#L2791-L2800"
+    ]
+  },
+  {
+    "id": "residue.removed",
+    "layer": "server",
+    "commands": [
+      "find"
+    ],
+    "obligation": "Check the release cleanup postconditions for the failed source. Require the same key and UUID, no migration restriction or resharding fields, no non-quiesced coordinator and no catalog entry for the temporary namespace identified before cleanup.",
+    "evidence": [
+      "manual/reference/command/find.txt#L22-L43",
+      "manual/reference/command/cleanupReshardCollection.txt#L19-L26",
+      "release/jstests/sharding/libs/resharding_test_fixture.js#L1039-L1058",
+      "release/jstests/sharding/libs/resharding_test_fixture.js#L1065-L1089"
+    ]
+  },
+  {
+    "id": "residue.source",
+    "layer": "server",
+    "commands": [
+      "find"
+    ],
+    "obligation": "Verify the two original application records in key order after removing failed metadata. Reject a change to either record or a missing or extra record.",
+    "evidence": [
+      "manual/reference/command/find.txt#L22-L43",
+      "manual/reference/command/cleanupReshardCollection.txt#L19-L26",
+      "release/jstests/sharding/libs/resharding_test_fixture.js#L1082-L1089"
+    ]
   }
 ]

@@ -6,7 +6,7 @@ import contract
 import contract_export
 import matrix
 import sources
-from mongo80 import audit_enabled
+from mongo80 import audit_enabled, retained_reshard
 from mongo80.prerequisite import Observation
 from mongo80.terms import Step
 
@@ -16,7 +16,7 @@ WIRE = {"wire.frame", "wire.body"}
 
 
 def programs():
-    return audit_enabled.programs()
+    return (*audit_enabled.programs(), retained_reshard.history())
 
 
 def validate(plans, reserved, normal):

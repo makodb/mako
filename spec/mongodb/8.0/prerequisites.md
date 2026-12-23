@@ -62,3 +62,25 @@ field is type-checked if returned. The error phase of an unsupported
 write concern is a prediction derived from the cited command tests.
 The fixture contract covers neither the OCSF event schema nor a hosted
 audit service. Preserve these limits when adding a live adapter.
+## Failed resharding with retained metadata
+
+The [retained metadata program](mongo80/retained_reshard.py) requires
+a failed redistribution with a primary change before completion.
+Collect the original source identity and rows, both writable primary
+addresses and evidence that the operation has failed and recovery is
+no longer active. Test controls must be off. A fixture that writes to
+the catalog does not satisfy this condition.
+
+The program requires a specific remaining abort record, bound to
+the same source UUID, namespace and operation ID as the collection.
+The temporary namespace from that record becomes the key of a later
+catalog read. A success reply alone is insufficient. Verify removal
+of the old fields, the active coordinator and the temporary collection
+entry. Read the application rows again under the original shard key.
+This is one sufficient precondition inferred from the release schema
+and cleanup tests. It does not require every failure to leave this
+kind of residue.
+
+In the separately executed `reshard-recovery` case, the metadata was
+already gone before the manual request. Its successful command and
+preserved data give no evidence of removal by the manual request.

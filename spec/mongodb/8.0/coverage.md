@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `b26da8700ef09c32`. Regenerate with `coverage --matrix`.
+Snapshot `b6f4b9a3240e4341`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -8,7 +8,7 @@ Rejection cases alone cover 3 pages. Other checks without a required success cov
 Of 158 active commands, 158 have a required command error and 154 have both a required success and a required error. Item errors, command alternatives with a success branch and client-side rejections do not establish a command error.
 No command is certified complete.
 
-Separate [prerequisite contracts](prerequisites.md) contain 13 rules in 5 programs, with 29 command operations and 13 other observations. They are excluded from all scheduled counts and have no live verdicts. Use `export --prerequisites` for the canonical predicates.
+Separate [prerequisite contracts](prerequisites.md) contain 18 rules in 6 programs, with 36 command operations and 15 other observations. They are excluded from all scheduled counts and have no live verdicts. Use `export --prerequisites` for the canonical predicates.
 
 ## Release declarations
 

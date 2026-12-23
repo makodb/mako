@@ -7,7 +7,7 @@ subsequent observation, including file events, must be supplied.
 
 from dataclasses import dataclass
 
-from .terms import Step, check, require, same_pattern
+from .terms import Step, check, require, resolve, same_pattern
 
 
 @dataclass(frozen=True)
@@ -40,5 +40,6 @@ def check_trace(plan, records):
         source = "OP_MSG" if type(step) is Step else step.source
         require(type(record) in (list, tuple) and len(record) == 3 and record[0] == source,
                 f"expected source {source} at {i}")
-        require(same_pattern(record[1], step.request), f"unexpected action at {i}")
+        action = resolve(step.request, bindings)
+        require(same_pattern(record[1], action), f"unexpected action at {i}")
         check(step.expect, record[2], bindings, f"observation[{i}]")

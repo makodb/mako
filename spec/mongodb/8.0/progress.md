@@ -8653,6 +8653,20 @@ and does not demonstrate that the command removed stranded metadata.
 Of 158 active commands, 154 now require a success and a command error.
 The remaining four have a process exit or an Enterprise prerequisite.
 
+**Contract for retained resharding metadata** (`b6f4b9a3240e4341`,
+5,816 scheduled programs and six prerequisite programs). Require
+evidence of a different writable primary during a failed operation.
+Bind the original UUID and the retained operation to the collection
+and coordinator records. Resolve the temporary namespace from that
+record. Reject an unrelated lookup, a quiesced retry result, an active
+recovery or a fixture edit. Check removal and data preservation
+independently of the command reply.
+
+Both manifests agreed under independent seeds. All 2,145 offline tests
+passed. The separate MongoDB 8.0.38 `audit` and `reshard-recovery`
+reruns passed 17/17 and 50/50 steps respectively. Automatic cleanup
+again preceded the manual command. No prerequisite program ran live.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

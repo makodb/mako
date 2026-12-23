@@ -1,6 +1,7 @@
 """Synthetic counterexamples for the separate programs. No deployment is impersonated."""
 
 from dataclasses import replace
+from copy import deepcopy
 import json
 import unittest
 
@@ -8,8 +9,9 @@ import contract
 import contract_export
 import prerequisites
 from mongo80 import audit_enabled as audit
+from mongo80 import retained_reshard as retained
 from mongo80.prerequisite import Observation, check_trace
-from mongo80.terms import Step, Unsupported, Violation, check
+from mongo80.terms import Binary, Long, Step, Unsupported, Violation, check, resolve
 
 
 class PrerequisiteBook(unittest.TestCase):
@@ -172,3 +174,61 @@ class AuditPredicates(unittest.TestCase):
             for event in ({"started": True}, {"started": False}, {"started": False, "loggedConfigurationError": False}):
                 with self.assertRaises(Violation):
                     check(conflict.expect, event, {})
+class RetainedMetadata(unittest.TestCase):
+    def setUp(self):
+        self.plan = retained.history()
+        ns = retained.NS
+        initial = Binary(bytes(range(16)), 4)
+        failed = Binary(bytes(range(1, 17)), 4)
+        temp = "sales.system.resharding.private"
+        original = {"_id": ns, "uuid": initial, "key": {"code": 1}}
+        before = {**original, "reshardingFields": {"uuid": failed, "state": "aborting"}}
+        coordinator = {"_id": failed, "ns": ns, "ui": initial, "state": "aborting",
+                       "abortReason": {"code": 1}, "tempNs": temp}
+        observations = [
+            {"uuid": initial, "key": {"code": 1}, "rows": retained.ROWS, "writablePrimary": "p:1"},
+            {"reply": {"ok": 0, "code": 1, "errmsg": "donor failed"}, "writablePrimary": "s:2",
+             "primaryChangedDuringOperation": True, "recoveryActive": False, "controlsActive": False,
+             "catalogEditedByFixture": False},
+            [before], [coordinator], {"ok": 1}, [original], [], [], retained.ROWS]
+        self.records = []
+        for step, value in zip(self.plan.steps, observations, strict=True):
+            request = resolve(step.request, {retained.TEMP.name: temp})
+            if type(step) is Step and step.command == "find":
+                value = {"ok": 1, "cursor": {"ns": request["$db"] + "." + request["find"],
+                                             "id": Long(0), "firstBatch": value}}
+            source = "OP_MSG" if type(step) is Step else step.source
+            self.records.append((source, request, value))
+        check_trace(self.plan, self.records)
+
+    def test_requires_a_specific_incident_with_retained_metadata(self):
+        for delta in ({"primaryChangedDuringOperation": False}, {"writablePrimary": "p:1"},
+                      {"controlsActive": True}, {"recoveryActive": True}, {"catalogEditedByFixture": True},
+                      {"reply": {"ok": 1}}, {"reply": {"ok": 0, "code": 0, "errmsg": "not an error"}}):
+            records = deepcopy(self.records)
+            records[1][2].update(delta)
+            self.assertRaises(Violation, check_trace, self.plan, records)
+        for i in (2, 3):
+            records = deepcopy(self.records)
+            records[i][2]["cursor"]["firstBatch"].clear()
+            self.assertRaises(Violation, check_trace, self.plan, records)
+        other = Binary(bytes(16), 4)
+        for delta in ({"_id": other}, {"ui": other}, {"state": "quiesced"}, {"ns": "other.orders"}):
+            records = deepcopy(self.records)
+            records[3][2]["cursor"]["firstBatch"][0].update(delta)
+            self.assertRaises(Violation, check_trace, self.plan, records)
+
+    def test_success_without_cleanup_or_preservation_is_insufficient(self):
+        for i in range(5, 9):
+            records = deepcopy(self.records)
+            records[i][2]["cursor"]["firstBatch"].append({"_id": "unexpected"})
+            self.assertRaises(Violation, check_trace, self.plan, records)
+        for delta in ({"uuid": Binary(bytes(16), 4)}, {"key": {"v": 1}},
+                      {"allowMigrations": False}, {"reshardingFields": {}}):
+            records = deepcopy(self.records)
+            records[5][2]["cursor"]["firstBatch"][0].update(delta)
+            self.assertRaises(Violation, check_trace, self.plan, records)
+        records = deepcopy(self.records)
+        records[7][1]["filter"]["_id"] = "sales.unrelated"
+        self.assertRaises(Unsupported, check_trace, self.plan, records)
+        self.assertRaises(Unsupported, check_trace, self.plan, self.records[:5])

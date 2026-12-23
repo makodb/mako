@@ -1860,6 +1860,7 @@
 {"source": "release/src/mongo/s/request_types/transition_from_dedicated_config_server.idl", "lines": 51}
 {"source": "release/src/mongo/s/request_types/transition_to_dedicated_config_server.idl", "lines": 50}
 {"source": "release/src/mongo/s/resharding/common_types.idl", "lines": 353}
+{"source": "release/src/mongo/s/resharding/type_collection_fields.idl", "lines": 123}
 {"source": "release/src/mongo/s/shard_version.idl", "lines": 55}
 {"source": "release/src/mongo/s/sharding_feature_flags.idl", "lines": 209}
 {"source": "release/src/mongo/s/sharding_types.idl", "lines": 67}
