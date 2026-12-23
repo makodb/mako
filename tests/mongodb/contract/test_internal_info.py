@@ -30,6 +30,24 @@ class DiagnosticTests(unittest.TestCase):
                 with self.assertRaises(Violation):
                     check(info.report(), {"ok": 1, "lockInfo": [item]}, {})
 
+    def test_conversion_metadata_and_router_scope(self):
+        item = {k: v for k, v in LOCK.items() if k != "convertMode"}
+        def reply(lock):
+            return {"ok": 1, "lockInfo": [{**RESOURCE, "pending": [], "granted": [lock]}]}
+        grant = info.locks(held=True)
+        check(grant.expect, reply(item), {})
+        check(grant.review.expect, reply(LOCK), {})
+        with self.assertRaises(Violation):
+            check(grant.review.expect, reply(item), {})
+        for malformed in (None, "", "unlocked", 0):
+            with self.assertRaises(Violation):
+                check(grant.expect, reply({**item, "convertMode": malformed}), {})
+        routed = list(info.histories())[-1].steps[1]
+        check(routed.expect, reply(item), {})
+        check(routed.review.expect, {"ok": 0}, {})
+        with self.assertRaises(Violation):
+            check(routed.expect, {"ok": 1}, {})
+
     def test_existential_member_cannot_capture_a_binding(self):
         env = {}
         pattern = Elements(Kind.DOCUMENT, some=Contains({"id": Bind("unsafe", Kind.INTEGER)}))

@@ -337,6 +337,13 @@
         "cluster_catalog.configured"
       ]
     },
+    "clustered.count": {
+      "kind": "release",
+      "reason": "The release signature test subtracts the clustered identifier from the catalog length before checking build counts. Check both physical build and logical catalog counts for creation, retry and removal.",
+      "related": [
+        "clustered.physical"
+      ]
+    },
     "convert.binary_identity": {
       "kind": "release",
       "reason": "The 8.0 release tests show both generic and UUID target subtypes on identical bytes. Retain the manual 8.0 identity claim separately on every subtype change.",
@@ -480,11 +487,34 @@
         "geo.region_syntax"
       ]
     },
+    "inspect.background": {
+      "kind": "release",
+      "reason": "The release validation hook permits CommandNotSupported for a background scan. Exclude all other errors for this ordinary quiescent collection, check a complete scan or the precise rejection and preserve the UUID and data either way. Continue to check unconditional success independently.",
+      "related": [
+        "inspect.standalone",
+        "inspect.member_scan"
+      ]
+    },
     "jumbo.size": {
       "kind": "release",
       "reason": "The 8.0.38 reply declaration uses safeDouble for chunkSize. The numeric value in MiB must be exact. Check the manual's integer representation independently for every compliant, draining or imbalanced response.",
       "related": [
         "placement.status"
+      ]
+    },
+    "locks.report": {
+      "kind": "interpretation",
+      "reason": "The manual identifies a conversion target and shows NONE in one example. The held-lock test requires the mode and resource even without an active conversion. Validate the target whenever present and separately require the example fields in full.",
+      "related": [
+        "locks.queues",
+        "locks.held"
+      ]
+    },
+    "locks.router": {
+      "kind": "release",
+      "reason": "The unsharded router parity test requires success on both endpoints and checks the response keys. Retain the manual restriction independently and verify both endpoint identities.",
+      "related": [
+        "locks.parity"
       ]
     },
     "maint.immediate_stop": {

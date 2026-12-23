@@ -7114,10 +7114,14 @@ Run metadata validation separately from every enabled scan option.
 Require a valid result without assuming a document scan. Reject
 combining metadata with another enabled option, repair with explicit
 BSON conformance, and repair on a replica member. Run the background
-case after a successful flush on a quiescent database. The manual
-describes the flag without a standalone exclusion. Keep that
-standalone success mandatory under source review and exercise a
-replica member in a separate history. Require every
+case after a successful flush on a quiescent database. On a
+[replica member](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/noPassthrough/background_validation.js#L10-L26)
+require a clean scan. For the standalone the
+[release validation hook](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/hooks/run_validate_collections_background.js#L24-L31)
+allows `CommandNotSupported`. Only that failure with code 115
+or a clean scan with the correct identity is admissible on our
+quiescent ordinary collection. Recheck its UUID after the call.
+Also score the manual's unqualified success reading separately. Require every
 original document and both indexes after each raw schedule. Send
 metadata and full requests separately through the C command helper.
 
@@ -7229,10 +7233,11 @@ defines creation, identifier order, uniqueness and limitations.
   describe the number of indexes. The
   [collection statistics](https://www.mongodb.com/docs/v8.0/reference/command/collStats/)
   explicitly count at least the identifier index. The C suite lists
-  that logical index. Keep the prediction of one to two on a build,
-  then two to two on repetition, under mandatory review. The clustered
-  key shares document storage, which explains size accounting. The
-  sources give no separate build counter definition for this case.
+  that logical index. The [8.0.38 index tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/index/index_signature.js#L42-L61)
+  exclude it from the number of separately built indexes. Require
+  zero to one on the first build, then one to one on repetition.
+  Count the clustered key in both the listing and statistics.
+  Also score the prediction of logical counts in the build reply.
   A separate history checks the catalog and statistics across the
   change independent of the build counter question.
 * The ordered insert transition accepts the prefix before a duplicate
@@ -8733,12 +8738,16 @@ The [internal diagnostics](mongo80/internal_info.py) check
 on admin. Require the array of resources with both granted and
 pending arrays, and validate every lock record. During the backup
 lock interval require at least one grant on some resource. After
-release, unrelated grants may still exist. On a router require
-rejection followed by a successful router identity check. The output
-example uses `convertMode: "NONE"` for a grant without a pending
-conversion. Require this field for the modeled grant. Both the
-presence requirement and the router restriction remain under
-mandatory source review.
+release, unrelated grants may still exist. Check each
+[resource and mode](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/noPassthroughWithMongod/coll_mod_takes_collection_x_lock.js#L25-L38)
+and both scheduling flags. A conversion target, if supplied, must
+be a valid mode or the `NONE` sentinel. Score the complete output
+example with a required `convertMode` separately. Require successful
+admin access on a router between two router identity checks. The
+[release parity suite](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/noPassthrough/mongos_unsharded_commands_interface_parity_with_replica_set.js#L307-L315)
+[asserts success](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/noPassthrough/mongos_unsharded_commands_interface_parity_with_replica_set.js#L389-L396)
+on [both endpoints](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/noPassthrough/mongos_unsharded_commands_interface_parity_with_replica_set.js#L451-L468).
+Score the manual's endpoint restriction independently.
 
 The [command index](https://www.mongodb.com/docs/v8.0/reference/command/)
 defines `whatsmyuri` as an internal client diagnostic. Use the

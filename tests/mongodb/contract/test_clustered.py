@@ -66,14 +66,20 @@ class ClusteredTests(unittest.TestCase):
             with self.assertRaises(Violation):
                 check(pattern, [rows[0], *rows[:-1]], {})
 
-    def test_logical_count_includes_clustered_index_even_without_secondary_space(self):
+    def test_physical_build_count_and_logical_catalog_count(self):
         for plan in (cl.products(), cl.products(True)):
             build, repeat = [s for s in plan.steps if s.command == "createIndexes"]
             for step, before in ((build, 1), (repeat, 2)):
-                self.assertIn("clustered.count", step.rules)
-                check(step.expect, {"ok": 1, "numIndexesBefore": before, "numIndexesAfter": 2}, {})
-                with self.assertRaises(Violation):
-                    check(step.expect, {"ok": 1, "numIndexesBefore": before - 1, "numIndexesAfter": 1}, {})
+                self.assertIn("clustered.physical", step.rules)
+                self.assertEqual("clustered.count", step.review.rule)
+                logical = {"ok": 1, "numIndexesBefore": before, "numIndexesAfter": 2}
+                physical = {"ok": 1, "numIndexesBefore": before - 1, "numIndexesAfter": 1}
+                for pattern, good, bad in ((step.expect, physical, logical), (step.review.expect, logical, physical)):
+                    check(pattern, good, {})
+                    with self.assertRaises(Violation):
+                        check(pattern, bad, {})
+                    with self.assertRaises(Violation):
+                        check(pattern, {**good, "numIndexesAfter": 0}, {})
             stats = [s.expect for s in plan.steps if s.command == "collStats"]
             for expected, n in zip(stats, (1, 2, 1), strict=True):
                 check(expected, {"ok": 1, "nindexes": n}, {})

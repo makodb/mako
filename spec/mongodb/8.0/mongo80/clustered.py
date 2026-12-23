@@ -1,7 +1,8 @@
 """Clustered collection declarations and their externally visible effects."""
 
 from .catalog_client import CatalogClient
-from .terms import Bag, Bind, Contains, History, IfPresent, Kind, Long, Millis, Number, Ref, Step, fail, ok, require
+from .terms import (Bag, Bind, Contains, History, IfPresent, Kind, Long, Millis, Number, Ref,
+                    SourceReview, Step, fail, ok, require)
 
 
 BASE = {"key": {"_id": 1}, "unique": True}
@@ -40,9 +41,9 @@ class Collection:
     def finish(self):
         return History("clustered_" + self.name, tuple(self.steps))
 
-    def send(self, command, result, *rules, reopen=False):
+    def send(self, command, result, *rules, reopen=False, review=None):
         self.steps.append(Step(("wire.frame", "wire.body", *rules), {**command, "$db": DB}, result,
-                               reopen_before=reopen))
+                               reopen_before=reopen, review=review))
 
     def create(self, spec, capped=False, *, lifetime=None):
         require(self.spec is None, "fresh namespace")
@@ -77,6 +78,13 @@ class Collection:
     def stats(self):
         self.send({"collStats": self.name}, ok(nindexes=Number(1 + int(self.secondary), True)), "clustered.stats")
 
+    def build(self, command):
+        def counts(logical):
+            return ok(numIndexesBefore=Number(int(self.secondary) + logical, True),
+                      numIndexesAfter=Number(1 + logical, True))
+        self.send(command, counts(0), "catalog.build", "clustered.physical",
+                  review=SourceReview("clustered.count", counts(1)))
+
     def protect(self, *, count=True):
         name = self.spec["name"]
         self.send({"collMod": self.name, "index": {"name": name, "hidden": True}}, fail(), "clustered.fixed")
@@ -85,16 +93,14 @@ class Collection:
         self.stats()
         build = {"createIndexes": self.name, "indexes": [SECONDARY]}
         if count:
-            self.send(build, ok(numIndexesBefore=Number(1, True), numIndexesAfter=Number(2, True)),
-                      "catalog.build", "clustered.count")
+            self.build(build)
         else:
             self.send(build, ok(), "clustered.secondary")
         self.secondary = True
         self.indexes()
         self.stats()
         if count:
-            self.send(build, ok(numIndexesBefore=Number(2, True), numIndexesAfter=Number(2, True)),
-                      "catalog.build", "clustered.count")
+            self.build(build)
         self.send({"dropIndexes": self.name, "index": SECONDARY["name"]}, ok(), "catalog.drop_index")
         self.secondary = False
         self.indexes()

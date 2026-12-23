@@ -137,6 +137,8 @@ class Kind(Enum):
     STRING = "string"
     BOOLEAN = "boolean"
     ADDRESS_BITS = "32- or 64-bit processor"
+    LOCK_MODE = "lock mode"
+    CONVERSION = "lock conversion mode or NONE"
     INTEGER = "integer"
     POSITIVE = "positive integer"
     NONNEGATIVE = "nonnegative integer"
@@ -166,6 +168,10 @@ class Kind(Enum):
             return type(value) is bool
         if self is Kind.ADDRESS_BITS:
             return type(value) in (int, Long, float) and value in (32, 64)
+        if self is Kind.LOCK_MODE:
+            return type(value) is str and value in ("S", "X", "IS", "IX")
+        if self is Kind.CONVERSION:
+            return Kind.LOCK_MODE.accepts(value) or value == "NONE"
         if self is Kind.NONNEGATIVE_NUMBER:
             return type(value) in (int, Long, float) and 0 <= value < float("inf")
         if self is Kind.FINITE_NUMBER:

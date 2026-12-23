@@ -35,8 +35,18 @@ class ValidationTests(unittest.TestCase):
             self.assertEqual([s.command for s in plan.steps[-2:]], ["find", "listIndexes"])
             for i, step in enumerate(plan.steps):
                 if step.request.get("background") and "inspect.conflict" not in step.rules:
-                    key = "inspect.member_scan" if plan.profile == "replica" else "inspect.background"
+                    key = "inspect.member_scan" if plan.profile == "replica" else "inspect.standalone"
                     self.assertIn(key, step.rules)
                     self.assertEqual(plan.steps[i - 1].command, "fsync")
+                    if key == "inspect.standalone":
+                        self.assertEqual(step.review.rule, "inspect.background")
+                        self.assertEqual(plan.steps[i + 1].command, "listCollections")
+                        denied = {"ok": 0, "code": 115, "codeName": "CommandNotSupported", "errmsg": "unsupported"}
+                        check(step.expect, denied, {})
+                        with self.assertRaises(Violation):
+                            check(step.review.expect, denied, {})
+                        for bad in ({"code": 2}, {"codeName": "BadValue"}, {"ok": 1}):
+                            with self.assertRaises(Violation):
+                                check(step.expect, {**denied, **bad}, {})
         calls = [s for s in checkup.client().steps if s.command == "validate"]
         self.assertEqual([list(s.request["command"])[1] for s in calls], ["metadata", "full"])

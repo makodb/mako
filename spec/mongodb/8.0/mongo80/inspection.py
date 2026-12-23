@@ -5,7 +5,7 @@ from dataclasses import replace
 from .client import simple_commands
 from .index_cases import collection
 from .locks import admin
-from .terms import Bind, Contains, IfPresent, Kind, Long, Number, Ref, Step, fail, ok, require
+from .terms import Bind, Contains, IfPresent, Kind, Long, Number, OneOf, Ref, SourceReview, Step, fail, ok, require
 
 
 MODES = {"full", "metadata", "background", "checkBSONConformance", "repair"}
@@ -39,16 +39,21 @@ def clean(ns, full):
 def setup(name):
     m = collection("inspect_" + name, ROWS)
     m.issue({"createIndexes": m.collection, "indexes": [INDEX]})
-    info = Contains({"uuid": Bind("collection_id", Kind.UUID)})
+    identity(m, Bind)
+    return m
+
+
+def identity(m, handle):
+    info = Contains({"uuid": handle("collection_id", Kind.UUID)})
     row = Contains({"name": m.collection, "type": "collection", "info": info})
     cmd = {"listCollections": 1, "filter": {"name": m.collection}, "$db": m.database}
     result = ok(cursor=Contains({"ns": m.database + ".$cmd.listCollections", "id": Long(0), "firstBatch": [row]}))
     m.steps.append(Step(("wire.body", "wire.frame", "inspect.identity"), cmd, result))
-    return m
 
 
 def examine(m, flags, replica=False):
     problem = rejection(flags, replica)
+    review = None
     if problem:
         rules, expect = [problem], fail()
     elif flags.get("metadata"):
@@ -56,14 +61,24 @@ def examine(m, flags, replica=False):
         expect = ok(valid=True, repaired=IfPresent(False), errors=IfPresent([]))
     else:
         rules = ["inspect.identity", "inspect.healthy"]
-        background = "inspect.member_scan" if replica else "inspect.background"
+        background = "inspect.member_scan" if replica else "inspect.standalone"
         for flag, rule in (("full", "inspect.full"), ("checkBSONConformance", "inspect.bson"),
                            ("background", background), ("repair", "inspect.repair")):
             if flags.get(flag):
                 rules.append(rule)
         expect = clean(m.database + "." + m.collection, flags.get("full", False))
+        if background in rules and not replica:
+            rules.remove("inspect.healthy")
+            public = replace(expect, fields={**expect.fields, "uuid": Kind.UUID})
+            review = SourceReview("inspect.background", public)
+            unavailable = fail(115)
+            unsupported = replace(unavailable, fields={**unavailable.fields, "codeName": "CommandNotSupported",
+                                                       "uuid": IfPresent(expect.fields["uuid"])})
+            expect = OneOf((expect, unsupported))
     cmd = {"validate": m.collection, **flags, "$db": m.database}
-    m.steps.append(Step(("wire.body", "wire.frame", *rules), cmd, expect))
+    m.steps.append(Step(("wire.body", "wire.frame", *rules), cmd, expect, review=review))
+    if review:
+        identity(m, Ref)
 
 
 def finish(m):
