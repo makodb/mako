@@ -1470,6 +1470,15 @@ After majority reads on all data members, compare the two write positions
 with the earlier acknowledged insert. Check the advertised address lists
 and the role fields independently for all three OP_MSG spellings.
 
+The [initial sync suite](mongo80/initial_sync.py) starts with two
+members and adds a nonvoting member after both have acknowledged one
+write. Run `run mongodb --offline --suite initial-sync`. Only that
+new member has test commands enabled. Pause after source selection,
+require the progress fields and check their explicit suppression.
+Redirect the member to the secondary. Inspect both attempts in order,
+then check the new secondary's status and the copied row. The fixture
+controls are frozen alongside the operations and earn no command credit.
+
 The [voters suite](mongo80/voters.py) uses three loopback members with
 separate data directories on a private deployment named `specRS`.
 It requires a persistent target. A deployment adapter selects a single

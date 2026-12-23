@@ -23,7 +23,7 @@ from mongo80 import balanced, balanced_logs, key_vault, lb_programs, oidc, query
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
 from mongo80 import driver_helpers, index_cleanup, retention, transfer_handoff, transfer_restart
-from mongo80 import api_exclusions, cursor_outage_client, oplog
+from mongo80 import api_exclusions, cursor_outage_client, initial_sync, oplog
 from mongo80.client import ComparedCall, PublishedCall
 from mongo80.terms import InterruptCommit, ProcessExit, Step, Violation, check, fail, same_pattern
 from sources import CACHE, C_DRIVER
@@ -58,8 +58,8 @@ def selected(suite, case):
         plans = [h for h in plans if h.name == case]
     if not plans:
         raise ValueError(f"no such history {case}")
-    if suite == member_discovery.SUITE:
-        # This history contains its own four-member initialization.
+    if suite in (member_discovery.SUITE, initial_sync.SUITE):
+        # Each has its own topology and initialization.
         return plans
     for model in (server_faults, server_routers):
         if (suite in (model.SUITE, server_discovery.SUITE, pool_faults.SUITE, driver_helpers.SUITE)
@@ -659,7 +659,7 @@ def deployment_groups(plans):
             yield profile, [*setup, *(p for p in group if p.name != certificate_users.SETUP)]
             continue
         if profile == replica.VOTERS:
-            if voter_target.discovery_selection(group):
+            if voter_target.discovery_selection(group) or voter_target.sync_selection(group):
                 yield profile, group
                 continue
             if group[0].name != replica.VOTER_INIT:

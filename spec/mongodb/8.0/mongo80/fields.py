@@ -222,7 +222,7 @@ def compatible(label, value):
         return True
     if value == Ref("member") or (type(value) is Ref and value.kind is Kind.STRING
                                   and value.name in ("configConnection", "dataConnection", "dataMember",
-                                                     "primary", "left", "right")):
+                                                     "primary", "left", "right", "host0", "host1", "host2")):
         # These are typed private endpoints. Validation checks the profile,
         # election schedule and bindings separately.
         return label == "string"

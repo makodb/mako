@@ -9,7 +9,7 @@ import subprocess
 import time
 
 from mongo80 import catalog_storage, index_progress, live_quorum, primary_catchup, record_replication, replica, voters
-from mongo80 import member_discovery
+from mongo80 import initial_sync, member_discovery
 from mongo80.terms import Step, Violation, check, ok, same_pattern
 import targets
 import wire
@@ -47,7 +47,18 @@ def discovery_selection(group):
     return True
 
 
+def sync_selection(group):
+    if not any(p.name == initial_sync.NAME or any(isinstance(s, initial_sync.Controlled)
+                                                 for s in p.steps) for p in group):
+        return False
+    if not same_pattern(list(group), [initial_sync.history()]):
+        raise ValueError("unexpected initial sync fixture")
+    return True
+
+
 def deployment(target, binary, data, group):
+    if sync_selection(group):
+        return InitialSyncGroup(target, binary, data)
     if discovery_selection(group):
         return DiscoveryGroup(target, binary, data)
     return Group(target, binary, data, catchup=catchup_selection(group), record_ids=record_selection(group))
@@ -56,6 +67,7 @@ def deployment(target, binary, data, group):
 class Group:
     profile = replica.VOTERS
     size = 3
+    controlled_members = ()
 
     def __init__(self, target, binary, data, *, catchup=False, record_ids=False):
         if record_ids and (target != "mongodb" or catchup):
@@ -85,7 +97,7 @@ class Group:
             args.extend(["--bind_ip", "127.0.0.1", "--port", port, "--dbpath", path,
                          "--logpath", path / "mongod.log", "--logappend",
                          "--wiredTigerCacheSizeGB", "0.25", "--nounixsocket"])
-            if self.catchup:
+            if self.catchup or i in self.controlled_members:
                 args.extend(["--setParameter", "enableTestCommands=1"])
             if self.record_ids:
                 args.extend(["--setParameter", catalog_storage.FLAG + "=true"])
@@ -253,6 +265,42 @@ class Group:
                 raise TimeoutError("election exclusion expired before role checks finished")
         if "voter.release" in step.rules:
             self.exclusions.pop(step.via)
+
+
+class InitialSyncGroup(Group):
+    controlled_members = (2,)
+
+    def __init__(self, target, binary, data):
+        if target != "mongodb":
+            raise ValueError("initial sync requires a private MongoDB group")
+        super().__init__(target, binary, data)
+
+    def assignment(self, samples):
+        if len(samples) != self.size:
+            raise Violation("one observation per initial sync process required")
+        for response in samples:
+            check(ok(), response, {})
+        # The idle third node has no membership until the reconfiguration.
+        a, b, c = samples
+        if c.get("setName") is not None or c.get("secondary") or c.get("isWritablePrimary"):
+            raise Violation("initial sync recipient already joined")
+        if (a.get("isWritablePrimary") is True and b.get("secondary") is True
+                and "primary" in a and a["primary"] == b.get("primary")):
+            return {role: i for i, role in enumerate(voters.ROLES)}
+        return None
+
+    def transition(self, step):
+        if (self.roles is None or type(step) is not initial_sync.Controlled
+                or not any(same_pattern(step, item) for item in initial_sync.history().steps)):
+            raise ValueError("unexpected initial sync control")
+        for index, control in enumerate(step.before, 1):
+            if control.via != "right" or self.roles[control.via] != 2:
+                raise ValueError("initial sync requires the isolated third member")
+            with wire.connect(self.ports[2]) as connection:
+                connection.settimeout(35)
+                command = Step((), control.request, control.expect)
+                value = wire.observe(connection, index, command, self.bindings())
+                check(control.expect, value, {}, "initial sync fixture " + command.command)
 
 
 class DiscoveryGroup(Group):

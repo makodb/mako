@@ -143,6 +143,8 @@ class Kind(Enum):
     INTEGER = "integer"
     POSITIVE = "positive integer"
     NONNEGATIVE = "nonnegative integer"
+    NONNEGATIVE_INT32 = "nonnegative int32"
+    FAILED_STATUS = "nonempty error status distinct from OK"
     NONNEGATIVE_NUMBER = "finite nonnegative number"
     FINITE_NUMBER = "finite number"
     COUNTER = "nonnegative int64"
@@ -203,6 +205,10 @@ class Kind(Enum):
             return type(value) is float and 0.0 <= value <= 1.0
         if self is Kind.NONEMPTY:
             return type(value) is str and len(value) > 0
+        if self is Kind.NONNEGATIVE_INT32:
+            return type(value) is int and 0 <= value < 2 ** 31
+        if self is Kind.FAILED_STATUS:
+            return type(value) is str and bool(value) and value != "OK"
         if self is Kind.OBJECT_ID:
             return type(value) is ObjectId and len(value.data) == 12
         if self is Kind.UUID:

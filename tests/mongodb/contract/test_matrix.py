@@ -66,8 +66,9 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(dict(Counter(paths.values())), {k: v for k, v in totals.items() if k != "rows"})
         self.assertEqual({k for k, v in paths.items() if v == "conditional"},
                          {("lockInfo", f"lockInfo[].{q}[].convertMode") for q in ("pending", "granted")})
-        self.assertTrue(all(cmd == "replSetGetStatus" and key.startswith("initialSyncStatus.initialSyncAttempts[].")
-                            for (cmd, key), status in paths.items() if status == "unmentioned"))
+        self.assertEqual(totals, {"rows": 138, "required": 143, "conditional": 2})
+        self.assertEqual(sum(cmd == "replSetGetStatus" and key.startswith("initialSyncStatus.initialSyncAttempts[].")
+                             for cmd, key in paths), 6)
         for cmd, path in (("transitionToDedicatedConfigServer", "firstNonEmptyCollection"),
                           ("replSetGetConfig", "$clusterTime"), ("bulkWrite", "cursor.firstBatch[].errmsg"),
                           ("listCollections", "cursor.firstBatch[].idIndex"), ("listShards", "shards[].tags"),

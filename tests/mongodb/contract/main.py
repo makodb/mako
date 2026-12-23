@@ -229,7 +229,7 @@ def command_line():
                                           "voters",
                                           "primary-catchup",
                                           "record-replication",
-                                          "member-discovery",
+                                          "member-discovery", "initial-sync",
                                           "preset-resharding",
                                           "authenticated-retries",
                                           "authentication-monitoring",

@@ -8531,6 +8531,31 @@ still lack predicates. The counts refer only to selected result tables.
 Both hash seeds agreed. All 2,110 offline tests passed. MongoDB 8.0.38
 passed all 9 scheduled histories and 187 steps in `reply-fields`.
 
+**Initial sync attempts** (`a61236b59163e59c`, 5,748 histories).
+On a new nonvoting member check progress, explicit enablement, suppression
+and invalid input during STARTUP2. Redirect a paused logical sync to the
+eligible secondary. Require two completed attempts with the configured
+sources in order, one failure, an OK result, a positive rollback ID,
+a nonnegative int32 duration and nonnegative retry and outage counters.
+Read every attempt field again before releasing the new member. Require
+normal secondary status, no remaining initialSyncStatus and the copied
+row. Only the joining member has test commands enabled.
+
+The initial version incorrectly assumed zero network retries in every
+attempt. MongoDB reported one on the second attempt. The public unit
+test's zero counts describe simulated successful network operations.
+Lines 5056–5129 of the same test show a successful attempt with retries.
+The manual defines counts and durations without prescribing zero.
+Preserve the original 11/15 step result on `286edfb482404803` as a
+specification error. Freeze the counters on the first completed status
+read and require exact equality on the next read.
+
+All 2,115 offline tests and 16/16 MongoDB 8.0.38 steps passed on the
+revised contract. Both seeds agreed. The 138 manual result rows have
+143 required paths and two conditional conversion-mode paths. These
+counts exclude results described only in prose. The additional
+`initial-sync` selection brings the reference audit to 50 selections.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
