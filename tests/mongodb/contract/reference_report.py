@@ -94,6 +94,8 @@ def server_summary(plans, report, registry):
             and report["deploymentHistories"] == dict(Counter(p.profile for p in tasks)), "wrong deployment schedule")
     index = {p.name: p for p in plans}
     failures = defaultdict(list)
+    occurrences = Counter(p.name for p in tasks)
+    continued = defaultdict(set)
     blocked = Counter(report["blocked"])
     clean, passed, pending, after, unstarted, rejected = 0, 0, 0, 0, 0, 0
     details = []
@@ -101,6 +103,11 @@ def server_summary(plans, report, registry):
         name, n = f["history"], f["step"]
         require(name in index and index[name].profile == f["profile"] and type(n) is int, "unknown failure location")
         plan = index[name]
+        if "continued" in f:
+            require(f["continued"] is True and f["type"] == "violation" and occurrences[name] == 1
+                    and not failures[name] and n > max(continued[name], default=0)
+                    and run.independent_tail(plan, n), "unverified continuation after a failure")
+            continued[name].add(n)
         if f["type"] in ("startup", "shutdown"):
             require(n == 0 and not f["obligations"] and f["command"] is None, "misattributed process failure")
         else:
@@ -109,8 +116,11 @@ def server_summary(plans, report, registry):
             step = plan.steps[max(0, n - 1)]
             require(step.command == f["command"] and list(step.rules) == f["obligations"],
                     "failure does not match the frozen step")
-            failures[name].append(n)
+            if not f.get("continued"):
+                failures[name].append(n)
         details.append({k: f[k] for k in ("history", "profile", "type", "step", "command", "obligations")})
+        if f.get("continued"):
+            details[-1]["continued"] = True
     witnesses = Counter()
     expected = {"publishedExamples": [], "sourceReviews": [], "publishedChecks": []}
     for p in tasks:
@@ -118,8 +128,10 @@ def server_summary(plans, report, registry):
             blocked[p.name] -= 1
             unstarted += len(p.steps)
             continue
+        skipped = continued.pop(p.name, set())
         if failures[p.name]:
             n = failures[p.name].pop(0)
+            require(not skipped or n > max(skipped), "out-of-order continuation or repeated step")
             limit = max(0, n - 1)
             # An unacknowledged write receives credit only at its next confirmed boundary.
             while limit and p.steps[limit - 1].expect is None:
@@ -129,9 +141,12 @@ def server_summary(plans, report, registry):
             rejected += int(n != 0)
         else:
             limit = len(p.steps)
-            clean += 1
-        passed += limit
+            clean += int(not skipped)
+        rejected += len(skipped)
+        passed += limit - len(skipped)
         for i, step in enumerate(p.steps[:limit], 1):
+            if i in skipped:
+                continue
             witnesses.update(step.rules)
             if type(step) is PublishedCall:
                 expected["publishedExamples"].append(run.example_site(p, i, step))
@@ -143,7 +158,8 @@ def server_summary(plans, report, registry):
                     expected["publishedChecks"].append({**entry, "against": anchor})
                 else:
                     expected["sourceReviews"].append(entry)
-    require(not any(failures.values()) and not +blocked, "too many failures or blocks for the schedule")
+    require(not continued and not any(failures.values()) and not +blocked,
+            "too many failures or blocks for the schedule")
     require(clean == report["passedHistories"] and passed == report["passedSteps"]
             and passed + pending + rejected + after + unstarted == total, "wrong step or history totals")
     probes = {k: check_probes(report.get(k, []), v, k) for k, v in expected.items()}

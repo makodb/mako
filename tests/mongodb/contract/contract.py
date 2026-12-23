@@ -1188,6 +1188,10 @@ def validate(plans, rules, layer="wire"):
             expected = next((p for p in external_pipes.histories() if p.name == plan.name), None)
             if layer != "wire" or not same_pattern(plan, expected):
                 raise ValueError(f"invalid external data source in {plan.name}")
+        if any(isinstance(s, owners.PausedDrain) for s in plan.steps):
+            from mongo80.terms import same_pattern
+            if layer != "wire" or not same_pattern(plan, owners.drain(paused=True)):
+                raise ValueError("invalid two-shard paused removal")
         if (plan.profile == search_service.PROFILE or plan.name.startswith("search_peer_")
                 or any(isinstance(s, search_service.Exchange) for s in plan.steps)):
             from mongo80.terms import same_pattern
@@ -1489,7 +1493,8 @@ def validate(plans, rules, layer="wire"):
                                         maintenance.unchanged_options()):
                             raise ValueError(f"invalid background compaction transition in {plan.name}")
                     elif plan.profile == replica.SHARDS and plan.name != replica.SHARDS_INIT:
-                        if not wait or not (("owners.complete" in step.rules and step.pending == owners.ongoing())
+                        if not wait or not (({"owners.complete", "owners.after_balance"}.intersection(step.rules)
+                                             and step.pending == owners.ongoing())
                                             or step == dedicated.completion()
                                             or step == dedicated_auto.queued_completion()
                                             or step == dedicated_auto.moved()

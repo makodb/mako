@@ -19,6 +19,22 @@ class DataStep(Step):
     """Direct the message to the separate data member."""
 
 
+@dataclass(frozen=True)
+class PausedDrain(Step):
+    """Continue diagnostics only on the specific premature completion.
+
+    On the paused poll, 'removed' identifies a failure, never a pass.
+    For the later two checks it describes the postcondition of that failure.
+    The request sequence is fixed on either path.
+    """
+    removed: Contains | None = None
+
+    def after_removal(self):
+        require(self.removed is not None and "owners.wait_balancer" not in self.rules,
+                "early removal cannot satisfy a paused poll")
+        return replace(self, expect=self.removed, pending=None)
+
+
 def primary():
     member = {"_id": 0, "host": HOST}
     spec = {"_id": SET, "members": [member]}
@@ -266,9 +282,13 @@ def drain(*, paused=False):
     started = ok(state="started", shard=SHARD, dbsToMove=IfPresent([]) if paused else [db],
                  collectionsToMove=IfPresent([]))
     steps.extend((routing.admin("owners.drain", request, started), draining()))
+    completed = ok(state="completed", shard=SHARD)
     if paused:
+        poll = routing.admin("owners.wait_balancer", request, ongoing())
+        membership = routing.admin("owners.after_poll", {"listShards": 1}, draining().expect)
         steps.extend((routing.admin("balance.status", {"balancerStatus": 1}, ok(mode="off")),
-                      routing.admin("owners.wait_balancer", request, ongoing()), draining(),
+                      PausedDrain(**vars(poll), removed=completed),
+                      PausedDrain(**vars(membership), removed=routing.listing().expect),
                       routing.admin("balance.toggle", {"balancerStart": 1}, ok())))
     else:
         steps.extend((routing.admin("balance.toggle", {"balancerStop": 1}, ok()),
@@ -276,7 +296,9 @@ def drain(*, paused=False):
                       routing.admin("owners.wait_primary", request, ongoing(db)), primary_row(db, SHARD),
                       draining(), routing.admin("balance.toggle", {"balancerStart": 1}, ok()),
                       change(db, routing.SHARD), primary_row(db, routing.SHARD)))
-    finish = routing.admin("owners.complete", request, ok(state="completed", shard=SHARD))
+    finish = routing.admin("owners.after_balance" if paused else "owners.complete", request, completed)
+    if paused:
+        finish = PausedDrain(**vars(finish), removed=fail(70))
     steps.extend((replace(finish, pending=ongoing()), routing.listing()))
     if not paused:
         m = Model("after_drain", "records", db)

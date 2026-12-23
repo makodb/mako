@@ -205,6 +205,10 @@ def observe(connection, number, step, env):
     return None if step.expect is None else completion(connection, number, step)
 
 
+class ReplyMismatch(Violation):
+    """One complete reply was decoded but failed its command predicate."""
+
+
 def exchange(connection, number, step, env, *, workload=None, moving=None):
     if moving is not None and not {"transfer.active", "transfer.online", "transfer.abort"}.intersection(step.rules):
         raise ValueError("unexpected concurrent collection move")
@@ -230,8 +234,8 @@ def exchange(connection, number, step, env, *, workload=None, moving=None):
         except Violation as error:
             if not step.pending:
                 if value.get("ok") == 0 and "code" in value:
-                    raise Violation(f"{error} (command error {value['code']!r})") from error
-                raise
+                    raise ReplyMismatch(f"{error} (command error {value['code']!r})") from error
+                raise ReplyMismatch(str(error)) from error
             try:
                 check(step.pending, value, dict(env))
             except Violation:
@@ -274,7 +278,7 @@ def exchange(connection, number, step, env, *, workload=None, moving=None):
                     raise TimeoutError("the requested sync source did not converge within 30 seconds")
                 if "quorum.observe" in step.rules:
                     raise TimeoutError("no active group in the index catalog within 30 seconds")
-                if "owners.complete" in step.rules:
+                if {"owners.complete", "owners.after_balance"}.intersection(step.rules):
                     raise TimeoutError("empty shard did not finish draining within 30 seconds")
                 if "dedicated.complete" in step.rules:
                     pending = value.get("pendingRangeDeletions")

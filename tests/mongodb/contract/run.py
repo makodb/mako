@@ -18,13 +18,13 @@ import driver
 import log_target
 import map_observer
 import pipe_target
-from mongo80 import external_pipes, member_discovery, search_service
+from mongo80 import external_pipes, member_discovery, range_cases, search_service
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
 from mongo80 import driver_helpers, index_cleanup, retention, transfer_handoff, transfer_restart
 from mongo80 import cursor_outage_client, oplog
 from mongo80.client import ComparedCall, PublishedCall
-from mongo80.terms import InterruptCommit, ProcessExit, Violation, check, fail
+from mongo80.terms import InterruptCommit, ProcessExit, Step, Violation, check, fail, same_pattern
 from sources import CACHE, C_DRIVER
 import targets
 import shell_client
@@ -184,6 +184,71 @@ def cursor_clients(plan, deployment):
     yield deployment.router_port, application
 
 
+def independent_tail(plan, index):
+    """Can the rest be checked after a fully decoded response failed its predicate?
+
+    This is a property of the frozen schedule. No reply is an input to
+    the next request. Never recover a socket, parsing or dispatch error.
+    """
+    if type(index) is not int or not 0 < index < len(plan.steps):
+        return False
+    step = plan.steps[index - 1]
+    if "owners.wait_balancer" in step.rules:
+        return same_pattern(plan, owners.drain(paused=True))
+    if plan.profile in rotation.MODES:
+        return ("log.comment" in step.rules and index == len(plan.steps) - 1
+                and any(same_pattern(plan, p) for p in rotation.histories()))
+    if "chunk.clear_hashed" in step.rules:
+        # The whole-range clear is valid with or without the marker.
+        return any(same_pattern(plan, p) for p in range_cases.histories() if p.name == plan.name)
+    if "route.recovered_count" in step.rules:
+        # The final endSessions uses the original logical session ID.
+        return (index == len(plan.steps) - 1 and plan.steps[-1].command == "endSessions"
+                and any(same_pattern(plan, p) for p in routed_txn.recoveries()))
+    if plan.profile != "standalone" or step.command != "aggregate":
+        return False
+    # Ordinary, ground, read-only aggregation followed by the original
+    # data read. Keep an intervening sort/projection with its own predicate.
+    if any(type(s) is not Step or s.flags or s.reopen_before or s.start_before
+           or s.pending or s.review or s.expect is None for s in plan.steps):
+        return False
+    *queries, final = plan.steps[index - 1:]
+    if len(queries) > 2:
+        return False
+    coll = step.request["aggregate"]
+    db = step.request.get("$db")
+    if (type(coll) is not str or type(db) is not str
+            or not same_pattern(final.request, {"find": coll, "sort": {"_id": 1}, "$db": db})):
+        return False
+    for i, query in enumerate(queries):
+        cmd = query.request
+        if ("aggregate.read" not in query.rules or set(cmd) != {"aggregate", "pipeline", "cursor", "$db"}
+                or cmd["aggregate"] != coll or cmd["$db"] != db or cmd["cursor"] != {}
+                or type(cmd["pipeline"]) is not list or not cmd["pipeline"]):
+            return False
+        for stage in cmd["pipeline"]:
+            if type(stage) is not dict or len(stage) != 1 or next(iter(stage)) not in (
+                    "$sort", "$project", "$group", "$sample", "$densify", "$setWindowFields", "$match"):
+                return False
+            if i and next(iter(stage)) not in ("$sort", "$project"):
+                return False
+    return all(not list(contract.handles(value)) for s in (*queries, final) for value in (s.request, s.expect))
+
+
+def record_failure(target, failures, plan, index, step, error, *, continued=False):
+    # Never print or persist account payloads, even for malformed replies.
+    sensitive = plan.profile in replica.TLS or any(
+        s.command in ("createUser", "updateUser", "usersInfo") for s in plan.steps)
+    reason = "Account history failed (payload withheld)" if sensitive else str(error)[:600]
+    failure = {"profile": plan.profile, "history": plan.name, "step": index, "command": step.command,
+               "obligations": list(step.rules), "reason": reason,
+               "type": "violation" if isinstance(error, Violation) else "adapter-or-transport"}
+    if continued:
+        failure["continued"] = True
+    failures.append(failure)
+    print(f"{target} {plan.name} step {index} {step.command} {reason}", flush=True)
+
+
 def execute(target, plans, deployment, report, adapter):
     passed = Counter(report.get("passingWitnesses", {}))
     failures = report["failures"]
@@ -198,6 +263,8 @@ def execute(target, plans, deployment, report, adapter):
         step = plan.steps[0]
         index = 0
         safe_to_reuse = type(plan) is not server_faults.Native
+        failure_count = len(failures)
+        removed_early = False
         started = time.perf_counter()
         try:
             if logging:
@@ -381,6 +448,25 @@ def execute(target, plans, deployment, report, adapter):
                         elif type(step) is external_pipes.Input:
                             with pipe_target.feeds(deployment, step):
                                 matched = wire.exchange(connection, index, step, env)
+                        elif type(step) is owners.PausedDrain and "owners.wait_balancer" in step.rules:
+                            reply = wire.observe(connection, index, step, env)
+                            try:
+                                check(step.expect, reply, env)
+                            except Violation as error:
+                                # An unexpected terminal state still fails the poll.
+                                # Only this exact response has diagnostic postconditions.
+                                try:
+                                    check(step.removed, reply, {})
+                                except Violation:
+                                    raise error from None
+                                if not independent_tail(plan, index):
+                                    raise
+                                record_failure(target, failures, plan, index, step, error, continued=True)
+                                removed_early = True
+                                continue
+                            matched = None
+                        elif type(step) is owners.PausedDrain and removed_early:
+                            matched = wire.exchange(connection, index, step.after_removal(), env)
                         elif type(step) is search_service.Exchange:
                             with deployment.search.exchange(step, env):
                                 matched = wire.exchange(connection, index, step, env)
@@ -392,11 +478,23 @@ def execute(target, plans, deployment, report, adapter):
                             move_socket, = inflight.values()
                             matched = wire.exchange(connection, index, step, env, moving=move_socket)
                         else:
-                            matched = wire.exchange(connection, index, step, env)
+                            try:
+                                matched = wire.exchange(connection, index, step, env)
+                            except wire.ReplyMismatch as error:
+                                if logging or pending or inflight or not independent_tail(plan, index):
+                                    raise
+                                record_failure(target, failures, plan, index, step, error, continued=True)
+                                continue
                         if multi:
                             deployment.verify_window(step)
                         if logging:
-                            rotation.verify(step, before, log_target.capture(deployment))
+                            try:
+                                rotation.verify(step, before, log_target.capture(deployment))
+                            except rotation.MissingComment as error:
+                                if not independent_tail(plan, index):
+                                    raise
+                                record_failure(target, failures, plan, index, step, error, continued=True)
+                                continue
                         if step.expect is None:
                             pending.append(step)
                             continue
@@ -419,20 +517,13 @@ def execute(target, plans, deployment, report, adapter):
                         if interruption.member != "both":
                             outcome["restartedMember"] = interruption.member
                         report["interruptedCommits"].append(outcome)
-            report["passedHistories"] += 1
+            if len(failures) == failure_count:
+                report["passedHistories"] += 1
         except (Violation, OSError, ValueError, targets.StartupError) as error:
             if isinstance(error, driver.MalformedReply):
                 index = error.index
                 step = plan.steps[index - 1]
-            # Account setup can fail in an adapter, an event or the server.
-            # Never print or persist those payloads, including malformed ones.
-            sensitive = secure or any(s.command in ("createUser", "updateUser", "usersInfo") for s in plan.steps)
-            reason = "Account history failed (payload withheld)" if sensitive else str(error)[:600]
-            failure = {"profile": plan.profile, "history": plan.name, "step": index, "command": step.command,
-                       "obligations": list(step.rules), "reason": reason,
-                       "type": "violation" if isinstance(error, Violation) else "adapter-or-transport"}
-            failures.append(failure)
-            print(f"{target} {plan.name} step {index} {step.command} {reason}", flush=True)
+            record_failure(target, failures, plan, index, step, error)
             if (not safe_to_reuse or plan.name in (server_faults.INIT, server_routers.INIT)
                     or plan.name in replica.SETUPS.values() or plan.name == certificate_users.SETUP
                     or isinstance(error, targets.StartupError)):

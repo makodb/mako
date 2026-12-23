@@ -15,6 +15,10 @@ ARCHIVE = ACTIVE + ".previous"
 COMMENT = "private rotation checkpoint"
 
 
+class MissingComment(Violation):
+    """The file transition was verified, but the marker was absent."""
+
+
 def readiness():
     return admin("server.ping", {"ping": 1}, ok())
 
@@ -76,7 +80,7 @@ def verify(step, before, after):
     if "comment" in step.request:
         marker = step.request["comment"].encode()
         if marker not in old.content[len(original.content):] and marker not in active.content:
-            raise Violation("rotation comment missing from server logs")
+            raise MissingComment("rotation comment missing from server logs")
 
 
 def schedule(profile, comment=True, *, both=False):
