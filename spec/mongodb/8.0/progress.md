@@ -7634,6 +7634,29 @@ Additional published predictions are scored independently in each run.
   4,754-history manifest includes every non-internal input path in the
   pinned declarations. Some occur only in rejections.
 
+- `0f310f55dda87c9a` passed 24 supplied upsert histories. With
+  mixed batches `5b705ae76940843f` passed 1,860 offline tests,
+  32 supplied histories (96 steps) and 10 bulk histories (40 steps).
+  Verify the upsert indexes and effects on either side of an error.
+- `499e9c6507db2a49` passed 1,863 offline checks and 11 histories
+  (59 steps). The private shard accepts measurement and index
+  operations on rewritten time-series names. Check the resulting rows
+  and index keys again through the router.
+- `5d0db1af45620466` passed 1,864 offline checks, 35 sampling
+  histories (311 steps) and the 11 rewrite histories. Restore the
+  original query and collation for the stored sample while executing
+  a single-document operation on the shard. Bulk coverage here only
+  checks the forwarded command and data.
+- `a27c686e61811627` passed 1,867 offline checks and 21 histories
+  (103 steps). Use seven typed partial sum and mean vectors with two
+  engine settings. Check broadcast, merge and hybrid view restrictions.
+- `216e9a1e06259b7f` passed 1,871 offline tests and seven versioning
+  histories (68 steps). Read identities from the catalog, reject stale
+  versions and observe the scope of cache invalidation. All 688
+  command-specific input paths now have a literal wire example.
+  601 occur with a successful command envelope, 87 only in other
+  cases. Of 60 shared paths, 43 have such a success and 17 are absent.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
