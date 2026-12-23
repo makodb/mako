@@ -7546,6 +7546,27 @@ Additional published predictions are scored independently in each run.
   histories (94 steps) passed. Four independent Stable API comparisons
   differed.
 
+- `7e50270f39fa9557` passed 1,803 offline tests. All 34 scan
+  histories and 227 steps passed, including the final deleted key,
+  restart, time-series buckets and oplog timestamps.
+- `b6ecc02cc7b770d0` passed 1,805 offline tests, all 36 legacy
+  histories and 132 steps. The variable shape tests check each
+  required and optional field and verify unchanged data after failure.
+- `05b26e6d634a97ee` failed the seven explicit UUID submissions
+  on the ordinary replica. A direct external shard request also
+  failed. These observations give no positive client credit. For the
+  release fixture, the router reports sampling rates and the shard
+  reports bytes. Wait for the matching UUID on both before submission.
+  `0ef86a8f67d58ac4` passed 1,808 offline checks and all 17 histories
+  and 187 steps including the independent internal shard connection.
+- `5ba1340d2f56ea06` passed 1,814 offline tests and all 32 greeting
+  histories (44 steps). The 512-byte subdocument and 128-byte UTF-8
+  name limits are independent. Inspect the original metadata after a
+  rejected change. The release crosswalk now separates internal
+  handshake witnesses and enumerates 512 command-specific and 19
+  shared reply paths. A named field predicate alone does not prove
+  complete semantics.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
