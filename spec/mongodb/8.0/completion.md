@@ -30,7 +30,7 @@ history before running the corresponding live check.
 ## Milestones
 
 1. **Reproduce the baseline.** Verify source extraction and the history
-   manifest offline. Run the default MongoDB audit, seven separate
+   manifest offline. Run the default MongoDB audit, the separate
    control and observer suites and all private C driver programs.
    Account for every scheduled history, omitted prerequisite, failed
    step, subsequent unexecuted step and unresolved source question.
@@ -74,7 +74,7 @@ checks after every change to their source or adapter.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh sources --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh check
 scripts/mongodb_container.sh --staged bash scripts/test_mongodb.sh run mongodb --offline
-for suite in failpoints server-faults router-faults discovery-faults pool-faults pool-events driver-helpers primary-catchup
+for suite in failpoints server-faults router-faults discovery-faults pool-faults pool-events driver-helpers primary-catchup record-replication
 do
   scripts/mongodb_container.sh --staged bash scripts/test_mongodb.sh run mongodb --offline --suite "$suite"
 done

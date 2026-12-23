@@ -7699,8 +7699,17 @@ no duplication. The pending-drop option cases cover parsing only.
 The [storage schedules](mongo80/catalog_storage.py) separately observe
 FCV and the default or explicitly enabled record ID flag. Test the
 collection option, removal and preservation of data on the enabled
-standalone. This does not establish cross-member equality of physical
-record identifiers. The temporary collection case uses only a fixed
+standalone. The separate [replica test](mongo80/record_replication.py)
+starts all three voters with the same option enabled. Require physical
+identity to agree across members and with the insertion, update and
+deletion entries in each local oplog. Also verify 500 distinct int64
+identifiers in a single insert batch, matching by document key across
+members as in the
+[release test](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/replsets/replicate_record_ids.js#L91-L113).
+After removal, check all three catalogs and require the next insert
+entry on each voter to omit its physical identifier.
+
+The temporary collection case uses only a fixed
 private replica replay of one create entry. Across the rename, bind
 the same collection UUID and verify that omitted or false `stayTemp`
 clears the temporary attribute and true keeps it.

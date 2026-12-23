@@ -1314,6 +1314,14 @@ uses fresh MongoDB members with replication controls enabled. Select
 commands are included in the field inventory. The default deployment
 selection excludes this fixture.
 
+The [record replication suite](mongo80/record_replication.py)
+requires a separate three-member MongoDB set with the record ID flag
+enabled during each node's startup. Select
+`run mongodb --offline --suite record-replication` explicitly. Verify
+the setting on every member before exercising the option. Require the
+same mapping for 500 keys across the set. Inspect the local oplogs
+using filters restricted to this fixture's collection and two keys.
+
 The [voters suite](mongo80/voters.py) uses three loopback members with
 separate data directories on a private deployment named `specRS`.
 It requires a persistent target. A deployment adapter selects a single

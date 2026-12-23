@@ -8,8 +8,8 @@ import signal
 import subprocess
 import time
 
-from mongo80 import live_quorum, primary_catchup, replica, voters
-from mongo80.terms import Step, Violation, check
+from mongo80 import catalog_storage, live_quorum, primary_catchup, record_replication, replica, voters
+from mongo80.terms import Step, Violation, check, same_pattern
 import targets
 import wire
 
@@ -28,10 +28,22 @@ def catchup_selection(group):
     return True
 
 
+def record_selection(group):
+    if not any(p.name == record_replication.NAME or any("records.same" in s.rules for s in p.steps)
+               for p in group):
+        return False
+    if not same_pattern(list(group), [voters.bootstrap(), record_replication.history()]):
+        raise ValueError("unexpected record replication fixture")
+    return True
+
+
 class Group:
     profile = replica.VOTERS
 
-    def __init__(self, target, binary, data, *, catchup=False):
+    def __init__(self, target, binary, data, *, catchup=False, record_ids=False):
+        if record_ids and (target != "mongodb" or catchup):
+            raise ValueError("replicated record IDs require a separate private MongoDB group")
+        self.record_ids = record_ids
         if catchup and target != "mongodb":
             raise ValueError("catch-up fixture requires a private MongoDB group")
         self.catchup = catchup
@@ -58,6 +70,8 @@ class Group:
                          "--wiredTigerCacheSizeGB", "0.25", "--nounixsocket"])
             if self.catchup:
                 args.extend(["--setParameter", "enableTestCommands=1"])
+            if self.record_ids:
+                args.extend(["--setParameter", catalog_storage.FLAG + "=true"])
         else:
             args.extend(["--bind", "127.0.0.1:" + port, "--dbpath", path / "mako", "--makoRaftPeers", self.raft])
             if fresh:

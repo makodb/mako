@@ -189,6 +189,7 @@ def command_line():
                                           "series-routing",
                                           "voters",
                                           "primary-catchup",
+                                          "record-replication",
                                           "query-samples",
                                           "image-expiry", "projection", "date-updates", "bitwise", "settings", "fast", "all"],
                      default="all")

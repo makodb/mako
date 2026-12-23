@@ -17,7 +17,7 @@ import targets
 
 
 SERVER = ("all", "failpoints", "server-faults", "router-faults", "discovery-faults",
-          "pool-faults", "pool-events", "driver-helpers", "primary-catchup")
+          "pool-faults", "pool-events", "driver-helpers", *(m.SUITE for m in contract.VOTER_CONTROLS))
 SHA = re.compile("[0-9a-f]{64}")
 
 

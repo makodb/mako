@@ -370,9 +370,18 @@ class DistributedBytes:
 
 
 @dataclass(frozen=True)
+class RecordBatch:
+    """All ascending integer document keys paired with distinct physical int64 IDs."""
+    count: int
+
+    def __post_init__(self):
+        require(type(self.count) is int and self.count > 0, "positive record batch")
+
+
+@dataclass(frozen=True)
 class Bind:
     name: str
-    kind: Kind | TimeFloor | WallFloor | NamespaceIn | Metric | Advanced | WriteNumber | DifferentFrom | RecordMean
+    kind: Kind | TimeFloor | WallFloor | NamespaceIn | Metric | Advanced | WriteNumber | DifferentFrom | RecordMean | RecordBatch
     fresh: bool = False
 
 
@@ -932,6 +941,11 @@ def _match(pattern, value, env, path):
         _match(pattern.previous.kind, value, env, path)
         if value == resolve(pattern.previous, env):
             raise Violation(f"{path} reused {pattern.previous.name}")
+        return
+    if type(pattern) is RecordBatch:
+        _match([{"_id": i, "$recordId": Kind.INT64} for i in range(pattern.count)], value, env, path)
+        if len({row["$recordId"] for row in value}) != pattern.count:
+            raise Violation(f"{path} reused a physical record ID")
         return
     if type(pattern) is Bind:
         if pattern.name in env:

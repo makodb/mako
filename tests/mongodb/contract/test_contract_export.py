@@ -17,7 +17,7 @@ class ExportTests(unittest.TestCase):
     def test_every_compiled_history_matches_its_reviewable_digest(self):
         rows = export.verify(export.models(), complete=True)
         suites = ("all", "pool-events", "failpoints", "server-faults", "router-faults",
-                  "discovery-faults", "pool-faults", "driver-helpers", "primary-catchup")
+                  "discovery-faults", "pool-faults", "driver-helpers", "primary-catchup", "record-replication")
         self.assertEqual(len(rows), sum(len(contract.compile_plans(s)) for s in suites) +
                          sum(map(len, contract.local_cases().values())) +
                          sum(len(model.CASES) for model, _ in contract.DRIVER_SUITES.values()))

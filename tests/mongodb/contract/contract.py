@@ -82,6 +82,7 @@ from mongo80 import catalog_storage
 from mongo80 import encrypted_crud
 from mongo80 import encrypted_catalog
 from mongo80 import primary_catchup
+from mongo80 import record_replication
 from mongo80 import oplog_replay
 from mongo80 import collection_guards
 from mongo80 import analysis_command, shard_analysis
@@ -133,6 +134,9 @@ from mongo80.terms import InterruptCommit, Long, ProcessExit
 import ledger
 import matrix
 import operator_usage
+
+
+VOTER_CONTROLS = (primary_catchup, record_replication)
 
 
 # Each family contributes to the raw aggregate suite, the monitored
@@ -1253,9 +1257,10 @@ def validate(plans, rules, layer="wire"):
             if plan not in schedules:
                 raise ValueError("invalid private node administration schedule")
         if plan.profile == replica.VOTERS:
-            allowed = (*voters.wire(), *live_quorum.histories(), primary_catchup.history()) if layer == "wire" else (
+            allowed = (*voters.wire(), *live_quorum.histories(), *(m.history() for m in VOTER_CONTROLS)) if layer == "wire" else (
                 *stable_client.ordinary([voters.client()]), *pooled_clients(replica.VOTERS))
-            if plan not in allowed:
+            from mongo80.terms import same_pattern
+            if not any(p.name == plan.name and same_pattern(p, plan) for p in allowed):
                 raise ValueError("invalid three-voter schedule")
         elif any(isinstance(step, voters.MemberStep) for step in plan.steps):
             raise ValueError("member addressing outside three-voter profile")
@@ -2148,8 +2153,8 @@ def _suites():
     storage.append(renames_restart)
     engine_options_restart = engine_options.lifecycle(engine_case, True)
     storage.append(engine_options_restart)
-    catchup_wire = [primary_catchup.history()]
-    validate(plans + storage + catchup_wire, rules)
+    voter_controls = {m.SUITE: [m.history()] for m in VOTER_CONTROLS}
+    validate(plans + storage + [p for group in voter_controls.values() for p in group], rules)
     ledger.options(plans + storage)
     clients = list(stable_client.ordinary([
         *client_histories(), *bulk_client_histories(), *atomic_client_histories()]))
@@ -2652,7 +2657,7 @@ def _suites():
             "ttl-removal": [removal],
             "series-routing": routed_series + routed_series_clients,
             "voters": voter_wire + voter_clients + pooled_clients(replica.VOTERS),
-            primary_catchup.SUITE: catchup_wire,
+            **voter_controls,
             "no-scripting": disabled_wire + disabled_clients,
             "proximity": proximity_wire + proximity_clients + [proximity_restart],
             "regions": regions_wire + regions_clients + [regions_restart],
@@ -2794,9 +2799,9 @@ def mandatory_reviews(plans, registry):
 def coverage(details=False, command=None):
     import declaration_coverage
     import review_ledger
-    # The election suite observes public commands with a separately
-    # selected replication fixture. Exclude fixture commands from usage.
-    plans = compile_plans("all") + compile_plans(primary_catchup.SUITE)
+    # Separately selected replica fixtures still observe public commands.
+    # Keep their startup and control commands out of the usage counts.
+    plans = compile_plans("all") + [p for m in VOTER_CONTROLS for p in compile_plans(m.SUITE)]
     field_stats, entries = ledger.options(plans, command)
     if command is not None or details:
         declarations = declaration_coverage.crosswalk(plans, entries)

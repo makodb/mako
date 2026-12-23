@@ -29,7 +29,6 @@ import shell_client
 import rust_observer
 import shutdown_target
 import voter_target
-from mongo80 import primary_catchup
 import transport
 import wire
 
@@ -607,8 +606,9 @@ def run_group(target, binary, profile, group, report, adapter):
     with tempfile.TemporaryDirectory(prefix="mongo-contract-") as tmp, ExitStack() as processes:
         try:
             if profile == replica.VOTERS:
-                deployment = processes.enter_context(voter_target.Group(target, binary, Path(tmp),
-                                                     catchup=voter_target.catchup_selection(group)))
+                deployment = processes.enter_context(voter_target.Group(
+                    target, binary, Path(tmp), catchup=voter_target.catchup_selection(group),
+                    record_ids=voter_target.record_selection(group)))
             else:
                 deployment = processes.enter_context(targets.Deployment(target, binary, Path(tmp), profile))
         except targets.StartupError as error:
@@ -746,8 +746,8 @@ def run(args):
     version = contract.contract_id()
     harness = contract.harness_id()
     plans = selected(args.suite, args.case)
-    if args.suite == primary_catchup.SUITE and args.target != "mongodb":
-        raise ValueError("primary-catchup requires the private MongoDB election fixture")
+    if args.suite in {m.SUITE for m in contract.VOTER_CONTROLS} and args.target != "mongodb":
+        raise ValueError(f"{args.suite} requires a private MongoDB replica fixture")
     excluded = []
     if args.target == "memory":
         excluded = [p.name for p in plans if p.profile == replica.VOTERS
