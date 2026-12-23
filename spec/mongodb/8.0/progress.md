@@ -8433,6 +8433,25 @@ The original decision must still complete, with subsequent data
 and placement checks. This brings unsupported write concern checks
 to 85/107 commands. The run took 303 seconds including a real commit.
 
+### Stable API command and continuation checks
+
+Contract `e79c4149c9b007a3` has 5,716 distinct histories. All 26
+listed commands and the independently declared bulkWrite command
+have strict v1 success witnesses. Of 131 commands outside this set,
+76 have a strict error witness. The certificate profile requires
+anonymous status after a rejected write concern, an ordinary login
+and a separate strict login with post-logout identity checks.
+
+MongoDB passed all 301 scheduled histories and 1,974 steps for the
+[continuation matrix](interface.md#stable-api-selection), including
+replica setup, 100 cursor pairs and 200 transaction pairs. The
+command selection passed 57/57 histories and 477/477 steps. One of
+five separate public checks matched. The earlier versioned selection
+passed 12/12 histories and 94/94 steps. Four public predictions of
+InvalidOptions differed from the release-specific error. Each suite
+passed 2,088 offline tests. The additional command matrix checks and
+continuation tests passed together (16/16).
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

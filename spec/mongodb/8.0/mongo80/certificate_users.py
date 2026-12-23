@@ -72,6 +72,18 @@ def speculative(named):
     return History("x509_speculative_" + ("named" if named else "inferred"), steps, replica.X509)
 
 
+def versioned():
+    from . import concern_options, stable
+    before = step("x509.identity", "admin", STATUS, anonymous())
+    control = step("x509.login", EXTERNAL, login(True), ok(dbname=EXTERNAL, user=SUBJECT))
+    rejected = concern_options.unsupported(control.request, {"w": 1}, "wc.unsupported")
+    versioned = replace(control, rules=(*control.rules, "api.v1"), request={**control.request, **stable.STRICT})
+    signed_in = step("x509.identity", "admin", STATUS, authenticated())
+    logout = step("x509.identity", EXTERNAL, {"logout": 1}, ok())
+    return History("x509_versioned", (before, rejected, before, control, signed_in, logout, before,
+                                      versioned, signed_in, logout, before), replica.X509)
+
+
 def histories():
     before = step("x509.identity", "admin", STATUS, anonymous())
     read = step("x509.read", DATABASE, READ, empty())
@@ -85,6 +97,7 @@ def histories():
         yield History(title, steps, replica.X509)
     yield speculative(False)
     yield speculative(True)
+    yield versioned()
     denied = step("x509.absent", EXTERNAL, login(), fail())
     yield History(WITHOUT_LEAF, (before, denied, before), replica.X509)
 

@@ -108,6 +108,7 @@ def command_line():
                                           *contract.AGGREGATE_FAMILIES, "windows", "roles", "users", "secure", "locks",
                                           "interrupt", "cache", "query-settings", "concern", "write-concern-options",
                                           "concern-rejections", "command-admission", "defaults", "replica",
+                                          "api-continuations", "api-commands",
                                           "topology", "oplog", "sessions", "session-access", "write-block", "profiling",
                                           "cluster-parameters", "read-limits", "router", "placement", "ranges",
                                           "refinement",

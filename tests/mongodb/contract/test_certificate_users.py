@@ -134,7 +134,7 @@ class CertificateUserTests(unittest.TestCase):
             [(profile, group)] = list(run.deployments(run.selected("x509", case)))
             self.assertEqual(profile, replica.X509)
             self.assertEqual(group[0], cert.registration())
-            self.assertEqual(len(group), 14 if case is None else 1 if case == cert.SETUP else 2)
+            self.assertEqual(len(group), 15 if case is None else 1 if case == cert.SETUP else 2)
         for plan, explicit in zip(wire[:2], (False, True), strict=True):
             identity = plan.steps[1]
             self.assertEqual("user" in identity.request, explicit)

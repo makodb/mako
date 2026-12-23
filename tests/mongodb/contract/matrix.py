@@ -254,6 +254,14 @@ def markdown(report):
     if release["apiDisagreement"]:
         yield ("The command list and IDL differ on Stable API membership for " +
                ", ".join(f"`{n}`" for n in release["apiDisagreement"]) + ".")
+    api = release["strictAPI"]
+    yield ""
+    yield (f"Strict v1 requests require success for {api.get('listedChecked', 0)}/{api['listed']} commands "
+           f"listed in the manual and {api.get('additionalChecked', 0)}/{api['additional']} additional release "
+           f"commands. For {api.get('outsideChecked', 0)}/{api['outside']} commands outside that set, "
+           "a strict request requires APIStrictError (323). Each check uses the canonical command name. "
+           "An unstable option on a listed command gives no command exclusion credit. "
+           "See `strictAPI` in the command details for counts and example steps.")
     yield ""
     labels = Counter(label.split()[0] for row in rows.values() for label in row["notices"])
     yield (f"The pinned manual marks {labels['Atlas']} commands as Atlas only, "

@@ -24,6 +24,25 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(matrix.outcome(OneOf((fail(26), fail(73)))), "error")
         self.assertEqual(matrix.outcome(OneOf((ok(), fail(73)))), "alternative")
 
+    def test_strict_v1_membership_counts_only_the_expected_command_outcome(self):
+        report = self.report
+        stats = report["declarations"]["strictAPI"]
+        self.assertEqual((stats["listed"], stats["listedChecked"]), (26, 26))
+        self.assertEqual((stats["additional"], stats["additionalChecked"]), (1, 1))
+        self.assertEqual(stats["outside"], 131)
+        self.assertGreaterEqual(stats["outsideChecked"], 76)
+        checks = {k: v["strictAPI"] for k, v in report["fields"].items() if not v["removed"]}
+        self.assertEqual({k for k, v in checks.items() if v["v1"] and not v["manual"]}, {"bulkWrite"})
+        for cmd in ("create", "find", "aggregate", "bulkWrite"):
+            self.assertEqual(checks[cmd]["required"], "success")
+            self.assertIn("strictError", checks[cmd]["examples"])
+            self.assertIn("success", checks[cmd]["examples"])
+        for cmd in ("startSession", "serverStatus", "replSetReconfig", "commitReshardCollection"):
+            self.assertFalse(checks[cmd]["v1"])
+            self.assertEqual(checks[cmd]["required"], "strictError")
+            self.assertTrue(checks[cmd]["checked"])
+            self.assertGreater(checks[cmd]["examples"]["strictError"]["step"], 0)
+
     def test_each_current_page_has_a_first_element_predicate(self):
         stats = self.report["declarations"]["firstArguments"]
         self.assertEqual((stats["table"], stats["inputs"], stats["alternate"], stats["supplement"]),

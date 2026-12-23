@@ -5,7 +5,7 @@ from dataclasses import replace
 from .histories import seed
 from .model import Model
 from .query import fields
-from .terms import Binary, Contains, SourceReview, Step, fail, ok, require
+from .terms import Binary, Contains, OneOf, SourceReview, Step, fail, ok, require
 
 
 API_KEYS = ("apiVersion", "apiStrict", "apiDeprecationErrors")
@@ -43,8 +43,8 @@ def classify(request, params, allowed, excluded):
 
 
 class Versioned:
-    def __init__(self, name, catalog):
-        self.model = Model("stable-" + name, "stable_" + name)
+    def __init__(self, name, catalog, *, database="contract"):
+        self.model = Model("stable-" + name, "stable_" + name, database)
         self.collection = self.model.collection
         self.allowed = {e["symbol"] for e in catalog if e["role"] == "dbcommand" and e["v1"]}
         self.excluded = {e["symbol"] for e in catalog if e["role"] == "pipeline" and not e["v1"]}
@@ -53,7 +53,7 @@ class Versioned:
     def issue(self, request, params=STRICT):
         command = next(iter(request))
         require(not set(request).intersection(API_KEYS), "supply options separately")
-        reason = classify(request, params, self.allowed, self.excluded)
+        reason = None if params == {} else classify(request, params, self.allowed, self.excluded)
         previous = request.get("getMore")
         if previous is not None:
             require(previous in self.cursors and not reason, "unbound or invalid continuation")
@@ -71,7 +71,9 @@ class Versioned:
             return None
         handle = self.model.issue(request)
         step = self.model.steps.pop()
-        rules = [*step.rules, "api.v1"]
+        rules = list(step.rules)
+        if params:
+            rules.append("api.v1")
         if command == "getMore":
             rules.append("api.cursor")
             del self.cursors[previous]
@@ -86,8 +88,9 @@ class Versioned:
         params = self.cursors.pop(handle)
         self.model.issue({"killCursors": self.collection, "cursors": [handle]})
         step = self.model.steps.pop()
-        self.model.steps.append(replace(step, rules=("wire.frame", "wire.body", "api.v1"),
-                                        request={**step.request, **params}, expect=ok()))
+        absent = ok(cursorsKilled=[], cursorsNotFound=[handle], cursorsAlive=[], cursorsUnknown=[])
+        self.model.steps.append(replace(step, rules=("wire.frame", "wire.body", "api.cursor_cleanup"),
+                                        request={**step.request, **params}, expect=OneOf((step.expect, absent))))
 
     def finish(self):
         require(not self.cursors, "unreleased API cursor")

@@ -4,7 +4,7 @@ from collections import Counter, defaultdict
 
 from mongo80 import command_aliases, legacy_hello, prepared, replica, shard_analysis
 from mongo80.terms import Bag, Bind, Contains, Elements, IfPresent, IndexSpecs, LastField, OneOf, OrderedDocument
-from mongo80.terms import Kind, LongFrequencies
+from mongo80.terms import Kind, LongFrequencies, Number
 import command_arguments
 import matrix
 import release_idl
@@ -201,6 +201,35 @@ def replies(paths, requests, *, generic=False):
         yield row
 
 
+def strict_api(record, listed, requests, totals):
+    """Count the command separately from the options rejected on a listed command."""
+    name = record["command"]
+    declared = record.get("apiVersion")
+    accepted = name in listed if declared is None else declared == "1"
+    result = {"manual": listed.get(name), "declaration": declared, "v1": accepted}
+    expected = "success" if accepted else "strictError"
+    counts, sites = Counter(), {}
+    for step, site in requests:
+        body = step.request
+        if (next(iter(body)) != name or body.get("apiVersion") != "1" or body.get("apiStrict") is not True):
+            continue
+        status = "other"
+        if matrix.outcome(step.expect) == "ok":
+            status = "success"
+        elif (type(step.expect) is Contains and matrix.outcome(step.expect) == "error"
+              and step.expect.fields.get("code") == Number(323, integral=True)
+              and step.expect.fields.get("codeName") == "APIStrictError"):
+            status = "strictError"
+        counts[status] += 1
+        sites.setdefault(status, site)
+    scope = "listed" if name in listed else "additional" if accepted else "outside"
+    totals[scope] += 1
+    if expected in sites:
+        totals[scope + "Checked"] += 1
+    return {**result, "required": expected, "counts": dict(counts), "examples": sites,
+            "checked": expected in sites}
+
+
 def crosswalk(plans, entries, *, handles, include_generic=True):
     rows = sources.rows("declarations")
     types = {r["symbol"]: r for r in rows if "command" not in r}
@@ -241,7 +270,9 @@ def crosswalk(plans, entries, *, handles, include_generic=True):
     response_counts = Counter()
     limits = Counter()
     common_replies = list(replies(field_paths(types["GenericReplyFields"], types), all_requests, generic=True))
-    api = {r["symbol"] for r in sources.rows("stable") if r["role"] == "dbcommand" and r["v1"]}
+    api = {r["symbol"]: f"{r['source']}#L{r['line']}" for r in sources.rows("stable")
+           if r["role"] == "dbcommand" and r["v1"]}
+    strict = Counter()
     for name, entry in entries.items():
         record = records[name]
         counts[record["kind"]] += 1
@@ -263,6 +294,7 @@ def crosswalk(plans, entries, *, handles, include_generic=True):
             raise ValueError(f"wrong wire selection for {name}")
         if first := command_arguments.inspect(record, entry, requests[name], audit, arguments):
             entry["firstArgument"] = first
+            entry["strictAPI"] = strict_api(record, api, requests[name], strict)
             entry["writeConcern"] = write_concern_tables.inspect(entry["writeConcern"], requests[name], concerns)
         manual = {f["path"] for f in entry["fields"] if f["role"] == "option"}
         manual.update(f["path"] for f in entry.get("syntax", {}).get("inputs", []))
@@ -288,6 +320,7 @@ def crosswalk(plans, entries, *, handles, include_generic=True):
             "bsonInputs": dict(sorted(audit.totals.items())),
             "firstArguments": dict(sorted(arguments.items())),
             "writeConcern": dict(sorted(concerns.items())),
+            "strictAPI": dict(sorted(strict.items())),
             "apiDisagreement": sorted(stable), "types": dict(Counter(t["kind"] for t in types.values())),
             "inputs": dict(sorted(paths.items())), "generic": dict(sorted(generic.items())),
             "inputDispositions": dict(sorted(limits.items())),

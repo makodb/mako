@@ -150,6 +150,7 @@ from mongo80.bulk import histories as bulk_histories
 from mongo80.bulk_client import histories as bulk_client_histories
 from mongo80.aggregate_cases import histories as aggregate_histories
 from mongo80.atomic_client import histories as atomic_client_histories
+from mongo80 import api_continuations
 from mongo80.stable import histories as stable_histories
 from mongo80 import capped, configured, database_hash, diagnostics, explain, logging, metadata, profiling, range_size
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
@@ -2010,7 +2011,10 @@ def _suites():
     outputs.extend(merged)
     aggregate.extend(outputs)
     output_reopen = output.recovery()
-    stable = list(stable_histories(sources.rows("stable")))
+    stable_list = sources.rows("stable")
+    stable = list(stable_histories(stable_list))
+    continuations = list(api_continuations.histories(stable_list))
+    strict_commands = [api_continuations.strict_catalog(stable_list), api_continuations.strict_sessions()]
     concern = [*concerns.writes(), *concerns.reads()]
     concern_options_wire = list(concern_options.histories())
     concern_rejections_wire = list(concern_rejections.histories())
@@ -2189,7 +2193,11 @@ def _suites():
     owners_wire = owners.histories()
     plans.extend(owners_wire)
     plans.extend(concern_options_wire)
+    allowed = {row["symbol"] for row in stable_list if row["role"] == "dbcommand" and row["v1"]}
+    concern_rejections_wire = [api_continuations.paired(p, allowed) for p in concern_rejections_wire]
     plans.extend(concern_rejections_wire)
+    plans.extend(continuations)
+    plans.extend(strict_commands)
     conversions = dedicated.histories()
     plans.extend(conversions)
     loaded = dedicated_load.histories()
@@ -3056,6 +3064,8 @@ def _suites():
             concern_options.SUITE: concern_options_wire,
             concern_rejections.SUITE: concern_rejections_wire,
             admission.SUITE: admission_wire,
+            api_continuations.SUITE: continuations,
+            api_continuations.COMMANDS: [*strict_commands, certificate_users.versioned(), *concern_rejections_wire],
             "replica": rs + [shape_restart, *log_restarts, parameter_restart]
                        + [c for c in clients if c.profile == "replica"],
             "cluster-parameters": [*parameter_local, *parameters, parameter_restart, *parameter_clients],

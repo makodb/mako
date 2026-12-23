@@ -6515,9 +6515,33 @@ are accepted both inline and as document sequences. An explicitly false
 APIStrictError before any item executes. Check all counts, item outcomes
 and both namespaces. The command table alone cannot certify every command
 option. Explicitly excluded stages fail under strict mode.
-Record the API parameters at cursor creation and require them at each
-continuation. The mismatch case sends a cleanup request without assuming
-the server retained the cursor after rejecting a continuation.
+
+The [command checks](mongo80/api_continuations.py) require a successful
+strict request for each listed command and the additional release
+declaration. A membership exclusion requires a canonical command name,
+version `"1"`, strict mode and APIStrictError (323). Check write concern
+admission with a separate request in the same state. Check its omission
+on the original request. See `strictAPI` under `coverage --command NAME`
+for the source and the exact example in each available category.
+
+Let P be either the empty set of API parameters or version `"1"` with
+each of the two flags independently absent, false or true. There are
+ten such parameter maps. Save P at cursor creation or the first
+transaction statement. For every ordered pair (P, Q), require equality
+of both the key sets and the corresponding values for continuation.
+Otherwise require APIMismatchError (347).
+
+* The [cursor tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/api/api_params_getmore.js#L21-L60)
+  use `find` followed by `getMore`. On mismatch, send `killCursors` with
+  P. The exact handle must be killed or already missing, with no live
+  or unknown handles in the reply.
+* The [transaction tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/txns/api_params_transaction.js#L26-L103)
+  use Q for a second insert and for commit or abort. Check the two
+  replies independently. On mismatch, clean up using P. The published
+  test leaves the cleanup result unspecified. This profile admits
+  success or an already absent transaction (251). Require a separate
+  read outside the transaction. Only a matching commit publishes both
+  inserts. Every other path leaves just the original row.
 
 The [public error table](https://www.mongodb.com/docs/v8.0/reference/stable-api/)
 specifies InvalidOptions (72) for a true strict or deprecation flag
