@@ -76,6 +76,7 @@ from mongo80 import status_options
 from mongo80 import identity_options
 from mongo80 import collection_management, index_conversion
 from mongo80 import restricted_admin
+from mongo80 import shard_streams
 from mongo80 import external_pipes
 from mongo80 import resharding_fields
 from mongo80 import shard_fields
@@ -555,6 +556,7 @@ def paired_schedules(layer):
                 *partition_cleanup.histories(),
                 *migration_fields.paired(),
                 *command_aliases.paired(),
+                *shard_streams.paired(),
                 applier_tasks.moving(), applier_tasks.movement(),
                 *partition_admission.histories(), partition_admission.recovery(),
                 *partition_indexes.histories(), partition_indexes.recovery(),
@@ -1457,6 +1459,8 @@ def validate(plans, rules, layer="wire"):
                                             or partition_pause.ROUND in step.rules and step in (
                                                 s for i in (0, 1) for s in partition_pause.observed(i) if s.pending)
                                             or step == jumbo.observe(True, wait=True)
+                                            or "stream.await" in step.rules and plan in shard_streams.paired()
+                                            and step.command == "getMore" and step.pending == streams.empty_batch(step.request)
                                             or "transfer.active" in step.rules
                                             or type(step) is outage.RestoreData and "outage.restore" in step.rules
                                             or {transfer_restart.SETTLED, transfer_restart.SETTLED_ONE}.intersection(step.rules)
@@ -2104,6 +2108,8 @@ def _suites():
     plans.extend(identity_wire)
     plans.extend(numbered_wire)
     plans.extend(restricted_admin_wire)
+    shard_streams_wire = list(shard_streams.histories())
+    plans.extend(shard_streams_wire)
     external_pipes_wire = list(external_pipes.histories())
     plans.extend(external_pipes_wire)
     resharding_fields_wire = list(resharding_fields.histories())
@@ -2745,6 +2751,7 @@ def _suites():
             "identity-options": [*identity_options_wire, *identity_options_clients],
             "index-conversion": [*index_conversion_wire, *index_conversion_clients, converted_restart],
             "restricted-admin": [*restricted_admin_wire, *restricted_admin_clients],
+            shard_streams.SUITE: shard_streams_wire,
             external_pipes.SUITE: external_pipes_wire,
             resharding_fields.SUITE: resharding_fields_wire,
             shard_fields.SUITE: shard_fields_wire,
