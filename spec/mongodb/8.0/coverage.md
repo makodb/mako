@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `be9f387c2372c696`. Regenerate with `coverage --matrix`.
+Snapshot `e9bec0f105ae77b8`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 147 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -41,12 +41,12 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | tls-files | 4 | 0 | 22 | 0 | 0 | 0 | 0 | 0 | 0 |
 | two-routers | 76 | 0 | 68 | 0 | 0 | 925 | 86 | 395 | 0 |
 | two-shard-routers | 7 | 0 | 22 | 0 | 0 | 228 | 0 | 102 | 0 |
-| two-shards | 235 | 47 | 8201 | 0 | 0 | 776 | 0 | 446 | 0 |
+| two-shards | 235 | 47 | 8241 | 0 | 0 | 776 | 0 | 446 | 0 |
 | voters | 18 | 1 | 120 | 0 | 0 | 76 | 158 | 13 | 0 |
 
 ### Source questions
 
-Of 117 original questions, 18 have [recorded decisions](reviews.json) and 99 remain open. 0 new questions are open. A decision identifies the applicable rule. Its live result is recorded separately.
+Of 117 original questions, 19 have [recorded decisions](reviews.json) and 98 remain open. 0 new questions are open. A decision identifies the applicable rule. Its live result is recorded separately.
 
 - `api.required` has 4 independent public checks alongside `api.missing`. The manual gives InvalidOptions (72) for true flags without apiVersion. The 8.0.38 parameter tests require 4886600. Check the numeric release error, the public error and the absence of effects independently.
 - `client.chunk_size` has 5 independent public checks alongside `client.range_size`. The generic C command exposes the server reply. Require the exact numeric MiB value through the C interface and retain the documented integer encoding as an independent test.
@@ -54,6 +54,7 @@ Of 117 original questions, 18 have [recorded decisions](reviews.json) and 99 rem
 - `dedicated.index_first` has 1 independent public checks alongside `dedicated.index_path`. The release feature declaration excludes implicit shard creation at FCV 8.0. Its DDL test gates the true flag accordingly. Check false on the build and distinguish this from the end user's implicit namespace creation, retaining the original true interpretation on both parts of the reply.
 - `dedicated.range_size` has 2 independent public checks alongside `placement.status`. The 8.0.38 reply declaration uses safeDouble for chunkSize. The numeric value in MiB must be exact. Check the manual's integer representation independently for every compliant, draining or imbalanced response.
 - `jumbo.size` has 3 independent public checks alongside `placement.status`. The 8.0.38 reply declaration uses safeDouble for chunkSize. The numeric value in MiB must be exact. Check the manual's integer representation independently for every compliant, draining or imbalanced response.
+- `owner_index.cleanup` has 8 independent public checks alongside `owner_index.partial`. The manual prescribes removing the inconsistent index through mongos. It promises no aggregate status. Release tests show suppression of missing-index errors on routed drops, propagation when no shard succeeds, and mixed raw statuses for index operations. Require the owning copy to be removed, restrict any 27 to the known missing peer and check overall success separately. A second drop must now fail on both owners.
 - `placement.compliant` has 7 independent public checks alongside `placement.status`. The 8.0.38 reply declaration uses safeDouble for chunkSize. The numeric value in MiB must be exact. Check the manual's integer representation independently for every compliant, draining or imbalanced response.
 - `txn.catalog_automatic` has 8 independent public checks alongside `txn.catalog_attribution`. For an uncommitted namespace the public field description assigns creation to the index statement, so false remains the required statement-level attribution if present. Check that assertion independently of the IDL boolean, index counts and the durable catalog on commit or abort. A disagreement remains a reported public failure.
 - `txn.catalog_recreate` has 4 independent public checks alongside `txn.catalog_exists`. The 8.0.38 transaction suite explicitly requires NamespaceExists followed by NoSuchTransaction on abort. Preserve the public no-op interpretation as a separate check. Verify rollback and terminal status for both completion requests.
@@ -125,7 +126,6 @@ Of 117 original questions, 18 have [recorded decisions](reviews.json) and 99 rem
 - `numeric.precision` remains mandatory during review. The documented exclusive precision range did not validate in the independent 8.0.38 check. Preserve both excluded endpoints for round and trunc pending authoritative clarification.
 - `object.missing_input` remains mandatory during review. The explicit getField missing-input null result in the 8.0 manual did not validate on the independent 8.0.38 check. Preserve the documented rule pending clarification.
 - `object.read_type` remains mandatory during review. The explicit getField scalar-input rejection in the 8.0 manual did not validate on the independent 8.0.38 check. Preserve the documented rule pending clarification.
-- `owner_index.cleanup` remains mandatory during review. The manual recommends cleanup through the router after a partial build. It does not establish the combined status when a shard lacks the index. The MongoDB 8.0.38 audit returned IndexNotFound in all eight cases. Retain the success requirement and inspect the catalog effects separately without granting credit for a rejected command.
 - `owners.wait_balancer` remains mandatory during review. The 8.0 removeShard note requires an enabled balancer even for an empty shard. The independent 8.0.38 check did not stay in the draining state after an explicit stop. Keep the empty-shard barrier mandatory pending clarification of the published rule.
 - `profile.note` remains mandatory during review. The 8.0 return fields specify that a note appears only with a previous filter. This requirement failed an independent 8.0.38 check on requests changing the filter. Keep it mandatory.
 - `quantile.maximum` remains mandatory during review. Approximation allows small variations but a constant sample has no spread. The 8.0.38 source check failed the upper endpoint on a negative constant. Retain the constant-group invariant pending clarification.
@@ -151,14 +151,14 @@ Of 117 original questions, 18 have [recorded decisions](reviews.json) and 99 rem
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `wire.balance_probe` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 |
 | `wire.batch_size` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 |
-| `wire.body` | 21 | 30 | 0 | 6 | 4 | 19 | 9 | 2080 | 912 | 33 | 30 | 2 | 44 | 5513 | 22 | 68 | 22 | 8201 | 120 |
+| `wire.body` | 21 | 30 | 0 | 6 | 4 | 19 | 9 | 2080 | 912 | 33 | 30 | 2 | 44 | 5513 | 22 | 68 | 22 | 8241 | 120 |
 | `wire.bson` | 0 | 3 | 0 | 0 | 0 | 14 | 2 | 611 | 180 | 4 | 0 | 0 | 4 | 2410 | 0 | 22 | 0 | 1162 | 0 |
 | `wire.bson_native` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 100 | 0 | 0 | 0 | 0 | 0 |
 | `wire.checksum` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 5 | 0 | 0 | 0 | 0 | 16 | 0 | 0 | 0 | 0 | 0 |
 | `wire.decimal` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 |
 | `wire.envelope` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 54 | 0 | 0 | 0 | 0 | 0 |
 | `wire.exhaust` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 13 | 0 | 0 | 0 | 0 | 13 | 0 | 0 | 0 | 0 | 0 |
-| `wire.frame` | 21 | 30 | 0 | 6 | 4 | 19 | 6 | 2080 | 912 | 33 | 30 | 2 | 44 | 5513 | 22 | 68 | 22 | 8183 | 120 |
+| `wire.frame` | 21 | 30 | 0 | 6 | 4 | 19 | 6 | 2080 | 912 | 33 | 30 | 2 | 44 | 5513 | 22 | 68 | 22 | 8223 | 120 |
 | `wire.legacy_role` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 0 |
 | `wire.legacy_tags` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 108 | 0 | 0 | 0 | 0 | 0 |
 | `wire.negotiate` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 |
@@ -206,7 +206,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 | `drop` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0 | 8 | 0 | 26 | 0 | 32 | 2/2 |
 | `dropConnections` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 2 | 4 | 3 | 2/2 |
 | `dropDatabase` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 4 | 2/2 |
-| `dropIndexes` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 18 | 0 | 0 | 0 | 0 | 29 | 0 | 0 | 0 | 22 | 0 | 49 | 24 | 24 | 3/3 |
+| `dropIndexes` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 18 | 0 | 0 | 0 | 0 | 29 | 0 | 0 | 0 | 30 | 0 | 41 | 32 | 24 | 3/3 |
 | `filemd5` | partial, [deprecated](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/filemd5.txt#L18) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 28 | 0 | 0 | 0 | 0 | 0 | 28 | 0 | 14 | — |
 | `fsync` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 0 | 0 | 0 | 1 | 32 | 0 | 0 | 0 | 113 | 0 | 151 | 0 | 8 | 3/3 |
 | `fsyncUnlock` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 9 | 0 | 0 | 0 | 0 | 0 | 9 | 0 | 2 | — |
@@ -218,7 +218,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 | `killOp` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 2/2 |
 | `listCollections` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 121 | 8 | 2 | 0 | 0 | 0 | 172 | 0 | 0 | 0 | 294 | 0 | 596 | 1 | 85 | 4/4 |
 | `listDatabases` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 4 | 0 | 0 | 0 | 0 | 5 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 29 | 4/4 |
-| `listIndexes` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 70 | 73 | 0 | 0 | 0 | 0 | 180 | 0 | 0 | 0 | 454 | 4 | 780 | 1 | 235 | 2/2 |
+| `listIndexes` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 70 | 73 | 0 | 0 | 0 | 0 | 180 | 0 | 0 | 0 | 478 | 4 | 804 | 1 | 235 | 2/2 |
 | `logRotate` | partial | 0 | 0 | 0 | 4 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 2 | 1 | 1/1 |
 | `reIndex` | partial, [deprecated 6.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/reIndex.txt#L21) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | 2 | 5 | — |
 | `removeQuerySettings` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 8 | 1 | 1 | — |
@@ -377,7 +377,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 | `balancerStart` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 18 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 37 | 0 | 54 | 1 | 2 | 1/1 |
 | `balancerStatus` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 37 | 0 | 41 | 1 | 0 | — |
 | `balancerStop` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 23 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 141 | 0 | 163 | 1 | 17 | 1/1 |
-| `checkMetadataConsistency` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 99 | 0 | 103 | 0 | 1 | 4/4 |
+| `checkMetadataConsistency` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 107 | 0 | 111 | 0 | 1 | 4/4 |
 | `cleanupOrphaned` | partial, [deprecated 8.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/cleanupOrphaned.txt#L27) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 7 | 2 | 0 | — |
 | `cleanupReshardCollection` | rejection only | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 1 | — |
 | `clearJumboFlag` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 14 | 0 | 7 | 10 | 0 | 2/2 |

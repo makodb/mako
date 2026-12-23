@@ -416,6 +416,7 @@ class ShardResults:
     """Results for data-bearing owners. A member that did no work may be omitted."""
     required: tuple[ShardResult, ...]
     optional: tuple[ShardResult, ...] = ()
+    excluded: tuple[Ref, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -690,11 +691,19 @@ def _match(pattern, value, env, path):
             if not Kind.NONEMPTY.accepts(address) or address in remaining:
                 raise Violation(f"{path} invalid or repeated owner")
             remaining[address] = entry
+        excluded = set()
+        for ref in pattern.excluded:
+            address = resolve(ref, env)
+            if not Kind.NONEMPTY.accepts(address) or address in remaining or address in excluded:
+                raise Violation(f"{path} invalid or repeated excluded owner")
+            excluded.add(address)
         labels = set()
         for key, reply in value.items():
             if type(key) is not str or "/" not in key:
                 raise Violation(f"{path} missing shard connection string")
             label, address = key.split("/", 1)
+            if address in excluded:
+                raise Violation(f"{path} excluded shard returned a result")
             if label in labels or address not in remaining:
                 raise Violation(f"{path} repeated or unexpected shard")
             labels.add(label)

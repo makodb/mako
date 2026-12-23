@@ -237,6 +237,14 @@
         "client.maintenance"
       ]
     },
+    "owner_index.cleanup": {
+      "kind": "interpretation",
+      "reason": "The manual prescribes removing the inconsistent index through mongos. It promises no aggregate status. Release tests show suppression of missing-index errors on routed drops, propagation when no shard succeeds, and mixed raw statuses for index operations. Require the owning copy to be removed, restrict any 27 to the known missing peer and check overall success separately. A second drop must now fail on both owners.",
+      "related": [
+        "owner_index.partial",
+        "owner_index.absent"
+      ]
+    },
     "placement.compliant": {
       "kind": "release",
       "reason": "The 8.0.38 reply declaration uses safeDouble for chunkSize. The numeric value in MiB must be exact. Check the manual's integer representation independently for every compliant, draining or imbalanced response.",

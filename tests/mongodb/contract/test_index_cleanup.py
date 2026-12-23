@@ -14,6 +14,29 @@ def batch(step):
 
 
 class IndexCleanup(unittest.TestCase):
+    def test_peer_error_identifies_the_owner_without_the_secondary(self):
+        env = {"member": "localhost:1234", "dataMember": "localhost:2345"}
+        installed, peer = "rs/localhost:1234", "east/localhost:2345"
+        missing = {"ok": 0, "code": 27, "codeName": "IndexNotFound", "errmsg": "missing"}
+        dropped = {"ok": 1, "nIndexesWas": 3}
+        plan = model.program("config", "name")
+        n, = [i for i, step in enumerate(plan.steps, 1) if model.DROP in step.rules]
+        partial = {**missing, "raw": {installed: dropped, peer: missing}}
+        with patch("wire.observe", return_value=partial), patch("wire.connect") as diagnostic:
+            self.assertFalse(run.check_cleanup(None, None, plan, n, env))
+            diagnostic.assert_not_called()
+        for invalid in ({installed: missing, peer: dropped}, {installed: dropped},
+                        {installed: dropped, peer: {**missing, "code": 26}},
+                        {installed: {**dropped, "nIndexesWas": 2}, peer: missing},
+                        {installed: missing, peer: missing}):
+            with self.assertRaises(Violation):
+                check(plan.steps[n-1].expect, {**partial, "raw": invalid}, env)
+        again, = [s for s in plan.steps if model.ABSENT in s.rules]
+        check(again.expect, {**missing, "raw": {peer: missing, installed: missing}}, env)
+        for invalid in (partial, {"ok": 1}, missing):
+            with self.assertRaises(Violation):
+                check(again.expect, invalid, env)
+
     def test_require_the_missing_shard_before_removal_and_a_clean_report_after(self):
         for shard in owner_indexes.MEMBERS:
             other, = set(owner_indexes.MEMBERS) - {shard}
@@ -86,8 +109,10 @@ class IndexCleanup(unittest.TestCase):
     def test_no_diagnostic_on_success_bad_reply_or_unapproved_schedule(self):
         plan = model.program("east", "restart")
         number, = [i for i, step in enumerate(plan.steps, 1) if model.DROP in step.rules]
-        with patch("wire.observe", return_value={"ok": 1}) as drop, patch("wire.connect") as connect:
-            run.check_cleanup(None, None, plan, number, {})
+        env = {"member": "localhost:1234", "dataMember": "localhost:2345"}
+        ok = {"ok": 1, "raw": {"east/localhost:2345": {"ok": 1}}}
+        with patch("wire.observe", return_value=ok) as drop, patch("wire.connect") as connect:
+            self.assertTrue(run.check_cleanup(None, None, plan, number, env))
             drop.return_value = {"ok": 0, "code": "invalid"}
             with self.assertRaises(Violation):
                 run.check_cleanup(None, None, plan, number, {})

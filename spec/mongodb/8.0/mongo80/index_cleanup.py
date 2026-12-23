@@ -4,13 +4,35 @@ from dataclasses import replace
 
 from . import dedicated_auto, metadata_indexes, owner_indexes, owners, partitions, placement, replica, routing
 from .model import Model
-from .terms import Bag, History, Step, ok, require
+from .terms import Bag, Contains, History, IfPresent, Number, OneOf, ShardResult, ShardResults, SourceReview, Step
+from .terms import fail, ok, require
 
 
 SUITE = "index-cleanup"
-DROP = "owner_index.cleanup"
+DROP = "owner_index.partial"
+ABSENT = "owner_index.absent"
 LABEL, RANK, TTL = owner_indexes.LABEL, owner_indexes.RANK, owner_indexes.EXPIRY
 CASES = {"name": RANK, "key": RANK, "ttl": TTL, "restart": RANK}
+
+
+def missing():
+    return Contains({**fail(27).fields, "codeName": "IndexNotFound"})
+
+
+def reports(installed):
+    # The owner that actually holds the secondary must remove it. An
+    # IndexNotFound from that owner never explains a partial result.
+    other, = set(owner_indexes.MEMBERS) - {installed}
+    present = ShardResult(owner_indexes.MEMBERS[installed], ok(nIndexesWas=IfPresent(Number(3, True))))
+    absent = ShardResult(owner_indexes.MEMBERS[other], missing())
+    success = ok(raw=ShardResults((present,), excluded=(absent.member,)))
+    partial = Contains({**missing().fields, "raw": ShardResults((present, absent))})
+    return OneOf((success, partial))
+
+
+def repeated():
+    absent = tuple(ShardResult(host, missing()) for host in owner_indexes.MEMBERS.values())
+    return Contains({**missing().fields, "raw": ShardResults(absent)})
 
 
 def program(installed, case):
@@ -44,11 +66,14 @@ def program(installed, case):
         inconsistent()
     selector = chosen.specification()["key"] if case == "key" else chosen.name
     request = {"dropIndexes": m.collection, "index": selector, "$db": m.database}
-    m.steps.append(Step((*routing.WIRE, DROP), request, ok()))
+    m.steps.append(Step((*routing.WIRE, DROP), request, reports(installed),
+                        review=SourceReview("owner_index.cleanup", ok())))
     owner_indexes.inspect(m, (LABEL,))
     if case == "restart":
         reopen()
         owner_indexes.inspect(m, (LABEL,))
+    m.steps.append(Step((*routing.WIRE, ABSENT), request, repeated()))
+    owner_indexes.inspect(m, (LABEL,))
     partitions.catalog(m, intervals)
     partitions.resident(m, intervals)
     partitions.issue(m, {"find": m.collection, "sort": {"_id": 1}}, merge=True)

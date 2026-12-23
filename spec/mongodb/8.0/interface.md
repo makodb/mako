@@ -1513,17 +1513,24 @@ catalog state. Both owners hold chunks, the identifier and an unrelated
 label index. One owner has an additional ordinary or expiry index. Verify
 both lists and require the missing shard in the sole `InconsistentIndex`
 finding. Send a single name or unambiguous key pattern to `dropIndexes`
-through the router. Require success, then check both physical catalogs,
+through the router. Require success from the owner that held the index.
+Then check both physical catalogs,
 the router listing and an empty consistency report. Check placement,
 the original UUID and all rows. Repeat with the other owner missing
 the definition. The persistent cases reopen both members before and
 after the removal.
 
-The recommended cleanup does not specify the reply when one owner
-lacks the index. Keep the success requirement under mandatory review.
-After an explicit rejection, run only the next four frozen catalog reads
-as diagnostics. Their results earn no credit. The drop and history
-remain failed and the runner stops before any further state change.
+The cleanup instructions leave the aggregate status unspecified.
+The [routed index tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/sharding/index_and_collection_option_propagation.js#L120-L177)
+discuss suppression of errors and aggregation when no shard succeeds.
+The [concurrency suite](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/concurrency/fsm_workloads/collMod_options_with_index_ops.js#L39-L49)
+also permits IndexNotFound on drop. In this model success requires
+only the installed owner's successful raw result. For an aggregate
+IndexNotFound (27) require both raw results, including 27 on the known
+missing peer. Check overall success independently. After cleanup,
+repeat the selector and require 27 from both owners and the router.
+An invalid drop response still fails the history. Its four diagnostic
+reads earn no credit.
 
 Direct setup gives a known partial catalog without introducing a race.
 These cases leave the original cause of a partial build, concurrent

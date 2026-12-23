@@ -127,7 +127,7 @@ def example_verdict(plans, report):
 
 
 def check_cleanup(connection, deployment, plan, index, env):
-    """Keep a rejected drop failed. Diagnose only its four frozen catalog reads."""
+    """Check the raw owner results. Keep the aggregate success comparison independent."""
     if plan not in (*index_cleanup.histories(), *index_cleanup.recovery()):
         raise ValueError("unregistered partial index cleanup")
     step = plan.steps[index - 1]
@@ -157,6 +157,11 @@ def check_cleanup(connection, deployment, plan, index, env):
                 results.append("passed")
         detail = "catalog diagnostics (config, data, router, consistency) " + ", ".join(results)
         raise Violation(f"{error} (command error {reply.get('code')!r}), {detail}") from error
+    try:
+        check(step.review.expect, reply, {})
+    except Violation:
+        return False
+    return True
 
 
 def cursor_clients(plan, deployment):
