@@ -19,7 +19,7 @@ import time
 from sources import CACHE, HOME, obtain
 import transport
 from mongo80 import configured, fail_points, fusion_cases, lifecycle, measurements, owners, replica, rotation
-from mongo80 import server_faults, server_routers
+from mongo80 import boundaries, server_faults, server_routers
 
 
 def build_mako(memory, offline, *, boundaries=False):
@@ -479,6 +479,8 @@ def server(target, binary, data, profile, replica_port=None, *, peer_port=None, 
         args.extend(configured.arguments())
     elif profile == fusion_cases.PROFILE:
         args.extend(fusion_cases.arguments())
+    elif profile in boundaries.DEPTH_CONTROLS:
+        args.extend(["--setParameter", "maxBSONDepth=" + str(boundaries.DEPTH_CONTROLS[profile])])
     elif profile == "no-scripting":
         args.append("--noscripting")
     elif profile in ("secure", replica.X509):

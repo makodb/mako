@@ -992,7 +992,7 @@ def validate(plans, rules, layer="wire"):
                                      or "exhaust" in s.request.get("opts", {}) for s in plan.steps):
             if plan not in exhaust.clients():
                 raise ValueError(f"invalid C exhaust sequence in {plan.name}")
-        if layer == "wire" and any(type(s) is boundaries.Batch
+        if plan.profile in boundaries.DEPTH_CONTROLS or layer == "wire" and any(type(s) is boundaries.Batch
                                    or "wire.batch_size" in s.rules
                                    or any(key.startswith("capacity.") for key in s.rules)
                                    for s in plan.steps):
@@ -1081,7 +1081,7 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError(f"invalid compression negotiation or framing in {plan.name}")
         if plan.profile not in ("standalone", "configured", "secure", scripting_cases.DISABLED, fusion_cases.PROFILE,
                                  *replica.SETUPS, *rotation.MODES, replica.CERTS, replica.X509, lifecycle.PROFILE,
-                                 measurements.DRIVER):
+                                 measurements.DRIVER, *boundaries.DEPTH_CONTROLS):
             raise ValueError(f"unknown deployment {plan.profile}")
         if plan.profile == fusion_cases.PROFILE or plan.name.startswith(("aggregate-fusion_", "driver-fusion_")):
             import contract_export

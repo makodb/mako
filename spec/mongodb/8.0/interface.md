@@ -3363,25 +3363,26 @@ on a standalone. It checks stored state separately after an error.
   int32. Changing it to an empty string would add one byte. Require
   an item error, zero modifications and the same `n` and
   [BSON size](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bsonSize/).
-* Store a root object with 99 nested containers. Exercise object
-  paths and alternating objects and arrays. Change the scalar leaf.
-  Two additional objects would exceed 100 nested containers under
-  either counting convention. Reject that change and read back the
-  whole document. Also put the excessive value second in an ordered
-  insert and verify that only the first document persisted.
-* Keep rejection of a single extra object as a separate mandatory
-  question. The [libbson example](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libbson/examples/bson-check-depth.c)
-  starts by visiting the root. The [validator](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libbson/src/bson/validate.c)
-  starts at zero and its stack guard has a separate purpose.
-  Neither defines the server's root convention. For the 8.0 storage
-  profile adopt the literal “each object or array” interpretation
-  in `capacity.depth_root`. Count the root once and count even an
-  empty final object or array. Apply this to a new document or a
-  changed document before publication, including replacements and
-  final pipeline results. The command envelope, intermediate values,
-  reads and pre-existing stored records are outside this write rule.
-  The precise root convention and enforced rejection beyond the
-  documented limit are both open source questions.
+* Count nonempty objects and arrays along the deepest path in the
+  stored document. The nonempty root counts once. The
+  [storage test](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/noPassthrough/write_max_user_bson_depth.js#L1-L22)
+  excludes an empty leaf and reserves 20 levels for system use.
+  The [depth declarations](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/bson/bson_depth.h#L36-L69)
+  set the default absolute limit to 200. For each new process, read
+  `maxBSONDepth` and subtract the reserve. Verify storage at 180 by
+  default, at 100 with an explicit setting of 120, and at the minimum
+  of one with an explicit setting of 21.
+* Require ordered insertion to stop with item error Overflow at the
+  first document one level over the storage bound. Read the exact
+  surviving prefix. Test empty leaves, alternating objects and arrays,
+  and object-only paths. For dotted updates, replacements and pipeline
+  results, allow the limit and require zero changes on overflow. Check
+  the full stored row after each operation.
+* Keep the [manual limit](https://www.mongodb.com/docs/v8.0/reference/limits/#mongodb-limit-Nested-Depth-for-BSON-Documents)
+  of 100, counting even empty containers, as an independent prediction.
+  At 101 and 102 levels on the default deployment check both the
+  predicted rejection and the corresponding unchanged data separately
+  from the versioned storage requirement.
 * Encode 100,000 and 100,001 documents in separate OP_MSG sequences.
   The first two documents share one identifier. All later documents
   use another identifier. The last document in the compact plan

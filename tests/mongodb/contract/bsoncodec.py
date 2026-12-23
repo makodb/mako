@@ -180,7 +180,7 @@ class Reader:
         raise ValueError(f"unmodeled BSON tag {tag}")
 
     def document(self, depth=0, *, shard_map=False, driver_map=False, pairs=False):
-        if depth > 128:
+        if depth > 200:
             raise ValueError("document exceeds the adapter depth limit")
         outer = self.end
         size = self.number("i")

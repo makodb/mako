@@ -133,6 +133,29 @@ def structures(data):
     return row
 
 
+def depth_parameter(docs):
+    """Read the startup parameter and only its four linked constant declarations."""
+    path = "release/src/mongo/rpc/object_check.idl"
+    doc = parse(docs[path])
+    param = doc["server_parameters"]["maxBSONDepth"]
+    header = "mongo/bson/bson_depth.h"
+    if (header not in doc["global"]["cpp_includes"] or param["set_at"] != "startup" or
+            param["cpp_varname"] != "BSONDepth::maxAllowableDepth" or param["validator"] != {
+                "gte": {"expr": "BSONDepth::kBSONDepthParameterFloor"},
+                "lte": {"expr": "BSONDepth::kBSONDepthParameterCeiling"}}):
+        raise ValueError("review maxBSONDepth declaration")
+    declarations = re.findall(r"^\s*static constexpr std::u?int32_t (k\w+) = ([^;\n]+);$",
+                              docs["release/src/" + header], re.MULTILINE)
+    limits = dict(declarations)
+    if (len(declarations) != 4 or len(limits) != 4 or
+            limits.get("kBSONDepthParameterFloor") != "kExtraSystemDepthLevels + 1"):
+        raise ValueError("review BSON depth constants")
+    reserved = int(limits["kExtraSystemDepthLevels"])
+    return {"parameter": "maxBSONDepth", "setAt": param["set_at"],
+            "default": int(limits["kDefaultMaxAllowableDepth"]), "reserve": reserved,
+            "minimum": reserved + 1, "maximum": int(limits["kBSONDepthParameterCeiling"])}
+
+
 def definitions(docs):
     result = defaultdict(list)
     for path, text in sorted(docs.items()):

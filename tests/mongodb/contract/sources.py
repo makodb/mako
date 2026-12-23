@@ -24,7 +24,7 @@ CACHE = Path(os.environ.get("CARGO_TARGET_DIR", "/mako-target")) / "mongodb-spec
 VALIDATION = "ietf/draft-fge-json-schema-validation-00.txt"
 FAIL_COMMAND = "wiki/The-failCommand-fail-point.md"
 RELEASE_FILE = re.compile(r"release/(?:src/mongo/[\w./-]+\.idl|jstests/[\w./-]+\.(?:js|json)"
-                          r"|src/mongo/(?:[\w-]+/)*[\w-]+_test\.cpp)")
+                          r"|src/mongo/(?:[\w-]+/)*[\w-]+_test\.cpp|src/mongo/bson/bson_depth\.h)")
 
 
 def digest(data):
@@ -1158,6 +1158,7 @@ def inventory(offline, write):
                    "gridfs_downloads": gridfs_downloads(docs),
                    "commands": commands, "syntax": syntax_rows(docs, commands), "operators": operators,
                    "declarations": release_idl.extract(docs, commands),
+                   "depth_parameter": [release_idl.depth_parameter(docs)],
                    "references": operator_references(docs, operators),
                    "stable": stable_rows(docs),
                    "client": headers, "functions": functions,

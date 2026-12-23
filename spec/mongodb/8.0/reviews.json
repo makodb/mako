@@ -138,6 +138,22 @@
         "client.oid_time"
       ]
     },
+    "capacity.depth_excess": {
+      "kind": "release",
+      "reason": "The server parameter declaration specifies a default absolute depth of 200. Reserve 20 levels for command and system use. The release storage test excludes empty leaves. Verify default, minimum and manual-bound deployments. Preserve the stricter manual rejections and the corresponding unchanged-document predictions on the original writes.",
+      "related": [
+        "capacity.depth_storage",
+        "capacity.setting"
+      ]
+    },
+    "capacity.depth_root": {
+      "kind": "release",
+      "reason": "The server parameter declaration specifies a default absolute depth of 200. Reserve 20 levels for command and system use. The release storage test excludes empty leaves. Verify default, minimum and manual-bound deployments. Preserve the stricter manual rejections and the corresponding unchanged-document predictions on the original writes.",
+      "related": [
+        "capacity.depth_storage",
+        "capacity.setting"
+      ]
+    },
     "client.chunk_size": {
       "kind": "release",
       "reason": "The generic C command exposes the server reply. Require the exact numeric MiB value through the C interface and retain the documented integer encoding as an independent test.",

@@ -15,7 +15,7 @@ class SourceTests(unittest.TestCase):
         sha = sources.digest(b"evidence")
         revision = sources.ORIGINS["release"]["revision"]
         for path in ("src/mongo/s/analyze_shard_key_cmd.idl", "jstests/core/example.js", "jstests/data/cases.json",
-                     "src/mongo/db/pipeline/expression_test.cpp"):
+                     "src/mongo/db/pipeline/expression_test.cpp", "src/mongo/bson/bson_depth.h"):
             name = "release/" + path
             self.assertEqual(sources.parse_manifest(sha + "  " + name), {name: sha})
             with patch.object(sources, "obtain") as get:
@@ -26,7 +26,8 @@ class SourceTests(unittest.TestCase):
         for path in ("src/mongo/command.cpp", "jstests/file.py", "jstests/../file.js", "src/mongo/.//a.idl",
                      "src/mongo2/file.idl", "src/mongo/command.js", "elsewhere/test.json",
                      "src/mongo/db/expression.cpp", "src/mongo/db/expression_test_helper.cpp",
-                     "src/mongo/db/expression_test.cpp.old", "src/mongo/db/../expression_test.cpp"):
+                     "src/mongo/db/expression_test.cpp.old", "src/mongo/db/../expression_test.cpp",
+                     "src/mongo/bson/bson_depth.cpp", "src/mongo/bson/other.h", "src/mongo/db/bson_depth.h"):
             with self.assertRaisesRegex(ValueError, "bad source"):
                 sources.parse_manifest(sha + "  release/" + path)
 
@@ -110,6 +111,15 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(stats["removed"], ["getLastError", "shardConnPoolStats", "unsetSharding"])
         self.assertEqual(sources.rows("versions"),
                          [{"server": "8.0", "libmongoc": "2.6.1", "wire": 25}])
+
+    def test_storage_depth_limits_match_pinned_parameter_and_constants(self):
+        from mongo80 import boundaries
+        row, = sources.rows("depth_parameter")
+        self.assertEqual(row, {"parameter": "maxBSONDepth", "setAt": "startup",
+                               "default": boundaries.DEFAULT_DEPTH, "reserve": boundaries.RESERVED,
+                               "minimum": boundaries.DEPTH_CONTROLS["depth-minimum"], "maximum": 250})
+        self.assertEqual(row["minimum"] - row["reserve"], 1)
+        self.assertEqual(boundaries.DEPTH_CONTROLS["depth-hundred"] - row["reserve"], 100)
 
     def test_versioned_method_and_command_names_are_distinct(self):
         api = sources.rows("stable")

@@ -114,7 +114,9 @@ revision to review it.
   published tests. The release must match the reference binary version.
   Each selected file is independently hashed. Eligible sources are
   `.idl` declarations and published `*_test.cpp` assertions under
-  `src/mongo`, and test data or scripts under `jstests`.
+  `src/mongo`, test data or scripts under `jstests`, and the
+  [BSON depth declarations](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/bson/bson_depth.h#L36-L69)
+  referenced by the `maxBSONDepth` IDL. Only this specific header is eligible.
   The extractor uses PyYAML's node representation in the build container.
   It reads these files without compiling or executing upstream code.
   A release test can specify a narrower

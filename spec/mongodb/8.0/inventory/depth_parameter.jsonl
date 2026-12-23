@@ -1,0 +1,1 @@
+{"parameter": "maxBSONDepth", "setAt": "startup", "default": 200, "reserve": 20, "minimum": 21, "maximum": 250}
