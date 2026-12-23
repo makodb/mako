@@ -7687,6 +7687,28 @@ Additional published predictions are scored independently in each run.
   (33 steps) and 47 diagnostics histories (296 steps). All nine
   existing independent comparisons in diagnostics differed.
 
+### Shard workload and member discovery
+
+- `05247fb6700af06d` passed 1,883 offline checks and all five workload
+  histories (51 steps). Check eight recorded samples by ID before
+  predicting 100 counters per operation family. The command suite
+  passed 21 histories (87 steps). The inventory then had 601 paths
+  with success requests and 87 with only other outcomes. Every one
+  of the 688 release request paths had an example.
+- `9639eedab5958fe5` passed 1,886 checks. Use the
+  [published replica layout](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/replsets/check_replication_hello_response_fields.js#L107-L118)
+  for the separate `member-discovery` suite. All 19 steps passed,
+  covering three spellings, hidden and visible addresses, write
+  positions and role-specific omissions. The other two voter controls
+  also passed all 77 steps.
+- `cab8a956bbfa5304` passed 1,889 checks and all 55 focused histories
+  (246 steps). Authenticate from the first certificate greeting,
+  check the effective read grant and verify logout. Preserve the
+  Boolean manual type and identify the release
+  [asUserFragment spelling](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/auth/role_management_commands_lib.js#L280-L299)
+  separately. Check the descriptor before and after a rejected
+  mutation and after explicitly clearing it.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
