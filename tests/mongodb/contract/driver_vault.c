@@ -334,5 +334,6 @@ void invoke_vault(mongoc_client_t *client, const bson_t *req, bson_t *out) {
     if (!ok) {
         BSON_APPEND_INT32(out, "error", (int32_t) error.code);
         BSON_APPEND_BOOL(out, "clientEncryptionError", error.domain == MONGOC_ERROR_CLIENT_SIDE_ENCRYPTION);
+        if (bson_has_field(req, "observeEncryptionError")) BSON_APPEND_UTF8(out, "message", error.message);
     }
 }

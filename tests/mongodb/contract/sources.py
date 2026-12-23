@@ -23,8 +23,11 @@ MONGOC = "src/libmongoc/src/mongoc"
 CACHE = Path(os.environ.get("CARGO_TARGET_DIR", "/mako-target")) / "mongodb-spec"
 VALIDATION = "ietf/draft-fge-json-schema-validation-00.txt"
 FAIL_COMMAND = "wiki/The-failCommand-fail-point.md"
+CRYPT_SOURCES = ("libmongocrypt/src/mongocrypt-ctx-encrypt.c",
+                 "libmongocrypt/test/test-mongocrypt-ctx-encrypt.c")
 RELEASE_FILE = re.compile(r"release/(?:src/mongo/[\w./-]+\.idl|jstests/[\w./-]+\.(?:js|json)"
-                          r"|src/mongo/(?:[\w-]+/)*[\w-]+_test\.cpp|src/mongo/bson/bson_depth\.h)")
+                          r"|src/mongo/(?:[\w-]+/)*[\w-]+_test\.cpp|src/mongo/bson/bson_depth\.h"
+                          r"|src/mongo/base/error_codes\.yml)")
 
 
 def digest(data):
@@ -40,7 +43,7 @@ def parse_manifest(text):
     for row in text.splitlines():
         checksum, path = row.split("  ")
         if (not re.fullmatch("[a-f0-9]{64}", checksum) or path in files
-                or not (path in (VALIDATION, FAIL_COMMAND) or RELEASE_FILE.fullmatch(path) or
+                or not (path in (VALIDATION, FAIL_COMMAND, *CRYPT_SOURCES) or RELEASE_FILE.fullmatch(path) or
                         re.fullmatch(r"(manual|drivers|examples/code-examples/tested)/[\w._/-]+", path))
                 or set(path.split("/")).intersection({"", ".", ".."})):
             raise ValueError(f"bad source lock entry {row!r}")
@@ -100,6 +103,19 @@ def wiki_page(path, sha, offline):
 
 def fetch(item, offline):
     name, sha = item
+    if name in CRYPT_SOURCES:
+        # Read the same pinned archive as the explicit C adapter build.
+        origin = ORIGINS["libmongocrypt"]
+        archive = "libmongocrypt-" + origin["version"]
+        path = obtain(CACHE / "explicit" / (archive + ".tar.gz"), origin["url"], origin["sha256"], offline)
+        with tarfile.open(path) as source:
+            entry = source.getmember(archive + "/" + name.split("/", 1)[1])
+            if not entry.isfile():
+                raise ValueError("expected a regular library source")
+            data = source.extractfile(entry).read()
+        if digest(data) != sha:
+            raise ValueError(f"SHA-256 mismatch for {name}")
+        return data.decode()
     if name == FAIL_COMMAND:
         return wiki_page(CACHE / "source" / name, sha, offline)
     if name == VALIDATION:
@@ -1093,6 +1109,8 @@ def inventory(offline, write):
         qe_inputs = published_queryable.inputs(root)
         import published_qe_crud
         import published_qe_fields
+        import published_qe_equality
+        qe_inputs[0]["equality"] = published_qe_equality.vectors(root)
         qe_inputs[0]["rangeVectors"] = published_qe_crud.vectors(root)
         qe_inputs[0]["examples"] = published_qe_fields.examples(root)
         audited.extend(published_queryable.extract(root, qe_inputs))

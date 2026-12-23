@@ -1854,4 +1854,14 @@ comparisons against encrypted fields. The other eight programs run
 with query analysis bypassed and check the resulting validators,
 index filters and collection sets through an independent client.
 
+The equality cases check literal lookup, replacement, deletion, missing
+keys and alternate names. Automatic query rewriting has its own
+conditional expectations. The explicit C API tests read the key by
+alternate name, verify the full document, then select the key by UUID.
+Passing an alternate name directly to explicit Indexed encryption is
+a client error. Sending it unchanged in a collection's encrypted fields
+is a server error. The latter leaves two state collections, which the
+plain client enumerates. Raw storage checks use independently pinned
+tags, never ciphertext captured from the application.
+
 For the current milestone record see [progress](progress.md).

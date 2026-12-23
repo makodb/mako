@@ -8065,6 +8065,30 @@ Queryable Encryption run. The eight new histories require the
 persisted catalog definitions. The six automatic comparison
 rejections have source checks only.
 
+### Equality, missing keys and alternate names
+
+Contract `12b100dbea867716` adds 14 source contracts with 94 assertion
+sites. This brings the source total for the gated families to 239/375
+cases and 1,118/1,616 sites. Of the 239 cases, 221 have separately
+runnable counterparts. The error from querying an unindexed field
+still requires automatic query analysis.
+
+The first explicit pass succeeded in 11 of 13 histories. It attempted
+Indexed encryption by alternate name and sent an untranslated field
+name to create. The pinned libmongocrypt option checks and tests, the
+8.0.38 field declaration and the IDL error table distinguish these
+operations from automatic translation. Both original attempts now
+have separate rejection histories. They require a client error with
+no command, or server error 40415 with just the state collections left.
+Positive histories first verify the complete key by majority lookup.
+They supply its checked UUID to the explicit API and the fields map.
+
+The 15 new histories passed 385 steps. All 2,001 offline tests passed.
+On MongoDB 8.0.38 the complete queryable suite passed 186/186 histories
+and 3,668/3,668 steps including setup. The key vault regression passed
+78/78 histories and 645/645 steps. The manifest reproduced 5,226
+distinct histories from two hash seeds.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
