@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, replace
 
-from . import concern_options, replica, voters
+from . import admission, concern_options, replica, voters
 from .terms import (Bag, Bind, Contains, History, IfPresent, Kind, Number, Ref, TimeFloor, ok, require)
 
 
@@ -86,7 +86,10 @@ def history():
     read = voters.MemberStep((*voters.WIRE, "members.setup"), {"replSetGetConfig": 1, "$db": "admin"}, view)
     bad = concern_options.unsupported(first.request, {"w": 1}, "wc.unsupported")
     rejected = voters.MemberStep(bad.rules, bad.request, bad.expect, via=first.via)
-    steps = [uninitialized(), rejected, uninitialized(), first, role(0, "hello", initial=True), read]
+    api = admission.strict(first.request)
+    strict = voters.MemberStep(api.rules, api.request, api.expect, via=first.via)
+    steps = [uninitialized(), rejected, uninitialized(), strict, uninitialized(), first,
+             role(0, "hello", initial=True), read]
     rows = [{"_id": 1}]
     insert = {"insert": voters.COLL, "documents": rows, "writeConcern": {"w": "majority", "wtimeout": 20000},
               "$db": voters.DB}

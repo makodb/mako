@@ -17,9 +17,13 @@ class MemberDiscovery(unittest.TestCase):
         self.assertEqual(list(run.deployments(group)), [(plan.profile, group)])
         self.assertTrue(voter_target.discovery_selection(group))
         self.assertNotIn(plan, contract.compile_plans("all"))
-        self.assertEqual([s.command for s in plan.steps[:4]], ["hello", "replSetInitiate"] * 2)
-        before, bad, after, first = plan.steps[:4]
+        self.assertEqual([s.command for s in plan.steps[:6]], ["hello", "replSetInitiate"] * 3)
+        before, bad, after, strict, unchanged, first = plan.steps[:6]
         self.assertEqual(before, after)
+        self.assertEqual(before, unchanged)
+        self.assertEqual(strict.request, {**first.request, "apiVersion": "1", "apiStrict": True})
+        self.assertEqual(strict.via, first.via)
+        check(strict.expect, {"ok": 0, "code": 323, "codeName": "APIStrictError", "errmsg": "unsupported"}, {})
         self.assertEqual(bad.request, {**first.request, "writeConcern": {"w": 1}})
         self.assertEqual(bad.via, first.via)
         check(bad.expect, {"ok": 0, "code": 72, "errmsg": "unsupported"}, {})

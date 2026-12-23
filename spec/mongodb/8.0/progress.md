@@ -8497,6 +8497,22 @@ are retained. No subsequent step was lost. The separate public
 getShardMap key uniqueness check disagreed. The metadata checks and
 the independent range and chunk migrations passed.
 
+**Replica administration and API exclusions** (`9bbb15e0fec32cf9`,
+5,742 histories). Check a fresh configuration before initiation, role
+and replication continuity after refused member commands, a blocked
+two-index build before release and the UUID and contents of an empty
+encrypted catalog. Strict API v1 now has checks for all 26 listed
+commands, the bulkWrite release addition and 128/131 exclusions.
+Write concern has 43/43 positive command cases and 104/107 exclusions.
+Both outstanding sets are getAuditConfig, setAuditConfig and
+logApplicationMessage. These Enterprise features lack a live fixture.
+Command counts describe the presence of checks. A disagreement still
+counts as a failure in the execution report.
+
+Both hash seeds emitted 1,850 matching documents. All 2,102 offline
+tests passed. MongoDB 8.0.38 passed 6/6 histories and 121/121 steps in
+`replica-options` and 1/1 and 24/24 in `member-discovery`.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

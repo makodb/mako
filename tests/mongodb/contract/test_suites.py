@@ -112,6 +112,8 @@ class SuiteTests(unittest.TestCase):
         omitted.add("sampler_distribution")
         omitted.update(h.name for h in contract.compile_plans("shard-analysis"))
         omitted.update(h.name for h in contract.compile_plans("voters"))
+        # The compaction history in replica-options still runs in the fast suite.
+        omitted.update(("voter_admission", "voter_quorum_api"))
         omitted.update(h.name for h in contract.compile_plans("live-quorum"))
         omitted.update(h.name for h in contract.compile_plans("index-progress"))
         omitted.add(redistribution.automatic().name)

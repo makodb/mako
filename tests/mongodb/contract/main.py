@@ -137,7 +137,7 @@ def command_line():
                                           "index-quorum",
                                           "live-quorum",
                                           "index-progress",
-                                          "voter-maintenance",
+                                          "voter-maintenance", "replica-options",
                                           "voter-sync",
                                           "gridfs", "grid-ids", "grid-retries", "grid-copy", "grid-files", "grid-edits",
                                           "grid-streams", "grid-partial", "grid-rejection",

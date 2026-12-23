@@ -118,7 +118,7 @@ from mongo80 import encrypted_catalog
 from mongo80 import auth_monitor, auth_retries, balanced, balanced_logs, key_vault, lb_programs, primary_catchup
 from mongo80 import oidc, queryable
 from mongo80 import record_replication
-from mongo80 import member_discovery
+from mongo80 import member_discovery, replica_options
 from mongo80 import index_progress
 from mongo80 import admission, concern_options, concern_rejections, operational_options, oplog_replay
 from mongo80 import collection_guards
@@ -1420,6 +1420,7 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError("invalid private node administration schedule")
         if plan.profile == replica.VOTERS:
             allowed = (*voters.wire(), *live_quorum.histories(), index_progress.history(),
+                       replica_options.exercise(), replica_options.quorum(),
                        *(m.history() for m in VOTER_CONTROLS)) if layer == "wire" else (
                 *stable_client.ordinary([voters.client()]), *pooled_clients(replica.VOTERS))
             from mongo80.terms import same_pattern
@@ -1462,7 +1463,7 @@ def validate(plans, rules, layer="wire"):
             if layer != "wire" or plan not in (interrupt.interrupted(), operational_options.cancel()):
                 raise ValueError("invalid private interruption schedule")
         elif any("quorum.observe" in s.rules or "quorum.change" in s.rules for s in plan.steps):
-            if layer != "wire" or plan not in live_quorum.histories():
+            if layer != "wire" or plan not in (*live_quorum.histories(), replica_options.quorum()):
                 raise ValueError("invalid private index build schedule")
         elif any(getattr(s, "start_before", 0) or {"reshape.observe", "reshape.local"}.intersection(s.rules)
                  or s.command in ("commitReshardCollection", "abortReshardCollection", "abortMoveCollection",
@@ -2132,6 +2133,8 @@ def _suites():
     plans.extend(store_wire)
     voter_wire = voters.wire()
     plans.extend(voter_wire)
+    replica_options_wire = [replica_options.exercise(), replica_options.quorum(), replica_options.compact()]
+    plans.extend(replica_options_wire)
     building = live_quorum.histories()
     plans.extend(building)
     build_progress = index_progress.history()
@@ -2921,6 +2924,7 @@ def _suites():
             "maintenance": maintenance_wire + maintenance_clients + [maintenance_restart],
             "index-quorum": [create_quorum] + quorum_wire + quorum_clients,
             "live-quorum": [voters.bootstrap(), *building],
+            replica_options.SUITE: replica_options_wire,
             index_progress.SUITE: [voters.bootstrap(), build_progress],
             "voter-maintenance": [voters.bootstrap(), voters.maintenance()],
             "voter-sync": [voters.bootstrap(), voters.sync_primary()],
