@@ -1,6 +1,6 @@
 """A live index builder with one of three voting data members offline."""
 
-from . import replica
+from . import concern_options, replica
 from .catalog_options import definition
 from .index_quorum import Build, DEFAULT, MAJORITY, NAMES, command
 from .placement import cursor
@@ -44,7 +44,8 @@ def live(conflict=False):
                       ok(n=Number(1, True))))
     updated, changed = build.change(NAMES, threshold)
     require(changed and updated.ready(voters_online), "two prepared members suffice after change")
-    steps.append(step("change", command(collection, NAMES, threshold, "release"), ok()))
+    release = step("change", command(collection, NAMES, threshold, "release"), ok())
+    steps.append(release if conflict else concern_options.majority(release))
     create = {"createIndexes": collection, "indexes": indexes, "commitQuorum": DEFAULT,
               "writeConcern": concern}
     duplicate = len({r["x"] for r in initial + extra}) < len(initial + extra)

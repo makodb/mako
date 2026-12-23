@@ -6914,6 +6914,52 @@ per-item errors. Require absence of a session identifier. The
 reject journaling with zero acknowledgments before sending a command.
 The raw command combination is outside this slice.
 
+### Command admission with an explicit write concern
+
+For each command C and its otherwise valid arguments A, the
+[admission cases](mongo80/concern_options.py) keep the absence of
+`writeConcern` distinct from an empty document. Denote by S the
+documents, index definitions and output catalog observed just before
+the command. The following checks take place outside transactions.
+
+| Case | Required reply | Observation after the command |
+|---|---|---|
+| [Read-only operations](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/commands_that_do_not_write_do_not_accept_wc.js#L14-L60) with `w` equal to one or the unknown mode `invalid` | Command error 72, no write concern or per-item error | Removing the concern permits the same find, distinct, count or inline mapReduce. The input still equals S. |
+| [Router ping](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/sharding/validate_commands_wc.js#L11-L24) with `{}` or `{w: 1}` | The same command error | The ping succeeds without the field. Each concern permits insert and delete, with counts and both batch contents verified. |
+| [Standalone writes](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/noPassthroughWithMongod/commands_that_write_accept_wc_standalone.js#L148-L179) with an unknown mode, `w: 2` or a string journal flag | Command error before applying C, with an integer code and a nonempty message | Read S again after **each** failure. A failed index creation leaves the index list intact. Neither output operation creates its destination. |
+| Same write with `w: 1, j: true` | The normal acknowledged reply and no write concern error | Apply the independent transition for C exactly once and inspect the result, including the original input for a collection-writing operation. |
+
+The standalone cases exercise insert, index creation, pipeline update,
+both field and pipeline findAndModify, removal, one applyOps insert,
+aggregation with `$out` and mapReduce with replacement output.
+The release tests give the standalone rejection phase and leave
+the exact code open. These cases check visible state while the server
+is running. Durability through process recovery is checked separately.
+
+For the [majority cases](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/libs/write_concern_all_commands.js#L5718-L5737),
+use a healthy majority and an eight-second timeout. Inspect the
+oplog note, the database's current primary before and after a request
+to move to that shard, the ordered shard key before and after refinement
+and the recorded migration restriction. Passing the string `"false"`
+instead of a Boolean must fail without changing that restriction.
+Record the restriction as false while disabled and require the field
+to disappear on re-enabling. The live index test changes the required
+build quorum while two of three voters are online. Its write concern
+and its index readiness threshold have separate meanings. These
+successes cannot establish how a sharded command handles a timeout
+or whether it upgrades a weaker requested concern.
+
+The [cardinality parameter](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/sharding/cluster_cardinality_parameter_basic.js#L10-L41)
+distinguishes two fresh deployments. Read `hasTwoOrMoreShards` on
+the config member in each and on the ordinary member when present.
+While the flag is false, apply the [movement restriction](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/sharding/cluster_cardinality_parameter_interrupt.js#L67-L100)
+even for the current primary. With the flag true, require the
+[successful no-op](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/sharding/move_primary_basic.js#L63-L69)
+on each shard. Keep the config destination and database constant in
+both deployments, omit the concern and then supply the explicit one.
+Require unchanged assignment after each call. This does not describe
+the flag after a shard removal or simulate an interrupted addition.
+
 ## Persistent profile
 
 A journal-acknowledged write with `w: 1, j: true` or a successful unlocked

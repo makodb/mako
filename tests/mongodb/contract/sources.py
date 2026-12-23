@@ -1109,6 +1109,7 @@ def inventory(offline, write):
         import published_updates
         import published_responses
         import unified
+        import write_concern_tables
         rules = rulebook(docs, root)
         header = (root / MONGOC / "mongoc-client-private.h").read_text()
         wire = int(re.search(r"^#define WIRE_VERSION_8_0 (\d+)", header, re.M)[1])
@@ -1117,6 +1118,7 @@ def inventory(offline, write):
             raise ValueError("wire version sources disagree")
         operators = list(operator_rows(docs))
         commands = list(command_rows(docs))
+        write_concern_tables.attach(commands, docs)
         headers, functions = c_headers.inventory(root)
         audited = list(examples.extract(root))
         crud_inputs = list(published_crud.promote(root, audited))

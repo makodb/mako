@@ -120,7 +120,7 @@ from mongo80 import oidc, queryable
 from mongo80 import record_replication
 from mongo80 import member_discovery
 from mongo80 import index_progress
-from mongo80 import oplog_replay
+from mongo80 import concern_options, oplog_replay
 from mongo80 import collection_guards
 from mongo80 import analysis_command, shard_analysis
 from mongo80 import address_rules
@@ -582,6 +582,7 @@ def paired_schedules(layer):
     """Regenerate the permitted schedules once independently of the submitted plans."""
     if layer == "wire":
         return (*owners.histories(), owners.recovery(), *dedicated.histories(), *dedicated.recovery(),
+                concern_options.primary(pair=True),
                 *dedicated_load.histories(), *dedicated_load.recovery(),
                 *dedicated_ranges.histories(), *dedicated_ranges.recovery(),
                 *dedicated_auto.histories(), *dedicated_auto.recovery(),
@@ -1352,7 +1353,7 @@ def validate(plans, rules, layer="wire"):
                "api" in s.request and type(s.request.get("command")) is dict and
                next(iter(s.request["command"]), None) in restricted for s in plan.steps):
             allowed = ((restricted_admin.anonymous(), restricted_admin.malformed(), *oplog_replay.histories(),
-                        *catalog_storage.temporary())
+                        concern_options.standalone("applyOps"), *catalog_storage.temporary())
                        if layer == "wire"
                        else (restricted_admin.reader(),))
             from contract_export import canonical, term as encode
@@ -1482,6 +1483,11 @@ def validate(plans, rules, layer="wire"):
         drops = 0
         agreements = {}
         forwarded = plan.name.startswith(("forward_vars_", "forward_planner_"))
+        single_primary = plan.name == "wc_primary"
+        if single_primary:
+            from mongo80.terms import same_pattern
+            if layer != "wire" or not same_pattern(plan, concern_options.primary()):
+                raise ValueError("invalid single-shard cardinality schedule")
         if forwarded:
             from mongo80.terms import same_pattern
             if layer != "wire" or not any(p.name == plan.name and same_pattern(p, plan)
@@ -1491,7 +1497,7 @@ def validate(plans, rules, layer="wire"):
             if getattr(step, "on_member", False) and plan.profile not in (
                     *replica.MULTI_SHARD, replica.ROUTERS, replica.PRESET, *replica.PROXIED) and (
                     plan.profile != replica.ROUTER or layer != "wire"
-                    or not marked and not forwarded and not plan.name.startswith("prepared_")
+                    or not marked and not forwarded and not single_primary and not plan.name.startswith("prepared_")
                     and plan.name != replica.ROUTER_INIT and step.command != "shardingState"
                     and plan not in (routing_admin.refresh("member", True), routing_admin.cleanup(),
                                      routing_admin.cleanup_ordinary())
@@ -2005,6 +2011,7 @@ def _suites():
     output_reopen = output.recovery()
     stable = list(stable_histories(sources.rows("stable")))
     concern = [*concerns.writes(), *concerns.reads()]
+    concern_options_wire = list(concern_options.histories())
     session_wire = list(sessions.histories())
     store_wire = [session_store.bootstrap(), session_store.synced(),
                   *(p for p in session_wire if p.profile == replica.STORE)]
@@ -2177,6 +2184,7 @@ def _suites():
     plans.extend(wildcard_wire)
     owners_wire = owners.histories()
     plans.extend(owners_wire)
+    plans.extend(concern_options_wire)
     conversions = dedicated.histories()
     plans.extend(conversions)
     loaded = dedicated_load.histories()
@@ -3038,6 +3046,7 @@ def _suites():
             "placement": placement + placement_clients,
             "ranges": ranges + range_clients,
             "aggregate": aggregate, "stable": stable + api_clients, "concern": concern + concern_clients,
+            concern_options.SUITE: concern_options_wire,
             "replica": rs + [shape_restart, *log_restarts, parameter_restart]
                        + [c for c in clients if c.profile == "replica"],
             "cluster-parameters": [*parameter_local, *parameters, parameter_restart, *parameter_clients],

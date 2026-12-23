@@ -10,6 +10,7 @@ import matrix
 import release_idl
 import release_inputs
 import sources
+import write_concern_tables
 
 
 def field_paths(row, types, prefix="", ancestry=(), private=False):
@@ -229,6 +230,7 @@ def crosswalk(plans, entries, *, handles, include_generic=True):
                 scope = audit.bind(scope, step, site)
     counts, stable = Counter(), []
     arguments = Counter()
+    concerns = Counter()
     paths = Counter(success=0, other=0, absent=0)
     generic = paths.copy()
     aliases = {}
@@ -261,6 +263,7 @@ def crosswalk(plans, entries, *, handles, include_generic=True):
             raise ValueError(f"wrong wire selection for {name}")
         if first := command_arguments.inspect(record, entry, requests[name], audit, arguments):
             entry["firstArgument"] = first
+            entry["writeConcern"] = write_concern_tables.inspect(entry["writeConcern"], requests[name], concerns)
         manual = {f["path"] for f in entry["fields"] if f["role"] == "option"}
         manual.update(f["path"] for f in entry.get("syntax", {}).get("inputs", []))
         items = list(inputs(declarations(record, types), requests[name], manual, audit))
@@ -284,6 +287,7 @@ def crosswalk(plans, entries, *, handles, include_generic=True):
     return {"version": sources.ORIGINS["release"]["version"], "commands": dict(sorted(counts.items())),
             "bsonInputs": dict(sorted(audit.totals.items())),
             "firstArguments": dict(sorted(arguments.items())),
+            "writeConcern": dict(sorted(concerns.items())),
             "apiDisagreement": sorted(stable), "types": dict(Counter(t["kind"] for t in types.values())),
             "inputs": dict(sorted(paths.items())), "generic": dict(sorted(generic.items())),
             "inputDispositions": dict(sorted(limits.items())),

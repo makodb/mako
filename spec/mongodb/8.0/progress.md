@@ -8354,6 +8354,34 @@ aliases, metadata indexes, shard analysis, member discovery and the
 router passed all 534 steps. Two additional public router predicates
 disagreed with this release.
 
+### Write concern admission and data movement prerequisites
+
+Contract `c3105e8e1ed1b91c` verified 1,842 source documents and
+reproduced 5,363 histories under two seeds. All 2,075 offline tests
+passed. The release tables cover every current page. Of 43 ordinary
+test definitions, all 43 now have an explicit concern and a required
+successful reply without a write concern error. Four of 107 negative
+entries have a strict InvalidOptions check so far. Eight other skips
+retain their original reasons. The time-series reference from updateUser
+to updateRole cannot supply an updateUser witness.
+
+The standalone cases require a command failure and unchanged data,
+catalog or output state for each of three invalid concerns. A later
+journaled request must succeed. The router cases distinguish an empty
+concern from omission. The majority cases include an in-progress
+index build and checks of both the shard key and permitted migrations.
+
+In the first majority run (spec `5ff2c27d73b55750`), step 3 of
+`wc_primary` returned IllegalOperation. The release cardinality and
+interrupted shard addition tests identify the missing movement
+precondition. The revised schedules check the flag directly. With
+one shard require code 20 with or without the majority option. With
+two shards the identical requests must succeed. Verify the primary
+after each call on the config destination and also test the ordinary
+shard as current destination. MongoDB passed 22/22 histories and
+213/213 steps for admission and 4/4 histories and 43/43 steps for the
+overlapping index build.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

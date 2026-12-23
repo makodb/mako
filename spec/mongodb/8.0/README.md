@@ -161,7 +161,7 @@ Each [inventory](inventory/) file contains one JSON object per line.
 | `snapshot_programs` | 13 [snapshot examples](interface.md#published-snapshot-reads) on a single voter | Check two views, reply time, getter, saved time, reads, writes and transaction rejection |
 | `snapshot_errors` | 12 [snapshot rejections](interface.md#snapshot-rejections) | Verify server error origin, callback pairing and data after rejection |
 | `commit_programs` | Ten [commit schedules](interface.md#published-commit-sequences) | Check public transaction states, causal bounds, command order, error labels and final data |
-| `commands` | Name, declaration line, index category, removal version and field tables | A table can describe input, output or a nested object. The field ledger resolves placeholders. Includes and prose may describe more fields. |
+| `commands` | Name, declaration line, index category, removal version, field tables, additional first arguments and write concern classifications | A table can describe input, output or a nested object. The field ledger resolves placeholders. Includes and prose may describe more fields. |
 | `declarations` | One binding decision per manual command, then the transitive closure of IDL structures, enums and BSON types | The release also declares generic arguments and replies. Internal fields, ignored fields and textual defaults retain their qualification. Missing declarations imply no default behavior. |
 | `syntax` | Command templates, selected nested inputs, flags and pattern cells for pages without standard tables | The manual supplies the positions and names. Reviewed forms describe positive inputs to the checker. |
 | `operators` | Page, directive kind, symbol, line and explicit scope notices | A page may declare multiple roles or none |
@@ -217,6 +217,18 @@ update, aggregate command and expected image or server failure.
 An open row is a known omission.
 A successful audit does not imply that all events or server
 profiles in an upstream suite were tested. Only metadata is generated.
+
+### Write concern admission
+
+Run `--suite write-concern-options` on the MongoDB target for
+[command admission](interface.md#command-admission-with-an-explicit-write-concern).
+Use `--suite live-quorum` for the in-flight build change. The field
+ledger keeps the [ordinary and time-series tables](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/libs/write_concern_all_commands.js#L85-L4193)
+separate. The `writeConcern` entry under `coverage --command NAME`
+shows their original decisions and the raw request obligations.
+For example, the [time-series updateUser reference](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/libs/write_concern_all_commands.js#L4179-L4182)
+names updateRole. Preserve this as `otherCommand`. A skip, a test
+definition or a reference alone supplies no live coverage.
 
 ### Test commands
 

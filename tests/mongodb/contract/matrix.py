@@ -328,6 +328,16 @@ def markdown(report):
     yield ""
     counts = report["fieldLedger"]
     first = report["declarations"]["firstArguments"]
+    wc = report["declarations"]["writeConcern"]
+    yield (f"The release write concern table marks {wc['unsupported']} commands as unsupported. "
+           f"{wc['unsupportedChecked']} have a raw rejection requiring InvalidOptions without writeConcernError. "
+           f"Of {wc['test']} ordinary entries with a test definition, {wc['acknowledged']} require a successful "
+           "raw response without writeConcernError for an explicit concern. "
+           f"{sum(wc[k] for k in ('directShardOnly', 'internal', 'unrelated', 'deprecated'))} commands "
+           "have other skip reasons. These counts concern individual requests. Output modes and deployment "
+           "requirements still apply. The separate time-series table refers to another command in "
+           f"{wc['viewOther']} case.")
+    yield ""
     total = sum(first[key] for key in ("table", "inputs", "alternate", "supplement"))
     yield (f"First argument checks cover {first['witnessed']} of {total} current commands. "
            f"The sources are {first['table']} table rows, {first['inputs']} templates, "
