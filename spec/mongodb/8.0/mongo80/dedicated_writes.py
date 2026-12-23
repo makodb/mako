@@ -4,7 +4,8 @@ from dataclasses import replace
 
 from . import dedicated, owners, replica, routing
 from .model import Model
-from .terms import AddressMap, Bag, Contains, History, IfPresent, Long, NamedEntry, Number, ShardResult, Step, ok, require
+from .terms import (AddressMap, Bag, Contains, History, IfPresent, Long, NamedEntry, Number, OnlyValue, ShardResult,
+                    SourceReview, Step, ok, require)
 
 
 SUITE = "dedicated-writes"
@@ -43,12 +44,16 @@ def create(m, command):
         yield owners.primary_row(m.database, owners.SHARD)
     if indexes:
         request = {"createIndexes": m.collection, "indexes": [secondary], "$db": m.database}
-        fields = {"createdCollectionAutomatically": IfPresent(initial), "numIndexesAfter": IfPresent(Number(2, True))}
+        # FCV 8.0 creates the namespace before dispatching the shard build.
+        fields = {"createdCollectionAutomatically": IfPresent(False), "numIndexesAfter": IfPresent(Number(2, True))}
         report = ShardResult(owners.HOST, ok(**fields))
         index_rules = (*rules, "dedicated.index_report")
+        review = None
         if initial:
-            index_rules += ("dedicated.index_first",)
-        yield Step(index_rules, request, ok(**fields, raw=report))
+            index_rules += ("dedicated.index_path",)
+            flag = {"createdCollectionAutomatically": IfPresent(True)}
+            review = SourceReview("dedicated.index_first", Contains({**flag, "raw": OnlyValue(Contains(flag))}))
+        yield Step(index_rules, request, ok(**fields, raw=report), review=review)
         yield owners.primary_row(m.database, owners.SHARD)
     rows = [Contains({"name": "_id_", "key": {"_id": 1}})]
     if indexes:

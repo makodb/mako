@@ -46,17 +46,28 @@ class FirstWriteTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "two-shard"):
                 contract.validate([bad], contract.rulebook())
 
-    def test_index_response_requires_the_data_member_and_keeps_the_flag_under_review(self):
+    def test_router_creates_before_dispatch_and_compares_both_creation_flags(self):
         env = {"dataMember": "localhost:21004"}
         for initial in (True, False):
             plan = model.first_write("createIndexes" if initial else "existing")
-            self.assertEqual(bool(contract.mandatory_reviews([plan], contract.rulebook())), initial)
             build, = [s for s in plan.steps if s.command == "createIndexes"]
-            result = {"ok": 1, "createdCollectionAutomatically": initial, "numIndexesAfter": 2}
+            self.assertEqual(bool(build.review), initial)
+            result = {"ok": 1, "createdCollectionAutomatically": False, "numIndexesAfter": 2}
             address = "dataRS/" + env["dataMember"]
             check(build.expect, {**result, "raw": {address: result}}, dict(env))
+            flagged = {**result, "createdCollectionAutomatically": True}
+            if initial:
+                check(build.review.expect, {**flagged, "raw": {address: flagged}}, {})
+                for top, inner in ((result, flagged), (flagged, result), (result, result)):
+                    with self.assertRaises(Violation):
+                        check(build.review.expect, {**top, "raw": {address: inner}}, {})
+                for raw in ({}, {address: flagged, "other": flagged}):
+                    with self.assertRaises(Violation):
+                        check(build.review.expect, {**flagged, "raw": raw}, {})
+            with self.assertRaises(Violation):
+                check(build.expect, {**flagged, "raw": {address: result}}, dict(env))
             for raw in ({}, {"dataRS/localhost:21005": result}, {address: {**result, "ok": 0}},
-                        {address: {**result, "createdCollectionAutomatically": not initial}},
+                        {address: flagged},
                         {address: {**result, "numIndexesAfter": 3}}):
                 with self.assertRaises(Violation):
                     check(build.expect, {**result, "raw": raw}, dict(env))

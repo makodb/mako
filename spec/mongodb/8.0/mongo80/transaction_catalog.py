@@ -5,7 +5,7 @@ from dataclasses import replace
 
 from .model import Model
 from .sessions import Sessions
-from .terms import IfPresent, Long, Number, OneOf, Step, fail, ok, require
+from .terms import Contains, IfPresent, Kind, Long, Number, OneOf, SourceReview, Step, fail, ok, require
 from .transactions import Pending, read
 
 
@@ -21,8 +21,11 @@ def declaration(state, existed, level, request):
     require(level in LEVELS and command in ("create", "createIndexes"), "explicit creation")
     if command == "create":
         require(set(request) == {"create"}, "plain collection declaration")
-        rule = "txn.catalog_recreate" if state.catalog.exists else "txn.catalog_create"
-        return (rule, True) if level == LOCAL else ("txn.catalog_level", False)
+        if level != LOCAL:
+            return "txn.catalog_level", False
+        if state.catalog.exists:
+            return "txn.catalog_exists", False
+        return "txn.catalog_create", True
     require(set(request) == {"createIndexes", "indexes"} and request["indexes"]
             and all(i in (INDEX, OTHER) for i in request["indexes"]), "named ascending index set")
     found = all(state.catalog.indexes.get(i["name"]) == i for i in request["indexes"])
@@ -55,6 +58,7 @@ class CatalogTransaction:
         self.private = Model(self.name, self.coll, self.public.database, profile="replica")
         self.private.state = deepcopy(self.public.state)
         self.rejected = False
+        self.server_aborted = False
         self.ended = False
 
     def index(self, *indexes):
@@ -104,8 +108,11 @@ class CatalogTransaction:
                 rules.append("txn.catalog_implicit")
         if not allowed:
             self.rejected = True
+            self.server_aborted = "txn.catalog_exists" in rules
+            error = fail(48) if self.server_aborted else fail()
+            documented = SourceReview("txn.catalog_recreate", ok()) if self.server_aborted else None
             self.steps.append(Step(("wire.frame", "wire.body", *rules),
-                                   {**request, **params, "$db": self.public.database}, fail()))
+                                   {**request, **params, "$db": self.public.database}, error, review=documented))
             return
         if cmd == "createIndexes" and not existed:
             # Supply the new collection and its primary index to the
@@ -117,27 +124,37 @@ class CatalogTransaction:
                 "successful catalog statement")
         if cmd == "createIndexes":
             counts = {"numIndexesAfter": IfPresent(step.expect.fields["numIndexesAfter"])}
+            created = not existed
             if existed:
                 counts["numIndexesBefore"] = IfPresent(step.expect.fields["numIndexesBefore"])
                 if not self.public.state.catalog.exists:
-                    rules.append("txn.catalog_automatic")
-            step = replace(step, expect=ok(createdCollectionAutomatically=IfPresent(not existed), **counts))
+                    # The namespace exists only in this transaction. Check the
+                    # optional field's type and the command-level attribution
+                    # separately from the visibility and rollback requirements.
+                    rules.append("txn.catalog_attribution")
+                    created = Kind.BOOLEAN
+                    flag = Contains({"createdCollectionAutomatically": IfPresent(False)})
+                    step = replace(step, review=SourceReview("txn.catalog_automatic", flag))
+            step = replace(step, expect=ok(createdCollectionAutomatically=IfPresent(created), **counts))
         require(self.private.state.catalog.exists and not self.private.state.live, "complete statement on new collection")
         self.steps.append(replace(step, rules=(*step.rules, *rules), request={**step.request, **params}))
 
     def finish(self, commit):
         require(type(commit) is bool and not self.ended and (self.private.steps or self.rejected)
-                and not (self.rejected and commit), "one terminal operation")
+                and (self.server_aborted or not (self.rejected and commit)), "one terminal operation")
         self.ended = True
         self.observe()
         command, rule = ("commitTransaction", "txn.commit") if commit else ("abortTransaction", "txn.abort")
         request = {command: 1, **self.tx.fields(self.session), "writeConcern": {"w": "majority"}, "$db": "admin"}
         result = ok()
-        if self.rejected:
+        if self.server_aborted:
+            rule = "txn.catalog_gone"
+            result = fail(251)
+        elif self.rejected:
             rule = "txn.catalog_cleanup"
             result = OneOf((ok(), fail(251)))
         self.steps.append(Step(("wire.frame", "wire.body", rule, "txn.write_level"), request, result))
-        if commit:
+        if commit and not self.rejected:
             self.public.state = self.private.state
         self.observe()
         self.sessions.manage("endSessions", self.session)
@@ -147,14 +164,20 @@ class CatalogTransaction:
 def histories():
     for commit in (True, False):
         suffix = "_commit" if commit else "_abort"
-        for initial in ("implicit_index", "explicit", "repeat", "existing_index", "existing_collection"):
+        for initial in ("implicit_index", "explicit", "repeat", "existing_index", "existing_collection",
+                        "existing_rollback"):
             existing = initial.startswith("existing_")
             m = CatalogTransaction(initial + suffix, existing=existing, indexed=initial == "existing_index",
                                    populated=existing)
-            if initial in ("explicit", "repeat", "existing_collection"):
+            if initial == "existing_rollback":
+                m.issue(m.insert(2))
+                m.issue(read(m.coll))
+            if initial in ("explicit", "repeat", "existing_collection", "existing_rollback"):
                 m.issue({"create": m.coll})
-            if initial != "existing_collection":
-                m.issue(m.index())
+            if m.rejected:
+                yield m.finish(commit)
+                continue
+            m.issue(m.index())
             if initial == "repeat":
                 m.issue(m.index())
                 m.issue(m.index(OTHER))

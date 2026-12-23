@@ -197,6 +197,14 @@
         "cluster_catalog.configured"
       ]
     },
+    "dedicated.index_first": {
+      "kind": "release",
+      "reason": "The release feature declaration excludes implicit shard creation at FCV 8.0. Its DDL test gates the true flag accordingly. Check false on the build and distinguish this from the end user's implicit namespace creation, retaining the original true interpretation on both parts of the reply.",
+      "related": [
+        "dedicated.index_path",
+        "dedicated.index_report"
+      ]
+    },
     "dedicated.range_size": {
       "kind": "release",
       "reason": "The 8.0.38 reply declaration uses safeDouble for chunkSize. The numeric value in MiB must be exact. Check the manual's integer representation independently for every compliant, draining or imbalanced response.",
@@ -234,6 +242,22 @@
       "reason": "The 8.0.38 reply declaration uses safeDouble for chunkSize. The numeric value in MiB must be exact. Check the manual's integer representation independently for every compliant, draining or imbalanced response.",
       "related": [
         "placement.status"
+      ]
+    },
+    "txn.catalog_automatic": {
+      "kind": "requirement",
+      "reason": "For an uncommitted namespace the public field description assigns creation to the index statement, so false remains the required statement-level attribution if present. Check that assertion independently of the IDL boolean, index counts and the durable catalog on commit or abort. A disagreement remains a reported public failure.",
+      "related": [
+        "txn.catalog_attribution",
+        "txn.catalog_external"
+      ]
+    },
+    "txn.catalog_recreate": {
+      "kind": "release",
+      "reason": "The 8.0.38 transaction suite explicitly requires NamespaceExists followed by NoSuchTransaction on abort. Preserve the public no-op interpretation as a separate check. Verify rollback and terminal status for both completion requests.",
+      "related": [
+        "txn.catalog_exists",
+        "txn.catalog_gone"
       ]
     }
   }

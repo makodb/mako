@@ -416,10 +416,13 @@ Require the correct indexes before inserting data. A control creates
 the collection explicitly before the build. In both index schedules,
 check the [raw shard result](https://www.mongodb.com/docs/v8.0/reference/command/createIndexes/#output-example)
 for the data member and check the index count when reported.
-The manual explains the meaning of a true automatic-creation flag.
-It leaves attribution between a router and the shard unclear when
-the database itself is new. Retain the positive flag check for that
-case under mandatory review. Keep the duplicate host field in the
+The [FCV 8.0 creation path](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/s/sharding_feature_flags.idl#L182-L189)
+excludes implicit shard creation. Check false if the build reports an
+automatic-creation flag, even when this is the first routed mutation.
+The [release fixture](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/ddl/create_indexes.js#L46-L60)
+conditions its positive flag assertion on the earlier path. Retain the
+original positive interpretation on the outer and raw replies as a
+separate comparison. Keep the duplicate host field in the
 independent address-map check under separate review. Check the
 [primary assignment](https://www.mongodb.com/docs/v8.0/core/sharded-cluster-shards/#primary-shard)
 immediately after the first mutation. Require the exact row through
@@ -2743,7 +2746,8 @@ for plain collections and named ascending indexes.
 
 | Operation | Preconditions in this domain | Permitted effect |
 |---|---|---|
-| Explicit create | Local read concern | Create P or leave identical options unchanged |
+| Explicit create | Local read concern, P absent | Create P |
+| Explicit create on an existing namespace | Local read concern | Abort with NamespaceExists |
 | New index | Local read concern, C absent, P absent or empty | Create P if needed, add the requested definitions |
 | Identical index | Local read concern, every definition present in P | Succeed without changing P |
 | Insert or upsert into a missing collection | Local, majority or snapshot | Implicitly create P with the written row |
@@ -2753,17 +2757,19 @@ An [existence check](https://www.mongodb.com/docs/v8.0/core/transactions/#operat
 can succeed on a populated collection. A mixture of old and new
 definitions still requests creation. Reject an additional index
 on an empty pre-existing collection and on a populated new one.
-If supplied, the automatic creation flag reflects absence before
-the command. Check the reported index count after a successful
-operation and the initial count for a previously present collection.
+Check the reported index count after a successful operation and
+the initial count for a previously present collection. If supplied,
+the [automatic creation field](https://www.mongodb.com/docs/v8.0/reference/command/createIndexes/#output)
+must be a boolean. When the collection was created earlier in the same
+transaction, check the statement-level attribution of false separately.
 Listing after commit verifies the actual set independently.
 
-Two readings need source review. The [identical options rule](https://www.mongodb.com/docs/v8.0/reference/command/create/)
-does not discuss a transaction on an existing collection. The
-[automatic creation field](https://www.mongodb.com/docs/v8.0/reference/command/createIndexes/#output)
-does not explain a create earlier in the same transaction.
-Keep both predicates mandatory. A failure on either leaves later
-observations in that history unverified.
+The [release test](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/txns/create_collection.js#L83-L98)
+requires NamespaceExists (48) on transactional creation of an existing
+collection. Check that any prior staged writes disappear and that
+subsequent commit and abort on separate sessions both fail with
+NoSuchTransaction (251). Check the general [identical options rule](https://www.mongodb.com/docs/v8.0/reference/command/create/)
+on the same creation reply as a separate public requirement.
 
 Commit publishes P and abort discards P. After a rejected statement,
 explicitly abort and accept either acknowledgment or NoSuchTransaction

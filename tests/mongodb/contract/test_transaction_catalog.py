@@ -6,14 +6,49 @@ from mongo80.terms import Long, Unsupported, Violation, check
 
 
 class CatalogTransactionTests(unittest.TestCase):
-    def test_catalog_review_questions_are_limited_to_their_conditions(self):
-        reviews = {p.name: {k for s in p.steps for k in s.rules
-                            if k in ("txn.catalog_automatic", "txn.catalog_recreate")}
+    def test_catalog_comparisons_are_limited_to_their_conditions(self):
+        reviews = {p.name: {s.review.rule for s in p.steps if s.review}
                    for p in histories()}
         self.assertEqual(reviews["txn-catalog-explicit_commit"], {"txn.catalog_automatic"})
         self.assertEqual(reviews["txn-catalog-existing_collection_commit"], {"txn.catalog_recreate"})
         self.assertFalse(reviews["txn-catalog-existing_index_commit"])
         self.assertFalse(reviews["txn-catalog-implicit_index_abort"])
+
+    def test_preexisting_create_aborts_prior_writes_and_both_terminal_requests(self):
+        for commit in (False, True):
+            m = CatalogTransaction("existing", existing=True, populated=True)
+            m.issue(m.insert(2))
+            m.issue({"create": m.coll})
+            self.assertTrue(m.server_aborted)
+            rejected = m.steps[-1]
+            check(rejected.expect, {"ok": 0, "code": 48, "errmsg": "exists"}, {})
+            check(rejected.review.expect, {"ok": 1}, {})
+            with self.assertRaises(Violation):
+                check(rejected.expect, {"ok": 1}, {})
+            with self.assertRaises(Unsupported):
+                m.issue(m.insert(3))
+            plan = m.finish(commit)
+            terminal, = [s for s in plan.steps if "txn.catalog_gone" in s.rules]
+            self.assertEqual(terminal.command, "commitTransaction" if commit else "abortTransaction")
+            check(terminal.expect, {"ok": 0, "code": 251, "errmsg": "aborted"}, {})
+            for wrong in ({"ok": 1}, {"ok": 0, "code": 48, "errmsg": "exists"}):
+                with self.assertRaises(Violation):
+                    check(terminal.expect, wrong, {})
+            self.assertEqual(list(m.public.state.data), [1])
+
+    def test_creation_attribution_and_index_count_have_independent_obligations(self):
+        m = CatalogTransaction("explicit")
+        m.issue({"create": m.coll})
+        m.issue(m.index())
+        step = m.steps[-1]
+        reply = {"ok": 1, "numIndexesAfter": 2, "createdCollectionAutomatically": True}
+        check(step.expect, reply, {})
+        with self.assertRaises(Violation):
+            check(step.review.expect, reply, {})
+        check(step.review.expect, {"createdCollectionAutomatically": False}, {})
+        for wrong in ({"numIndexesBefore": 2}, {"numIndexesAfter": 1}, {"createdCollectionAutomatically": 1}):
+            with self.assertRaises(Violation):
+                check(step.expect, {**reply, **wrong}, {})
 
     def test_preexisting_and_fresh_empty_collections_are_distinct(self):
         for existing in (False, True):

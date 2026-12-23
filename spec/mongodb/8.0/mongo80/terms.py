@@ -399,6 +399,12 @@ class AddressMap:
 
 
 @dataclass(frozen=True)
+class OnlyValue:
+    """Check the sole entry of a map whose key is validated independently."""
+    pattern: Contains
+
+
+@dataclass(frozen=True)
 class ShardResult:
     """One shard response indexed by a nonempty shard label and the private member."""
     member: Ref
@@ -660,6 +666,10 @@ def _match(pattern, value, env, path):
         if type(value) is not dict or list(value) != list(pattern.fields):
             raise Violation(f"{path} expected key order {list(pattern.fields)}")
         return _match(pattern.fields, value, env, path)
+    if type(pattern) is OnlyValue:
+        if type(value) is not dict or len(value) != 1:
+            raise Violation(f"{path} expected a single map entry")
+        return _match(pattern.pattern, next(iter(value.values())), env, path + ".value")
     if type(pattern) is ShardResult:
         member = resolve(pattern.member, env)
         if type(value) is not dict or len(value) != 1 or not Kind.NONEMPTY.accepts(member):
