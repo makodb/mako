@@ -8195,13 +8195,28 @@ counts and all records. The documented successful case requires a
 failed resharding operation involving primary failover. It remains open.
 
 The [internal command page](https://www.mongodb.com/docs/v8.0/reference/command/applyOps/)
-does not supply a request grammar for replaying oplog entries. The
-only `applyOps` input here uses the generic command sentinel `1` and
-has no entries. Require failure, a working connection for the anonymous
+describes the purpose of oplog replay. The access probes use the
+generic command sentinel `1` without entries. Require failure,
+a working connection for the anonymous
 caller and the original readable document for the authenticated caller.
 Neither probe distinguishes parser rejection from access control.
-The checker admits only the enumerated histories. No grant, oplog
-replay, UUID handling, write lock or successful recovery is asserted.
+On a disposable replica primary the [replay model](mongo80/oplog_replay.py)
+uses the [release envelope](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/repl/apply_ops.idl#L38-L78).
+Only the complete enumerated histories can reach the adapter. Each
+history targets one dedicated collection and ends with a sorted read.
+
+* Accept an empty list. For a [version 2 diff](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/administrative/apply_ops/apply_ops1.js#L446-L461),
+  apply entries in order and check removal and insertion of fields.
+  Check the [attempt count and result vector](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/replsets/apply_ops_wc.js#L45-L58).
+* For [update replay](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/administrative/apply_ops/apply_ops2.js#L27-L102) compare omission of
+  `alwaysUpsert` with explicit true and false. Only the first two
+  insert the missing id. All retain the change to the existing id.
+* A [unique key conflict](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/noPassthroughWithMongod/apply_ops_errors.js#L18-L55)
+  stops the suffix. The failed attempt is counted. Preserve every
+  earlier successful insert and report code 11000.
+* Reject obsolete preconditions even when empty, a version 3 diff,
+  and malformed transaction envelope types. Transactional replay
+  and the access grant for supplying UUIDs remain separate questions.
 
 ## Candidate shard key measurements
 

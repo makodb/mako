@@ -76,6 +76,7 @@ from mongo80 import status_options
 from mongo80 import identity_options
 from mongo80 import collection_management, index_conversion
 from mongo80 import restricted_admin
+from mongo80 import oplog_replay
 from mongo80 import collection_guards
 from mongo80 import analysis_command, shard_analysis
 from mongo80 import address_rules
@@ -1189,7 +1190,8 @@ def validate(plans, rules, layer="wire"):
         if any(s.command in restricted or
                "api" in s.request and type(s.request.get("command")) is dict and
                next(iter(s.request["command"]), None) in restricted for s in plan.steps):
-            allowed = ((restricted_admin.anonymous(), restricted_admin.malformed()) if layer == "wire"
+            allowed = ((restricted_admin.anonymous(), restricted_admin.malformed(), *oplog_replay.histories())
+                       if layer == "wire"
                        else (restricted_admin.reader(),))
             if plan not in allowed:
                 raise ValueError("unexpected restricted administration request")
@@ -1815,6 +1817,8 @@ def _suites():
     rs.extend(deadlines)
     empty_changes = date_cases.empty()
     rs.append(empty_changes)
+    oplog_replay_wire = list(oplog_replay.histories())
+    rs.extend(oplog_replay_wire)
     parameter_restart = cluster_parameters.recovery()
     parameter_local = list(cluster_parameters.standalones())
     shapes = list(query_settings.histories())
@@ -2599,6 +2603,7 @@ def _suites():
             "identity-options": [*identity_options_wire, *identity_options_clients],
             "index-conversion": [*index_conversion_wire, *index_conversion_clients, converted_restart],
             "restricted-admin": [*restricted_admin_wire, *restricted_admin_clients],
+            oplog_replay.SUITE: oplog_replay_wire,
             collection_guards.SUITE: identity_wire,
             collection_guards.STATEMENTS: numbered_wire,
             "shard-analysis": [*shard_analysis_wire],
