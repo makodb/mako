@@ -7406,6 +7406,46 @@ frozen numbers above unchanged.
   The [decision ledger](reviews.json) records 82 of the original 117
   questions.
 
+### MongoDB placement, storage and identity reviews
+
+The following measurements were made on the indicated contract revisions.
+Additional published predictions are scored independently in each run.
+
+- `24dfcd702ebbb6df` passed 38 histories and 341 steps twice, including
+  repeated server-side read deadlines, authenticated access and write
+  stage controls. Eleven additional predictions disagreed each time.
+- `9c16c5dd32e13d5e` passed 36 histories and 208 steps on clustered
+  collections, locks and background validation. One of eleven additional
+  predictions matched.
+- `8f3b6ebb059920a6` passed 19 histories and 193 steps for current
+  operation filters and automatic compaction. Three additional predictions
+  disagreed. Four of seven rotation histories failed on missing comments
+  in the logs, leaving seven of fifteen steps passed.
+- `9fe3aeb513b186c6` passed 31 index histories and 656 steps across a
+  standalone, a router and both shards. Six of twelve additional checks
+  matched. Order matters for mixed wildcard and missing index names.
+- `ab1d995083ff30d4` passed 71 histories and 1,148 steps on router
+  options, partition admission and placement. Three of 25 additional
+  predictions matched. The range suite passed 23 of 24 histories and
+  261 of 265 steps. The server accepted a hashed `find` selector for
+  `clearJumboFlag` despite the published restriction.
+- `4c850c87857e70a9` passed 12 distribution histories and 339 steps.
+  Nineteen of 34 additional exact byte predictions matched. The release
+  check independently binds each owner's average and record count.
+- `ecd41b579658b4d5` passed 33 resharding and recovery histories and
+  595 steps. Both additional predictions about collation omission
+  disagreed. The owner suite passed 14 of 15 histories and 227 of 232
+  steps. Empty shard removal completed with the balancer disabled. The
+  first voter sync run passed one of two histories and 19 of 21 steps.
+  The requested source was still the primary at the deadline. The
+  unchanged repeat passed both histories and all 21 steps.
+- `8d600b1536112aa7` passed 1,766 offline tests and all 53 MongoDB
+  histories and 377 steps for identifier keys, stored keys and logout.
+  Both additional key restrictions disagreed. Nine of ten socket programs
+  passed. The documented millisecond deadline exceeded a one-second
+  guard. The separate microsecond case passed. The ledger covers 105
+  of the original 117 questions.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
