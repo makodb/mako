@@ -57,6 +57,15 @@ class MarkedSamples(unittest.TestCase):
                 with self.assertRaises(Violation):
                     check(client, {**sent.request, field: [{**fixed, "collation": {}}]}, {})
 
+    def test_forwarded_insert_has_no_matching_phase(self):
+        plan = marks.insert_forward()
+        sent, read = plan.steps[-2:]
+        self.assertTrue(sent.on_member)
+        self.assertFalse(read.on_member)
+        self.assertEqual(sent.request[marks.COLLATION], marks.CLIENT_COLLATION)
+        self.assertTrue(all(row["x"] != sent.request[marks.QUERY]["x"] for row in marks.DOCS))
+        self.assertEqual(read.expect.fields["cursor"].fields["firstBatch"], marks.DOCS)
+
     def test_no_identifier_reuse(self):
         ids = []
         for op in (*marks.READS, *marks.WRITES, "insert", "bulkWrite"):

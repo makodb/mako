@@ -122,6 +122,14 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "replay.typed": {
+      "kind": "release",
+      "reason": "The declaration names transaction metadata on a shared applyOps structure. The release forbids replaying transactional entries administratively. Test whether the mere presence of each metadata key is rejected, and retain the independent reading that a false flag or the actual count has no effect.",
+      "related": [
+        "replay.reserved",
+        "replay.transaction"
+      ]
+    },
     "session.named_survival": {
       "kind": "release",
       "reason": "The manual describes users and roles as owner selectors. The release IDL identifies these fields as impersonation data. With no lsid or uid the release matcher has no session restriction. Retain the owner interpretation for the two unrelated anonymous cursors, alongside explicit identifier controls and the existing two authenticated users.",

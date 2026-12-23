@@ -223,8 +223,20 @@ def malformed(op, flag):
     return m.finish()
 
 
+def insert_forward():
+    # Insert shares the base declaration but has no query phase.
+    m = Sampling("forwarded_insert").m
+    m.steps.append(internal_client())
+    m.issue({"insert": m.collection, "documents": DOCS})
+    step = m.steps.pop()
+    request = {**step.request, QUERY: {"x": 99}, COLLATION: CLIENT_COLLATION, "writeConcern": {}}
+    m.steps.append(replace(step, rules=(*step.rules, "sampler.insert_original"), request=request, on_member=True))
+    m.issue({"find": m.collection, "sort": {"_id": 1}})
+    return replace(m.finish(), profile=replica.ROUTER)
+
+
 def original_cases():
-    return (bulk_forward(), *(external(op, flag) for op in WRITES for flag in (QUERY, COLLATION)))
+    return (bulk_forward(), insert_forward(), *(external(op, flag) for op in WRITES for flag in (QUERY, COLLATION)))
 
 
 def cases():

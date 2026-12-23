@@ -1,8 +1,11 @@
 """Bounded, nontransactional applyOps entries on disposable replica data."""
 
+from dataclasses import replace
+
 from .model import Model
 from .routing import admin
-from .terms import Contains, Kind, Number, fail, ok, require
+from .sessions import ANONYMOUS, UNUSED
+from .terms import Contains, Kind, Long, Millis, Number, SourceReview, Timestamp, fail, ok, require
 
 
 SUITE = "oplog-replay"
@@ -90,8 +93,38 @@ def rejected(field):
     return replay(m, "types", [change], reject, [FIRST], **{field: "malformed"})
 
 
+def reserved(flag):
+    m = start("typed_" + flag)
+    value = {"prepare": False, "partialTxn": False, "count": Long(1)}[flag]
+    rejection = Contains({"ok": Number(0), "code": Kind.INTEGER, "errmsg": Kind.NONEMPTY})
+    plan = replay(m, "reserved", [update(m, 1, 55)], rejection, [FIRST], **{flag: value})
+    before, step, read = plan.steps
+    strict = replace(step, review=SourceReview("replay.typed", applied(1)))
+    return replace(plan, steps=(before, strict, read))
+
+
+TXN_ERRORS = {"partialTxn": 31056, "count": 31240, "prepare": 51145,
+              "commitTransaction": 50987, "abortTransaction": 50972}
+
+
+def nested(flag):
+    # The transaction markers belong to an oplog command entry, not the
+    # administrative envelope. Use a fixed session with no live transaction.
+    m = start("nested_" + flag)
+    if flag in ("commitTransaction", "abortTransaction"):
+        cmd = {flag: 1}
+    else:
+        cmd = {APPLY: [update(m, 1, 99)], flag: Long(2) if flag == "count" else True}
+    op = {"op": "c", "ns": "admin.$cmd", "o": cmd, "lsid": {"id": UNUSED, "uid": ANONYMOUS},
+          "ts": Timestamp((1699999999 << 32) + 7), "t": Long(1), "wall": Millis(1699999999000),
+          "txnNumber": Long(3)}
+    return replay(m, "transaction", [op], fail(TXN_ERRORS[flag]), [FIRST])
+
+
 def histories():
     return [replay(start("empty"), "empty", [], ok(), [FIRST]), ordered(),
             *(upsert(option) for option in (True, False, None)),
             *(conflict(prefix) for prefix in (False, True)),
+            *(reserved(flag) for flag in ("prepare", "partialTxn", "count")),
+            *(nested(flag) for flag in TXN_ERRORS),
             *(rejected(field) for field in ("empty", "condition", "version", "prepare", "partialTxn", "count"))]
