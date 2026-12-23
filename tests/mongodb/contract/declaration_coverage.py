@@ -5,6 +5,7 @@ from collections import Counter, defaultdict
 from mongo80 import command_aliases, legacy_hello, prepared, replica, shard_analysis
 from mongo80.terms import Bag, Bind, Contains, Elements, IfPresent, IndexSpecs, LastField, OneOf, OrderedDocument
 from mongo80.terms import Kind, LongFrequencies
+import command_arguments
 import matrix
 import release_idl
 import release_inputs
@@ -50,7 +51,10 @@ def inputs(paths, requests, documented, audit=None):
     for path, item in paths:
         by_path[path].append(item)
     for path, variants in sorted(by_path.items()):
-        hits = [(s, witness) for s, witness in requests if present(s.request, path)]
+        root, nested, _ = path.partition(".")
+        key = root.removesuffix("[]")
+        hits = [(s, witness) for s, witness in requests
+                if key in s.request and (not nested or present(s.request, path))]
         results = Counter(matrix.outcome(s.expect) for s, _ in hits)
         status = "success" if results["ok"] else "other" if hits else "absent"
         item = {"path": path, "definitions": variants, "manualInput": path in documented,
@@ -224,6 +228,7 @@ def crosswalk(plans, entries, *, handles, include_generic=True):
                 requests[step.command].append((step, site))
                 scope = audit.bind(scope, step, site)
     counts, stable = Counter(), []
+    arguments = Counter()
     paths = Counter(success=0, other=0, absent=0)
     generic = paths.copy()
     aliases = {}
@@ -254,6 +259,8 @@ def crosswalk(plans, entries, *, handles, include_generic=True):
             stable.append(name)
         if len(requests[name]) != entry["rawOperations"]:
             raise ValueError(f"wrong wire selection for {name}")
+        if first := command_arguments.inspect(record, entry, requests[name], audit, arguments):
+            entry["firstArgument"] = first
         manual = {f["path"] for f in entry["fields"] if f["role"] == "option"}
         manual.update(f["path"] for f in entry.get("syntax", {}).get("inputs", []))
         items = list(inputs(declarations(record, types), requests[name], manual, audit))
@@ -276,6 +283,7 @@ def crosswalk(plans, entries, *, handles, include_generic=True):
         entry["release"] = {"declaration": record, "inputs": items, "replies": fields}
     return {"version": sources.ORIGINS["release"]["version"], "commands": dict(sorted(counts.items())),
             "bsonInputs": dict(sorted(audit.totals.items())),
+            "firstArguments": dict(sorted(arguments.items())),
             "apiDisagreement": sorted(stable), "types": dict(Counter(t["kind"] for t in types.values())),
             "inputs": dict(sorted(paths.items())), "generic": dict(sorted(generic.items())),
             "inputDispositions": dict(sorted(limits.items())),

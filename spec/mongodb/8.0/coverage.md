@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `d75a993bb9adf27f`. Regenerate with `coverage --matrix`.
+Snapshot `345f064b1efab076`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 153 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -196,6 +196,8 @@ No separate review predicates are registered.
 The profile columns count raw requests. **OK** and **Error** count required command outcomes. A successful command can include individual write errors. Silent writes, interrupted commits, clean exits and variable outcomes appear only in the profile counts. **C events** counts required command-started events separately.
 
 **Options** counts supplied paths over candidate request options in recognized tables. A dash means no such rows were extracted. See `coverage --command NAME` for source positions and open paths. The categories come from the manual index.
+
+First argument checks cover 158 of 158 current commands. The sources are 92 table rows, 38 templates, 3 alternate sources and 25 additional arguments from pages whose tables describe other fields. There are 23,741 requests with the documented form across all wire spellings and 2 deliberately malformed arguments. Direct success is required for 153 commands.
 
 Requests supply 92 of 92 argument rows and 461 of 461 option paths. 553 rows have type checks. 44 pages have no recognized field table. A supplied option may have only rejection cases.
 

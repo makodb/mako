@@ -12,6 +12,34 @@ class MatrixTests(unittest.TestCase):
         cls.report = contract.coverage(details=True)
         cls.data = cls.report["matrix"]
 
+    def test_each_current_page_has_a_first_element_predicate(self):
+        stats = self.report["declarations"]["firstArguments"]
+        self.assertEqual((stats["table"], stats["inputs"], stats["alternate"], stats["supplement"]),
+                         (92, 38, 3, 25))
+        self.assertEqual(stats["witnessed"], 158)
+        self.assertEqual(stats["positive"], sum(bool(c["outcomes"].get("ok"))
+                                                for c in self.data["commands"].values()))
+        self.assertEqual(stats["supplied"] + stats["malformed"],
+                         sum(sum(p["wire"].values()) for p in self.data["commands"].values()))
+        for name, entry in self.report["fields"].items():
+            if entry["removed"]:
+                self.assertNotIn("firstArgument", entry)
+                continue
+            slot = entry["firstArgument"]
+            with self.subTest(name=name):
+                self.assertEqual(name, slot["path"])
+                self.assertGreater(slot["line"], 0)
+                self.assertTrue(slot["form"] and slot["source"] and slot["outcomes"])
+                self.assertEqual(sum(slot["spellings"].values()), entry["rawOperations"])
+                self.assertEqual(sum(slot["outcomes"].values()) + len(slot["malformed"]), entry["rawOperations"])
+                self.assertEqual(sum(slot["release"].values()), entry["rawOperations"])
+                self.assertNotIn("unresolved", slot["release"])
+        for key, alias in self.report["declarations"]["aliases"].items():
+            names = self.report["fields"][alias["command"]]["firstArgument"]["spellings"]
+            self.assertGreaterEqual(names[key], len(alias["success"]))
+        for key in ("hello", "ismaster", "isMaster"):
+            self.assertGreater(self.report["fields"]["hello"]["firstArgument"]["spellings"][key], 0)
+
     def test_every_profile_reconciles_without_double_counting_driver_events(self):
         total = self.report["generated"]
         profiles = self.data["profiles"]

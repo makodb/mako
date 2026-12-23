@@ -37,6 +37,40 @@ ALTERNATE = {
         (130, "whatsmyuri", "integer one", "runCommand({whatsmyuri: 1})"),)),
 }
 
+# These pages have tables for other fields. Pin the actual first command
+# element separately, including two that only show shell helper syntax.
+FIRST = {
+    "autoCompact": (43, "boolean", "<boolean>"),
+    "balancerCollectionStatus": (53, "namespace", '"<db>.<collection>"'),
+    "balancerStatus": (49, "integer one", "1"),
+    "bulkWrite": (47, "integer one", "1"),
+    "connectionStatus": (44, "integer one", "1"),
+    "currentOp": (53, "integer one", "1"),
+    "dropConnections": (42, "integer one", "1"),
+    "dropDatabase": (45, "integer one", "1"),
+    "fsyncUnlock": (59, "integer one", "1"),
+    "killOp": (53, "integer one", "1"),
+    "listCollections": (52, "integer one", "1"),
+    "listDatabases": (43, "integer one", "1"),
+    "listShards": (44, "integer one", "1"),
+    "lockInfo": (45, "integer one", "1"),
+    "moveRange": (51, "namespace", "<namespace>"),
+    "planCacheClear": (54, "string", "<collection>"),
+    "removeShard": (67, "string", "<shardToRemove>"),
+    "replSetGetStatus": (58, "integer one", "1"),
+    "replSetReconfig": (48, "document", "<new_config_document>"),
+    "rotateCertificates": (51, "integer one", "1"),
+    "startSession": (49, "integer one", "1"),
+    "top": (62, "integer one", "1"),
+    "validateDBMetadata": (50, "integer one", "1"),
+}
+FIRST_RELEASE = {
+    "analyzeShardKey": ("release/src/mongo/s/analyze_shard_key_cmd.idl", 313, "namespace",
+                        {309: "command_name: analyzeShardKey", 311: "namespace: type", 313: "type: namespacestring"}),
+    "getShardMap": ("release/jstests/libs/discover_topology.js", 34, "integer one",
+                    {34: "const shardMap = conn.adminCommand({getShardMap: 1});"}),
+}
+
 TRANSACTION = {56: {"txnNumber": "long"}, 57: {"writeConcern": "document"},
                58: {"autocommit": "literal false"}, 59: {"comment": "any"}}
 

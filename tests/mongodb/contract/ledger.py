@@ -162,6 +162,7 @@ def options(plans, only=None):
                 nonstandard.add(name)
         if only is None or name == only:
             commands[name] = {"removed": command["removed"], "notices": command.get("notices", {}),
+                              **({"firstArgument": command["firstArgument"]} if "firstArgument" in command else {}),
                               "rawOperations": len(requests[name]),
                               "fields": records}
     templates(requests, commands, totals, nonstandard)

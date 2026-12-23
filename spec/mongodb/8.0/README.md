@@ -1020,6 +1020,27 @@ All other fields retain the usual type checks. The ledger reports the
 bad input separately in `invalidOccurrences` and excludes it from the
 ordinary occurrence and type coverage counts.
 
+The `firstArgument` entry under `coverage --command NAME` identifies
+the evidence for the first BSON element on every current command page.
+Use the table when it has an argument cell, otherwise the reviewed
+manual template or alternate syntax. When the table covers only
+other fields, the supplement pins the literal line. The release
+[analyzeShardKey declaration](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/s/analyze_shard_key_cmd.idl#L306-L313)
+and [getShardMap topology test](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/libs/discover_topology.js#L30-L45)
+provide two wire forms omitted from the shell examples.
+
+The audit reads the actual first key, including the ten alternate
+spellings and the two older OP_MSG member greetings. A type check
+on the canonical name alone could miss an alias. Counts separate
+required outcomes and deliberately malformed requests. A second
+check uses the release's namespace mode, command type, request
+structure or object options. For collection names and UUIDs see
+the [release IDL tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/idl/idl_test.cpp#L3210-L3382).
+Collectionless aggregate and metadata checks identify the integer
+one separately. A documented example establishes the included form.
+It does not preclude other values or imply that the command acted on
+all its options.
+
 Reviewed bindings retain the original cell and cite the relevant syntax.
 The [usersInfo argument table](https://www.mongodb.com/docs/v8.0/reference/command/usersInfo/)
 describes five forms of the same argument. The [currentOp filter](https://www.mongodb.com/docs/v8.0/reference/command/currentOp/)

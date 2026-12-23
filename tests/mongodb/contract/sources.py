@@ -290,6 +290,27 @@ def command_tables(page, docs):
                 yield {**table, "source": source, "includeLine": line}
 
 
+def first_argument(name, docs):
+    """Pin a first argument omitted from the command page's field tables."""
+    from mongo80 import syntax
+    if name in syntax.FIRST:
+        source = f"manual/reference/command/{name}.txt"
+        line, form, marker = syntax.FIRST[name]
+        lines = docs[source].splitlines()
+        token = re.escape(name) + r"\s*:\s*" + re.escape(marker) + r",?"
+        if not 0 < line <= len(lines) or not re.fullmatch(token, lines[line - 1].strip()):
+            raise ValueError(f"changed first argument for {name} on line {line}")
+    elif name in syntax.FIRST_RELEASE:
+        source, line, form, anchors = syntax.FIRST_RELEASE[name]
+        lines = docs[source].splitlines()
+        for number, expected in anchors.items():
+            if not 0 < number <= len(lines) or lines[number - 1].strip() != expected:
+                raise ValueError(f"changed first argument for {name} on line {number}")
+    else:
+        return {}
+    return {"firstArgument": {"path": name, "form": form, "source": source, "line": line}}
+
+
 def command_rows(docs):
     index = command_index(docs)
     for path, page in sorted(docs.items()):
@@ -303,6 +324,7 @@ def command_rows(docs):
         removal = re.search(r"^\s*\*?Removed in MongoDB (\d+\.\d+)\.", page[:1800], re.M)
         notices = command_notices(docs, path)
         yield {"command": name, "line": line, "index": category,
+               **first_argument(name, docs),
                **({"notices": notices} if notices else {}),
                "removed": removal[1] if removal else None, "tables": list(command_tables(page, docs))}
     if index:

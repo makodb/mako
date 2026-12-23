@@ -8335,6 +8335,25 @@ retained five early replies across four histories, including one
 with two failures. The report auditor accounted for all 70 steps,
 including all ten readbacks, without lowering either bound.
 
+### First arguments on every current command
+
+Spec `345f064b1efab076` retains the 5,345 histories under both hash
+seeds. All 2,066 offline tests passed. Each of 158 current pages now
+has one reviewed first argument. The 92 table rows, 38 templates and
+three previous alternate sources are joined by 23 manual lines and
+two release sources. Of 23,743 first elements, 23,741 fit the
+selected forms. The malformed addShard request and unauthorized
+applyOps sentinel have separate rejection checks.
+
+The release view checks 18,401 values directly and 386 collectionless
+forms separately. Another 192 require custom parsing, 2,627 are
+ignored at this layer and 2,136 have no applicable declaration.
+One applyOps sentinel is outside its declared array type. Each
+literal spelling has its own count. All 41 live histories across
+aliases, metadata indexes, shard analysis, member discovery and the
+router passed all 534 steps. Two additional public router predicates
+disagreed with this release.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

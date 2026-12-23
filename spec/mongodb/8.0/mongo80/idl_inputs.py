@@ -23,7 +23,7 @@ TAGS = {bool: "bool", int: "int", float: "double", t.Long: "long", str: "string"
 KINDS = {t.Kind.STRING: "string", t.Kind.NONEMPTY: "string", t.Kind.LOOPBACK_CLIENT: "string",
          t.Kind.BOOLEAN: "bool", t.Kind.LOGICAL_TIME: "timestamp", t.Kind.WALL_TIME: "date",
          t.Kind.OBJECT_ID: "objectid", t.Kind.DOCUMENT: "object", t.Kind.TOKEN: "object",
-         t.Kind.BINARY: "bindata", t.Kind.UUID: "bindata", t.Kind.UUID4: "bindata",
+         t.Kind.BINARY: "bindata", t.Kind.UUID: "bindata", t.Kind.UUID4: "bindata", t.Kind.HEX: "string",
          t.Kind.LIVE_CURSOR: "long", t.Kind.COUNTER: "long", t.Kind.INT64: "long",
          t.Kind.POSITIVE_INT64: "long"}
 

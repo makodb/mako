@@ -110,6 +110,8 @@ REFINEMENTS = {
     ("shutdown", 92, "comment", None): ("any", "stop.options"),
     ("usersInfo", 64, "usersInfo", "various"): ("user selector", "user.info"),
     ("aggregate", 86, "aggregate", "string"): ("string or integer one", "aggregate.source"),
+    ("checkMetadataConsistency", 96, "checkMetadataConsistency", "integer or string"):
+        ("string or integer one", "diagnostic.scope"),
     ("collStats", 91, "scale", "int"): ("number", "stats.collection_scale"),
     ("bulkWrite", 153, "ops[].updateMods", "document"): ("document or pipeline", "bulk.pipeline"),
     ("bulkWrite", 181, "ops[].hint", "document"): ("document or string", "bulk.hint"),

@@ -327,6 +327,16 @@ def markdown(report):
            "and open paths. The categories come from the manual index.")
     yield ""
     counts = report["fieldLedger"]
+    first = report["declarations"]["firstArguments"]
+    total = sum(first[key] for key in ("table", "inputs", "alternate", "supplement"))
+    yield (f"First argument checks cover {first['witnessed']} of {total} current commands. "
+           f"The sources are {first['table']} table rows, {first['inputs']} templates, "
+           f"{first['alternate']} alternate sources and {first['supplement']} additional arguments "
+           "from pages whose tables describe other fields. "
+           f"There are {first['supplied']:,} requests with the documented form across all wire spellings "
+           f"and {first.get('malformed', 0)} deliberately malformed arguments. "
+           f"Direct success is required for {first['positive']} commands.")
+    yield ""
     yield (f"Requests supply {counts['witnessedArgument']} of {counts['argument']} argument rows and "
            f"{counts['witnessedOption']} of {counts['option']} option paths. "
            f"{counts['typeChecked']} rows have type checks. "
