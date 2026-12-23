@@ -111,7 +111,7 @@ For each failed obligation, record the controlling source, applicable
 profile and whether the failure interrupted any later observations.
 Count only checked steps. Keep diagnostic follow-ups outside the verdict.
 
-On contract `7187913d8d6ee2df`, all 910 ordinary 8.0 candidates and 148 conditional
+On contract `66f60dcc96f318c0`, all 910 ordinary 8.0 candidates and 148 conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
@@ -124,9 +124,9 @@ The six [OIDC programs](../../spec/mongodb/8.0/README.md#oidc-protocol)
 use a local identity fixture. MongoDB supplies application replies and
 actual one-shot errors. Enterprise authentication remains unvalidated.
 The [conditional contracts](../../spec/mongodb/8.0/inventory/conditional.jsonl)
-model 194 gated automatic range cases at the source level. Of those,
-185 have individual semantic checks through explicit encryption.
-Only an automatic analysis run can discharge the original prerequisite.
+model 211 gated cases at the source level. Of those, 200 have separate
+checks through the local encryption library and MongoDB. The original
+provider and automatic analysis prerequisites remain in force.
 Of 8,705 individual assertion sites, 6,303 have a complete source mapping,
 2,400 are gated and two explicitly ignore both result and error. No
 currently selected site is partial or open. These numbers measure

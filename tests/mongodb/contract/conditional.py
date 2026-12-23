@@ -8,13 +8,17 @@ for the original automatic operation.
 from collections import Counter
 import json
 
+import published_qe_catalog
 import published_qe_crud
+import published_qe_fields
 import published_qe_range
 
 
 def models(inputs, root=None):
     yield from published_qe_range.cases(inputs, root)
     yield from published_qe_crud.cases(inputs, root)
+    yield from published_qe_fields.cases(inputs, root)
+    yield from published_qe_catalog.cases(root)
 
 
 def key(row):
@@ -45,6 +49,11 @@ def operation_sites(item):
             subject, = event
             yield {"kind": "events", "path": path + f"/events/{j}", "subject": subject, "channel": "command",
                    "status": "gated"}
+
+
+    for i, group in enumerate(item.get("outcome", [])):
+        yield {"kind": "outcome", "path": f"/tests/{item['testIndex']}/outcome/{i}",
+               "subject": group["collectionName"], "database": group["databaseName"], "status": "gated"}
 
 
 def summarize(programs, assertions, cases, inputs):

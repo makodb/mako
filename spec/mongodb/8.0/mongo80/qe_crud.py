@@ -87,7 +87,7 @@ def name(domain, action):
     return "range-crud-" + domain.name.lower() + "-" + action.lower()
 
 
-def program(domain, action, inputs):
+def program(domain, action, inputs, *, tags=None):
     key, master, _ = q.fixtures(inputs)
     result, state = effects(domain, action)
     steps = [q.plain(), *q.seed([key]), q.create(domain.fields()), *q.configure(master), *x.configure(master),
@@ -101,7 +101,7 @@ def program(domain, action, inputs):
                              expect={"value": x.payload(expr, domain, "gt", Bind)}),
                   x.explicit("encrypt_opts_destroy"), x.explicit("destroy"),
                   execute(domain, action, x.payload(expr, domain, "gt", Ref), result),
-                  stored(domain, state, fixture(inputs, domain))])
+                  stored(domain, state, fixture(inputs, domain) if tags is None else tags)])
     rows = [{"_id": i, domain.path: domain.value(n)} for i, n in state.items()]
     steps.append(x.read(domain, "find", {}, rows, initial=action in ("Delete", "Update"), source=CHECK))
     return q.finish(name(domain, action), steps)

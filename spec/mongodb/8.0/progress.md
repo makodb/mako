@@ -8044,6 +8044,17 @@ histories and 2,812/2,812 steps including the replica setups. The
 plaintext replies, raw tags and independent final values all matched.
 The automatic analysis requirement remains gated.
 
+### Field maps and catalog helpers
+
+Contract `66f60dcc96f318c0` checks 211 conditional source cases and
+981 gated assertions. The published field map, default range and ten
+catalog scenarios are covered by separate local programs. All 1,994
+offline tests passed. Independent exports matched on 5,203 histories.
+The private MongoDB target passed 140/140 Queryable Encryption histories
+and 3,089 steps including fresh replica setups. It also passed 30/30
+encrypted-catalog histories and 291 steps. The late state collection
+name error preserved the two earlier clustered creates.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -1827,4 +1827,22 @@ The pinned vector digest covers the seven automatic query payloads and
 operands. The stored tags are checked byte for byte. A `storedTags`
 link records this separate obligation.
 
+### Encrypted field maps and collection helpers
+
+The [field programs](mongo80/qe_fields.py) distinguish a remote
+empty schema, existing unindexed data and a locally configured map.
+They use the published data key and values and verify the stored
+document after each example. The range defaults check omits both
+sparsity and trim factor on the collection and in the explicit API.
+
+The [collection programs](mongo80/qe_catalog.py) follow the C driver's
+lookup order across explicit options, a local entry and remote metadata.
+They check the observed sequence and independently inspect collection
+and index state through a second client. A late error on an invalid
+state collection name leaves two earlier creates visible.
+The [published suite](../../../tests/mongodb/contract/published_qe_catalog.py)
+declares AWS placeholders. The live checks use the local provider and
+require no key operations. The conditional cases retain their original
+requirements.
+
 For the current milestone record see [progress](progress.md).
