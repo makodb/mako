@@ -1841,8 +1841,12 @@ An authorized enable sets a reason, defaulting to `Unspecified`. On
 a second enable with a different reason, require `IllegalOperation`
 with both reasons and preserve the current reason. The [command](https://www.mongodb.com/docs/v8.0/reference/command/setUserWriteBlockMode/)
 describes a reason conflict on enable and specifies an optional
-reason. Require release with `global: false`, including after an
-explicit reason. Keep the omitted-reason release under review.
+reason. The [release declaration](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/commands/set_user_write_block_mode.idl#L44-L51)
+requires the original reason on disable. Omitting it requests the
+default value. If either the default or an explicit value conflicts,
+require error 20 with both reasons, retain the block and allow release
+with the original reason. Keep the omitted-reason release prediction
+as an additional check on both wire and C calls.
 
 Model write control and bypass as separate cluster privileges. An
 authorized ordinary writer can insert, update and delete through the
@@ -8464,12 +8468,22 @@ The [model](mongo80/profiling.py) stores the level and optional filter
 per database, and the threshold and sampling fraction per process.
 Each successful [profile](https://www.mongodb.com/docs/v8.0/reference/command/profile/)
 call returns the previous settings. A previous filter implies a filter
-and explanatory note in that reply. Accept explicit and shorthand
-equality on the operation type. The literal `"unset"` clears the filter.
+and explanatory note in that reply. The
+[release filter checks](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/noPassthrough/profile_filter.js#L17-L45)
+also require a note on installation. Check for a note naming the
+filter and both sampling controls when a filter argument is supplied,
+even if the previous filter was absent. Preserve that absence. Test
+the more restrictive note prediction separately. Accept explicit
+and shorthand equality on the operation type. The literal `"unset"`
+clears the filter. Reject null and check the previous settings again.
 Validate both endpoints of the unit interval for sampling and require
-out-of-range errors to leave the settings intact. Level 3 is outside
-the listed levels. Keep rejection under review and require unchanged
-state in either case.
+out-of-range errors to leave the settings intact.
+
+Use `profile: -1` to read without changing any level or option.
+Level 3 is outside the listed states. Require an error or a complete
+description of the intact previous settings. After either result verify
+that the state is unchanged. Repeat at a nonzero level with a filter.
+Report rejection as a separate comparison.
 
 Enabling profiling creates a capped `system.profile`. Probe reads of
 one namespace before and after disabling the profiler. When level 1

@@ -27,6 +27,25 @@ class WriteBlockTests(unittest.TestCase):
         state.transition(False, block.DISK)
         self.assertIsNone(state.reason)
 
+    def test_unmatched_disable_preserves_the_original_reason_and_blocks_the_writer(self):
+        state = block.Barrier()
+        state.transition(True, block.MIGRATION)
+        for wrong in (None, block.DISK):
+            cmd, expected, status = state.transition(False, wrong)
+            self.assertEqual(status, "mismatch")
+            self.assertEqual(state.reason, block.MIGRATION)
+            self.assertEqual("reason" in cmd, wrong is not None)
+            check(expected, {"ok": 0, "code": 20, "errmsg": block.MIGRATION + " " + (wrong or block.DEFAULT)}, {})
+            with self.assertRaises(Violation):
+                check(expected, {"ok": 1}, {})
+        state.transition(False, block.MIGRATION)
+        self.assertIsNone(state.reason)
+        h = next(plan for plan in block.clients() if plan.name == "driver-block-conflict")
+        reads = [s.expect.fields["reply"].fields["cursor"].fields["firstBatch"]
+                 for s in h.steps if s.command == "find"]
+        self.assertEqual(reads, [[{"_id": 1}]] * 4 + [[{"_id": 1, "value": 1}]])
+        self.assertEqual([s.review.rule for s in h.steps if getattr(s, "review", None)], ["client.block_release"])
+
     def test_application_reads_reject_lost_writes_and_partial_effects(self):
         cases = {h.name: h for h in block.clients()}
         for method, final in (("insert", [{"_id": 1}, {"_id": 2}]),

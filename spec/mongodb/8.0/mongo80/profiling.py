@@ -2,14 +2,15 @@
 
 from dataclasses import replace
 
-from .client import simple_commands
+from .client import ComparedCall, simple_commands
 from .model import Model
-from .terms import Contains, History, Kind, Long, Number, OneOf, SourceReview, Step, fail, ok, require
+from .terms import Contains, History, Long, Number, OneOf, SourceReview, Step, TextIncludes, fail, ok, require
 
 
 WIRE = ("wire.frame", "wire.body")
 DEFAULT = "profile_work"
 OTHER = "profile_neighbor"
+NOTE = TextIncludes(("filter", "slowms", "sampleRate"))
 
 
 class Profiler:
@@ -30,7 +31,7 @@ class Profiler:
         op = self.filters[db]
         # Both spellings have exactly the selected equality meaning.
         predicate = OneOf(({"op": op}, {"op": {"$eq": op}}))
-        return ok(**state, filter=predicate, note=Kind.NONEMPTY)
+        return ok(**state, filter=predicate, note=NOTE)
 
     def configure(self, level, *, db=DEFAULT, **opts):
         require(db in (DEFAULT, OTHER) and type(level) is int, "integer level on a private database")
@@ -39,13 +40,21 @@ class Profiler:
         if not self.steps:
             rules.append("profile.defaults")
         review = None
-        if level not in (0, 1, 2):
+        if level == -1:
+            require(not opts, "query settings without changes")
+            rules.append("profile.query")
+            result = self.settings(db)
+        elif level not in (0, 1, 2):
             require(level == 3 and not opts, "unmodeled level")
             # Only the three actual levels are documented. A command
             # argument need not itself be a level (for example a query).
             rules.append("profile.no_change")
             review = SourceReview("profile.level", fail())
             result = OneOf((fail(), self.settings(db)))
+        elif "filter" in opts and opts["filter"] is None:
+            require(set(opts) == {"filter"}, "isolated null filter")
+            rules.append("profile.null_filter")
+            result = fail()
         elif "sampleRate" in opts and not 0 <= opts["sampleRate"] <= 1:
             require(set(opts) == {"sampleRate"} and type(opts["sampleRate"]) is float, "isolated invalid rate")
             rules.append("profile.rate")
@@ -58,7 +67,10 @@ class Profiler:
             if db in self.filters:
                 rules.append("profile.describe")
             elif "filter" in opts:
-                rules.append("profile.note")
+                rules.append("profile.note_change")
+                review = SourceReview("profile.note", result)
+                result = replace(result, fields={**result.fields, "note": NOTE},
+                                 absent=tuple(key for key in result.absent if key != "note"))
             self.levels[db] = level
             if "slowms" in opts:
                 require(type(opts["slowms"]) is int and 0 <= opts["slowms"] < 2**31, "bounded threshold")
@@ -76,7 +88,9 @@ class Profiler:
                     require(opts["filter"] in ({"op": "query"}, {"op": "insert"}), "single equality filter")
                     self.filters[db] = opts["filter"]["op"]
                     rules.append("profile.filter")
-        self.steps.append(Step((*WIRE, *rules), {"profile": level, **opts, "$db": db}, result, review=review))
+        invalid = "filter" if "profile.null_filter" in rules else None
+        self.steps.append(Step((*WIRE, *rules), {"profile": level, **opts, "$db": db}, result,
+                               review=review, invalid_type=invalid))
 
     def catalog(self):
         request = {"listCollections": 1, "filter": {"name": "system.profile"}, "$db": DEFAULT}
@@ -118,7 +132,7 @@ class Profiler:
     def storage_effects(self):
         # Separate state witnesses prevent a metadata failure in the full
         # history from masking the collection effects. Keep the full history.
-        steps = tuple(replace(s, rules=(*WIRE, "profile.activate"), expect=ok())
+        steps = tuple(replace(s, rules=(*WIRE, "profile.activate"), expect=ok(), review=None)
                       if s.command == "profile" else s for s in self.steps)
         return History(self.name + "_records", steps)
 
@@ -145,6 +159,17 @@ def histories():
     p.configure(3)
     p.configure(0)
     yield p.finish()
+    p = Profiler("inspection")
+    p.configure(-1)
+    p.configure(1, slowms=325, sampleRate=0.25, filter={"op": "query"})
+    p.configure(-1)
+    p.configure(3)
+    p.configure(-1)
+    p.configure(0, filter=None)
+    p.configure(-1)
+    p.configure(0, filter="unset")
+    p.configure(-1)
+    yield p.finish()
     p = Profiler("catalog")
     p.configure(1)
     p.catalog()
@@ -165,4 +190,11 @@ def histories():
 
 def clients():
     p = controls()
-    yield simple_commands(p.name, "client.profiling", p.steps)
+    plan = simple_commands(p.name, "client.profile_result", (replace(s, review=None) for s in p.steps))
+    calls = []
+    for cmd, call in zip(p.steps, plan.steps, strict=True):
+        if cmd.review:
+            expected = Contains({"success": True, "reply": cmd.review.expect}, ("error",))
+            call = ComparedCall.alongside(call, "client.profiling", expected)
+        calls.append(call)
+    yield replace(plan, steps=tuple(calls))

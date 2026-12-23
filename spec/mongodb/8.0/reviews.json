@@ -130,6 +130,14 @@
         "api.flag_presence"
       ]
     },
+    "block.release": {
+      "kind": "release",
+      "reason": "The IDL requires the original reason for release. An omitted reason uses Unspecified. Test explicit and implicit conflicts and matching release. Preserve the omitted-reason prediction independently.",
+      "related": [
+        "block.mismatch",
+        "block.change"
+      ]
+    },
     "cache.version": {
       "kind": "release",
       "reason": "The release cache tests identify both engines by string tags. Enforce this type in addition to comparing against the numeric prototypes.",
@@ -167,6 +175,14 @@
       "related": [
         "capped.scan",
         "capped.tail_scan"
+      ]
+    },
+    "client.block_release": {
+      "kind": "release",
+      "reason": "The same reason requirement applies to the monitored command. Preserve the published omission claim and prove that ordinary writes stay blocked until a matching release, after which exactly one update takes effect.",
+      "related": [
+        "client.block_mismatch",
+        "client.block_write"
       ]
     },
     "client.chunk_size": {
@@ -235,6 +251,13 @@
       "related": [
         "client.primary_longer",
         "voter.period"
+      ]
+    },
+    "client.profiling": {
+      "kind": "release",
+      "reason": "On simple commands preserve the published no-note interpretation as a comparison. Verify transmission, success and prior settings including the release note on each affected reply.",
+      "related": [
+        "client.profile_result"
       ]
     },
     "client.quantile_maximum": {
@@ -536,6 +559,22 @@
       "reason": "The 8.0.38 reply declaration uses safeDouble for chunkSize. The numeric value in MiB must be exact. Check the manual's integer representation independently for every compliant, draining or imbalanced response.",
       "related": [
         "placement.status"
+      ]
+    },
+    "profile.level": {
+      "kind": "guarantee",
+      "reason": "The level list constrains state. The integer command argument also admits queries. No cited authority specifies a unique status for 3. Preserve the proposed error check independently while checking a complete prior state on success and a subsequent readback on both branches.",
+      "related": [
+        "profile.no_change",
+        "profile.query"
+      ]
+    },
+    "profile.note": {
+      "kind": "release",
+      "reason": "The release checks the note on the installation reply and subsequent readback. Keep previous-filter absence separate from note presence. Check query, null input, removal and the next clean reply.",
+      "related": [
+        "profile.note_change",
+        "profile.null_filter"
       ]
     },
     "quantile.maximum": {

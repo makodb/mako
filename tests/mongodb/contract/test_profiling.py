@@ -16,7 +16,7 @@ class ProfilingTests(unittest.TestCase):
         for other in ({"was": 1}, {"slowms": 100}, {"sampleRate": 0}, {"filter": {"op": "query"}}):
             with self.assertRaises(Violation):
                 check(plan.steps[1].expect, {**previous, **other}, {})
-        prior = {**previous, "was": 1, "slowms": 500, "sampleRate": 0, "note": "filter set"}
+        prior = {**previous, "was": 1, "slowms": 500, "sampleRate": 0, "note": "filter replaces slowms and sampleRate"}
         for field in ("query", {"$eq": "query"}):
             check(plan.steps[3].expect, {**prior, "filter": {"op": field}}, {})
         for other in (prior, {**prior, "filter": {"op": "insert"}}):
@@ -85,9 +85,26 @@ class ProfilingTests(unittest.TestCase):
         for step in plan.steps[::2]:
             check(step.expect, {"ok": 1, "was": 0, "slowms": 100, "sampleRate": 1}, {})
 
+    def test_query_checks_the_effect_of_level_and_invalid_null_filter(self):
+        history = next(p for p in histories() if p.name == "profile_inspection")
+        before, edit, middle, reject, after = history.steps[2:7]
+        self.assertEqual(before.request["profile"], -1)
+        self.assertEqual(before, middle)
+        self.assertEqual(before, after)
+        changed = {"ok": 1, "was": 1, "slowms": 325, "sampleRate": 0.25,
+                   "filter": {"op": "query"}, "note": "filter replaces slowms and sampleRate"}
+        check(edit.expect, changed, {})
+        check(after.expect, changed, {})
+        check(reject.expect, {"ok": 0}, {})
+        for pattern in (edit.expect, after.expect):
+            with self.assertRaises(Violation):
+                check(pattern, {**changed, "was": 3}, {})
+        with self.assertRaises(Violation):
+            check(reject.expect, changed, {})
+
     def test_profiling_writes_never_share_a_process_between_histories(self):
         plans = contract.compile_plans("profiling")
-        self.assertEqual(len(plans), 12)
+        self.assertEqual(len(plans), 13)
         self.assertTrue(all(any(step.command == "profile" for step in p.steps) for p in plans))
         self.assertEqual(list(run.deployments(plans)), [("standalone", [p]) for p in plans])
 
@@ -111,10 +128,20 @@ class ProfilingTests(unittest.TestCase):
                 if step.command == "profile":
                     self.assertIn("profile.activate", projected.rules)
                     self.assertNotIn("profile.note", projected.rules)
-                    self.assertIsNone(step.review)
+                    self.assertIsNone(projected.review)
                 else:
                     self.assertEqual(step, projected)
         initial = plans["profile_included"].steps[0]
-        self.assertIn("profile.note", initial.rules)
+        self.assertEqual(initial.review.rule, "profile.note")
+        old = {"ok": 1, "was": 0, "slowms": 100, "sampleRate": 1}
+        with_note = {**old, "note": "filter replaces slowms and sampleRate"}
+        check(initial.review.expect, old, {})
+        check(initial.expect, with_note, {})
+        with self.assertRaises(Violation):
+            check(initial.review.expect, with_note, {})
+        with self.assertRaises(Violation):
+            check(initial.expect, old, {})
+        with self.assertRaises(Violation):
+            check(initial.expect, {**with_note, "filter": {"op": "query"}}, {})
         with self.assertRaises(Violation):
             check(initial.expect, {"ok": 1, "was": 0, "slowms": 100, "sampleRate": 1, "note": "new"}, {})

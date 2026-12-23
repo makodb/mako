@@ -4,9 +4,9 @@ from copy import deepcopy
 from dataclasses import replace
 
 from . import replica
-from .client import Call, Client, ClientHistory
+from .client import Call, Client, ClientHistory, ComparedCall
 from .secure import Access, SHA256
-from .terms import Contains, FreshPassword, History, Kind, Long, Number, Step, TextIncludes, fail, ok, require
+from .terms import Contains, FreshPassword, History, Kind, Long, Number, SourceReview, Step, TextIncludes, fail, ok, require
 
 
 COMMAND = "setUserWriteBlockMode"
@@ -32,30 +32,31 @@ class Barrier:
             return command, fail(13), "privilege"
         if new not in (DEFAULT, MIGRATION, DISK):
             return command, fail(), "reason"
-        if enabled and self.reason and self.reason != new:
+        if self.reason and self.reason != new:
             issue = Contains({"ok": Number(0), "code": Number(20, True),
                               "errmsg": TextIncludes((self.reason, new))})
-            return command, issue, "conflict"
+            return command, issue, "conflict" if enabled else "mismatch"
         require(enabled != (self.reason is not None), "one transition at a time")
-        require(enabled or reason is None or reason == self.reason, "matching explicit release")
-        omitted = not enabled and reason is None and self.reason != DEFAULT
         self.reason = new if enabled else None
-        return command, ok(), "release" if omitted else "change"
+        return command, ok(), "change"
 
 
 def histories():
     for name, operations in (
         ("default", [(True, None), (False, None)]),
-        ("reason", [(True, DISK), (False, None), (True, MIGRATION), (False, None)]),
+        ("reason", [(True, DISK), (False, None), (False, DISK),
+                    (True, MIGRATION), (False, None), (False, MIGRATION)]),
         ("explicit", [(True, DISK), (False, DISK), (True, MIGRATION), (False, MIGRATION)]),
-        ("conflict", [(True, DISK), (True, MIGRATION), (False, None)]),
+        ("conflict", [(True, DISK), (True, MIGRATION), (False, None), (False, MIGRATION), (False, DISK)]),
         ("implicit", [(True, None), (True, DISK), (False, None)]),
         ("invalid", [(True, "Other"), (True, None), (False, None)]),
     ):
         state, steps = Barrier(), []
         for enabled, reason in operations:
             request, result, rule = state.transition(enabled, reason)
-            steps.append(Step(("wire.frame", "wire.body", "block." + rule), request, result))
+            review = SourceReview("block.release", ok()) if rule == "mismatch" and reason is None else None
+            steps.append(Step(("wire.frame", "wire.body", "block." + rule), request, result, review=review))
+        require(state.reason is None, "release each successful block")
         yield History("block_" + name, tuple(steps), "replica")
 
 
@@ -90,7 +91,10 @@ class Application(Access):
         self.slot = slot
         body, reply, status = self.barrier.transition(enabled, reason, permitted=slot == CONTROLLER)
         database = body.pop("$db")
-        self.send("client.block_" + status, database, body, reply, allowed=status in ("change", "release"))
+        self.send("client.block_" + status, database, body, reply, allowed=status == "change")
+        if status == "mismatch" and reason is None:
+            self.calls[-1] = ComparedCall.alongside(self.calls[-1], "client.block_release",
+                                                    Contains({"success": True, "reply": ok()}, ("error",)))
 
     def read(self):
         self.slot = WRITER
@@ -158,6 +162,10 @@ def clients():
     app.change(True, DISK)
     app.write("update", 1)
     app.change(False)
+    app.write("update", 1)
+    app.change(False, DISK)
+    app.write("update", 1)
+    app.change(False, MIGRATION)
     app.write("update", 1)
     yield app.finish("conflict")
     app = Application()
