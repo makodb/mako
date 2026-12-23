@@ -392,10 +392,16 @@ def observe(binary, port, plan):
         last, = invoke(binary, port, ClientHistory(plan.name, plan.steps[-1:], profile=plan.profile))
         return [first, *observed, last]
     if type(plan) is ordinary_connection.Connection:
-        if plan not in ordinary_connection.histories():
+        from mongo80 import balanced
+        if plan not in (*ordinary_connection.histories(), balanced.client()):
             raise ValueError("unreviewed load balancing client")
-        with client_frames.observe(port, balance=True) as relay:
-            result, = invoke(binary, relay.server_address[1], plan)
+        with client_frames.observe(port, balance=True, service=plan.profile == replica.BALANCED) as relay:
+            batch = invoke(binary, relay.server_address[1], plan)
+        if plan.profile == replica.BALANCED:
+            batch[-2] = {**batch[-2], "greetings": relay.handshakes}
+            batch[-1] = {**batch[-1], "pings": relay.requests}
+            return batch
+        result, = batch
         return [{**result, "greetings": relay.handshakes, "pings": relay.requests}]
     if any("watchFault" in s.request for s in plan.steps):
         from contract import watch_cases
@@ -639,7 +645,8 @@ def connection_string(port, plan, trust):
         direct = "false"
     balance = ""
     if type(plan) is ordinary_connection.Connection:
-        if type(plan.load_balanced) is not bool or plan not in ordinary_connection.histories():
+        from mongo80 import balanced
+        if type(plan.load_balanced) is not bool or plan not in (*ordinary_connection.histories(), balanced.client()):
             raise ValueError("invalid load balancing URI")
         if plan.load_balanced:
             direct = "false"

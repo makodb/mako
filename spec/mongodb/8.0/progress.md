@@ -7855,6 +7855,27 @@ Additional published predictions are scored independently in each run.
   supplies the public pool callbacks. Keep libmongoc's own exclusions
   and the remaining 3,099 gated sites and two ignored sites visible.
 
+### Complete step accounting at the input inventory checkpoint
+
+- Commit `fff563dbe`, contract `874d61d88d249dc2`, predates the two
+  authenticated suites. Reconciled 4,951 distinct histories. All
+  1,931 offline checks passed. MongoDB 8.0.38 passed 4,246 of 4,279
+  default histories and 44,872 of 44,907 steps. All 35 failures in
+  33 histories were checked. No step was blocked or left unchecked.
+  In particular the two pre-epoch date arithmetic histories each
+  exposed a second disagreement after the first.
+- The 29 aggregation failures include four C driver histories. The
+  others cover hashed zone bounds, four missing rotation comments
+  and the removal state while draining is paused. The second
+  commit recovery case passed this time. Keep its earlier failure
+  visible. All ten published examples matched. Of the independent
+  public checks alongside release-specific requirements, 32 of 308
+  matched.
+- The eleven separate MongoDB suites passed 513 histories and
+  4,992 steps. The 29 isolated driver suites passed 609 of 663
+  programs. Keep all 36 URI, one socket and 17 peer failures. These
+  are separate verdicts for the pinned C driver.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -237,8 +237,11 @@ class Deployment:
                 raise StartupError("missing embedded router")
             # Start the router only after the member has passed its
             # initiation, primary election and feature version checks.
+            if self.profile == replica.BALANCED:
+                self.first_proxy = available_port()
             child = mongos(self.binary.with_name("mongos"), self.data, self.endpoint,
-                           controls=self.profile in (server_routers.PROFILE, replica.PRESET))
+                           controls=self.profile in (server_routers.PROFILE, replica.PRESET, replica.BALANCED),
+                           proxy=self.first_proxy if self.profile == replica.BALANCED else None)
             try:
                 self.router_stack = self.stack.enter_context(ExitStack())
                 self.endpoint.router_port = self.router_stack.enter_context(child)
@@ -248,7 +251,7 @@ class Deployment:
 
     @property
     def router_ports(self):
-        if self.profile not in server_routers.PAIRS:
+        if self.profile not in (*server_routers.PAIRS, replica.BALANCED):
             raise ValueError("a router pair requires its own topology")
         first = self.router_port
         if self.endpoint.second_router is None:
@@ -257,8 +260,11 @@ class Deployment:
             try:
                 directory = self.data / "second-router"
                 directory.mkdir(exist_ok=True)
+                if self.profile == replica.BALANCED:
+                    self.second_proxy = available_port()
                 child = mongos(self.binary.with_name("mongos"), directory, self.endpoint,
-                               controls=self.profile == server_routers.PROFILE)
+                               controls=self.profile in (server_routers.PROFILE, replica.BALANCED),
+                               proxy=self.second_proxy if self.profile == replica.BALANCED else None)
                 self.endpoint.second_router = self.router_stack.enter_context(child)
             except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as error:
                 raise StartupError("second private router did not start") from error
@@ -268,6 +274,18 @@ class Deployment:
         if len(set(ports)) != len(ports):
             raise StartupError("config member and both routers must be distinct")
         return first, self.endpoint.second_router
+
+    @property
+    def balanced(self):
+        if self.profile != replica.BALANCED or self.target != "mongodb":
+            raise ValueError("load balancer requires its own MongoDB router pair")
+        if not hasattr(self, "_listeners"):
+            import balance_proxy
+            self.router_ports  # start both services after config shard initiation
+            ports = (self.first_proxy, self.second_proxy)
+            self._listeners = {name: self.router_stack.enter_context(balance_proxy.listener(members))
+                               for name, members in (("single", ports[:1]), ("multiple", ports))}
+        return self._listeners
 
     @property
     def trust(self):
@@ -384,7 +402,7 @@ class Deployment:
 
 
 @contextmanager
-def mongos(binary, data, member, *, controls=False):
+def mongos(binary, data, member, *, controls=False, proxy=None):
     """Route only to the owned config server on the loopback interface."""
     port = available_port()
     args = [binary, "--configdb", f"{replica.SET_NAME}/localhost:{member.port}",
@@ -393,6 +411,12 @@ def mongos(binary, data, member, *, controls=False):
             "--logpath", data / "mongos.log", "--logappend"]
     if controls:
         args.extend(["--setParameter", "enableTestCommands=1"])
+    if proxy is not None:
+        if type(proxy) is not int or not 0 < proxy < 65536 or not controls:
+            raise ValueError("invalid private load balancer port")
+        if port == proxy:
+            raise ValueError("load balancer requires a separate port")
+        args.extend(["--setParameter", f"loadBalancerPort={proxy}"])
     with (data / "router-startup.log").open("wb") as output, subprocess.Popen(
             args, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT) as proc:
         try:
@@ -461,6 +485,8 @@ def server(target, binary, data, profile, replica_port=None, *, peer_port=None, 
             if target != "mongodb":
                 args.extend(["--makoConfig", f"{replica.SET_NAME}/localhost:{peer_port}"])
         elif profile in server_routers.ROUTED:
+            if profile == replica.BALANCED and target != "mongodb":
+                raise ValueError("load balancer requires private MongoDB routers")
             if profile == replica.PRESET:
                 if target != "mongodb":
                     raise ValueError("preset router requires the private MongoDB fixture")

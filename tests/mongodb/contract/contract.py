@@ -115,7 +115,7 @@ from mongo80 import catalog_declarations
 from mongo80 import catalog_storage
 from mongo80 import encrypted_crud
 from mongo80 import encrypted_catalog
-from mongo80 import auth_monitor, auth_retries, primary_catchup
+from mongo80 import auth_monitor, auth_retries, balanced, primary_catchup
 from mongo80 import record_replication
 from mongo80 import member_discovery
 from mongo80 import index_progress
@@ -174,7 +174,7 @@ import operator_usage
 
 
 VOTER_CONTROLS = (primary_catchup, record_replication, member_discovery)
-PRIVATE_SUITES = (*(m.SUITE for m in VOTER_CONTROLS), resharding_fields.CONTROL)
+PRIVATE_SUITES = (*(m.SUITE for m in VOTER_CONTROLS), resharding_fields.CONTROL, balanced.SUITE)
 OBSERVER_SUITES = (auth_retries.SUITE, auth_monitor.SUITE)
 
 
@@ -1049,7 +1049,7 @@ def validate(plans, rules, layer="wire"):
                 or "observeApm" in s.request or any(k.startswith("client.apm_") for k in s.rules)
                 for s in plan.steps)):
             if monitored is None:
-                monitored = {p.name: p for p in (*apm.histories(), *monitored_cases(),
+                monitored = {p.name: p for p in (*apm.histories(), balanced.client(), *monitored_cases(),
                                                  *monitored_write_cases(), *monitored_batch_cases(),
                                                  *command_log_cases(), *discovery_log_cases(),
                                                  *discovery_callbacks.histories(), *pooled_clients(),
@@ -1168,7 +1168,7 @@ def validate(plans, rules, layer="wire"):
         if layer == "client" and (isinstance(plan, ordinary_connection.Connection) or any(
                 "observeBalance" in s.request or "greetings" in s.expect.fields or "pings" in s.expect.fields
                 or {ordinary_connection.REJECT, ordinary_connection.ACCEPT}.intersection(s.rules) for s in plan.steps)):
-            if plan not in ordinary_connection.histories() or type(plan.load_balanced) is not bool:
+            if plan not in (*ordinary_connection.histories(), balanced.client()) or type(plan.load_balanced) is not bool:
                 raise ValueError("invalid load balancing client")
         if layer == "client" and type(plan) is not client_settings.Settings and any(
                 s.request["api"] in client_compression.APIS or "transport" in s.expect.fields
@@ -1381,6 +1381,11 @@ def validate(plans, rules, layer="wire"):
             raise ValueError(f"invalid secure replica setup in {plan.name}")
         if plan.profile == replica.AUTH_REPLICA and (layer != "wire" or plan != auth_retries.bootstrap()):
             raise ValueError("invalid authenticated control setup")
+        if plan.profile == replica.BALANCED or any(isinstance(s, balanced.Socket) for s in plan.steps):
+            from mongo80.terms import same_pattern
+            allowed = balanced.wire_cases() if layer == "wire" else [balanced.client()]
+            if not any(same_pattern(plan, p) for p in allowed):
+                raise ValueError("invalid load balanced endpoint history")
         # Only interrupt the write started by this exact private schedule.
         # No literal IDs, early handle references, or arbitrary kill requests.
         if any(s.command == "killOp" or "interrupt.observe" in s.rules for s in plan.steps):
@@ -1423,7 +1428,7 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError("invalid forwarded option schedule")
         for index, step in enumerate(plan.steps):
             if getattr(step, "on_member", False) and plan.profile not in (
-                    *replica.MULTI_SHARD, replica.ROUTERS, replica.PRESET) and (
+                    *replica.MULTI_SHARD, replica.ROUTERS, replica.PRESET, replica.BALANCED) and (
                     plan.profile != replica.ROUTER or layer != "wire"
                     or not marked and not forwarded and not plan.name.startswith("prepared_")
                     and plan.name != replica.ROUTER_INIT and step.command != "shardingState"
@@ -2375,6 +2380,7 @@ def _suites():
     storage.append(scan_restart)
     private_controls = {m.SUITE: [m.history()] for m in VOTER_CONTROLS}
     private_controls[resharding_fields.CONTROL] = resharding_fields.controlled()
+    private_controls[balanced.SUITE] = balanced.wire_cases()
     validate(plans + storage + [p for group in private_controls.values() for p in group]
              + [auth_retries.bootstrap()], rules)
     ledger.options(plans + storage)
@@ -2742,7 +2748,8 @@ def _suites():
     clients.extend(routing_admin_clients)
     decimal_clients = list(stable_client.ordinary([decimal_cases.client()]))
     clients.extend(decimal_clients)
-    validate(clients, rules, "client")
+    private_controls[balanced.SUITE].append(balanced.client())
+    validate([*clients, balanced.client()], rules, "client")
     examples = published_examples(clients, programs, sources.rows("assertions"))
     guards = {c.name: ("versioned_api/" + c.suite + ".json", c.index, c.parameters)
               for c in api_peer.CASES if c.suite}

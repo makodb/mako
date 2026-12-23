@@ -1,7 +1,8 @@
 """Observe named compression and load balancing histories on an owned loopback deployment.
 
-Server replies pass through without inspection. The retained request metadata
-never contains application documents, environment or physical endpoints.
+Replies pass through unchanged. Only the private service identity check
+reads the initial hello reply, retaining its serviceId. The retained
+metadata never contains application documents or physical endpoints.
 """
 
 from contextlib import contextmanager
@@ -76,6 +77,7 @@ class Connection(socketserver.BaseRequestHandler):
             with wire.connect(server.port) as upstream:
                 first = True
                 while (request := loss.frame(self.request)) is not None:
+                    initial = first
                     if first:
                         hello = greeting(request, balance=server.balance)
                         with server.lock:
@@ -91,6 +93,11 @@ class Connection(socketserver.BaseRequestHandler):
                     response = loss.frame(upstream)
                     if response is None:
                         raise Violation("upstream closed before completing the C command")
+                    if initial and server.service:
+                        request_id, = struct.unpack_from("<i", request, 4)
+                        reply = wire.reply(response, request_id)
+                        if "serviceId" in reply:
+                            hello["serviceId"] = reply["serviceId"]
                     self.request.sendall(response)
         except (OSError, ValueError, Violation) as error:
             with server.lock:
@@ -98,12 +105,13 @@ class Connection(socketserver.BaseRequestHandler):
 
 
 @contextmanager
-def observe(port, *, balance=False):
+def observe(port, *, balance=False, service=False):
     if type(port) is not int or not 0 < port < 65536:
         raise ValueError("one private observer port required")
     with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Connection) as server:
         server.port = port
         server.balance = balance
+        server.service = service
         server.handshakes = []
         server.requests = []
         server.errors = []

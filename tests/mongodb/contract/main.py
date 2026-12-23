@@ -229,6 +229,7 @@ def command_line():
                                           "preset-resharding",
                                           "authenticated-retries",
                                           "authentication-monitoring",
+                                          "balanced-endpoints",
                                           "query-samples",
                                           "sample-markers",
                                           "image-expiry", "projection", "date-updates", "bitwise", "settings", "fast", "all"],

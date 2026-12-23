@@ -19,6 +19,7 @@ import log_target
 import map_observer
 import pipe_target
 from mongo80 import auth_monitor, auth_retries, external_pipes, member_discovery, range_cases, search_service
+from mongo80 import balanced
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
 from mongo80 import driver_helpers, index_cleanup, retention, transfer_handoff, transfer_restart
@@ -71,6 +72,8 @@ def selected(suite, case):
     for profile, name in replica.SETUPS.items():
         if any(p.profile == profile for p in plans) and not any(p.name == name for p in plans):
             origin = suite if profile in (replica.PRESET, replica.AUTH_REPLICA) else "wire"
+            if profile == replica.BALANCED:
+                origin = balanced.SUITE
             setup, = (p for p in contract.compile_plans(origin) if p.name == name)
             plans = [setup, *plans]
     return plans
@@ -337,6 +340,8 @@ def execute(target, plans, deployment, report, adapter):
                 port = deployment.ports if multi else deployment.router_port if routed else deployment.port
                 if plan.profile in server_routers.PAIRS:
                     port = deployment.router_ports
+                if plan.profile == replica.BALANCED:
+                    port = deployment.balanced["multiple"]
                 if type(plan) is descriptions.View:
                     env[descriptions.ADDRESS.name] = f"127.0.0.1:{port}"
                 native = adapter.driver if isinstance(adapter, Adapters) else adapter
@@ -418,16 +423,19 @@ def execute(target, plans, deployment, report, adapter):
                             port = deployment.data_port
                         elif isinstance(step, routed_txn.SecondRouter):
                             port = deployment.router_ports[1]
+                        elif isinstance(step, balanced.Socket):
+                            port = deployment.balanced[step.via]
                         else:
                             port = deployment.router_port if routed and not step.on_member else deployment.port
-                        if port not in connections:
+                        channel = (port, step.slot) if isinstance(step, balanced.Socket) else port
+                        if channel not in connections:
                             if plan.profile == replica.X509:
                                 present = plan.name != certificate_users.WITHOUT_LEAF
                                 stream = transport.connect(port, deployment.trust, client=present)
                             else:
                                 stream = transport.connect(port, deployment.trust) if secure else wire.connect(port)
-                            connections[port] = sockets.enter_context(stream)
-                        connection = connections[port]
+                            connections[channel] = sockets.enter_context(stream)
+                        connection = connections[channel]
                         if multi and step.fresh_client:
                             connection = sockets.enter_context(wire.connect(port))
                         if multi and inflight and not step.start_before:
@@ -673,6 +681,15 @@ def deployment_groups(plans):
                 yield profile, ordinary
             for plan in repeated:
                 yield profile, [group[0], plan]
+            continue
+        if profile == replica.BALANCED:
+            setup, *cases = group
+            if setup != balanced.bootstrap():
+                raise ValueError("missing private load balancer setup")
+            if not cases:
+                yield profile, [setup]
+            for p in cases:
+                yield profile, [setup, p]
             continue
         if profile in (replica.ROUTER, replica.PRESET):
             setup, *others = group

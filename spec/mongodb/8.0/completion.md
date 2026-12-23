@@ -74,7 +74,7 @@ checks after every change to their source or adapter.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh sources --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh check
 scripts/mongodb_container.sh --staged bash scripts/test_mongodb.sh run mongodb --offline
-for suite in failpoints server-faults router-faults discovery-faults pool-faults pool-events driver-helpers primary-catchup record-replication member-discovery preset-resharding authenticated-retries authentication-monitoring
+for suite in failpoints server-faults router-faults discovery-faults pool-faults pool-events driver-helpers primary-catchup record-replication member-discovery preset-resharding authenticated-retries authentication-monitoring balanced-endpoints
 do
   scripts/mongodb_container.sh --staged bash scripts/test_mongodb.sh run mongodb --offline --suite "$suite"
 done

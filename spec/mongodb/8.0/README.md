@@ -1623,4 +1623,25 @@ loopback connection. The adapter checks the withheld acknowledgment
 against a separate precompiled predicate. Only verdicts and digests
 survive the run. The specification has no access to those replies.
 
+## Load balanced services
+
+Run `--suite balanced-endpoints` on the MongoDB target. The
+[endpoint cases](mongo80/balanced.py) use two private routers with
+separate normal and load balancer ports. A loopback
+[proxy](../../../tests/mongodb/contract/balance_proxy.py) supplies
+the real TCP endpoints in a PROXY protocol v1 header. One listener
+always picks the first router. Another distributes new connections
+round robin. Sockets retain the same destination until close.
+Each history starts on a fresh pair.
+
+Bind the two initial service ObjectIds on the wire. Check reuse
+across connections, the later omission and the live connection
+count on the first router. In the C program, bind the id on the
+driver's own handshake. Check it against the four command event
+getters for an explicit hello and ping. These identities remain
+local to the history. For an undeclared initial greeting the
+[release test](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/sharding/load_balancer_support/load_balancer_hello.js#L80-L87)
+comments on a disconnect but calls a helper requiring success
+without serviceId. The rule follows the executable assertion.
+
 For the current milestone record see [progress](progress.md).
