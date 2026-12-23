@@ -70,23 +70,25 @@ APIS = ("mongoc_client_get_gridfs", "mongoc_gridfs_find_one_by_filename", "mongo
 @dataclass(frozen=True)
 class Case:
     operation: str
+    release: bool = False
 
     def __post_init__(self):
         require(self.operation in ("flush", "close"), "one GridFS status")
 
     @property
     def name(self):
-        return "peer_grid_status_" + self.operation
+        return "peer_grid_status_" + self.operation + ("_261" if self.release else "")
 
     @property
     def rules(self):
-        return ("client.grid_status_" + self.operation,)
+        return ("client.grid_status_" + self.operation + ("_261" if self.release else ""),)
 
     def hello(self):
         return estimated.Case(False).hello()
 
     def compile(self):
-        owner = Bucket(self.name)
+        prefix = "peer_grid_status_" + self.operation
+        owner = Bucket(prefix)
         _, files, make_files, chunks, make_chunks = owner.setup()
         file = grid_retries.FIRST
         records, _ = grid_retries.documents(grid_retries.FILES[:1])
@@ -94,14 +96,17 @@ class Case:
 
         def call(api, commands=(), result=None, **args):
             events = [event(cmd, ("lsid", "txnNumber")) for cmd in commands]
-            expected = Contains({**(result or {}), "success": True, "events": events}, ("error",))
+            fields = result or {}
+            # The adapter exposes the integer and derives a separate
+            # public zero-status indicator for these two operations.
+            expected = Contains({**fields, "success": fields.get("status", 0) == 0, "events": events}, ("error",))
             return Call(self.rules, events[0]["name"] if events else None, {"api": "mongoc_" + api, **args}, expected)
 
         plan = ClientHistory(self.name, (
-            call("client_get_gridfs", [chunks, make_chunks, files, make_files], prefix=self.name),
+            call("client_get_gridfs", [chunks, make_chunks, files, make_files], prefix=prefix),
             call("gridfs_find_one_by_filename", [find], filename=file.filename),
             call("stream_gridfs_new"),
-            call("stream_" + self.operation, result={"status": 0}),
+            call("stream_" + self.operation, result={"status": int(self.release)}),
             call("stream_destroy"),
             call("gridfs_file_get_id", result={"id": file.id}),
             call("gridfs_file_destroy"),
@@ -112,4 +117,4 @@ class Case:
         return plan, replies
 
 
-CASES = (Case("flush"), Case("close"))
+CASES = tuple(Case(op, release) for release in (False, True) for op in ("flush", "close"))

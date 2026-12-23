@@ -238,6 +238,38 @@
         "client.fusion_off"
       ]
     },
+    "client.grid_multiple_ids": {
+      "kind": "requirement",
+      "reason": "The BSON array keys must be 0, 1 and 2. The release loop reuses its zero index when appending the projected ids. Reject the malformed request and callback at the BSON boundary. Neither a duplicate key nor the missing effects can be treated as a valid delete."
+    },
+    "client.grid_peer_write": {
+      "kind": "driver",
+      "reason": "The GridFS specification forbids cleanup after an insert error. The convenience API aborts on a negative write and deletes matching chunks. Require deletion in a separate program only for this branch. Preserve the final close control.",
+      "related": [
+        "client.grid_abort_261"
+      ]
+    },
+    "client.grid_short_write": {
+      "kind": "driver",
+      "reason": "The public success requirement preserves every byte. The pinned copy loop handles negative writes and discards the unwritten remainder of a positive short write. Compare the predicted bytes on both sides of a block boundary.",
+      "related": [
+        "client.grid_short_261"
+      ]
+    },
+    "client.grid_status_close": {
+      "kind": "driver",
+      "reason": "The public close success status is zero. The direct GridFS stream maps a successful file save to integer one. Require each return value in an independent program.",
+      "related": [
+        "client.grid_status_close_261"
+      ]
+    },
+    "client.grid_status_flush": {
+      "kind": "driver",
+      "reason": "The public flush success status is zero. The direct GridFS stream maps a successful file save to integer one. Require each return value in an independent program.",
+      "related": [
+        "client.grid_status_flush_261"
+      ]
+    },
     "client.handoff_repeat": {
       "kind": "release",
       "reason": "The recovery router test rejects an empty token with NoSuchTransaction. Check the most recently delivered document before selecting the repetition predicate. Keep unconditional repeat success independently scored and verify exactly one transfer after either branch.",

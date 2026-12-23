@@ -73,24 +73,28 @@ def histories():
 class Case:
     length: int
     first: int
+    release: bool = False
 
     def __post_init__(self):
         require(type(self.length) is int and type(self.first) is int and 0 < self.length <= 1025
                 and 0 <= self.first < min(256, self.length), "positive short count or zero for control")
+        require(type(self.release) is bool and (not self.release or self.first > 0), "actual short write")
 
     @property
     def name(self):
-        return f"peer_grid_write_{self.length}_{self.first}"
+        return f"peer_grid_write_{self.length}_{self.first}" + ("_261" if self.release else "")
 
     @property
     def rules(self):
+        if self.release:
+            return ("client.grid_short_261",)
         return ("client.grid_short_write" if self.first else "client.grid_full_write",)
 
     def hello(self):
         return estimated.Case(False).hello()
 
     def compile(self):
-        owner = Bucket(self.name)
+        owner = Bucket(f"peer_grid_write_{self.length}_{self.first}")
         file = sample(self.length)
         records, chunks = grid_retries.documents(((file, 100),))
         events = [event(cmd, ("lsid", "txnNumber")) for cmd in queries(owner, file)]
@@ -98,7 +102,10 @@ class Case:
         def local(request):
             return Call(self.rules, None, request, Contains({"success": True, "events": []}, ("error",)))
 
-        outcome = {**seen(file.data, short=bool(self.first)), "success": True, "events": events}
+        # The 2.6.1 loop consumes 256 bytes per full read and advances
+        # to the next read even when the destination accepted a prefix.
+        data = file.data[:self.first] + file.data[256:] if self.release else file.data
+        outcome = {**seen(data, short=bool(self.first)), "success": True, "events": events}
         transfer = {"api": APIS[1], "id": file.id, "firstWrite": self.first}
         plan = ClientHistory(self.name, (local(owner.calls[0].request),
                                          Call(self.rules, "find", transfer, Contains(outcome, ("error",))),
@@ -107,3 +114,4 @@ class Case:
 
 
 CASES = (Case(513, 0), Case(5, 2), Case(257, 255), Case(513, 1))
+CASES += tuple(Case(c.length, c.first, release=True) for c in CASES if c.first)

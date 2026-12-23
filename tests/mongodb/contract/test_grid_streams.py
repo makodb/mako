@@ -75,11 +75,14 @@ class GridStreamTests(unittest.TestCase):
             plan, replies = case.compile()
             self.assertEqual(len(replies), 5)
             self.assertEqual(replies[-1]["cursor"]["firstBatch"][0]["_id"], gridfs.oid(1))
-            self.assertTrue(contract.mandatory_reviews([plan], contract.rulebook()))
+            self.assertFalse(contract.mandatory_reviews([plan], contract.rulebook()))
             observed, = invokes(plan, case.operation)
-            result = {"status": 0, "success": True, "events": []}
+            status = 1 if case.release else 0
+            result = {"status": status, "success": not case.release, "events": []}
             check(observed.expect, result, {})
-            for status in (1, -1, False):
+            with self.assertRaises(Violation):
+                check(observed.expect, {**result, "success": case.release}, {})
+            for status in (1 - status, -1, False, True):
                 with self.assertRaises(Violation):
                     check(observed.expect, {**result, "status": status}, {})
 

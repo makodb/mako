@@ -55,10 +55,17 @@ class PartialTransferTests(unittest.TestCase):
         for case in model.CASES:
             plan, replies = case.compile()
             self.assertEqual(len(replies), 2)
-            self.assertEqual(bool(contract.mandatory_reviews([plan], contract.rulebook())), bool(case.first))
+            self.assertFalse(contract.mandatory_reviews([plan], contract.rulebook()))
             rows = replies[1]["cursor"]["firstBatch"]
             data = b"".join(row["data"].data for row in rows)
             expected = plan.steps[1].expect.fields
+            if case.release:
+                truncated = data[:case.first] + data[256:]
+                check(expected["data"], Binary(truncated), {})
+                self.assertEqual(expected["count"], Long(len(truncated)))
+                with self.assertRaises(Violation):
+                    check(expected["data"], Binary(data), {})
+                continue
             check(expected["data"], Binary(data), {})
             check(expected["shortWrite"], case.first != 0, {})
             self.assertEqual(expected["count"], Long(len(data)))

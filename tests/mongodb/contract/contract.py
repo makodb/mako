@@ -1499,7 +1499,7 @@ DRIVER_SUITES = {"insert_many": (client_batches, {"insert"}), "exhaust": (client
                  "grid-removal": (grid_removal, {"listIndexes", "createIndexes", "find", "delete"}),
                  "grid-status": (grid_streams, {"listIndexes", "createIndexes", "find"}),
                  "grid-write": (grid_partial, {"find"}),
-                 "grid-reject": (grid_rejection, {"find", "insert"}),
+                 "grid-reject": (grid_rejection, {"find", "insert", "delete"}),
                  "silent-hints": (silent_hints, {"update", "delete", "findAndModify"}),
                  "commit": (client_commit, {"insert", "commitTransaction", "endSessions"})}
 

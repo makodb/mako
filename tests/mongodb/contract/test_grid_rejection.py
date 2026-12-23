@@ -78,6 +78,15 @@ class ServerRejectionTests(unittest.TestCase):
             plan, replies = case.compile()
             events = [e for s in plan.steps for e in s.expect.fields["events"]]
             self.assertEqual(len(events), len(replies))
+            if case.release:
+                self.assertEqual(replies[-1], {"ok": 1.0, "n": case.index})
+                deletion = events.pop()
+                self.assertEqual(deletion["name"], "delete")
+                item, = deletion["command"].fields["deletes"]
+                check(item, {"q": {"files_id": {"$eq": gridfs.oid(77)}}, "limit": 0}, {})
+                with self.assertRaises(Violation):
+                    check(item, {"q": {}, "limit": 0}, {})
+                replies = replies[:-1]
             self.assertEqual([e["name"] for e in events], ["find"] + ["insert"] * (case.index + 1))
             self.assertEqual(replies[-1]["writeErrors"][0]["code"], 121)
             for i, event in enumerate(events[1:]):

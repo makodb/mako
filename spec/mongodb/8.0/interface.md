@@ -6950,8 +6950,8 @@ The [private removal peer](mongo80/grid_removal.py) checks the
 with zero, one and three projected ids. Both delete sequences and
 both command events must use [canonical BSON arrays](https://bsonspec.org/spec.html)
 with every id in projection order. In particular the three keys
-must be `0`, `1`, `2`. Keep the multi-file wrapper under mandatory
-review. The pinned C loop formats the index without incrementing it.
+must be `0`, `1`, `2`. The pinned C loop formats the index without
+incrementing it. Reject repeated keys at the BSON boundary.
 Neither the peer nor the callback decoder repairs the array. The
 separate direct commands establish only the server's data effects.
 
@@ -6997,13 +6997,16 @@ no writes. Check all stored rows, then read the bytes into two new
 buffers split after the second byte. Check both buffers, the final
 position and release of a clean stream without additional writes.
 
-Two private peer cases isolate a source conflict. The public
+Two pairs of private peer cases isolate a source conflict. The public
 [flush](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_stream_flush.rst#L11-L26)
 and [close](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_stream_close.rst#L11-L24)
 contracts require zero on success. The [GridFS callbacks](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-stream-gridfs.c#L70-L98)
 return the Boolean file save result directly. Load a clean saved
-file, require zero on the selected call, and retain the raw integer
-for review. Neither case supplies a deployment verdict.
+file and require zero on the public program and integer one on the
+2.6.1 program. The adapter exposes the raw status and an independent
+Boolean indicating whether that integer is zero. On both paths check
+the file identifier after releasing
+the stream. These programs supply only driver evidence.
 
 ### Transfers on caller streams
 
@@ -7062,7 +7065,10 @@ supplies intact files and tests a positive [short write](https://github.com/mong
 on the first call. The destination accepts all subsequent writes.
 The [full contents requirement](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_gridfs_bucket_download_to_stream.rst#L25-L38)
 remains mandatory because the [download loop](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-gridfs-bucket.c#L428-L461)
-checks only for a negative count.
+checks only for a negative count. With first acceptance `k`, a separate
+2.6.1 program requires exactly the first `k` bytes followed by any data
+starting at offset 256. Check bytes and counts for lengths 5, 257 and
+513. A successful API status alone supplies no evidence of a full copy.
 
 ### Rejected GridFS inserts
 
@@ -7094,7 +7100,9 @@ Require error 121 and no readable file for the rejected ID.
 The [C copy loop](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-gridfs-bucket.c#L267-L293)
 calls abort on a failed full-chunk write. A private peer rejects the
 first, second or fourth full chunk, then treats any further command as
-a violation. A fourth program rejects the one-byte tail during close.
+a violation. For the same three failures the 2.6.1 peer requires exactly
+one delete scoped to that file's chunks and the original server error.
+An independent control rejects the one-byte tail during close.
 Correlate the generated IDs in the document sequences and callbacks.
 These programs carry only client evidence.
 

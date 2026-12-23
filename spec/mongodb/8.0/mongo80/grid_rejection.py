@@ -115,8 +115,8 @@ def histories():
     return tuple(stable_client.ordinary(calls))
 
 
-# The pinned convenience API aborts on a negative stream write. Exercise
-# that contested branch only with a peer that rejects an extra deletion.
+# The public cases reject an extra deletion. The 2.6.1 programs require
+# exactly one scoped abort after the same negative stream write.
 APIS = ("mongoc_gridfs_bucket_new", "mongoc_stream_file_new", "mongoc_stream_file_get_fd",
         "mongoc_gridfs_bucket_upload_from_stream_with_id", "mongoc_stream_close", "mongoc_stream_destroy",
         "mongoc_gridfs_bucket_destroy")
@@ -125,16 +125,20 @@ APIS = ("mongoc_gridfs_bucket_new", "mongoc_stream_file_new", "mongoc_stream_fil
 @dataclass(frozen=True)
 class Case:
     index: int
+    release: bool = False
 
     def __post_init__(self):
         require(type(self.index) is int and self.index in (0, 1, 3, 4), "full or final partial chunk")
+        require(type(self.release) is bool and (not self.release or self.index < 4), "copy loop failure")
 
     @property
     def name(self):
-        return "peer_grid_reject_" + str(self.index)
+        return "peer_grid_reject_" + str(self.index) + ("_261" if self.release else "")
 
     @property
     def rules(self):
+        if self.release:
+            return ("client.grid_abort_261",)
         return ("client.grid_peer_close" if self.index == 4 else "client.grid_peer_write",)
 
     def hello(self):
@@ -142,8 +146,10 @@ class Case:
 
     def compile(self):
         file = grid_partial.sample(513)
-        owner = grid_copy.Copy(self.name)
+        owner = grid_copy.Copy("peer_grid_reject_" + str(self.index))
         commands, _ = attempts(owner, file, self.index)
+        if self.release:
+            commands.append(chunk_delete(owner.chunks, file))
         owner.open_file(data=file.data)
         commands.insert(0, owner.setup()[0])
         opts = {"chunkSizeBytes": file.size, "metadata": file.metadata}
@@ -161,7 +167,10 @@ class Case:
             {"index": 0, "code": 121, "errmsg": "Document failed validation"}]}
         replies = (grid_removal.batch(owner.files, [{"_id": 1}]),
                    *({"ok": 1.0, "n": 1} for _ in range(self.index)), reply)
+        if self.release:
+            replies += ({"ok": 1.0, "n": self.index},)
         return ClientHistory(self.name, tuple(calls)), replies
 
 
 CASES = tuple(Case(i) for i in (0, 1, 3, 4))
+CASES += tuple(Case(i, release=True) for i in (0, 1, 3))

@@ -115,7 +115,8 @@ class FilesTests(unittest.TestCase):
             plan, replies = case.compile()
             self.assertEqual(len(replies), 7)
             self.assertEqual(len(replies[4]["cursor"]["firstBatch"]), case.count)
-            self.assertEqual(bool(contract.mandatory_reviews([plan], contract.rulebook())), case.count > 1)
+            self.assertFalse(contract.mandatory_reviews([plan], contract.rulebook()))
+            self.assertEqual("client.grid_multiple_ids" in case.rules, case.count > 1)
             _, first, second = plan.steps[1].expect.fields["events"]
             for event in (first, second):
                 body = {**event["command"].fields, "$db": "contract"}
