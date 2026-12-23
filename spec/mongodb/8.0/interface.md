@@ -1495,11 +1495,15 @@ unambiguous key pattern, one or two names in an array and the scalar
 `"*"`. Retain the identifier in every case. Require a failure and an
 unchanged catalog for the identifier and for an array containing an
 [absent name](https://www.mongodb.com/docs/v8.0/reference/command/dropIndexes/#index-names).
-The latter includes a list beginning with `"*"` in a collection
-where neither array element names an existing index.
-This last interpretation remains under mandatory source review.
-The audit outcome and the unresolved rule appear in the
-[coverage ledger](coverage.md). The checks still require rejection.
+The [rollback test](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/ddl/rollback_index_drop.js#L19-L33)
+requires `IndexNotFound` (27) and preservation of the original catalog
+when the other name exists. For `["*", "missing"]` and the reverse
+order, neither name exists. Score the name-list requirement on the
+reply and each subsequent catalog. Independently check atomicity.
+If the request fails with code 27, require the entire original
+catalog. A successful reply must have exactly the scalar wildcard
+effect on every endpoint. Keep a contrary success visible even if
+the catalogs agree. Partial deletion fails both interpretations.
 
 Check standalone storage and two populated owners with an ascending
 identifier shard key. Inspect both physical catalogs, a router list,

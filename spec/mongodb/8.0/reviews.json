@@ -184,6 +184,14 @@
         "capped.tail_scan"
       ]
     },
+    "catalog.drop_star_array": {
+      "kind": "requirement",
+      "reason": "Only a scalar wildcard has documented remove-all semantics. The array rule and the rollback test require IndexNotFound for a missing name. Retain that requirement and verify the catalog even after a contrary success. Check both orders on the standalone, two owners and the router. No authority establishes a special array position.",
+      "related": [
+        "catalog.wildcard_effect",
+        "catalog.drop_denied"
+      ]
+    },
     "client.block_release": {
       "kind": "release",
       "reason": "The same reason requirement applies to the monitored command. Preserve the published omission claim and prove that ordinary writes stay blocked until a matching release, after which exactly one update takes effect.",

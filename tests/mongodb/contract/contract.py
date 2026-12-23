@@ -1433,8 +1433,15 @@ def validate(plans, rules, layer="wire"):
                     bound[term.name] = term.kind
                     if step.command == "usersInfo" and term.kind is Kind.UUID:
                         identities.add(term.name)
-        for positions in agreements.values():
+        for name, positions in agreements.items():
             i, arity = positions[0]
+            if name == index_removal.AGREEMENT and plan.profile == replica.SHARDS:
+                # The exact two-owner schedule was checked above. Require
+                # one choice for the drop, both members and the router.
+                if (layer != "wire" or positions != [(i + j, 2) for j in range(4)]
+                        or any(index_removal.EFFECT not in step.rules for step in plan.steps[i:i+4])):
+                    raise ValueError(f"invalid wildcard catalog checks in {plan.name}")
+                continue
             if len(positions) != 2 or positions[1][1] != arity:
                 raise ValueError(f"expected paired outcome agreement in {plan.name}")
             gap = plan.steps[i + 1:positions[1][0]]

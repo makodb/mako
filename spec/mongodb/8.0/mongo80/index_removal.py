@@ -1,10 +1,11 @@
 """Remove ready ordinary indexes while retaining the identifier and rows."""
 
+from copy import deepcopy
 from dataclasses import replace
 
 from . import catalog, owner_indexes, owners, partitions, replica, routing
 from .model import Model
-from .terms import History, Step, require
+from .terms import History, OneOf, SourceReview, Step, ok, require
 
 
 SUITE = "index-removal"
@@ -13,7 +14,24 @@ RANK, LABEL = owner_indexes.RANK, owner_indexes.LABEL
 INDEXES = (RANK, LABEL)
 SELECTIONS = {"name": RANK.name, "pattern": {"rank": 1}, "one": [LABEL.name], "both": [LABEL.name, RANK.name],
               "all": "*", "missing": [RANK.name, "missing"], "primary": "_id_",
-              "star": ["*", "missing"], "restart": {"label": 1}}
+              "star": ["*", "missing"], "last": ["missing", "*"], "restart": {"label": 1}}
+MIXED = "catalog.drop_star_array"
+EFFECT = "catalog.wildcard_effect"
+AGREEMENT = "wildcard_drop"
+
+
+def audit_wildcard(m, start, removed):
+    """Freeze the two possible interpretations before sending the array.
+
+    All owners and the router must agree with the command. The scalar
+    control supplies only the expected catalog, never a second deletion.
+    """
+    for offset, alternate in enumerate((ok(), *removed)):
+        step = m.steps[start + offset]
+        require(step.command == ("listIndexes" if offset else "dropIndexes"), "drop and catalogs")
+        rules = (*[rule for rule in step.rules if rule != MIXED], EFFECT)
+        outcome = OneOf((step.expect, alternate), agreement=AGREEMENT)
+        m.steps[start + offset] = replace(step, rules=rules, expect=outcome, review=SourceReview(MIXED, step.expect))
 
 
 def standalone():
@@ -26,8 +44,14 @@ def standalone():
         m.issue({"insert": c, "documents": [partitions.row(k) for k in (1, 2)]})
         m.issue({"createIndexes": c, "indexes": [i.specification() for i in INDEXES]})
         m.issue({"listIndexes": c})
+        start = len(m.steps)
         m.issue({"dropIndexes": c, "index": selector})
         m.issue({"listIndexes": c})
+        if MIXED in m.steps[start].rules:
+            control = deepcopy(m)
+            control.issue({"dropIndexes": c, "index": "*"})
+            control.issue({"listIndexes": c})
+            audit_wildcard(m, start, [control.steps[-1].expect])
         m.issue({"find": c, "sort": {"_id": 1}})
         yield m.finish()
 
@@ -46,9 +70,14 @@ def program(case):
     rules = set()
     after, result = catalog.remove_indexes(ready, selector, rules)
     command = {"dropIndexes": m.collection, "index": selector, "$db": m.database}
+    start = len(m.steps)
     m.steps.append(Step((*routing.WIRE, DROP, *sorted(rules)), command, result))
     remaining = tuple(i for i in INDEXES if i.name in after)
     owner_indexes.inspect(m, remaining)
+    if MIXED in rules:
+        control = Model(name, m.collection, m.database)
+        owner_indexes.inspect(control, ())
+        audit_wildcard(m, start, [step.expect for step in control.steps if step.command == "listIndexes"])
     if case == "restart":
         for step in owners.reopen():
             m.steps.append(replace(step, preserve=("partitionId",) if step.reopen_before else ()))

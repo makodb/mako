@@ -4,7 +4,7 @@ import unittest
 
 import contract
 from mongo80 import catalog, index_removal as model, owner_indexes, owners
-from mongo80.terms import Unsupported, Violation, check
+from mongo80.terms import Long, Unsupported, Violation, check
 
 
 class ReadyIndexRemovalTests(unittest.TestCase):
@@ -13,8 +13,8 @@ class ReadyIndexRemovalTests(unittest.TestCase):
         snapshot = deepcopy(before)
         for case, selector in model.SELECTIONS.items():
             after, result = catalog.remove_indexes(before, selector, set())
-            denied = case in ("primary", "missing", "star")
-            check(result, {"ok": 0 if denied else 1}, {})
+            denied = case in ("primary", "missing", "star", "last")
+            check(result, {"ok": 0, "code": 27, "errmsg": "absent"} if denied else {"ok": 1}, {})
             with self.assertRaises(Violation):
                 check(result, {"ok": 1 if denied else 0}, {})
             self.assertEqual(before, snapshot)
@@ -33,7 +33,7 @@ class ReadyIndexRemovalTests(unittest.TestCase):
                 catalog.remove_indexes(before, invalid, set())
 
     def test_array_failure_does_not_become_scalar_wildcard(self):
-        for case in ("missing", "star", "primary"):
+        for case in ("missing", "primary"):
             plan = next(p for p in model.standalone() if p.name.endswith("_" + case))
             self.assertEqual(plan.steps[3].expect, plan.steps[5].expect)
             self.assertEqual(plan.steps[4].request["index"], model.SELECTIONS[case])
@@ -41,6 +41,32 @@ class ReadyIndexRemovalTests(unittest.TestCase):
                 check(plan.steps[4].expect, {"ok": 1}, {})
         all_indexes = next(p for p in model.standalone() if p.name.endswith("_all"))
         self.assertNotEqual(all_indexes.steps[3].expect, all_indexes.steps[5].expect)
+
+    def test_array_with_star_has_consistent_command_and_catalog_outcomes(self):
+        for plan in model.standalone():
+            if not plan.name.endswith(("_star", "_last")):
+                continue
+            drop, listing = plan.steps[4:6]
+            self.assertEqual(listing.review.expect, plan.steps[3].expect)
+            self.assertEqual(drop.review.rule, model.MIXED)
+            full = [{"name": "_id_", "key": {"_id": 1}, "v": 2},
+                    *[dict(i.specification(), v=2) for i in model.INDEXES]]
+            def result(rows):
+                return {"ok": 1, "cursor": {"id": Long(0), "ns": listing.request["$db"] + ".items",
+                                             "firstBatch": rows}}
+            error = {"ok": 0, "code": 27, "errmsg": "absent"}
+            check(drop.review.expect, error, {})
+            with self.assertRaises(Violation):
+                check(drop.review.expect, {"ok": 1}, {})
+            for status, after, inconsistent in ((error, full, full[:1]), ({"ok": 1}, full[:1], full)):
+                env = {}
+                check(drop.expect, status, env)
+                check(listing.expect, result(after), env)
+                for wrong in (inconsistent, full[:2], [], full[1:]):
+                    with self.assertRaises(Violation):
+                        check(listing.expect, result(wrong), env)
+            with self.assertRaises(Violation):
+                check(drop.expect, {"ok": 0, "code": 13, "errmsg": "denied"}, {})
 
     def test_routed_removals_check_both_members_and_consistency(self):
         for plan in (*model.histories(), model.recovery()):

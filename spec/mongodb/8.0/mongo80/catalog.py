@@ -43,7 +43,7 @@ def remove_indexes(indexes, selector, rules):
         rule = "catalog.drop_index"
     if "_id_" in names or any(name not in indexes for name in names):
         rules.add("catalog.drop_star_array" if "*" in names else "catalog.drop_denied")
-        return indexes, fail()
+        return indexes, fail() if "_id_" in names else fail(27)
     rules.add(rule)
     return {name: spec for name, spec in indexes.items() if name not in names}, ok()
 
