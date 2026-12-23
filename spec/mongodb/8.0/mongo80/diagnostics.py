@@ -35,10 +35,10 @@ def diagnostic(request):
                            "numCoresAvailableToProcess": Kind.POSITIVE, "cpuArch": Kind.NONEMPTY,
                            "numPhysicalCores": Kind.POSITIVE, "numCpuSockets": Kind.POSITIVE,
                            "numNumaNodes": Kind.POSITIVE,
-                           "memSizeMB": Kind.POSITIVE, "memLimitMB": IfPresent(Kind.NONNEGATIVE),
+                           "memSizeMB": Kind.POSITIVE_INT64, "memLimitMB": Kind.COUNTER,
                            "numaEnabled": Kind.BOOLEAN})
-        os = Contains({"type": Kind.NONEMPTY, "name": IfPresent(Kind.STRING), "version": IfPresent(Kind.STRING)})
-        reply = ok(system=system, os=os, extra=IfPresent(Kind.DOCUMENT))
+        os = Contains({"type": "Linux", "name": Kind.NONEMPTY, "version": Kind.NONEMPTY})
+        reply = ok(system=system, os=os, extra=Kind.DOCUMENT)
     elif command == "getCmdLineOpts":
         require(len(request) == 1, "no getCmdLineOpts arguments")
         rules.append("diagnostic.startup")

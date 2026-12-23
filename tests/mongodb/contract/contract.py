@@ -2119,7 +2119,7 @@ def _suites():
                   *range_size.histories(), *database_hash.histories(), *usage.histories()]
     explained = list(explain.histories())
     diagnostic.extend(explained)
-    meta = [metadata.inventory(), *metadata.restrictions()]
+    meta = [metadata.inventory(), metadata.oversized(), *metadata.restrictions()]
     diagnostic.extend(meta)
     runtime = [*settings.histories(), *logging.histories(), configured.selections(), configured.startup(False)]
     profiler = list(profiling.histories())

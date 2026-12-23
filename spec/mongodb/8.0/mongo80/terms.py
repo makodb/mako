@@ -687,6 +687,23 @@ class Bag:
 
 
 @dataclass(frozen=True)
+class IndexFindings:
+    """One error per affected namespace, with an optional response-size cut."""
+    namespaces: tuple[str, ...]
+    error: Contains
+    index: RepeatedText
+    truncated: bool
+
+    def __post_init__(self):
+        require(type(self.namespaces) is tuple and self.namespaces
+                and all(type(n) is str and n for n in self.namespaces)
+                and len(set(self.namespaces)) == len(self.namespaces), "unique index namespaces")
+        require(type(self.error) is Contains and type(self.index) is RepeatedText
+                and type(self.truncated) is bool and len(self.namespaces) > int(self.truncated),
+                "bounded index findings")
+
+
+@dataclass(frozen=True)
 class KeyUpdates:
     """Update statements in any order with one known UUID selector per key."""
     statements: list
@@ -1322,6 +1339,22 @@ def _match(pattern, value, env, path):
             raise Violation(f"{path} missing prior index specifications")
         return _match(Bag([Contains({"spec": s}, ("indexBuildInfo", "buildUUID")) for s in specs]),
                       value, env, path)
+    elif type(pattern) is IndexFindings and type(value) is list:
+        left = set(pattern.namespaces)
+        if not (0 < len(value) < len(left) if pattern.truncated else len(value) == len(left)):
+            raise Violation(f"{path} unexpected count of index findings")
+        name = pattern.index.char * pattern.index.size
+        for i, item in enumerate(value):
+            ns = item.get("ns") if type(item) is dict else None
+            if type(ns) is not str or ns not in left:
+                raise Violation(f"{path}[{i}] invalid or repeated index namespace")
+            left.remove(ns)
+            trial = dict(env)
+            _match(pattern.error, item, trial, f"{path}[{i}]")
+            detail = item.get("errmsg")
+            if type(detail) is not str or name not in detail or trial != env:
+                raise Violation(f"{path}[{i}] incorrect index identification")
+        return
     elif type(pattern) is KeyUpdates and type(value) is list:
         by_id = {}
         for row in value:

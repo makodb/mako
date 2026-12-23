@@ -8699,6 +8699,18 @@ Both manifests agreed and all 2,153 offline tests passed. MongoDB
 ran 99 steps in 131.131 seconds on the same host. These are single
 test runs, with no performance guarantee.
 
+**Large metadata results and Linux host summary** (`78248e4eede545a1`,
+5,818 histories). Build 100 sparse indexes with 200,000-byte names.
+Require a nonempty truncated scan, complete coverage without duplicates
+in two smaller scans and no findings without strict v1. The compact
+string term expands for BSON transmission. Require the declared
+memory widths, Linux distribution and version, and OS-specific document.
+
+Both seeds agreed, 2,157 offline tests passed and MongoDB 8.0.38 passed
+48/48 diagnostic histories and 401/401 steps. The nine independent
+published readings in that selection still disagreed. The release
+matrix now requires 392 of 512 named command-specific reply paths.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

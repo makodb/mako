@@ -8,6 +8,7 @@ from .atomic_client import AtomicClient
 from .client import Call
 from .model import Model
 from .stable import STRICT, error
+from .terms import IndexFindings, RepeatedText
 from .terms import Bag, Contains, History, IfPresent, Kind, Number, OneOf, SourceReview, Step, fail, ok, require
 
 WIRE = ("wire.frame", "wire.body")
@@ -37,6 +38,34 @@ def check_metadata(catalogs, database=None, collection=None, *, strict=True, dep
     # at validateDBMetadata lines 264-280 and the C reply parser.
     expected = ok(apiVersionErrors=Bag(errors), hasMoreErrors=IfPresent(False))
     return Step((*WIRE, "metadata.scope", "metadata.result"), {**body, "$db": "admin"}, expected)
+
+
+def oversized():
+    """Each half fits. A global reply cannot include all hundred index names."""
+    name = RepeatedText("a", 200000)
+    scopes = ("catalog_meta_large_a", "catalog_meta_large_b")
+    tracked = {db: [] for db in scopes}
+    steps = [check_metadata({})]
+    for i in range(100):
+        db, coll = scopes[i // 50], "items" + str(i)
+        tracked[db].append(db + "." + coll)
+        spec = {"key": {"p": 1}, "name": name, "sparse": True}
+        body = {"createIndexes": coll, "indexes": [spec], "$db": db}
+        reply = ok(numIndexesBefore=Number(1, True), numIndexesAfter=Number(2, True))
+        steps.append(Step((*WIRE, "metadata.large_index"), body, replace(reply, absent=(*reply.absent, "note"))))
+
+    error = Contains({"ns": Kind.NONEMPTY, "code": Number(323, True),
+                      "codeName": "APIStrictError", "errmsg": Kind.NONEMPTY})
+    for db in (None, *scopes):
+        body = {"validateDBMetadata": 1, "apiParameters": {"version": "1", "strict": True}}
+        if db:
+            body["db"] = db
+        entries = tuple(ns for key in scopes if db in (None, key) for ns in tracked[key])
+        findings = IndexFindings(entries, error, name, db is None)
+        reply = ok(apiVersionErrors=findings, hasMoreErrors=True if db is None else IfPresent(False))
+        steps.append(Step((*WIRE, "metadata.large_reply"), {**body, "$db": "admin"}, reply))
+    steps.append(check_metadata({}, strict=False))
+    return History("metadata_oversized", tuple(steps))
 
 
 def routed():

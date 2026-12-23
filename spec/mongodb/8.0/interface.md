@@ -6678,6 +6678,16 @@ and [C driver's command checker](https://github.com/mongodb/mongo-c-driver/blob/
 support the example. Use numeric one for command success. Evaluate
 `apiVersionErrors` independently of that flag.
 
+For the [response size limit](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/noPassthrough/validate_db_metadata_limits.js#L1-L23),
+build a sparse index in each of a hundred new collections split evenly
+across two databases. Each index name is 200,000 ASCII bytes long.
+Their names alone exceed 16 MiB. A global strict scan must set
+`hasMoreErrors` to true. Accept any nonempty proper subset of the
+affected namespaces, each at most once. Require APIStrictError and
+the index name in each finding. Scanning each database separately
+must return every finding in that database exactly once, with the
+flag absent or false. A subsequent non-strict scan must be clean.
+
 The [8.0 index restrictions](https://www.mongodb.com/docs/v8.0/reference/command/createIndexes/#stable-api)
 give three distinct tests. Strict clients cannot build a text index.
 A hint requiring an existing sparse index fails in strict mode and
@@ -9002,8 +9012,11 @@ must advertise a core set as names or keys in a single list or document.
 Its field name, per-command descriptors and exhaustiveness remain open.
 
 Run [hostInfo](https://www.mongodb.com/docs/v8.0/reference/command/hostInfo/)
-and getCmdLineOpts on admin. Validate system and OS field types, a
-nonempty argument list and a parsed options document. Host values
+and getCmdLineOpts on admin. On the pinned Linux deployment require
+the [OS name and version](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/hostinfo.js#L21-L33),
+an extra-information document and both memory fields with the
+[declared BSON widths](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/commands/generic_servers.idl#L59-L92).
+Require a nonempty argument list and a parsed options document. Host values
 and launch flags vary. The manual directs the caller to admin. The
 [release authorization tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/auth/lib/commands_lib.js#L5208-L5226)
 also exercise ordinary databases with the same privilege. On the
