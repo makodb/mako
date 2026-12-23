@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 
 from mongo80 import legacy_hello, shard_analysis
+from mongo80.terms import Bag, Bind, Contains, Elements, IfPresent, LastField, OneOf, OrderedDocument
 import matrix
 import release_idl
 import sources
@@ -63,11 +64,84 @@ def inputs(paths, requests, documented):
                 "status": status, "occurrences": len(hits), "outcomes": dict(sorted(results.items())),
                 "internal": all(f["privatePath"] for f in variants)}
         if hits:
-            item["example"] = next((w for s, w in hits if matrix.outcome(s.expect) == "ok"), hits[0][1])
+            successes = [w for s, w in hits if matrix.outcome(s.expect) == "ok"]
+            standard = [w for w in successes if type(w) is not dict or not w.get("internalHandshake")]
+            if successes and not standard:
+                item["internalHandshakeOnly"] = True
+            item["example"] = (standard or successes or [hits[0][1]])[0]
         yield item
 
 
-def crosswalk(plans, entries):
+PRESENT, SOMETIMES, ABSENT = "required", "conditional", "forbidden"
+
+
+def mention(pattern, segments):
+    """Only explicit field predicates. Never infer coverage from an open object or a fixed array size."""
+    if type(pattern) is IfPresent:
+        use = mention(pattern.pattern, segments)
+        return SOMETIMES if use == PRESENT else use
+    if type(pattern) is OneOf:
+        results = {mention(item, segments) for item in pattern.choices}
+        if len(results) == 1:
+            return results.pop()
+        return SOMETIMES if PRESENT in results or SOMETIMES in results else None
+    if type(pattern) is Bind:
+        return mention(pattern.kind, segments)
+    if not segments:
+        return PRESENT
+    if segments[0] == "[]":
+        if type(pattern) is Bag:
+            pattern = pattern.members
+        if type(pattern) is list:
+            members = {mention(item, segments[1:]) for item in pattern}
+            if PRESENT in members:
+                return PRESENT
+            if SOMETIMES in members:
+                return SOMETIMES
+            return ABSENT if members == {ABSENT} else None
+        if type(pattern) is Elements:
+            generic = mention(pattern.member, segments[1:])
+            specific = {mention(item, segments[1:]) for item in (pattern.first, pattern.some) if item is not None}
+            nonempty = bool(pattern.minimum or specific)
+            if PRESENT in specific or (nonempty and generic == PRESENT):
+                return PRESENT
+            if SOMETIMES in specific or generic in (PRESENT, SOMETIMES):
+                return SOMETIMES
+            return ABSENT if generic == ABSENT else None
+        return None
+    key = segments[0]
+    if type(pattern) is Contains and len(segments) == 1 and key in pattern.absent:
+        return ABSENT
+    if type(pattern) in (Contains, OrderedDocument, LastField):
+        pattern = pattern.fields
+    if type(pattern) is dict and key in pattern:
+        return mention(pattern[key], segments[1:])
+    return None
+
+
+def replies(paths, requests):
+    """A positive witness requires a field on every branch of a required successful response."""
+    by_path = defaultdict(list)
+    for path, item in paths:
+        by_path[path].append(item)
+    for path, variants in sorted(by_path.items()):
+        segments = tuple(path.replace("[]", ".[]").split("."))
+        counts, examples = Counter(), {}
+        for step, witness in requests:
+            use = mention(step.expect, segments)
+            if use:
+                kind = use if matrix.outcome(step.expect) == "ok" else "other"
+                counts[kind] += 1
+                examples.setdefault(kind, witness)
+        status = next((k for k in (PRESENT, SOMETIMES, ABSENT, "other") if counts[k]), "unmentioned")
+        row = {"path": path, "definitions": variants, "status": status, "occurrences": sum(counts.values()),
+               "observations": dict(sorted(counts.items())), "internal": all(f["privatePath"] for f in variants)}
+        if examples:
+            row["example"] = examples[status]
+        yield row
+
+
+def crosswalk(plans, entries, *, include_generic=True):
     rows = sources.rows("declarations")
     types = {r["symbol"]: r for r in rows if "command" not in r}
     records = {r["command"]: r for r in rows if "command" in r}
@@ -75,14 +149,26 @@ def crosswalk(plans, entries):
         raise ValueError("inconsistent command declaration inventory")
     requests = defaultdict(list)
     for plan in plans:
+        internal = set()
         for index, step in enumerate(plan.steps, 1):
             if "api" not in step.request and type(step) not in (legacy_hello.Greeting, shard_analysis.Analyze):
-                requests[step.command].append((step, {"history": plan.name, "step": index}))
+                if step.reopen_before:
+                    internal.clear()
+                socket = (type(step), step.on_member, getattr(step, "via", None))
+                if (step.command == "hello" and "internalClient" in step.request
+                        and matrix.outcome(step.expect) == "ok" and not step.start_before):
+                    internal.add(socket)
+                site = {"history": plan.name, "step": index, "profile": plan.profile}
+                if socket in internal and not step.start_before:
+                    site["internalHandshake"] = True
+                requests[step.command].append((step, site))
     counts, paths, generic, stable = Counter(), Counter(), Counter(), []
     generic_fields = types["GenericArguments"]
-    all_requests = [item for items in requests.values() for item in items]
+    all_requests = [item for items in requests.values() for item in items] if include_generic else []
     common = list(inputs(field_paths(generic_fields, types), all_requests, set()))
     generic.update(item["status"] for item in common)
+    response_counts = Counter()
+    common_replies = list(replies(field_paths(types["GenericReplyFields"], types), all_requests))
     api = {r["symbol"] for r in sources.rows("stable") if r["role"] == "dbcommand" and r["v1"]}
     for name, entry in entries.items():
         record = records[name]
@@ -102,10 +188,17 @@ def crosswalk(plans, entries):
             paths[item["status"]] += 1
             if item["internal"]:
                 paths["internal"] += 1
+            if item.get("internalHandshakeOnly"):
+                paths["internalHandshakeOnly"] += 1
             if not item["manualInput"]:
                 paths["outsideManualInputs"] += 1
-        entry["release"] = {"declaration": record, "inputs": items}
+        reply = record.get("reply")
+        fields = list(replies(field_paths(types[reply], types), requests[name])) if reply else []
+        response_counts.update(item["status"] for item in fields)
+        entry["release"] = {"declaration": record, "inputs": items, "replies": fields}
     return {"version": sources.ORIGINS["release"]["version"], "commands": dict(sorted(counts.items())),
             "apiDisagreement": sorted(stable), "types": dict(Counter(t["kind"] for t in types.values())),
             "inputs": dict(sorted(paths.items())), "generic": dict(sorted(generic.items())),
-            "genericInputs": common}
+            "genericInputs": common, "replies": dict(sorted(response_counts.items())),
+            "genericReplyCounts": dict(sorted(Counter(item["status"] for item in common_replies).items())),
+            "genericReplies": common_replies}

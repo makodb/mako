@@ -176,11 +176,25 @@ def markdown(report):
            f"{paths['absent']} have no example. {paths['internal']} paths are internal or ignored. "
            f"{paths['outsideManualInputs']} paths have no exact name match in the manual option and syntax "
            "ledgers. Neither path presence nor a successful envelope proves that the option took effect.")
+    yield (f"{paths.get('internalHandshakeOnly', 0)} successful command-specific paths require an "
+           "internal-client greeting in every positive witness. The detailed inventory marks these "
+           "separately from fields explicitly declared internal or ignored.")
     yield ""
     yield (f"Across generic request paths, {generic.get('success', 0)} have a required success, "
            f"{generic.get('other', 0)} have other inputs only and {generic.get('absent', 0)} are absent. "
            "Use `coverage --command NAME` for release fields, provenance, type expressions, "
            "counts and a named witness. Generic fields have a separate list in the detailed report.")
+    yield ""
+    for label, counts in (("command-specific", release["replies"]), ("generic", release["genericReplyCounts"])):
+        yield (f"Of {sum(counts.values())} {label} reply paths, {counts.get('required', 0)} are required "
+               f"on at least one successful response, {counts.get('conditional', 0)} have only conditional "
+               f"positive checks, {counts.get('forbidden', 0)} are checked for omission only on success, "
+               f"{counts.get('other', 0)} occur only on other outcomes and {counts.get('unmentioned', 0)} "
+               "lack explicit checks.")
+        yield ""
+    yield ("These counts track named predicates in primary OP_MSG replies. An optional field, a "
+           "possible alternative or an element of a possibly empty array gives no required-field "
+           "credit. Empty reply declarations impose no field obligations through this inventory.")
     if release["apiDisagreement"]:
         yield ("The command list and IDL differ on Stable API membership for " +
                ", ".join(f"`{n}`" for n in release["apiDisagreement"]) + ".")

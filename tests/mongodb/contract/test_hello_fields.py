@@ -1,0 +1,39 @@
+import unittest
+
+from mongo80 import hello_fields as greeting
+from mongo80.statistics import encoded_size
+from mongo80.terms import Long, Violation, check
+
+
+class InitialGreeting(unittest.TestCase):
+    def test_metadata_caps_are_bson_and_utf8_byte_limits(self):
+        plans = {p.name: p for p in greeting.histories()}
+        for size in range(511, 514):
+            for topology in ("standalone", "router"):
+                first, = plans["greeting_" + topology + "_" + str(size)].steps
+                self.assertEqual(encoded_size(first.request["client"]), size)
+                self.assertGreater(encoded_size(first.request), 512)
+                self.assertEqual(first.expect.fields.get("code") is not None, size == 513)
+        for name, size in (("at", 128), ("over", 129)):
+            request = plans["greeting_utf8_" + name].steps[0].request
+            app = request["client"]["application"]["name"]
+            self.assertEqual(len(app.encode("utf8")), size)
+            self.assertLess(len(app), 128)
+
+    def test_rejected_mutation_cannot_change_connection_or_advertised_name(self):
+        start, before, _, changed, continued, after = greeting.connection().steps
+        env = {}
+        result = {"ok": 1, "isWritablePrimary": True, "connectionId": Long(17), "maxWireVersion": 25}
+        check(start.expect, result, env)
+        with self.assertRaises(Violation):
+            check(continued.expect, {**result, "connectionId": Long(18)}, env)
+        check(continued.expect, result, env)
+        self.assertEqual(before, after)
+        original = start.request["client"]
+        row, = after.expect.fields["cursor"].fields["firstBatch"]
+        current = {"connectionId": 17, "appName": original["application"]["name"], "clientMetadata": original}
+        check(row, current, env)
+        for bad in ({"clientMetadata": changed.request["client"]}, {"appName": "replacement"},
+                    {"connectionId": 18}, {"clientMetadata": greeting.BASE}):
+            with self.assertRaises(Violation):
+                check(row, {**current, **bad}, env)

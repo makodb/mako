@@ -6,7 +6,7 @@ import contract
 import declaration_coverage as coverage
 import release_idl as idl
 import sources
-from mongo80.terms import fail, ok
+from mongo80.terms import Bag, Contains, Elements, IfPresent, Kind, Number, OneOf, fail, ok
 
 
 class Declarations(unittest.TestCase):
@@ -89,6 +89,49 @@ class Declarations(unittest.TestCase):
         self.assertEqual(missing["status"], "absent")
         self.assertNotIn("example", missing)
         self.assertFalse(coverage.present({"a": {"x": 1}}, "a[].x"))
+
+    def test_reply_paths_distinguish_alternatives_required_members_and_optional_arrays(self):
+        seg = ("cursor", "firstBatch", "[]", "value")
+        p = lambda x: ok(cursor=Contains({"firstBatch": x}))
+        row = Contains({"value": 1})
+        for data in ([row], Bag([row]), Elements(row, 1), Elements(row, first=row),
+                     Elements(Contains({}), some=row)):
+            self.assertEqual(coverage.mention(p(data), seg), "required")
+        for data in ([], [Contains({})], [Kind.DOCUMENT], {"value": 1}):
+            self.assertIsNone(coverage.mention(p(data), seg))
+        for data in ([IfPresent(row)], IfPresent([row]), [Contains({"value": IfPresent(1)})], Elements(row)):
+            self.assertEqual(coverage.mention(p(data), seg), "conditional")
+        self.assertEqual(coverage.mention(OneOf((p([row]), p([]))), seg), "conditional")
+        self.assertEqual(coverage.mention(OneOf((p([row]), p([{"value": 2}]))), seg), "required")
+
+    def test_positive_reply_credit_is_explicit_and_successful(self):
+        path = [(name, {"privatePath": False}) for name in ("a", "b", "c", "code", "missing")]
+        observations = [(SimpleNamespace(expect=fail(2)), "error"),
+                        (SimpleNamespace(expect=Contains({"ok": Number(1), "a": None, "b": IfPresent(1)},
+                                                         ("c",))), "positive")]
+        rows = list(coverage.replies(path, observations))
+        self.assertEqual([row["status"] for row in rows],
+                         ["required", "conditional", "forbidden", "other", "unmentioned"])
+        self.assertEqual(rows[0]["example"], "positive")
+        self.assertEqual(rows[3]["example"], "error")
+        self.assertNotIn("example", rows[-1])
+
+    def test_release_reply_crosswalk_keeps_unbound_and_empty_replies_explicit(self):
+        name = contract.coverage(command="find")["find"]["release"]
+        reply = {r["path"]: r for r in name["replies"]}
+        self.assertEqual(reply["cursor.ns"]["status"], "required")
+        self.assertEqual(reply["cursor.postBatchResumeToken"]["status"], "required")
+        self.assertIn("step", reply["cursor.firstBatch"]["example"])
+        self.assertNotIn("filter", reply)
+        for cmd in ("count", "serverStatus"):
+            self.assertEqual(contract.coverage(command=cmd)[cmd]["release"]["replies"], [])
+
+    def test_internal_sample_does_not_mark_the_router_connection(self):
+        inputs = contract.coverage(command="find")["find"]["release"]["inputs"]
+        fields = {r["path"]: r for r in inputs}
+        self.assertTrue(fields["sampleId"]["internalHandshakeOnly"])
+        self.assertEqual(fields["sampleId"]["example"]["profile"], "router")
+        self.assertNotIn("internalHandshakeOnly", fields["filter"])
 
     def test_raw_and_helper_key_paths_stay_separate(self):
         result = contract.coverage(command="analyzeShardKey")["analyzeShardKey"]

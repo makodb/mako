@@ -76,6 +76,7 @@ from mongo80 import status_options
 from mongo80 import identity_options
 from mongo80 import collection_management, index_conversion
 from mongo80 import restricted_admin
+from mongo80 import hello_fields
 from mongo80 import legacy_fields
 from mongo80 import scan_resume
 from mongo80 import empty_timestamps
@@ -2052,6 +2053,8 @@ def _suites():
     plans.extend(identity_wire)
     plans.extend(numbered_wire)
     plans.extend(restricted_admin_wire)
+    hello_fields_wire = list(hello_fields.histories())
+    plans.extend(hello_fields_wire)
     legacy_fields_wire = list(legacy_fields.histories())
     plans.extend(legacy_fields_wire)
     scan_resume_wire = list(scan_resume.histories())
@@ -2665,6 +2668,7 @@ def _suites():
             "identity-options": [*identity_options_wire, *identity_options_clients],
             "index-conversion": [*index_conversion_wire, *index_conversion_clients, converted_restart],
             "restricted-admin": [*restricted_admin_wire, *restricted_admin_clients],
+            hello_fields.SUITE: hello_fields_wire,
             legacy_fields.SUITE: legacy_fields_wire,
             scan_resume.SUITE: [*scan_resume_wire, scan_restart],
             empty_timestamps.SUITE: empty_timestamps_wire,
@@ -2839,7 +2843,7 @@ def coverage(details=False, command=None):
     plans = compile_plans("all") + [p for m in VOTER_CONTROLS for p in compile_plans(m.SUITE)]
     field_stats, entries = ledger.options(plans, command)
     if command is not None or details:
-        declarations = declaration_coverage.crosswalk(plans, entries)
+        declarations = declaration_coverage.crosswalk(plans, entries, include_generic=command is None)
     if command is not None:
         return entries
     operators = ledger.operator_sources(rulebook())

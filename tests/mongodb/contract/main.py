@@ -168,6 +168,7 @@ def command_line():
                                           "identity-options",
                                           "index-conversion",
                                           "restricted-admin",
+                                          "hello-fields",
                                           "legacy-fields",
                                           "scan-resume",
                                           "empty-timestamps",
