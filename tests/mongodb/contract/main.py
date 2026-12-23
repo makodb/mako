@@ -168,6 +168,7 @@ def command_line():
                                           "identity-options",
                                           "index-conversion",
                                           "restricted-admin",
+                                          "index-replies",
                                           "request-metadata",
                                           "hello-fields",
                                           "legacy-fields",

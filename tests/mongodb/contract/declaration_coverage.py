@@ -3,7 +3,7 @@
 from collections import Counter, defaultdict
 
 from mongo80 import legacy_hello, shard_analysis
-from mongo80.terms import Bag, Bind, Contains, Elements, IfPresent, LastField, OneOf, OrderedDocument
+from mongo80.terms import Bag, Bind, Contains, Elements, IfPresent, IndexSpecs, LastField, OneOf, OrderedDocument
 import matrix
 import release_idl
 import sources
@@ -87,6 +87,8 @@ def mention(pattern, segments):
         return SOMETIMES if PRESENT in results or SOMETIMES in results else None
     if type(pattern) is Bind:
         return mention(pattern.kind, segments)
+    if type(pattern) is IndexSpecs:
+        return mention(pattern.expected, segments)
     if not segments:
         return PRESENT
     if segments[0] == "[]":

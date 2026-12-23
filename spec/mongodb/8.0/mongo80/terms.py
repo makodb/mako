@@ -398,7 +398,8 @@ class RecordAt:
 @dataclass(frozen=True)
 class Bind:
     name: str
-    kind: "Kind | TimeFloor | WallFloor | NamespaceIn | Metric | Advanced | WriteNumber | DifferentFrom | RecordMean | RecordBatch | OneOf"
+    kind: ("Kind | TimeFloor | WallFloor | NamespaceIn | Metric | Advanced | WriteNumber | DifferentFrom "
+           "| RecordMean | RecordBatch | OneOf | Bag")
     fresh: bool = False
 
 
@@ -640,6 +641,13 @@ class SessionRows:
 class Bag:
     """Unordered array with multiplicity. Members must be ground patterns."""
     members: list
+
+
+@dataclass(frozen=True)
+class IndexSpecs:
+    """Ready index specs must also equal a previously checked plain listing."""
+    expected: Bag
+    previous: Ref
 
 
 @dataclass(frozen=True)
@@ -1227,6 +1235,13 @@ def _match(pattern, value, env, path):
             if trial != env:
                 raise Violation(f"{path} sample cannot bind a handle")
         return
+    elif type(pattern) is IndexSpecs:
+        _match(pattern.expected, value, env, path)
+        specs = resolve(pattern.previous, env)
+        if type(specs) is not list or not specs or any(type(s) is not dict for s in specs):
+            raise Violation(f"{path} missing prior index specifications")
+        return _match(Bag([Contains({"spec": s}, ("indexBuildInfo", "buildUUID")) for s in specs]),
+                      value, env, path)
     elif type(pattern) is Bag and type(value) is list:
         remaining = list(value)
         for member in pattern.members:
