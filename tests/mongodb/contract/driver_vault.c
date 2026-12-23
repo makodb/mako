@@ -10,10 +10,11 @@ static bool bypass;
 static mongoc_client_encryption_t *encryption;
 static mongoc_client_encryption_datakey_opts_t *datakey;
 static mongoc_client_encryption_encrypt_opts_t *encrypt_opts;
+static mongoc_client_encryption_encrypt_range_opts_t *range_opts;
 static mongoc_client_encryption_rewrap_many_datakey_result_t *rewrap;
 
 bool vault_closed(void) {
-    return !automatic && !options && !encryption && !datakey && !encrypt_opts && !rewrap;
+    return !automatic && !options && !encryption && !datakey && !encrypt_opts && !range_opts && !rewrap;
 }
 
 static bool local_name(const char *name) {
@@ -132,6 +133,38 @@ static bool key_command(const char *method, const bson_t *req, bson_t *out, bson
     return ok;
 }
 
+static int64_t long_argument(const bson_t *req, const char *name) {
+    bson_iter_t it;
+    if (!bson_iter_init_find(&it, req, name) || !BSON_ITER_HOLDS_INT64(&it)) exit(2);
+    return bson_iter_int64(&it);
+}
+
+static void range_option(const char *method, const bson_t *req) {
+    bson_iter_t it;
+    if (!range_opts) {
+        if (strcmp(method, "encrypt_range_opts_new")) exit(2);
+        range_opts = mongoc_client_encryption_encrypt_range_opts_new();
+        if (!range_opts) exit(2);
+    } else if (!strcmp(method, "encrypt_range_opts_set_sparsity")) {
+        mongoc_client_encryption_encrypt_range_opts_set_sparsity(range_opts, long_argument(req, "sparsity"));
+    } else if (!strcmp(method, "encrypt_range_opts_set_trim_factor")) {
+        mongoc_client_encryption_encrypt_range_opts_set_trim_factor(range_opts, integer(req, "trimFactor"));
+    } else if (!strcmp(method, "encrypt_range_opts_set_precision")) {
+        mongoc_client_encryption_encrypt_range_opts_set_precision(range_opts, integer(req, "precision"));
+    } else if (!strcmp(method, "encrypt_range_opts_set_min")) {
+        mongoc_client_encryption_encrypt_range_opts_set_min(range_opts, argument(&it, req, "min"));
+    } else if (!strcmp(method, "encrypt_range_opts_set_max")) {
+        mongoc_client_encryption_encrypt_range_opts_set_max(range_opts, argument(&it, req, "max"));
+    } else if (!strcmp(method, "encrypt_opts_set_range_opts")) {
+        mongoc_client_encryption_encrypt_opts_set_range_opts(encrypt_opts, range_opts);
+    } else if (!strcmp(method, "encrypt_range_opts_destroy")) {
+        mongoc_client_encryption_encrypt_range_opts_destroy(range_opts);
+        range_opts = NULL;
+    } else {
+        exit(2);
+    }
+}
+
 static bool explicit_operation(const char *method, const bson_t *req, bson_t *out, bson_error_t *error) {
     bson_iter_t it;
     bson_value_t value = {0};
@@ -145,6 +178,26 @@ static bool explicit_operation(const char *method, const bson_t *req, bson_t *ou
         return encrypt_opts != NULL;
     } else if (!encrypt_opts) {
         exit(2);
+    } else if (!strcmp(method, "encrypt_expression")) {
+        bson_t input, output;
+        subdoc(req, "expression", &input);
+        ok = mongoc_client_encryption_encrypt_expression(encryption, &input, encrypt_opts, &output, error);
+        if (ok) BSON_APPEND_DOCUMENT(out, "value", &output);
+        bson_destroy(&input);
+        bson_destroy(&output);
+        return ok;
+    } else if (range_opts || !strcmp(method, "encrypt_range_opts_new")) {
+        range_option(method, req);
+        return true;
+    } else if (!strcmp(method, "encrypt_opts_set_keyid")) {
+        mongoc_client_encryption_encrypt_opts_set_keyid(encrypt_opts, uuid(req, &it));
+        return true;
+    } else if (!strcmp(method, "encrypt_opts_set_contention_factor")) {
+        mongoc_client_encryption_encrypt_opts_set_contention_factor(encrypt_opts, long_argument(req, "contention"));
+        return true;
+    } else if (!strcmp(method, "encrypt_opts_set_query_type")) {
+        mongoc_client_encryption_encrypt_opts_set_query_type(encrypt_opts, text(req, "queryType"));
+        return true;
     } else if (!strcmp(method, "encrypt_opts_set_algorithm")) {
         mongoc_client_encryption_encrypt_opts_set_algorithm(encrypt_opts, text(req, "algorithm"));
         return true;

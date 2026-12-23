@@ -839,39 +839,58 @@ def cursor_reply(channel, index):
         raise MalformedReply(index, error) from error
 
 
-@contextmanager
 def live_cursor(binary, port, plan):
     """Submit one C call at a time. The caller verifies each reply before sending the next."""
     if not cursor_outage_client.between_calls(plan):
         raise ValueError("a registered interruption between C calls is required")
     uri = connection_string(port, plan, None)
     requests = list(inputs(plan))
+    return _live_calls(binary, uri, plan, requests.__getitem__)
+
+
+def live_encryption(binary, port, plan, bindings):
+    """Resolve only values already bound by a successful call in this history."""
+    from mongo80.terms import resolve
+    if type(plan) is not queryable.Program:
+        raise ValueError("a registered QE program is required")
+    uri = connection_string(port, plan, None)
+
+    def request(index):
+        return bsoncodec.encode(resolve(plan.steps[index].request, bindings))
+
+    return _live_calls(binary, uri, plan, request)
+
+
+@contextmanager
+def _live_calls(binary, uri, plan, request):
     wait = command_timeout(plan) + 25
     channel, peer = socket.socketpair()
     with channel, peer, tempfile.TemporaryFile() as errors, subprocess.Popen(
-            [binary, uri], env=build_driver.env(), stdin=peer, stdout=peer, stderr=errors) as child:
+            [binary, uri], env=adapter_env(binary), stdin=peer, stdout=peer, stderr=errors) as child:
         peer.close()
         channel.settimeout(wait)
         sent = 0
 
         def advance():
             nonlocal sent
-            if sent == len(requests):
+            if sent == len(plan.steps):
                 raise ValueError("unexpected extra C cursor call")
             step = plan.steps[sent]
-            channel.sendall(requests[sent])
+            channel.sendall(request(sent))
             sent += 1
             result = cursor_reply(channel, sent)
             return project_observations(plan, [step], [result])[0]
 
         try:
             yield advance
-            if sent != len(requests):
+            if sent != len(plan.steps):
                 raise ValueError("unfinished C cursor application")
             channel.shutdown(socket.SHUT_WR)
             if channel.recv(1):
                 raise ValueError("unexpected extra C cursor output")
             if child.wait(timeout=wait):
+                if type(plan) is queryable.Program:
+                    raise ValueError(f"QE adapter exited {child.returncode}")
                 errors.seek(0)
                 detail = errors.read(800).decode(errors="replace")
                 raise ValueError(f"C cursor application exited {child.returncode} {detail}")

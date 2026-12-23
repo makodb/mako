@@ -1768,4 +1768,43 @@ the key vault. Check that lookup in the live trace, and project the four
 published events using the pinned C test runner's rule for that lookup.
 Failure reports withhold payloads.
 
+### Range queries
+
+The [range model](mongo80/qe_range.py) uses an ordered domain for date,
+int32, int64, double and Decimal128. Double and decimal each have both a
+bounded precision-two configuration and an unbounded configuration.
+The predicate evaluator computes rows, cardinality and errors from the
+input positions. The [source comparison](../../../tests/mongodb/contract/published_qe_range.py)
+reconstructs the seven complete automatic suites including their
+requirements, initial documents, operations and assertions. The
+unbounded Decimal128 suite is restricted to a replica set.
+
+In the [conditional contracts](inventory/conditional.jsonl),
+`requires` describes the unavailable operation and `explicitHistory`
+identifies a separate [C driver program](mongo80/qe_explicit.py).
+An explicit `results` check evaluates the same read. A `singleton`
+check lowers equality or single-value membership to a closed interval
+on this scalar domain. A `reject` check requires a local encryption
+error and no value or database command. Automatic error text remains
+a source obligation. Schema-specific wrong-type cases without an
+explicit counterpart have no such link. All automatic cases remain
+gated in the published assertion counts.
+
+Each live application receives only values already checked and bound
+by an earlier public API call in the same process. Both bound operands
+of an interval and every encrypted insert are checked again in the
+actual command events. The unencrypted client owns the explicit API.
+The application independently selects its decryption key under majority
+read concern. Read-only scenarios sharing the same initial pair run in
+one history. The separate pair at the configured limits and all final
+readbacks are checked in identifier order.
+
+[Prose examples](mongo80/qe_prose.py) also exercise the C suite's
+eight cases on the same private namespace, with its published key,
+schemas, positional IDs, typed values, operators and type exclusions.
+These cover a direct round trip, both endpoints, open intervals,
+an aggregate expression in `$expr`, and invalid inputs. The
+Decimal128 values use exponent zero as constructed by the C test,
+while its schema bounds use a trailing zero.
+
 For the current milestone record see [progress](progress.md).

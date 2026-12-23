@@ -330,6 +330,12 @@ def execute(target, plans, deployment, report, adapter):
                 check(step.expect, pool_target.observe(port, plan), env, "pool")
                 passed.update(step.rules)
                 report["passedSteps"] += 1
+            elif type(plan) is queryable.Program:
+                native = adapter.driver if isinstance(adapter, Adapters) else adapter
+                with driver.live_encryption(native, deployment.port, plan, env) as advance:
+                    for index, step in enumerate(plan.steps, 1):
+                        check_public_result(plan, index, step, advance(), env, report, passed)
+                        report["passedSteps"] += 1
             elif type(plan) is cursor_outage_client.Program:
                 native = adapter.driver if isinstance(adapter, Adapters) else adapter
                 for port, segment in cursor_clients(plan, deployment):

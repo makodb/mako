@@ -1168,6 +1168,9 @@ def inventory(offline, write):
         runner_skips.summarize(unified_rows, skips)
         import obligations
         obligations.summarize(unified_rows, sites)
+        import conditional
+        conditional_cases = list(conditional.models(qe_inputs, root))
+        conditional.summarize(unified_rows, sites, conditional_cases, qe_inputs)
         import published_uri
         import release_idl
         if (root / "VERSION_CURRENT").read_text().strip() != C_DRIVER["version"]:
@@ -1191,6 +1194,7 @@ def inventory(offline, write):
                    "runner_skips": skips,
                    "vault_keys": vault_inputs,
                    "qe_inputs": qe_inputs,
+                   "conditional": conditional_cases,
                    "runner_crud": runner_crud,
                    "collection_batches": batch_inputs,
                    "bulk_failures": bulk_error_inputs,
@@ -1275,6 +1279,7 @@ def summary():
     import unified
     import obligations
     import runner_skips
+    import conditional
 
     verify_inventory()
     files = manifest()
@@ -1318,6 +1323,7 @@ def summary():
         "unifiedCases": unified.summarize(suites, programs),
         "runnerSkips": runner_skips.summarize(programs, rows("runner_skips")),
         "assertions": obligations.summarize(programs, rows("assertions")),
+        "conditional": conditional.summarize(programs, rows("assertions"), rows("conditional"), rows("qe_inputs")),
         "upstreamCases": sum(s["tests"] for s in suites),
         "searchIndexExamples": len(rows("search_indexes")),
         "timeSeriesExamples": len(rows("time_series")),

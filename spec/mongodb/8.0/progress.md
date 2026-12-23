@@ -7995,6 +7995,27 @@ queryable histories and 645/645 in the 78 key vault histories, including
 the fresh replica setups. The published index now has 6,303 mapped
 sites. Automatic query analysis is a separate prerequisite.
 
+### Range queries and conditional contracts
+
+Contract `d3e95b5a42cc443d` freezes 5,153 histories. All 1,986
+offline checks, both hash seeds and the source comparison passed.
+MongoDB 8.0.38 passed 1,338/1,338 steps in the 40 Queryable
+Encryption histories and 645/645 in the 78 key vault histories.
+Each count includes the fresh replica setup for every application.
+
+The independent [conditional contracts](inventory/conditional.jsonl)
+model 453 sites in all 159 published range correctness cases. Explicit
+operations check 92 result cases, 28 singleton intervals and 30
+rejections separately. Nine cases require the automatic analyzer for
+schema-specific type errors. The published cases retain their original
+gate. A further 216 conditional cases still need source models.
+
+The seven [C prose programs](mongo80/qe_prose.py) check all applicable
+examples across date, int, long, double and decimal, including both
+precision modes. Neither the live server nor a recorded ciphertext can
+supply an expected value. The runner submits the next call only after
+checking all handles returned by the current call.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

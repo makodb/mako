@@ -1419,7 +1419,7 @@ def validate(plans, rules, layer="wire"):
             from mongo80.terms import same_pattern
             if layer != "client" or not any(same_pattern(plan, p) for p in oidc.histories()):
                 raise ValueError("invalid OIDC peer program")
-        if (plan.profile in replica.VAULT_PROFILES or isinstance(plan, key_vault.Program)
+        if not qe and (plan.profile in replica.VAULT_PROFILES or isinstance(plan, key_vault.Program)
                 or any("client.vault_control" in s.rules for s in plan.steps)
                 or layer == "client" and any("vault" in s.request or s.request["api"].startswith(key_vault.PREFIX)
                                               for s in plan.steps)):

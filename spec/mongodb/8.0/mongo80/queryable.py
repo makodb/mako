@@ -156,4 +156,5 @@ def applies(plan):
 
 
 def histories(inputs):
-    return [bypass(inputs)]
+    from . import qe_explicit, qe_prose
+    return [bypass(inputs), *qe_explicit.histories(inputs), *qe_prose.histories(inputs)]

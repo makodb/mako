@@ -1,0 +1,62 @@
+"""Authored contracts for conditional cases without a matching runtime.
+
+Keep this inventory independent of the runner's history and verdict tables.
+A separately executable projection of the same semantics is never a pass
+for the original automatic operation.
+"""
+
+from collections import Counter
+import json
+
+import published_qe_range
+
+
+def models(inputs, root=None):
+    yield from published_qe_range.cases(inputs, root)
+
+
+def key(row):
+    return row["suite"], row["testIndex"]
+
+
+def identical(x, y):
+    return json.dumps(x, sort_keys=True) == json.dumps(y, sort_keys=True)
+
+
+def operation_sites(item):
+    for j, operation in enumerate(item["operations"]):
+        path = f"/tests/{item['testIndex']}/operations/{j}"
+        kind = "success"
+        if "expectResult" in operation:
+            kind = "result"
+            path += "/expectResult"
+        if "expectError" in operation:
+            kind = "error"
+            path += "/expectError"
+        yield {"kind": kind, "path": path, "subject": operation["name"], "status": "gated"}
+
+
+def summarize(programs, assertions, cases, inputs):
+    existing = {key(row): (row, entry) for row, entry in zip(programs, assertions, strict=True)
+                if row["gate"] == "conditional" and "history" not in row}
+    if not identical(cases, list(models(inputs))):
+        raise ValueError("conditional contracts disagree with the model")
+    pending = set(existing)
+    kinds = Counter()
+    explicit = Counter()
+    for item in cases:
+        location = key(item)
+        if location not in pending:
+            raise ValueError("conditional contract requires a unique gated source")
+        pending.remove(location)
+        row, entry = existing[location]
+        if (key(entry) != location or row.get("ordinary") != [] or row.get("testRequirements") is not None
+                or not identical(row["fileRequirements"], item["fileRequirements"])
+                or row["operations"] != [op["name"] for op in item["operations"]]
+                or not identical(entry["sites"], list(operation_sites(item)))):
+            raise ValueError("changed conditional requirements or assertions")
+        kinds.update(s["kind"] for s in entry["sites"])
+        if "explicitHistory" in item:
+            explicit[item["explicitCheck"]] += 1
+    return {"cases": len(cases), "sites": sum(kinds.values()), "byKind": dict(sorted(kinds.items())),
+            "explicit": dict(sorted(explicit.items())), "remaining": len(pending)}

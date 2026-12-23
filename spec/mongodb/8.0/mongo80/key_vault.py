@@ -109,16 +109,18 @@ def seed(keys):
 
 
 def setup(keys, master, *, provider="local", extra=(), additional=None):
+    return seed(keys) + initialize(master, provider=provider, extra=extra, additional=additional)
+
+
+def initialize(master, *, provider="local", extra=(), additional=None):
     providers = {provider: {"key": master}, **(additional or {})}
     require(set(providers) <= {"local", "local:name1", "local:name2"}
             and all(set(opts) == {"key"} and Kind.BINARY.accepts(opts["key"])
                     and len(opts["key"].data) == 96 for opts in providers.values()), "local providers only")
-    steps = seed(keys)
-    steps.extend([call("opts_new"), call("opts_set_keyvault_client"),
-                  call("opts_set_keyvault_namespace", database=DB, collection=COLL),
-                  call("opts_set_kms_providers", providers=providers),
-                  *extra, call("new"), call("opts_destroy")])
-    return steps
+    return [call("opts_new"), call("opts_set_keyvault_client"),
+            call("opts_set_keyvault_namespace", database=DB, collection=COLL),
+            call("opts_set_kms_providers", providers=providers),
+            *extra, call("new"), call("opts_destroy")]
 
 
 def readback(cmd, rows):

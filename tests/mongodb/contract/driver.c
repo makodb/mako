@@ -1172,7 +1172,8 @@ int main(int argc, char **argv) {
             BSON_APPEND_BOOL(&result, "loggedError", logged_error);
 #ifdef MONGODB_ENCRYPTION_ADAPTER
         } else if (bson_has_field(req, "vault") || bson_has_field(req, "queryable")) {
-            if (pooled || actor != actors || actor->session) return 2;
+            if (pooled || actor->session || (actor != actors && (actor != actors + 1 ||
+                !bson_has_field(req, "vault") || bson_has_field(req, "queryable")))) return 2;
             invoke_vault(actor->client, req, &result);
 #endif
         } else if (bson_has_field(req, "bulkHandle")) {
