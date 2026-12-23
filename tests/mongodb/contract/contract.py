@@ -76,6 +76,7 @@ from mongo80 import status_options
 from mongo80 import identity_options
 from mongo80 import collection_management, index_conversion
 from mongo80 import restricted_admin
+from mongo80 import command_aliases
 from mongo80 import applier_tasks
 from mongo80 import migration_fields
 from mongo80 import retry_receipts
@@ -521,6 +522,7 @@ def replica_restarts():
 def cluster_maintenance():
     return (routing_admin.registration(), routing_admin.dedicated(), owners.bootstrap(),
             migration_fields.destination(),
+            command_aliases.remove(),
             owners.drain(), owners.drain(paused=True), *dedicated.histories(), *dedicated.recovery(),
             *dedicated_load.histories(), *dedicated_load.recovery(),
             *dedicated_ranges.histories(), *dedicated_ranges.recovery(),
@@ -549,6 +551,7 @@ def paired_schedules(layer):
                 *partition_pause.histories(), partition_pause.recovery(),
                 *partition_cleanup.histories(),
                 *migration_fields.paired(),
+                *command_aliases.paired(),
                 applier_tasks.moving(), applier_tasks.movement(),
                 *partition_admission.histories(), partition_admission.recovery(),
                 *partition_indexes.histories(), partition_indexes.recovery(),
@@ -888,6 +891,13 @@ def validate(plans, rules, layer="wire"):
             if plan not in router_recoveries():
                 raise ValueError(f"invalid router recovery schedule in {plan.name}")
         database_helpers = layer == "client" and database_api.authorized(plan)
+        if layer == "wire" and (plan.name.startswith("alias_") or any(
+                type(s) is command_aliases.Alias or next(iter(s.request), None) in command_aliases.NAMES
+                for s in plan.steps)):
+            from contract_export import canonical, term
+            expected = next((p for p in command_aliases.histories() if p.name == plan.name), None)
+            if expected is None or canonical(term(plan)) != canonical(term(expected)):
+                raise ValueError(f"invalid command alias in {plan.name}")
         if plan.name.startswith("prepared_") or any(
                 s.command == prepared.SETUP or any(key.startswith("prepared.") for key in s.rules)
                 for s in plan.steps):
@@ -2084,6 +2094,8 @@ def _suites():
     plans.extend(identity_wire)
     plans.extend(numbered_wire)
     plans.extend(restricted_admin_wire)
+    command_aliases_wire = list(command_aliases.histories())
+    plans.extend(command_aliases_wire)
     applier_tasks_wire = list(applier_tasks.histories())
     plans.extend(applier_tasks_wire)
     migration_fields_wire = list(migration_fields.histories())
@@ -2717,6 +2729,7 @@ def _suites():
             "identity-options": [*identity_options_wire, *identity_options_clients],
             "index-conversion": [*index_conversion_wire, *index_conversion_clients, converted_restart],
             "restricted-admin": [*restricted_admin_wire, *restricted_admin_clients],
+            command_aliases.SUITE: command_aliases_wire,
             applier_tasks.SUITE: applier_tasks_wire,
             migration_fields.SUITE: migration_fields_wire,
             retry_receipts.SUITE: retry_receipts_wire,

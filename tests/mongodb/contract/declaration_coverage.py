@@ -2,7 +2,7 @@
 
 from collections import Counter, defaultdict
 
-from mongo80 import legacy_hello, prepared, shard_analysis
+from mongo80 import command_aliases, legacy_hello, prepared, shard_analysis
 from mongo80.terms import Bag, Bind, Contains, Elements, IfPresent, IndexSpecs, LastField, OneOf, OrderedDocument
 import matrix
 import release_idl
@@ -166,6 +166,7 @@ def crosswalk(plans, entries, *, include_generic=True):
                     site["internalHandshake"] = True
                 requests[step.command].append((step, site))
     counts, paths, generic, stable = Counter(), Counter(), Counter(), []
+    aliases = {}
     generic_fields = types["GenericArguments"]
     all_requests = [item for items in requests.values() for item in items] if include_generic else []
     common = list(inputs(field_paths(generic_fields, types), all_requests, set()))
@@ -178,6 +179,14 @@ def crosswalk(plans, entries, *, include_generic=True):
         counts[record["kind"]] += 1
         if record.get("alias"):
             counts["aliases"] += 1
+        spelling = record.get("alias") or ("shardcollection" if name == "shardCollection" else None)
+        if spelling:
+            if command_aliases.NAMES.get(spelling) != name:
+                raise ValueError(f"command alias changed for {name}")
+            witnesses = [site for s, site in requests[name] if type(s) is command_aliases.Alias
+                         and next(iter(s.request)) == spelling and matrix.outcome(s.expect) == "ok"]
+            aliases[spelling] = {"command": name, "source": "alias" if record.get("alias") else "request",
+                                 "success": witnesses}
         if record.get("reply"):
             counts["replies"] += 1
         if "apiVersion" in record and (record["apiVersion"] == "1") != (name in api):
@@ -204,4 +213,4 @@ def crosswalk(plans, entries, *, include_generic=True):
             "inputs": dict(sorted(paths.items())), "generic": dict(sorted(generic.items())),
             "genericInputs": common, "replies": dict(sorted(response_counts.items())),
             "genericReplyCounts": dict(sorted(Counter(item["status"] for item in common_replies).items())),
-            "genericReplies": common_replies}
+            "genericReplies": common_replies, "aliases": aliases}

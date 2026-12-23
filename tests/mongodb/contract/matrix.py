@@ -173,6 +173,11 @@ def markdown(report):
            "[inventory](inventory/declarations.jsonl) also identifies "
            f"{forms['aliases']} command aliases, {forms['replies']} reply bindings, "
            f"{types['structs']} structures, {types['enums']} enumerations and {types['types']} types.")
+    literals = release["aliases"]
+    yield (f"Across those aliases and the deprecated shardcollection request name, "
+           f"{sum(bool(a['success']) for a in literals.values())} of {len(literals)} spellings occur as "
+           "the literal first BSON key in requests requiring success. Each request counts once under "
+           "the corresponding canonical command.")
     yield ""
     yield (f"Of the command-specific input paths, {paths['success']} occur in a raw request requiring "
            f"a successful command envelope, {paths['other']} occur only in other requests and "
