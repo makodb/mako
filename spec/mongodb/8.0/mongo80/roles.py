@@ -114,6 +114,18 @@ class Roles:
             absent.extend(["authenticationRestrictions", "inheritedAuthenticationRestrictions"])
         return Contains(info, tuple(absent))
 
+    def fragment(self, selector):
+        # This release spelling describes a hypothetical user. It must
+        # not create an account or grant a role to an existing subject.
+        selected = self.names(selector if type(selector) is list else [selector])
+        require(selected, "specific role selection")
+        inherited = self.ancestors(selected)
+        result = Contains({"roles": Bag([self.ref(k) for k in selected]),
+                           "inheritedRoles": Bag([self.ref(k) for k in sorted(inherited)]),
+                           "inheritedPrivileges": self.effective(inherited)})
+        self.add("role.fragment", {"rolesInfo": selector, "showPrivileges": "asUserFragment"},
+                 ok(userFragment=result))
+
     def info(self, selector=1, **opts):
         flags = ("showBuiltinRoles", "showPrivileges", "showAuthenticationRestrictions")
         fields(opts, [], flags)

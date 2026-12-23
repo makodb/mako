@@ -13,6 +13,20 @@ def entry(step, name):
 
 
 class RoleTests(unittest.TestCase):
+    def test_fragment_resolves_every_path_after_revocation(self):
+        views = [step.expect.fields["userFragment"].fields for step in role_cases.fragments().steps
+                 if step.command == "rolesInfo" and "role.fragment" in step.rules]
+        self.assertEqual(len(views), 4)
+        first, both, single, again = views
+        self.assertEqual({r["role"] for r in both["roles"].members}, {"edit", "report"})
+        self.assertEqual({r["role"] for r in both["inheritedRoles"].members}, {"base", "edit", "report"})
+        self.assertEqual(both["inheritedPrivileges"], again["inheritedPrivileges"])
+        self.assertIn(("items", "find"), first["inheritedPrivileges"].grants)
+        self.assertNotIn(("items", "find"), single["inheritedPrivileges"].grants)
+        self.assertIn(("items", "find"), again["inheritedPrivileges"].grants)
+        with self.assertRaises(Violation):
+            check(both["inheritedRoles"], both["roles"].members, {})
+
     def test_privilege_sets_allow_grouping_but_not_expansion(self):
         r = Roles("relations")
         actions = Privileges(r.database, (("items", "find"), ("items", "update")))

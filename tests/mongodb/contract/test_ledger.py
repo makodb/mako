@@ -21,6 +21,7 @@ class LedgerTests(unittest.TestCase):
                 ("shutdown", "shutdown", [1], [True, 0, 1.0]),
                 ("cloneCollectionAsCapped", "size", [1024], [True, {}]),
                 ("drop", "writeConcern", [{"w": 1}], ["majority"]),
+                ("rolesInfo", "showPrivileges", [False, True, "asUserFragment"], ["true", "AsUserFragment", 1]),
                 ("replSetReconfig", "maxTimeMS", [4000], [True, 0.5])):
             [row] = [f for f in rows[name]["fields"] if f["path"] == path and f["role"] in ("option", "argument")]
             self.assertIn(row["typeRule"], contract.rulebook())

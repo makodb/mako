@@ -15,6 +15,22 @@ import transport
 
 
 class CertificateUserTests(unittest.TestCase):
+    def test_first_command_and_effective_role_on_the_same_connection(self):
+        for named in (False, True):
+            greeting, status, *rest = cert.speculative(named).steps
+            self.assertEqual(greeting.request["speculativeAuthenticate"], cert.login(named))
+            self.assertNotIn("authenticate", [step.command for step in rest])
+            with self.assertRaises(Violation):
+                check(greeting.expect, {"ok": 1., "isWritablePrimary": True}, {})
+            grants = status.expect.fields["authInfo"].fields["authenticatedUserPrivileges"]
+            allowed = {"resource": {"db": cert.DATABASE, "collection": ""}, "actions": ["find"]}
+            check(grants, [allowed], {})
+            for invalid in ([{**allowed, "actions": ["listCollections"]}],
+                            [allowed, {**allowed, "resource": {"cluster": True}}],
+                            [{**allowed, "resource": {"db": "other", "collection": ""}}], []):
+                with self.assertRaises(Violation):
+                    check(grants, invalid, {})
+
     def test_settings_start_without_client_leaf_and_with_unrelated_trust(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -118,7 +134,7 @@ class CertificateUserTests(unittest.TestCase):
             [(profile, group)] = list(run.deployments(run.selected("x509", case)))
             self.assertEqual(profile, replica.X509)
             self.assertEqual(group[0], cert.registration())
-            self.assertEqual(len(group), 12 if case is None else 1 if case == cert.SETUP else 2)
+            self.assertEqual(len(group), 14 if case is None else 1 if case == cert.SETUP else 2)
         for plan, explicit in zip(wire[:2], (False, True), strict=True):
             identity = plan.steps[1]
             self.assertEqual("user" in identity.request, explicit)

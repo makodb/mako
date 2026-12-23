@@ -93,7 +93,23 @@ def inventory():
     return r.finish()
 
 
+def fragments():
+    r = Roles("fragment")
+    r.write("createRole", "base", roles=[], privileges=[r.resource("items", "find")])
+    r.write("createRole", "edit", roles=["base"], privileges=[r.resource("items", "update")])
+    r.write("createRole", "report", roles=["base"], privileges=[r.resource("orders", "find")])
+    r.fragment("edit")
+    r.fragment([r.ref("edit"), "report"])
+    r.write("revokeRolesFromRole", "edit", roles=["base"])
+    r.fragment(r.ref("edit"))
+    r.fragment(["report", "edit"])
+    r.write("dropAllRolesFromDatabase", 1)
+    r.info()
+    return r.finish()
+
+
 def histories():
+    yield fragments()
     yield permissions()
     yield graph(Roles("inheritance"))
     yield restrictions()

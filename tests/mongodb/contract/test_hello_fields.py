@@ -20,6 +20,16 @@ class InitialGreeting(unittest.TestCase):
             self.assertEqual(len(app.encode("utf8")), size)
             self.assertLess(len(app), 128)
 
+    def test_descriptor_must_survive_rejection_and_disappear_when_cleared(self):
+        steps = greeting.descriptor().steps
+        self.assertEqual(steps[2], steps[4])
+        self.assertEqual(steps[2], steps[6])
+        self.assertEqual(steps[0], steps[-1])
+        with self.assertRaises(Violation):
+            check(steps[4].expect, {"ok": 1.}, {})
+        with self.assertRaises(Violation):
+            check(steps[-1].expect, {"ok": 1., "automationServiceDescriptor": ""}, {})
+
     def test_rejected_mutation_cannot_change_connection_or_advertised_name(self):
         start, before, _, changed, continued, after = greeting.connection().steps
         env = {}

@@ -6,7 +6,7 @@ from . import replica, selection_logs
 from .client import Call, ClientHistory
 from .logout import anonymous
 from .secure import Access, OPEN
-from .terms import Contains, History, Kind, Long, Step, fail, ok, require
+from .terms import Contains, Elements, History, Kind, Long, Step, fail, ok, require
 
 SETUP = "driver-x509_register"
 WITHOUT_LEAF = "x509_missing_certificate"
@@ -47,6 +47,31 @@ def login(named=False):
     return {"authenticate": 1, "mechanism": MECHANISM, **({"user": SUBJECT} if named else {})}
 
 
+def privileges():
+    identity = authenticated().fields["authInfo"].fields
+    # The subject has just the local read role. In particular, no
+    # cluster-wide privilege may stand in for its database-wide find.
+    excluded = ("anyResource", "cluster", "system_buckets")
+    resource = Contains({"db": DATABASE, "collection": Kind.STRING}, excluded)
+    entry = Contains({"resource": resource, "actions": Elements(Kind.NONEMPTY, minimum=1)})
+    read = Contains({"resource": Contains({"db": DATABASE, "collection": ""}, excluded),
+                     "actions": Elements(Kind.NONEMPTY, some="find")})
+    grants = Elements(entry, minimum=1, some=read)
+    return ok(authInfo=Contains({**identity, "authenticatedUserPrivileges": grants}))
+
+
+def speculative(named):
+    handshake = {"hello": 1, "speculativeAuthenticate": login(named)}
+    complete = Contains({"dbname": EXTERNAL, "user": SUBJECT}, ("ok",))
+    hello = step("x509.speculative", "admin", handshake,
+                 ok(isWritablePrimary=True, speculativeAuthenticate=complete))
+    inspect = step("x509.grants", "admin", {**STATUS, "showPrivileges": True}, privileges())
+    steps = (hello, inspect, step("x509.read", DATABASE, READ, empty()),
+             step("x509.identity", EXTERNAL, {"logout": 1}, ok()),
+             step("x509.identity", "admin", STATUS, anonymous()), step("x509.read", DATABASE, READ, fail(13)))
+    return History("x509_speculative_" + ("named" if named else "inferred"), steps, replica.X509)
+
+
 def histories():
     before = step("x509.identity", "admin", STATUS, anonymous())
     read = step("x509.read", DATABASE, READ, empty())
@@ -58,6 +83,8 @@ def histories():
                  step("x509.identity", EXTERNAL, {"logout": 1}, ok()), before,
                  step("x509.read", DATABASE, READ, fail(13)))
         yield History(title, steps, replica.X509)
+    yield speculative(False)
+    yield speculative(True)
     denied = step("x509.absent", EXTERNAL, login(), fail())
     yield History(WITHOUT_LEAF, (before, denied, before), replica.X509)
 

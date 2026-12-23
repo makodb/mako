@@ -50,8 +50,27 @@ def connection():
     return History("greeting_once", steps)
 
 
+def descriptor():
+    def change(value, result):
+        return admin("greeting.service", {"setParameter": 1, "automationServiceDescriptor": value}, result)
+
+    def read(value=None):
+        result = (ok(automationServiceDescriptor=value) if value else
+                  Contains(ok().fields, (*ok().absent, "automationServiceDescriptor")))
+        return admin("greeting.service", {"hello": 1}, result)
+
+    label = "discovery"
+    maximum = "s" * 64
+    return History("greeting_service", (read(), change(label, ok()), read(label),
+                                       change(1, fail(14)), read(label),
+                                       change(maximum + "s", fail(15)), read(label),
+                                       change(maximum, ok(was=label)), read(maximum),
+                                       change("", ok(was=maximum)), read()))
+
+
 def histories():
     yield connection()
+    yield descriptor()
     yield first("minimal", BASE)
     yield first("extension", {**BASE, "custom": {"nested": 1}})
     for name, value in (("ascii", "a" * 128), ("utf8", "月" * 42 + "é")):

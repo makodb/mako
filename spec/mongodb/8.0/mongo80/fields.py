@@ -103,6 +103,7 @@ REFINEMENTS = {
     ("reIndex", 74, "reIndex", None): ("string", "maint.rebuild"),
     ("replSetReconfig", 66, "force", None): ("boolean", "topology.reconfigure"),
     ("replSetReconfig", 78, "maxTimeMS", None): ("integer", "topology.reconfigure"),
+    ("rolesInfo", 88, "showPrivileges", "boolean"): ("boolean or asUserFragment", "role.fragment"),
     ("shutdown", 61, "shutdown", None): ("integer one", "stop.clean"),
     ("shutdown", 67, "force", None): ("boolean", "stop.options"),
     ("shutdown", 80, "timeoutSecs", None): ("integer", "stop.options"),
@@ -249,6 +250,8 @@ def compatible(label, value):
         return value is None
     if label == "double":
         return type(value) is float
+    if label == "boolean or asUserFragment":
+        return type(value) is bool or (type(value) is str and value == "asUserFragment")
     if label in ("boolean", "bool"):
         return type(value) is bool
     if label in ("integer", "int"):
