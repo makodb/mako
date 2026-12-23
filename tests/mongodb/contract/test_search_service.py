@@ -53,3 +53,23 @@ class SearchService(unittest.TestCase):
         for plan in (bad, replace(self.plan, profile="standalone")):
             with self.assertRaisesRegex(ValueError, "invalid search peer"):
                 contract.validate([plan], contract.rulebook())
+
+    def test_remote_cursor_requires_the_correct_continuation(self):
+        query = search.text().steps[3]
+        initial = {"search": search.COLL, "query": search.QUERY,
+                   "collectionUUID": self.env["collection"], "$db": query.request["$db"]}
+        script = search_target.Script()
+        with self.assertRaisesRegex(Violation, "getMore"):
+            with script.exchange(query, self.env):
+                first = script.respond(initial)
+                script.respond({"getMore": first["cursor"]["id"] + 1, "collection": search.COLL,
+                                "$db": initial["$db"]})
+
+    def test_service_score_is_not_a_local_field_and_empty_storage_is_a_result(self):
+        stored = search.stored().steps[-1]
+        batch = stored.expect.fields["cursor"].fields["firstBatch"]
+        self.assertEqual(batch[-1], {"score": 0.125})
+        for mistake in (batch[:-1], [search.DOCS[0], *batch[1:]],
+                        [{**batch[0], "$searchScore": 0.875}, *batch[1:]]):
+            with self.assertRaises(Violation):
+                check(batch, mistake, {})

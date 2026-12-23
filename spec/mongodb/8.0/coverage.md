@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `b8b503bfe4af4b7f`. Regenerate with `coverage --matrix`.
+Snapshot `0c5ddcea57912d16`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 153 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -49,11 +49,11 @@ Standalone uses defaults. Configured uses explicit startup settings. Log-rename 
 | router | 323 | 0 | 2312 | 11 | 0 | 0 | 421 | 24 | 196 | 0 |
 | sampled-queries | 4 | 0 | 42 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | sampling | 3 | 0 | 35 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| search-peer | 4 | 0 | 31 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| search-peer | 9 | 0 | 68 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | secure | 19 | 0 | 30 | 0 | 0 | 0 | 210 | 0 | 170 | 0 |
 | secure-replica | 29 | 0 | 2 | 0 | 0 | 0 | 793 | 0 | 546 | 0 |
 | session-store | 10 | 1 | 44 | 0 | 0 | 0 | 36 | 0 | 16 | 0 |
-| standalone | 2087 | 29 | 7845 | 0 | 6 | 1 | 8303 | 3230 | 3899 | 0 |
+| standalone | 2089 | 29 | 7845 | 0 | 6 | 1 | 8309 | 3230 | 3905 | 0 |
 | tls-files | 4 | 0 | 22 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | two-routers | 76 | 0 | 68 | 0 | 0 | 0 | 925 | 86 | 395 | 0 |
 | two-shard-routers | 7 | 0 | 22 | 0 | 0 | 0 | 228 | 0 | 102 | 0 |
@@ -156,14 +156,14 @@ No separate review predicates are registered.
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `wire.balance_probe` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 |
 | `wire.batch_size` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 |
-| `wire.body` | 33 | 12 | 18 | 30 | 38 | 12 | 0 | 8 | 6 | 19 | 9 | 43 | 3357 | 15 | 2323 | 42 | 35 | 31 | 30 | 2 | 44 | 7845 | 22 | 68 | 22 | 8951 | 218 |
+| `wire.body` | 33 | 12 | 18 | 30 | 38 | 12 | 0 | 8 | 6 | 19 | 9 | 43 | 3357 | 15 | 2323 | 42 | 35 | 68 | 30 | 2 | 44 | 7845 | 22 | 68 | 22 | 8951 | 218 |
 | `wire.bson` | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 14 | 2 | 18 | 751 | 0 | 314 | 0 | 4 | 0 | 0 | 0 | 4 | 2877 | 0 | 22 | 0 | 1242 | 0 |
 | `wire.bson_native` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 100 | 0 | 0 | 0 | 0 | 0 |
 | `wire.checksum` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 5 | 0 | 0 | 0 | 0 | 0 | 0 | 16 | 0 | 0 | 0 | 0 | 0 |
 | `wire.decimal` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 |
 | `wire.envelope` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 54 | 0 | 0 | 0 | 0 | 0 |
 | `wire.exhaust` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 0 | 13 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 0 | 0 | 0 | 0 | 0 |
-| `wire.frame` | 33 | 12 | 18 | 30 | 38 | 12 | 0 | 8 | 6 | 19 | 6 | 43 | 3357 | 15 | 2323 | 42 | 35 | 31 | 30 | 2 | 44 | 7845 | 22 | 68 | 22 | 8933 | 218 |
+| `wire.frame` | 33 | 12 | 18 | 30 | 38 | 12 | 0 | 8 | 6 | 19 | 6 | 43 | 3357 | 15 | 2323 | 42 | 35 | 68 | 30 | 2 | 44 | 7845 | 22 | 68 | 22 | 8933 | 218 |
 | `wire.legacy_role` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 0 |
 | `wire.legacy_tags` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 108 | 0 | 0 | 0 | 0 | 0 |
 | `wire.negotiate` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 |
@@ -205,7 +205,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 | `compact` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 5 | 4 | 7 | 4/4 |
 | `compactStructuredEncryptionData` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 5 | 1 | 1/1 |
 | `convertToCapped` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 3/3 |
-| `create` | partial | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 252 | 2 | 175 | 0 | 4 | 4 | 0 | 0 | 0 | 230 | 0 | 0 | 0 | 9 | 1 | 605 | 73 | 349 | 22/22 |
+| `create` | partial | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 252 | 2 | 175 | 0 | 4 | 9 | 0 | 0 | 0 | 230 | 0 | 0 | 0 | 9 | 1 | 610 | 73 | 349 | 22/22 |
 | `createIndexes` | partial | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 132 | 0 | 82 | 0 | 0 | 0 | 0 | 0 | 0 | 246 | 0 | 0 | 0 | 98 | 7 | 511 | 56 | 221 | 24/24 |
 | `currentOp` | partial, [deprecated 6.2](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/currentOp.txt#L21) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 15 | 0 | 0 | 0 | 0 | 0 | 14 | 1 | 0 | 4/4 |
 | `drop` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 22 | 0 | 0 | 0 | 8 | 0 | 39 | 2 | 50 | 2/2 |
@@ -221,7 +221,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 | `getParameter` | partial | 0 | 1 | 0 | 20 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 9 | 23 | 1 | 25 | 4 | 0 | 0 | 0 | 0 | 0 | 71 | 0 | 1 | 1 | 44 | 3 | 214 | 1 | 7 | 2/2 |
 | `killCursors` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 44 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 21 | 0 | 0 | 0 | 4 | 0 | 70 | 0 | 77 | 2/2 |
 | `killOp` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 2/2 |
-| `listCollections` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 429 | 5 | 94 | 0 | 2 | 4 | 0 | 0 | 0 | 437 | 0 | 0 | 0 | 329 | 3 | 1298 | 5 | 97 | 4/4 |
+| `listCollections` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 429 | 5 | 94 | 0 | 2 | 9 | 0 | 0 | 0 | 437 | 0 | 0 | 0 | 329 | 3 | 1303 | 5 | 97 | 4/4 |
 | `listDatabases` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 9 | 0 | 0 | 0 | 1 | 0 | 23 | 0 | 29 | 4/4 |
 | `listIndexes` | partial | 0 | 6 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 72 | 0 | 115 | 0 | 0 | 0 | 0 | 0 | 0 | 399 | 0 | 0 | 0 | 519 | 11 | 1120 | 2 | 237 | 2/2 |
 | `logRotate` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 2 | 1 | 1/1 |
@@ -243,7 +243,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 
 | Command | Status | certificate-users | columnstore-enabled | compute | configured | depth-hundred | depth-minimum | historical-series | log-rename | log-reopen | no-scripting | private-shutdown | rank-fusion | replica | replicated-record-ids | router | sampled-queries | sampling | search-peer | secure | secure-replica | session-store | standalone | tls-files | two-routers | two-shard-routers | two-shards | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `aggregate` | partial | 0 | 0 | 17 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 16 | 147 | 0 | 206 | 21 | 13 | 7 | 0 | 0 | 14 | 1079 | 0 | 0 | 0 | 201 | 0 | 1222 | 501 | 559 | 12/12 |
+| `aggregate` | partial | 0 | 0 | 17 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 16 | 147 | 0 | 206 | 21 | 13 | 29 | 0 | 0 | 14 | 1079 | 0 | 0 | 0 | 201 | 0 | 1233 | 512 | 561 | 12/12 |
 | `count` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 9 | 0 | 25 | 0 | 0 | 0 | 0 | 0 | 0 | 24 | 0 | 0 | 0 | 41 | 0 | 80 | 19 | 25 | 8/8 |
 | `distinct` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 20 | 0 | 11 | 0 | 0 | 0 | 0 | 0 | 0 | 32 | 0 | 0 | 0 | 15 | 0 | 65 | 13 | 34 | 7/7 |
 | `mapReduce` | partial, [deprecated 5.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/fact-use-aggregation-not-map-reduce.rst#L1) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 20 | 0 | 0 | 0 | 0 | 0 | 12 | 10 | 7 | 15/15 |
@@ -317,9 +317,9 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 18 | 0 | 12 | 0 | 0 | 0 | 2 | 0 | 0 | 68 | 0 | 0 | 0 | 0 | 0 | 85 | 15 | 95 | 21/21 |
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 36 | 0 | 22 | 0 | 0 | 0 | 0 | 0 | 0 | 109 | 0 | 0 | 0 | 19 | 1 | 164 | 20 | 200 | 10/10 |
-| `find` | partial | 10 | 0 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 8 | 1 | 9 | 644 | 3 | 384 | 5 | 2 | 0 | 0 | 0 | 6 | 2088 | 0 | 14 | 0 | 4227 | 86 | 7337 | 170 | 2117 | 22/22 |
+| `find` | partial | 10 | 0 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 8 | 1 | 9 | 644 | 3 | 384 | 5 | 2 | 0 | 0 | 0 | 6 | 2088 | 0 | 14 | 0 | 4227 | 86 | 7337 | 170 | 2119 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 25 | 0 | 10 | 0 | 0 | 0 | 0 | 0 | 0 | 70 | 0 | 0 | 0 | 15 | 0 | 88 | 32 | 141 | 15/15 |
-| `insert` | partial | 2 | 0 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 7 | 1 | 9 | 376 | 1 | 299 | 4 | 2 | 0 | 0 | 0 | 1 | 1353 | 0 | 8 | 0 | 397 | 27 | 2444 | 38 | 1805 | 6/6 |
+| `insert` | partial | 2 | 0 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 7 | 1 | 9 | 376 | 1 | 299 | 4 | 2 | 5 | 0 | 0 | 1 | 1353 | 0 | 8 | 0 | 397 | 27 | 2449 | 38 | 1807 | 6/6 |
 | `update` | partial | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 68 | 0 | 27 | 0 | 1 | 0 | 0 | 0 | 0 | 284 | 0 | 4 | 0 | 485 | 1 | 848 | 21 | 462 | 16/16 |
 
 ### Replication Commands
@@ -476,15 +476,15 @@ Join declarations and index entries by role and symbol. Count an input once per 
 
 | Role | Forms | OK | C event | Linked |
 |---|---|---|---|---|
-| expression | 154 | 153 | 153 | 153 |
+| expression | 154 | 153 | 154 | 154 |
 | group | 23 | 23 | 23 | 23 |
-| pipeline | 47 | 44 | 47 | 44 |
+| pipeline | 47 | 47 | 47 | 44 |
 | projection | 3 | 3 | 3 | 3 |
 | query | 39 | 39 | 39 | 39 |
 | update | 22 | 22 | 22 | 22 |
 | window | 32 | 32 | 32 | 32 |
 
-Forms without a required successful raw example include `expression $vectorSearch`, `pipeline $search`, `pipeline $searchMeta`, `pipeline $vectorSearch`.
+Forms without a required successful raw example include `expression $vectorSearch`.
 
 Use `coverage --operator '$max'` to inspect the four separate roles of one name. The syntax walk skips stored payloads, quoted literals, explain wrappers, replies and unrecognized contexts. See the guide for the exact limits.
 
@@ -500,11 +500,11 @@ Include every page with a scope or deprecation notice and every page lacking rul
 | `aggregation/listSearchIndexes.txt` | [Atlas only](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/atlas-search-commands/atlas-only-db-command.rst#L3) | 4 |
 | `aggregation/queryStats.txt` | [unsupported](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/aggregation/queryStats/unsupported-warning.rst#L3) | 15 |
 | `aggregation/queryStats/toggle-logging.txt` | [Atlas procedure](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/operator/aggregation/queryStats/toggle-logging.txt#L8), [Atlas logging policy](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/aggregation/queryStats/logging-intro.rst#L1) | 0 |
-| `aggregation/search.txt` | [Atlas Search index](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/operator/aggregation/search.txt#L10) | 1 |
-| `aggregation/searchMeta.txt` | [Atlas only](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/operator/aggregation/searchMeta.txt#L25) | 1 |
+| `aggregation/search.txt` | [Atlas Search index](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/operator/aggregation/search.txt#L10) | 9 |
+| `aggregation/searchMeta.txt` | [Atlas only](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/operator/aggregation/searchMeta.txt#L25) | 2 |
 | `aggregation/shardedDataDistribution.txt` | [mongos only](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/operator/aggregation/shardedDataDistribution.txt#L27) | 8 |
 | `aggregation/substr.txt` | [deprecated 3.4](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/operator/aggregation/substr.txt#L21) | 4 |
-| `aggregation/vectorSearch.txt` | [Atlas only](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/operator/aggregation/vectorSearch.txt#L15) | 3 |
+| `aggregation/vectorSearch.txt` | [Atlas only](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/operator/aggregation/vectorSearch.txt#L15) | 9 |
 | `query/where.txt` | [deprecated 8.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/server-side-js-deprecated.rst#L1) | 5 |
 
 ## Server test commands

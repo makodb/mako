@@ -2657,6 +2657,8 @@ def _suites():
     clients.extend(search_clients)
     hosted_clients = list(stable_client.ordinary(search_indexes.stage_clients()))
     clients.extend(hosted_clients)
+    role_clients = list(stable_client.ordinary(search_service.clients()))
+    clients.extend(role_clients)
     cluster_clients = list(stable_client.ordinary(cluster_catalog.clients()))
     clients.extend(cluster_clients)
     analyzer_clients = list(stable_client.ordinary(query_analyzer.clients()))
@@ -2824,7 +2826,7 @@ def _suites():
             "identity-options": [*identity_options_wire, *identity_options_clients],
             "index-conversion": [*index_conversion_wire, *index_conversion_clients, converted_restart],
             "restricted-admin": [*restricted_admin_wire, *restricted_admin_clients],
-            search_service.SUITE: search_service_wire,
+            search_service.SUITE: search_service_wire + role_clients,
             query_telemetry.SUITE: query_telemetry_wire,
             index_forms.SUITE: index_forms_wire,
             snapshot_cursors.SUITE: snapshot_cursors_wire,

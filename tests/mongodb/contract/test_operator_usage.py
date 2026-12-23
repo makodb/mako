@@ -62,14 +62,14 @@ class OperatorUsageTests(unittest.TestCase):
                          len(report["inventory"]["referencesWithoutDeclaration"]))
         self.assertIsNone(rows["pipeline $vectorSearch"]["declaration"])
         self.assertFalse(rows["expression $vectorSearch"]["references"])
-        self.assertFalse(rows["expression $vectorSearch"]["occurrences"])
+        self.assertGreater(rows["expression $vectorSearch"]["occurrences"]["error"], 0)
+        self.assertFalse(rows["expression $vectorSearch"]["occurrences"]["ok"])
         self.assertGreater(rows["pipeline $vectorSearch"]["occurrences"]["error"], 0)
-        self.assertFalse(rows["pipeline $vectorSearch"]["occurrences"]["ok"])
+        self.assertGreater(rows["pipeline $vectorSearch"]["occurrences"]["ok"], 0)
         self.assertGreater(rows["group $max"]["citedOnStep"]["acc.max"], 0)
         plans = {plan.name: plan for plan in contract.compile_plans("all")}
         for label, row in rows.items():
-            if label != "expression $vectorSearch":
-                self.assertGreater(row["occurrences"]["requiredC"], 0, label)
+            self.assertGreater(row["occurrences"]["requiredC"], 0, label)
             self.assertEqual(sum(row["occurrences"].values()), sum(row["profiles"].values()))
             self.assertEqual(set(row["occurrences"]), set(row["examples"]))
             for category, item in row["examples"].items():

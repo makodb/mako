@@ -6,6 +6,7 @@ managed control plane or search daemon is assumed to have run.
 
 from dataclasses import dataclass
 
+from .client import Client
 from .placement import cursor
 from .routing import WIRE
 from .terms import Bind, Contains, History, Kind, Long, Number, Ref, Step, TextIncludes, fail, ok
@@ -126,8 +127,159 @@ def errors():
     return History(db, tuple(steps), PROFILE)
 
 
+DOCS = [{"_id": 1, "title": "red clay", "color": "red"},
+        {"_id": 2, "title": "green shale", "color": "green"},
+        {"_id": 3, "title": "red sandstone", "color": "red"}]
+QUERY = {"index": "words", "text": {"query": "red", "path": "title"}}
+HITS = [{"_id": 3, "$searchScore": 0.95}, {"_id": 1, "$searchScore": 0.5}]
+META = {"count": {"lowerBound": Long(2)}}
+NEAREST = {"path": "embedding", "queryVector": [0.0, 0.5, 0.75], "limit": 1}
+SCORED = [{"_id": 3, "$vectorSearchScore": 0.875}, {"_id": 1, "$vectorSearchScore": 0.25}]
+
+
+def indexed(db):
+    yield from seed(db)
+    yield call(db, "seed", {"insert": COLL, "documents": DOCS}, ok(n=len(DOCS)))
+
+
+def batch(db, rows, handle=0, **extra):
+    return {"ok": 1.0, "cursor": {"id": Long(handle), "ns": db + "." + COLL, "nextBatch": rows}, **extra}
+
+
+def text_request(db, query):
+    return Contains({"search": COLL, "collectionUUID": UUID, "query": query, "$db": db})
+
+
+def pipeline(db, rule, stages, rows, *responses):
+    cmd = {"aggregate": COLL, "pipeline": stages, "cursor": {}}
+    return call(db, rule, cmd, cursor(rows, db + "." + COLL), *responses)
+
+
+def text():
+    db = "search_peer_text"
+    steps = list(indexed(db))
+    request = text_request(db, QUERY)
+    first = {"$search": QUERY}
+    getmore = Contains({"getMore": Long(117), "collection": COLL, "$db": db})
+    # An opaque remote handle must be consumed internally. Client
+    # results come from the collection in remote order, without scores.
+    steps.append(pipeline(db, "query", [first], [DOCS[2], DOCS[0]],
+                          (request, batch(db, HITS[:1], 117)), (getmore, batch(db, HITS[1:]))))
+    projection = {"_id": 1, "title": 1, "score": {"$meta": "searchScore"}, "meta": "$$SEARCH_META"}
+    rows = [{"_id": 3, "title": "red sandstone", "score": 0.95, "meta": META},
+            {"_id": 1, "title": "red clay", "score": 0.5, "meta": META}]
+    reply = batch(db, HITS, vars={"SEARCH_META": META})
+    steps.append(pipeline(db, "metadata", [first, {"$project": projection}], rows, (request, reply)))
+    steps.append(pipeline(db, "summary", [{"$searchMeta": QUERY}], [META], (request, reply)))
+    empty = batch(db, [], vars={"SEARCH_META": META})
+    steps.append(pipeline(db, "summary", [{"$searchMeta": QUERY}], [META], (request, empty)))
+    omitted = {"$project": {"_id": 1, "meta": "$SEARCH_META"}}
+    steps.append(pipeline(db, "metadata", [first, omitted], [{"_id": 3}, {"_id": 1}],
+                          (request, batch(db, HITS))))
+    error = {"ok": 0.0, "code": 1, "codeName": "InternalError", "errmsg": "search unavailable"}
+    cmd = {"aggregate": COLL, "pipeline": [first], "cursor": {}}
+    steps.append(call(db, "query_error", cmd, fail(1), (request, error)))
+    return History(db, tuple(steps), PROFILE)
+
+
+def annotations():
+    db = "search_peer_annotations"
+    steps = list(indexed(db))
+    first = {"$search": QUERY}
+    request = text_request(db, QUERY)
+    details = {"value": 0.95, "description": "simulated score", "details": []}
+    hit = {**HITS[0], "$searchHighlights": ["red"], "$searchScoreDetails": details}
+    project = {"title": 1, "highlights": {"$meta": "searchHighlights"}, "info": {"$meta": "searchScoreDetails"}}
+    expected = [{"_id": 3, "title": "red sandstone", "highlights": ["red"], "info": details}]
+    steps.append(pipeline(db, "highlights", [first, {"$project": project}], expected, (request, batch(db, [hit]))))
+    with_token = Contains({**request.fields, "cursorOptions": Contains({"requiresSearchSequenceToken": True})})
+    tokens = [{**HITS[0], "$searchSequenceToken": "YWJj"}, {**HITS[1], "$searchSequenceToken": "ZGVm"}]
+    position = {"$project": {"_id": 1, "next": {"$meta": "searchSequenceToken"}}}
+    rows = [{"_id": 3, "next": "YWJj"}, {"_id": 1, "next": "ZGVm"}]
+    steps.append(pipeline(db, "token", [first, position], rows, (with_token, batch(db, tokens))))
+    return History(db, tuple(steps), PROFILE)
+
+
+def stored():
+    db = "search_peer_stored"
+    query = {**QUERY, "returnStoredSource": True}
+    saved = [{"$searchScore": 0.875, "storedSource": {"_id": 1, "title": "archived", "old": True}},
+             {"$searchScore": 0.5, "storedSource": {"title": "anonymous"}},
+             {"$searchScore": 0.125, "storedSource": {}}]
+    stages = [{"$search": query}, {"$project": {"title": 1, "old": 1, "score": {"$meta": "searchScore"}}}]
+    expected = [{"_id": 1, "title": "archived", "old": True, "score": 0.875},
+                {"title": "anonymous", "score": 0.5}, {"score": 0.125}]
+    operation = pipeline(db, "stored", stages, expected, (text_request(db, query), batch(db, saved)))
+    return History(db, (*indexed(db), operation), PROFILE)
+
+
+def vector():
+    db = "search_peer_vector"
+    steps = list(indexed(db))
+    full = {**NEAREST, "index": "near", "numCandidates": 50, "filter": {"color": "red"}}
+    simple = {"$vectorSearch": NEAREST}
+    expected = [{"title": "red sandstone", "score": 0.875}]
+    project = {"$project": {"_id": 0, "title": 1, "score": {"$meta": "vectorSearchScore"}}}
+
+    def remote(query):
+        request = {"vectorSearch": COLL, "collectionUUID": UUID, "$db": db, **query}
+        return Contains(request), batch(db, SCORED)
+
+    steps.append(pipeline(db, "vector", [{"$vectorSearch": full}], [DOCS[2]], remote(full)))
+    stages = [simple, project]
+    steps.append(pipeline(db, "score", stages, expected, remote(NEAREST)))
+    union = {"$unionWith": {"coll": COLL, "pipeline": stages}}
+    stages = [{"$match": {"_id": 2}}, union, {"$sort": {"title": 1}}]
+    steps.append(pipeline(db, "union", stages, [DOCS[1], *expected], remote(NEAREST)))
+    return History(db, tuple(steps), PROFILE)
+
+
+def invalid():
+    db = "search_peer_rejected"
+    steps = list(indexed(db))
+    vector_stage = {"$vectorSearch": NEAREST}
+    text_stage = {"$search": QUERY}
+    for stages, code in (([{"$match": {}}, vector_stage], 40602), ([{"$match": {}}, text_stage], 40602),
+                         ([text_stage, vector_stage], 40602), ([vector_stage, text_stage], 40602),
+                         ([{"$vectorSearch": {**NEAREST, "limit": -1}}], 7912700),
+                         ([{"$lookup": {"from": COLL, "pipeline": [vector_stage], "as": "joined"}}], 51047),
+                         ([{"$facet": {"part": [vector_stage]}}], 40600),
+                         ([vector_stage, {"$project": {"meta": "$$SEARCH_META"}}], 6347902)):
+        command = {"aggregate": COLL, "pipeline": stages, "cursor": {}}
+        steps.append(call(db, "placement", command, fail(code)))
+    # The manual uses an expression directive on the vector stage page.
+    # Keep a distinct expression-position probe for that declaration.
+    for stage, code in expressions():
+        command = {"aggregate": COLL, "pipeline": [stage], "cursor": {}}
+        steps.append(call(db, "expression", command, fail(code)))
+    return History(db, tuple(steps), PROFILE)
+
+
+def expressions():
+    value = {"$vectorSearch": NEAREST}
+    yield {"$project": {"score": value}}, 31325
+    yield {"$group": {"_id": value}}, 168
+
+
+def clients():
+    for stage, code in expressions():
+        c = Client("vector_role_" + str(code))
+        c.insert([DOCS[0]])
+        command = {"aggregate": c.collection, "cursor": {}, "pipeline": [stage]}
+        error = Contains({"domain": "server", "code": code, "message": Kind.NONEMPTY})
+        c.call("aggregate", {"pipeline": [stage], "opts": {}}, ("client.search_expression",), [command],
+               absent=("batchSize",), success=False, error=error, rows=[])
+        c.find({}, sort={"_id": 1})
+        yield c.finish()
+
+
 def histories():
     yield create()
     yield modify()
     yield listings()
     yield errors()
+    yield text()
+    yield annotations()
+    yield stored()
+    yield vector()
+    yield invalid()

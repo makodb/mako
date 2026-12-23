@@ -494,6 +494,7 @@ def server(target, binary, data, profile, replica_port=None, *, peer_port=None, 
         if type(search_port) is not int or not 0 < search_port <= 65535:
             raise ValueError("private search peer missing")
         args.extend(["--setParameter", f"searchIndexManagementHostAndPort=127.0.0.1:{search_port}"])
+        args.extend(["--setParameter", f"mongotHost=127.0.0.1:{search_port}"])
     elif profile == index_forms.PROFILE:
         args.extend(["--setParameter", index_forms.FLAG + "=true"])
     elif profile == external_pipes.PROFILE:
