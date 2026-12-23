@@ -76,6 +76,7 @@ from mongo80 import status_options
 from mongo80 import identity_options
 from mongo80 import collection_management, index_conversion
 from mongo80 import restricted_admin
+from mongo80 import applier_tasks
 from mongo80 import migration_fields
 from mongo80 import retry_receipts
 from mongo80 import prepared
@@ -548,6 +549,7 @@ def paired_schedules(layer):
                 *partition_pause.histories(), partition_pause.recovery(),
                 *partition_cleanup.histories(),
                 *migration_fields.paired(),
+                applier_tasks.moving(), applier_tasks.movement(),
                 *partition_admission.histories(), partition_admission.recovery(),
                 *partition_indexes.histories(), partition_indexes.recovery(),
                 *owner_indexes.histories(), owner_indexes.recovery(),
@@ -1321,7 +1323,7 @@ def validate(plans, rules, layer="wire"):
                                   "abortUnshardCollection") for s in plan.steps):
             if layer != "wire" or plan not in (*redistribution.schedules(), redistribution.stop_unshard(),
                                               collection_move.move(), collection_move.move(cancel=True),
-                                              collection_move.move(restart=True)):
+                                              collection_move.move(restart=True), applier_tasks.movement()):
                 raise ValueError("invalid private resharding schedule")
         accounts = set()
         logins = {}
@@ -2082,6 +2084,8 @@ def _suites():
     plans.extend(identity_wire)
     plans.extend(numbered_wire)
     plans.extend(restricted_admin_wire)
+    applier_tasks_wire = list(applier_tasks.histories())
+    plans.extend(applier_tasks_wire)
     migration_fields_wire = list(migration_fields.histories())
     plans.extend(migration_fields_wire)
     retry_receipts_wire = list(retry_receipts.histories())
@@ -2713,6 +2717,7 @@ def _suites():
             "identity-options": [*identity_options_wire, *identity_options_clients],
             "index-conversion": [*index_conversion_wire, *index_conversion_clients, converted_restart],
             "restricted-admin": [*restricted_admin_wire, *restricted_admin_clients],
+            applier_tasks.SUITE: applier_tasks_wire,
             migration_fields.SUITE: migration_fields_wire,
             retry_receipts.SUITE: retry_receipts_wire,
             prepared.SUITE: prepared_wire,
