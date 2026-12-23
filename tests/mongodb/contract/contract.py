@@ -1376,7 +1376,7 @@ def validate(plans, rules, layer="wire"):
                     and plan.name != replica.ROUTER_INIT and step.command != "shardingState"
                     and plan not in (routing_admin.refresh("member", True), routing_admin.cleanup(),
                                      routing_admin.cleanup_ordinary())
-                    and plan not in bucket_rewrites.histories()):
+                    and plan not in bucket_rewrites.histories() and plan not in sample_markers.original_cases()):
                 raise ValueError("invalid config member request")
             if layer == "client" and "clientSlot" in step.request:
                 slot = step.request["clientSlot"]
@@ -1975,8 +1975,9 @@ def _suites():
     explicit_samples = sample_markers.cases()
     sample_data = [observed_queries.bootstrap(), observed_queries.observe(), observed_queries.observe(True)]
     plans.extend(sample_data)
-    sample_edges = [sample_markers.unsupported(), sample_markers.bulk_write()]
-    plans.extend(sample_edges)
+    sample_edges = [sample_markers.unsupported(), sample_markers.bulk_write(), *sample_markers.original_cases()]
+    sample_edges.extend(sample_markers.malformed(op, flag) for op in ("insert", "bulkWrite")
+                        for flag in (sample_markers.QUERY, sample_markers.COLLATION))
     barriers = list(locks.histories())
     plans.extend(barriers)
     interruptions = [interrupt.interrupted()]
@@ -1985,6 +1986,7 @@ def _suites():
     placement = list(placement_cases.histories())
     plans.extend(routed)
     plans.extend(explicit_samples)
+    plans.extend(sample_edges)
     router_transactions = list(routed_txn.histories())
     plans.extend(router_transactions)
     plans.append(routed_txn.bootstrap())

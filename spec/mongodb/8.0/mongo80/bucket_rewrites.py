@@ -5,7 +5,7 @@ from dataclasses import replace
 from . import replica
 from .bulk import Bulk
 from .measurements import META, batch
-from .routing import admin
+from .sample_markers import internal_client
 from .series_changes import MutableSeries
 from .terms import Bag, Contains, Millis, Number, OneOf, Step, fail, ok, require
 
@@ -13,14 +13,12 @@ SUITE = "bucket-rewrites"
 FLAG = "isTimeseriesNamespace"
 ROWS = [{"_id": i, "time": Millis(i * 1000), "meta": label, "value": i}
         for i, label in enumerate(("red", "blue", "red"), 1)]
-CAPABILITIES = {"minWireVersion": 0, "maxWireVersion": 25}
 
 
 def series(label):
     s = MutableSeries("rewrite_" + label)
     s.create(META)
-    s.steps.append(admin("sampler.member", {"hello": 1, "internalClient": CAPABILITIES},
-                         ok(isWritablePrimary=True, maxWireVersion=Number(25, True)), member=True))
+    s.steps.append(internal_client())
     return s
 
 

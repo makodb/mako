@@ -7,7 +7,7 @@ from .cluster_catalog import identity
 from .placement import cursor
 from .query_analyzer import OFF, Sampling, full
 from .routing import admin
-from .terms import Binary, Bind, Contains, Kind, Number, Ref, Step, ok, require
+from .terms import Binary, Bind, Contains, Kind, Number, Ref, Step, fail, ok, require
 
 SUITE = "sample-markers"
 READS = ("find", "aggregate", "count", "distinct")
@@ -66,19 +66,29 @@ def ready(s, *, member=False):
     return replace(admin(READY, cmd, cursor([row], observed.ADMIN)), pending=observed.EMPTY)
 
 
-def marked(op):
-    s = Sampling("explicit_" + op)
-    m = s.m
-    coll = m.collection
-    m.issue({"insert": coll, "documents": DOCS})
-    identity(m)
+def internal_client():
     capabilities = {"minWireVersion": 0, "maxWireVersion": 25}
-    m.steps.append(admin("sampler.member", {"hello": 1, "internalClient": capabilities},
-                         ok(isWritablePrimary=True, maxWireVersion=Number(25, True)), member=True))
+    return admin("sampler.member", {"hello": 1, "internalClient": capabilities},
+                 ok(isWritablePrimary=True, maxWireVersion=Number(25, True)), member=True)
+
+
+def begin(label):
+    s = Sampling(label)
+    m = s.m
+    m.issue({"insert": m.collection, "documents": DOCS})
+    identity(m)
+    m.steps.append(internal_client())
     m.steps.extend(settings())
     s.configure(full(50.0))
     m.steps.append(ready(s))
     m.steps.append(ready(s, member=True))
+    return s
+
+
+def marked(op):
+    s = begin("explicit_" + op)
+    m = s.m
+    coll = m.collection
     selector = {"x": 3}
     uid = marker(op)
     base = {op: coll}
@@ -114,15 +124,111 @@ def marked(op):
     m.steps.append(Step(("wire.frame", "wire.body", RULE), {**request, **concern, "$db": m.database}, expected,
                         on_member=True))
     m.steps.extend(observations)
+    return finish(s, final)
+
+
+def finish(s, final):
+    m = s.m
     s.configure(OFF)
     m.steps.extend(settings(restore=True))
-    read = {"find": coll, "sort": {"_id": 1}, "$db": m.database}
+    read = {"find": m.collection, "sort": {"_id": 1}, "$db": m.database}
     m.steps.append(Step(("wire.frame", "wire.body", RULE), read, cursor(final, s.ns)))
     return replace(m.finish(), profile=replica.ROUTER)
 
 
+QUERY = "$_originalQuery"
+COLLATION = "$_originalCollation"
+ALLOW = "$_allowShardKeyUpdatesWithoutFullShardKeyInQuery"
+CLIENT_QUERY = {"x": 3}
+CLIENT_COLLATION = {"locale": "en", "strength": 2}
+TARGET = {"_id": 0}
+SET = {"$set": {"y": 1}}
+
+
+def dispatched(coll, op, uid):
+    if op == "findAndModify":
+        return {op: coll, "query": TARGET, "update": SET, ALLOW: False, "sampleId": uid}
+    body = {"u": SET, ALLOW: False} if op == "update" else {"limit": 1}
+    return {op: coll, op + "s": [{"q": TARGET, **body, "sampleId": uid}]}
+
+
+def original_cmd(coll, op, uid):
+    if op == "findAndModify":
+        return {op: coll, "query": CLIENT_QUERY, "update": SET, "collation": CLIENT_COLLATION}
+    body = {"u": SET} if op == "update" else {"limit": 1}
+    item = {"q": CLIENT_QUERY, **body, "collation": CLIENT_COLLATION, "sampleId": uid}
+    return {op: coll, op + "s": [Contains(item)]}
+
+
+def forwarded(op):
+    s = begin("forwarded_" + op)
+    m = s.m
+    uid = Binary(UUID_PREFIX + bytes((10 + WRITES.index(op), 0)), 4)
+    request = {**dispatched(m.collection, op, uid), QUERY: CLIENT_QUERY, COLLATION: CLIENT_COLLATION,
+               "writeConcern": {}, "$db": m.database}
+    if op == "findAndModify":
+        expected = ok(value=DOCS[0], lastErrorObject=Contains({"n": Number(1, True), "updatedExisting": True}))
+    else:
+        expected = ok(n=1, nModified=1) if op == "update" else ok(n=1)
+    m.steps.append(Step(("wire.frame", "wire.body", "sampler.original"), request, expected, on_member=True))
+    m.steps.append(witness(s, op, uid, original_cmd(m.collection, op, uid)))
+    final = [DOCS[1]] if op == "delete" else [{**DOCS[0], "y": 1}, DOCS[1]]
+    return finish(s, final)
+
+
+def external(op, flag):
+    s = Sampling("external_" + op.lower() + "_" + flag[2:].lower())
+    m = s.m
+    m.issue({"insert": m.collection, "documents": DOCS})
+    uid = marker(op)
+    request = dispatched(m.collection, op, uid)
+    item = request if op == "findAndModify" else request[op + "s"][0]
+    item.pop(ALLOW, None)
+    # The release test sets a sampling ID and exactly one original field.
+    m.steps.append(Step(("wire.frame", "wire.body", "sampler.external"),
+                        {**request, flag: {}, "$db": m.database}, fail(72), on_member=True))
+    m.issue({"find": m.collection, "sort": {"_id": 1}})
+    return replace(m.finish(), profile=replica.ROUTER)
+
+
+def bulk_forward():
+    s = Sampling("forwarded_bulk")
+    m = s.m
+    m.issue({"insert": m.collection, "documents": DOCS})
+    m.steps.append(internal_client())
+    b = bulk.Bulk(m.database, (m.collection,))
+    b.states = {0: {i: d for i, d in enumerate(DOCS)}}
+    b.issue([{"update": 0, "filter": TARGET, "updateMods": SET}], sequences=False)
+    step, = b.steps
+    item, = step.request["ops"]
+    request = {**step.request, "ops": [{**item, ALLOW: False, "sampleId": marker("bulkWrite")}],
+               QUERY: CLIENT_QUERY, COLLATION: CLIENT_COLLATION, "writeConcern": {}}
+    m.steps.append(replace(step, request=request, rules=(*step.rules, "sampler.bulk_original"), on_member=True))
+    b.read()
+    m.steps.append(b.steps[-1])
+    return replace(m.finish(), profile=replica.ROUTER)
+
+
+def malformed(op, flag):
+    # Include insert because the shared write declaration still parses these
+    # paths there, even though insert has no query phase.
+    s = Sampling("type_" + op + "_" + flag[2:].lower())
+    m = s.m
+    if op == "bulkWrite":
+        cmd = {op: 1, "ops": [{"insert": 0, "document": DOCS[0]}], "nsInfo": [{"ns": s.ns}], "$db": "admin"}
+    else:
+        cmd = {op: m.collection, "documents": DOCS, "$db": m.database}
+    m.steps.append(Step(("wire.frame", "wire.body", "sampler.original_type"), {**cmd, flag: 1}, fail(14)))
+    m.issue({"find": m.collection})
+    return m.finish()
+
+
+def original_cases():
+    return (bulk_forward(), *(external(op, flag) for op in WRITES for flag in (QUERY, COLLATION)))
+
+
 def cases():
-    return tuple(marked(op) for op in (*READS, *WRITES))
+    return (*(marked(op) for op in (*READS, *WRITES)), *(forwarded(op) for op in WRITES))
 
 
 def unsupported():

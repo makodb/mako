@@ -37,6 +37,26 @@ class MarkedSamples(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "sample"):
                 contract.validate([replace(plan, steps=altered)], contract.rulebook())
 
+    def test_dispatch_predicate_is_not_the_sampled_client_predicate(self):
+        for op in marks.WRITES:
+            plan = marks.forwarded(op)
+            sent = next(s for s in plan.steps if "sampler.original" in s.rules)
+            wait = next(s for s in plan.steps if marks.WAIT in s.rules)
+            row, = wait.expect.fields["cursor"].fields["firstBatch"]
+            client = row.fields["cmd"]
+            self.assertEqual(sent.request[marks.QUERY], marks.CLIENT_QUERY)
+            self.assertEqual(sent.request[marks.COLLATION], marks.CLIENT_COLLATION)
+            with self.assertRaises(Violation):
+                check(client, sent.request, {})
+            if op != "findAndModify":
+                field = op + "s"
+                item = sent.request[field][0]
+                self.assertEqual(item["q"], marks.TARGET)
+                fixed = {**item, "q": marks.CLIENT_QUERY, "collation": marks.CLIENT_COLLATION}
+                check(client, {**sent.request, field: [fixed]}, {})
+                with self.assertRaises(Violation):
+                    check(client, {**sent.request, field: [{**fixed, "collation": {}}]}, {})
+
     def test_no_identifier_reuse(self):
         ids = []
         for op in (*marks.READS, *marks.WRITES, "insert", "bulkWrite"):
