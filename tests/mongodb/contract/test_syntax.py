@@ -26,6 +26,40 @@ class SyntaxAudit(unittest.TestCase):
         self.assertEqual(pages["collMod"]["inputs"][0]["line"], 59)
         self.assertEqual(pages["replSetInitiate"]["inputs"][-1]["path"], "replSetInitiate.members[].host")
 
+    def test_alternate_sources_remain_separate(self):
+        from collections import Counter
+        totals, commands = ledger.options(contract.compile_plans("all"))
+        self.assertEqual((totals["alternatePages"], totals["alternatePaths"]), (3, 5))
+        for name, (path, rule, specs) in syntax.ALTERNATE.items():
+            page = commands[name]["syntax"]
+            self.assertEqual(page["inputs"], [])
+            for slot in page["alternate"]:
+                self.assertGreaterEqual(slot["positiveRuleUses"], 1)
+                self.assertEqual((slot["source"], slot["rule"]), (path, rule))
+                self.assertEqual(slot["excluded"], int(name == "applyOps"))
+            lines = [""] * max(v[0] for v in specs)
+            for i, _, _, anchor in specs:
+                lines[i - 1] += anchor
+            self.assertEqual(len(list(sources.alternate_rows(name, {path: "\n".join(lines)}))), len(specs))
+            with self.assertRaisesRegex(ValueError, "location"):
+                list(sources.alternate_rows(name, {path: "\n" + "\n".join(lines)}))
+            rows = next(r for r in sources.rows("syntax") if r["command"] == name)
+            counts = Counter()
+            empty = ledger.alternate_inputs(name, rows["alternate"], [], counts)
+            self.assertEqual(counts["alternateOpen"], len(specs))
+            self.assertFalse(any(slot["positiveRuleUses"] for slot in empty))
+
+    def test_wrong_positive_arguments_do_not_pass(self):
+        from collections import Counter
+        slots = {r["command"]: r["alternate"] for r in sources.rows("syntax") if "alternate" in r}
+        for name, key, invalid in (("applyOps", "applyOps", [1]), ("authenticate", "mechanism", "other"),
+                                  ("whatsmyuri", "whatsmyuri", True)):
+            step = next(s for p in contract.compile_plans("wire") for s in p.steps
+                        if s.command == name and syntax.ALTERNATE[name][1] in s.rules)
+            changed = replace(step, request={**step.request, key: invalid})
+            with self.assertRaisesRegex(ValueError, "expected"):
+                ledger.alternate_inputs(name, slots[name], [changed], Counter())
+
     def test_extractor_rejects_missing_or_moved_symbols(self):
         page = "db.runCommand({hello: 1})\n" + "\n"*76 + 'saslSupportedMechs: "db.username"\ncomment: <any>'
         template = sources.syntax_row("hello", page)

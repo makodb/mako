@@ -57,7 +57,31 @@ class DiagnosticTests(unittest.TestCase):
 
     def test_client_information_excludes_command_metadata(self):
         status = {"ok": 1, "operationTime": 10, "$clusterTime": {"clusterTime": 10}}
-        check(info.client_info(), {**status, "example": "client"}, {})
-        for reply in (status, {**status, "example": ""}, {**status, "code": 0}, {"ok": 0, "msg": "failed"}):
+        check(info.client_info(), {**status, "you": "127.0.0.1:65535"}, {})
+        for bad in ("127.0.0.1:0", "127.0.0.1:003", "127.0.0.1:65536", "localhost:7", "127.0.0.1:１", 1):
+            with self.assertRaises(Violation):
+                check(info.client_info(), {**status, "you": bad}, {})
+        for reply in (status, {**status, "example": "client"}, {**status, "code": 0}, {"ok": 0, "msg": "failed"}):
             with self.assertRaises(Violation):
                 check(info.client_info(), reply, {})
+
+    def test_independent_socket_identity(self):
+        import wire
+        from unittest.mock import Mock, patch
+        _, who, follow = info.diagnostic()
+        client = Mock()
+        address = "127.0.0.1:40500"
+        client.getsockname.return_value = ("127.0.0.1", 40500)
+        env = {}
+        with patch.object(wire, "observe", return_value={"ok": 1, "you": address}):
+            wire.exchange(client, 2, who, env)
+        self.assertEqual(env[info.CALLER.name], address)
+        self.assertEqual(wire.resolve(follow.request, env)["client"], address)
+        row = {"client": address, "desc": "conn9", "connectionId": 9}
+        check(follow.expect, {"ok": 1, "inprog": [row]}, env)
+        for rows in ([], [row, row], [dict(row, client="127.0.0.1:40501")]):
+            with self.assertRaises(Violation):
+                check(follow.expect, {"ok": 1, "inprog": rows}, env)
+        with patch.object(wire, "observe", return_value={"ok": 1, "you": "127.0.0.1:40501"}):
+            with self.assertRaises(Violation):
+                wire.exchange(client, 2, who, {})

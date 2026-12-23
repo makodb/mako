@@ -137,6 +137,7 @@ class Kind(Enum):
     STRING = "string"
     BOOLEAN = "boolean"
     ADDRESS_BITS = "32- or 64-bit processor"
+    LOOPBACK_CLIENT = "IPv4 loopback client with a decimal TCP port"
     LOCK_MODE = "lock mode"
     CONVERSION = "lock conversion mode or NONE"
     INTEGER = "integer"
@@ -169,6 +170,12 @@ class Kind(Enum):
             return type(value) is bool
         if self is Kind.ADDRESS_BITS:
             return type(value) in (int, Long, float) and value in (32, 64)
+        if self is Kind.LOOPBACK_CLIENT:
+            if type(value) is not str:
+                return False
+            host, _, port = value.partition(":")
+            return (host == "127.0.0.1" and 1 <= len(port) <= 5 and port.isascii() and port.isdigit()
+                    and not port.startswith("0") and int(port) <= 65535)
         if self is Kind.LOCK_MODE:
             return type(value) is str and value in ("S", "X", "IS", "IX")
         if self is Kind.CONVERSION:

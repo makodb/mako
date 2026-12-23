@@ -7,6 +7,39 @@ from mongo80.terms import Contains, Number
 import sources
 
 
+def alternate_inputs(name, slots, requests, totals):
+    path, rule, specs = syntax.ALTERNATE[name]
+    expected = [{"source": path, "line": line, "path": field, "form": form, "rule": rule}
+                for line, field, form, _ in specs]
+    if slots != expected:
+        raise ValueError(f"stale alternate syntax for {name}")
+    totals["alternatePages"] += 1
+    checked = []
+    for slot in slots:
+        key, label = slot["path"], slot["form"]
+        witnessed = positive = excluded = 0
+        for step in requests:
+            if name == "applyOps" and "restricted.apply" in step.rules:
+                # A no-role sentinel is an authorization check. It cannot supply an entry array.
+                if (type(step.request[name]) is not int or step.request[name] != 1 or
+                        step.expect.fields.get("ok") != Number(0)):
+                    raise ValueError("invalid restricted applyOps sentinel")
+                excluded += 1
+                continue
+            if name == "authenticate" and key == "user" and key not in step.request:
+                continue
+            if key not in step.request or syntax.accepts(label, step.request[key]) is not True:
+                raise ValueError(f"expected {label} for {name}.{key}")
+            witnessed += 1
+            if slot["rule"] in step.rules and step.expect.fields.get("ok") == Number(1):
+                positive += 1
+        # A focused selection may include only rejection cases or omit this command entirely.
+        totals["alternateWitnessed" if positive else "alternateOpen"] += 1
+        checked.append({**slot, "occurrences": witnessed, "positiveRuleUses": positive, "excluded": excluded})
+        totals["alternatePaths"] += 1
+    return checked
+
+
 def templates(requests, commands, totals, pages):
     reviewed = set()
     for source in sources.rows("syntax"):
@@ -32,6 +65,8 @@ def templates(requests, commands, totals, pages):
             totals["syntaxWitnessed" if values else "syntaxOpen"] += 1
             items.append({**slot, "status": "witnessed" if values else "open", "occurrences": len(values)})
         totals["syntaxReviewed" if items else "syntaxMissing"] += 1
+        if name in syntax.OTHER:
+            source = {**source, "alternate": alternate_inputs(name, source.get("alternate"), requests[name], totals)}
         if name in commands:
             commands[name]["syntax"] = {**source, "inputs": items}
     if reviewed != pages:

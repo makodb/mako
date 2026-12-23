@@ -197,8 +197,8 @@ def values(doc, path):
                     "lsid", "maxTimeMS", "readConcern", "writeConcern"}
         return [k for k in doc if not k.startswith("$") and k not in metadata]
     if path == "<filter>":
-        # Count only the predicate fields in the cited currentOp examples.
-        predicates = {"waitingForLock", "$or", "active", "numYields", "secs_running", "ns", "op"}
+        # Include the client selector from the release's worker thread example.
+        predicates = {"waitingForLock", "$or", "active", "numYields", "secs_running", "ns", "op", "client"}
         selection = {k: v for k, v in doc.items() if k in predicates}
         return [selection] if selection else []
     key, _, tail = path.partition(".")

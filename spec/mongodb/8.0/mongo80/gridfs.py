@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from .client import simple_commands
 from .placement import cursor
-from .terms import Binary, History, Long, Millis, Number, ObjectId, Step, ok, require
+from .terms import Binary, History, Long, Millis, Number, ObjectId, Step, fail, ok, require
 
 
 FILE_KEYS = {"filename": 1, "uploadDate": 1}
@@ -76,6 +76,40 @@ def explicit(rows, database="grid_legacy", *, reopen=False):
                  reopen_before=reopen and root == "fs" and i == 0)
             step("read", {"find": coll, "filter": {"files_id": f.id}, "sort": {"n": 1},
                           "projection": {"_id": 0}}, cursor(f.chunks(), database + "." + coll))
+    return History(database, tuple(steps))
+
+
+def invalid_chunks(rows):
+    """Release test cases using the documented numeric alternative for files_id."""
+    database = "grid_malformed"
+    coll = "fs.chunks"
+    steps = []
+    example = next(f for f in examples(rows) if len(f.chunks()) == 1)
+    good = {"_id": 1, "files_id": 1, "n": 0, "data": Binary(example.data)}
+    missing = {"_id": 2, "files_id": 2, "n": 0}
+    wrong = {"_id": 3, "files_id": 3, "n": 0, "data": 5}
+
+    def command(rule, doc, result):
+        steps.append(Step((*WIRE, "grid." + rule), {**doc, "$db": database}, result))
+
+    def read(expected):
+        command("int_chunks", {"find": coll, "filter": {}, "sort": {"_id": 1}},
+                cursor(expected, database + "." + coll))
+
+    lookup = {"filemd5": 1, "root": "fs"}
+    command("int_chunks", {"insert": coll, "documents": [good]}, ok(n=Number(1, True)))
+    command("no_index", lookup, fail(291))
+    read([good])
+    index = {"key": CHUNK_KEYS, "name": "files_id_1_n_1"}
+    command("int_chunks", {"createIndexes": coll, "indexes": [index]},
+            ok(numIndexesBefore=Number(1, True), numIndexesAfter=Number(2, True)))
+    command("int_lookup", lookup, ok(md5=example.legacy_digest))
+    command("bad_state", {**lookup, "partialOk": 1, "md5state": 5}, fail(50847))
+    command("int_chunks", {"insert": coll, "documents": [missing, wrong]}, ok(n=Number(2, True)))
+    command("bad_chunk", {**lookup, "filemd5": 2}, fail(50848))
+    command("bad_chunk", {**lookup, "filemd5": 3}, fail(50849))
+    read([good, missing, wrong])
+    command("int_lookup", lookup, ok(md5=example.legacy_digest))
     return History(database, tuple(steps))
 
 

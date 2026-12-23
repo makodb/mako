@@ -1,11 +1,20 @@
 """Published self-managed diagnostics, including a held backup lock."""
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from . import replica, routing
 from .client import simple_commands
 from .locks import Barrier, admin
-from .terms import Contains, Elements, History, IfPresent, Kind, SourceReview, fail, ok
+from .terms import Contains, Elements, History, IfPresent, Kind, Ref, SourceReview, Step, fail, ok
+
+
+CALLER = Ref("callingSocket", Kind.LOOPBACK_CLIENT)
+
+
+@dataclass(frozen=True)
+class Identify(Step):
+    """The adapter supplies the sending socket's local address before the first write."""
+    local_endpoint: Ref = CALLER
 
 
 def report(held=False, *, example=False):
@@ -20,7 +29,12 @@ def report(held=False, *, example=False):
 
 
 def client_info():
-    return replace(ok(), payload_beyond=("ok", "operationTime", "$clusterTime", "code", "codeName", "errmsg"))
+    return ok(you=Kind.LOOPBACK_CLIENT)
+
+
+def identify():
+    return Identify(("wire.frame", "wire.body", "internal.client"),
+                    {"whatsmyuri": 1, "$db": "admin"}, ok(you=CALLER))
 
 
 def locks(held=False):
@@ -30,8 +44,9 @@ def locks(held=False):
 
 
 def diagnostic():
-    return (locks(),
-            admin("internal.client", {"whatsmyuri": 1}, client_info()))
+    own = Contains({"client": CALLER, "desc": Kind.NONEMPTY, "connectionId": Kind.POSITIVE})
+    lookup = admin("internal.correlate", {"currentOp": 1, "client": CALLER}, ok(inprog=[own]))
+    return (locks(), identify(), lookup)
 
 
 def histories():
@@ -49,5 +64,5 @@ def histories():
 
 
 def client():
-    commands = tuple(replace(step, review=None) for step in diagnostic())
+    commands = (replace(locks(), review=None), admin("internal.client", {"whatsmyuri": 1}, client_info()))
     return simple_commands("internal_info", "client.internal_info", commands)

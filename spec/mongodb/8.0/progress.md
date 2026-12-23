@@ -8293,6 +8293,26 @@ checks the two unexported cursor hints separately. This milestone
 does not establish that every call passed, that every argument has
 been exercised or that a separate KMS service is compatible.
 
+### Input forms without shell templates
+
+For contract `01de8b839981e8b2` the source check verified 1,835
+documents, the manifest contained 5,345 distinct histories, and
+2,054 offline tests passed. All 38 manual templates still have their
+own checks. Five supplemental inputs from the 8.0 declarations, the
+authentication specification and a concurrency test cover all three
+other pages. A rejected applyOps authorization sentinel is counted
+separately. Each form has a positive witness using its source rule.
+
+The live oplog suite passed 22 histories and 69 steps. The separate
+public alternatives disagreed on all three reserved fields. X.509
+passed 14 histories and 99 steps. Five diagnostic histories passed
+20 steps. The direct address came from the requesting socket and was
+checked again via currentOp. Two of four public alternatives for
+lock reporting matched. The GridFS suite passed 112 histories and
+3,231 steps. It now checks an unindexed command, the subsequent
+indexed success, three distinct data errors, and unchanged documents
+with independent checks for the unaffected file.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

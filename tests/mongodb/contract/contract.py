@@ -1659,6 +1659,11 @@ def validate(plans, rules, layer="wire"):
                          if layer == "client" and "client.collection_choice" in step.rules else step.expect)
             if layer == "client" and monitored_writes.READ in step.rules:
                 predicate = monitored_write_predicate(step)
+            if type(step) is internal_info.Identify or "internal.client" in step.rules:
+                if (layer != "wire" or plan.profile != "standalone" or step != internal_info.identify()
+                        or step.local_endpoint.name in bound):
+                    raise ValueError("invalid local socket binding")
+                bound[step.local_endpoint.name] = step.local_endpoint.kind
             for term in (*handles(step.request), *handles(predicate, allow_agreement=layer == "wire")):
                 if type(term) is Ref:
                     if term.name not in bound:
@@ -2151,7 +2156,8 @@ def _suites():
     plans.append(decimal_wire)
     grid_vectors = sources.rows("gridfs")
     legacy_file = gridfs.explicit(grid_vectors)
-    plans.append(legacy_file)
+    file_errors = gridfs.invalid_chunks(grid_vectors)
+    plans.extend((legacy_file, file_errors))
     admin_actions = list(node_admin.histories())
     plans.extend(admin_actions)
     rotations = rotation.histories()
@@ -2883,7 +2889,7 @@ def _suites():
             index_progress.SUITE: [voters.bootstrap(), build_progress],
             "voter-maintenance": [voters.bootstrap(), voters.maintenance()],
             "voter-sync": [voters.bootstrap(), voters.sync_primary()],
-            "gridfs": [legacy_file, *file_clients, *file_ids, grid_restart, *retry_downloads],
+            "gridfs": [legacy_file, file_errors, *file_clients, *file_ids, grid_restart, *retry_downloads],
             grid_copy.SUITE: file_transfers,
             grid_files.SUITE: file_handles,
             grid_edits.SUITE: file_edits,

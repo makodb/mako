@@ -331,7 +331,7 @@ def markdown(report):
     yield "### Inputs outside field tables"
     yield ""
     yield (f"Of the pages without a field table, {counts['syntaxReviewed']} have a reviewed "
-           f"request template and {counts['syntaxMissing']} lack one. The remaining "
+           f"manual request template and {counts['syntaxMissing']} lack one. The remaining "
            f"{counts['withoutFieldTable'] - counts['syntaxReviewed'] - counts['syntaxMissing']} were removed. "
            f"Separate syntax checks cover {counts['syntaxWitnessed']} of {counts['syntaxInput']} selected "
            f"paths. Missing inputs account for {counts.get('syntaxOpen', 0)} paths. "
@@ -339,10 +339,16 @@ def markdown(report):
            "The counts include each command argument. Nested fields count "
            "separately. A matching input establishes its form only.")
     yield ""
+    yield ("Release declarations, tests and the authentication specification supply "
+           f"{counts.get('alternateWitnessed', 0)} of {counts['alternatePaths']} additional positive input forms for the "
+           f"{counts['alternatePages']} active pages without manual templates. "
+           "These forms are counted separately. See `coverage --command NAME` for source locations.")
+    yield ""
     for name, row in rows.items():
         if syntax := row["syntax"]:
             if not syntax["inputs"]:
-                yield f"- `{name}` remains outside this ledger ({syntax['status']})."
+                forms = ", ".join(f"`{s['path']}` ({s['form']})" for s in syntax["alternate"])
+                yield f"- `{name}` has an alternate source for {forms}."
             for status, message in (("open", "lacks an input for"), ("unresolved", "needs a source review for")):
                 missing = [f"`{s['path']}`" for s in syntax["inputs"] if s["status"] == status]
                 if missing:

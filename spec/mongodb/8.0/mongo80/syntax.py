@@ -15,13 +15,27 @@ GROUPS = {
     "document array": "endSessions killAllSessions killAllSessionsByPattern killSessions refreshSessions",
     "document": "replSetInitiate setClusterParameter",
     "string or integer one": "flushRouterConfig",
-    "object id": "filemd5",
+    # The manual's ObjectId and the integer file IDs from the release's core/filemd5 test.
+    "object id or integer": "filemd5",
     "integer": "replSetFreeze",
     "boolean": "replSetMaintenance",
 }
 ARGUMENTS = {name: label for label, group in GROUPS.items() for name in group.split()}
 OTHER = {"applyOps": "internal, no entry grammar", "authenticate": "authentication helper",
          "whatsmyuri": "no input template"}
+
+# No shell template on these three pages. Keep the alternate source and
+# line of every input separate from the primary manual inventory.
+ALTERNATE = {
+    "applyOps": ("release/src/mongo/db/repl/apply_ops.idl", "replay.empty", (
+        (43, "applyOps", "document array", "applyOps:"),)),
+    "authenticate": ("drivers/auth/auth.md", "x509.login", (
+        (263, "authenticate", "integer one", '"authenticate": 1'),
+        (263, "mechanism", "X.509 mechanism", '"mechanism": "MONGODB-X509"'),
+        (274, "user", "string", 'user: "C='))),
+    "whatsmyuri": ("release/jstests/concurrency/fsm_libs/worker_thread.js", "internal.client", (
+        (130, "whatsmyuri", "integer one", "runCommand({whatsmyuri: 1})"),)),
+}
 
 TRANSACTION = {56: {"txnNumber": "long"}, 57: {"writeConcern": "document"},
                58: {"autocommit": "literal false"}, 59: {"comment": "any"}}
@@ -104,6 +118,8 @@ def values(request, path):
 
 
 def accepts(label, value):
+    if label == "X.509 mechanism":
+        return value == "MONGODB-X509"
     if label == "long":
         return value.kind is Kind.INT64 if type(value) is Ref else Kind.INT64.accepts(value)
     if label == "string" and type(value) is Ref and value.kind is Kind.STRING:
@@ -118,6 +134,8 @@ def accepts(label, value):
         return type(value) is str or fields.compatible("integer one", value)
     if label == "number or off":
         return value == "off" or fields.compatible("number", value)
+    if label == "object id or integer":
+        return accepts("object id", value) or Kind.INTEGER.accepts(value)
     if label in ("uuid", "binary", "object id"):
         kind = {"uuid": Kind.UUID, "binary": Kind.BINARY, "object id": Kind.OBJECT_ID}[label]
         return value.kind is kind if type(value) is Ref else kind.accepts(value)

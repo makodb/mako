@@ -952,8 +952,15 @@ The result prototype resolves the spelling of `monotonicity.type`.
 The [syntax ledger](mongo80/syntax.py) separately checks the 41 active
 pages without a recognized field table. It locates the first command
 document in a `runCommand` or `adminCommand` call and checks selected
-additional symbols at reviewed source lines. It retains three exceptions
-without a template. It includes the argument itself, array members and
+additional symbols at reviewed source lines. Three pages lack a manual
+template. The `alternate` list uses five forms from the applyOps
+request declaration, X.509 conversation and 8.0 caller identification
+test. Each entry names a separate source, line and rule. The wire
+check for `whatsmyuri` compares `you` with the local TCP endpoint
+before using it as a `currentOp` filter. The C driver checks its
+address format independently. The `filemd5` argument accepts the
+integer example in the release test alongside the manual ObjectId.
+The ledger includes the argument itself, array members and
 parents of nested fields. A literal in an example supplies one positive
 form. Rejecting every other form would require additional evidence.
 Use `coverage --command collMod` to inspect bindings. The separate

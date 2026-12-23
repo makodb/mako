@@ -8,6 +8,7 @@ import time
 from bsoncodec import cstring, decode, encode, i32, prepare_request
 from message_codec import MAX_FRAME, OP_COMPRESSED, OP_MSG, unwrap, wrap
 from mongo80 import boundaries, cursor_outage, dedicated_auto, exhaust, index_outage, jumbo, partition_drain, partition_pause, retention
+from mongo80.internal_info import Identify
 from mongo80.legacy_hello import Greeting
 from mongo80.terms import Violation, check, resolve
 from mongo80.wire_compression import Packet
@@ -210,6 +211,12 @@ class ReplyMismatch(Violation):
 
 
 def exchange(connection, number, step, env, *, workload=None, moving=None):
+    if type(step) is Identify:
+        host, port = connection.getsockname()
+        address = f"{host}:{port}"
+        if step.local_endpoint.name in env or not step.local_endpoint.kind.accepts(address):
+            raise Violation("invalid or duplicate caller endpoint")
+        env[step.local_endpoint.name] = address
     if moving is not None and not {"transfer.active", "transfer.online", "transfer.abort"}.intersection(step.rules):
         raise ValueError("unexpected concurrent collection move")
     slow = bool({"expiry.await", "sampler.purge", jumbo.WAIT, dedicated_auto.WAIT, partition_drain.WAIT,

@@ -340,13 +340,28 @@ def syntax_row(name, page):
     return {"command": name, "status": "reviewed template", "invocation": match[1], "inputs": inputs}
 
 
+def alternate_rows(name, docs):
+    from mongo80 import syntax
+    path, rule, specs = syntax.ALTERNATE[name]
+    lines = docs[path].splitlines()
+    for line, field, form, anchor in specs:
+        if not 0 < line <= len(lines) or anchor not in lines[line - 1]:
+            raise ValueError(f"alternate syntax location changed for {name}.{field} on line {line}")
+        yield {"source": path, "line": line, "path": field, "form": form, "rule": rule}
+
+
 def syntax_rows(docs, commands):
     from mongo80 import syntax
     pages = {c["command"] for c in commands if not c["removed"] and not c["tables"]}
     if pages != set(syntax.ARGUMENTS) | set(syntax.OTHER) or not set(syntax.SUPPLEMENT) <= set(syntax.ARGUMENTS):
         raise ValueError("review the command pages without field tables")
+    if set(syntax.ALTERNATE) != set(syntax.OTHER):
+        raise ValueError("alternate command syntax inventory mismatch")
     for name in sorted(pages):
-        yield syntax_row(name, docs[f"manual/reference/command/{name}.txt"])
+        row = syntax_row(name, docs[f"manual/reference/command/{name}.txt"])
+        if name in syntax.OTHER:
+            row["alternate"] = list(alternate_rows(name, docs))
+        yield row
 
 
 def inconsistency_rows(docs):

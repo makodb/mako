@@ -26,6 +26,24 @@ class GridTests(unittest.TestCase):
             with self.assertRaises(Unsupported):
                 replace(self.files[-1], size=size).chunks()
 
+    def test_published_file_errors_have_separate_codes_and_readbacks(self):
+        steps = gridfs.invalid_chunks(self.rows).steps
+        lookups = [s for s in steps if s.command == "filemd5"]
+        self.assertEqual([s.request["filemd5"] for s in lookups], [1, 1, 1, 2, 3, 1])
+        for s, code in zip(lookups, (291, None, 50847, 50848, 50849, None), strict=True):
+            if code is not None:
+                check(s.expect, {"ok": 0, "code": code, "errmsg": "error"}, {})
+                with self.assertRaises(Violation):
+                    check(s.expect, {"ok": 0, "code": 2, "errmsg": "error"}, {})
+            else:
+                check(s.expect, {"ok": 1, "md5": self.files[1].legacy_digest}, {})
+        initial, final = [s.expect.fields["cursor"].fields["firstBatch"] for s in steps if s.command == "find"]
+        self.assertEqual(final[:1], initial)
+        self.assertNotIn("data", final[1])
+        self.assertEqual(final[2]["data"], 5)
+        with self.assertRaises(Violation):
+            check(final, initial, {})
+
     def test_file_id_cannot_select_another_bucket_or_ignore_a_chunk(self):
         plan = gridfs.explicit(self.rows, reopen=True)
         self.assertEqual(sum(step.reopen_before for step in plan.steps), 1)
