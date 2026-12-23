@@ -7674,6 +7674,37 @@ successful conversion. Check the constraint on each side of recovery.
 Oversized diagnostics,
 concurrent index changes, compound and sharded conversion remain open.
 
+### Release catalog declarations and private storage profiles
+
+The [declaration cases](mongo80/catalog_declarations.py) verify both
+command replies and persisted index definitions. For an ordinary
+primary index accept v1 or v2, use v2 by default and canonicalize a
+supplied name. Check invalid combinations leave a reusable namespace.
+On this release a collection outside `local` cannot opt out of the
+primary index. Follow the
+[standalone example](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/index/index9.js#L10-L26)
+to exercise the opt-out and two idempotent explicit builds. Also check
+a named clustered primary index, the fully expanded Canadian French
+collation on a collection and inherited index, and absence of a stored
+collation for simple binary comparisons.
+
+Require an unrecognized index attribute to fail by default. The explicit
+ignore option removes the attribute before storage. Inspect ready
+indexes with and without build status, rejecting conflicting switches.
+Check reversal of uniqueness by testing the same duplicate before and
+after the change. For collection listing, a zero batch binds a cursor
+with no rows. A single larger getMore must exhaust the two names with
+no duplication. The pending-drop option cases cover parsing only.
+
+The [storage schedules](mongo80/catalog_storage.py) separately observe
+FCV and the default or explicitly enabled record ID flag. Test the
+collection option, removal and preservation of data on the enabled
+standalone. This does not establish cross-member equality of physical
+record identifiers. The temporary collection case uses only a fixed
+private replica replay of one create entry. Across the rename, bind
+the same collection UUID and verify that omitted or false `stayTemp`
+clears the temporary attribute and true keeps it.
+
 ### Published collection management
 
 The [collection programs](mongo80/collection_management.py) rebind

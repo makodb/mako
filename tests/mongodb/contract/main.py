@@ -167,6 +167,8 @@ def command_line():
                                           "identity-options",
                                           "index-conversion",
                                           "restricted-admin",
+                                          "catalog-declarations",
+                                          "catalog-storage",
                                           "encrypted-crud",
                                           "encrypted-catalog",
                                           "oplog-replay",
