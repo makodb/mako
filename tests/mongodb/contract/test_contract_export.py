@@ -18,7 +18,7 @@ class ExportTests(unittest.TestCase):
         rows = export.verify(export.models(), complete=True)
         suites = ("all", "pool-events", "failpoints", "server-faults", "router-faults",
                   "discovery-faults", "pool-faults", "driver-helpers", "primary-catchup", "record-replication",
-                  "member-discovery", "initial-sync", "preset-resharding", "authenticated-retries",
+                  "member-discovery", "initial-sync", "reshard-recovery", "preset-resharding", "authenticated-retries",
                   "authentication-monitoring",
                   "balanced-endpoints", "balanced-pools", "balanced-logging", "key-vault", "oidc-protocol", "queryable")
         self.assertEqual(len(rows), sum(len(contract.compile_plans(s)) for s in suites) +

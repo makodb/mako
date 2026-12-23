@@ -24,6 +24,7 @@ from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage,
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
 from mongo80 import driver_helpers, index_cleanup, retention, transfer_handoff, transfer_restart
 from mongo80 import api_exclusions, cursor_outage_client, initial_sync, oplog
+from mongo80 import reshard_recovery
 from mongo80.client import ComparedCall, PublishedCall
 from mongo80.terms import InterruptCommit, ProcessExit, Step, Violation, check, fail, same_pattern
 from sources import CACHE, C_DRIVER
@@ -58,7 +59,7 @@ def selected(suite, case):
         plans = [h for h in plans if h.name == case]
     if not plans:
         raise ValueError(f"no such history {case}")
-    if suite in (member_discovery.SUITE, initial_sync.SUITE):
+    if suite in (member_discovery.SUITE, initial_sync.SUITE, reshard_recovery.SUITE):
         # Each has its own topology and initialization.
         return plans
     for model in (server_faults, server_routers):
@@ -477,7 +478,9 @@ def execute(target, plans, deployment, report, adapter):
                         connection = connections[channel]
                         if multi and step.fresh_client:
                             connection = sockets.enter_context(wire.connect(port))
-                        if multi and inflight and not step.start_before:
+                        # The index build must still be pending. A failed
+                        # donor can reply before its last recipient cleans up.
+                        if multi and inflight and not step.start_before and plan.name != reshard_recovery.NAME:
                             voter_target.require_pending(inflight)
                         if index in early:
                             number, write = early[index]
@@ -659,7 +662,8 @@ def deployment_groups(plans):
             yield profile, [*setup, *(p for p in group if p.name != certificate_users.SETUP)]
             continue
         if profile == replica.VOTERS:
-            if voter_target.discovery_selection(group) or voter_target.sync_selection(group):
+            if (voter_target.discovery_selection(group) or voter_target.sync_selection(group)
+                    or voter_target.recovery_selection(group)):
                 yield profile, group
                 continue
             if group[0].name != replica.VOTER_INIT:
@@ -1019,7 +1023,7 @@ def run(args):
         if args.target != "mongodb":
             binary = targets.freeze_executable(binary, Path(tools))
         report["binarySHA256"] = targets.binary_id(binary)
-        if any(plan.profile in server_routers.ROUTED for plan in plans):
+        if any(plan.profile in server_routers.ROUTED or plan.name == reshard_recovery.NAME for plan in plans):
             router = targets.mongodb_binary(args.offline, "mongos") if args.target == "mongodb" else binary
             report["routerBinarySHA256"] = targets.binary_id(router)
         if any(type(h) in (pool_events.Program, driver_helpers.Program) for h in plans):

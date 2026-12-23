@@ -10,6 +10,7 @@ import time
 
 from mongo80 import catalog_storage, index_progress, live_quorum, primary_catchup, record_replication, replica, voters
 from mongo80 import initial_sync, member_discovery
+from mongo80 import reshard_recovery as recovery
 from mongo80.terms import Step, Violation, check, ok, same_pattern
 import targets
 import wire
@@ -56,7 +57,17 @@ def sync_selection(group):
     return True
 
 
+def recovery_selection(group):
+    if not any(p.name == recovery.NAME or any(isinstance(s, recovery.Controlled) for s in p.steps) for p in group):
+        return False
+    if not same_pattern(list(group), [recovery.history()]):
+        raise ValueError("unexpected resharding recovery fixture")
+    return True
+
+
 def deployment(target, binary, data, group):
+    if recovery_selection(group):
+        return RecoveryGroup(target, binary, data)
     if sync_selection(group):
         return InitialSyncGroup(target, binary, data)
     if discovery_selection(group):
@@ -68,6 +79,7 @@ class Group:
     profile = replica.VOTERS
     size = 3
     controlled_members = ()
+    config_server = False
 
     def __init__(self, target, binary, data, *, catchup=False, record_ids=False):
         if record_ids and (target != "mongodb" or catchup):
@@ -99,6 +111,8 @@ class Group:
                          "--wiredTigerCacheSizeGB", "0.25", "--nounixsocket"])
             if self.catchup or i in self.controlled_members:
                 args.extend(["--setParameter", "enableTestCommands=1"])
+            if self.config_server:
+                args.extend(["--configsvr", "--setParameter", "enableTestCommands=1"])
             if self.record_ids:
                 args.extend(["--setParameter", catalog_storage.FLAG + "=true"])
         else:
@@ -265,6 +279,71 @@ class Group:
                 raise TimeoutError("election exclusion expired before role checks finished")
         if "voter.release" in step.rules:
             self.exclusions.pop(step.via)
+
+
+class RecoveryGroup(Group):
+    config_server = True
+
+    def __init__(self, target, binary, data):
+        if target != "mongodb":
+            raise ValueError("resharding recovery requires a private MongoDB group")
+        super().__init__(target, binary, data)
+        self.router = None
+        self.stack = ExitStack()
+        self.armed = set()
+        self.allowed = tuple(s for s in recovery.history().steps if type(s) is recovery.Controlled)
+
+    def fixture(self, item):
+        if self.roles is None or item.via != "primary":
+            raise ValueError("unknown initial primary in the resharding control")
+        index = self.roles[item.via]
+        request = item.request
+        name = request.get("configureFailPoint")
+        setting = name and request["mode"] == "alwaysOn"
+        if setting:
+            self.armed.add(name)
+        with wire.connect(self.ports[index]) as connection:
+            connection.settimeout(50)
+            command = Step((), request, item.expect)
+            result = wire.observe(connection, 1, command, self.bindings())
+            check(item.expect, result, {}, "resharding fixture " + command.command)
+        if name and not setting:
+            self.armed.remove(name)
+
+    def select(self, step, env):
+        if type(step) is recovery.Controlled:
+            if not any(same_pattern(step, allowed) for allowed in self.allowed):
+                raise ValueError("unknown resharding control sequence")
+            for item in step.before:
+                self.fixture(item)
+        if step.via != "router":
+            if "recover.elect" in step.rules:
+                self.exclusions[step.via] = time.monotonic() + step.request[step.command]
+            return super().select(step, env)
+        if self.roles is None:
+            raise ValueError("router requires an initialized config replica set")
+        if self.router is None:
+            i = self.roles["primary"]
+            seed = targets.Endpoint(self.nodes[i], self.ports[i])
+            manager = targets.mongos(self.binary.with_name("mongos"), self.data, seed)
+            self.router = self.stack.enter_context(manager)
+        return self.router
+
+    def close(self):
+        try:
+            # Disarm the original primary even when a failed observation
+            # prevents the planned release. All processes are disposable.
+            for name in sorted(self.armed):
+                try:
+                    self.fixture(recovery.configure(name, False))
+                except (OSError, Violation, RuntimeError):
+                    # A failed history never earns a release verdict.
+                    pass
+        finally:
+            try:
+                self.stack.close()
+            finally:
+                super().close()
 
 
 class InitialSyncGroup(Group):

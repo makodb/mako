@@ -8621,6 +8621,23 @@ three commands were absent from the catalog and rejected with
 CommandNotFound. These errors give no evidence of enabled auditing,
 filter behavior or role checks on an enabled server.
 
+**Failed resharding across an election** (`e80209186bf0d73f`, 5,816
+histories, 1,869 locked documents). The separate `reshard-recovery`
+selection uses a single config shard with three voting members and an
+owned router. Apply the release donor fault and recipient pause on the
+original primary. Require the recipient to report a terminal abort
+(341), then elect a different member before releasing the pause. Check
+the original operation and a retry with its user identifier separately
+for InternalError (1). Preserve the source UUID, shard key and documents.
+Observe removal of the local donor and recipient records and the
+absence of active coordinator state. A quiesced retry record is allowed.
+
+Both seeds agreed and 2,142 offline tests passed. MongoDB 8.0.38 passed
+1/1 private history and 43/43 steps. Cleanup happened automatically.
+No metadata was inserted into the catalog by the fixture, and this run
+gives no credit for the separate manual cleanup command. There are now
+51 selections in a complete audit.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

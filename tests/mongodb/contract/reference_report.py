@@ -206,7 +206,7 @@ def audit_one(key, plans, report, registry, hashes):
                         "missing explicit encryption identities")
             else:
                 require("driverSHA256" in report, "missing driver adapter digest")
-        if any(p.profile in replica.ROUTED for p in plans):
+        if any(p.profile in replica.ROUTED or p.name == contract.reshard_recovery.NAME for p in plans):
             require("routerBinarySHA256" in report, "missing router identity")
         if suite in contract.OBSERVER_SUITES:
             require("poolObserver" in report, "missing public observer identity")

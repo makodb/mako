@@ -119,6 +119,7 @@ from mongo80 import auth_monitor, auth_retries, balanced, balanced_logs, key_vau
 from mongo80 import oidc, queryable
 from mongo80 import record_replication
 from mongo80 import initial_sync, member_discovery, replica_options
+from mongo80 import reshard_recovery
 from mongo80 import index_progress
 from mongo80 import admission, concern_options, concern_rejections, operational_options, oplog_replay
 from mongo80 import collection_guards
@@ -176,7 +177,7 @@ import matrix
 import operator_usage
 
 
-VOTER_CONTROLS = (primary_catchup, record_replication, member_discovery, initial_sync)
+VOTER_CONTROLS = (primary_catchup, record_replication, member_discovery, initial_sync, reshard_recovery)
 PRIVATE_SUITES = (*(m.SUITE for m in VOTER_CONTROLS), resharding_fields.CONTROL,
                   balanced.SUITE, balanced_logs.SUITE, key_vault.SUITE, oidc.SUITE, queryable.SUITE)
 OBSERVER_SUITES = (auth_retries.SUITE, auth_monitor.SUITE, lb_programs.SUITE)
@@ -1492,6 +1493,7 @@ def validate(plans, rules, layer="wire"):
             if layer != "wire" or plan not in (*redistribution.schedules(), redistribution.stop_unshard(),
                                               *admission.campaigns(),
                                               *resharding_fields.active(), resharding_fields.submit("preset"),
+                                              reshard_recovery.history(),
                                               collection_move.move(), collection_move.move(cancel=True),
                                               collection_move.move(restart=True), applier_tasks.movement()):
                 raise ValueError("invalid private resharding schedule")
@@ -1645,7 +1647,8 @@ def validate(plans, rules, layer="wire"):
                     elif plan.profile == replica.VOTERS:
                         if not wait or not {"voter.visible", "voter.successor", "voter.rejoin",
                                             "voter.maintenance_state", "voter.sync_status",
-                                            "quorum.observe", "catchup.metrics", "sync.complete"}.intersection(step.rules):
+                                            "quorum.observe", "catchup.metrics", "sync.complete",
+                                            "recover.local"}.intersection(step.rules):
                             raise ValueError(f"invalid follower wait in {plan.name}")
                     elif observed_queries.WAITS.intersection(step.rules) or marked:
                         if not wait or not (marked or plan.profile == replica.SAMPLING) or not step.pending:
