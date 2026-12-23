@@ -4,9 +4,10 @@ from collections import Counter, defaultdict
 
 from mongo80 import command_aliases, legacy_hello, prepared, replica, shard_analysis
 from mongo80.terms import Bag, Bind, Contains, Elements, IfPresent, IndexSpecs, LastField, OneOf, OrderedDocument
-from mongo80.terms import LongFrequencies
+from mongo80.terms import Kind, LongFrequencies
 import matrix
 import release_idl
+import release_inputs
 import sources
 
 
@@ -41,19 +42,10 @@ def declarations(row, types):
 
 
 def present(doc, path):
-    first, _, rest = path.partition(".")
-    field = first.removesuffix("[]")
-    if type(doc) is not dict or field not in doc:
-        return False
-    value = doc[field]
-    if not rest:
-        return True
-    if first == field:
-        return present(value, rest)
-    return type(value) is list and any(present(v, rest) for v in value)
+    return any(True for _ in release_inputs.occurrences(doc, path))
 
 
-def inputs(paths, requests, documented):
+def inputs(paths, requests, documented, audit=None):
     by_path = defaultdict(list)
     for path, item in paths:
         by_path[path].append(item)
@@ -64,6 +56,8 @@ def inputs(paths, requests, documented):
         item = {"path": path, "definitions": variants, "manualInput": path in documented,
                 "status": status, "occurrences": len(hits), "outcomes": dict(sorted(results.items())),
                 "internal": all(f["privatePath"] for f in variants)}
+        if audit is not None:
+            item["domain"] = audit.check(path, variants, hits)
         if hits:
             successes = [w for s, w in hits if matrix.outcome(s.expect) == "ok"]
             standard = [w for w in successes if type(w) is not dict or not w.get("internalHandshake")]
@@ -202,20 +196,24 @@ def replies(paths, requests, *, generic=False):
         yield row
 
 
-def crosswalk(plans, entries, *, include_generic=True):
+def crosswalk(plans, entries, *, handles, include_generic=True):
     rows = sources.rows("declarations")
     types = {r["symbol"]: r for r in rows if "command" not in r}
     records = {r["command"]: r for r in rows if "command" in r}
     if len(records) + len(types) != len(rows) or records.keys() != {r["command"] for r in sources.rows("commands")}:
         raise ValueError("inconsistent command declaration inventory")
     requests = defaultdict(list)
+    audit = release_inputs.RequestAudit(types, handles)
     for plan in plans:
         internal = set()
+        initial = {"member": Kind.STRING} if plan.profile in replica.SETUPS else {}
+        scope = initial
         for index, step in enumerate(plan.steps, 1):
             if ("api" not in step.request and step.command != prepared.SETUP and
                     type(step) not in (legacy_hello.Greeting, shard_analysis.Analyze)):
                 if step.reopen_before:
                     internal.clear()
+                    scope = {**initial, **{k: scope[k] for k in step.preserve}}
                 socket = (type(step), step.on_member, getattr(step, "via", None))
                 if (step.command == "hello" and "internalClient" in step.request
                         and matrix.outcome(step.expect) == "ok" and not step.start_before):
@@ -224,13 +222,14 @@ def crosswalk(plans, entries, *, include_generic=True):
                 if socket in internal and not step.start_before:
                     site["internalHandshake"] = True
                 requests[step.command].append((step, site))
+                scope = audit.bind(scope, step, site)
     counts, stable = Counter(), []
     paths = Counter(success=0, other=0, absent=0)
     generic = paths.copy()
     aliases = {}
     generic_fields = types["GenericArguments"]
     all_requests = [item for items in requests.values() for item in items] if include_generic else []
-    common = list(inputs(field_paths(generic_fields, types), all_requests, set()))
+    common = list(inputs(field_paths(generic_fields, types), all_requests, set(), audit)) if include_generic else []
     generic.update(item["status"] for item in common)
     response_counts = Counter()
     limits = Counter()
@@ -257,7 +256,7 @@ def crosswalk(plans, entries, *, include_generic=True):
             raise ValueError(f"wrong wire selection for {name}")
         manual = {f["path"] for f in entry["fields"] if f["role"] == "option"}
         manual.update(f["path"] for f in entry.get("syntax", {}).get("inputs", []))
-        items = list(inputs(declarations(record, types), requests[name], manual))
+        items = list(inputs(declarations(record, types), requests[name], manual, audit))
         dispositions(name, items, requests[name])
         for item in items:
             if "disposition" in item:
@@ -276,6 +275,7 @@ def crosswalk(plans, entries, *, include_generic=True):
         response_counts.update(item["status"] for item in fields)
         entry["release"] = {"declaration": record, "inputs": items, "replies": fields}
     return {"version": sources.ORIGINS["release"]["version"], "commands": dict(sorted(counts.items())),
+            "bsonInputs": dict(sorted(audit.totals.items())),
             "apiDisagreement": sorted(stable), "types": dict(Counter(t["kind"] for t in types.values())),
             "inputs": dict(sorted(paths.items())), "generic": dict(sorted(generic.items())),
             "inputDispositions": dict(sorted(limits.items())),

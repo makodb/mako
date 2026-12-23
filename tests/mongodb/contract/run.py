@@ -200,6 +200,10 @@ def independent_tail(plan, index):
     if type(index) is not int or not 0 < index < len(plan.steps):
         return False
     step = plan.steps[index - 1]
+    if type(step) is fail_points.Probe and step.elapsed:
+        # The timed reply was checked before a separate clock failure.
+        return (plan.name == "failpoint_delay" and not step.dropped
+                and any(same_pattern(p, plan) for p in fail_points.histories() if p.name == plan.name))
     if "owners.wait_balancer" in step.rules:
         return same_pattern(plan, owners.drain(paused=True))
     if plan.profile in rotation.MODES:
@@ -293,7 +297,14 @@ def execute(target, plans, deployment, report, adapter):
                 with ExitStack() as sockets:
                     test = failpoint_target.Connections(sockets, deployment.port, plan)
                     for index, step in enumerate(plan.steps, 1):
-                        test.check(index, step)
+                        try:
+                            test.check(index, step)
+                        except failpoint_target.EarlyReply as error:
+                            if not independent_tail(plan, index):
+                                raise
+                            record_failure(target, failures, plan, index, step, error, continued=True)
+                            failures[-1]["elapsedNS"] = error.elapsed_ns
+                            continue
                         passed.update(step.rules)
                         report["passedSteps"] += 1
             elif type(plan) is driver_helpers.Program:

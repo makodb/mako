@@ -108,6 +108,12 @@ def server_summary(plans, report, registry):
                     and not failures[name] and n > max(continued[name], default=0)
                     and run.independent_tail(plan, n), "unverified continuation after a failure")
             continued[name].add(n)
+        measured = "elapsedNS" in f
+        if measured or (f.get("continued") and name == "failpoint_delay"):
+            require(measured and f.get("continued") and name == "failpoint_delay" and
+                    type(f["elapsedNS"]) is int and
+                    0 <= f["elapsedNS"] < plan.steps[n - 1].elapsed.minimum * 1_000_000,
+                    "invalid measured continuation")
         if f["type"] in ("startup", "shutdown"):
             require(n == 0 and not f["obligations"] and f["command"] is None, "misattributed process failure")
         else:
@@ -121,6 +127,8 @@ def server_summary(plans, report, registry):
         details.append({k: f[k] for k in ("history", "profile", "type", "step", "command", "obligations")})
         if f.get("continued"):
             details[-1]["continued"] = True
+        if measured:
+            details[-1]["elapsedNS"] = f["elapsedNS"]
     witnesses = Counter()
     expected = {"publishedExamples": [], "sourceReviews": [], "publishedChecks": []}
     for p in tasks:

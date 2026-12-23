@@ -3164,7 +3164,7 @@ def coverage(details=False, command=None):
     plans = compile_plans("all") + [p for suite in PRIVATE_SUITES for p in compile_plans(suite)]
     field_stats, entries = ledger.options(plans, command)
     if command is not None or details:
-        declarations = declaration_coverage.crosswalk(plans, entries, include_generic=command is None)
+        declarations = declaration_coverage.crosswalk(plans, entries, handles=handles, include_generic=command is None)
     if command is not None:
         return entries
     operators = ledger.operator_sources(rulebook())

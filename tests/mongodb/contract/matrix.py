@@ -207,6 +207,18 @@ def markdown(report):
            f"{paths.get('testCommandsOnly', 0)} paths require the private preset-router fixture for every "
            "positive example.")
     limits = release["inputDispositions"]
+    bson = release["bsonInputs"]
+    yield ""
+    yield (f"The release type audit covers {bson['paths']} command and generic paths. "
+           f"It checks {bson['checked']:,} values against declared BSON forms, enum literals and numeric bounds. "
+           f"Another {bson['custom']:,} values encounter a custom parser or validator and "
+           f"{bson['ignored']:,} are explicitly ignored at this layer. "
+           "These are value counts, including nested members and repeated uses.")
+    yield (f"Of {bson['outside']} values outside the declaration, {bson['rejected']} occur in requests requiring "
+           f"a command error across {bson['pathsWithRejection']} paths. "
+           f"The remaining {bson['alternate']} has a second declaration and an independent rejection check. "
+           "An expected command error need not have been caused by a particular field. "
+           "See the domain entry for each path in `coverage --details`.")
     yield ""
     yield (f"The {paths['other']} paths without a successful command envelope have reviewed outcomes. "
            f"Shutdown checks process exit for {limits['clean-exit']} options. The other "

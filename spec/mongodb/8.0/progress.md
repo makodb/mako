@@ -8313,6 +8313,28 @@ lock reporting matched. The GridFS suite passed 112 histories and
 indexed success, three distinct data errors, and unchanged documents
 with independent checks for the unaffected file.
 
+### Validate declared input forms and preserve timing failures
+
+Contract `d75a993bb9adf27f` has 5,345 distinct histories. All 2,060
+offline checks passed. The new audit inspected 688 command paths and
+60 generic paths. It checked 23,794 supplied values, identified
+19,388 with custom parsing or validation and 23,744 ignored here.
+Of 142 outside values, 141 occur across 111 paths in commands with a
+required error. One scalar `$audit` value requires two independent
+readings of the declarations. The shared argument suite passed 25/25
+histories and 124/124 steps. All four additional public predicates
+disagreed.
+
+A full test-command run passed all 85 steps. The timing discrepancy
+remains reproducible. In 30 isolated runs on the preceding full
+audit revision, the 500 ms response came early eight times and the
+80 ms response came early 24 times. The minimum observations were
+499.743873 ms and 79.544564 ms. All replies, cleanup and readback
+matched. With the revised runner ten independent delay histories
+retained five early replies across four histories, including one
+with two failures. The report auditor accounted for all 70 steps,
+including all ten readbacks, without lowering either bound.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

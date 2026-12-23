@@ -229,6 +229,14 @@ cannot carry state into the next history. The deployment counts,
 public command matrix and default server process exclude the test
 interface. The history manifest still covers every test step.
 
+For `failpoint_delay` the timer starts immediately before writing the
+request and stops when the reply has been decoded. Both minimums are
+strict. An early reply still fails the step and history. Only after
+checking the expected reply may the runner record `elapsedNS` and
+continue on that socket to check later commands, cleanup and readback.
+An unexpected reply or transport failure stops the history. The auditor
+checks the schedule, threshold, failure order and credit for later steps.
+
 ### Server faults
 
 Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite server-faults`.
@@ -974,6 +982,25 @@ and replies are represented once, outside the per-command totals.
 The spelling of enum literals such as `off` must survive YAML parsing.
 Defaults and validator bounds retain their source spelling. A callback
 name identifies a constraint that needs independent semantic evidence.
+
+Each release path has a `domain` entry that counts individual values.
+An array field contributes once for its list and a nested field once
+per supplied member. The [type checker](mongo80/idl_inputs.py) follows
+the declared BSON forms, array elements, variant alternatives, binary
+subtypes, enum values and literal bounds. Symbolic inputs use the
+declared environment and earlier bindings only. An unknown shape fails
+the audit. Struct checks here concern the outer object. A match on a
+shared path may satisfy any listed definition. It does not establish
+consistency across a whole variant. Ignored fields, custom callbacks
+and the IDL `any` type have separate counts.
+
+An outside value needs a required command error or a reviewed
+alternative. `rejectionSites` records the request and occurrence
+without attributing the command error to that field. For the scalar
+`$audit` case on the private shard member, the common request
+declaration and the generic argument structure differ. Require the
+independent type error check and record the alternate rule in
+`otherDeclaration`. See [the two predicates](mongo80/shared_arguments.py).
 
 A path counts at most once per request, even inside an array. `success`
 requires an example with a successful command envelope, which can

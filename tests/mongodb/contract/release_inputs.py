@@ -1,0 +1,82 @@
+"""Account for typed values without consulting an endpoint or a recorded response."""
+
+from collections import Counter
+
+from mongo80 import idl_inputs as forms
+from mongo80.terms import Bind, fail, same_pattern
+import matrix
+
+
+def occurrences(doc, path):
+    key, _, rest = path.partition(".")
+    name = key.removesuffix("[]")
+    if type(doc) is not dict or name not in doc:
+        return
+    value = doc[name]
+    if not rest:
+        yield value
+    elif key == name:
+        yield from occurrences(value, rest)
+    elif type(value) is list:
+        for element in value:
+            yield from occurrences(element, rest)
+
+
+def alternate(step, site, path, value):
+    """Two source declarations cover the same argument with different BSON domains."""
+    if (path == "$audit" and step.command == "find" and site.get("internalHandshake")
+            and site["profile"] == "router" and step.on_member and "shared.scalar" in step.rules
+            and type(value) is int and value == 1 and step.review
+            and step.review.rule == "shared.strict_audit" and same_pattern(step.review.expect, fail(14))):
+        return {"rule": "shared.scalar", "alternate": step.review.rule}
+    raise ValueError(f"unreviewed success outside declaration {step.command}.{path} in {site['history']}")
+
+
+class RequestAudit:
+    def __init__(self, types, handles):
+        self.types = types
+        self.handles = handles
+        self.scopes = {}
+        self.totals = Counter()
+
+    def bind(self, scope, step, site):
+        """Save the input scope before introducing this step's reply bindings."""
+        key = (site["history"], site["step"])
+        if key in self.scopes:
+            raise ValueError(f"duplicate input site {key}")
+        self.scopes[key] = scope
+        new = {h.name: h.kind for h in self.handles(step.expect, allow_agreement=True) if type(h) is Bind}
+        return {**scope, **new} if new else scope
+
+    def check(self, path, variants, hits):
+        counts = Counter()
+        rejected = []
+        disagreements = []
+        for step, site in hits:
+            scope = self.scopes[site["history"], site["step"]]
+            outcome = matrix.outcome(step.expect)
+            for index, value in enumerate(occurrences(step.request, path)):
+                result = max(forms.domain(v, value, self.types, scope) for v in variants)
+                counts[result.name.lower()] += 1
+                if result is forms.Form.UNRESOLVED:
+                    raise ValueError(f"unresolved release input {step.command}.{path} in {site['history']}")
+                if result is forms.Form.OUTSIDE:
+                    witness = {**site, "command": step.command, "occurrence": index}
+                    if outcome == "error":
+                        rejected.append(witness)
+                    elif outcome == "ok":
+                        reason = alternate(step, site, path, value)
+                        disagreements.append({**witness, **reason})
+                    else:
+                        raise ValueError(f"no required outcome for invalid {step.command}.{path}")
+        self.totals.update(counts)
+        self.totals["rejected"] += len(rejected)
+        self.totals["alternate"] += len(disagreements)
+        self.totals["paths"] += 1
+        self.totals["pathsWithRejection"] += bool(rejected)
+        result = {"values": dict(sorted(counts.items()))}
+        if rejected:
+            result["rejectionSites"] = rejected
+        if disagreements:
+            result["otherDeclaration"] = disagreements
+        return result

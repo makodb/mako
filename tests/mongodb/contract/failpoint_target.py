@@ -8,6 +8,14 @@ from mongo80.terms import Long, Violation, check
 import wire
 
 
+class EarlyReply(Violation):
+    """Only a verified result on a healthy socket may have a timing-only failure."""
+
+    def __init__(self, elapsed_ns, minimum_ms):
+        self.elapsed_ns = elapsed_ns
+        super().__init__(f"reply arrived after {elapsed_ns / 1_000_000:.6f} ms, expected at least {minimum_ms} ms")
+
+
 class Connections:
     def __init__(self, sockets, port, plan):
         if (type(port) is not int or not 0 < port < 65536 or
@@ -48,12 +56,23 @@ class Connections:
                 closed = conn.recv(1) == b""
             except ConnectionResetError:
                 closed = True
+            finished = time.monotonic_ns()
             check(step.expect, {"disconnected": closed}, self.bindings)
             self.connections.pop(step.lane).close()
         else:
-            check(step.expect, wire.completion(conn, index, step), self.bindings)
+            reply = wire.completion(conn, index, step)
+            finished = time.monotonic_ns()
+            check(step.expect, reply, self.bindings)
         if step.elapsed:
-            check(step.elapsed, Long((time.monotonic_ns() - start) // 1_000_000), {}, "elapsed")
+            elapsed_ns = finished - start
+            if elapsed_ns < 0:
+                raise Violation("monotonic clock ran backwards")
+            try:
+                check(step.elapsed, Long(elapsed_ns // 1_000_000), {}, "elapsed")
+            except Violation as exc:
+                if step.dropped:
+                    raise
+                raise EarlyReply(elapsed_ns, step.elapsed.minimum) from exc
         if index in self.before:
             worker, _ = self.pending[index + 1]
             if select.select([worker], [], [], 0)[0]:
