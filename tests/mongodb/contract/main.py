@@ -168,6 +168,7 @@ def command_line():
                                           "identity-options",
                                           "index-conversion",
                                           "restricted-admin",
+                                          "supplied-upserts",
                                           "version-phases",
                                           "shard-streams",
                                           "external-pipes",

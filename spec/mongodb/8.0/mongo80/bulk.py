@@ -74,11 +74,11 @@ def item(data, op, index, counts, rules, scope, reject):
         counts["nInserted"] += 1
     elif kind == "update":
         fields(op, ["update", "filter", "updateMods"],
-               ["multi", "upsert", "sort", "arrayFilters", "hint", "constants", "collation"])
+               ["multi", "upsert", "upsertSupplied", "sort", "arrayFilters", "hint", "constants", "collation"])
         change = {"q": op["filter"], "u": op["updateMods"], "multi": op.get("multi", False),
                   "upsert": op.get("upsert", False)}
         require(not (change["upsert"] and change["multi"]), "only single upserts")
-        for key in ("collation", "sort", "arrayFilters", "constants"):
+        for key in ("collation", "sort", "arrayFilters", "constants", "upsertSupplied"):
             if key in op:
                 change["c" if key == "constants" else key] = op[key]
         if "arrayFilters" in op:
@@ -93,7 +93,14 @@ def item(data, op, index, counts, rules, scope, reject):
             rules.add("bulk.replace")
         reply = writes.update(data, {"update": "c", "updates": [change], **scope}, set(), reject).fields
         if "writeErrors" in reply:
+            if op.get("upsertSupplied") and reply["writeErrors"][0].fields["code"].value == 9:
+                rules.add("bulk.supplied_error")
+                counts["nErrors"] += 1
+                return Contains({"ok": Number(0), "idx": index, "n": 0, "nModified": 0,
+                                 "code": 9, "errmsg": Kind.NONEMPTY}, ("upserted",))
             return validation_failure(reply, index, counts, rules)
+        if op.get("upsertSupplied"):
+            rules.add("bulk.supplied")
         modified = reply["nModified"].value
         counts["nModified"] += modified
         result["nModified"] = modified
@@ -141,7 +148,13 @@ def transition(states, namespace_count, operations, ordered, rules, opts=None, c
         require(ns < namespace_count, "unbound namespace index")
         used.add(ns)
         if ordered is False:
-            if kind == "delete":
+            if kind == "update":
+                require(next(iter(operations[0])) == "update" and op.get("upsertSupplied") is True
+                        and "filter" in op and op.get("multi", False) is False,
+                        "independent supplied updates only")
+                key = (ns, writes.independent_key(op["filter"]))
+                require(key not in independent, "unordered upsert conflict")
+            elif kind == "delete":
                 require(next(iter(operations[0])) == "delete", "unordered operation families cannot mix")
                 if unbound_delete(op, scope):
                     continue
@@ -152,7 +165,7 @@ def transition(states, namespace_count, operations, ordered, rules, opts=None, c
                 require(key not in independent, "unordered delete conflict")
             else:
                 require(kind == "insert" and next(iter(operations[0])) == "insert",
-                        "independent unordered inserts or deletes")
+                        "independent unordered writes")
                 key = (ns, op["document"]["_id"])
                 require(key not in independent or key[1] in states.get(ns, {}), "unordered conflict")
             independent.add(key)
@@ -231,13 +244,16 @@ class Bulk:
             self.steps.append(Step((*ENVELOPE, "bulk.cursor"), request, ok(cursor=cursor)))
         self.states = data
 
-    def finish(self):
+    def read(self):
         # Observe all namespaces even if ordered execution stopped early.
         for i, name in enumerate(self.names):
             reader = Model("read", name, self.database)
             reader.state.data = deepcopy(self.states.get(i, {}))
             reader.issue({"find": name, "sort": {"_id": 1}})
             self.steps.extend(reader.finish().steps)
+
+    def finish(self):
+        self.read()
         return History(self.database, tuple(self.steps))
 
 

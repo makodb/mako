@@ -9,7 +9,7 @@ from .bson_types import comparison_key
 from .expressions import bindings, truth, value
 from .query import fields, literal, order, simple
 from .reshape import transform
-from .terms import (Binary, BsonLimit, Code, Contains, DBPointer, Decimal128, Kind, Long, Millis, Number,
+from .terms import (Bag, Binary, BsonLimit, Code, Contains, DBPointer, Decimal128, Kind, Long, Millis, Number,
                     ObjectId, Regex, RepeatedText, Symbol, Timestamp, Undefined, fail, ok, require)
 
 
@@ -243,16 +243,44 @@ def same_doc(left, right):
         type(v) is type(right[k]) and v == right[k] for k, v in left.items())
 
 
+def independent_key(selector):
+    fields(selector, ["_id"])
+    require(type(selector["_id"]) is int, "independent integer key")
+    return selector["_id"]
+
+
+def supplied_document(op):
+    """Return the literal insert document, or None for the published parse failures."""
+    require(type(op["u"]) is list and type(op.get("c", {})) is dict and not op.get("multi"),
+            "single supplied pipeline update")
+    doc = op.get("c", {}).get("new")
+    if not op.get("upsert") or type(doc) is not dict:
+        return None
+    fields(op["q"], ["_id"])
+    fields(op["c"], ["new"])
+    require("_id" not in doc and all(type(v) in (bool, int) for v in doc.values()),
+            "flat supplied document with query identifier")
+    validate(doc, stored=True)
+    return doc
+
+
 def update(data, request, rules, reject=None, default=None):
-    fields(request, ["update", "updates"], ["let"])
+    fields(request, ["update", "updates"], ["let", "ordered"])
     scope = variables(request, rules)
     operations = request["updates"]
     require(type(operations) is list and operations, "expected nonempty updates")
+    ordered = request.get("ordered", True)
+    if "ordered" in request:
+        require(type(ordered) is bool and all(type(op) is dict and op.get("upsertSupplied") is True
+                                             and "q" in op for op in operations), "supplied batch")
+        require(ordered or len({independent_key(op["q"]) for op in operations}) == len(operations),
+                "independent unordered upserts")
     rules.add("update.counts")
     n = modified = 0
     inserted = []
+    errors = []
     for index, op in enumerate(operations):
-        fields(op, ["q", "u"], ["upsert", "multi", "sort", "arrayFilters", "c", "collation"])
+        fields(op, ["q", "u"], ["upsert", "upsertSupplied", "multi", "sort", "arrayFilters", "c", "collation"])
         mode = collation.operation(op, default, rules)
         require(not mode or mode["locale"] == "simple"
                 or type(op["u"]) is dict and set(op["u"]) == {"$set"} and "arrayFilters" not in op,
@@ -260,9 +288,22 @@ def update(data, request, rules, reject=None, default=None):
         multi, upsert = op.get("multi", False), op.get("upsert", False)
         require(type(multi) is bool and type(upsert) is bool, "boolean update options")
         local = scope
+        supplied = op.get("upsertSupplied", False)
+        require(type(supplied) is bool, "boolean supplied upsert flag")
+        if supplied:
+            doc = supplied_document(op)
+            if doc is None:
+                rules.add("update.supplied_error")
+                errors.append(write_error(index, 9))
+                if index + 1 < len(operations):
+                    rules.add("crud.stop" if ordered else "crud.continue")
+                if ordered:
+                    break
+                continue
+            rules.add("update.supplied")
         if "c" in op:
             require(type(op["u"]) is list and not scope, "per-update constants only")
-            require(type(op["c"]) is dict and all(type(v) is int for v in op["c"].values()),
+            require(supplied or type(op["c"]) is dict and all(type(v) is int for v in op["c"].values()),
                     "int32 c constants")
             local = bindings(op["c"], None, rules, {})
             rules.add("write.variables")
@@ -293,9 +334,10 @@ def update(data, request, rules, reject=None, default=None):
                         "integer equality and increment upsert")
                 require(op["q"]["_id"] not in data or selected, "conflicting upsert key")
             require(type(op["q"]["_id"]) is int, "upsert requires int32 _id equality")
-            rules.add("update.upsert")
+            if not supplied:
+                rules.add("update.upsert")
         if not selected and upsert:
-            row = apply(op["q"], inserting=True)
+            row = {"_id": op["q"]["_id"], **doc} if supplied else apply(op["q"], inserting=True)
             require(not reject or not reject(row), "unmodeled upsert constraint failure")
             data[row["_id"]] = row
             n += 1
@@ -313,9 +355,11 @@ def update(data, request, rules, reject=None, default=None):
             modified += not same_doc(row, new)
     result = {"ok": Number(1), "n": Number(n, True), "nModified": Number(modified, True)}
     if inserted:
-        result["upserted"] = inserted
-    forbidden = ("writeErrors", "writeConcernError") + (() if inserted else ("upserted",))
-    return Contains(result, forbidden)
+        result["upserted"] = inserted if ordered else Bag(inserted)
+    if errors:
+        result["writeErrors"] = errors if ordered else Bag(errors)
+    forbidden = ("writeErrors", "writeConcernError", "upserted")
+    return Contains(result, tuple(name for name in forbidden if name not in result))
 
 
 def delete(data, request, rules, default=None):

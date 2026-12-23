@@ -76,6 +76,7 @@ from mongo80 import status_options
 from mongo80 import identity_options
 from mongo80 import collection_management, index_conversion
 from mongo80 import restricted_admin
+from mongo80 import supplied
 from mongo80 import version_phases
 from mongo80 import shard_streams
 from mongo80 import external_pipes
@@ -2111,6 +2112,8 @@ def _suites():
     plans.extend(identity_wire)
     plans.extend(numbered_wire)
     plans.extend(restricted_admin_wire)
+    supplied_wire = list(supplied.histories())
+    plans.extend(supplied_wire)
     version_phases_wire = list(version_phases.histories())
     plans.extend(version_phases_wire)
     shard_streams_wire = list(shard_streams.histories())
@@ -2756,6 +2759,7 @@ def _suites():
             "identity-options": [*identity_options_wire, *identity_options_clients],
             "index-conversion": [*index_conversion_wire, *index_conversion_clients, converted_restart],
             "restricted-admin": [*restricted_admin_wire, *restricted_admin_clients],
+            supplied.SUITE: supplied_wire,
             version_phases.SUITE: version_phases_wire,
             shard_streams.SUITE: shard_streams_wire,
             external_pipes.SUITE: external_pipes_wire,

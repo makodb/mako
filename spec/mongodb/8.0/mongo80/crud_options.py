@@ -42,6 +42,9 @@ def statements(data, request, catalog, rules):
     name = next(iter(request))
     key = name + "s"
     ops = request.get(key)
+    if name == "update" and type(ops) is list and ops and all(
+            type(op) is dict and op.get("upsertSupplied") is True for op in ops):
+        return None  # The pipeline update model tracks upserted indexes across errors.
     if "ordered" not in request and not (type(ops) is list and any(
             type(op) is dict and "hint" in op for op in ops)):
         return None
