@@ -7735,6 +7735,40 @@ Additional published predictions are scored independently in each run.
   measurement key order and originalSpec in both directions. The three
   unmentioned reply paths all belong to createSearchIndexes.
 
+### Query statistics and search
+
+- At `523148d3b9c408e6` MongoDB passed the four fully sampled
+  histories and 42 steps on its own standalone. All 12 `asOf` values
+  differed from the manual's Timestamp examples. The
+  [release time checks](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/libs/query_stats_utils.js#L224-L258)
+  require nonzero time readings. Keep a separate strict example check.
+  Changing the filter literal produced one query shape with three
+  executions, including a zero-row result. A partially read cursor
+  counted three delivered documents on kill and five on exhaustion.
+- At `0c5ddcea57912d16` all 1,911 offline checks passed. The
+  search-service suite passed 11 histories and 74 steps, including two
+  libmongoc histories for the vector operator in expression position.
+  The [published projection and group cases](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/bugs/server6238.js#L9-L15)
+  distinguish error 31325 from InvalidPipelineOperator. The actual
+  vector stage ran alone and inside a union. The unconfigured search
+  suites passed 11 and 41 histories respectively, 178 steps in all.
+- An owned loopback service follows the
+  [release index tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/with_mongot/search_mocked/text_search_index_commands.js#L182-L207)
+  and [remote query fixtures](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/with_mongot/mongotmock/lib/mongotmock.js#L28-L60).
+  The adapter checks forward requests against the collection UUID
+  and fixed inputs. MongoDB executes catalog operations, cursor
+  continuation, local ID lookups, metadata projections and error
+  delivery. Remote hits, scores and receipts are deterministic
+  fixtures. No actual indexing, relevance calculation, eventual
+  visibility or hosted deployment was verified.
+- All 512 command-specific and 19 generic reply paths have an
+  explicit disposition. Of the first set, 382 have required positive
+  checks, 32 conditional checks and 34 direct absence checks. The
+  remaining 64 are inside a forbidden parent with no child observation.
+  The 688 command-specific inputs include 611 present in requests
+  requiring a successful envelope. The remaining 77 need separate
+  review of the intended outcome.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
