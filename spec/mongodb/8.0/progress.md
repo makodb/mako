@@ -7265,6 +7265,28 @@ seconds and the six offline workers took 8.546 seconds. This run
 excludes the [long schedules](../../../docs/architecture/mongodb-8-roadmap.md#working-cadence)
 and still reports pending source review.
 
+### Release-pinned shard key command
+
+Contract `a42d18d501b040e3` has 3,923 frozen programs. The
+`shard-analysis-command` selection passed 21 scheduled histories and
+87 steps on MongoDB 8.0.38. It includes replica initialization, 19
+raw programs and one libmongoc program. The [formal model](interface.md#candidate-shard-key-measurements)
+keeps all ten shell histories independent. The offline gate passed
+1,703 tests. Two hash seeds produced the same complete manifest.
+The source extraction rechecked 1,357 locked inputs plus libmongoc
+2.6.1. Only declarative IDL and published tests from the pinned MongoDB
+release supplement the current documentation and driver authorities.
+No raw command page remains without a witness. Rejection-only commands,
+remaining option semantics and the source reviews still need work.
+
+On initial contract `04eb770d7eb64168` the adapter now retains the
+actual interrupted statement's reply for adjacent public label lookups
+both through the relay and with server-controlled connection loss.
+The rerun reached all 273 server fault histories, including 79 that
+had been blocked. One expected failpoint entry count remained in
+dispute. A separate elapsed-interval failure passed on rerun. Retain
+the timing issue for investigation.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
