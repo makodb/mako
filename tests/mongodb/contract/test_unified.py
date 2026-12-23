@@ -63,6 +63,12 @@ class UnifiedInventoryTests(unittest.TestCase):
         for row in recovered:
             self.assertEqual(row["history"], retries.linked(row).name)
         exceptions = [r for r in exceptions if r not in recovered]
+        import published_auth_monitor as monitor
+        monitored = [r for r in exceptions if monitor.selected(r)]
+        self.assertEqual(len(monitored), 7)
+        for row in monitored:
+            self.assertEqual(row["history"], monitor.linked(row).name)
+        exceptions = [r for r in exceptions if r not in monitored]
         self.assertCountEqual([r["history"] for r in exceptions],
                               ["api_raw_unknown", "api_raw_missing", "api_test_strict", "api_test_deprecated"])
         self.assertTrue(all(r["gate"] == "conditional" and r["suite"].startswith("versioned_api/")

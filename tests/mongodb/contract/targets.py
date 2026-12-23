@@ -511,7 +511,11 @@ def server(target, binary, data, profile, replica_port=None, *, peer_port=None, 
         args.extend(["--setParameter", "maxBSONDepth=" + str(boundaries.DEPTH_CONTROLS[profile])])
     elif profile == "no-scripting":
         args.append("--noscripting")
-    elif profile in ("secure", replica.X509):
+    elif profile in ("secure", replica.X509, replica.AUTH_SINGLE):
+        if profile == replica.AUTH_SINGLE:
+            if target != "mongodb":
+                raise ValueError("authenticated monitoring requires private MongoDB")
+            args.extend(["--setParameter", "enableTestCommands=1"])
         args.extend(transport.arguments(data, client=profile == replica.X509))
     elif profile not in ("standalone", lifecycle.PROFILE):
         raise ValueError("unknown deployment profile")

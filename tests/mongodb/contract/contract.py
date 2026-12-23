@@ -115,7 +115,7 @@ from mongo80 import catalog_declarations
 from mongo80 import catalog_storage
 from mongo80 import encrypted_crud
 from mongo80 import encrypted_catalog
-from mongo80 import auth_retries, primary_catchup
+from mongo80 import auth_monitor, auth_retries, primary_catchup
 from mongo80 import record_replication
 from mongo80 import member_discovery
 from mongo80 import index_progress
@@ -175,7 +175,7 @@ import operator_usage
 
 VOTER_CONTROLS = (primary_catchup, record_replication, member_discovery)
 PRIVATE_SUITES = (*(m.SUITE for m in VOTER_CONTROLS), resharding_fields.CONTROL)
-OBSERVER_SUITES = (auth_retries.SUITE,)
+OBSERVER_SUITES = (auth_retries.SUITE, auth_monitor.SUITE)
 
 
 # Each family contributes to the raw aggregate suite, the monitored
@@ -2750,11 +2750,13 @@ def _suites():
     controlled = pool_programs(rules, pool_faults.SUITE)
     helpers = public_programs(rules, driver_helpers.SUITE, driver_helpers.histories())
     authenticated = [auth_retries.bootstrap(), *public_programs(rules, auth_retries.SUITE, auth_retries.histories())]
+    monitored = public_programs(rules, auth_monitor.SUITE, auth_monitor.histories())
     native = native_programs(rules, programs)
     targets = native_programs(rules, programs, server_routers)
     discovery = native_programs(rules, programs, server_discovery)
     deployed = {p.name: p.profile for p in
-                plans + clients + storage + pools + native + targets + discovery + controlled + helpers + authenticated}
+                plans + clients + storage + pools + native + targets + discovery + controlled + helpers
+                + authenticated + monitored}
     unified.validate_links(sources.rows("unified"), deployed, peers, guards)
     # Focused iteration uses the same steps and predicates as the full run.
     # Keep clock-dependent read workloads, background purges and restarts
@@ -2781,6 +2783,7 @@ def _suites():
             pool_faults.SUITE: controlled,
             driver_helpers.SUITE: helpers,
             auth_retries.SUITE: authenticated,
+            auth_monitor.SUITE: monitored,
             "schema": schema_wire + schema_clients + [schema_restart],
             "text-search": text_wire + text_clients + [text_restart],
             "map-reduce": mapreduce_wire + mapreduce_clients + [mapreduce_restart],
@@ -3089,6 +3092,7 @@ def coverage(details=False, command=None):
               "poolFaults": {p.name: p.profile for p in compile_plans(pool_faults.SUITE)},
               "driverHelpers": {p.name: p.profile for p in compile_plans(driver_helpers.SUITE)},
               "authenticatedRetries": {p.name: p.profile for p in compile_plans(auth_retries.SUITE)},
+              "authMonitoring": {p.name: p.profile for p in compile_plans(auth_monitor.SUITE)},
               "testCommands": {p.name: p.profile for p in compile_plans(fail_points.SUITE)},
               "serverFaults": {p.name: p.profile for p in compile_plans(server_faults.SUITE)
                                if type(p) is server_faults.Native},

@@ -228,6 +228,7 @@ def command_line():
                                           "member-discovery",
                                           "preset-resharding",
                                           "authenticated-retries",
+                                          "authentication-monitoring",
                                           "query-samples",
                                           "sample-markers",
                                           "image-expiry", "projection", "date-updates", "bitwise", "settings", "fast", "all"],

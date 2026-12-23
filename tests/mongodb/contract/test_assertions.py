@@ -124,6 +124,8 @@ class PublishedAssertionTests(unittest.TestCase):
         controls.extend(p.name for p in pool_faults.published() for _ in pool_faults.positions(p))
         from mongo80 import auth_retries
         controls.extend(p.name for p in auth_retries.published())
+        from mongo80 import auth_monitor
+        controls.extend(p.name for p in auth_monitor.histories())
         self.assertCountEqual(controls, [s["serverHistory"] for s in sites if "serverHistory" in s])
         for site in sites:
             if "serverHistory" in site:

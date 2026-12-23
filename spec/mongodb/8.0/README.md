@@ -318,6 +318,20 @@ Index names come from the keys of the public index_information
 result. A saved change stream stays open through the final check.
 This suite supplies no evidence of libmongoc pool event delivery.
 
+### Authentication monitoring
+
+Run `scripts/mongodb_container.sh --staged bash scripts/test_mongodb.sh run mongodb --offline --suite authentication-monitoring`.
+Each program owns one TLS standalone. The setup client restricts a
+single fault to authentication on the application connection. The
+[five discovery tests](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/unified/runner.c#L99-L107)
+require an unsuccessful first insert, a single transition to Unknown,
+a single pool clear and only the successful insert event. A fresh
+read checks the exact final collection. The two connection pool
+programs distinguish failure on checkout from background connection
+creation. Only the checkout case requires an exact order of events.
+All seven use the public Python observer. The C runner exclusions
+remain attached to their source rows.
+
 ### Shard transactions
 
 Use `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite shard-statistics`

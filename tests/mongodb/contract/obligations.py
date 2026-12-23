@@ -30,6 +30,9 @@ def disposition(row, site):
     import published_auth_retries
     if row.get("suite") in published_auth_retries.SUITES:
         return published_auth_retries.disposition(row, site)
+    import published_auth_monitor
+    if published_auth_monitor.selected(row):
+        return published_auth_monitor.disposition(row, site)
     if "publicHelper" in row and site["path"] in row["publicHelper"]["paths"]:
         import helper_links
         if (kind, subject) != helper_links.selected(row)[site["path"]]:
@@ -523,6 +526,9 @@ def installation(row):
     import published_auth_retries
     if row.get("suite") in published_auth_retries.SUITES:
         return published_auth_retries.linked(row).name
+    import published_auth_monitor
+    if published_auth_monitor.selected(row):
+        return published_auth_monitor.linked(row).name
     return row.get("serverFault", row.get("poolFault"))["history"]
 
 

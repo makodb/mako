@@ -73,6 +73,8 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual(set(separate), set(contract.PRIVATE_SUITES))
         auth = contract.auth_retries
         separate[auth.SUITE] = {p.name: p for p in (auth.bootstrap(), *auth.histories())}
+        monitor = contract.auth_monitor
+        separate[monitor.SUITE] = {p.name: p for p in monitor.histories()}
         for label, schedules in separate.items():
             self.assertTrue(full.keys().isdisjoint(schedules))
             self.assertEqual(suites[label], list(schedules.values()))

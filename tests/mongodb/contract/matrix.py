@@ -442,6 +442,10 @@ def markdown(report):
            f"{len(report['authenticatedRetries']) - 1} pool observer programs plus replica setup. "
            "The literal network failures and the extra code 91 controls keep separate verdicts.")
     yield ""
+    yield (f"The [authentication monitoring suite](README.md#authentication-monitoring) runs "
+           f"{len(report['authMonitoring'])} authenticated standalone programs. "
+           "These check public pool and server discovery events separately from the replica retry cases.")
+    yield ""
     yield (f"The separate [pool event suite](README.md#pool-events) covers {len(report['poolEvents'])} "
            "published cases with a second driver. Run it explicitly. The default deployment "
            "and libmongoc totals exclude those programs.")

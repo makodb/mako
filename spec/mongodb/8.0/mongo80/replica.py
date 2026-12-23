@@ -34,7 +34,8 @@ SETUPS = {"replica": BOOTSTRAP, SECURE: SECURE_INIT, ROUTER: ROUTER_INIT, SHARDS
 REOPEN = {"replica", STORE, SHARDS}
 CERTS = "tls-files"
 X509 = "certificate-users"
-TLS = {"secure", SECURE, CERTS, X509, AUTH_REPLICA}
+AUTH_SINGLE = "auth-standalone"
+TLS = {"secure", SECURE, CERTS, X509, AUTH_REPLICA, AUTH_SINGLE}
 MEMBER = Ref("member")
 PRIVATE_COMMANDS = {"setDefaultRWConcern", "replSetReconfig", "replSetStepDown", "replSetMaintenance",
                     "replSetSyncFrom", "setQuerySettings", "removeQuerySettings",

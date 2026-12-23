@@ -18,7 +18,7 @@ import driver
 import log_target
 import map_observer
 import pipe_target
-from mongo80 import auth_retries, external_pipes, member_discovery, range_cases, search_service
+from mongo80 import auth_monitor, auth_retries, external_pipes, member_discovery, range_cases, search_service
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
 from mongo80 import driver_helpers, index_cleanup, retention, transfer_handoff, transfer_restart
@@ -241,6 +241,10 @@ def record_failure(target, failures, plan, index, step, error, *, continued=Fals
     sensitive = plan.profile in replica.TLS or any(
         s.command in ("createUser", "updateUser", "usersInfo") for s in plan.steps)
     reason = "Account history failed (payload withheld)" if sensitive else str(error)[:600]
+    if plan.profile == replica.AUTH_SINGLE:
+        from auth_monitor_target import ClosedBeforeClear
+        if type(error) is ClosedBeforeClear:
+            reason = "Expected checkout, pool clear, connection close. Observed checkout, connection close, pool clear."
     failure = {"profile": plan.profile, "history": plan.name, "step": index, "command": step.command,
                "obligations": list(step.rules), "reason": reason,
                "type": "violation" if isinstance(error, Violation) else "adapter-or-transport"}
@@ -286,11 +290,16 @@ def execute(target, plans, deployment, report, adapter):
                 check(step.expect, helper_target.observe(port, plan, tools.rust, tools.legacy), env, "helper")
                 passed.update(step.rules)
                 report["passedSteps"] += 1
-            elif type(plan) is pool_events.Program and plan.profile == replica.AUTH_REPLICA:
+            elif type(plan) is pool_events.Program and plan.profile in (replica.AUTH_REPLICA, replica.AUTH_SINGLE):
+                import auth_monitor_target
                 import auth_target
                 index = 1
-                observed = auth_target.observe(deployment.port, deployment.trust, plan)
-                check(step.expect, observed, env, "authenticated")
+                observer = auth_target if plan.profile == replica.AUTH_REPLICA else auth_monitor_target
+                observed = observer.observe(deployment.port, deployment.trust, plan)
+                if plan.profile == replica.AUTH_SINGLE:
+                    auth_monitor_target.verify(plan, observed)
+                else:
+                    check(step.expect, observed, env, "authenticated")
                 passed.update(step.rules)
                 report["passedSteps"] += 1
             elif type(plan) is pool_events.Program:
@@ -622,6 +631,14 @@ def deployment_groups(plans):
             for plan in group:
                 yield profile, [plan]
             continue
+        if profile == replica.AUTH_SINGLE:
+            from mongo80.terms import same_pattern
+            allowed = {p.name: p for p in auth_monitor.histories()}
+            if any(p.name not in allowed or not same_pattern(p, allowed[p.name]) for p in group):
+                raise ValueError("invalid authenticated monitoring schedule")
+            for p in group:
+                yield profile, [p]
+            continue
         if profile == replica.AUTH_REPLICA:
             from mongo80.terms import same_pattern
             setup, *cases = group
@@ -794,7 +811,7 @@ def evaluate_groups(target, binary, groups, adapter):
                 moves.append(i)
             else:
                 controls.append(i)
-        elif alone or profile == replica.AUTH_REPLICA:
+        elif alone or profile in (replica.AUTH_REPLICA, replica.AUTH_SINGLE):
             private.append(i)
         elif profile == replica.VOTERS:
             voting.append(i)
@@ -940,7 +957,14 @@ def run(args):
         if shell or rust or legacy:
             adapter = Adapters(adapter, shell, rust, legacy)
         start = time.monotonic()
-        report.update(evaluate_groups(args.target, binary, groups, adapter))
+        with ExitStack() as guards:
+            if args.suite == auth_monitor.SUITE:
+                import logging
+                from auth_monitor_target import protect_background_log
+                logger = logging.getLogger("pymongo.client")
+                logger.addFilter(protect_background_log)
+                guards.callback(logger.removeFilter, protect_background_log)
+            report.update(evaluate_groups(args.target, binary, groups, adapter))
     report["secondsIncludingStartup"] = round(time.monotonic() - start, 3)
     if version != contract.contract_id():
         raise RuntimeError("specification changed during the run")

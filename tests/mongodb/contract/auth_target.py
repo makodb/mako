@@ -93,10 +93,19 @@ def failed_ping(db, cmd):
     return None
 
 
-def settings(port, trust):
-    return {"host": "127.0.0.1", "port": port, "tls": True, "tlsCAFile": str(trust),
-            "replicaSet": replica.SET_NAME, "serverSelectionTimeoutMS": 30000,
-            "socketTimeoutMS": 12000, "connectTimeoutMS": 5000}
+def settings(port, trust, *, single=False):
+    topology = {"directConnection": True} if single else {"replicaSet": replica.SET_NAME}
+    return {"host": "127.0.0.1", "port": port, "tls": True, "tlsCAFile": str(trust), **topology,
+            "serverSelectionTimeoutMS": 30000, "socketTimeoutMS": 12000, "connectTimeoutMS": 5000}
+
+
+def account(options):
+    from pymongo import MongoClient
+    username = "privateRetry"
+    password = secrets.token_hex(24)
+    with MongoClient(**options) as local:
+        local.admin.command({"createUser": username, "pwd": password, "roles": ["root"]})
+    options.update(username=username, password=password, authSource="admin", authMechanism="SCRAM-SHA-256")
 
 
 def exercise(admin, client, log, req):
@@ -133,14 +142,10 @@ def observe(port, trust, plan):
     if not any(plan.name == p.name and same_pattern(plan, p) for p in retry.histories()):
         raise ValueError("unregistered authenticated retry")
     options = settings(port, trust)
-    username = "privateRetry"
-    password = secrets.token_hex(24)
     req = deepcopy(plan.steps[0].request)
     log = Recording()
     try:
-        with MongoClient(**options) as local:
-            local.admin.command({"createUser": username, "pwd": password, "roles": ["root"]})
-        options.update(username=username, password=password, authSource="admin", authMechanism="SCRAM-SHA-256")
+        account(options)
         options.update(req["timing"])
         with MongoClient(**options) as admin, MongoClient(
                 **options, appname=req["appName"], event_listeners=pool_target.listeners(log, checkout=True)) as client:
