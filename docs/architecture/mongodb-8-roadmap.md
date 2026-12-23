@@ -96,7 +96,7 @@ histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-a
 is the current inventory of claims and gaps.
 
 **Full compatibility remains unverified.** The [command inventory](../../spec/mongodb/8.0/coverage.md#command-obligations)
-has a required success for 147 of 161 pages. Ten have rejection cases
+has a required success for 153 of 161 pages. Four have rejection cases
 only and three describe removed commands. `shutdown` checks a clean
 process exit. [Shard key analysis](../../spec/mongodb/8.0/interface.md#candidate-shard-key-measurements)
 has separate raw BSON, C driver and published shell method histories.
@@ -111,14 +111,14 @@ For each failed obligation, record the controlling source, applicable
 profile and whether the failure interrupted any later observations.
 Count only checked steps. Keep diagnostic follow-ups outside the verdict.
 
-On contract `874d61d88d249dc2`, all 910 ordinary 8.0 candidates and four conditional
+On contract `16ccd3550de2d118`, all 910 ordinary 8.0 candidates and 56 conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
 selection and load balancer options on ordinary endpoints have an
 initial mapping. Live load balancing remains a separate profile.
-Of 8,705 individual assertion sites, 4,859 have a complete source mapping,
-3,844 are gated and two explicitly ignore both result and error. No
+Of 8,705 individual assertion sites, 5,535 have a complete source mapping,
+3,168 are gated and two explicitly ignore both result and error. No
 currently selected site is partial or open. These numbers measure
 traceability. Ten sites have [additional example checks](../../spec/mongodb/8.0/README.md#exact-published-examples)
 for a specific order or choice among permitted matches.

@@ -18,7 +18,7 @@ import driver
 import log_target
 import map_observer
 import pipe_target
-from mongo80 import external_pipes, member_discovery, range_cases, search_service
+from mongo80 import auth_retries, external_pipes, member_discovery, range_cases, search_service
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
 from mongo80 import driver_helpers, index_cleanup, retention, transfer_handoff, transfer_restart
@@ -70,7 +70,7 @@ def selected(suite, case):
         plans = [setup, *plans]
     for profile, name in replica.SETUPS.items():
         if any(p.profile == profile for p in plans) and not any(p.name == name for p in plans):
-            origin = suite if profile == replica.PRESET else "wire"
+            origin = suite if profile in (replica.PRESET, replica.AUTH_REPLICA) else "wire"
             setup, = (p for p in contract.compile_plans(origin) if p.name == name)
             plans = [setup, *plans]
     return plans
@@ -284,6 +284,13 @@ def execute(target, plans, deployment, report, adapter):
                 port = deployment.router_ports if plan.profile == server_routers.PROFILE else deployment.port
                 tools = adapter if isinstance(adapter, Adapters) else Adapters(adapter)
                 check(step.expect, helper_target.observe(port, plan, tools.rust, tools.legacy), env, "helper")
+                passed.update(step.rules)
+                report["passedSteps"] += 1
+            elif type(plan) is pool_events.Program and plan.profile == replica.AUTH_REPLICA:
+                import auth_target
+                index = 1
+                observed = auth_target.observe(deployment.port, deployment.trust, plan)
+                check(step.expect, observed, env, "authenticated")
                 passed.update(step.rules)
                 report["passedSteps"] += 1
             elif type(plan) is pool_events.Program:
@@ -615,6 +622,18 @@ def deployment_groups(plans):
             for plan in group:
                 yield profile, [plan]
             continue
+        if profile == replica.AUTH_REPLICA:
+            from mongo80.terms import same_pattern
+            setup, *cases = group
+            allowed = {p.name: p for p in auth_retries.histories()}
+            if (not same_pattern(setup, auth_retries.bootstrap())
+                    or any(p.name not in allowed or not same_pattern(p, allowed[p.name]) for p in cases)):
+                raise ValueError("invalid authenticated retry schedule")
+            if not cases:
+                yield profile, [setup]
+            for case in cases:
+                yield profile, [setup, case]
+            continue
         if profile == replica.SECURE:
             first, *cases = group
             if first != replica.secure_bootstrap():
@@ -775,7 +794,7 @@ def evaluate_groups(target, binary, groups, adapter):
                 moves.append(i)
             else:
                 controls.append(i)
-        elif alone:
+        elif alone or profile == replica.AUTH_REPLICA:
             private.append(i)
         elif profile == replica.VOTERS:
             voting.append(i)
@@ -862,7 +881,7 @@ def run(args):
     version = contract.contract_id()
     harness = contract.harness_id()
     plans = selected(args.suite, args.case)
-    if args.suite in contract.PRIVATE_SUITES and args.target != "mongodb":
+    if args.suite in (*contract.PRIVATE_SUITES, *contract.OBSERVER_SUITES) and args.target != "mongodb":
         raise ValueError(f"{args.suite} requires a private MongoDB replica fixture")
     excluded = []
     if args.target == "memory":

@@ -115,7 +115,7 @@ from mongo80 import catalog_declarations
 from mongo80 import catalog_storage
 from mongo80 import encrypted_crud
 from mongo80 import encrypted_catalog
-from mongo80 import primary_catchup
+from mongo80 import auth_retries, primary_catchup
 from mongo80 import record_replication
 from mongo80 import member_discovery
 from mongo80 import index_progress
@@ -175,6 +175,7 @@ import operator_usage
 
 VOTER_CONTROLS = (primary_catchup, record_replication, member_discovery)
 PRIVATE_SUITES = (*(m.SUITE for m in VOTER_CONTROLS), resharding_fields.CONTROL)
+OBSERVER_SUITES = (auth_retries.SUITE,)
 
 
 # Each family contributes to the raw aggregate suite, the monitored
@@ -340,7 +341,8 @@ def validate_rules(data, commands, files, reviews, *, limits=None, docs=None, dr
         server = rule.get("witness") == server_faults.SUITE
         controls = (rule.get("witness") == fail_points.SUITE or router and key == server_routers.ISOLATION
                     or server and key in ("failpoint.commit", "failpoint.checkout"))
-        native = (server or router or rule.get("witness") in (server_discovery.SUITE, pool_faults.SUITE)) and not controls
+        native = (server or router or rule.get("witness") in
+                  (server_discovery.SUITE, pool_faults.SUITE, *OBSERVER_SUITES)) and not controls
         admitted = names.union(fail_points.TEST_COMMANDS) if controls else names
         if key == prepared.AUTHORITY:
             if (rule["commands"] != [prepared.SETUP] or rule["layer"] != "server" or
@@ -1377,6 +1379,8 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError("invalid private cluster maintenance schedule")
         if plan.profile == replica.SECURE and layer == "wire" and plan != replica.secure_bootstrap():
             raise ValueError(f"invalid secure replica setup in {plan.name}")
+        if plan.profile == replica.AUTH_REPLICA and (layer != "wire" or plan != auth_retries.bootstrap()):
+            raise ValueError("invalid authenticated control setup")
         # Only interrupt the write started by this exact private schedule.
         # No literal IDs, early handle references, or arbitrary kill requests.
         if any(s.command == "killOp" or "interrupt.observe" in s.rules for s in plan.steps):
@@ -2371,7 +2375,8 @@ def _suites():
     storage.append(scan_restart)
     private_controls = {m.SUITE: [m.history()] for m in VOTER_CONTROLS}
     private_controls[resharding_fields.CONTROL] = resharding_fields.controlled()
-    validate(plans + storage + [p for group in private_controls.values() for p in group], rules)
+    validate(plans + storage + [p for group in private_controls.values() for p in group]
+             + [auth_retries.bootstrap()], rules)
     ledger.options(plans + storage)
     clients = list(stable_client.ordinary([
         *client_histories(), *bulk_client_histories(), *atomic_client_histories()]))
@@ -2744,11 +2749,12 @@ def _suites():
     pools = pool_programs(rules)
     controlled = pool_programs(rules, pool_faults.SUITE)
     helpers = public_programs(rules, driver_helpers.SUITE, driver_helpers.histories())
+    authenticated = [auth_retries.bootstrap(), *public_programs(rules, auth_retries.SUITE, auth_retries.histories())]
     native = native_programs(rules, programs)
     targets = native_programs(rules, programs, server_routers)
     discovery = native_programs(rules, programs, server_discovery)
     deployed = {p.name: p.profile for p in
-                plans + clients + storage + pools + native + targets + discovery + controlled + helpers}
+                plans + clients + storage + pools + native + targets + discovery + controlled + helpers + authenticated}
     unified.validate_links(sources.rows("unified"), deployed, peers, guards)
     # Focused iteration uses the same steps and predicates as the full run.
     # Keep clock-dependent read workloads, background purges and restarts
@@ -2774,6 +2780,7 @@ def _suites():
             server_discovery.SUITE: discovery,
             pool_faults.SUITE: controlled,
             driver_helpers.SUITE: helpers,
+            auth_retries.SUITE: authenticated,
             "schema": schema_wire + schema_clients + [schema_restart],
             "text-search": text_wire + text_clients + [text_restart],
             "map-reduce": mapreduce_wire + mapreduce_clients + [mapreduce_restart],
@@ -3081,6 +3088,7 @@ def coverage(details=False, command=None):
               "poolEvents": {p.name: p.profile for p in compile_plans("pool-events")},
               "poolFaults": {p.name: p.profile for p in compile_plans(pool_faults.SUITE)},
               "driverHelpers": {p.name: p.profile for p in compile_plans(driver_helpers.SUITE)},
+              "authenticatedRetries": {p.name: p.profile for p in compile_plans(auth_retries.SUITE)},
               "testCommands": {p.name: p.profile for p in compile_plans(fail_points.SUITE)},
               "serverFaults": {p.name: p.profile for p in compile_plans(server_faults.SUITE)
                                if type(p) is server_faults.Native},

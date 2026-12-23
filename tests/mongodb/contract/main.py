@@ -227,6 +227,7 @@ def command_line():
                                           "record-replication",
                                           "member-discovery",
                                           "preset-resharding",
+                                          "authenticated-retries",
                                           "query-samples",
                                           "sample-markers",
                                           "image-expiry", "projection", "date-updates", "bitwise", "settings", "fast", "all"],

@@ -27,6 +27,9 @@ def disposition(row, site):
         return "gated", None
     if not row.get("history"):
         return "open", None
+    import published_auth_retries
+    if row.get("suite") in published_auth_retries.SUITES:
+        return published_auth_retries.disposition(row, site)
     if "publicHelper" in row and site["path"] in row["publicHelper"]["paths"]:
         import helper_links
         if (kind, subject) != helper_links.selected(row)[site["path"]]:
@@ -516,6 +519,13 @@ def crud_disposition(site, audited, evidence):
     return "open", None
 
 
+def installation(row):
+    import published_auth_retries
+    if row.get("suite") in published_auth_retries.SUITES:
+        return published_auth_retries.linked(row).name
+    return row.get("serverFault", row.get("poolFault"))["history"]
+
+
 def extract(row, test, located):
     sites = []
     root = f"/tests/{row['testIndex']}"
@@ -531,7 +541,7 @@ def extract(row, test, located):
         if audit == "publicHelper":
             site["helperHistory"] = row["publicHelper"]["history"]
         if audit == "serverInstallation":
-            site["serverHistory"] = row.get("serverFault", row.get("poolFault"))["history"]
+            site["serverHistory"] = installation(row)
         sites.append(site)
 
     for path, operation in located:
@@ -639,7 +649,7 @@ def check_case(row, entry):
         elif "helperHistory" in site:
             raise ValueError("unexpected public helper witness")
         if audit == "serverInstallation":
-            if site.get("serverHistory") != row.get("serverFault", row.get("poolFault"))["history"]:
+            if site.get("serverHistory") != installation(row):
                 raise ValueError("missing server installation witness")
         elif "serverHistory" in site:
             raise ValueError("unexpected server installation witness")

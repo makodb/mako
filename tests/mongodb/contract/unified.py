@@ -236,6 +236,7 @@ def extract(root, docs, examples, *, sites=None):
 
 def validate_links(rows, deployed, peers, guards=None):
     """A published case can point only to a real plan on an admitted profile."""
+    import published_auth_retries
     import helper_links
     import native_links
     import pool_links
@@ -268,6 +269,11 @@ def validate_links(rows, deployed, peers, guards=None):
         if (name in peers) == (name in deployed):
             raise ValueError(f"missing or ambiguous unified history {name}")
         if row["gate"] == "conditional":
+            if row["suite"] in published_auth_retries.SUITES:
+                plan = published_auth_retries.linked(row)
+                if deployed.get(name) != plan.profile or name in peers:
+                    raise ValueError("authenticated case requires the private replica")
+                continue
             requirements = row.get("fileRequirements", [])
             if (name not in peers or len(requirements) != 1 or name not in pending
                     or pending.pop(name) != (row["suite"], row["testIndex"], requirements[0].get("serverParameters"))):

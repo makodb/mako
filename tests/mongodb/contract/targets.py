@@ -450,7 +450,11 @@ def server(target, binary, data, profile, replica_port=None, *, peer_port=None, 
             args.extend(["--oplogSize", str(oplog_mb)])
         if profile == server_faults.PROFILE:
             args.extend(["--setParameter", "enableTestCommands=1"])
-        elif profile == replica.SECURE:
+        elif profile in (replica.SECURE, replica.AUTH_REPLICA):
+            if profile == replica.AUTH_REPLICA:
+                if target != "mongodb":
+                    raise ValueError("authenticated control requires private MongoDB")
+                args.extend(["--setParameter", "enableTestCommands=1"])
             args.extend(transport.arguments(data, member_key=target == "mongodb"))
         elif data_member:
             args.append("--shardsvr")

@@ -286,6 +286,38 @@ Eight [recovery programs](interface.md#pool-clear-counts-during-recovery)
 also count public notifications. Use `pool-events` for the fault-free
 streaming case and the independent relay observations.
 
+### Authenticated retries
+
+Run `scripts/mongodb_container.sh --staged bash scripts/test_mongodb.sh run mongodb --offline --suite authenticated-retries`.
+The fixture owns a new TLS replica, a temporary account, a setup
+client and one named application client per program. Test commands
+are enabled only within the fixture. The application client installs
+the control. The separate setup client disables it, checks the entry
+count and reads the final collection. No credential or raw error
+is saved in a verdict.
+
+In each pair of published
+[reads](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/retryable_reads/unified/handshakeError.json#L67-L253)
+and [writes](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/retryable_writes/unified/handshakeError.json#L1-L274)
+both operations specify a closed connection. The second description
+mentions ShutdownInProgress. Execute all 52 literal cases. Add 26
+independent controls that actually send code 91, with the server
+RetryableWriteError label for writes. These controls receive no
+extra published assertion credit. Preserve the 30-second server
+selection timeout. The separate shutdown controls request a one-second
+heartbeat so that a new monitor observation can arrive before each
+selection deadline.
+
+The [C runner](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/unified/runner.c#L1495-L1501)
+skips pool event assertions. The pinned PyMongo observer checks
+four checkout starts, the failed ping, exactly one successful
+application command and final data. It excludes configuration
+and sensitive authentication events per the
+[unified format](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/unified-test-format/unified-test-format.md#L3095-L3106).
+Index names come from the keys of the public index_information
+result. A saved change stream stays open through the final check.
+This suite supplies no evidence of libmongoc pool event delivery.
+
 ### Shard transactions
 
 Use `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite shard-statistics`

@@ -26,13 +26,15 @@ SAMPLING = "sampling"
 SAMPLING_INIT = SAMPLING + "-init"
 VOTERS = "voters"
 VOTER_INIT = VOTERS + "-init"
+AUTH_REPLICA = "auth-replica"
 SETUPS = {"replica": BOOTSTRAP, SECURE: SECURE_INIT, ROUTER: ROUTER_INIT, SHARDS: SHARDS_INIT, STORE: STORE_INIT,
+          AUTH_REPLICA: AUTH_REPLICA + "-init",
           SAMPLING: SAMPLING_INIT, VOTERS: VOTER_INIT, ROUTERS: ROUTERS_INIT,
           SHARD_ROUTERS: SHARD_ROUTERS + "-init", PRESET: PRESET + "-init"}
 REOPEN = {"replica", STORE, SHARDS}
 CERTS = "tls-files"
 X509 = "certificate-users"
-TLS = {"secure", SECURE, CERTS, X509}
+TLS = {"secure", SECURE, CERTS, X509, AUTH_REPLICA}
 MEMBER = Ref("member")
 PRIVATE_COMMANDS = {"setDefaultRWConcern", "replSetReconfig", "replSetStepDown", "replSetMaintenance",
                     "replSetSyncFrom", "setQuerySettings", "removeQuerySettings",

@@ -17,7 +17,7 @@ import targets
 
 
 SERVER = ("all", "failpoints", "server-faults", "router-faults", "discovery-faults",
-          "pool-faults", "pool-events", "driver-helpers", *contract.PRIVATE_SUITES)
+          "pool-faults", "pool-events", "driver-helpers", *contract.PRIVATE_SUITES, *contract.OBSERVER_SUITES)
 SHA = re.compile("[0-9a-f]{64}")
 
 
@@ -194,6 +194,8 @@ def audit_one(key, plans, report, registry, hashes):
             require("driverSHA256" in report, "missing driver adapter digest")
         if any(p.profile in replica.ROUTED for p in plans):
             require("routerBinarySHA256" in report, "missing router identity")
+        if suite in contract.OBSERVER_SUITES:
+            require("poolObserver" in report, "missing public observer identity")
         examples = run.example_verdict([p for _, group in run.deployments(plans) for p in group], report)
         require(report.get("publishedExampleVerdict") == examples, "inconsistent published examples")
         open_issue = bool(reviews or report["sourceReviews"] or examples == "different")

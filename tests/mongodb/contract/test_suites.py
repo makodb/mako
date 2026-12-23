@@ -71,6 +71,8 @@ class SuiteTests(unittest.TestCase):
         model = contract.resharding_fields
         separate[model.CONTROL] = {p.name: p for p in model.controlled()}
         self.assertEqual(set(separate), set(contract.PRIVATE_SUITES))
+        auth = contract.auth_retries
+        separate[auth.SUITE] = {p.name: p for p in (auth.bootstrap(), *auth.histories())}
         for label, schedules in separate.items():
             self.assertTrue(full.keys().isdisjoint(schedules))
             self.assertEqual(suites[label], list(schedules.values()))

@@ -438,6 +438,10 @@ def markdown(report):
     yield (f"The [driver helper suite](README.md#driver-helpers) adds {len(report['driverHelpers'])} "
            "public API programs. The C driver retains its own verdict and capability limits.")
     yield ""
+    yield (f"The [authenticated retry suite](README.md#authenticated-retries) has "
+           f"{len(report['authenticatedRetries']) - 1} pool observer programs plus replica setup. "
+           "The literal network failures and the extra code 91 controls keep separate verdicts.")
+    yield ""
     yield (f"The separate [pool event suite](README.md#pool-events) covers {len(report['poolEvents'])} "
            "published cases with a second driver. Run it explicitly. The default deployment "
            "and libmongoc totals exclude those programs.")
