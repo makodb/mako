@@ -186,7 +186,18 @@ def markdown(report):
            "ledgers. Neither path presence nor a successful envelope proves that the option took effect.")
     yield (f"{paths.get('internalHandshakeOnly', 0)} successful command-specific paths require an "
            "internal-client greeting in every positive witness. The detailed inventory marks these "
-           "separately from fields explicitly declared internal or ignored.")
+           "separately from fields explicitly declared internal or ignored. "
+           f"{paths.get('testCommandsOnly', 0)} paths require the private preset-router fixture for every "
+           "positive example.")
+    limits = release["inputDispositions"]
+    yield ""
+    yield (f"The {paths['other']} paths without a successful command envelope have reviewed outcomes. "
+           f"Shutdown checks process exit for {limits['clean-exit']} options. The other "
+           f"{paths['other'] - limits['clean-exit']} require a command error. "
+           "These include the removed applyOps precondition, its three transaction fields, the retired "
+           "encryption cache name, direct use of the temporary collection flag and six internal child "
+           "session selectors. Each detailed entry identifies a rule and witness. The temporary flag "
+           "also has a separate positive replay test.")
     yield ""
     yield (f"Across generic request paths, {generic.get('success', 0)} have a required success, "
            f"{generic.get('other', 0)} have other inputs only and {generic.get('absent', 0)} are absent. "

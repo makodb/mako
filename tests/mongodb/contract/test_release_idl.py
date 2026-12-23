@@ -152,7 +152,34 @@ class Declarations(unittest.TestCase):
         summary = contract.coverage(details=True)["declarations"]["inputs"]
         self.assertEqual(summary["absent"], 0)
         self.assertEqual(summary["success"] + summary["other"], 688)
-        self.assertGreater(summary["other"], 0)
+        self.assertEqual(summary["other"], 14)
+        self.assertEqual(summary["testCommandsOnly"], 4)
+
+    def test_non_success_inputs_require_a_specific_rejection_or_process_exit(self):
+        summary = contract.coverage(details=True)["declarations"]
+        self.assertEqual(summary["inputDispositions"], {
+            "clean-exit": 2, "parent-required": 6, "internal-create": 1, "retired-cache": 1,
+            "transaction-metadata": 3, "removed": 1})
+        self.assertEqual(summary["generic"], {"success": 60, "absent": 0, "other": 0})
+        for name in ("shutdown", "create", "applyOps", "reshardCollection"):
+            paths = contract.coverage(command=name)[name]["release"]["inputs"]
+            for item in paths:
+                if item["status"] == "other":
+                    self.assertIn(item["rule"], contract.rulebook())
+                    self.assertEqual(set(item["outcomes"]), {"exit" if name == "shutdown" else "error"})
+                    if item["path"] == "temp":
+                        self.assertIn(item["example"]["history"], {"decl_reject_temp_false", "decl_reject_temp_true"})
+                if name == "reshardCollection":
+                    self.assertEqual(bool(item.get("testCommandsOnly")), item["path"].startswith("_preset"))
+
+    def test_unreviewed_and_malformed_only_examples_do_not_close_a_path(self):
+        fields = [{"path": "unexpected", "status": "other"}]
+        with self.assertRaisesRegex(ValueError, "review release inputs"):
+            coverage.dispositions("find", fields, [])
+        fields = [{"path": p, "status": "other", "outcomes": {"error": 1}}
+                  for p in ("temp", "encryptedFields.eccCollection")]
+        with self.assertRaisesRegex(ValueError, "both Boolean"):
+            coverage.dispositions("create", fields, [])
 
     def test_internal_sample_does_not_mark_the_router_connection(self):
         inputs = contract.coverage(command="find")["find"]["release"]["inputs"]

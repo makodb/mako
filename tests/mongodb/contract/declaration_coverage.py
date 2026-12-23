@@ -2,7 +2,7 @@
 
 from collections import Counter, defaultdict
 
-from mongo80 import command_aliases, legacy_hello, prepared, shard_analysis
+from mongo80 import command_aliases, legacy_hello, prepared, replica, shard_analysis
 from mongo80.terms import Bag, Bind, Contains, Elements, IfPresent, IndexSpecs, LastField, OneOf, OrderedDocument
 from mongo80.terms import LongFrequencies
 import matrix
@@ -69,8 +69,48 @@ def inputs(paths, requests, documented):
             standard = [w for w in successes if type(w) is not dict or not w.get("internalHandshake")]
             if successes and not standard:
                 item["internalHandshakeOnly"] = True
+            if successes and all(type(w) is dict and w.get("profile") == replica.PRESET for w in successes):
+                item["testCommandsOnly"] = True
             item["example"] = (standard or successes or [hits[0][1]])[0]
         yield item
+
+
+# Index these by literal request path. A malformed value alone cannot stand
+# for the designated release restriction. Require its own rule and outcome.
+NON_SUCCESS = {
+    ("applyOps", "preCondition"): ("removed", "replay.invalid"),
+    **{("applyOps", field): ("transaction-metadata", "replay.reserved")
+       for field in ("count", "partialTxn", "prepare")},
+    ("create", "encryptedFields.eccCollection"): ("retired-cache", "qe.removed"),
+    ("create", "temp"): ("internal-create", "declaration.invalid"),
+    **{(name, name + suffix + field): ("parent-required", "child.selector")
+       for name, suffix in (("endSessions", "[]."), ("killSessions", "[]."),
+                            ("killAllSessionsByPattern", "[].lsid."))
+       for field in ("txnNumber", "txnUUID")},
+    **{("shutdown", field): ("clean-exit", "stop.options") for field in ("force", "timeoutSecs")},
+}
+
+
+def dispositions(name, items, requests):
+    declared = {path: reason for (cmd, path), reason in NON_SUCCESS.items() if cmd == name}
+    found = {row["path"] for row in items if row["status"] != "success"}
+    if found != declared.keys():
+        raise ValueError(f"review release inputs for {name} {sorted(found ^ declared.keys())}")
+    for row in items:
+        path = row["path"]
+        if path not in declared:
+            continue
+        category, rule = declared[path]
+        outcome = "exit" if category == "clean-exit" else "error"
+        matches = [(s, site) for s, site in requests if rule in s.rules and present(s.request, path)
+                   and matrix.outcome(s.expect) == outcome]
+        if category == "internal-create":
+            matches = [(s, site) for s, site in matches if type(s.request["temp"]) is bool]
+            if {s.request["temp"] for s, site in matches} != {False, True}:
+                raise ValueError("internal temp requires both Boolean client attempts")
+        if not matches or set(row["outcomes"]) != {outcome}:
+            raise ValueError(f"missing {outcome} for {name} {path} under {rule}")
+        row.update(disposition=category, rule=rule, example=matches[0][1])
 
 
 PRESENT, SOMETIMES, ABSENT = "required", "conditional", "forbidden"
@@ -193,6 +233,7 @@ def crosswalk(plans, entries, *, include_generic=True):
     common = list(inputs(field_paths(generic_fields, types), all_requests, set()))
     generic.update(item["status"] for item in common)
     response_counts = Counter()
+    limits = Counter()
     common_replies = list(replies(field_paths(types["GenericReplyFields"], types), all_requests, generic=True))
     api = {r["symbol"] for r in sources.rows("stable") if r["role"] == "dbcommand" and r["v1"]}
     for name, entry in entries.items():
@@ -217,7 +258,12 @@ def crosswalk(plans, entries, *, include_generic=True):
         manual = {f["path"] for f in entry["fields"] if f["role"] == "option"}
         manual.update(f["path"] for f in entry.get("syntax", {}).get("inputs", []))
         items = list(inputs(declarations(record, types), requests[name], manual))
+        dispositions(name, items, requests[name])
         for item in items:
+            if "disposition" in item:
+                limits[item["disposition"]] += 1
+            if item.get("testCommandsOnly"):
+                paths["testCommandsOnly"] += 1
             paths[item["status"]] += 1
             if item["internal"]:
                 paths["internal"] += 1
@@ -232,6 +278,7 @@ def crosswalk(plans, entries, *, include_generic=True):
     return {"version": sources.ORIGINS["release"]["version"], "commands": dict(sorted(counts.items())),
             "apiDisagreement": sorted(stable), "types": dict(Counter(t["kind"] for t in types.values())),
             "inputs": dict(sorted(paths.items())), "generic": dict(sorted(generic.items())),
+            "inputDispositions": dict(sorted(limits.items())),
             "genericInputs": common, "replies": dict(sorted(response_counts.items())),
             "genericReplyCounts": dict(sorted(Counter(item["status"] for item in common_replies).items())),
             "genericReplies": common_replies, "aliases": aliases}
