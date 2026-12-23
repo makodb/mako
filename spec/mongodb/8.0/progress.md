@@ -7601,6 +7601,39 @@ Additional published predictions are scored independently in each run.
   the executed IDs after replay in either case. `d35969b3cf74f1f7`
   passed 1,835 offline tests and all 29 histories (198 steps).
 
+- `0af3224b5a1acb5f` passed 1,837 offline checks, 12 migration
+  histories (339 steps) and 16 partition cleanup histories (648
+  steps). Check donor deletion before return and eventual deletion,
+  including moves by chunk and by range.
+- `c0b413569d1ac033` passed 1,839 offline checks and eight applier
+  histories (134 steps). Move a collection and unshard at both task
+  limits. Reject zero, 257 and a string.
+- `68d53a7fdfb52508` passed 1,841 offline checks and nine alias
+  histories (154 steps). Require the actual alias on the wire.
+- `62ede3a1111059a6` passed 22 of 24 sharding histories. Follow the
+  manual's requirement to drop an incompatible unique index before
+  refining a key. Check the removed initial chunk option by counting
+  chunks on one shard, keeping old syntax distinct from its effect.
+  `6e3c4fe95049be16` passed 1,845 offline checks and all 26 histories
+  (222 steps).
+- `3a33d2a04d75f2b2` passed 1,847 offline checks and all 26
+  resharding histories (274 steps). Check the final ranges, tags,
+  replacement identifier and repeated forced request.
+- `fb5001d299660433` passed 1,850 offline checks and 17 external
+  data histories (18 steps) using private named pipes and BSON.
+- `4472a09b77740c25` passed 19 of 20 stream histories. An empty
+  namespace ended an ordinary pipeline before the shard check.
+  With populated sources, `a5ea5ff4a4fed926` passed 1,853 offline
+  checks and 20 histories (238 steps).
+- `74dfd2dbb2a84a1f` passed 15 of 18 histories. The shard acknowledged
+  all three phases. An ordinary replica also accepted each phase with
+  confirmation and the existing version. Check the shard-only field
+  restriction independently of the same-version no-op interpretation.
+  `96126046579b4d76` passed 1,856 offline checks, 18 histories and 84
+  steps. All three independent rejection checks differed. The full
+  4,754-history manifest includes every non-internal input path in the
+  pinned declarations. Some occur only in rejections.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
