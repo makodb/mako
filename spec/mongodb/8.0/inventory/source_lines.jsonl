@@ -1439,6 +1439,7 @@
 {"source": "release/jstests/multiVersion/targetedTestsLastLtsFeatures/rank_fusion_upgrade_downgrade.js", "lines": 197}
 {"source": "release/jstests/noPassthrough/background_validation.js", "lines": 105}
 {"source": "release/jstests/noPassthrough/change_stream_options.js", "lines": 202}
+{"source": "release/jstests/noPassthrough/create_indexes_return_on_start.js", "lines": 221}
 {"source": "release/jstests/noPassthrough/ignore_notablescan.js", "lines": 67}
 {"source": "release/jstests/noPassthrough/libs/index_build.js", "lines": 1094}
 {"source": "release/jstests/noPassthrough/list_indexes_index_build_info.js", "lines": 267}

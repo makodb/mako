@@ -7674,6 +7674,20 @@ successful conversion. Check the constraint on each side of recovery.
 Oversized diagnostics,
 concurrent index changes, compound and sharded conversion remain open.
 
+### Observing an index before quorum
+
+The [return-on-start case](mongo80/index_progress.py) registers a
+single index with one of three voting members stopped and the default
+commit quorum. Require an immediate acknowledgement and the active
+build's UUID. The two
+[catalog projections](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/list_indexes.idl#L174-L195)
+must identify the same build. An exact repeat must retain that
+identity. Reject a partially overlapping group with code 285. A hint
+cannot use the pending index. Restore the absent voter and join with
+`returnOnStart` false. Require a usable index, no remaining build
+metadata and no second index from the rejected group. Check an
+idempotent repeat after commit.
+
 ### Release catalog declarations and private storage profiles
 
 The [declaration cases](mongo80/catalog_declarations.py) verify both

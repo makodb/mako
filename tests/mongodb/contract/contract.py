@@ -83,6 +83,7 @@ from mongo80 import encrypted_crud
 from mongo80 import encrypted_catalog
 from mongo80 import primary_catchup
 from mongo80 import record_replication
+from mongo80 import index_progress
 from mongo80 import oplog_replay
 from mongo80 import collection_guards
 from mongo80 import analysis_command, shard_analysis
@@ -1257,7 +1258,8 @@ def validate(plans, rules, layer="wire"):
             if plan not in schedules:
                 raise ValueError("invalid private node administration schedule")
         if plan.profile == replica.VOTERS:
-            allowed = (*voters.wire(), *live_quorum.histories(), *(m.history() for m in VOTER_CONTROLS)) if layer == "wire" else (
+            allowed = (*voters.wire(), *live_quorum.histories(), index_progress.history(),
+                       *(m.history() for m in VOTER_CONTROLS)) if layer == "wire" else (
                 *stable_client.ordinary([voters.client()]), *pooled_clients(replica.VOTERS))
             from mongo80.terms import same_pattern
             if not any(p.name == plan.name and same_pattern(p, plan) for p in allowed):
@@ -1896,6 +1898,8 @@ def _suites():
     plans.extend(voter_wire)
     building = live_quorum.histories()
     plans.extend(building)
+    build_progress = index_progress.history()
+    plans.append(build_progress)
     sample_data = [observed_queries.bootstrap(), observed_queries.observe(), observed_queries.observe(True)]
     plans.extend(sample_data)
     barriers = list(locks.histories())
@@ -2562,6 +2566,7 @@ def _suites():
             "maintenance": maintenance_wire + maintenance_clients + [maintenance_restart],
             "index-quorum": [create_quorum] + quorum_wire + quorum_clients,
             "live-quorum": [voters.bootstrap(), *building],
+            index_progress.SUITE: [voters.bootstrap(), build_progress],
             "voter-maintenance": [voters.bootstrap(), voters.maintenance()],
             "voter-sync": [voters.bootstrap(), voters.sync_primary()],
             "gridfs": [legacy_file, *file_clients, *file_ids, grid_restart, *retry_downloads],

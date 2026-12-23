@@ -94,6 +94,7 @@ class SuiteTests(unittest.TestCase):
         omitted.update(h.name for h in contract.compile_plans("shard-analysis"))
         omitted.update(h.name for h in contract.compile_plans("voters"))
         omitted.update(h.name for h in contract.compile_plans("live-quorum"))
+        omitted.update(h.name for h in contract.compile_plans("index-progress"))
         omitted.add(redistribution.automatic().name)
         omitted.add("move_complete")
         omitted.add("dedicated_load_move")

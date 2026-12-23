@@ -8,7 +8,7 @@ import signal
 import subprocess
 import time
 
-from mongo80 import catalog_storage, live_quorum, primary_catchup, record_replication, replica, voters
+from mongo80 import catalog_storage, index_progress, live_quorum, primary_catchup, record_replication, replica, voters
 from mongo80.terms import Step, Violation, check, same_pattern
 import targets
 import wire
@@ -179,7 +179,7 @@ class Group:
                     value = wire.observe(connection, i, command, {})
                     check(control.expect, value, {}, "election fixture " + command.command)
             return
-        plans = (voters.loss(), *live_quorum.histories())
+        plans = (voters.loss(), *live_quorum.histories(), index_progress.history())
         if self.roles is None or step not in [s for plan in plans for s in plan.steps if s.member_event]:
             raise ValueError("unexpected voter transition")
         # The topology keeps three configured voters throughout. Interrupt
