@@ -8556,6 +8556,22 @@ revised contract. Both seeds agreed. The 138 manual result rows have
 counts exclude results described only in prose. The additional
 `initial-sync` selection brings the reference audit to 50 selections.
 
+**Read concern on writes and in transactions** (`159382b8cf3fe4e1`,
+5,758 histories). Exercise the 512 combinations in the release write
+test across router and direct member, implicit and three global defaults,
+four write commands, five levels outside transactions with or without a
+session, and three levels at both the first and a later statement.
+Read the affected key and rollback guard after each case. Separately
+use an outside majority insert to check snapshot isolation on a single
+replica and a router. Invalid initial read concern leaves no transaction.
+A repeated concern can fail while leaving the transaction committable.
+
+Both seeds agreed across 1,859 locked documents. All 2,119 offline tests
+passed. MongoDB 8.0.38 passed all 18 scheduled histories and 1,504 steps
+in `read-admission`. The global setting cases each ran in private
+deployments. Observing provenance in profiler entries and logs is a
+separate requirement.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

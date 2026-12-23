@@ -775,7 +775,7 @@ def deployment_groups(plans):
                                              "unshardCollection", "moveCollection", "movePrimary",
                                              "addShard", "removeShard", "transitionToDedicatedConfigServer",
                                              "cleanupOrphaned", "flushRouterConfig", "autoCompact", "setParameter",
-                                             "validateDBMetadata") or
+                                             "validateDBMetadata", "setDefaultRWConcern") or
                                s.command == "checkMetadataConsistency" and s.request.get("$db") == "admin"
                                for s in plan.steps)
                 (private if isolated else shared).append(plan)
