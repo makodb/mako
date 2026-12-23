@@ -164,7 +164,7 @@ def command_line():
                                           "identity-options",
                                           "index-conversion",
                                           "restricted-admin",
-                                          "shard-analysis",
+                                          "shard-analysis", "shard-analysis-command",
                                           "address-rules",
                                           "internal-info",
                                           "x509",

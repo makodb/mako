@@ -7854,9 +7854,38 @@ replay, UUID handling, write lock or successful recovery is asserted.
 The [collection method](https://www.mongodb.com/docs/v8.0/reference/method/db.collection.analyzeShardKey/)
 has a key argument and an options document. The
 [command reference](https://www.mongodb.com/docs/v8.0/reference/command/analyzeShardKey/)
-also presents method syntax. Only the former is called here. The raw
-command shape and its option paths remain open. A pinned shell supplies
-the translation. No message captured from the shell enters the model.
+also presents method syntax. The `shard-analysis` histories exercise the
+method. A pinned shell supplies the translation. No message captured
+from the shell enters the model.
+
+The separate [command model](mongo80/analysis_command.py) uses the
+[8.0.38 IDL](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/s/analyze_shard_key_cmd.idl#L292-L354)
+and [published option tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/sharding/analyze_shard_key/analyze_shard_key_options.js#L18-L72).
+Send `{analyzeShardKey: "db.collection", key: {f: 1}, ...options, $db: "admin"}`.
+The command accepts top-level boolean `keyCharacteristics` and
+`readWriteDistribution` (both default true), an optional positive
+`sampleSize` or a `sampleRate` in (0, 1] and a `$readPreference`.
+An explicit primary preference and the direct C driver's
+primaryPreferred event are separate checks. A successful simple
+command returns the same typed metrics. Never count the C event
+or the helper invocation as a raw operation.
+
+Disabling both groups or combining size and rate requires code 72.
+A missing namespace on a replica requires 26. An empty collection,
+a standalone deployment or an unsupported index with distributions
+disabled requires 20. Require a numeric code, nonempty message and
+no metric groups on each tested rejection. The namespace and index
+tests use [the release fixtures](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/sharding/analyze_shard_key/analyze_shard_key_basic.js#L19-L105).
+
+For distributions use a fresh collection with 1,024 distinct identifiers
+and no query analyzer. This exceeds the default 100 ranges times 10
+samples per range. The read and write distributions each have only a
+sample-size document. It has an int64 zero total and int64 zero for
+each verb. The read verbs are `find`, `aggregate`, `count` and `distinct`.
+The write verbs are `update`, `delete` and `findAndModify`.
+This [empty-sample invariant](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/sharding/analyze_shard_key/libs/analyze_shard_key_util.js#L264-L308)
+also applies when both groups are requested implicitly.
+Omit every group that was turned off.
 
 For an indexed key `f` and the unchanged 55 documents `D`, define
 `n(v) = |{d ∈ D : d[f] = v}|`. Use either a full sample by size on
@@ -7873,7 +7902,9 @@ above one require server rejection. Reject an absent, sparse or partial
 supporting index even when the data all meet its predicate.
 Driver startup and transport errors
 cannot satisfy a rejection. Re-read all documents in identifier order
-after every call. Partial samples, distribution metrics, compound keys,
+after every call. On the wire preserve int32 key values and int64
+frequencies, counts and mean size. The shell projection checks numerical
+values after serialization. Partial samples, nonempty distributions, compound keys,
 sharded input and numerical correlation remain open.
 
 The [8.0 access control revision](https://www.mongodb.com/docs/v8.0/reference/command/analyzeShardKey/#access-control)

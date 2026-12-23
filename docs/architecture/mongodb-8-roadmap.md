@@ -96,10 +96,10 @@ histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-a
 is the current inventory of claims and gaps.
 
 **Full compatibility remains unverified.** The [command inventory](../../spec/mongodb/8.0/coverage.md#command-obligations)
-has a required success for 146 of 161 pages. Ten have rejection cases
+has a required success for 147 of 161 pages. Ten have rejection cases
 only and three describe removed commands. `shutdown` checks a clean
 process exit. [Shard key analysis](../../spec/mongodb/8.0/interface.md#candidate-shard-key-measurements)
-uses the published shell method and still needs a sourced raw command.
+has separate raw BSON, C driver and published shell method histories.
 Keep option semantics and operating conditions open even where every
 documented request field has an input.
 
@@ -111,7 +111,7 @@ For each failed obligation, record the controlling source, applicable
 profile and whether the failure interrupted any later observations.
 Count only checked steps. Keep diagnostic follow-ups outside the verdict.
 
-On contract `04eb770d7eb64168`, all 910 ordinary 8.0 candidates and four conditional
+On contract `a42d18d501b040e3`, all 910 ordinary 8.0 candidates and four conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server

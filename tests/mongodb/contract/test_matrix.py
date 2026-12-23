@@ -43,9 +43,10 @@ class MatrixTests(unittest.TestCase):
         row = self.data["commands"]["analyzeShardKey"]
         self.assertEqual(row["helperCalls"], {"replica": 9, "standalone": 1})
         self.assertEqual(self.report["generated"]["shellCalls"], 10)
-        self.assertFalse(row["wire"])
-        self.assertEqual(row["status"], "open")
-        self.assertNotIn("analyzeShardKey", self.report["generated"]["partialCommands"])
+        self.assertEqual(row["wire"], {"replica": 21, "standalone": 1})
+        self.assertEqual(row["events"], {"replica": 1})
+        self.assertEqual(row["status"], "partial")
+        self.assertIn("analyzeShardKey", self.report["generated"]["partialCommands"])
 
     def test_command_classification_preserves_removed_and_partial_status(self):
         commands = self.data["commands"]

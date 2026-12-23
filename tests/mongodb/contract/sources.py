@@ -23,6 +23,7 @@ MONGOC = "src/libmongoc/src/mongoc"
 CACHE = Path(os.environ.get("CARGO_TARGET_DIR", "/mako-target")) / "mongodb-spec"
 VALIDATION = "ietf/draft-fge-json-schema-validation-00.txt"
 FAIL_COMMAND = "wiki/The-failCommand-fail-point.md"
+RELEASE_FILE = re.compile(r"release/(?:src/mongo/[\w./-]+\.idl|jstests/[\w./-]+\.(?:js|json))")
 
 
 def digest(data):
@@ -38,9 +39,9 @@ def parse_manifest(text):
     for row in text.splitlines():
         checksum, path = row.split("  ")
         if (not re.fullmatch("[a-f0-9]{64}", checksum) or path in files
-                or not (path in (VALIDATION, FAIL_COMMAND) or
+                or not (path in (VALIDATION, FAIL_COMMAND) or RELEASE_FILE.fullmatch(path) or
                         re.fullmatch(r"(manual|drivers|examples/code-examples/tested)/[\w._/-]+", path))
-                or ".." in Path(path).parts):
+                or set(path.split("/")).intersection({"", ".", ".."})):
             raise ValueError(f"bad source lock entry {row!r}")
         files[path] = checksum
     return files
@@ -105,7 +106,15 @@ def fetch(item, offline):
     group, path = name.split("/", 1)
     # The versioned manual links to examples in the same docs revision.
     source = {**ORIGINS["manual"], "root": "content"} if group == "examples" else ORIGINS[group]
-    url = "https://raw.githubusercontent.com/{repository}/{revision}/{root}/".format(**source)
+    url = "https://raw.githubusercontent.com/{repository}/{revision}/".format(**source)
+    if group == "release":
+        version = json.loads((HOME.parent / "reference.json").read_text())["mongodb"]["version"]
+        if (source["repository"] != "mongodb/mongo" or source["version"] != version
+                or not re.fullmatch("[a-f0-9]{40}", source["revision"]) or not RELEASE_FILE.fullmatch(name)
+                or set(path.split("/")).intersection({"", ".", ".."})):
+            raise ValueError("invalid release interface source")
+    else:
+        url += source["root"] + "/"
     return obtain(CACHE / "source" / name, url + path, sha, offline).read_text()
 
 

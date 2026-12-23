@@ -1,4 +1,4 @@
-"""Collection helper arguments and metrics without assuming a command translation."""
+"""Collection helper cases and the shared population for separate raw command programs."""
 
 from dataclasses import dataclass
 
@@ -62,21 +62,26 @@ def cases():
     yield "large", "replica", "_id", {"sampleRate": 1.5}
 
 
+def fixture(label, profile, *, prefix=""):
+    db = "catalog_analysis_" + prefix + label
+    m = Model("analyze_" + prefix + label, "items", db, profile=profile)
+    rows = population()
+    if label == "few":
+        for row in rows:
+            row["code"] %= 3
+    definition = {"key": {"other" if label == "missing" else "code": 1}, "name": "candidate"}
+    if label == "sparse":
+        definition["sparse"] = True
+    if label == "partial":
+        definition["partialFilterExpression"] = {"code": {"$gte": 0}}
+    m.issue({"insert": m.collection, "documents": rows})
+    m.issue({"createIndexes": m.collection, "indexes": [definition]})
+    return m
+
+
 def histories():
     for label, profile, field, sample in cases():
-        db = "catalog_analysis_" + label
-        m = Model("analyze_" + label, "items", db, profile=profile)
-        rows = population()
-        if label == "few":
-            for row in rows:
-                row["code"] %= 3
-        definition = {"key": {"other" if label == "missing" else "code": 1}, "name": "candidate"}
-        if label == "sparse":
-            definition["sparse"] = True
-        if label == "partial":
-            definition["partialFilterExpression"] = {"code": {"$gte": 0}}
-        m.issue({"insert": m.collection, "documents": rows})
-        m.issue({"createIndexes": m.collection, "indexes": [definition]})
+        m = fixture(label, profile)
         m.steps.append(invoke(m, field, **sample))
         m.issue({"find": m.collection, "filter": {}, "sort": {"_id": 1}})
         yield m.finish()

@@ -74,7 +74,7 @@ from mongo80 import status_options
 from mongo80 import identity_options
 from mongo80 import collection_management, index_conversion
 from mongo80 import restricted_admin
-from mongo80 import shard_analysis
+from mongo80 import analysis_command, shard_analysis
 from mongo80 import address_rules
 from mongo80 import internal_info
 from mongo80 import certificate_users
@@ -778,6 +778,7 @@ def validate(plans, rules, layer="wire"):
     monitored = None
     rejections = None
     api_cases = None
+    analysis_cases = None
     exports = {name for h in sources.rows("client") if h["via"] is not None for name in h["exports"]}
     for plan in plans:
         if not plan.steps or plan.name in names:
@@ -1085,8 +1086,16 @@ def validate(plans, rules, layer="wire"):
                 or "saslSupportedMechs" in s.request for s in plan.steps):
             if plan != identity_options.secure():
                 raise ValueError("unexpected private account projection")
-        if any(type(s) is shard_analysis.Analyze or s.command == "analyzeShardKey" for s in plan.steps):
-            if layer != "wire" or plan not in shard_analysis.histories():
+        if (plan.name.startswith(("analyze_", "driver-analysis_command")) or
+                any(type(s) is shard_analysis.Analyze or s.command == "analyzeShardKey" for s in plan.steps)):
+            import contract_export
+            if analysis_cases is None:
+                options = (analysis_command.clients() if layer == "client" else
+                           (*shard_analysis.histories(), *analysis_command.histories()))
+                analysis_cases = {p.name: p for p in options}
+            allowed = analysis_cases.get(plan.name)
+            if (plan != allowed or contract_export.canonical(contract_export.term(plan)) !=
+                    contract_export.canonical(contract_export.term(allowed))):
                 raise ValueError(f"invalid collection method history {plan.name}")
         if plan.profile == replica.X509 or type(plan) is certificate_users.Settings or any(
                 s.command == "authenticate" or s.request.get("authMechanism") == certificate_users.MECHANISM
@@ -1948,6 +1957,8 @@ def _suites():
     plans.extend(restricted_admin_wire)
     shard_analysis_wire = list(shard_analysis.histories())
     plans.extend(shard_analysis_wire)
+    analysis_raw = list(analysis_command.histories())
+    plans.extend(analysis_raw)
     address_rules_wire = list(address_rules.histories())
     plans.extend(address_rules_wire)
     internal_info_wire = list(internal_info.histories())
@@ -2240,6 +2251,8 @@ def _suites():
     clients.extend(cache_clients)
     shape_clients = list(stable_client.ordinary(query_settings.clients()))
     clients.extend(shape_clients)
+    analysis_clients = list(analysis_command.clients())
+    clients.extend(analysis_clients)
     session_clients = list(stable_client.ordinary([*session_client.histories(), *sessions.clients()]))
     clients.extend(session_clients)
     direct_clients = client_lifetime.histories()
@@ -2533,6 +2546,7 @@ def _suites():
             "index-conversion": [*index_conversion_wire, *index_conversion_clients, converted_restart],
             "restricted-admin": [*restricted_admin_wire, *restricted_admin_clients],
             "shard-analysis": [*shard_analysis_wire],
+            analysis_command.SUITE: analysis_raw + analysis_clients,
             "address-rules": [*address_rules_wire, *address_rules_clients],
             "internal-info": [*internal_info_wire, *internal_info_clients],
             "x509": [*x509_wire, *x509_clients],

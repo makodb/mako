@@ -11,6 +11,22 @@ import sources
 
 
 class SourceTests(unittest.TestCase):
+    def test_release_evidence_is_declarative_or_test_only_and_version_pinned(self):
+        sha = sources.digest(b"evidence")
+        revision = sources.ORIGINS["release"]["revision"]
+        for path in ("src/mongo/s/analyze_shard_key_cmd.idl", "jstests/core/example.js", "jstests/data/cases.json"):
+            name = "release/" + path
+            self.assertEqual(sources.parse_manifest(sha + "  " + name), {name: sha})
+            with patch.object(sources, "obtain") as get:
+                sources.fetch((name, sha), True)
+                self.assertEqual(get.call_args.args[1], f"https://raw.githubusercontent.com/mongodb/mongo/{revision}/{path}")
+            with patch.dict(sources.ORIGINS["release"], version="8.1.0"), self.assertRaisesRegex(ValueError, "release"):
+                sources.fetch((name, sha), True)
+        for path in ("src/mongo/command.cpp", "jstests/file.py", "jstests/../file.js", "src/mongo/.//a.idl",
+                     "src/mongo2/file.idl", "src/mongo/command.js", "elsewhere/test.json"):
+            with self.assertRaisesRegex(ValueError, "bad source"):
+                sources.parse_manifest(sha + "  release/" + path)
+
     def test_wiki_is_restricted_to_the_pinned_test_command_document(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(sources, "CACHE", Path(tmp)):
             item = (sources.FAIL_COMMAND, sources.digest(b"page"))

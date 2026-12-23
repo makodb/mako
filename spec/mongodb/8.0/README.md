@@ -863,7 +863,9 @@ authentication restrictions under each array element and search
 definition fields under their respective create and update paths.
 The [shard key page](https://www.mongodb.com/docs/v8.0/reference/command/analyzeShardKey/)
 describes the shell helper. Its five parameters stay separate from
-wire fields. The three included result tables have their own prefixes.
+wire fields. The [8.0.38 declaration](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/s/analyze_shard_key_cmd.idl#L306-L354)
+supplies the raw command signature. The three included result tables
+have their own prefixes.
 The result prototype resolves the spelling of `monotonicity.type`.
 The [syntax ledger](mongo80/syntax.py) separately checks the 41 active
 pages without a recognized field table. It locates the first command
@@ -1188,7 +1190,9 @@ code used to evaluate them in each report. For `memory` or `durable`,
 `--staged` also snapshots Rust and native dependencies, including the
 recorded Lion submodule revision. These targets use a separate build cache.
 
-The `shard-analysis` suite and the full run invoke the published
+Use `run mongodb --suite shard-analysis-command` for the BSON and
+direct C driver checks. The separate `shard-analysis` suite and the
+full run invoke the published
 [`db.collection.analyzeShardKey` method](https://www.mongodb.com/docs/v8.0/reference/method/db.collection.analyzeShardKey/).
 The first online run caches the SHA-256 verified
 [mongosh 2.14.4 Linux x64 archive](https://github.com/mongodb-js/mongosh/releases/tag/v2.14.4)

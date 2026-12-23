@@ -147,6 +147,7 @@ class Kind(Enum):
     LOGICAL_TIME = "positive BSON timestamp"
     BINARY = "generic binary"
     INT64 = "int64"
+    POSITIVE_INT64 = "positive int64"
     WALL_TIME = "BSON datetime"
     TOKEN = "nonempty resume token document"
     LIVE_CURSOR = "nonzero int64"
@@ -179,6 +180,8 @@ class Kind(Enum):
             return type(value) is Binary and value.subtype == 0 and type(value.data) is bytes
         if self is Kind.INT64:
             return type(value) is Long
+        if self is Kind.POSITIVE_INT64:
+            return type(value) is Long and value > 0
         if self is Kind.UNIT_DOUBLE:
             return type(value) is float and 0.0 <= value <= 1.0
         if self is Kind.NONEMPTY:
@@ -561,6 +564,11 @@ class FrequentValues:
         require(self.field and self.counts and type(self.limit) is int and self.limit > 0
                 and all(type(k) is int and type(v) is int and v > 0 for k, v in self.counts.items()),
                 "nonempty integer frequencies")
+
+
+@dataclass(frozen=True)
+class LongFrequencies(FrequentValues):
+    """The BSON command preserves int64 frequencies and the original int32 key."""
 
 
 @dataclass(frozen=True)
@@ -1002,7 +1010,7 @@ def _match(pattern, value, env, path):
         if any(left < right for left, right in zip(scores, scores[1:])):
             raise Violation(f"{path} scores are not descending")
         return
-    elif type(pattern) is FrequentValues and type(value) is list:
+    elif type(pattern) in (FrequentValues, LongFrequencies) and type(value) is list:
         top = sorted(pattern.counts.values(), reverse=True)[:pattern.limit]
         if len(value) != len(top):
             raise Violation(f"{path} wrong number of frequent keys")
@@ -1014,7 +1022,11 @@ def _match(pattern, value, env, path):
                     or k not in pattern.counts or pattern.counts[k] < top[-1]):
                 raise Violation(f"{path}[{i}] unexpected or repeated key")
             seen.add(k)
-            _match(Number(pattern.counts[k], True), item.get("frequency"), env, f"{path}[{i}].frequency")
+            if type(pattern) is LongFrequencies and type(k) is not int:
+                raise Violation(f"{path}[{i}] changed type of key")
+            n = pattern.counts[k]
+            count = Long(n) if type(pattern) is LongFrequencies else Number(n, True)
+            _match(count, item.get("frequency"), env, f"{path}[{i}].frequency")
         if sorted((pattern.counts[k] for k in seen), reverse=True) != top:
             raise Violation(f"{path} omitted a more frequent value")
         return

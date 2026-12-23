@@ -9,6 +9,11 @@
     "revision": "49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d",
     "root": "source"
   },
+  "release": {
+    "repository": "mongodb/mongo",
+    "revision": "11d6674e73e4b36060314e68d7a12656d6a12aab",
+    "version": "8.0.38"
+  },
   "wiki": {
     "repository": "mongodb/mongo.wiki",
     "revision": "e21c7d2c7c7fc3327280176518071f1f175b3d8b"
