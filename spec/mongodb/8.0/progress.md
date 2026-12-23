@@ -7287,6 +7287,27 @@ had been blocked. One expected failpoint entry count remained in
 dispute. A separate elapsed-interval failure passed on rerun. Retain
 the timing issue for investigation.
 
+### Reference-only tests for retries, elections and range size
+
+On `bbb162a6d70a2f3b` the observer passed all 67 helper histories and
+769 steps. Before following the unified cluster time prerequisite, 3 of
+12 separate two-router trials failed at the first insert with code 272.
+After the fix all 12 repeat trials passed. Trials supply no extra coverage.
+On `6f95a8b3695e4968` the 24 pool fault histories passed all 195 steps.
+
+On `7c46b211d700cdca` the server fault suite passed 273 histories and
+2,387 steps. The primary change suite passed four histories and 44 steps.
+The targeted voter handoff and pool election runs passed 29 and nine
+steps including setup. Maintenance passed 11 of 12 histories. Repeating
+identical active options returned success against the blocking rule.
+
+On `218b94b8cef3c55f` the 1,729 offline tests passed. Placement, cluster
+catalog, jumbo and dedicated range checks passed all 59 histories and
+801 steps. The 19 separate integer checks disagreed with the numeric
+representations in MongoDB. The three index rollback hypotheses also
+failed. These discrepancies retain a nonzero process status. The decision
+ledger now classifies 15 of the 117 initial questions.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

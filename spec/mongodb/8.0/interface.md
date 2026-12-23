@@ -1277,7 +1277,10 @@ cluster, database and collection with no known anomalies.
 
 The [histories](mongo80/placement_cases.py) set a per-collection chunk
 size, preserve it through unrelated changes and reset it to the global
-128 MiB default with zero. Require an integer as prescribed by
+128 MiB default with zero. The [release declaration](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/s/request_types/balancer_collection_status.idl#L37-L54)
+uses [safeDouble](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/basic_types.idl#L93-L102).
+Check the exact numeric size on the wire and through libmongoc.
+Independently require an integer as prescribed by
 [balancerCollectionStatus](https://www.mongodb.com/docs/v8.0/reference/command/balancerCollectionStatus/).
 The `enableBalancing` option is scoped to
 [8.0.10 and later](https://www.mongodb.com/docs/v8.0/reference/command/configureCollectionBalancing/).
@@ -1380,8 +1383,8 @@ Use its [linked definition](https://www.mongodb.com/docs/v8.0/core/sharding-bala
 in bytes. The collection occupies just over 4 MiB. With all records and
 boundaries unchanged, set the range size to 1, 2 and 1 MiB in sequence.
 Check a violation, compliance without a violation field, then the same
-violation. Require the integer chunk size on every reply. The existing
-field type review for single-shard status also applies here.
+violation. On each reply check the size and its integer encoding
+separately, including when the collection is draining.
 
 ### Metadata consistency diagnostics
 
@@ -3038,7 +3041,10 @@ disables the code-name check pending CDRIVER-3147. A failed command
 event preserves that field. This leaves the C result check partial.
 
 For the [public exception](https://pymongo.readthedocs.io/en/4.20.3/api/pymongo/errors.html#pymongo.errors.OperationFailure),
-start a fresh session with two private routers. Observe the first insert's
+use an explicit setup session with majority write concern. Advance the
+two-router session to at least the setup cluster time before starting
+the transaction, as required by the [unified runner](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/unified-test-format/unified-test-format.md#L3234-L3249).
+Observe the first insert's
 address and direct a single interruption to that router through a control
 client. Require code 11601 and `Interrupted` from the second insert's
 exception. Check that both `TransientTransactionError` and
@@ -4985,7 +4991,10 @@ on a private replica member. An unnumbered insert leaves the point
 armed. For a numbered increment, read from a separate socket after
 the disconnect and before retrying. Require the old value when
 `failBeforeCommitExceptionCode` is set and the new value when
-it is absent. Retry with the same session and transaction number.
+it is absent. In the latter case, the [release test](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/sharding/retryable_writes.js#L325-L361)
+waits for commit visibility. While waiting allow only the exact previous
+singleton, with a 30 second test budget. Retry with the same session
+and transaction number only after the committed effect is visible.
 Both paths must return the original preimage and leave exactly one
 increment. With `closeConnection` false a successful commit returns
 its reply on the original connection.
@@ -5003,11 +5012,10 @@ On exhausted retries require only the successful prefix in storage.
 Read the final documents before checking the disable counter.
 
 Keep the [permanent multi-insert exception](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/retryable_writes/unified/insertMany.json#L230-L289)
-under mandatory review. The two driver attempts and unchanged
-documents are required. The current counter rule also requires
-exactly two internal entries. The driver guide describes grouping
-inserts but leaves the number of entries during a failed grouped
-commit unspecified.
+separate. Require exactly two failed driver attempts and unchanged
+documents. Each induced interruption needs at least one internal entry.
+The guide allows grouping and specifies no upper bound on entries
+during a failed grouped commit.
 
 For the [change stream cases](mongo80/server_watch.py), install a
 `getMore` failure before opening the watch. The feature cases use
@@ -5702,15 +5710,16 @@ equal-period case separately. A passive topology listener records
 the primary before and after stepdown. Both must belong to the
 three private members. Match the two insert destinations to the
 recorded primaries and count zero pool clears from construction
-through the second write. Count no setup events. The same period
-question applies to `client.pool_election`.
+through the second write. Count no setup events.
 
-**Open source question for `client.primary_equal`.** The
+The
 [8.0 command manual](https://www.mongodb.com/docs/v8.0/reference/command/replSetStepDown/)
 requires a stepdown period longer than the secondary catch-up period.
 The [published driver example](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/server_discovery_and_monitoring/unified/rediscover-quickly-after-step-down.json#L120-L158)
-uses 30 seconds for each and expects success. Keep that precise
-precondition under mandatory review. An independent manual case
+uses 30 seconds for each and expects success. The [release tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/replsets/stepdown_needs_majority.js#L24-L33)
+also allow equality with caught-up electable secondaries. A longer catch-up
+period or a string value must fail with [codes 2 and 14](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/replsets/stepdown_catch_up_opt.js#L21-L43)
+respectively, leaving the same writable primary. An independent manual case
 uses 31 seconds for stepdown and 30 seconds for catch-up. Only
 the equal-period case is counted as the published witness.
 
@@ -7401,7 +7410,8 @@ In the router profile the one config shard holds the collection.
 After sharding require the current shard key and retain the UUID.
 Only request the shard array explicitly. For the balancing option
 observe changes to the collection switch, automatic merging and
-chunk size. Require the documented integer MiB value. Leave physical
+chunk size. Check the [numeric MiB value](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/sharding/list_cluster_catalog.js#L72-L82)
+and the documented integer representation independently. Leave physical
 distribution across multiple shards, authorization and time series open.
 
 ### Proximity and measured distances
@@ -7783,14 +7793,14 @@ Rebuilding is a standalone operation. A router rejects all three.
 The [background controller](https://www.mongodb.com/docs/v8.0/reference/command/autoCompact/)
 starts disabled. Starting continuous operation sets the active state.
 Reject a second enable while active. Stop or restart clears the state.
-Three transitions remain under mandatory review. One concerns another
-enable with identical settings. The other two are a stop immediately
-after starting continuous operation and a start immediately after
-stopping it. The [blocking rule](https://www.mongodb.com/docs/v8.0/reference/command/autoCompact/#blocking)
+An identical second enable remains under review. The [blocking rule](https://www.mongodb.com/docs/v8.0/reference/command/autoCompact/#blocking)
 instructs clients to disable background work before changing options.
-It gives no readiness signal in either direction. Require success for
-both changes of state on their first attempt, including after reopening.
-Do not introduce a delay, retry or alternate error predicate.
+The [release workload](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/concurrency/fsm_workloads/auto_compact.js#L85-L118)
+retries both transitions on ObjectIsBusy (314). On the wire require
+success within a 30 second test budget for a stop immediately after
+a successful start or a start immediately after a successful stop.
+Retry only the same operation following a busy reply. Retain separate
+first-attempt checks on the simple C calls.
 A one-pass request has no fixed completion time. Its history ends without another
 configuration request. Use a private process for every background case.
 Check the distinction between the cluster action for background work
