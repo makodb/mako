@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, replace
 
-from .terms import Contains, ElapsedMillis, History, IfPresent, Long, Number, Step, fail, ok, require
+from .terms import Bind, Contains, ElapsedMillis, History, IfPresent, Kind, Long, Number, Ref, Step, fail, ok, require
 
 SUITE = "failpoints"
 PROFILE = "test-commands"
@@ -164,10 +164,44 @@ class Point:
         return History(self.name, tuple(self.steps), PROFILE)
 
 
+def catalog_build(*, concurrent):
+    """Force one write conflict or let a second socket create the collection first."""
+    from . import index_replies
+
+    require(type(concurrent) is bool, "one reviewed conflict case")
+    point = "hangBeforeCreateIndexesCollectionCreate" if concurrent else "createIndexesWriteConflict"
+    mode = "alwaysOn" if concurrent else {"times": 1}
+    control = {"$db": "admin"}
+    on = probe("index", {CONFIGURE: point, "mode": mode, **control}, ok(count=Number(0, True)), lane=CONTROL)
+    wait = probe("index", {WAIT: point, "timesEntered": 1, "maxTimeMS": 10000, **control}, ok(), lane=CONTROL)
+    off = probe("index", {CONFIGURE: point, "mode": "off", **control}, ok(count=Number(1, True)), lane=CONTROL)
+    ordinary = index_replies.implicit()
+    _, first, plain, detailed, *_ = ordinary.steps
+    build = probe("index", first.request, first.expect)
+    if concurrent:
+        create = {"create": index_replies.NAME, "$db": first.request["$db"]}
+        winner = probe("index", create, ok(), lane=CONTROL)
+        fields = {**first.expect.fields, "createdCollectionAutomatically": IfPresent(False)}
+        build = replace(build, start_before=3, expect=replace(first.expect, fields=fields))
+        # The wait is a threshold. One command can enter the same
+        # persistent point multiple times before it is disabled.
+        release = replace(off, expect=ok(count=Bind("pauseCount", Kind.POSITIVE)))
+        disabled = replace(off, expect=ok(count=Ref("pauseCount", Kind.POSITIVE)))
+        steps = (on, wait, winner, release, build, disabled)
+    else:
+        steps = (on, build, wait, off)
+    # Check the ordinary index list and its independently wrapped form.
+    post = tuple(probe("index", s.request, s.expect, lane=CONTROL) for s in (plain, detailed))
+    label = "concurrent" if concurrent else "retry"
+    return History("failpoint_index_" + label, (*steps, *post), PROFILE)
+
+
 def histories():
     disabled = probe("startup", setting("alwaysOn", {"failCommands": ["ping"], "errorCode": 2}),
                      fail(59), lane=CONTROL)
     yield History("failpoint_default", (listed(False), disabled, probe("selection", ping(), ok())))
+    yield catalog_build(concurrent=False)
+    yield catalog_build(concurrent=True)
     p = Point("finite")
     p.steps.append(listed(True))
     p.configure({"times": 2}, failCommands=["find", "insert"], errorCode=2)

@@ -16,7 +16,7 @@ class ServerFaultTests(unittest.TestCase):
     def test_controls_are_absent_from_ordinary_deployments(self):
         cases = contract.compile_plans(model.SUITE)
         self.assertEqual(cases, list(model.histories()))
-        self.assertEqual(len(cases), 14)
+        self.assertEqual(len(cases), 16)
         for profile, group in run.deployments(cases):
             plan, = group
             self.assertEqual(profile, "standalone" if plan.name == "failpoint_default" else model.PROFILE)
@@ -97,3 +97,58 @@ class ServerFaultTests(unittest.TestCase):
                 else:
                     with self.assertRaises((Violation, TimeoutError)):
                         adapter.check(2, selected)
+
+    def test_conflict_and_intervening_create_have_opposite_attribution(self):
+        for concurrent in (False, True):
+            plan = model.catalog_build(concurrent=concurrent)
+            build, = (s for s in plan.steps if s.command == "createIndexes")
+            self.assertEqual(build.start_before, 3 if concurrent else 0)
+            self.assertEqual([s.command for s in plan.steps[-2:]], ["listIndexes", "listIndexes"])
+            detail = {"ok": 1, "numIndexesBefore": 1, "numIndexesAfter": 2}
+            check(build.expect, dict(detail, createdCollectionAutomatically=not concurrent), {})
+            with self.assertRaises(Violation):
+                check(build.expect, dict(detail, createdCollectionAutomatically=concurrent), {})
+            first, *rest = plan.steps
+            bad = replace(first, request={**first.request, "mode": {"times": True}})
+            with self.assertRaisesRegex(ValueError, "unknown server test schedule"):
+                failpoint_target.Connections(None, 27017, replace(plan, steps=(bad, *rest)))
+
+    def test_threshold_is_not_an_invocation_count_and_survives_disable(self):
+        single = model.catalog_build(concurrent=False).steps[3]
+        phases = model.catalog_build(concurrent=True).steps
+        release, disabled = phases[3], phases[5]
+        for count in (1, Long(2), Long(17)):
+            env = {}
+            check(release.expect, {"ok": 1, "count": count}, env)
+            check(disabled.expect, {"ok": 1, "count": count}, env)
+            with self.assertRaises(Violation):
+                check(disabled.expect, {"ok": 1, "count": count + 1}, env)
+            if count != 1:
+                with self.assertRaises(Violation):
+                    check(single.expect, {"ok": 1, "count": count}, {})
+        for bad in (True, 0, -1, 1.5):
+            with self.assertRaises(Violation):
+                check(release.expect, {"ok": 1, "count": bad}, {})
+
+    def test_dispatch_precedes_wait_and_the_worker_stays_blocked_until_release(self):
+        plan = model.catalog_build(concurrent=True)
+        for early in (None, 2, 3):
+            replies = [{"ok": 1, "count": 0}, {"ok": 1}, {"ok": 1}, {"ok": 1, "count": 1},
+                       {"ok": 1, "numIndexesBefore": 1, "numIndexesAfter": 2}]
+            worker, control = Mock(), Mock()
+            ready = [([worker] if i == early else [], [], []) for i in (2, 3)]
+            with (patch.object(failpoint_target.wire, "dispatch") as dispatch,
+                  patch.object(failpoint_target.wire, "completion", side_effect=replies),
+                  patch.object(failpoint_target.select, "select", side_effect=ready)):
+                adapter = failpoint_target.Connections(None, 27017, plan)
+                adapter.connections = {model.WORKER: worker, model.CONTROL: control}
+                for i, step in enumerate(plan.steps[:5], 1):
+                    if i == early:
+                        with self.assertRaisesRegex(Violation, "worker replied"):
+                            adapter.check(i, step)
+                        break
+                    adapter.check(i, step)
+                if early is None:
+                    self.assertFalse(adapter.pending)
+                    self.assertEqual([(call.args[0], call.args[1]) for call in dispatch.call_args_list],
+                                     [(control, 1), (worker, 5), (control, 2), (control, 3), (control, 4)])

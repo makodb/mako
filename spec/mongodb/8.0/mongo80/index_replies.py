@@ -5,7 +5,7 @@ from dataclasses import dataclass, field, replace
 from . import catalog_declarations as catalog, clustered
 from .placement import cursor
 from .terms import Bag, Bind, Contains, History, IfPresent, IndexSpecs, Kind, Number, OrderedDocument, Ref
-from .terms import Step, ok
+from .terms import Step, ok, require
 
 SUITE = "index-replies"
 NAME = "products"
@@ -101,7 +101,27 @@ def removal():
     return c.finish()
 
 
+def implicit(profile="standalone"):
+    """The first build creates the collection, the next adds one index."""
+    require(profile in ("standalone", "replica"), "direct data-bearing endpoint")
+    c = Case("implicit_" + profile)
+    c.add("implicit", {"listCollections": 1, "filter": {"name": NAME}}, cursor([], c.db + ".$cmd.listCollections"))
+    indexes = [PLAIN]
+    for i, definition in enumerate((SECOND, {"key": {"other": 1}, "name": "by_other"})):
+        request = {"createIndexes": NAME, "indexes": [definition]}
+        reply = ok(numIndexesBefore=i + 1, numIndexesAfter=i + 2,
+                   createdCollectionAutomatically=IfPresent(False) if i else True)
+        c.add("implicit", request, replace(reply, absent=(*reply.absent, "note")))
+        indexes.append(catalog.index(definition))
+        c.pair(*indexes)
+    c.build([SECOND], 3, 3, repeated=True)
+    c.pair(*indexes)
+    return replace(c.finish(), profile=profile)
+
+
 def histories():
+    yield implicit()
+    yield implicit("replica")
     yield prepare()
     yield removal()
     c = Case("clustered")

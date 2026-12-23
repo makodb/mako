@@ -8791,6 +8791,24 @@ passed. MongoDB Community 8.0.38 passed `x509-resources` at 12/12
 histories and 126/126 steps and `x509` at 15/15 and 110/110.
 Required command-specific reply paths reached 397/512.
 
+**Direct index creation and conflicting builders** (`d95102e29e7a7316`,
+5,892 histories and 1,887 documents). Require implicit creation on
+the first direct build. Verify the next and repeated builds and both
+catalog representations. Exercise a single write conflict and a
+successful intervening create on another socket. In the first run
+the competing case reported two entries for one build. The generic
+wait is a threshold and the release's hello test describes multiple
+entries from one operation. Require a positive count at release of
+a persistent pause and an identical count after collecting the build
+reply. Retain exactly one entry for a finite one-shot activation.
+
+Both seeds agreed. All 2,185 offline tests passed. MongoDB 8.0.38
+passed 16/16 histories and 122/122 steps in `index-replies`. Both
+new controlled cases passed. The full `failpoints` selection passed
+15/16 histories and 97/99 steps. The ping took 499,964,901 ns and
+the insert took 79,729,717 ns, short of the specified minimums.
+All later steps ran. Required release reply paths reached 398/512.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

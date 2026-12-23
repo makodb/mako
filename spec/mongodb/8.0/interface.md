@@ -5292,8 +5292,28 @@ itself never consumes the point.
    failpoint assertions in other profiles.
 
 Scope is a deterministic external-client subset. Random activation,
-internal command selection, thread names and unrelated server failpoints
-remain outside this model.
+internal command selection and thread names remain outside this model.
+
+### Concurrent collection creation
+
+The two [index build controls](mongo80/fail_points.py) exercise the
+[release cases](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/noPassthroughWithMongod/create_new_indexes_with_conflict.js#L17-L81)
+in a private process per case. Force a single write conflict during
+an implicit build. Require the command to finish with the collection
+creation flag true, count one entry and check both completed indexes.
+
+In the other case send the build on a worker socket. On a second
+socket wait for the pause immediately before collection creation.
+Require a successful explicit create while the build is pending.
+Check that the worker has sent no reply bytes both at the wait and
+after the create. Disable the pause and bind the positive entry count.
+The [wait threshold](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/libs/fail_point_util.js#L61-L85)
+only establishes a lower bound. A [separate pause example](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/noPassthrough/awaitable_hello_metrics.js#L42-L57)
+demonstrates that a command can enter the same point more than once.
+Collect the build reply and check the disabled count again. It must
+be unchanged. The worker cannot claim automatic creation.
+In both cases require a transition from one index to two and inspect
+the exact pair using ordinary and wrapped listings.
 
 ### Published server faults
 
@@ -7962,6 +7982,15 @@ to exercise the opt-out and two idempotent explicit builds. Also check
 a named clustered primary index, the fully expanded Canadian French
 collation on a collection and inherited index, and absence of a stored
 collation for simple binary comparisons.
+
+On a standalone and an initialized single-member primary, start with
+an absent collection. Follow the [direct creation case](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/noPassthroughWithMongod/create_new_indexes_no_conflicts.js#L31-L46)
+for initial and subsequent builds. Check the automatic creation
+flag, the primary and secondary definitions and the counts. Resubmit
+the first index. Require a note and no further change. A [feature
+gate](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/ddl/create_indexes.js#L46-L54)
+limits the generality of the creation flag. The prediction is
+specific to the pinned direct profiles.
 
 Require an unrecognized index attribute to fail by default. The explicit
 ignore option removes the attribute before storage. Inspect ready
