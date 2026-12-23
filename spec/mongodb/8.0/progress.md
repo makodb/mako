@@ -7901,6 +7901,20 @@ Additional published predictions are scored independently in each run.
 - All 1,950 offline checks passed. The 78 replica retry programs
   passed again.
 
+### C driver discovery and service logging via the private proxy
+
+- At `86297bd7085cc196`, all 1,954 offline checks passed. The four
+  published cases and their separate setups passed all 74 steps
+  twice. The command, selection, topology log and topology callback
+  controls also passed 145, 67, 68 and 36 steps respectively.
+- All 40 load balanced programs requiring an additional deployment
+  now have histories. The ordinary-endpoint tests and the source's
+  explicitly skipped case retain their separate status. The remaining
+  420 conditional cases concern encryption (414) and OIDC (6).
+  Of 8,705 assertion sites 6,123 have mappings, 1,796 require further
+  deployment support, 784 are skipped or outside this version and
+  two explicitly ignore both result and error.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

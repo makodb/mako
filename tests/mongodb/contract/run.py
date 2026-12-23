@@ -19,7 +19,7 @@ import log_target
 import map_observer
 import pipe_target
 from mongo80 import auth_monitor, auth_retries, external_pipes, member_discovery, range_cases, search_service
-from mongo80 import balanced, lb_programs
+from mongo80 import balanced, balanced_logs, lb_programs
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
 from mongo80 import driver_helpers, index_cleanup, retention, transfer_handoff, transfer_restart
@@ -705,6 +705,7 @@ def deployment_groups(plans):
             allowed = {p.name: p for p in lb_programs.histories() if p.profile == profile}
             if not secure:
                 allowed.update({p.name: p for p in (*balanced.wire_cases()[1:], balanced.client())})
+                allowed.update({p.name: p for p in balanced_logs.histories()})
             if any(p.name not in allowed or not same_pattern(p, allowed[p.name]) for p in cases):
                 raise ValueError("unregistered load balanced program")
             if not cases:

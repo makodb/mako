@@ -29,7 +29,7 @@ class TopologyEvents(unittest.TestCase):
             with self.assertRaises(ValueError):
                 contract.validate([bad], contract.rulebook(), "client")
         rows = [r for r in sources.rows("unified") if r["suite"].endswith(model.LIFECYCLE + ".json")]
-        self.assertEqual({r.get("history") for r in rows}, {None, *(p.name for p in cases)})
+        self.assertEqual({r.get("history") for r in rows}, {"driver-balanced-lifecycle", *(p.name for p in cases)})
 
     def test_open_to_close_checks_order_and_identity(self):
         oid = ObjectId(bytes(range(12)))

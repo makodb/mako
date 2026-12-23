@@ -231,6 +231,7 @@ def command_line():
                                           "authentication-monitoring",
                                           "balanced-endpoints",
                                           "balanced-pools",
+                                          "balanced-logging",
                                           "query-samples",
                                           "sample-markers",
                                           "image-expiry", "projection", "date-updates", "bitwise", "settings", "fast", "all"],

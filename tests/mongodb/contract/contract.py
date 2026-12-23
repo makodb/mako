@@ -115,7 +115,7 @@ from mongo80 import catalog_declarations
 from mongo80 import catalog_storage
 from mongo80 import encrypted_crud
 from mongo80 import encrypted_catalog
-from mongo80 import auth_monitor, auth_retries, balanced, lb_programs, primary_catchup
+from mongo80 import auth_monitor, auth_retries, balanced, balanced_logs, lb_programs, primary_catchup
 from mongo80 import record_replication
 from mongo80 import member_discovery
 from mongo80 import index_progress
@@ -174,7 +174,8 @@ import operator_usage
 
 
 VOTER_CONTROLS = (primary_catchup, record_replication, member_discovery)
-PRIVATE_SUITES = (*(m.SUITE for m in VOTER_CONTROLS), resharding_fields.CONTROL, balanced.SUITE)
+PRIVATE_SUITES = (*(m.SUITE for m in VOTER_CONTROLS), resharding_fields.CONTROL,
+                  balanced.SUITE, balanced_logs.SUITE)
 OBSERVER_SUITES = (auth_retries.SUITE, auth_monitor.SUITE, lb_programs.SUITE)
 
 
@@ -1050,6 +1051,7 @@ def validate(plans, rules, layer="wire"):
                 for s in plan.steps)):
             if monitored is None:
                 monitored = {p.name: p for p in (*apm.histories(), balanced.client(), *monitored_cases(),
+                                                 *balanced_logs.histories(),
                                                  *monitored_write_cases(), *monitored_batch_cases(),
                                                  *command_log_cases(), *discovery_log_cases(),
                                                  *discovery_callbacks.histories(), *pooled_clients(),
@@ -1385,7 +1387,7 @@ def validate(plans, rules, layer="wire"):
             raise ValueError("invalid authenticated router setup")
         if plan.profile == replica.BALANCED or any(isinstance(s, balanced.Socket) for s in plan.steps):
             from mongo80.terms import same_pattern
-            allowed = balanced.wire_cases() if layer == "wire" else [balanced.client()]
+            allowed = balanced.wire_cases() if layer == "wire" else [balanced.client(), *balanced_logs.histories()]
             if not any(same_pattern(plan, p) for p in allowed):
                 raise ValueError("invalid load balanced endpoint history")
         # Only interrupt the write started by this exact private schedule.
@@ -2751,7 +2753,9 @@ def _suites():
     decimal_clients = list(stable_client.ordinary([decimal_cases.client()]))
     clients.extend(decimal_clients)
     private_controls[balanced.SUITE].append(balanced.client())
-    validate([*clients, balanced.client()], rules, "client")
+    balanced_observers = balanced_logs.histories()
+    private_controls[balanced_logs.SUITE] = balanced_observers
+    validate([*clients, balanced.client(), *balanced_observers], rules, "client")
     examples = published_examples(clients, programs, sources.rows("assertions"))
     guards = {c.name: ("versioned_api/" + c.suite + ".json", c.index, c.parameters)
               for c in api_peer.CASES if c.suite}
@@ -2766,7 +2770,7 @@ def _suites():
     discovery = native_programs(rules, programs, server_discovery)
     deployed = {p.name: p.profile for p in
                 plans + clients + storage + pools + native + targets + discovery + controlled + helpers
-                + authenticated + monitored + proxied}
+                + authenticated + monitored + proxied + balanced_observers}
     unified.validate_links(sources.rows("unified"), deployed, peers, guards)
     # Focused iteration uses the same steps and predicates as the full run.
     # Keep clock-dependent read workloads, background purges and restarts

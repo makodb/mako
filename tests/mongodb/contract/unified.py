@@ -239,6 +239,7 @@ def validate_links(rows, deployed, peers, guards=None):
     import published_auth_retries
     import published_auth_monitor
     import published_balance
+    import published_balanced_logs
     import helper_links
     import native_links
     import pool_links
@@ -280,6 +281,11 @@ def validate_links(rows, deployed, peers, guards=None):
                 plan = published_balance.linked(row)
                 if deployed.get(name) != plan.profile or name in peers:
                     raise ValueError("load balanced pool requires the private routers")
+                continue
+            if published_balanced_logs.selected(row):
+                plan = published_balanced_logs.linked(row)
+                if deployed.get(name) != plan.profile or name in peers:
+                    raise ValueError("load balanced logging requires the private routers")
                 continue
             if row["suite"] in published_auth_retries.SUITES:
                 plan = published_auth_retries.linked(row)

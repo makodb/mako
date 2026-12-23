@@ -1012,6 +1012,7 @@ def inventory(offline, write):
         import published_auth_retries
         import published_auth_monitor
         import published_balance
+        import published_balanced_logs
         import published_recovery
         import published_primary
         import published_runner
@@ -1084,6 +1085,7 @@ def inventory(offline, write):
         audited.extend(published_auth_retries.extract(root))
         audited.extend(published_auth_monitor.extract(root))
         audited.extend(published_balance.extract(root))
+        audited.extend(published_balanced_logs.extract(root))
         audited.extend(published_recovery.handshakes(root))
         audited.extend(published_primary.extract(root))
         audited.extend(published_runner.extract(root))

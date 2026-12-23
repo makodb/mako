@@ -574,6 +574,15 @@ def command_timeout(plan):
 
 def connection_string(port, plan, trust):
     import contract
+    if plan.profile == replica.BALANCED and type(plan) is not ordinary_connection.Connection:
+        from mongo80 import balanced_logs
+        from mongo80.terms import same_pattern
+        if (type(port) is not int or not 0 < port < 65536 or trust is not None or
+                not any(same_pattern(p, plan) for p in balanced_logs.histories())):
+            raise ValueError("load balanced monitoring requires one reviewed private listener")
+        extra = "&heartbeatFrequencyMS=500" if type(plan) is selection_logs.Selection else ""
+        return (f"mongodb://127.0.0.1:{port}/?loadBalanced=true&directConnection=false&retryReads=false"
+                f"&retryWrites=false&serverSelectionTimeoutMS=5000&socketTimeoutMS={command_timeout(plan) * 1000}{extra}")
     if type(plan) is cursor_outage_client.Program:
         raise ValueError("the outage requires separate setup, flush and iteration clients")
     if type(plan) is cursor_outage_client.Iteration:

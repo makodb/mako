@@ -418,6 +418,7 @@ static bool wait_for_changes(pool_observer_t *state, const bson_t *request, bson
     const char *name = text(request, "waitFor");
     const uint32_t *value = NULL;
     if (!strcmp(name, "topology")) value = &state->transitions;
+    else if (!strcmp(name, "server")) value = &state->descriptions;
     else if (!strcmp(name, "unknown")) value = &state->unknown;
     else if (!strcmp(name, "started")) value = &state->beat_starts;
     else if (!strcmp(name, "succeeded")) value = &state->beat_successes;

@@ -418,6 +418,12 @@ class Number:
 
 
 @dataclass(frozen=True)
+class HexObjectId:
+    """Structured log string for the BSON ObjectId on this command."""
+    reference: Ref
+
+
+@dataclass(frozen=True)
 class SameInteger:
     """Equal to a previously bound integer across BSON int32/int64 widths."""
     reference: Ref
@@ -945,6 +951,12 @@ def _match(pattern, value, env, path):
         used = resolve(pattern.used, env)
         if Kind.NONNEGATIVE_NUMBER.accepts(used) and Kind.NONNEGATIVE_NUMBER.accepts(value) and 0 < used <= value:
             return
+    if type(pattern) is HexObjectId:
+        bound = resolve(pattern.reference, env)
+        if (not Kind.OBJECT_ID.accepts(bound) or type(value) is not str
+                or value.lower() != bound.data.hex()):
+            raise Violation(f"{path} expected the hexadecimal service identifier")
+        return
     if type(pattern) is SameInteger:
         bound = resolve(pattern.reference, env)
         if not Kind.INTEGER.accepts(bound):

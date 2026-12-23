@@ -6,7 +6,7 @@ import json
 from examples import asserted, implies
 from mongo80 import command_logs as model
 from mongo80 import discovery_logs, private_logs
-from mongo80.terms import IfPresent, Kind, Ref, SameInteger
+from mongo80.terms import HexObjectId, IfPresent, Kind, Ref, SameInteger
 import runner_skips
 from unified import eligible
 
@@ -25,6 +25,8 @@ def audit_message(raw, row, db, collection):
         if key not in actual.fields:
             raise ValueError("missing log field " + key)
         term = actual.fields[key]
+        if key == "serviceId" and value == {"$$type": "string"} and type(term) is HexObjectId:
+            continue
         if key == "databaseName":
             if value != db or term != "contract":
                 raise ValueError("unexpected log database")

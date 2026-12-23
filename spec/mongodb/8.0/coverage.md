@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `0f9df22653dc7fd0`. Regenerate with `coverage --matrix`.
+Snapshot `86297bd7085cc196`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 153 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -34,7 +34,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Sampled-que
 
 | Profile | Histories | With recovery | Public OP_MSG steps | Prepare steps | OP_QUERY handshakes | Shell calls | C calls | Callback getters | Required C events | Optional C events |
 |---|---|---|---|---|---|---|---|---|---|---|
-| balanced-routers | 4 | 0 | 21 | 0 | 0 | 0 | 8 | 42 | 2 | 0 |
+| balanced-routers | 8 | 0 | 21 | 0 | 0 | 0 | 50 | 227 | 8 | 0 |
 | certificate-users | 14 | 0 | 33 | 0 | 0 | 0 | 66 | 0 | 35 | 0 |
 | columnstore-enabled | 1 | 0 | 12 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | compute | 17 | 0 | 18 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
@@ -212,7 +212,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 | `compact` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 5 | 4 | 7 | 4/4 |
 | `compactStructuredEncryptionData` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 5 | 1 | 1/1 |
 | `convertToCapped` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 3/3 |
-| `create` | partial | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 252 | 2 | 177 | 0 | 4 | 9 | 0 | 0 | 0 | 235 | 0 | 0 | 0 | 17 | 1 | 624 | 75 | 349 | 22/22 |
+| `create` | partial | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 252 | 2 | 177 | 0 | 4 | 9 | 0 | 0 | 0 | 235 | 0 | 0 | 0 | 17 | 1 | 624 | 75 | 350 | 22/22 |
 | `createIndexes` | partial | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 132 | 0 | 83 | 0 | 0 | 0 | 0 | 0 | 0 | 246 | 0 | 0 | 0 | 98 | 7 | 513 | 56 | 221 | 24/24 |
 | `currentOp` | partial, [deprecated 6.2](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/currentOp.txt#L21) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 15 | 0 | 0 | 0 | 0 | 0 | 14 | 1 | 0 | 4/4 |
 | `drop` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 22 | 0 | 0 | 0 | 8 | 0 | 39 | 2 | 50 | 2/2 |
@@ -324,9 +324,9 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 18 | 0 | 12 | 0 | 0 | 0 | 2 | 0 | 0 | 68 | 0 | 0 | 0 | 0 | 0 | 85 | 15 | 95 | 21/21 |
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 36 | 0 | 23 | 0 | 0 | 0 | 0 | 0 | 0 | 109 | 0 | 0 | 0 | 19 | 1 | 165 | 20 | 200 | 10/10 |
-| `find` | partial | 0 | 10 | 0 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 8 | 3 | 1 | 9 | 667 | 3 | 401 | 5 | 2 | 0 | 0 | 0 | 6 | 2088 | 0 | 14 | 0 | 4335 | 86 | 7487 | 171 | 2119 | 22/22 |
+| `find` | partial | 0 | 10 | 0 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 8 | 3 | 1 | 9 | 667 | 3 | 401 | 5 | 2 | 0 | 0 | 0 | 6 | 2088 | 0 | 14 | 0 | 4335 | 86 | 7487 | 171 | 2121 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 25 | 0 | 11 | 0 | 0 | 0 | 0 | 0 | 0 | 70 | 0 | 0 | 0 | 15 | 0 | 89 | 32 | 141 | 15/15 |
-| `insert` | partial | 0 | 2 | 0 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 7 | 3 | 1 | 9 | 389 | 1 | 310 | 4 | 2 | 5 | 0 | 0 | 1 | 1353 | 0 | 8 | 0 | 409 | 27 | 2488 | 38 | 1807 | 6/6 |
+| `insert` | partial | 0 | 2 | 0 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 7 | 3 | 1 | 9 | 389 | 1 | 310 | 4 | 2 | 5 | 0 | 0 | 1 | 1353 | 0 | 8 | 0 | 409 | 27 | 2488 | 38 | 1809 | 6/6 |
 | `update` | partial | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 68 | 0 | 28 | 0 | 1 | 0 | 0 | 0 | 0 | 284 | 0 | 4 | 0 | 485 | 1 | 849 | 21 | 462 | 16/16 |
 
 ### Replication Commands
@@ -335,7 +335,7 @@ Of the pages without a field table, 38 have a reviewed request template and 3 la
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `appendOplogNote` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 1 | 1 | 1/1 |
 | `applyOps` | partial, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/applyOps.txt#L22) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 24 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 18 | 1 | — |
-| `hello` | partial | 10 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 43 | 0 | 84 | 4 | 4 | 0 | 17 | 1 | 2 | 110 | 16 | 3 | 5 | 281 | 29 | 588 | 25 | 79 | — |
+| `hello` | partial | 10 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 43 | 0 | 84 | 4 | 4 | 0 | 17 | 1 | 2 | 110 | 16 | 3 | 5 | 281 | 29 | 588 | 25 | 80 | — |
 | `replSetAbortPrimaryCatchUp` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 1 | 3 | 0 | — |
 | `replSetFreeze` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 2 | 1 | 0 | — |
 | `replSetGetConfig` | partial | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 13 | 0 | 1 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 0 | 1 | 2 | 2 | 2 | 25 | 0 | 2 | 2/2 |
@@ -548,7 +548,7 @@ The 435 unified files contain 1629 cases and 3890 operation nodes, including cal
 | change_streams | 88 | 67 | 0 | 21 | 0 | 0 | 0 | 67 | 67 |
 | client_side_encryption | 422 | 0 | 405 | 13 | 0 | 4 | 0 | 0 | 0 |
 | collection-management | 9 | 9 | 0 | 0 | 0 | 0 | 0 | 9 | 9 |
-| command-logging-and-monitoring | 68 | 58 | 1 | 9 | 0 | 0 | 2 | 58 | 58 |
+| command-logging-and-monitoring | 68 | 58 | 1 | 9 | 0 | 0 | 2 | 59 | 59 |
 | command_monitoring | 22 | 16 | 0 | 6 | 0 | 0 | 0 | 16 | 16 |
 | crud | 364 | 238 | 0 | 126 | 0 | 0 | 0 | 238 | 238 |
 | gridfs | 6 | 6 | 0 | 0 | 0 | 0 | 2 | 6 | 6 |
@@ -558,13 +558,13 @@ The 435 unified files contain 1629 cases and 3890 operation nodes, including cal
 | read_write_concern | 33 | 28 | 5 | 0 | 0 | 0 | 5 | 28 | 28 |
 | retryable_reads | 68 | 36 | 32 | 0 | 0 | 0 | 21 | 68 | 68 |
 | retryable_writes | 77 | 54 | 20 | 3 | 0 | 0 | 0 | 74 | 74 |
-| server_discovery_and_monitoring | 54 | 43 | 9 | 2 | 0 | 0 | 48 | 50 | 50 |
-| server_selection | 11 | 10 | 1 | 0 | 0 | 0 | 0 | 10 | 10 |
+| server_discovery_and_monitoring | 54 | 43 | 9 | 2 | 0 | 0 | 48 | 52 | 52 |
+| server_selection | 11 | 10 | 1 | 0 | 0 | 0 | 0 | 11 | 11 |
 | sessions | 31 | 28 | 0 | 3 | 0 | 0 | 2 | 28 | 28 |
 | transactions | 93 | 91 | 0 | 0 | 0 | 2 | 0 | 91 | 91 |
 | unified | 62 | 52 | 4 | 5 | 0 | 1 | 4 | 52 | 52 |
 | versioned_api | 41 | 37 | 4 | 0 | 0 | 0 | 0 | 41 | 41 |
-| Total | 1629 | 910 | 523 | 188 | 0 | 8 | 98 | 1009 | 1009 |
+| Total | 1629 | 910 | 523 | 188 | 0 | 8 | 98 | 1013 | 1013 |
 
 The [C runner exclusions](README.md#c-runner-exclusions) are an independent column. Of 69 static selectors, 2 repeat an earlier entry and 3 have no match in this corpus. The rest cover 98 cases, including 81 ordinary candidates and 96 cases with a named contract history. A runner exclusion leaves the contract obligation in place.
 
@@ -574,16 +574,16 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 
 | Kind | Sites | Modeled | Partial | Open | Gated | Ignored |
 |---|---|---|---|---|---|---|
-| success | 2269 | 1632 | 0 | 0 | 637 | 0 |
+| success | 2269 | 1641 | 0 | 0 | 628 | 0 |
 | result | 921 | 515 | 0 | 0 | 406 | 0 |
-| error | 698 | 420 | 0 | 0 | 278 | 0 |
+| error | 698 | 421 | 0 | 0 | 277 | 0 |
 | ignored | 2 | 0 | 0 | 0 | 0 | 2 |
-| eventGroups | 1201 | 850 | 0 | 0 | 351 | 0 |
-| events | 2953 | 2179 | 0 | 0 | 774 | 0 |
-| expectLogMessages | 50 | 44 | 0 | 0 | 6 | 0 |
-| messages | 144 | 123 | 0 | 0 | 21 | 0 |
+| eventGroups | 1201 | 851 | 0 | 0 | 350 | 0 |
+| events | 2953 | 2184 | 0 | 0 | 769 | 0 |
+| expectLogMessages | 50 | 47 | 0 | 0 | 3 | 0 |
+| messages | 144 | 136 | 0 | 0 | 8 | 0 |
 | outcome | 467 | 328 | 0 | 0 | 139 | 0 |
-| Total | 8705 | 6091 | 0 | 0 | 2612 | 2 |
+| Total | 8705 | 6123 | 0 | 0 | 2580 | 2 |
 
 | Suite group | Sites | Modeled | Partial | Open | Gated | Ignored |
 |---|---|---|---|---|---|---|
@@ -593,7 +593,7 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 | change_streams | 537 | 383 | 0 | 0 | 154 | 0 |
 | client_side_encryption | 1812 | 0 | 0 | 0 | 1812 | 0 |
 | collection-management | 60 | 60 | 0 | 0 | 0 | 0 |
-| command-logging-and-monitoring | 319 | 270 | 0 | 0 | 49 | 0 |
+| command-logging-and-monitoring | 319 | 277 | 0 | 0 | 42 | 0 |
 | command_monitoring | 99 | 73 | 0 | 0 | 26 | 0 |
 | crud | 1248 | 834 | 0 | 0 | 414 | 0 |
 | gridfs | 21 | 21 | 0 | 0 | 0 | 0 |
@@ -603,13 +603,13 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 | read_write_concern | 70 | 60 | 0 | 0 | 10 | 0 |
 | retryable_reads | 618 | 618 | 0 | 0 | 0 | 0 |
 | retryable_writes | 497 | 480 | 0 | 0 | 17 | 0 |
-| server_discovery_and_monitoring | 534 | 500 | 0 | 0 | 34 | 0 |
-| server_selection | 64 | 59 | 0 | 0 | 5 | 0 |
+| server_discovery_and_monitoring | 534 | 520 | 0 | 0 | 14 | 0 |
+| server_selection | 64 | 64 | 0 | 0 | 0 | 0 |
 | sessions | 191 | 188 | 0 | 0 | 3 | 0 |
 | transactions | 715 | 683 | 0 | 0 | 32 | 0 |
 | unified | 312 | 290 | 0 | 0 | 21 | 1 |
 | versioned_api | 145 | 145 | 0 | 0 | 0 | 0 |
-| Total | 8705 | 6091 | 0 | 0 | 2612 | 2 |
+| Total | 8705 | 6123 | 0 | 0 | 2580 | 2 |
 
 ## C driver entry points
 

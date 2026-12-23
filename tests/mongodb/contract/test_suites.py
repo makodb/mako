@@ -72,6 +72,8 @@ class SuiteTests(unittest.TestCase):
         separate[model.CONTROL] = {p.name: p for p in model.controlled()}
         lb = contract.balanced
         separate[lb.SUITE] = {p.name: p for p in (*lb.wire_cases(), lb.client())}
+        logged = contract.balanced_logs
+        separate[logged.SUITE] = {p.name: p for p in logged.histories()}
         self.assertEqual(set(separate), set(contract.PRIVATE_SUITES))
         auth = contract.auth_retries
         separate[auth.SUITE] = {p.name: p for p in (auth.bootstrap(), *auth.histories())}

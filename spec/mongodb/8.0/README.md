@@ -1657,4 +1657,14 @@ client, disable again and confirm the activation count across the
 fresh pair. The SASL continuation test uses TLS, private member keys
 and one temporary SCRAM account.
 
+Use `--suite balanced-logging` for the four remaining load balanced
+programs in the C corpus. The [log contracts](mongo80/balanced_logs.py)
+require exactly one LoadBalancer server, two initial LoadBalanced
+topology descriptions and the terminal change to Unknown. Include
+all topology messages, even unexpected heartbeats. Wait for the
+server callback before testing selection logs. During a successful
+insert and failed find, compare the service id in each structured
+message with the hexadecimal form of the ObjectId in the public C
+command callbacks. Verify the insert with a separate readback.
+
 For the current milestone record see [progress](progress.md).

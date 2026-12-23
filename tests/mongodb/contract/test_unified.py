@@ -75,6 +75,12 @@ class UnifiedInventoryTests(unittest.TestCase):
         for row in balanced:
             self.assertEqual(row["history"], published_balance.linked(row).name)
         exceptions = [r for r in exceptions if r not in balanced]
+        import published_balanced_logs as logs
+        logged = [r for r in exceptions if logs.selected(r)]
+        self.assertEqual(len(logged), 4)
+        for row in logged:
+            self.assertEqual(row["history"], logs.linked(row).name)
+        exceptions = [r for r in exceptions if r not in logged]
         self.assertCountEqual([r["history"] for r in exceptions],
                               ["api_raw_unknown", "api_raw_missing", "api_test_strict", "api_test_deprecated"])
         self.assertTrue(all(r["gate"] == "conditional" and r["suite"].startswith("versioned_api/")
