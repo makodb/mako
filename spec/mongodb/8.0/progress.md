@@ -7308,6 +7308,36 @@ representations in MongoDB. The three index rollback hypotheses also
 failed. These discrepancies retain a nonzero process status. The decision
 ledger now classifies 15 of the 117 initial questions.
 
+### MongoDB-only checkpoint and follow-up
+
+The 35-report audit of `05c62b53c146d28f` accounts for 3,928 distinct
+histories. The default MongoDB selection passed 3,091 of 3,237 scheduled
+histories including 328 repeated prerequisites. Of 37,194 steps, 36,578
+passed, 146 failed and 470 remained unchecked after a failure. None were
+blocked. Independent comparisons matched six of 43 open source questions,
+zero of four published Stable API expectations and all ten published
+examples. In separate profiles, server fault checks passed 272 of 273
+histories and driver helper checks passed 66 of 67. The other five
+control and observer suites passed. The 27 private C selections passed
+526 of 579 programs. These numbers describe that audit only.
+
+After correcting the control and observer schedules, fresh runs passed
+273 of 273 server fault and 67 of 67 driver helper histories. Focused
+catalog transaction checks passed 49 histories and 511 steps. Two of
+12 independent published expectations matched. Owner index cleanup
+passed 16 histories and 522 steps. None of eight additional predictions
+of overall success matched the mixed owner replies. The map and
+first-create checks passed 28 histories and 341 steps, with independent
+failures for duplicate map keys and a first-create flag.
+
+On `48e9242610ee2ee5` the output, view, query analyzer and sampled-query
+selections passed 41, 10, 20 and three histories respectively. On
+`21b4b1690bec9893` all 1,735 offline tests passed. The oplog selection
+passed 22 scheduled histories and 111 steps twice, including three
+orderly restarts. In each run one of two additional persistence checks
+after forced interruption failed. The [ledger](reviews.json) records
+31 of the original 117 decisions at this checkpoint.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
