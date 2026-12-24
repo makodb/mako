@@ -1,7 +1,7 @@
 """Update modifiers, successful command envelopes and indexed item failures."""
 
 from .operator_trials import WIRE, Rejection, Subject, population
-from .terms import Contains, Kind, Number, require, same_pattern
+from .terms import Contains, Kind, Number, OneOf, require, same_pattern
 
 
 ROW = {"_id": 1, "n": 4, "s": "text", "items": [2, 3, 3], "obj": {"p": 1},
@@ -92,11 +92,19 @@ def cases(*, driver):
             require(result["ok"] == Number(1) and result["n"] == Number(1, True)
                     and "writeErrors" not in result and not same_pattern(bad, control),
                     "one successful control update")
-            reason = Contains({"index": Number(0, True), "code": code or Kind.POSITIVE, "errmsg": Kind.NONEMPTY})
-            zero = Number(0, True)
-            reply = Contains({"ok": Number(1), "n": zero, "nModified": zero, "writeErrors": [reason]},
-                             ("writeConcernError", "upserted", "cursor", "code", "errmsg"))
             cmd = {"update": m.collection, "updates": [bad], "$db": m.database}
-            m.steps.append(Rejection((*WIRE, "limits.item", rule), cmd, reply, subject=target))
-            m.issue({"find": m.collection, "filter": {}, "sort": {"_id": 1}})
-            yield m.finish()
+            yield item_failure(m, target, cmd, rule, code)
+
+
+def item_failure(m, target, cmd, rule, code):
+    if type(code) is tuple:
+        require(len(set(code)) == len(code) >= 2 and all(type(n) is int and n > 0 for n in code),
+                "distinct positive item codes")
+        code = OneOf(code)
+    reason = Contains({"index": Number(0, True), "code": code or Kind.POSITIVE, "errmsg": Kind.NONEMPTY})
+    zero = Number(0, True)
+    reply = Contains({"ok": Number(1), "n": zero, "nModified": zero, "writeErrors": [reason]},
+                     ("writeConcernError", "upserted", "cursor", "code", "errmsg"))
+    m.steps.append(Rejection((*WIRE, "limits.item", rule), cmd, reply, subject=target))
+    m.issue({"find": m.collection, "filter": {}, "sort": {"_id": 1}})
+    return m.finish()

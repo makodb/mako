@@ -60,15 +60,17 @@ class ConstraintTests(unittest.TestCase):
                          ["expression $vectorSearch"])
         shared = ("and", "avg", "literal", "max", "min", "or", "stdDevPop", "stdDevSamp", "sum", "toHashedIndexKey")
         self.assertEqual(summary["documentGrammarOnly"], ["expression $" + name for name in shared])
-        self.assertEqual(summary["roles"]["update"], {"cases": 60, "itemErrors": 60, "passedRaw": 60,
-                                                      "passedC": 60, "passedBoth": 60, "forms": 22, "complete": 22})
+        self.assertEqual(summary["roles"]["update"], {"cases": 106, "itemErrors": 81, "commandErrors": 25,
+                                                      "passedRaw": 106, "passedC": 106, "passedBoth": 106,
+                                                      "forms": 22, "complete": 22})
         self.assertEqual(summary["roles"]["query"], {"cases": 65, "commandErrors": 65, "passedRaw": 65,
                                                       "passedC": 65, "passedBoth": 65, "forms": 39, "complete": 39})
         self.assertEqual(summary["roles"]["projection"], {"cases": 12, "commandErrors": 12, "passedRaw": 12,
                                                            "passedC": 12, "passedBoth": 12, "forms": 3, "complete": 3})
         self.assertEqual(summary["rootPlacement"], ["$eq", "$exists", "$gt", "$gte", "$lt", "$lte", "$ne", "$not"])
-        self.assertEqual(summary["roles"]["pipeline"], {"cases": 201, "commandErrors": 201, "passedRaw": 201,
-                                                         "passedC": 201, "passedBoth": 201, "forms": 47, "complete": 47})
+        self.assertEqual(summary["roles"]["pipeline"], {"cases": 203, "commandErrors": 202, "itemErrors": 1,
+                                                       "passedRaw": 203, "passedC": 203, "passedBoth": 203,
+                                                       "forms": 47, "complete": 47})
         self.assertEqual(summary["withoutPair"], ["expression $vectorSearch"])
         self.assertEqual(summary["incomplete"], [])
 

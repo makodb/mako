@@ -5225,6 +5225,25 @@ The scope excludes mixed first-match and filtered traversal, arrays
 requiring implicit creation and failures in the middle of a multi
 update.
 
+The [array filter rejections](mongo80/filter_constraints.py) use
+a successful control, a single invalid statement or command and a
+sorted readback. Test the BSON container and member type before the
+filter expression. An object in place of the array is an intentional
+type error in the option inventory. A string inside an array violates
+the member constraint in the release declaration even though the
+outer array has the documented type.
+
+When decoding succeeds, test identifier spelling, duplicate, missing
+and unused bindings, forbidden expressions, conflicting path kinds,
+dynamic rename paths, an upsert without the required equality and
+a pipeline update with filters. In an `update` envelope, distinguish
+an error decoding the command from an error at statement zero.
+An invalid `findAndModify` command returns a failed envelope. The
+simple C database command must preserve this distinction, including
+the numeric server error. The [release test](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/write/update/update_arrayFilters.js#L66-L81)
+permits two codes for a field predicate with `$geoNear`. The code
+in the C error must equal the one in that call's reply.
+
 #### Time assignments and empty operands
 
 For [current date assignments](mongo80/current_date.py), replace the

@@ -69,7 +69,7 @@ def population(target, rows, *, driver, index=None):
     return m
 
 
-def reject(m, target, command, rules, code):
+def reject(m, target, command, rules, code, *, invalid_type=None):
     """Require the positive result, one distinct rejection and an independent readback."""
     setup = tuple(s.command for s in m.steps[:-1])
     require(m.name == target.name and setup in (("insert",), ("insert", "createIndexes"))
@@ -77,7 +77,8 @@ def reject(m, target, command, rules, code):
             "distinct commands after population")
     control = m.steps[-1].expect
     require(isinstance(control, Contains) and control.fields["ok"] == Number(1), "successful operator control")
-    m.steps.append(Rejection(tuple(dict.fromkeys((*WIRE, *rules))), command, failure(code), subject=target))
+    m.steps.append(Rejection(tuple(dict.fromkeys((*WIRE, *rules))), command, failure(code),
+                             subject=target, invalid_type=invalid_type))
     m.issue({"find": m.collection, "filter": {}, "sort": {"_id": 1}})
     return m.finish()
 
@@ -145,6 +146,8 @@ def monitored(plan):
         started = {"name": step.command, "database": db, "command": Contains(emitted, absent)}
         fields = {"events": [started], "success": True, "reply": step.expect}
         rule = CLIENT_RULES.get(step.command, CLIENT)
+        if step.command == "findAndModify" or "limits.filter_command" in step.rules:
+            rule = "client.filter_command"
         args = (("client.monitor", rule, *extra), step.command, req)
         if type(step) is Rejection and "writeErrors" in step.expect.fields:
             # The simple command API reports envelope success. Its reply
@@ -170,13 +173,15 @@ def monitored(plan):
 
 def programs(*, driver):
     from . import diagnostic_constraints, expression_constraints, expression_domains, group_constraints
-    from . import query_constraints, rank_constraints, search_constraints, stage_constraints, stream_constraints
+    from . import filter_constraints, query_constraints, rank_constraints, search_constraints, stage_constraints
+    from . import stream_constraints
     from . import update_constraints, window_constraints
     yield from window_constraints.cases(driver=driver)
     yield from group_constraints.cases(driver=driver)
     yield from expression_constraints.cases(driver=driver)
     yield from expression_domains.cases(driver=driver)
     yield from update_constraints.cases(driver=driver)
+    yield from filter_constraints.cases(driver=driver)
     yield from query_constraints.cases(driver=driver)
     yield from stage_constraints.cases(driver=driver)
     yield from diagnostic_constraints.cases(driver=driver)

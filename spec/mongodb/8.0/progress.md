@@ -9801,6 +9801,21 @@ times. Nested comparisons distinguish BSON booleans from integers.
 The six date parsing differences in the operator suite persisted,
 with 7,146/7,152 steps passing and no unchecked steps in either suite.
 
+**Invalid array filter combinations**
+
+At `69b27b927efd9565` there are 9,026 histories, 3,764 rules
+and 2,104 documents. All 2,502 offline tests passed. A second
+hash seed reproduced the manifest. All 48 new control and rejection
+pairs passed on raw commands and libmongoc. Each pair includes a
+readback. Of the new raw rejection steps, 22 are indexed write errors
+and 26 are command failures. Two cases have an incorrect outer
+container type in the option inventory. A malformed element is an
+independent violation of the release array declaration.
+
+The full operator suite passed 7,530/7,536 steps. It retained all six
+date parsing discrepancies and all four failed independent public
+requirements. There were no blocked or unchecked MongoDB steps.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
