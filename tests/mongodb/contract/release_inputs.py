@@ -2,7 +2,7 @@
 
 from collections import Counter
 
-from mongo80 import idl_inputs as forms
+from mongo80 import idl_inputs as forms, routed_restart
 from mongo80.terms import Bind, fail, same_pattern
 import matrix
 
@@ -45,7 +45,8 @@ class RequestAudit:
         if key in self.scopes:
             raise ValueError(f"duplicate input site {key}")
         self.scopes[key] = scope
-        new = {h.name: h.kind for h in self.handles(step.expect, allow_agreement=True) if type(h) is Bind}
+        predicate = routed_restart.without_agreement(step.expect) if "rwatch.last" in step.rules else step.expect
+        new = {h.name: h.kind for h in self.handles(predicate, allow_agreement=True) if type(h) is Bind}
         return {**scope, **new} if new else scope
 
     def check(self, path, variants, hits):

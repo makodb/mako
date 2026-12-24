@@ -9579,6 +9579,19 @@ from the release. Of the 320 indexed roles, only the expression entry
 for `$vectorSearch` lacks a paired positive use. The declaration
 describes a stage. The expression rejection cannot establish success.
 
+**Routed restarts across dropped collections**
+(`aae972e58803e384`, 8,173 histories, 3,675 rules and 2,086 documents).
+All 2,433 offline tests and 428 focused MongoDB steps passed, including
+nine copies of the required setup histories. A draft assumed that a
+two-document getMore must exhaust in the batch carrying invalidate.
+That claim failed six times, leaving 50 steps unchecked. MongoDB's
+release helper explicitly checks the following getMore with batches of
+one. The 12 revised histories check that boundary and correlate a
+two-document batch with the following reply. Require eventual closure
+and stale-id rejection on both paths. Resume from a pre-drop event
+across both shard keys and collations. Verify the second owner's event,
+the drop and the invalidation with the original tokens and timestamps.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

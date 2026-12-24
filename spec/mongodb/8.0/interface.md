@@ -3107,6 +3107,39 @@ insert and any activity on the renamed collection. When a second
 precedes the restart, require that drop and a distinct terminal token
 before advancing to the third generation.
 
+The [routed restart cases](mongo80/routed_restart.py) start a collection
+watch through mongos before the namespace exists. On one config shard
+observe two empty generations or select only the first invalidate event.
+The [filtered release example](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/noPassthrough/change_stream_sharded_startafter_invalidate.js#L17-L43)
+starts a fresh unfiltered watch after that event. Keep this exception
+local to the example. The [manual](https://www.mongodb.com/docs/v8.0/changeStreams/#resume-a-change-stream)
+warns against changing options or pipelines when resuming. Require an
+empty batch, a live empty poll, the new insert and another empty poll.
+The router permits periodic no-ops in these cases, so the initial
+post-batch token may advance beyond the supplied position.
+
+On [two shards](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/sharding/change_streams.js#L198-L267)
+use an ascending `_id` or a second indexed field with distinct values.
+Seed both ranges before the watch. Commit one more insert on each
+owner. Deliver the lower insert, drop the collection, then deliver
+the upper insert, drop and invalidate in order. With the same FCV and
+watch options, resume after the lower insert. Require the same last
+three event tokens and cluster times, preserving the original
+[document key](https://www.mongodb.com/docs/v8.0/reference/change-events/insert/)
+even after removal of the collection. Check this with default collation
+and with explicit simple collation. In both runs the old cursor must
+be unusable after its terminal batch.
+
+Check both the event and the end of the cursor. With a batch size of
+one, follow the [release helper](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/libs/change_stream_util.js#L435-L445)
+and require a separate empty closing batch with id zero after the
+invalidate event. A [batch size](https://www.mongodb.com/docs/v8.0/reference/command/getMore/)
+of two leaves space for the end of the cursor in the same response.
+In that case accept either zero or the original id and correlate it
+with the next read of the old id. Zero requires error 43. The original
+id requires the empty closing batch. No further event is legal.
+In both cases repeat the old request and require error 43.
+
 A [cross-database rename](mongo80/cross_rename.py) on a replica set
 has a different event sequence. Open separate expanded watches on
 both sides at the same scope after the setup writes. Use an unused

@@ -1,4 +1,4 @@
-"""A committed change log and one collection stream on a single voter."""
+"""A committed change log with one live watch at a time."""
 
 from copy import deepcopy
 from dataclasses import dataclass, replace
@@ -20,6 +20,7 @@ class Change:
     namespace: dict | None = None
     transaction: tuple[Ref, Long] | None = None
     captured: bool = False
+    shard_key: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -41,7 +42,10 @@ class Images:
 
 def event(change, namespace, token, time, lookup=False, current=None, images=Images()):
     """Check exact user data and delta fields, leaving other event metadata open."""
-    body = {"_id": token, "ns": Contains(namespace), "documentKey": {"_id": change.key},
+    document = change.before if change.operation == "delete" else change.after
+    key = {field: document[field] for field in change.shard_key}
+    key["_id"] = change.key
+    body = {"_id": token, "ns": Contains(namespace), "documentKey": key,
             "clusterTime": time, "wallTime": Kind.WALL_TIME}
     absent = ("collectionUUID",)
     if change.operation != "insert" and images.before in ("whenAvailable", "required"):
@@ -89,7 +93,7 @@ class Stream:
     """A resume position denotes the next event, independent of the cursor id."""
 
     def __init__(self, name, lookup=False, *, scope="collection", database="contract",
-                 images=Images(), capture=False, expanded=None):
+                 images=Images(), capture=False, expanded=None, seed=True):
         require(scope in ("collection", "database", "cluster"), "stream scope")
         self.model = Model("stream_" + name, "stream_" + name, database)
         self.scope = scope
@@ -112,10 +116,12 @@ class Stream:
         self.tokens = {}
         self.serial = 0
         self.clock = None
-        # Establish a real namespace before the initial watch.
+        require(type(seed) is bool and (seed or not capture and scope == "collection"),
+                "only a collection watch can start on an uncreated namespace")
         if capture:
             self.model.issue({"create": self.collection, "changeStreamPreAndPostImages": {"enabled": True}})
-        majority(self.model, {"insert": self.collection, "documents": [{"_id": 0}]})
+        if seed:
+            majority(self.model, {"insert": self.collection, "documents": [{"_id": 0}]})
 
     def write(self, operation, key, value=None):
         require(type(key) is int and key > 0, "explicit positive _id")

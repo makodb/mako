@@ -96,7 +96,7 @@ def clients():
 
 
 def assignment(db, destination, current=None):
-    require(db.startswith("route_") and "." not in db and destination in (SHARD, routing.SHARD)
+    require(db.startswith(("route_", "catalog_route_watch_")) and "." not in db and destination in (SHARD, routing.SHARD)
             and current in (None, SHARD, routing.SHARD), "known database and shard")
     request = {"enableSharding": db, "primaryShard": destination}
     if current is not None and current != destination:

@@ -61,7 +61,7 @@ def address_map():
 
 
 def enable(database, primary=None):
-    require(type(database) is str and database.startswith("route_") and "." not in database,
+    require(type(database) is str and database.startswith(("route_", "catalog_route_watch_")) and "." not in database,
             "dedicated application database")
     command = {"enableSharding": database}
     if primary is not None:

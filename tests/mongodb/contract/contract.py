@@ -166,7 +166,7 @@ from mongo80 import defaults, interrupt, locks, plan_cache, query_settings, role
 from mongo80 import causal, causal_client, causal_programs, snapshot, snapshot_client, stable_client
 from mongo80 import snapshot_errors, snapshot_programs
 from mongo80 import stream_catalog, stream_client, streams, watch_failures, watch_programs, watch_scope
-from mongo80 import cross_rename, stream_restart
+from mongo80 import cross_rename, routed_restart, stream_restart
 from mongo80 import watch_catalog, watch_changes, watch_resume
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import concerns, replica, retry, retry_client, session_access, session_client, sessions
@@ -628,7 +628,7 @@ def paired_schedules(layer):
                 *partition_cleanup.histories(),
                 *migration_fields.paired(),
                 *command_aliases.paired(),
-                *shard_streams.paired(),
+                *shard_streams.paired(), *routed_restart.paired(),
                 shared_arguments.member_info(),
                 version_phases.sequence(),
                 applier_tasks.moving(), applier_tasks.movement(),
@@ -700,6 +700,16 @@ def published_examples(clients, programs, entries):
     if actual != wanted or any(n != 1 for n in actual.values()):
         raise ValueError("missing or duplicate published example predicate")
     return plans
+
+
+def routed_choice(step, index, agreements):
+    """The frozen routed watch chooses one closing boundary, never a new cursor."""
+    cursor = step.expect.fields["cursor"]
+    choice = cursor.fields["id"]
+    if type(choice) is not OneOf:
+        return step.expect
+    agreements.setdefault(choice.agreement, []).append((index, len(choice.choices)))
+    return routed_restart.without_agreement(step.expect)
 
 
 def collection_choice(step, index, agreements):
@@ -1314,6 +1324,12 @@ def validate(plans, rules, layer="wire"):
             expected = next((p for p in external_pipes.histories() if p.name == plan.name), None)
             if layer != "wire" or not same_pattern(plan, expected):
                 raise ValueError(f"invalid external data source in {plan.name}")
+        if plan.name.startswith(routed_restart.PREFIX) or any(
+                rule.startswith("rwatch.") for s in plan.steps for rule in s.rules):
+            from mongo80.terms import same_pattern
+            expected = next((p for p in routed_restart.histories() if p.name == plan.name), None)
+            if layer != "wire" or not same_pattern(plan, expected):
+                raise ValueError(f"invalid routed stream restart in {plan.name}")
         if any(isinstance(s, owners.PausedDrain) for s in plan.steps):
             from mongo80.terms import same_pattern
             if layer != "wire" or not same_pattern(plan, owners.drain(paused=True)):
@@ -1723,7 +1739,8 @@ def validate(plans, rules, layer="wire"):
                                             or partition_pause.ROUND in step.rules and step in (
                                                 s for i in (0, 1) for s in partition_pause.observed(i) if s.pending)
                                             or step == jumbo.observe(True, wait=True)
-                                            or "stream.await" in step.rules and plan in shard_streams.paired()
+                                            or "stream.await" in step.rules
+                                            and (plan.name.startswith(routed_restart.PREFIX) or plan in shard_streams.paired())
                                             and step.command == "getMore" and step.pending == streams.empty_batch(step.request)
                                             or "transfer.active" in step.rules
                                             or type(step) is outage.RestoreData and "outage.restore" in step.rules
@@ -1797,6 +1814,8 @@ def validate(plans, rules, layer="wire"):
                          if layer == "client" and "client.collection_choice" in step.rules else step.expect)
             if layer == "client" and monitored_writes.READ in step.rules:
                 predicate = monitored_write_predicate(step)
+            if layer == "wire" and "rwatch.last" in step.rules:
+                predicate = routed_choice(step, index, agreements)
             if type(step) is internal_info.Identify or "internal.client" in step.rules:
                 if (layer != "wire" or plan.profile != "standalone" or step != internal_info.identify()
                         or step.local_endpoint.name in bound):
@@ -2494,6 +2513,9 @@ def _suites():
     plans.extend(version_phases_wire)
     shard_streams_wire = list(shard_streams.histories())
     plans.extend(shard_streams_wire)
+    routed_restarts = list(routed_restart.histories())
+    plans.extend(routed_restarts)
+    routed.extend(h for h in routed_restarts if h.profile == replica.ROUTER)
     external_pipes_wire = list(external_pipes.histories())
     plans.extend(external_pipes_wire)
     resharding_fields_wire = list(resharding_fields.histories())
@@ -3204,6 +3226,7 @@ def _suites():
             supplied.SUITE: supplied_wire,
             version_phases.SUITE: version_phases_wire,
             shard_streams.SUITE: shard_streams_wire,
+            routed_restart.SUITE: routed_restarts,
             external_pipes.SUITE: external_pipes_wire,
             resharding_fields.SUITE: resharding_fields_wire,
             shard_fields.SUITE: shard_fields_wire,

@@ -10,9 +10,9 @@ from .terms import Bind, Contains, Kind, Long, Ref, Step, fail, ok, require
 
 
 class Restart(CatalogWatch):
-    def __init__(self, label, filtered):
+    def __init__(self, label, filtered, *, database=None, seed=True):
         require(type(filtered) is bool, "explicit insert filter choice")
-        super().__init__("restart_" + label, database="catalog_resume_" + label)
+        super().__init__("restart_" + label, database=database or "catalog_resume_" + label, seed=seed)
         self.filtered = filtered
 
     def _watch(self, options):
@@ -73,8 +73,11 @@ class Restart(CatalogWatch):
             token = self._notice("invalidate", "stream.invalidate")
             if replay:
                 self.mark("stream.again")
-        self.model.steps.append(Step((*WIRE, "stream.dead"), stale, fail(43)))
+        self._finish_cursor(stale)
         return token
+
+    def _finish_cursor(self, stale):
+        self.model.steps.append(Step((*WIRE, "stream.dead"), stale, fail(43)))
 
     def restart(self, token):
         require(self.handle is None and token in self.invalidated, "need a terminal token")
