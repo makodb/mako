@@ -9646,6 +9646,20 @@ all 12 affected raw and C listing controls. The four UTC date parsing
 checks and four independent zero-skip checks still disagree. Check the
 original shared deployment again in the full selection.
 
+**Transaction decision after a sharded join**
+(`71ffd0a7ed8d8cf1`, 8,182 histories, 3,682 rules, 2,088 documents).
+All 2,442 offline tests and the 597 steps in `transaction-lookup`
+pass. Preserve the immediate, strict checks across all six global
+router commit categories. For each committed join add a separate
+reading of the expected successful category and the participant
+minimum, both relative to the initial counters. The [release workload](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/sharding/txn_participant_adds_additional_participants.js#L8-L37)
+checks just these fields at completion and mentions background work.
+The prior extra initiation in an unrelated category remains unexplained.
+On this exact schedule a fully decoded mismatch after the baseline
+fails its step and permits further observations. The recovery token
+comes from the join and the final reads require no later counters.
+An invalid baseline still prevents dependent checks.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

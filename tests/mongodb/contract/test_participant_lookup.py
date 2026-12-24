@@ -1,7 +1,9 @@
 """Shard participation, snapshot visibility and transaction decisions for $lookup."""
 
+from dataclasses import replace
 import unittest
 
+import run
 from mongo80 import owners, participant_lookup as lookup, transactions
 from mongo80.terms import Long, Ref, Unsupported, Violation, check
 
@@ -97,6 +99,39 @@ class TransactionLookup(unittest.TestCase):
                     check(term, n, env)
             if category is None:
                 self.assertIs(type(counters["totalParticipantsAtCommit"]), Ref)
+
+    def test_selected_category_and_participant_floor_are_independent_of_global_counts(self):
+        for case, outcome in zip(lookup.CASES, ("singleShard", "readOnly", "singleWriteShard",
+                                                 "singleWriteShard", "twoPhaseCommit", None), strict=True):
+            plan = lookup.routed(case)
+            samples = [i for i, step in enumerate(plan.steps, 1)
+                       if {"enlist.counters", "enlist.decision"}.intersection(step.rules)]
+            self.assertEqual(len(samples), 4 if outcome else 3)
+            for i in samples:
+                self.assertEqual(run.independent_tail(plan, i), i != samples[0])
+            self.assertFalse(run.independent_tail(replace(plan, steps=plan.steps[:-1]), samples[-1]))
+            if outcome is None:
+                continue
+            step, = statements(plan, "enlist.decision")
+            self.assertEqual(samples[-2] + 1, samples[-1])
+            env = {outcome + "successful": Long(4), "totalParticipantsAtCommit": Long(9)}
+
+            def reply(category, successes, participants):
+                types = {category: {"successful": successes}, "noShards": {"successful": Long(23)}}
+                return {"ok": 1, "transactions": {"commitTypes": types, "totalParticipantsAtCommit": participants}}
+
+            minimum = 10 if case == "local" else 11
+            for n in (minimum, minimum + 3):
+                check(step.expect, reply(outcome, Long(5), Long(n)), env)
+            for args in ((outcome, Long(4), Long(minimum)), (outcome, Long(6), Long(minimum)),
+                         (outcome, 5, Long(minimum)), (outcome, Long(5), Long(minimum - 1)),
+                         (outcome, Long(5), minimum), ("other", Long(5), Long(minimum))):
+                with self.assertRaises(Violation):
+                    check(step.expect, reply(*args), env)
+        with self.assertRaises(Unsupported):
+            lookup.decision(1, "readOnly")
+        with self.assertRaises(Unsupported):
+            lookup.decision(2, "recoverWithToken")
 
     def test_internal_read_concern_probe_is_bracketed_on_the_same_member(self):
         plan = lookup.internal()

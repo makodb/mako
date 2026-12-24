@@ -743,7 +743,17 @@ new rank. Both transactional joins see the original, as required by
 the snapshot. Contact counts must advance by at least the number of
 owners contacted. Count participants at commit only after a commit.
 Require exact changes to the number of initiations and successes by
-category. Through libmongoc check all five remote cases, including
+category. Keep this strict observation even though the router counters
+are global. After a commit, also sample the selected category separately,
+following the [release participant test](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/sharding/txn_participant_adds_additional_participants.js#L8-L37).
+Relative to the same baseline, its successful count must advance by one
+and the participant count by at least the number of owners. Extend this
+check to the two-writer case using the documented two-phase category.
+A discrepancy in a fully decoded sample after the baseline still fails
+that sample. Continue checking the decision and data because they consume
+no values bound by the later samples.
+
+Through libmongoc check all five remote cases, including
 the pinned router, the explicit session and the use of the last
 recovery token on the terminal command.
 

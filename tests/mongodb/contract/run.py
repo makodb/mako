@@ -24,14 +24,14 @@ from mongo80 import auth_monitor, auth_retries, external_pipes, member_discovery
 from mongo80 import balanced, balanced_logs, key_vault, lb_programs, oidc, queryable
 from mongo80 import write_path_cases
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
-from mongo80 import await_commit, partition_source, shard_admission
+from mongo80 import await_commit, participant_lookup, partition_source, shard_admission
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
 from mongo80 import driver_helpers, index_cleanup, retention, transfer_handoff, transfer_restart
 from mongo80 import api_exclusions, cursor_outage_client, forced_stepdown, initial_sync, oplog
 from mongo80 import named_concerns, reshard_recovery, retry_timeouts, routed_concerns, shard_transactions
 from mongo80 import maintenance, numeric_fold_cases, place_cases, session_store, stable_client, sync_chaining, voters
 from mongo80.client import ClientHistory, ComparedCall, PublishedCall
-from mongo80.terms import InterruptCommit, ProcessExit, Step, Violation, check, fail, same_pattern
+from mongo80.terms import Bind, InterruptCommit, ProcessExit, Step, Violation, check, fail, same_pattern
 from sources import CACHE, C_DRIVER
 import targets
 import shell_client
@@ -240,6 +240,12 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
         # Neither observation binds a handle. The later marker, stored
         # listing and cleanup use only the previously verified sessions.
         return any(p.name == plan.name and same_pattern(plan, p) for p in session_store.unknowns())
+    if step.command == "serverStatus" and {"enlist.counters", "enlist.decision"}.intersection(step.rules):
+        # Only the baseline binds counters. A decoded later sample cannot
+        # supply a recovery token, change the commit or select the reads.
+        if any(type(t) is Bind for t in contract.handles(step.expect)):
+            return False
+        return any(same_pattern(plan, participant_lookup.routed(c)) for c in participant_lookup.CASES)
     if (index == len(plan.steps) - 1 and step.command == "update" and plan.steps[-1].command == "find"
             and plan.name.removeprefix("driver-").startswith(("write_path_address_", "write_path_null_"))):
         # A failed count leaves a final, independently addressed document

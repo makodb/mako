@@ -96,6 +96,18 @@ def counts(phase, participants, outcome):
     return shard_statistics.status(("enlist.counters",), fields)
 
 
+def decision(participants, outcome):
+    """Check the selected successful commit separately from other router activity."""
+    require(outcome in ("singleShard", "singleWriteShard", "readOnly", "twoPhaseCommit"),
+            "join commit category")
+    require(type(participants) is int and participants == (1 if outcome == "singleShard" else 2),
+            "join participant count")
+    success = commit_counts.counter(outcome + "successful", False, 1)
+    fields = {"commitTypes": Contains({outcome: Contains({"successful": success})}),
+              "totalParticipantsAtCommit": Advanced(Ref("totalParticipantsAtCommit", Kind.COUNTER), participants)}
+    return shard_statistics.status(("enlist.decision",), fields)
+
+
 def verify(m, chunks):
     # Read both namespaces via the router, then check storage on the two members.
     m.issue(join())
@@ -143,6 +155,8 @@ def routed(case):
         token = lookup(1)
     shard_transactions.finish(m, session, token, outcome is not None, "enlist.finish")
     m.steps.append(counts("after", size, outcome))
+    if outcome:
+        m.steps.append(decision(size, outcome))
     verify(m, chunks)
     return replace(m.finish(), profile=replica.SHARDS)
 
