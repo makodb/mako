@@ -2014,6 +2014,20 @@ the private processes. Record only the sample count, elapsed times
 and two refusal counts. Both counts must be positive. The report
 checker rejects incomplete or shortened windows.
 
+A fresh set checks
+[automatic chaining with the local override](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/replsets/cluster_chaining_override.js).
+Enable it only on member 2 before the partition. Check all three
+local values and the periodic noop setting. No explicit source request
+is allowed. Member 2 must identify member 1 by address and ID as its
+source before the next insert. The insert must receive **three**
+acknowledgments with the link still down. Check both secondaries for
+the new row, the source on member 2, and both endpoints for continued
+isolation. In both histories the replica configuration must still
+disable chaining before restoration. On this second set reset the
+override after reconnecting, verify all three values and check a
+fresh write on both followers. Each set needs its own refusal counts.
+Only the forced case has the two timed waits.
+
 In `voter_secondary_chaining`, advance all three members without
 issuing the disabled request. Set [enableOverrideClusterChainingSetting](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/repl/repl_server_parameters.idl#L475-L484)
 at runtime on the second follower. Read the parameter on all three

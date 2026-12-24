@@ -1,4 +1,4 @@
-"""Forced upstream selection across one disconnected pair of voting members."""
+"""Forced and automatic upstream selection across one disconnected pair of voting members."""
 
 from dataclasses import dataclass, replace
 
@@ -8,6 +8,8 @@ from .terms import Bag, Contains, History, Number, SourceReview, ok
 
 SUITE = "partition-source"
 NAME = "voter_partition_source"
+AUTOMATIC = "voter_partition_override"
+NAMES = (NAME, AUTOMATIC)
 COLL = "split_source"
 ROWS = tuple({"_id": n} for n in range(1, 5))
 INTERVAL = 2
@@ -25,18 +27,24 @@ def control(step, action, *fixtures, delay=0):
     return Isolated(**{**vars(step), "member_event": action}, before=fixtures, wait_seconds=delay)
 
 
-def setup():
-    admin = sync_chaining.admin
+def configuration(*, initiate=False):
     members = [{"_id": n, "host": host, "priority": 0 if n else 2} for n, host in enumerate(voters.HOSTS)]
     config = {"_id": voters.NAME, "members": members, "settings": {"chainingAllowed": False}}
-    yield admin("initiator", "split.config", {"replSetInitiate": config}, ok())
+    if initiate:
+        return sync_chaining.admin("initiator", "split.config", {"replSetInitiate": config}, ok())
+    rows = Bag([Contains({**m, "priority": Number(m["priority"]), "votes": Number(1, True)}) for m in members])
+    view = Contains({**config, "members": rows, "settings": Contains(config["settings"])})
+    return sync_chaining.admin("primary", "split.config", {"replSetGetConfig": 1}, ok(config=view))
+
+
+def setup():
+    admin = sync_chaining.admin
+    yield configuration(initiate=True)
     for n, role in enumerate(voters.ROLES):
         yield admin(role, "split.roles", {"hello": 1}, ok(
             setName=voters.NAME, primary=voters.HOSTS[0], me=voters.HOSTS[n], secondary=n != 0,
             isWritablePrimary=n == 0, hosts=[voters.HOSTS[0]], passives=Bag(list(voters.HOSTS[1:]))))
-    rows = Bag([Contains({**m, "priority": Number(m["priority"]), "votes": Number(1, True)}) for m in members])
-    view = Contains({**config, "members": rows, "settings": Contains(config["settings"])})
-    yield admin("primary", "split.config", {"replSetGetConfig": 1}, ok(config=view))
+    yield configuration()
     yield admin("primary", "split.default", {"setDefaultRWConcern": 1, "defaultWriteConcern": {"w": 1},
                                             "writeConcern": {"w": "majority"}},
                 ok(defaultWriteConcern=Contains({"w": Number(1, True)})))
@@ -79,12 +87,16 @@ def write(n):
                              ok(n=Number(1, True)))
 
 
-def operations():
+def baseline():
     yield from setup()
     yield write(1)
     for role in ("left", "right"):
         yield read(role, 1)
         yield sync_chaining.source(role, "primary")
+
+
+def operations():
+    yield from baseline()
     yield control(contact("primary", False), "disconnect")
     yield contact("right", False)
     yield write(2)
@@ -109,6 +121,8 @@ def operations():
     yield control(result, "release", primary_catchup.resume("right"), delay=AFTER_SECONDS)
     yield contact("primary", False, wait=False)
     yield contact("right", False, wait=False)
+    yield configuration()
+    yield sync_chaining.parameter("right", False)
     yield control(contact("right", True), "restore")
     yield contact("primary", True)
     yield write(4)
@@ -119,3 +133,41 @@ def operations():
 
 def history():
     return History(NAME, tuple(operations()), replica.VOTERS)
+
+
+def automatic():
+    """The receiver has permission to chain, with no explicit sync request."""
+    admin, override = sync_chaining.admin, sync_chaining.OVERRIDE
+    yield from baseline()
+    yield admin("right", "chain.override", {"setParameter": 1, override: True}, ok())
+    for role in voters.ROLES:
+        yield sync_chaining.parameter(role, role == "right")
+        yield admin(role, "split.noops", {"getParameter": 1, "writePeriodicNoops": 1},
+                    ok(writePeriodicNoops=True))
+
+    yield control(contact("primary", False), "disconnect")
+    yield contact("right", False)
+    # Only the third voter is reachable. The release requires the upstream
+    # transition to precede the write, without a manual hint.
+    upstream = sync_chaining.source("right", "left")
+    yield replace(upstream, rules=(*upstream.rules, "split.automatic"))
+    marker = voters.write([ROWS[1]], collection=COLL)
+    yield replace(marker, rules=(*voters.WIRE, "split.all"))
+    for role in ("left", "right"):
+        yield read(role, 2, 1)
+    yield sync_chaining.source("right", "left", wait=False)
+    yield contact("primary", False, wait=False)
+    yield contact("right", False, wait=False)
+    yield configuration()
+    yield control(contact("right", True), "restore")
+    yield contact("primary", True)
+    yield admin("right", "chain.override", {"setParameter": 1, override: False}, ok())
+    for role in voters.ROLES:
+        yield sync_chaining.parameter(role, False)
+    yield voters.write([ROWS[2]], collection=COLL)
+    for role in ("left", "right"):
+        yield read(role, 3, 2)
+
+
+def histories():
+    return [history(), History(AUTOMATIC, tuple(automatic()), replica.VOTERS)]

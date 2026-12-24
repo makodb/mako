@@ -912,7 +912,7 @@ def vault_programs():
 
 
 def voter_cases(model):
-    return model.histories() if model is sync_chaining else [model.history()]
+    return model.histories() if model in (sync_chaining, partition_source) else [model.history()]
 
 
 def validate(plans, rules, layer="wire"):

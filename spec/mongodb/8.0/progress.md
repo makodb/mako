@@ -9390,6 +9390,17 @@ The five-voter commit case passed 20/20. Healthy chaining passed
 119/119 in this run. The earlier transient source change on the healthy
 set remains a separate observation.
 
+**Automatic chaining with a local override**
+(`3645240519ebc55c`, 6,455 histories, 3,545 rules, 2,013 documents).
+All 2,391 offline tests passed. Both independent three-voter
+deployments passed 81/81 MongoDB 8.0.38 steps in total. With only
+member 2 allowed to chain, it selected member 1 without a source
+request. The next write had three acknowledgments, both followers
+read it, and the relay refused 58 and 137 connections in opposing
+directions. The cluster setting stayed false on both sets. The
+separate forced-source run again disagreed with the manual's
+no-change reading.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

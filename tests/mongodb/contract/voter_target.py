@@ -97,17 +97,20 @@ def await_selection(group):
 
 
 def partition_selection(group):
-    if not any(p.name == partition_source.NAME or any(type(s) is partition_source.Isolated for s in p.steps)
+    if not any(p.name in partition_source.NAMES or any(type(s) is partition_source.Isolated for s in p.steps)
                for p in group):
         return False
-    if not same_pattern(list(group), [partition_source.history()]):
+    selected = {p.name for p in group}
+    if not same_pattern(list(group), [p for p in partition_source.histories() if p.name in selected]):
         raise ValueError("unexpected partitioned source fixture")
     return True
 
 
 def deployment(target, binary, data, group):
     if partition_selection(group):
-        return PartitionGroup(target, binary, data)
+        if len(group) != 1:
+            raise ValueError("each partition needs its own private deployment")
+        return PartitionGroup(target, binary, data, group[0].name)
     if await_selection(group):
         return AwaitGroup(target, binary, data)
     if timeout_selection(group):
@@ -341,10 +344,11 @@ class PartitionGroup(Group):
 
     controlled_members = (0, 1, 2)
 
-    def __init__(self, target, binary, data):
-        if target != "mongodb":
+    def __init__(self, target, binary, data, name):
+        if target != "mongodb" or name not in partition_source.NAMES:
             raise ValueError("the isolated source selection requires private MongoDB processes")
         super().__init__(target, binary, data)
+        self.plan = next(p for p in partition_source.histories() if p.name == name)
         self.links = partition_links.Links(self.ports)
         self.baseline = None
         self.samples = 0
@@ -365,7 +369,7 @@ class PartitionGroup(Group):
 
     def transition(self, step):
         if (self.roles != {"primary": 0, "left": 1, "right": 2} or type(step) is not partition_source.Isolated
-                or not any(same_pattern(s, step) for s in partition_source.history().steps)):
+                or not any(same_pattern(s, step) for s in self.plan.steps)):
             raise ValueError("unexpected private source selection event")
         action = step.member_event
         if action == "disconnect":
@@ -397,12 +401,16 @@ class PartitionGroup(Group):
                 self.spread = now - self.baseline
 
     def observation(self):
-        if (self.refusals is None or self.samples != partition_source.SAMPLES
+        if self.refusals is None:
+            raise Violation("no partition evidence")
+        row = {"history": self.plan.name, "fromPrimary": self.refusals[0], "toPrimary": self.refusals[1]}
+        if self.plan.name == partition_source.AUTOMATIC:
+            return row
+        if (self.samples != partition_source.SAMPLES
                 or self.spread < partition_source.INTERVAL * self.samples * 10**9
                 or self.after is None or self.after < partition_source.AFTER_SECONDS * 10**9):
             raise Violation("unconfirmed private isolation window")
-        return {"history": partition_source.NAME, "samples": self.samples + 1, "spanNS": self.spread,
-                "afterReleaseNS": self.after, "fromPrimary": self.refusals[0], "toPrimary": self.refusals[1]}
+        return {**row, "samples": self.samples + 1, "spanNS": self.spread, "afterReleaseNS": self.after}
 
 
 class AwaitGroup(Group):

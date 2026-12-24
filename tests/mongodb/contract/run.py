@@ -697,7 +697,7 @@ def execute(target, plans, deployment, report, adapter):
                                 continue
                         if multi:
                             deployment.verify_window(step)
-                            if plan.name == partition_source.NAME and step.member_event == "restore":
+                            if plan.name in partition_source.NAMES and step.member_event == "restore":
                                 report["partitions"].append(deployment.observation())
                             if plan.name == await_commit.NAME and step.start_before:
                                 report["awaitData"].append(deployment.completion())
@@ -821,7 +821,11 @@ def deployment_groups(plans):
                 yield profile, [*setup, *(p for p in cases if p.name != name)]
             continue
         if profile == replica.VOTERS:
-            if (voter_target.partition_selection(group) or voter_target.await_selection(group)
+            if voter_target.partition_selection(group):
+                for plan in group:
+                    yield profile, [plan]
+                continue
+            if (voter_target.await_selection(group)
                     or voter_target.discovery_selection(group)
                     or voter_target.sync_selection(group)
                     or voter_target.recovery_selection(group) or voter_target.timeout_selection(group)):

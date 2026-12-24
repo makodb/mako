@@ -17,7 +17,7 @@ import wire
 
 class PartitionTests(unittest.TestCase):
     def test_owned_group_and_unchanged_schedule(self):
-        plan, = group = run.selected(model.SUITE, None)
+        plan, = group = run.selected(model.SUITE, model.NAME)
         self.assertEqual(plan, model.history())
         self.assertEqual(list(run.deployments(group)), [(replica.VOTERS, group)])
         self.assertNotIn(plan, contract.compile_plans("all"))
@@ -34,6 +34,52 @@ class PartitionTests(unittest.TestCase):
             self.assertRaises(ValueError, voter_target.partition_selection, [changed])
             self.assertRaises(ValueError, contract.validate, [changed], contract.rulebook())
             self.assertFalse(run.independent_tail(changed, i + 1))
+
+    def test_only_receiver_can_chain_without_a_hint(self):
+        forced, automatic = plans = run.selected(model.SUITE, None)
+        self.assertEqual(list(run.deployments(plans)),
+                         [(replica.VOTERS, [forced]), (replica.VOTERS, [automatic])])
+        self.assertEqual([automatic], run.selected(model.SUITE, model.AUTOMATIC))
+        for invalid in (plans[::-1], [automatic] * 2, [forced, voters.bootstrap()]):
+            self.assertRaises(ValueError, voter_target.partition_selection, invalid)
+        self.assertRaises(ValueError, voter_target.deployment, "mongodb", None, None, plans)
+        steps = list(automatic.steps)
+        self.assertNotIn("replSetSyncFrom", [s.command for s in steps])
+        self.assertEqual([s.member_event for s in steps if isinstance(s, model.Isolated)],
+                         ["disconnect", "restore"])
+        update, reset = [s for s in steps if s.command == "setParameter"]
+        option = model.sync_chaining.OVERRIDE
+        self.assertEqual([(s.via, s.request[option]) for s in (update, reset)], [("right", True), ("right", False)])
+        for s in steps[steps.index(update) + 1:steps.index(reset)]:
+            if s.command == "getParameter" and option in s.request:
+                self.assertRaises(Violation, check, s.expect, {"ok": 1, option: s.via != "right"}, {})
+        transition, = [s for s in steps if "split.automatic" in s.rules]
+        write, = [s for s in steps if "split.all" in s.rules]
+        self.assertLess(steps.index(transition), steps.index(write))
+        self.assertLess(steps.index(write), steps.index(reset))
+        self.assertEqual(write.request["writeConcern"]["w"], 3)
+        self.assertRaises(Violation, check, write.expect, {"ok": 1, "n": 1, "writeConcernError": {"code": 64}}, {})
+        for before, after in ((update, replace(update, via="left")),
+                              (transition, model.sync_chaining.select("right", "left", "split.force")),
+                              (write, replace(write, request={**write.request, "writeConcern": {"w": 2}}))):
+            changed = replace(automatic, steps=tuple(after if s is before else s for s in steps))
+            self.assertRaises(ValueError, voter_target.partition_selection, [changed])
+            self.assertRaises(ValueError, contract.validate, [changed], contract.rulebook())
+
+    def test_no_shared_partition_receipt(self):
+        observed = [(p.name, i, s) for p in model.histories() for i, s in enumerate(p.steps, 1)
+                    if s.member_event == "restore"]
+        forced = {"history": model.NAME, "fromPrimary": 2, "toPrimary": 3, "samples": 6,
+                  "spanNS": 10**10, "afterReleaseNS": 10**10}
+        automatic = {"history": model.AUTOMATIC, "fromPrimary": 4, "toPrimary": 1}
+        verify = reference_report.partition_window
+        self.assertEqual(verify([forced, automatic], observed), [forced, automatic])
+        self.assertEqual(verify([automatic], observed[1:]), [automatic])
+        for wrong in (forced, dict(automatic, toPrimary=False), dict(automatic, fromPrimary=0),
+                      dict(automatic, samples=1), dict(automatic, history=model.NAME)):
+            self.assertRaises(ValueError, verify, [forced, wrong], observed)
+        self.assertRaises(ValueError, verify, [automatic, forced], observed)
+        self.assertRaises(ValueError, verify, [automatic] * 2, observed[1:] * 2)
 
     def test_same_sample_has_two_independent_predictions(self):
         check_step, = [s for s in model.history().steps if s.member_event == "release"]

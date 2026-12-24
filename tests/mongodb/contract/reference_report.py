@@ -91,20 +91,24 @@ def check_probes(observed, expected, label):
 
 
 def partition_window(measured, observed):
-    """Require a disconnected interval with two-sided refusal and a fixed release delay."""
-    restores = [step for name, _, step in observed if name == partition_source.NAME
+    """Require independent two-sided evidence for every restored partition."""
+    restores = [name for name, _, step in observed if name in partition_source.NAMES
                 and step.member_event == "restore"]
-    require(type(measured) is list and len(restores) == len(measured) <= 1, "wrong partition observations")
-    if not measured:
-        return []
-    row, = measured
-    numbers = {"samples", "spanNS", "afterReleaseNS", "fromPrimary", "toPrimary"}
-    require(type(row) is dict and set(row) == numbers | {"history"} and row["history"] == partition_source.NAME
-            and all(type(row[key]) is int and row[key] > 0 for key in numbers)
-            and row["samples"] == partition_source.SAMPLES + 1
-            and row["spanNS"] >= partition_source.INTERVAL * partition_source.SAMPLES * 10**9
-            and row["afterReleaseNS"] >= partition_source.AFTER_SECONDS * 10**9, "unverified isolated link")
-    return [row]
+    require(type(measured) is list and len(restores) == len(measured) == len(set(restores)),
+            "wrong partition observations")
+    for name, row in zip(restores, measured):
+        numbers = {"fromPrimary", "toPrimary"}
+        if name == partition_source.NAME:
+            numbers.update(("samples", "spanNS", "afterReleaseNS"))
+        require(type(row) is dict and set(row) == numbers | {"history"} and row["history"] == name
+                and all(type(row[key]) is int and row[key] > 0 for key in numbers),
+                "unverified isolated link")
+        if name == partition_source.NAME:
+            require(row["samples"] == partition_source.SAMPLES + 1
+                    and row["spanNS"] >= partition_source.INTERVAL * partition_source.SAMPLES * 10**9
+                    and row["afterReleaseNS"] >= partition_source.AFTER_SECONDS * 10**9,
+                    "unverified isolation interval")
+    return measured
 
 
 def await_window(measured, observed):
