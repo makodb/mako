@@ -1324,6 +1324,11 @@ def validate(plans, rules, layer="wire"):
             expected = next((p for p in external_pipes.histories() if p.name == plan.name), None)
             if layer != "wire" or not same_pattern(plan, expected):
                 raise ValueError(f"invalid external data source in {plan.name}")
+        if plan.name == maintenance.RETRY or any(type(s) is maintenance.Transition or maintenance.REPEAT in s.rules
+                                                 for s in plan.steps):
+            from mongo80.terms import same_pattern
+            if layer != "client" or not same_pattern(plan, maintenance.retrying()):
+                raise ValueError("invalid background compaction application")
         if plan.name.startswith(routed_restart.PREFIX) or any(
                 rule.startswith("rwatch.") for s in plan.steps for rule in s.rules):
             from mongo80.terms import same_pattern
@@ -2996,7 +3001,7 @@ def _suites():
     clients.extend(script_clients)
     stats_access = query_stats.access()
     clients.append(stats_access)
-    maintenance_clients = [*stable_client.ordinary(maintenance.clients()), maintenance.permissions()]
+    maintenance_clients = [*stable_client.ordinary(maintenance.clients()), maintenance.retrying(), maintenance.permissions()]
     clients.extend(maintenance_clients)
     quorum_clients = list(stable_client.ordinary([index_quorum.client()]))
     clients.extend(quorum_clients)

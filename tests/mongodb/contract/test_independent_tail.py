@@ -67,6 +67,11 @@ class IndependentTail(unittest.TestCase):
             observed = [{} for _ in plan.steps]
             if plan is fold:
                 observed[1] = {"rows": fold.steps[1].review.expect.fields["rows"]}
+            else:
+                event = {"name": "autoCompact", "database": "admin", "command": plan.steps[7].request["command"]}
+                observed[7] = {"events": [event], "success": False, "error": "busy",
+                               "reply": {"ok": 0, "code": 314, "errmsg": "busy"}}
+                observed[8] = dict(observed[7], events=[])
             reports = run.empty_counts()
             seen = []
 
@@ -82,6 +87,10 @@ class IndependentTail(unittest.TestCase):
                 run.execute("mongodb", [plan], server, reports, None)
             self.assertEqual(seen, list(range(1, len(plan.steps) + 1)))
             self.assertEqual({f["step"] for f in reports["failures"] if f["continued"]}, failed)
+            if plan is control:
+                self.assertEqual([f["compactionBusy"] for f in reports["failures"]], [False, True, False])
+            else:
+                self.assertNotIn("compactionBusy", reports["failures"][0])
             self.assertEqual(reports["passedSteps"], len(plan.steps) - len(failed))
             self.assertEqual(reports["passedHistories"], 0)
             self.assertEqual([r["matched"] for r in reports["sourceReviews"]], [True] if plan is fold else [])

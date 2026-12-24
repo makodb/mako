@@ -10,12 +10,13 @@ import shlex
 import socket
 import subprocess
 import tempfile
+import time
 from urllib.parse import quote
 
 import bsoncodec
 import build_driver
 import vault_build
-from mongo80 import key_vault, oidc, queryable
+from mongo80 import key_vault, maintenance, oidc, queryable
 import client_frames
 import loss
 import monitor_relay
@@ -858,6 +859,35 @@ def live_cursor(binary, port, plan):
     return _live_calls(binary, uri, plan, requests.__getitem__)
 
 
+def compaction_action(step, issue, attempts):
+    """Repeat only a fully observed busy transition in the registered application."""
+    from mongo80.terms import check
+    observed = issue()
+    if type(step) is not maintenance.Transition:
+        return observed
+    for repeats in range(step.retries + 1):
+        attempts["calls"] = repeats + 1
+        try:
+            check(step.busy, observed, {}, "busy")
+        except Violation:
+            # The caller still has to check the complete success predicate.
+            return observed
+        if repeats == step.retries:
+            return observed
+        time.sleep(step.pause_ms / 1000)
+        observed = issue()
+
+
+def live_compaction(binary, port, plan, attempts):
+    from mongo80.terms import same_pattern
+    if not same_pattern(plan, maintenance.retrying()):
+        raise ValueError("a registered background compaction application is required")
+    uri = connection_string(port, plan, None)
+    requests = list(inputs(plan))
+    return _live_calls(binary, uri, plan, requests.__getitem__,
+                       action=lambda step, issue: compaction_action(step, issue, attempts))
+
+
 def live_search_constraint(binary, port, plan, bindings):
     """Run each API call inside its own search service expectations."""
     from mongo80 import operator_trials, search_constraints, stable_client
@@ -896,7 +926,7 @@ def _bound_calls(binary, port, plan, bindings):
 
 
 @contextmanager
-def _live_calls(binary, uri, plan, request):
+def _live_calls(binary, uri, plan, request, *, action=None):
     wait = command_timeout(plan) + 25
     channel, peer = socket.socketpair()
     with channel, peer, tempfile.TemporaryFile() as errors, subprocess.Popen(
@@ -910,10 +940,15 @@ def _live_calls(binary, uri, plan, request):
             if sent == len(plan.steps):
                 raise ValueError("unexpected extra C cursor call")
             step = plan.steps[sent]
-            channel.sendall(request(sent))
+            encoded = request(sent)
             sent += 1
-            result = cursor_reply(channel, sent)
-            return project_observations(plan, [step], [result])[0]
+
+            def issue():
+                channel.sendall(encoded)
+                result = cursor_reply(channel, sent)
+                return project_observations(plan, [step], [result])[0]
+
+            return issue() if action is None else action(step, issue)
 
         try:
             yield advance
@@ -937,6 +972,8 @@ def _live_calls(binary, uri, plan, request):
 
 
 def invoke(binary, port, plan, *, trust=None, rtt=None):
+    if plan.name == maintenance.RETRY or any(type(s) is maintenance.Transition for s in plan.steps):
+        raise ValueError("automatic compaction repetitions require call-by-call execution")
     if cursor_outage_client.between_calls(plan):
         raise ValueError("a live cursor requires call-by-call execution")
     uri = connection_string(port, plan, trust)

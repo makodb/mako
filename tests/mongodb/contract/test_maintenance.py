@@ -103,7 +103,7 @@ class MaintenanceTests(unittest.TestCase):
         plans = run.selected("maintenance", None)
         private = [g for profile, g in run.deployments(plans) if profile == "standalone"
                    and any(s.command == "autoCompact" for h in g for s in h.steps)]
-        self.assertEqual(len(private), 5)
+        self.assertEqual(len(private), 6)
         self.assertTrue(all(len(group) == 1 for group in private))
         for profile, group in run.deployments(contract.compile_plans("all")):
             if any(s.command == "autoCompact" for h in group for s in h.steps):

@@ -472,6 +472,17 @@ def execute(target, plans, deployment, report, adapter):
                             record_failure(target, failures, plan, index, step, error, continued=True)
                             continue
                         report["passedSteps"] += 1
+            elif type(plan) is ClientHistory and plan.name == maintenance.RETRY:
+                native = adapter.driver if isinstance(adapter, Adapters) else adapter
+                attempts = {}
+                with driver.live_compaction(native, deployment.port, plan, attempts) as advance:
+                    for index, step in enumerate(plan.steps, 1):
+                        actual = advance()
+                        check_public_result(plan, index, step, actual, env, report, passed)
+                        if type(step) is maintenance.Transition:
+                            report["compactionAttempts"].append({"history": plan.name, "step": index,
+                                                                "calls": attempts.pop("calls")})
+                        report["passedSteps"] += 1
             elif type(plan) is queryable.Program:
                 native = adapter.driver if isinstance(adapter, Adapters) else adapter
                 with driver.live_encryption(native, deployment.port, plan, env) as advance:
@@ -536,6 +547,15 @@ def execute(target, plans, deployment, report, adapter):
                                                             "rule": step.review.rule,
                                                             "matched": wire.comparison(step.review, actual)})
                         record_failure(target, failures, plan, index, step, error, continued=True)
+                        if plan.name == "driver-maintenance_auto":
+                            # Retain the first-attempt failure. Classify only a complete
+                            # ObjectIsBusy reply with the exact command-started event.
+                            try:
+                                check(maintenance.busy_reply(step), actual, {})
+                            except Violation:
+                                failures[-1]["compactionBusy"] = False
+                            else:
+                                failures[-1]["compactionBusy"] = True
                         continue
                     report["passedSteps"] += 1
             else:
@@ -1076,7 +1096,7 @@ def empty_counts():
     return {"passedHistories": 0, "passedSteps": 0, "passingWitnesses": {},
             "failures": [], "sourceReviews": [], "blocked": [], "responseStreams": [],
             "interruptedCommits": [], "publishedExamples": [], "historyTimes": [], "optionalReplies": [],
-            "recoveryCounts": [], "awaitData": [], "partitions": []}
+            "recoveryCounts": [], "awaitData": [], "partitions": [], "compactionAttempts": []}
 
 
 def private_replacement(plan):
@@ -1178,7 +1198,7 @@ def evaluate_groups(target, binary, groups, adapter):
     for result in results:
         for field in ("passedHistories", "passedSteps", "failures", "sourceReviews", "blocked", "responseStreams",
                       "interruptedCommits", "publishedExamples", "optionalReplies", "recoveryCounts", "awaitData",
-                      "partitions"):
+                      "partitions", "compactionAttempts"):
             summary[field] += result[field]
         witnesses.update(result["passingWitnesses"])
     summary["passingWitnesses"] = dict(witnesses)

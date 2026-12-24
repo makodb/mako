@@ -10,7 +10,7 @@ import command_evidence
 import contract
 import contract_export
 import driver_model
-from mongo80 import await_commit, partition_source, replica
+from mongo80 import await_commit, maintenance, partition_source, replica
 from mongo80.client import PublishedCall
 import pool_observations
 import reply_observations
@@ -88,6 +88,18 @@ def check_probes(observed, expected, label):
     require([{k: v for k, v in r.items() if k != "matched"} for r in observed] == expected,
             f"incomplete or mismatched {label} results")
     return {"checked": len(expected), "matched": sum(r["matched"] for r in observed)}
+
+
+def compaction_attempts(measured, observed):
+    """Count application calls, with exactly one successful call per credited transition."""
+    transitions = [(name, n, s) for name, n, s in observed if type(s) is maintenance.Transition]
+    require(type(measured) is list and len(measured) == len(transitions), "missing compaction attempt count")
+    for row, (name, n, step) in zip(measured, transitions, strict=True):
+        require(type(row) is dict and set(row) == {"history", "step", "calls"}
+                and row["history"] == name == maintenance.RETRY and type(row["step"]) is int and row["step"] == n
+                and type(row["calls"]) is int and 1 <= row["calls"] <= step.retries + 1,
+                "invalid compaction attempt count")
+    return measured
 
 
 def partition_window(measured, observed):
@@ -188,6 +200,11 @@ def server_summary(plans, report, registry, sites=None, credits=None):
             if not f.get("continued"):
                 failures[name].append(n)
         details.append({k: f[k] for k in ("history", "profile", "type", "step", "command", "obligations")})
+        first = name == "driver-maintenance_auto" and f.get("continued") is True
+        require(first == ("compactionBusy" in f), "wrong first-attempt compaction failure")
+        if first:
+            require(type(f["compactionBusy"]) is bool, "invalid first-attempt compaction result")
+            details[-1]["compactionBusy"] = f["compactionBusy"]
         if f.get("continued"):
             details[-1]["continued"] = True
         if measured:
@@ -263,6 +280,7 @@ def server_summary(plans, report, registry, sites=None, credits=None):
             "optionalReplies": reply_observations.summarize(report.get("optionalReplies", []), observed),
             "awaitData": await_window(report.get("awaitData", []), observed),
             "partitions": partition_window(report.get("partitions", []), observed),
+            "compactionAttempts": compaction_attempts(report.get("compactionAttempts", []), observed),
             "recoveryCounts": pool_observations.summarize(report.get("recoveryCounts", []), observed),
             **{k: report[k] for k in expected if report.get(k)}}
 

@@ -1,10 +1,10 @@
 """Node-local storage maintenance and observable preservation of logical data."""
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
-from . import replica
+from . import replica, stable_client
 from .catalog_options import base, definition, enumerate_indexes
-from .client import ClientHistory, simple_commands
+from .client import Call, ClientHistory, simple_commands
 from .histories import read_all
 from .locks import admin
 from .secure import Access, SHA256
@@ -129,8 +129,10 @@ class Background:
         return self.model.finish()
 
 
-def background(*, reopen=False, driver=False):
-    b = Background("recover" if reopen else "automatic_c" if driver else "automatic", driver=driver)
+def background(*, reopen=False, driver=False, retry=False):
+    require(not retry or driver and not reopen, "one standalone client for explicit repetitions")
+    label = "automatic_retry_c" if retry else "automatic_c" if driver else "automatic"
+    b = Background("recover" if reopen else label, driver=driver)
     m = b.model
     if reopen:
         compact(m)
@@ -181,6 +183,37 @@ def clients():
     yield simple_commands("maintenance_local", "client.maintenance",
                           foreground("foreground_c", driver=True).steps)
     yield simple_commands("maintenance_auto", "client.maintenance", background(driver=True).steps)
+
+
+RETRY = "driver-maintenance_retry"
+REPEAT = "client.maintenance_retry"
+
+
+@dataclass(frozen=True)
+class Transition(Call):
+    """One application action with a bounded number of identical simple calls."""
+    busy: Contains
+    retries: int = 10
+    pause_ms: int = 1
+
+
+def busy_reply(call):
+    require(call.command == "autoCompact" and call.request["api"] == "mongoc_client_command_simple",
+            "only repeat an automatic compaction request")
+    return Contains({"events": call.expect.fields["events"], "success": False,
+                     "reply": fail(314), "error": Kind.NONEMPTY})
+
+
+def retrying():
+    raw = background(driver=True, retry=True)
+    simple = simple_commands("maintenance_retry", "client.maintenance", raw.steps)
+    calls = []
+    for step, call in zip(raw.steps, simple.steps, strict=True):
+        call = stable_client.annotate(call, None)
+        if {"maint.restart", "maint.immediate_stop"}.intersection(step.rules):
+            call = Transition((*call.rules, REPEAT), call.command, call.request, call.expect, busy_reply(call))
+        calls.append(call)
+    return replace(simple, steps=tuple(calls))
 
 
 def permissions():

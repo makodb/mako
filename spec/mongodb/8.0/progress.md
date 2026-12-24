@@ -9592,6 +9592,17 @@ and stale-id rejection on both paths. Resume from a pre-drop event
 across both shard keys and collations. Verify the second owner's event,
 the drop and the invalidation with the original tokens and timestamps.
 
+**C application compaction transitions**
+(`de6ccf3be6674764`, 8,174 histories, 3,676 rules and 2,086 documents).
+All 2,437 offline tests and 164 focused maintenance steps passed.
+The new standalone application limits identical simple calls to
+eleven and only repeats a fully checked ObjectIsBusy response.
+Both transitions succeeded on their first call. The private
+application branch with retries still needs a live exercise.
+Keep the original first-attempt verdicts and classify a failure
+as busy only after also checking its command event and error.
+The separate manual check on unchanged settings failed again.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

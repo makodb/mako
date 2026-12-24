@@ -9819,6 +9819,18 @@ success within a 30 second test budget for a stop immediately after
 a successful start or a start immediately after a successful stop.
 Retry only the same operation following a busy reply. Retain separate
 first-attempt checks on the simple C calls.
+
+A second C application explicitly repeats the two transitions on its own
+standalone node. The [simple command](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/doc/mongoc_client_command_simple.rst)
+must produce one matching command-started event for each call. Require
+a false return, nonempty error and failure reply with code 314 before
+waiting one millisecond and repeating the same encoded request. Allow
+at most ten repetitions after the first attempt. Require success for
+both transitions, then verify the indexes and the data. Preserve the
+number of C calls per successful transition in the report. The original
+single-call checks keep their own verdict even if the second application
+succeeds.
+
 A one-pass request has no fixed completion time. Its history ends without another
 configuration request. Use a private process for every background case.
 Check the distinction between the cluster action for background work
