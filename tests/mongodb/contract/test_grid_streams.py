@@ -93,3 +93,54 @@ class GridStreamTests(unittest.TestCase):
             changed = replace(plan, steps=tuple(s for s in plan.steps if s is not missing))
             with self.assertRaisesRegex(ValueError, "invalid GridFS file handle"):
                 contract.validate([changed], contract.rulebook(), "client")
+
+
+class GridSaveTests(unittest.TestCase):
+    def test_error_status_and_public_integer_convention(self):
+        plans = contract.compile_plans("grid-saves")
+        self.assertEqual(len(plans), 12)
+        for plan in plans:
+            self.assertEqual(len(list(driver.inputs(plan))), len(plan.steps))
+            op, wrapper, outcome = plan.name.rsplit("_", 3)[-3:]
+            statuses = invokes(plan, op)
+            success = outcome == "none"
+            self.assertEqual(len(statuses), 2 if success else 1)
+            self.assertEqual(len(invokes(plan, "buffered_new")), len(statuses) if wrapper == "buffered" else 0)
+            for step in statuses:
+                self.assertEqual(step.review.rule, "client.grid_files_status_api")
+                self.assertEqual(step.expect.fields["status"], int(success))
+                self.assertEqual(step.expect.fields["success"], not success)
+                public = {"success": success, "status": 0 if success else -1, "errnoSet": not success}
+                check(step.review.expect, public, {})
+                with self.assertRaises(Violation):
+                    check(step.review.expect, step.expect.fields, {})
+                if not success:
+                    with self.assertRaises(Violation):
+                        check(step.review.expect, dict(public, errnoSet=False), {})
+            if success:
+                self.assertEqual(statuses[1].expect.fields["events"], [])
+            self.assertEqual(len(statuses[0].expect.fields["events"]), {"none": 3, "page": 1, "record": 2}[outcome])
+
+    def test_failure_lifecycle_and_persisted_pages(self):
+        for plan in contract.compile_plans("grid-saves"):
+            outcome = plan.name.split("_")[-1]
+            destroy = invokes(plan, "destroy")[0]
+            index = plan.steps.index(destroy)
+            self.assertEqual(plan.steps[index + 1].request["api"], "mongoc_gridfs_file_get_id")
+            updates = destroy.expect.fields["events"]
+            self.assertEqual(len(updates), int(outcome == "page"))
+            if outcome == "none":
+                continue
+            error = plan.steps[index - 1]
+            self.assertEqual(error.request["api"], "mongoc_gridfs_file_error")
+            self.assertEqual(error.expect.fields["error"].fields["code"], Long(121))
+            if updates:
+                self.assertEqual(updates, plan.steps[index - 2].expect.fields["events"])
+            scans = [s for s in plan.steps if "client.grid_files_unlinked" in s.rules]
+            self.assertEqual([len(s.expect.fields["rows"].members) for s in scans],
+                             [1, 1 + int(outcome == "record")])
+            purge, = [s for s in plan.steps if "client.grid_orphan_cleanup" in s.rules]
+            self.assertLess(plan.steps.index(scans[-1]), plan.steps.index(purge))
+            check(purge.expect.fields["reply"], {"deletedCount": int(outcome == "record")}, {})
+            with self.assertRaises(Violation):
+                check(purge.expect.fields["reply"], {"deletedCount": int(outcome != "record")}, {})

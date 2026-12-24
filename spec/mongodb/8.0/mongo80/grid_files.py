@@ -51,15 +51,17 @@ class Files(Bucket):
         self.call("gridfs_destroy", "files_owner")
         return ClientHistory("driver-" + self.name, tuple(self.calls))
 
-    def scan(self, file=None):
+    def scan(self, file=None, *, unlinked=False):
         # Inspect every row, including the unrelated control. No assumptions
         # about the order of an unqualified find or generated chunk ids.
         records, chunks = grid_retries.documents((CONTROL,))
         if file:
-            records.append(record(file))
+            if not unlinked:
+                records.append(record(file))
             chunks.extend({"_id": Kind.OBJECT_ID, **part} for part in file.chunks())
+        rule = "files_unlinked" if unlinked else "files_scan"
         for name, rows in ((self.files, records), (self.chunks, chunks)):
-            self.call("collection_find_with_opts", "files_scan", [{"find": name, "filter": {}}],
+            self.call("collection_find_with_opts", rule, [{"find": name, "filter": {}}],
                       collection=name, filter={}, opts={}, result={"rows": Bag(rows)})
 
     def get(self, key, expected, rule="files_attributes"):

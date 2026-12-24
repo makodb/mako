@@ -879,14 +879,16 @@ request flags and sections for unacknowledged operations. Use
 Use `driver-model --offline --suite grid-removal` for the
 [GridFS filename removal requests](interface.md#legacy-gridfs-file-handles).
 The peer supplies zero, one or three projected ids. Both unordered
-deletes must contain canonical arrays. The multiple-match case
-retains a mandatory review of the driver's repeated zero index.
+deletes must contain canonical arrays. The three-match case
+rejects the driver's repeated zero index.
 
 Use `driver-model --offline --suite grid-status` for the
 [GridFS flush and close status](interface.md#streams-on-open-gridfs-files)
-on clean files. Both calls have a mandatory review. The separate
-`grid-streams` deployment suite checks stream ownership, vector I/O
-and persisted data on direct and buffered handles.
+on clean files. Keep the zero-status requirement and the pinned
+Boolean return separate. Use `grid-saves` on MongoDB to test clean and
+dirty saves and rejected updates through direct and buffered handles.
+The `grid-streams` suite checks stream ownership, vector I/O and
+persisted data after destruction.
 
 Use `driver-model --offline --suite grid-write` for one full transfer
 and three positive short writes. Use `run memory --suite grid-partial`
@@ -1275,6 +1277,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite gri
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite grid-files --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite grid-edits --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite grid-streams --offline
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run mongodb --suite grid-saves --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite grid-partial --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run mongodb --suite grid-blocks --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite grid-rejection --offline

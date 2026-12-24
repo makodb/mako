@@ -8076,6 +8076,30 @@ Boolean indicating whether that integer is zero. On both paths check
 the file identifier after releasing
 the stream. These programs supply only driver evidence.
 
+The `grid-saves` deployment cases check the same integer convention for
+both direct and buffered streams. Inspect the caller-owned file and
+the persisted collections independently. Use 4-byte chunks.
+
+* Save five bytes across two pages, inspect every row, reopen the
+  file and repeat the operation on the clean handle. Require no new
+  writes on the clean call. The public contract requires zero on both
+  calls. The pinned callback returns one.
+* Set a private validator to reject the first page of a three-byte
+  file. A failed [page update](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-gridfs-file.c#L664-L700)
+  leaves the page dirty. Destruction must retry just that update. No
+  page or metadata for this id may survive.
+* Instead reject the metadata after the page is written. The
+  [metadata save](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-gridfs-file.c#L185-L196)
+  clears the dirty flag, so destruction issues no update. The page
+  must remain without a matching file record.
+
+In both rejection cases require server error 121 through the file
+error accessor, then the same file id after destroying the stream.
+The public failure convention is −1 with `errno` set. The pinned
+callback returns zero. Record the raw integer and whether `errno`
+was set on the call. Verify the control file and the number of
+unlinked pages before and after explicit application cleanup.
+
 ### Transfers on caller streams
 
 The [whole-file model](mongo80/grid_copy.py) applies the

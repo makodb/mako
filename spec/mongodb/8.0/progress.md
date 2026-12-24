@@ -9331,6 +9331,18 @@ error codes, source positions, control files and retries agreed.
 Existing rejection controls passed 638/638 and the private peer
 passed 4/7 with three unexpected deletes.
 
+**Close and flush through stored GridFS files**
+(`33187fbf8e7d303e`, 6,433 histories, 3,519 rules, 2,008 documents).
+The 12 direct and buffered stream histories passed 572/572 release
+steps on MongoDB 8.0.38 with libmongoc 2.6.1. The eight clean and
+dirty successes returned one. Eight rejected saves returned zero
+and left file error 121. None satisfied the public integer status
+convention. Rejected pages remained dirty through the retry on
+destruction. A rejected metadata save left one unlinked page.
+The controls passed 440/440 stream and 537/537 file steps. The
+private peer passed both pinned results and failed both public
+requirements. All 2,377 offline checks passed.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

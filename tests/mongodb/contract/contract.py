@@ -1348,9 +1348,11 @@ def validate(plans, rules, layer="wire"):
         if legacy:
             if legacy_files is None:
                 vectors = sources.rows("gridfs")
-                legacy_files = {p.name: p for model in (grid_files, grid_edits, grid_streams)
-                                for p in model.histories(vectors)}
-            if plan != legacy_files.get(plan.name):
+                legacy_files = {p.name: p for histories in (grid_files.histories, grid_edits.histories,
+                                                            grid_streams.histories, grid_streams.saves)
+                                for p in histories(vectors)}
+            from mongo80.terms import same_pattern
+            if not same_pattern(plan, legacy_files.get(plan.name)):
                 raise ValueError(f"invalid GridFS file handle program in {plan.name}")
         elif layer == "client" and any(grid_retries.SPECIAL.intersection(s.rules)
                                      or "findFaults" in s.request or "findFaultsApplied" in s.expect.fields
@@ -1365,7 +1367,7 @@ def validate(plans, rules, layer="wire"):
         if layer == "client" and any(k.startswith("client.grid_eq_") for s in plan.steps for k in s.rules):
             if plan not in stable_client.ordinary(grid_ids.histories()):
                 raise ValueError(f"invalid GridFS equality program in {plan.name}")
-        if layer == "client" and (plan.name.startswith(grid_rejection.PREFIX) or any(
+        if layer == "client" and not legacy and (plan.name.startswith(grid_rejection.PREFIX) or any(
                 "client.grid_validator" in s.rules or "client.grid_orphans" in s.rules for s in plan.steps)):
             from mongo80.terms import same_pattern
             if not any(p.name == plan.name and same_pattern(plan, p) for p in rejected_grid_uploads()):
@@ -2633,6 +2635,8 @@ def _suites():
     file_clients.extend(file_edits)
     file_streams = list(grid_streams.histories(grid_vectors))
     file_clients.extend(file_streams)
+    file_saves = list(grid_streams.saves(grid_vectors))
+    file_clients.extend(file_saves)
     partial_transfers = list(grid_partial.histories())
     file_clients.extend(partial_transfers)
     block_transfers = list(grid_partial.block_histories())
@@ -3065,6 +3069,7 @@ def _suites():
             grid_files.SUITE: file_handles,
             grid_edits.SUITE: file_edits,
             grid_streams.SUITE: file_streams,
+            "grid-saves": file_saves,
             grid_partial.SUITE: partial_transfers,
             "grid-blocks": block_transfers,
             grid_rejection.SUITE: rejected_uploads,

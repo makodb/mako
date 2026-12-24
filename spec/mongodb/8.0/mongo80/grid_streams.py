@@ -2,10 +2,10 @@
 
 from dataclasses import dataclass, replace
 
-from . import estimated, grid_files, grid_removal, grid_retries, gridfs, stable_client
-from .client import Call, ClientHistory, event
-from .grid_client import Bucket
-from .terms import Binary, Contains, Long, require
+from . import estimated, grid_files, grid_rejection, grid_removal, grid_retries, gridfs, stable_client
+from .client import Call, ClientHistory, ComparedCall, event
+from .grid_client import Bucket, chunk_delete, exact
+from .terms import Binary, Contains, Long, Number, require
 
 
 SUITE = "grid-streams"
@@ -48,6 +48,72 @@ class Streams(grid_files.Files):
         self.get("id", file.id, "files_id")
         self.release()
         return self.finish()
+
+
+def save_status(owner, operation, commands, *, accepted):
+    """Compare the public integer convention independently of the pinned implementation."""
+    owner.call("stream_" + operation, "files_status_261", commands,
+               success=not accepted, result={"status": int(accepted)})
+    public = {"status": 0 if accepted else -1, "success": accepted}
+    if not accepted:
+        public["errnoSet"] = True
+    owner.calls[-1] = ComparedCall.alongside(owner.calls[-1], "client.grid_files_status_api",
+                                             Contains(public, ("error",)))
+
+
+def save_history(file, operation, buffered, reject):
+    require(operation in ("close", "flush") and type(buffered) is bool, "one stream status")
+    require(reject in ("none", "page", "record") and
+            len(file.data) == (5 if reject == "none" else 3) and file.size == 4, "bounded saved file")
+    name = f"status_{operation}_{'buffered' if buffered else 'direct'}_{reject}"
+    owner = Streams(name)
+    file = replace(file, metadata={"status": name})
+    accepted = reject == "none"
+    target = 0 if reject == "page" else None
+    if not accepted:
+        grid_rejection.policy(owner, file, target)
+    owner.create(file, False)
+    owner.wrap(buffered)
+    owner.call("stream_writev", "files_gather", owner.initial_writes(file),
+               buffers=[Binary(file.data[:1]), Binary(file.data[1:])],
+               result={"count": Long(len(file.data))})
+    updates = owner.initial_save(file)
+    # A page save performs a nested metadata save. Only successful
+    # completion of both reaches the outer metadata update.
+    end = {"page": 1, "record": 2, "none": 3}[reject]
+    save_status(owner, operation, updates[:end], accepted=accepted)
+    if not accepted:
+        owner.call("gridfs_file_error", "files_validation",
+                   result={"hasError": True, "error": grid_rejection.ERROR})
+    owner.call("stream_destroy", "files_reclose", updates[:1] if reject == "page" else [])
+    owner.get("id", file.id, "files_id")
+    if accepted:
+        owner.release()
+        owner.scan(file)
+        owner.lookup(file, True)
+        owner.wrap(buffered)
+        save_status(owner, operation, [], accepted=True)
+        owner.call("stream_destroy", "files_reclose")
+        owner.get("id", file.id, "files_id")
+        owner.release()
+        owner.scan(file)
+    else:
+        owner.call("gridfs_file_destroy", "files_owner")
+        owner.scan(file if reject == "record" else None, unlinked=True)
+        grid_rejection.policy(owner, file, target, reset=True)
+        owner.call("collection_delete_many", "orphan_cleanup", [chunk_delete(owner.chunks, file)],
+                   collection=owner.chunks, filter=exact("files_id", file),
+                   result={"reply": Contains({"deletedCount": Number(int(reject == "record"), True)})})
+        owner.scan()
+    return owner.finish()
+
+
+def saves(rows):
+    files = {len(f.data): f for f in gridfs.examples(rows)}
+    return tuple(stable_client.ordinary(
+        save_history(files[5 if outcome == "none" else 3], operation, buffered, outcome)
+        for operation in ("close", "flush") for buffered in (False, True)
+        for outcome in ("none", "page", "record")))
 
 
 def histories(rows):

@@ -124,7 +124,10 @@ bool invoke_file_stream(grid_state_t *grid, const bson_t *req, bson_t *out) {
     if (!strcmp(api, "mongoc_stream_writev")) return write_file(NULL, stream, req, out);
     if (!strcmp(api, "mongoc_stream_readv")) return scatter(stream, req, out);
     if (!strcmp(api, "mongoc_stream_close") || !strcmp(api, "mongoc_stream_flush")) {
+        errno = 0;
         int status = !strcmp(api, "mongoc_stream_close") ? mongoc_stream_close(stream) : mongoc_stream_flush(stream);
+        int error_number = errno;
+        BSON_APPEND_BOOL(out, "errnoSet", error_number != 0);
         BSON_APPEND_INT32(out, "status", status);
         return status == 0;
     }

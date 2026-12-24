@@ -252,6 +252,13 @@
       "related": [
         "client.grid_abort_rows"
       ]
+    },
+    "client.grid_files_status_api": {
+      "kind": "driver",
+      "reason": "The generic stream contract requires zero on success and minus one with errno on failure. Both GridFS callbacks directly return the file save boolean and the buffered stream forwards that integer. Check stored records and errors independently for successful and rejected updates.",
+      "related": [
+        "client.grid_files_status_261"
+      ]
     }
   },
   "decisions": {
