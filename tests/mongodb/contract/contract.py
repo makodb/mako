@@ -544,7 +544,7 @@ def handoff_cases():
 
 @cache
 def rejected_grid_uploads():
-    return grid_rejection.histories()
+    return (*grid_rejection.histories(), *grid_rejection.abort_histories())
 
 
 @cache
@@ -1367,7 +1367,8 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError(f"invalid GridFS equality program in {plan.name}")
         if layer == "client" and (plan.name.startswith(grid_rejection.PREFIX) or any(
                 "client.grid_validator" in s.rules or "client.grid_orphans" in s.rules for s in plan.steps)):
-            if plan not in rejected_grid_uploads():
+            from mongo80.terms import same_pattern
+            if not any(p.name == plan.name and same_pattern(plan, p) for p in rejected_grid_uploads()):
                 raise ValueError(f"invalid GridFS server rejection in {plan.name}")
         elif layer == "client" and (plan.name.startswith(grid_partial.PREFIX) or any(
                 {"sourcePrefix", "destinationLimit", "firstWrite", "writeOffset", "writeCount"}.intersection(
@@ -2638,6 +2639,8 @@ def _suites():
     file_clients.extend(block_transfers)
     rejected_uploads = list(grid_rejection.histories())
     file_clients.extend(rejected_uploads)
+    copy_aborts = list(grid_rejection.abort_histories())
+    file_clients.extend(copy_aborts)
     clients.extend(file_clients)
     file_ids = list(stable_client.ordinary(grid_ids.histories()))
     clients.extend(file_ids)
@@ -3065,6 +3068,7 @@ def _suites():
             grid_partial.SUITE: partial_transfers,
             "grid-blocks": block_transfers,
             grid_rejection.SUITE: rejected_uploads,
+            "grid-abort": copy_aborts,
             "grid-retries": retry_downloads,
             "grid-ids": file_ids,
             "node-admin": [*admin_actions, *admin_clients],

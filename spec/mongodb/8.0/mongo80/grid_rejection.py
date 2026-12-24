@@ -3,7 +3,7 @@
 from dataclasses import dataclass, replace
 
 from . import estimated, grid_copy, grid_partial, grid_removal, stable_client
-from .client import ClientHistory, event
+from .client import ClientHistory, ComparedCall, event
 from .grid_client import chunk_delete, exact, record
 from .gridfs import File, oid
 from .terms import Binary, Bind, Contains, Kind, Long, Number, Ref, ok, require
@@ -90,12 +90,20 @@ def program(length, index, *, caller):
     else:
         direct(owner, file, index, commands, {"chunkSizeBytes": file.size, "metadata": file.metadata})
 
+    return inspect_failure(owner, file, index, rows)
+
+
+def inspect_failure(owner, file, index, rows, *, public=None):
     owner.download(file, missing=True)
     selector = exact("files_id", file)
     opts = {"sort": {"n": 1}}
     find = {"find": owner.chunks, "filter": selector, **opts}
-    owner.call("collection_find_with_opts", "orphans", [find], collection=owner.chunks,
+    rule = "orphans" if public is None else "abort_rows"
+    owner.call("collection_find_with_opts", rule, [find], collection=owner.chunks,
                filter=selector, opts=opts, result={"rows": rows})
+    if public is not None:
+        expected = Contains({"success": True, "rows": public}, ("error",))
+        owner.calls[-1] = ComparedCall.alongside(owner.calls[-1], "client.grid_preserve_prefix", expected)
     owner.download(CONTROL)
     # Only the application decides to remove the orphans, after inspection.
     policy(owner, file, index, reset=True)
@@ -113,6 +121,47 @@ def histories():
     calls = [program(n, k, caller=c) for n, k in closing for c in (False, True)]
     calls.extend(program(513, k, caller=False) for k in (0, 1, 3))
     return tuple(stable_client.ordinary(calls))
+
+
+# Cover the first and second source reads, an exact multiple, a
+# partial final read and two rejected flushes after EOF.
+COPY_ERRORS = ((512, 3), (513, 0), (513, 1), (513, 3), (513, 4),
+               (777, 4), (1024, 7), (1025, 3), (1025, 4), (1025, 7), (1025, 8))
+
+
+def copy_error(length, index):
+    require(type(length) is type(index) is int and (length, index) in COPY_ERRORS, "bounded copy rejection")
+    file = grid_partial.sample(length)
+    owner = grid_copy.Copy(f"grid_reject_abort_{length}_{index}")
+    owner.upload(CONTROL)
+    policy(owner, file, index)
+    owner.open_file(data=file.data)
+    attempts_sent, prefix = attempts(owner, file, index)
+    during = (index + 1) * file.size <= length
+    sequence = [*attempts_sent, chunk_delete(owner.chunks, file)] if during else attempts_sent
+    opts = {"chunkSizeBytes": file.size, "metadata": file.metadata}
+    owner.call("gridfs_bucket_upload_from_stream_with_id", "live_abort", sequence,
+               id=file.id, filename=file.filename, opts=opts, success=False, result={"error": ERROR},
+               absent=("id",))
+
+    # Use no bindings from the release predicate in the public comparison.
+    parts = file.chunks()
+    docs = [{"_id": Kind.OBJECT_ID, **part} for part in parts[:index + 1]]
+    allowed = [event({"insert": owner.chunks, "documents": [Contains(doc)]}) for doc in docs]
+    expected = Contains({"success": False, "error": ERROR, "events": allowed}, ("id",))
+    owner.calls[-1] = ComparedCall.alongside(owner.calls[-1], "client.grid_no_delete", expected)
+
+    block = (index * file.size) // 512
+    consumed = min(length, (block + 1) * 512)
+    next_byte = file.data[consumed:consumed + 1]
+    owner.call("stream_read", "copy_position", callerFile=True, size=1,
+               result={"count": Long(len(next_byte)), "data": Binary(next_byte)})
+    owner.release()
+    return inspect_failure(owner, file, index, [] if during else prefix, public=docs[:-1])
+
+
+def abort_histories():
+    return tuple(stable_client.ordinary(copy_error(*case) for case in COPY_ERRORS))
 
 
 # The public cases reject an extra deletion. The 2.6.1 programs require

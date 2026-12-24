@@ -8196,6 +8196,30 @@ An independent control rejects the one-byte tail during close.
 Correlate the generated IDs in the document sequences and callbacks.
 These programs carry only client evidence.
 
+In the `grid-abort` deployment cases, use a real caller file and
+reject one numbered chunk in a collection validator. The 2.6.1 helper
+reads 512 bytes at a time into 128-byte chunks. A failed full chunk
+`n` consumes through byte offset `min(length, 512 × (1 + floor(n/4)))`,
+exclusive. Require the next byte or EOF from the caller's still-open
+descriptor. A final partial chunk fails at close, after EOF.
+
+Check the command stream and persisted state separately.
+
+* The [GridFS rule](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/gridfs/gridfs-spec.md#L556-L572)
+  requires the failed insert to end the command sequence. The stored
+  chunks must be exactly the acknowledged prefix until application
+  cleanup.
+* For a full chunk, the pinned driver instead sends one file-scoped
+  delete after the insert and must leave no chunks. For a partial
+  chunk at close require no delete and retain every preceding id and
+  byte. Preserve error 121 in both paths. When the first insert fails,
+  both state predictions are empty. The operation sequence still
+  distinguishes them.
+
+Only after both observations may the caller remove surviving chunks.
+Check the exact count, retry the same id successfully and read the
+unrelated control file on either side of cleanup.
+
 ### Metadata retries and file revisions
 
 The [download model](mongo80/grid_retries.py) covers the pinned

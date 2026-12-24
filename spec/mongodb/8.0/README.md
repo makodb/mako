@@ -898,6 +898,8 @@ against real stored data, including an independent full read.
 Use `run memory --suite grid-rejection` to [reject inserts with a validator](interface.md#rejected-gridfs-inserts)
 and verify surviving chunks. Use `driver-model --offline --suite grid-reject`
 for the copy loop's error handling on a private peer.
+Use `run mongodb --suite grid-abort --offline` for the same distinction
+on persisted uploads, including the caller's position and chunk counts.
 
 Use `driver-model --offline --suite error-api` for the
 [legacy and current write error domains](interface.md#error-api-selection)
@@ -1276,6 +1278,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite gri
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite grid-partial --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run mongodb --suite grid-blocks --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite grid-rejection --offline
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run mongodb --suite grid-abort --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite grid-ids --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite grid-retries --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite node-admin --offline

@@ -9319,6 +9319,18 @@ complete stored bytes. The existing I/O error suite passed 211/211.
 The private peer still passed 4/7 with the same three public
 failures. These losses occur at the caller's stream.
 
+**A rejected GridFS chunk and the fate of prior writes**
+(`9ade758e905f95d8`, 6,421 histories, 3,514 rules, 2,008 documents).
+All 2,375 offline tests passed. The 11 new caller-file histories
+passed 550/550 release steps on MongoDB 8.0.38 and libmongoc 2.6.1.
+Nine full chunk failures caused one extra delete each. Eight lost
+a nonempty prefix. A first-insert failure also sent a delete, though
+the empty state agreed. Two close-time failures preserved the prefix
+without a delete. These account for 5/22 matched public checks. All
+error codes, source positions, control files and retries agreed.
+Existing rejection controls passed 638/638 and the private peer
+passed 4/7 with three unexpected deletes.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

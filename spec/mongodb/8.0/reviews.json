@@ -238,6 +238,20 @@
       "related": [
         "client.grid_copy_blocks"
       ]
+    },
+    "client.grid_no_delete": {
+      "kind": "driver",
+      "reason": "The public specification distinguishes insert rejection from an aborted source. The pinned helper invokes abort inside its copy loop but preserves orphaned chunks on close. Check the command sequence independently from the stored rows.",
+      "related": [
+        "client.grid_live_abort"
+      ]
+    },
+    "client.grid_preserve_prefix": {
+      "kind": "driver",
+      "reason": "Without further writes, accepted chunks should survive an insert error. The 2.6.1 abort path deletes only the failed file's chunks. A first-insert rejection can satisfy the state predicate despite a forbidden delete. A final short chunk rejected during close is an independent control.",
+      "related": [
+        "client.grid_abort_rows"
+      ]
     }
   },
   "decisions": {

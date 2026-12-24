@@ -102,3 +102,72 @@ class ServerRejectionTests(unittest.TestCase):
         bad = replace(plan, steps=tuple(s for s in plan.steps if "client.grid_orphans" not in s.rules))
         with self.assertRaisesRegex(ValueError, "GridFS server rejection"):
             contract.validate([bad], contract.rulebook(), "client")
+
+
+class CopyAbortTests(unittest.TestCase):
+    def test_commands_and_rows_are_independent_evidence(self):
+        plans = contract.compile_plans("grid-abort")
+        self.assertEqual(len(plans), len(model.COPY_ERRORS))
+        for plan in plans:
+            self.assertEqual(len(list(driver.inputs(plan))), len(plan.steps))
+            length, index = map(int, plan.name.rsplit("_", 2)[-2:])
+            file = model.grid_partial.sample(length)
+            during = index < length // file.size
+            reject, = selected(plan, "live_abort")
+            query, = selected(plan, "abort_rows")
+            cleanup, = selected(plan, "orphan_cleanup")
+            self.assertEqual(reject.review.rule, "client.grid_no_delete")
+            self.assertEqual(query.review.rule, "client.grid_preserve_prefix")
+            events = reject.expect.fields["events"]
+            self.assertEqual([e["name"] for e in events],
+                             ["insert"] * (index + 1) + (["delete"] if during else []))
+            ids = [gridfs.oid(i + 10) for i in range(index + 1)]
+            rows = [{"_id": key, **part} for key, part in zip(ids, file.chunks())]
+            calls = [{"name": "insert", "database": "contract",
+                      "command": {"insert": query.request["collection"], "documents": [row]}} for row in rows]
+            error = {"server": True, "code": Long(121), "message": "rejected",
+                     "streamSocket": False, "writeConcern": False}
+            actual = {"events": calls, "success": False, "error": error}
+            check(reject.review.expect, actual, {})
+            if during:
+                with self.assertRaises(Violation):
+                    check(reject.expect, actual, {})
+                deletion = events[-1]["command"].fields
+                selector, = deletion["deletes"]
+                self.assertEqual(selector.fields, {"q": {"files_id": {"$eq": file.id}}, "limit": 0})
+                calls.append({"name": "delete", "database": "contract",
+                              "command": {"delete": query.request["collection"], "deletes": [selector.fields]}})
+                with self.assertRaises(Violation):
+                    check(reject.review.expect, actual, {})
+            env = {}
+            check(reject.expect, actual, env)
+            with self.assertRaises(Violation):
+                check(reject.expect, dict(actual, error=dict(error, code=Long(123))), {})
+            prefix = rows[:-1]
+            check(query.review.expect, {"success": True, "rows": prefix}, {})
+            stored = [] if during else prefix
+            check(query.expect.fields["rows"], stored, env)
+            check(cleanup.expect.fields["reply"], {"deletedCount": len(stored)}, {})
+            if prefix and during:
+                with self.assertRaises(Violation):
+                    check(query.review.expect, {"success": True, "rows": []}, {})
+                with self.assertRaises(Violation):
+                    check(query.expect.fields["rows"], prefix, env)
+            if prefix and not during:
+                with self.assertRaises(Violation):
+                    check(query.expect.fields["rows"], [{**prefix[0], "_id": ids[-1]}, *prefix[1:]], env)
+
+    def test_source_consumed_in_whole_reads_and_rejects_changed_plan(self):
+        for plan in model.abort_histories():
+            length, index = map(int, plan.name.rsplit("_", 2)[-2:])
+            marker, = selected(plan, "copy_position")
+            next_byte = model.grid_partial.sample(length).data[(index // 4 + 1) * 512:][:1]
+            self.assertEqual(marker.expect.fields["data"], Binary(next_byte))
+            self.assertEqual(marker.expect.fields["count"], Long(len(next_byte)))
+            altered = replace(marker, request={**marker.request, "size": True})
+            bad = replace(plan, steps=tuple(altered if s is marker else s for s in plan.steps))
+            with self.assertRaisesRegex(ValueError, "GridFS server rejection"):
+                contract.validate([bad], contract.rulebook(), "client")
+        for args in ((513, False), (513, -1), (513, 5)):
+            with self.assertRaises(Unsupported):
+                model.copy_error(*args)
