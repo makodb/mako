@@ -10051,6 +10051,24 @@ Both builds of `eb125b3a22e1de71` reproduced 9,501 histories from
 361 MongoDB steps passed across 16 histories in `sync-chaining`,
 including setup. The independent report check found no missing verdicts.
 
+**Read-only commits and router defaults during a pause**
+
+Two three-member histories separate a successful read-only find from
+the subsequent commitment deadline. The initial revision required a
+top-level error. The convenient transaction specification explicitly
+permits code 50 either there or inside writeConcernError. Check the two
+distinct replies, reject mixed errors and code 64, and repeat with a
+new transaction after replication. All 18 previously unchecked recovery
+steps now have passing verdicts.
+
+A fresh router and three-member config shard exercise the same causal
+floor with four read commands and direct primary counters. At
+`af1de146dcda772b` both builds agreed on 9,504 histories with 3,869
+rules and 2,122 source documents. All 2,586 offline tests passed.
+Reconciliation confirmed 413/413 steps for `sync-chaining`, 63/63
+for `routed-lag`, 163/163 for `retry-timeouts` and 50/50 for
+`reshard-recovery`.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

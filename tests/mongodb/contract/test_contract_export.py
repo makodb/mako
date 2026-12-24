@@ -18,7 +18,7 @@ class ExportTests(unittest.TestCase):
         rows = export.verify(export.models(), complete=True)
         suites = ("all", "pool-events", "failpoints", "server-faults", "router-faults",
                   "discovery-faults", "pool-faults", "driver-helpers", "primary-catchup", "record-replication",
-                  "await-commit", "partition-source",
+                  "await-commit", "partition-source", "routed-lag",
                   "member-discovery", "initial-sync", "reshard-recovery", "retry-timeouts", "sync-chaining",
                   "preset-resharding", "authenticated-retries",
                   "authentication-monitoring",

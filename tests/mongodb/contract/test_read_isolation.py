@@ -16,7 +16,8 @@ def cursor(rows, stamp):
 
 class ReadIsolationTests(unittest.TestCase):
     def test_only_complete_private_schedules_can_suspend_voters(self):
-        self.assertEqual(sync_chaining.histories()[-3:], model.histories())
+        plans = [p for p in sync_chaining.histories() if p.name in model.NAMES]
+        self.assertEqual(plans, model.histories())
         for plan in model.histories():
             group = [voters.bootstrap(), plan]
             self.assertTrue(voter_target.chaining_selection(group))

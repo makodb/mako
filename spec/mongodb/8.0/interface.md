@@ -2615,8 +2615,40 @@ times from insert replies and require `S < T < U`.
   cache, disk and cache. Only after release may that voter converge.
   Verify the new revision via both paths on every member.
 
-These schedules cover a stable primary. Routed lag and concurrent
-elections require separate deployment controls.
+#### Read-only transactions during replication lag
+
+On the primary, match the insert's `opTime.ts` and `operationTime`
+at `T`. A majority read outside a transaction with that lower bound
+must expire. Run the [read-only transaction sequence](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/noPassthrough/afterClusterTime_committed_reads.js#L24-L73)
+once with majority and once with snapshot. Start with a sorted find
+at or after `T`. Require both rows even though the new write has
+only a primary acknowledgment. The read succeeds before the majority
+commit point reaches `T`. A majority commit with a one-second command
+deadline requires MaxTimeMSExpired (50). The [transaction API](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions-convenient-api/transactions-convenient-api.md#L264-L271)
+allows a command error with `ok: 0` or a write concern error with
+`ok: 1`. Require code 50, its name and a nonempty message in the
+corresponding document. Reject mixed envelopes, item errors and an
+ordinary write concern timeout (64).
+
+After resuming replication, confirm the third row at or after `U`.
+Start another transaction on the same session with a larger int64
+transaction number and the original lower bound `T`. Require all
+three rows, a successful majority commit, a local read on the primary
+and majority reads on each secondary.
+
+#### Read defaults through a router during replication lag
+
+The [routed variant](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/noPassthrough/cwrwc_default_with_after_cluster_time.js#L206-L267)
+uses a fresh three-voter config shard. Verify membership before
+placing the database on the sole shard. Use the router for session
+management, default changes, writes and application reads. Check the
+seed directly on the secondaries. Read concern counters come from
+the shard primary. Pause both secondaries at the write boundary
+and keep the same four commands, causal floor and expected prefixes
+as in the direct session. Verify inherited majority and explicit
+local reads separately, then release the pause and check the original
+lower bound again. These schedules keep the primary stable during the
+pause. Concurrent elections remain a separate deployment question.
 
 #### C sessions during replication lag
 

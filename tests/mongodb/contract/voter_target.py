@@ -10,7 +10,7 @@ import time
 
 from mongo80 import catalog_storage, index_progress, live_quorum, primary_catchup, record_replication, replica, voters
 from mongo80 import await_commit, initial_sync, isolation_client, member_discovery, sync_chaining
-from mongo80 import partition_source
+from mongo80 import partition_source, routed_isolation
 from mongo80 import reshard_recovery as recovery
 from mongo80 import retry_timeouts as deadlines
 from mongo80.terms import Step, Violation, check, ok, same_pattern
@@ -83,6 +83,15 @@ def recovery_selection(group):
     return True
 
 
+def routed_lag_selection(group):
+    if not any(p.name == routed_isolation.NAME or any(isinstance(s, routed_isolation.Controlled)
+                                                     for s in p.steps) for p in group):
+        return False
+    if not same_pattern(list(group), [routed_isolation.history()]):
+        raise ValueError("unexpected router replication fixture")
+    return True
+
+
 def timeout_selection(group):
     if not any(p.name == deadlines.NAME or any(type(s) is deadlines.Operation for s in p.steps) for p in group):
         return False
@@ -119,6 +128,8 @@ def deployment(target, binary, data, group):
         return AwaitGroup(target, binary, data)
     if timeout_selection(group):
         return TimeoutGroup(target, binary, data)
+    if routed_lag_selection(group):
+        return RoutedLagGroup(target, binary, data)
     if recovery_selection(group):
         return RecoveryGroup(target, binary, data)
     if sync_selection(group):
@@ -497,6 +508,8 @@ class AwaitGroup(Group):
 
 class TimeoutGroup(Group):
     controlled_members = (0, 1, 2)
+    program = staticmethod(deadlines.history)
+    control = deadlines.Operation
 
     def __init__(self, target, binary, data):
         if target != "mongodb":
@@ -504,7 +517,7 @@ class TimeoutGroup(Group):
         super().__init__(target, binary, data)
         self.paused = set()
         self.shortened = set()
-        self.allowed = tuple(s for s in deadlines.history().steps if getattr(s, "before", ()))
+        self.allowed = tuple(s for s in self.program().steps if type(s) is self.control and s.before)
 
     def fixture(self, item):
         if self.roles is None or item.via not in ("left", "right"):
@@ -526,11 +539,13 @@ class TimeoutGroup(Group):
                 state.remove(item.via)
 
     def select(self, step, env):
-        if type(step) is deadlines.Operation and step.before:
+        if type(step) is self.control and step.before:
             if not any(same_pattern(step, allowed) for allowed in self.allowed):
                 raise ValueError("unrecognized write concern controls")
             for item in step.before:
                 self.fixture(item)
+        if self.config_server and step.via == "router":
+            return config_router(self)
         return super().select(step, env)
 
     def close(self):
@@ -544,6 +559,35 @@ class TimeoutGroup(Group):
                         # A failed observation cannot leave an owned
                         # process running with replication disabled.
                         pass
+        finally:
+            super().close()
+
+
+def config_router(group):
+    if not group.config_server or group.roles is None:
+        raise ValueError("router requires an initialized config replica set")
+    if group.router is None:
+        i = group.roles["primary"]
+        seed = targets.Endpoint(group.nodes[i], group.ports[i])
+        manager = targets.mongos(group.binary.with_name("mongos"), group.data, seed)
+        group.router = group.stack.enter_context(manager)
+    return group.router
+
+
+class RoutedLagGroup(TimeoutGroup):
+    config_server = True
+    controlled_members = ()
+    program = staticmethod(routed_isolation.history)
+    control = routed_isolation.Controlled
+
+    def __init__(self, target, binary, data):
+        super().__init__(target, binary, data)
+        self.router = None
+        self.stack = ExitStack()
+
+    def close(self):
+        try:
+            self.stack.close()
         finally:
             super().close()
 
@@ -587,14 +631,7 @@ class RecoveryGroup(Group):
             if "recover.elect" in step.rules:
                 self.exclusions[step.via] = time.monotonic() + step.request[step.command]
             return super().select(step, env)
-        if self.roles is None:
-            raise ValueError("router requires an initialized config replica set")
-        if self.router is None:
-            i = self.roles["primary"]
-            seed = targets.Endpoint(self.nodes[i], self.ports[i])
-            manager = targets.mongos(self.binary.with_name("mongos"), self.data, seed)
-            self.router = self.stack.enter_context(manager)
-        return self.router
+        return config_router(self)
 
     def close(self):
         try:

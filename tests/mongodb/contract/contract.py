@@ -122,7 +122,7 @@ from mongo80 import await_commit, initial_sync, member_discovery, replica_option
 from mongo80 import forced_stepdown, partition_source, reshard_recovery, retry_timeouts, sync_chaining
 from mongo80 import index_progress, isolation_client
 from mongo80 import admission, concern_options, concern_rejections, operational_options, oplog_replay
-from mongo80 import named_concerns, routed_concerns
+from mongo80 import named_concerns, routed_concerns, routed_isolation
 from mongo80 import collection_guards
 from mongo80 import analysis_command, shard_analysis
 from mongo80 import address_rules
@@ -183,7 +183,7 @@ import operator_usage
 
 
 VOTER_CONTROLS = (primary_catchup, record_replication, member_discovery, initial_sync, reshard_recovery,
-                  retry_timeouts, sync_chaining, await_commit, partition_source)
+                  retry_timeouts, sync_chaining, await_commit, partition_source, routed_isolation)
 PRIVATE_SUITES = (*(m.SUITE for m in VOTER_CONTROLS), resharding_fields.CONTROL,
                   balanced.SUITE, balanced_logs.SUITE, key_vault.SUITE, oidc.SUITE, queryable.SUITE)
 OBSERVER_SUITES = (auth_retries.SUITE, auth_monitor.SUITE, lb_programs.SUITE)

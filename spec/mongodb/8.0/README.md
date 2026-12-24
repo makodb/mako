@@ -1653,7 +1653,7 @@ commands are included in the field inventory. The default deployment
 selection excludes this fixture.
 
 The [chaining suite](interface.md#secondary-to-secondary-replication)
-uses a fresh group for each of eight histories. Select
+uses a fresh group for each of ten histories. Select
 `run mongodb --offline --suite sync-chaining` explicitly. The
 override and disabled-request cases share an initial sequence.
 Each required switch to a secondary uses a prior read showing that the
@@ -1668,6 +1668,14 @@ run one history with its own setup.
 Select `--case driver-lag_causal` or `--case driver-lag_noncausal`
 for the [monitored C sessions](interface.md#c-sessions-during-replication-lag).
 Each case runs in one C process from setup through final readback.
+The [read-only transactions](interface.md#read-only-transactions-during-replication-lag)
+run as `--case voter_committed_majority` and
+`--case voter_committed_snapshot`. Both check a successful read
+and a commit deadline, followed by a new transaction after recovery.
+
+Use `--suite routed-lag` to check the [router's read defaults](interface.md#read-defaults-through-a-router-during-replication-lag)
+on a three-member config shard. It requires both server binaries and
+isolates replication controls from other router selections.
 
 Use `--suite partition-source` for two fresh three-member sets.
 Two private loopback relays separate the primary from one passive

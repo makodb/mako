@@ -29,7 +29,7 @@ from mongo80 import await_commit, isolation_client, participant_lookup, partitio
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
 from mongo80 import driver_helpers, index_cleanup, retention, transfer_handoff, transfer_restart
 from mongo80 import api_exclusions, cursor_outage_client, forced_stepdown, initial_sync, oplog
-from mongo80 import named_concerns, reshard_recovery, retry_timeouts, routed_concerns, shard_transactions
+from mongo80 import named_concerns, reshard_recovery, retry_timeouts, routed_concerns, routed_isolation, shard_transactions
 from mongo80 import maintenance, numeric_fold_cases, place_cases, session_store, stable_client, sync_chaining, voters
 from mongo80 import text_cases
 from mongo80.client import ClientHistory, ComparedCall, PublishedCall
@@ -67,7 +67,7 @@ def selected(suite, case):
     if not plans:
         raise ValueError(f"no such history {case}")
     if suite in (member_discovery.SUITE, initial_sync.SUITE, reshard_recovery.SUITE, retry_timeouts.SUITE,
-                 await_commit.SUITE, partition_source.SUITE):
+                 await_commit.SUITE, partition_source.SUITE, routed_isolation.SUITE):
         # Each has its own topology and initialization.
         return plans
     for model in (server_faults, server_routers):
@@ -934,7 +934,8 @@ def deployment_groups(plans):
             if (voter_target.await_selection(group)
                     or voter_target.discovery_selection(group)
                     or voter_target.sync_selection(group)
-                    or voter_target.recovery_selection(group) or voter_target.timeout_selection(group)):
+                    or voter_target.recovery_selection(group) or voter_target.timeout_selection(group)
+                    or voter_target.routed_lag_selection(group)):
                 yield profile, group
                 continue
             if group[0].name != replica.VOTER_INIT:
@@ -1339,7 +1340,8 @@ def run(args):
         if args.target != "mongodb":
             binary = targets.freeze_executable(binary, Path(tools))
         report["binarySHA256"] = targets.binary_id(binary)
-        if any(plan.profile in server_routers.ROUTED or plan.name == reshard_recovery.NAME for plan in plans):
+        if any(plan.profile in server_routers.ROUTED or plan.name in (reshard_recovery.NAME, routed_isolation.NAME)
+               for plan in plans):
             router = targets.mongodb_binary(args.offline, "mongos") if args.target == "mongodb" else binary
             report["routerBinarySHA256"] = targets.binary_id(router)
         if any(type(h) in (pool_events.Program, driver_helpers.Program) for h in plans):

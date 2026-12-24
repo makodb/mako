@@ -242,7 +242,7 @@ def command_line():
                                           "ttl-removal",
                                           "series-routing",
                                           "voters",
-                                          "primary-catchup", "sync-chaining",
+                                          "primary-catchup", "sync-chaining", "routed-lag",
                                           "record-replication",
                                           "await-commit", "partition-source",
                                           "member-discovery", "initial-sync", "reshard-recovery", "retry-timeouts",

@@ -38,7 +38,8 @@ def route(step):
     return voters.MemberStep(**vars(step), via="router")
 
 
-def bootstrap():
+def bootstrap(*, active="recover.active"):
+    require(active in ("recover.active", "isolation.route_active"), "purpose of the sole config shard")
     first, *others = voters.bootstrap().steps
     cfg = {**first.request["replSetInitiate"], "configsvr": True}
     yield replace(first, request={"replSetInitiate": cfg, "$db": "admin"}, rules=(*first.rules, "recover.config"))
@@ -52,7 +53,7 @@ def bootstrap():
     yield route(routing.listing(False))
     yield route(routing.admin("route.transition", {"transitionFromDedicatedConfigServer": 1}, ok()))
     item = Contains({"_id": routing.SHARD, "state": Number(1, True)})
-    yield route(routing.admin("recover.active", {"listShards": 1}, ok(shards=[item])))
+    yield route(routing.admin(active, {"listShards": 1}, ok(shards=[item])))
     yield route(redistribution.toggle(False))
 
 
