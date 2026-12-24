@@ -9296,6 +9296,18 @@ request metadata passed 309/309 primary steps in the repeat.
 The separate discovery probe still disagrees. All 2,368 offline
 checks passed.
 
+**Rotation comments and explicit diagnostics**
+(`9e3068d04c362dde`, 6,390 histories, 3,507 rules, 2,008 documents).
+All 2,371 offline checks passed. Community 8.0.38 passed all
+48 steps with diagnostic logging enabled. Each marker was preserved
+in the rotation command record in the new file and in the correct
+position in the global log. Untagged controls omitted the marker
+even after a tagged find. The default rotation suite still passed
+11/15 with four missing markers and no unexamined steps. Both log
+reports reconciled independently. Settings passed 178/178 with
+eight separate public disagreements. Command logging gives evidence
+for the option under the explicit settings only.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

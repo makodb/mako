@@ -46,3 +46,11 @@ def prepare(deployment, step):
             raise Violation("expected a single active file for external rotation")
         (deployment.data / rotation.ACTIVE).rename(deployment.data / rotation.ARCHIVE)
     return before
+
+
+def after(deployment, step, connection):
+    if {"log.preview", "log.diagnostic"}.intersection(step.rules):
+        # A round trip on the same socket places the file read after the
+        # operation's completion logging. This barrier earns no credit.
+        wire.exchange(connection, 1001, rotation.readiness(), {})
+    return capture(deployment)

@@ -1417,9 +1417,10 @@ def validate(plans, rules, layer="wire"):
             if not any(same_pattern(plan, expected) for expected in allowed):
                 raise ValueError("unexpected audit precondition")
         if plan.profile in rotation.MODES or any(s.command == "logRotate" for s in plan.steps):
-            allowed = ((*rotation.histories(), operational_options.rotate()) if layer == "wire" else
+            from mongo80.terms import same_pattern
+            allowed = ((*rotation.histories(), *rotation.diagnostics(), operational_options.rotate()) if layer == "wire" else
                        tuple(stable_client.ordinary([rotation.client()])))
-            if plan not in allowed:
+            if not any(p.name == plan.name and same_pattern(plan, p) for p in allowed):
                 raise ValueError("unexpected private log rotation")
         if any("script.disabled" in s.rules or "client.no_script" in s.rules for s in plan.steps) and (
                 plan.profile != scripting_cases.DISABLED):
@@ -2284,6 +2285,8 @@ def _suites():
     plans.extend(admin_actions)
     rotations = rotation.histories()
     plans.extend(rotations)
+    rotation_diagnostics = rotation.diagnostics()
+    plans.extend(rotation_diagnostics)
     reloads = certificates.histories()
     plans.extend(reloads)
     shutdowns = lifecycle.histories()
@@ -3060,6 +3063,7 @@ def _suites():
             "grid-ids": file_ids,
             "node-admin": [*admin_actions, *admin_clients],
             "log-rotation": [*rotations, *rotation_clients],
+            "log-diagnostics": list(rotation_diagnostics),
             "certificates": [*reloads, *cert_clients],
             "shutdown": [*shutdowns, clean_restart, shutdown_denied],
             "audit": [*audits, audit_denied],

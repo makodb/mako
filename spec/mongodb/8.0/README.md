@@ -1276,6 +1276,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite gri
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite grid-retries --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite node-admin --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite log-rotation --offline
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite log-diagnostics --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite certificates --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run durable --suite shutdown --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite audit --offline

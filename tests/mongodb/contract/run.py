@@ -278,6 +278,8 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
         # the same destination is valid from either possible owner.
         return index in (3, 4) and same_pattern(plan, api_exclusions.primary())
     if plan.profile in rotation.MODES:
+        if {"log.preview", "log.diagnostic"}.intersection(step.rules):
+            return any(p.name == plan.name and same_pattern(plan, p) for p in rotation.diagnostics())
         return ("log.comment" in step.rules and index == len(plan.steps) - 1
                 and any(same_pattern(plan, p) for p in rotation.histories()))
     if "chunk.clear_hashed" in step.rules:
@@ -699,8 +701,8 @@ def execute(target, plans, deployment, report, adapter):
                             stepdown_sent = None
                         if logging:
                             try:
-                                rotation.verify(step, before, log_target.capture(deployment))
-                            except rotation.MissingComment as error:
+                                rotation.verify(step, before, log_target.after(deployment, step, connection))
+                            except rotation.MissingRecord as error:
                                 if not independent_tail(plan, index):
                                     raise
                                 record_failure(target, failures, plan, index, step, error, continued=True)

@@ -150,6 +150,7 @@ def command_line():
                                           "grid-streams", "grid-partial", "grid-rejection",
                                           "node-admin",
                                           "log-rotation",
+                                          "log-diagnostics",
                                           "certificates",
                                           "shutdown",
                                           "audit",

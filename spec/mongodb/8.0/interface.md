@@ -9314,6 +9314,35 @@ active file. No log content leaves the adapter. Audit destinations,
 signals, concurrent rotation, startup collisions and file errors are
 outside these histories.
 
+### Command diagnostics across rotation
+
+Use independent deployments for the [diagnostic logging](https://www.mongodb.com/docs/v8.0/reference/command/profile/)
+cases. Keep the profiler disabled, set the threshold to −1 ms with full
+sampling and read the settings back. This follows the pinned release's
+[logging tests](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/noPassthrough/log_format_slowms_samplerate_loglevel.js).
+Run these checks in each file mode for both selectors, with and without a
+rotation comment.
+
+* A `find` on an absent collection must close empty. Require one fresh
+  [structured command record](https://www.mongodb.com/docs/v8.0/reference/log-messages/)
+  in the original file. Use the same tag containing a quoted string and a
+  non-ASCII character as the tagged rotation.
+* Match one slow operation (identifier 51803) for the rotation in the
+  new file and none in the archived tail. Check the first command key,
+  selector type and value, database, and exact comment or its absence.
+  A nested command, another operation with the same tag or a duplicate
+  record cannot satisfy this requirement.
+* After activity on a new connection, require both commands in order
+  from the [global log](https://www.mongodb.com/docs/v8.0/reference/command/getLog/).
+  The archive must remain unchanged. File and buffer checks have separate
+  verdicts. A missing record leaves the remaining independent observations
+  valid only after the file and reply checks have passed.
+
+Use an uncredited ping on the same connection before sampling each
+command's file output. This puts the observation after command completion.
+These cases test the command details emitted under explicit diagnostic
+settings. They give no credit to the default `log.comment` requirement.
+
 ## Version and outgoing connections
 
 The [node administration model](mongo80/node_admin.py) assumes an

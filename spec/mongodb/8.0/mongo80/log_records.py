@@ -41,3 +41,42 @@ def concern_entries(lines, name, comment):
         if (type(command) is dict and next(iter(command), None) == name
                 and command.get("comment") == comment and "writeConcern" in attrs):
             yield attrs
+
+
+def _fields(pairs):
+    item = dict(pairs)
+    if len(item) != len(pairs):
+        raise ValueError("duplicate log field")
+    return item
+
+
+def diagnostic_commands(lines, expected):
+    """Match the entire ordered find / logRotate sequence on a private process."""
+    matched = 0
+    for line in lines:
+        try:
+            record = loads(line, object_pairs_hook=_fields)
+        except (ValueError, RecursionError):
+            return False
+        if not valid_fields(record):
+            return False
+        if record["id"] != 51803:
+            continue
+        attrs = record.get("attr")
+        command = attrs.get("command") if type(attrs) is dict else None
+        if type(command) is not dict:
+            return False
+        name = next(iter(command), None)
+        if name not in ("find", "logRotate"):
+            if "find" in command or "logRotate" in command:
+                return False
+            continue
+        if (record["msg"] != "Slow query" or record["c"] != "COMMAND" or matched >= len(expected)
+                or set(command).issuperset({"find", "logRotate"})):
+            return False
+        request = expected[matched]
+        if (name != next(iter(request)) or ("comment" in command) != ("comment" in request)
+                or any(type(command.get(k)) is not type(v) or command.get(k) != v for k, v in request.items())):
+            return False
+        matched += 1
+    return matched == len(expected)

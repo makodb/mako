@@ -5,7 +5,7 @@ from enum import Enum
 from math import isfinite, isnan
 from typing import Any
 
-from .log_records import concern_entries, valid_record
+from .log_records import concern_entries, diagnostic_commands, valid_record
 
 
 class Unsupported(ValueError):
@@ -730,6 +730,12 @@ class LogEntries:
 
 
 @dataclass(frozen=True)
+class RotationEntries:
+    total: Ref
+    commands: tuple[dict, dict]
+
+
+@dataclass(frozen=True)
 class Labels:
     """An open set of string labels with mandatory and forbidden members."""
     required: tuple[str, ...]
@@ -1353,6 +1359,11 @@ def _match(pattern, value, env, path):
             _match(Contains(pattern.effective, ("errCode",)), matching[0], {}, path)
         except Violation:
             raise Violation(f"{path} incorrect concern or provenance for {pattern.command}") from None
+        return
+    elif type(pattern) is RotationEntries:
+        _match(LogEntries(pattern.total), value, env, path)
+        if not diagnostic_commands(value, pattern.commands):
+            raise Violation(f"{path} expected the ordered diagnostic operations across rotation")
         return
     elif type(pattern) is LogEntries:
         total = resolve(pattern.total, env)
