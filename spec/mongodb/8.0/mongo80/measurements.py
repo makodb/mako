@@ -19,8 +19,9 @@ def valid(options):
     fields = options["timeseries"]
     require(set(fields) <= {*META, "granularity", *CUSTOM}, "time series fields")
     stamp = fields.get("timeField")
-    if (type(stamp) is not str or not stamp or options.get("capped")
+    if (type(stamp) is not str or not stamp or "." in stamp or options.get("capped")
             or ("metaField" in fields and (type(fields["metaField"]) is not str
+                                           or "." in fields["metaField"]
                                            or fields["metaField"] in ("_id", stamp)))):
         return False
     if set(fields).intersection(CUSTOM):

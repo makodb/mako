@@ -11118,6 +11118,17 @@ an empty role or an empty database. All four readbacks matched.
 Keep the grammar prediction separate from the published no-op
 case involving a missing role.
 
+**View sources, measurement names and nested engine options**
+(`29790d5492362ba1`, 11,517 histories, 4,239 rules, 2,156 documents).
+The audit now describes named constraints and follows custom
+parsers under array and variant branches. It reports 420 remaining
+unmodeled occurrences. Check the stored source and a filtered view,
+absence of both time-series namespaces, error 72 for dotted or
+equal time and metadata names, and the WiredTiger options envelope.
+Require a one-field correction and exact catalog readback on both
+paths. All 108 focused MongoDB 8.0.38 steps and all 2,923 offline
+tests passed.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

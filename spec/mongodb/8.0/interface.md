@@ -11217,6 +11217,14 @@ concurrent readers and comment visibility in logs need separate checks.
 
 ## Engine configuration declarations
 
+For [index defaults](mongo80/catalog_names.py), compare a string
+directly under `wiredTiger` with an options document containing
+that string under `configString`. Require rejection followed by an
+empty catalog result for the string and require the repaired setting
+in the collection options. This test checks the
+[document structure](https://www.mongodb.com/docs/v8.0/reference/command/create/#specify-storage-engine-options)
+independently of compression behavior.
+
 The [engine option model](mongo80/engine_options.py) covers the
 [documented compressor example](https://www.mongodb.com/docs/v8.0/reference/method/db.createCollection/)
 on the public request and catalog interfaces. Preserve the submitted
@@ -11318,6 +11326,16 @@ helpers. The expected version must be a BSON integer. The examples
 leave the specific number unspecified.
 
 ## Time series collections
+
+[Single-setting controls](mongo80/catalog_names.py) distinguish
+the name of one top-level field from a comparison across fields.
+The [release tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/timeseries/timeseries_create.js#L178-L185)
+require error 72 for a dotted time or metadata name and for a
+metadata name equal to the time name. The
+[metadata restriction](https://www.mongodb.com/docs/v8.0/reference/command/create/#time-series-options)
+also excludes `_id`. After each failed create, list both the
+logical name and its `system.buckets.` name and require no entries.
+Repair the field, create the series and read the stored options.
 
 The [measurement model](mongo80/measurements.py) tracks a declaration
 and a sequence of documents. It preserves multiplicity, including
@@ -12069,6 +12087,16 @@ object and array enum equality, full error trees, broader regular
 expressions and non-simple collation remain open.
 
 ### Standard views
+
+On [creation or modification](mongo80/catalog_names.py), require
+a nonempty source name. The
+[create declaration](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/commands/create.idl#L125-L132)
+and [collMod declaration](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/coll_mod.idl#L141-L148)
+name the same validator. An empty source leaves the new name absent
+or preserves the existing view. For modification, verify the old
+catalog entry and matching document. Then supply a different local
+source, retain the filter and require the new definition, no matching
+rows and both original source collections unchanged.
 
 The [view catalog](mongo80/views.py) stores a source name, a pipeline
 and a comparison setting for each view. On a read, resolve an acyclic

@@ -222,8 +222,8 @@ def markdown(report):
     bson = release["bsonInputs"]
     yield ""
     yield (f"The release type audit covers {bson['paths']} command and generic paths. "
-           f"It checks {bson['checked']:,} values against declared BSON forms, enum literals and numeric bounds. "
-           f"Another {bson['custom']:,} values encounter a custom parser or validator and "
+           f"It checks {bson['checked']:,} values against declared BSON forms, enum literals, bounds and "
+           f"sourced value constraints. It leaves {bson.get('custom', 0):,} values for unmodeled forms and "
            f"{bson['ignored']:,} are explicitly ignored at this layer. "
            "These are value counts, including nested members and repeated uses.")
     yield (f"Of {bson['outside']} values outside the declaration, {bson['rejected']} occur in requests requiring "
@@ -231,7 +231,8 @@ def markdown(report):
            f"A second declaration and an independent rejection check cover {bson['alternate']} other occurrences. "
            "An expected command error need not have been caused by a particular field. "
            f"See the domain entry for each path in `coverage --details`. Its `customParsers` table gives "
-           f"the checked forms and sources for {len(release['customParsers'])} additional BSON serializers.")
+           f"the checked forms and sources for {len(release['customParsers'])} additional BSON serializers. "
+           f"The `customValidators` table gives {len(release['customValidators'])} named constraints.")
     yield (f"Of the paths without a primary type rejection, {bson.get('boundary.allTypes', 0)} "
            "accept any BSON type and have a positive prediction for each of the 21 type tags, "
            f"{bson.get('boundary.ignored', 0)} are ignored by the declaration and "

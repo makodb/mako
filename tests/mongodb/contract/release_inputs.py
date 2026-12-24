@@ -7,6 +7,17 @@ from mongo80.terms import Bind, BsonLimit, Code, fail, same_pattern
 import matrix
 
 
+def parsers(expr):
+    if type(expr) is dict:
+        if "array" in expr:
+            yield from parsers(expr["array"])
+        else:
+            for branch in expr["variant"]:
+                yield from parsers(branch)
+    elif expr in forms.PARSERS:
+        yield expr
+
+
 def occurrences(doc, path):
     key, _, rest = path.partition(".")
     name = key.removesuffix("[]")
@@ -94,10 +105,8 @@ class RequestAudit:
         self.totals["paths"] += 1
         self.totals["pathsWithRejection"] += bool(rejected)
         result = {"values": dict(sorted(counts.items()))}
-        parsers = sorted({f["type"] for f in variants if isinstance(f["type"], str)
-                          and f["type"] in forms.PARSERS})
-        if parsers:
-            result["parsers"] = parsers
+        if shapes := {name for f in variants for name in parsers(f["type"])}:
+            result["parsers"] = sorted(shapes)
         callbacks = {f["validator"]["callback"] for f in variants if "callback" in f.get("validator", {})}
         if modeled := callbacks.intersection(forms.CALLBACKS):
             result["callbacks"] = sorted(modeled)

@@ -1609,6 +1609,7 @@
 {"source": "release/jstests/core/resume_query_from_non_existent_record.js", "lines": 245}
 {"source": "release/jstests/core/startup_log.js", "lines": 113}
 {"source": "release/jstests/core/timeseries/libs/timeseries.js", "lines": 313}
+{"source": "release/jstests/core/timeseries/timeseries_create.js", "lines": 292}
 {"source": "release/jstests/core/timeseries/timeseries_find_and_modify_remove.js", "lines": 223}
 {"source": "release/jstests/core/timeseries/timeseries_index_spec.js", "lines": 144}
 {"source": "release/jstests/core/timeseries/timeseries_metric_index_ascending_descending.js", "lines": 159}

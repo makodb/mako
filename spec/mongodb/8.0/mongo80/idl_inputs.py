@@ -127,7 +127,7 @@ def domain(field, value, types, scope):
     for name, arg in field.get("validator", {}).items():
         if name == "callback":
             constraint = CALLBACKS.get(arg)
-            checked = constraint.check(value, scope) if constraint else None
+            checked = constraint.check(value, scope, field.get("name", "")) if constraint else None
             if checked is False:
                 return Form.OUTSIDE
             if checked is None:
