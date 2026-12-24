@@ -112,6 +112,21 @@ class Findings(unittest.TestCase):
         with self.assertRaises(ValueError):
             findings.classify("example", ["other"], {})
 
+    def test_rejected_exchange_can_identify_a_call_without_counting_a_second_failure(self):
+        self.local["calls"].update(unattributed=0, peerInterrupted=1)
+        peer = self.local["failures"][1]
+        with self.assertRaisesRegex(ValueError, "peer call"):
+            findings.collect(self.report, self.files)
+        peer["peerCalls"] = {"call": {"api": "find", "step": 1, "rules": peer["rules"]},
+                             "matchedBefore": 0, "matchedCleanup": 0, "result": "different",
+                             "refusedConnections": 0}
+        index = findings.collect(self.report, self.files)
+        self.assertEqual(index["channels"]["peer"], 1)
+        self.assertIn("Peer rejections interrupted 1", findings.markdown(index, "a" * 40, self.files))
+        peer["peerCalls"]["extra"] = "unexpected"
+        with self.assertRaisesRegex(ValueError, "unbound"):
+            findings.collect(self.report, self.files)
+
     def test_private_peer_is_not_a_call_failure(self):
         self.local["calls"].update(unattributed=0, failed=2)
         with self.assertRaisesRegex(ValueError, "private call"):

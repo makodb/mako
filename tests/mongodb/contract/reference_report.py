@@ -11,6 +11,7 @@ import contract
 import contract_export
 import driver_model
 import driver_tail
+import peer_calls
 from mongo80 import await_commit, maintenance, partition_source, replica
 from mongo80.client import PublishedCall
 import pool_observations
@@ -129,7 +130,7 @@ def driver_summary(plans, report):
             entry = report["cases"][plan.name]
             count = entry.get("checkedCalls")
             require(type(count) is int and count == length
-                    and not {"callMismatch", "peerMismatch", "postFailure"}.intersection(entry),
+                    and not {"callMismatch", "peerMismatch", "postFailure", "peerCalls"}.intersection(entry),
                     "wrong completed driver call count")
             calls["matched"] += length
             continue
@@ -137,6 +138,7 @@ def driver_summary(plans, report):
         require("checkedCalls" not in failure, "driver failure claimed completed calls")
         detail = {"history": plan.name, "rules": failed[plan.name]}
         details.append(detail)
+        require("peerCalls" not in failure or "peerMismatch" in failure, "private calls without a peer failure")
         if "peerMismatch" in failure:
             site = failure["peerMismatch"]
             require("callMismatch" not in failure and report.get("suite") in contract.DRIVER_SUITES
@@ -147,6 +149,14 @@ def driver_summary(plans, report):
             require((phase == "handshake" and prior == 0) or (phase == "request" and 0 <= prior < events)
                     or (phase == "extra" and prior == events), "private peer position outside the script")
             detail["peerMismatch"] = site
+            if "peerCalls" in failure:
+                require("postFailure" not in failure, "unexpected continuation after a peer failure")
+                item = failure["peerCalls"]
+                peer_calls.valid(report["suite"], plan, site, item)
+                calls["matched"] += item["matchedBefore"] + item["matchedCleanup"]
+                calls["peerInterrupted"] = calls.get("peerInterrupted", 0) + 1
+                detail["peerCalls"] = item
+                continue
         if "callMismatch" not in failure:
             require("postFailure" not in failure, "private continuation without a call mismatch")
             # A malformed observation, peer failure or missing postcondition

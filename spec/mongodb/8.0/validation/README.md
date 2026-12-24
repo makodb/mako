@@ -634,6 +634,7 @@ plans.
 | `failed` | Individual predicate violations in a complete array of call observations |
 | `uncheckedAfterFailure` | Later calls whose prerequisites or results remain unverified |
 | `blockedByMissingURI` | Getters and disposal skipped because a required parser handle was null |
+| `peerInterrupted` | A private peer rejected a frame while this synchronous call was active |
 | `unattributed` | All calls in programs where no individual violation can be established |
 
 `callMismatch` identifies the one-based step, API and rules from the
@@ -662,10 +663,31 @@ latter case validate its position too and leave the rest unchecked.
 `peerMismatch` instead locates a discrepancy in a private exchange.
 `phase` identifies the initial handshake, a request within the script
 or an extra request after it. `prior` counts preceding scripted events,
-including pushed replies where applicable. These are protocol events.
-All the calls in that program stay unattributed. Missing observations
-and failures in postconditions also earn no call matches. The audit
-exports positions without BSON values, exception messages or wire data.
+including pushed replies where applicable. A protocol position alone
+leaves all the calls in that program unattributed.
+
+The [call boundary check](../../../../tests/mongodb/contract/peer_calls.py)
+applies to registered synchronous scripts for batch inserts, exhaust
+cursors, a single metadata ping, GridFS removal and rejected uploads.
+Send one adapter request at a time on a persistent channel. The peer
+records the open call when it rejects the exchange. Require the phase
+and event count to lie within that final network call's interval.
+Its only permitted successors are the exact local operations in the
+compiled program, such as reading a file descriptor, closing the stream
+or unregistering callbacks.
+
+For `peerCalls` recheck all preceding predicates and each local
+successor. Discard bindings from the interrupted call. Count its
+result as `peerInterrupted` even if its public reply matched. Record
+whether the observations matched, differed or contained invalid BSON
+in a fully received frame. No continuation is possible from a missing
+length, invalid size or truncated body. Count `refusedConnections`
+only when the peer rejects a reconnect before reading its greeting
+and during that same call. A different script, another type of peer
+failure or any failed surrounding check prevents this attribution.
+The original peer failure remains in the report and the program earns
+no rule or declaration credit. The audit exports positions without
+BSON values, exception messages or wire data.
 
 ## Reading the comparison index
 

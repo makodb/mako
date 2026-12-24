@@ -10110,6 +10110,25 @@ matched in six attempts. The string regression run passed 142/144
 steps and both byte-boundary predictions matched among ten independent
 checks. No step in any of the three selections lacked a verdict.
 
+**C calls during a private peer rejection**
+
+On contract `334a4ec9a11d0275`, all 2,606 offline tests passed.
+Independent reconciliation found 210 matches, one failed metadata
+call and ten calls interrupted by a rejected exchange in five private
+selections. All 221 calls have a disposition. Of the 55 calls without
+a verdict in the earlier audit, 45 matched their exact expectations.
+The remaining ten receive no passing credit. The GridFS removal
+records both the malformed reply body from the client and a rejected
+reconnect at one call position. Both surrounding calls passed.
+In total 35/46 private programs passed. All 176 MongoDB conversion
+steps passed with six independent public differences.
+
+The report checker replays the permitted API names and call order
+against the frozen programs. It checks the rejected exchange against
+the active call even after sorting report fields for storage. Changing
+the call position, completed prefix or claimed verdict fails the
+offline checks.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

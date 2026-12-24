@@ -16,6 +16,7 @@ import contract_export
 import driver
 import driver_tail
 import loss
+import peer_calls
 from mongo80 import bulk_failures, bulk_handles, client_batches, client_commit, client_exhaust, collection_bulk, estimated
 from mongo80 import api_peer, client_metadata, monitored_concern, private_events, silent_hints, write_responses
 from mongo80 import client_errors, grid_partial, grid_removal, grid_streams, heartbeat_outage, private_logs, selection_outage
@@ -156,6 +157,7 @@ class PeerMismatch(Violation):
     def __init__(self, reason, phase, prior):
         super().__init__(str(reason))
         self.position = {"phase": phase, "prior": prior}
+        self.calls = None
 
 
 def cursor_exchange(sock, script):
@@ -203,7 +205,7 @@ class Peer(socketserver.BaseRequestHandler):
                 handshake, limits = peer.reconnect["handshake"], peer.reconnect["limits"]
                 script = script[peer.received:]
             else:
-                raise Violation("unexpected reconnect")
+                raise peer_calls.RejectedConnection(getattr(peer, "active", None))
             first = loss.frame(self.request)
             if not first:
                 raise Violation("missing handshake")
@@ -272,6 +274,8 @@ class Peer(socketserver.BaseRequestHandler):
         except (OSError, Violation, ValueError, struct.error) as error:
             if checking_request and type(error) is Violation and not peer.session_script:
                 error = PeerMismatch(error, "request", peer.received)
+            if type(error) is PeerMismatch and not peer.errors:
+                peer.interrupted = getattr(peer, "active", None)
             peer.errors.append(error)
 
 
@@ -371,12 +375,17 @@ def exercise(binary, case, plan, replies):
         peer.script = replies if scripted else list(zip(events, replies, strict=True))
         peer.limits = case.hello()
         peer.errors = []
+        peer.active = peer.interrupted = None
+        scope = peer_calls.selected(case, plan, replies)
         peer.connections = peer.received = peer.pushed = 0
         server = threading.Thread(target=peer.serve_forever, args=(0.01,))
         server.start()
         try:
             try:
-                observations = driver.invoke(binary, peer.server_address[1], plan)
+                if scope is None:
+                    observations = driver.invoke(binary, peer.server_address[1], plan)
+                else:
+                    observations = peer_calls.invoke(binary, peer, plan, scope)
             finally:
                 peer.shutdown()
                 server.join()
@@ -390,6 +399,10 @@ def exercise(binary, case, plan, replies):
             raise Violation("additional connection queued during metadata update")
     if peer.errors:
         if type(peer.errors[0]) is PeerMismatch:
+            if peer_calls.same_interruption(peer):
+                failure = peer.errors[0]
+                failure.calls = peer_calls.diagnose(plan, scope, failure.position, peer.interrupted, observations,
+                                                    refused=len(peer.errors) - 1)
             raise peer.errors[0]
         raise Violation(peer.errors[0])
     if (peer.connections != 1 + int(bool(peer.reconnect))
@@ -505,6 +518,8 @@ def evaluate(binary, compiled, report):
                     failure["postFailure"] = error.tail
             if type(error) is PeerMismatch:
                 failure["peerMismatch"] = error.position
+                if error.calls is not None:
+                    failure["peerCalls"] = error.calls
             report["failures"].append(failure)
             print(f"{plan.name} failed, {str(error)[:256]}")
 

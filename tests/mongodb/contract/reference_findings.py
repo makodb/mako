@@ -184,6 +184,16 @@ def position(suite, failure, rules):
         elif "peerMismatch" in failure:
             peer = failure["peerMismatch"]
             site.update(channel="peer", phase=peer["phase"], prior=peer["prior"])
+            if "peerCalls" in failure:
+                item = failure["peerCalls"]
+                require(set(item) == {"call", "matchedBefore", "matchedCleanup", "result", "refusedConnections"}
+                        and set(item["call"]) == {"api", "step", "rules"}
+                        and set(item["call"]["rules"]) <= set(obligations)
+                        and all(type(item[k]) is int and item[k] >= 0
+                                for k in ("matchedBefore", "matchedCleanup", "refusedConnections"))
+                        and type(item["call"]["step"]) is int and item["call"]["step"] == item["matchedBefore"] + 1
+                        and item["result"] in ("matched", "different", "invalidBSON"), "unbound private peer call")
+                site["peerCalls"] = item
         else:
             site["channel"] = "program"
     title, keys = classify(name, obligations, rules)
@@ -252,7 +262,10 @@ def collect(report, files):
             counts.update(programs=suite["programs"], failedPrograms=suite["failed"])
             at = suite["calls"]
             total = sum(at[k] for k in ("matched", "failed", "uncheckedAfterFailure", "unattributed"))
-            require(total + at.get("blockedByMissingURI", 0) == at["total"], "call accounting mismatch")
+            interrupted = at.get("peerInterrupted", 0)
+            require(total + at.get("blockedByMissingURI", 0) + interrupted == at["total"], "call accounting mismatch")
+            require(sum("peerCalls" in f and "peerMismatch" in f for f in suite["failures"]) == interrupted,
+                    "missing private peer call")
             attributed = sum(("callMismatch" in f) + ("mismatch" in f.get("postFailure", {}))
                              for f in suite["failures"])
             require(attributed == at["failed"], "missing private call mismatch")
@@ -328,6 +341,7 @@ def markdown(index, commit, files):
         f"  The first failure was attributed to a call in {channels.get('call', 0)} programs",
         f"  and to a peer interaction in {channels.get('peer', 0)} programs.",
         f"- Of {calls['total']:,} private calls, {calls['matched']:,} matched and {calls['failed']} failed.",
+        *([f"  Peer rejections interrupted {calls['peerInterrupted']} calls."] if calls.get("peerInterrupted") else []),
         f"  Missing URI handles blocked {calls.get('blockedByMissingURI', 0)} calls,",
         f"  {calls['unattributed']} have no individual verdict and",
         f"  {calls['uncheckedAfterFailure']} were unchecked after an earlier discrepancy.",

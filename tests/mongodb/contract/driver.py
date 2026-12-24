@@ -36,8 +36,9 @@ from sources import HOME
 class MalformedReply(ValueError):
     """The adapter stream failed while decoding a specific C call."""
 
-    def __init__(self, index, reason):
+    def __init__(self, index, reason, *, complete=False):
         self.index = index
+        self.complete = complete
         super().__init__(f"malformed C adapter output for call {index}: {reason}")
 
 
@@ -847,9 +848,13 @@ def cursor_reply(channel, index):
         length = int.from_bytes(size, "little", signed=True)
         if not 5 <= length <= 16 * 1024 * 1024:
             raise ValueError("invalid C cursor output size")
-        return bsoncodec.decode(size + wire.read_exact(channel, length - 4))
+        body = wire.read_exact(channel, length - 4)
     except (ValueError, Violation, OSError) as error:
         raise MalformedReply(index, error) from error
+    try:
+        return bsoncodec.decode(size + body)
+    except (ValueError, Violation) as error:
+        raise MalformedReply(index, error, complete=True) from error
 
 
 def live_cursor(binary, port, plan):
