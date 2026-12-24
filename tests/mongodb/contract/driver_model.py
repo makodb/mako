@@ -14,6 +14,7 @@ import client_frames
 import contract
 import contract_export
 import driver
+import driver_tail
 import loss
 from mongo80 import bulk_failures, bulk_handles, client_batches, client_commit, client_exhaust, collection_bulk, estimated
 from mongo80 import api_peer, client_metadata, monitored_concern, private_events, silent_hints, write_responses
@@ -310,9 +311,10 @@ def closed_seed(case):
 class CallMismatch(Violation):
     """First failed call predicate after a complete observation stream was decoded."""
 
-    def __init__(self, n, step, reason):
+    def __init__(self, n, step, reason, tail):
         super().__init__(str(reason))
-        self.position = {"step": n, "api": step.request["api"], "rules": list(step.rules)}
+        self.position = driver_tail.position(n, step)
+        self.tail = tail
 
 
 def check_calls(plan, values):
@@ -323,7 +325,8 @@ def check_calls(plan, values):
         try:
             check(step.expect, value, bindings, f"{step.request['api']}[{n}]")
         except Violation as error:
-            raise CallMismatch(n, step, error) from error
+            tail = driver_tail.diagnose(plan, n, values, bindings)
+            raise CallMismatch(n, step, error, tail) from error
     return bindings
 
 
@@ -479,6 +482,7 @@ def select_suites(suite, name=None):
             raise ValueError(f"empty driver-model suite {key}")
     if not groups:
         raise ValueError("unknown driver-model case")
+    driver_tail.conditions()
     return groups
 
 
@@ -497,6 +501,8 @@ def evaluate(binary, compiled, report):
             failure = {"case": plan.name, "rules": rules, "reason": str(error)[:256]}
             if type(error) is CallMismatch:
                 failure["callMismatch"] = error.position
+                if error.tail is not None:
+                    failure["postFailure"] = error.tail
             if type(error) is PeerMismatch:
                 failure["peerMismatch"] = error.position
             report["failures"].append(failure)

@@ -10,6 +10,7 @@ import command_evidence
 import contract
 import contract_export
 import driver_model
+import driver_tail
 from mongo80 import await_commit, maintenance, partition_source, replica
 from mongo80.client import PublishedCall
 import pool_observations
@@ -72,6 +73,44 @@ def select(root, groups, hashes, version, harness):
     return {key: latest[key][1:] for key in groups}
 
 
+def call_position(plan, position, after=0):
+    require(type(position) is dict and set(position) == {"step", "api", "rules"}
+            and type(position["step"]) is int and after < position["step"] <= len(plan.steps),
+            "invalid private call position")
+    n = position["step"]
+    require(position == driver_tail.position(n, plan.steps[n - 1]), "misattributed private call")
+    return n
+
+
+def account_tail(plan, failure, n, calls, detail):
+    remaining = len(plan.steps) - n
+    if "postFailure" not in failure:
+        calls["uncheckedAfterFailure"] += remaining
+        detail["unexaminedTail"] = remaining
+        return
+    guard = driver_tail.condition(plan, n)
+    tail = failure["postFailure"]
+    require(guard is not None and type(tail) is dict and set(tail) <= {"condition", "mismatch"}
+            and tail.get("condition") == guard.name, "invalid private continuation")
+    detail["postFailure"] = dict(tail)
+    if guard.missing_uri:
+        require("mismatch" not in tail, "cannot check calls without a URI")
+        calls["blockedByMissingURI"] += remaining
+        detail["blockedByMissingURI"] = remaining
+        return
+    if "mismatch" in tail:
+        other = call_position(plan, tail["mismatch"], after=n)
+        calls["failed"] += 1
+        remaining = len(plan.steps) - other
+        matched = other - n - 1
+    else:
+        matched, remaining = remaining, 0
+    calls["matched"] += matched
+    calls["uncheckedAfterFailure"] += remaining
+    detail["matchedAfterFailure"] = matched
+    detail["unexaminedTail"] = remaining
+
+
 def driver_summary(plans, report):
     index = {p.name: sorted({r for s in p.steps for r in s.rules}) for p in plans}
     passed = {name: v["rules"] for name, v in report["cases"].items()}
@@ -81,14 +120,16 @@ def driver_summary(plans, report):
             "missing, duplicated or misattributed driver result")
     failures = {f["case"]: f for f in report["failures"]}
     details = []
-    calls = {"total": 0, "matched": 0, "failed": 0, "uncheckedAfterFailure": 0, "unattributed": 0}
+    calls = {"total": 0, "matched": 0, "failed": 0, "uncheckedAfterFailure": 0,
+             "blockedByMissingURI": 0, "unattributed": 0}
     for plan in sorted(plans, key=lambda p: p.name):
         length = len(plan.steps)
         calls["total"] += length
         if plan.name in passed:
             entry = report["cases"][plan.name]
             count = entry.get("checkedCalls")
-            require(type(count) is int and count == length and not {"callMismatch", "peerMismatch"}.intersection(entry),
+            require(type(count) is int and count == length
+                    and not {"callMismatch", "peerMismatch", "postFailure"}.intersection(entry),
                     "wrong completed driver call count")
             calls["matched"] += length
             continue
@@ -107,23 +148,17 @@ def driver_summary(plans, report):
                     or (phase == "extra" and prior == events), "private peer position outside the script")
             detail["peerMismatch"] = site
         if "callMismatch" not in failure:
+            require("postFailure" not in failure, "private continuation without a call mismatch")
             # A malformed observation, peer failure or missing postcondition
             # cannot locate a single call. Do not infer a prefix from text.
             calls["unattributed"] += length
             continue
         position = failure["callMismatch"]
-        require(type(position) is dict and set(position) == {"step", "api", "rules"}
-                and type(position["step"]) is int and 1 <= position["step"] <= length,
-                "invalid private call position")
-        n = position["step"]
-        step = plan.steps[n - 1]
-        require(type(position["api"]) is str and position["api"] == step.request.get("api")
-                and position["rules"] == list(step.rules), "misattributed private call")
+        n = call_position(plan, position)
         calls["matched"] += n - 1
         calls["failed"] += 1
-        calls["uncheckedAfterFailure"] += length - n
         detail["callMismatch"] = position
-        detail["unexaminedTail"] = length - n
+        account_tail(plan, failure, n, calls, detail)
     require(calls["total"] == sum(v for k, v in calls.items() if k != "total"),
             "inconsistent private call evidence")
     return {"programs": len(index), "passed": len(passed), "failed": len(failed),

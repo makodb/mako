@@ -529,16 +529,34 @@ plans.
 
 | Bucket | Required evidence |
 |---|---|
-| `matched` | All calls in passing programs plus the checked prefix before a call mismatch |
-| `failed` | The first predicate violation in a complete array of call observations |
-| `uncheckedAfterFailure` | Remaining calls after that position |
+| `matched` | All calls in passing programs plus individually checked matches in failing programs |
+| `failed` | Individual predicate violations in a complete array of call observations |
+| `uncheckedAfterFailure` | Later calls whose prerequisites or results remain unverified |
+| `blockedByMissingURI` | Getters and disposal skipped because a required parser handle was null |
 | `unattributed` | All calls in programs where no individual violation can be established |
 
 `callMismatch` identifies the one-based step, API and rules from the
-plan. The auditor rechecks each field and computes `unexaminedTail`.
-The later calls may depend on an unavailable handle or an unbound
-value. Neither a prefix nor a matching subset earns rule or declaration
-credit for a failed program.
+plan. The auditor rechecks each field and computes the remaining
+counts. The first call audit stopped at the first failure. Subsequent
+runs use [precompiled conditions](../../../../tests/mongodb/contract/driver_tail.py)
+to decide whether the later calls can be checked. A `postFailure`
+condition applies to that same observation. It cannot change the
+public verdict or earn rule or declaration credit for a failed program.
+
+* A valid negative timeout with the release warning behavior still
+  permits the original string getter and disposal. If parsing returns
+  no URI, require the release rejection and the adapter's exact inert
+  results for every skipped call before marking them blocked.
+* A late application name, a short destination write or a GridFS
+  stream status must satisfy the corresponding pinned 2.6.1 condition.
+  The remaining requests, peer replies and later predicates must agree
+  in both profiles.
+* A guarded null accept on the listener still permits destruction of
+  that listener. Preserve the lower bound on elapsed time.
+
+Run the original suffix predicates with a copy of the checked bindings.
+Count `matchedAfterFailure` until the end or a second mismatch. In the
+latter case validate its position too and leave the rest unchecked.
 
 `peerMismatch` instead locates a discrepancy in a private exchange.
 `phase` identifies the initial handshake, a request within the script

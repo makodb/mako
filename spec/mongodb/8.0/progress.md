@@ -9773,6 +9773,21 @@ requests and six additional requests. Their 55 calls stay
 unattributed. No failed program gained credit for a declaration or
 a rule. See [the call counts](validation/README.md#reading-private-driver-calls).
 
+**Checks after a private C call failure**
+
+On the same specification, all 2,487 offline tests passed. The second
+private audit (harness `638aaaa3da05015d`) retained all 54 failed
+programs and confirmed 22 later calls. Four warning differences left
+valid URI handles. Six differences in application metadata and GridFS
+matched the corresponding release conditions. The guarded null accept
+still allowed destruction of the listener.
+
+There were 4,347 matching calls, 44 individual discrepancies, 91
+calls blocked by 32 missing URI handles and 55 unattributed calls in
+ten programs with peer failures. All 4,537 calls are accounted for.
+Every continuation reused the original observation and the subsequent
+public predicates. The 626 passing programs alone received credit.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

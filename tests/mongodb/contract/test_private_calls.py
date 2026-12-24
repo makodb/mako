@@ -37,7 +37,8 @@ class PrivateCallEvidence(unittest.TestCase):
         self.assertEqual(failure["callMismatch"], self.site)
         summary = reference_report.driver_summary([self.plan], result)
         self.assertEqual(summary["calls"], {"total": 3, "matched": 1, "failed": 1,
-                                             "uncheckedAfterFailure": 1, "unattributed": 0})
+                                             "uncheckedAfterFailure": 1, "unattributed": 0,
+                                             "blockedByMissingURI": 0})
         self.assertEqual(summary["failures"][0]["unexaminedTail"], 1)
         self.assertNotIn("sensitive", json.dumps(summary))
         self.assertNotIn("reason", json.dumps(summary))
