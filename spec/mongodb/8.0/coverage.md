@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `a7b46db40a26d866`. Regenerate with `coverage --matrix`.
+Snapshot `5d7a344cfdf3b245`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -18,7 +18,7 @@ Across those aliases and the deprecated shardcollection request name, 10 of 10 s
 Of the command-specific input paths, 674 occur in a raw request requiring a successful command envelope, 14 occur only in other requests and 0 have no example. 56 paths are internal or ignored. 370 paths have no exact name match in the manual option and syntax ledgers. Neither path presence nor a successful envelope proves that the option took effect.
 86 successful command-specific paths require an internal-client greeting in every positive witness. The detailed inventory marks these separately from fields explicitly declared internal or ignored. 4 paths require the private preset-router fixture for every positive example.
 
-The release type audit covers 748 command and generic paths. It checks 113,880 values against declared BSON forms, enum literals, bounds and sourced value constraints. It leaves 0 values for unmodeled forms and 53,357 are explicitly ignored at this layer. These are value counts, including nested members and repeated uses.
+The release type audit covers 748 command and generic paths. It checks 114,111 values against declared BSON forms, enum literals, bounds and sourced value constraints. It leaves 0 values for unmodeled forms and 53,420 are explicitly ignored at this layer. These are value counts, including nested members and repeated uses.
 Of 1612 values outside the declaration, 1610 occur in requests requiring a command error across 739 paths. A second declaration and an independent rejection check cover 2 other occurrences. An expected command error need not have been caused by a particular field. See the domain entry for each path in `coverage --details`. Its `customParsers` table gives the checked forms and sources for 23 additional BSON serializers. The `customValidators` table gives 9 named constraints.
 Of the paths without a primary type rejection, 6 accept any BSON type and have a positive prediction for each of the 21 type tags, 2 are ignored by the declaration and 1 have a competing declaration. 0 remain open in this accounting. The type audit does not establish the full domain of custom validators.
 
@@ -100,7 +100,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Sampled-que
 | private-shutdown | 7 | 1 | 22 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | queryable-encryption | 178 | 0 | 4 | 0 | 0 | 0 | 5018 | 22 | 1934 | 0 |
 | rank-fusion | 67 | 0 | 183 | 0 | 0 | 0 | 146 | 0 | 150 | 0 |
-| replica | 1803 | 8 | 9088 | 0 | 0 | 9 | 6635 | 765 | 4716 | 20 |
+| replica | 1845 | 8 | 9151 | 0 | 0 | 9 | 6698 | 765 | 4779 | 20 |
 | replicated-record-ids | 2 | 0 | 27 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | router | 477 | 0 | 5835 | 22 | 0 | 0 | 767 | 24 | 542 | 0 |
 | sampled-queries | 4 | 0 | 42 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
@@ -160,6 +160,10 @@ Of 117 original questions, 117 have [recorded decisions](reviews.json) and 0 rem
 - `client.optional_catalog` has 1 independent public check alongside `client.schema_limits`. The optional type interpretation predicts a catalog entry preserving the supplied path and key id, with no synthesized type or queries.
 - `client.optional_type` has 1 independent public check alongside `client.schema_limits`. The public creation grammar requires a named type. The release marks the type optional. Check the latter independently for a field without queries.
 - `client.pattern_survives` has 6 independent public checks alongside `client.owner_closed`. In the release IDL users and roles carry impersonation context. A pattern with neither an lsid nor a uid has no identity restriction. Verify both cursor errors, preserve the manual survival checks and separately require a scoped kill by account uid with a different-database control.
+- `client.payload_equality` has 10 independent public checks alongside `client.schema_types`. Both equality test tables forbid five additional types beyond the manual configuration exclusions. Check independently whether the restriction also applies at creation. Preserve the primary schema prediction.
+- `client.payload_equality_absent` has 10 independent public checks alongside `client.schema_types`. Both equality test tables forbid five additional types beyond the manual configuration exclusions. Check independently whether the restriction also applies at creation. Require an empty catalog for the rejected owner.
+- `client.payload_unindexed` has 4 independent public checks alongside `client.schema_types`. The automatic operation rules exclude four value types. The release permits JavaScript with scope when unindexed. Check independently whether the restriction also applies at creation. Preserve the primary schema prediction.
+- `client.payload_unindexed_absent` has 4 independent public checks alongside `client.schema_types`. The automatic operation rules exclude four value types. The release permits JavaScript with scope when unindexed. Check independently whether the restriction also applies at creation. Require an empty catalog for the rejected owner.
 - `client.positive_skip` has 2 independent public checks alongside `client.constraint_zero`. The 8.0.38 command test requires all twenty rows after a zero skip. Keep the positive count restriction in the manual as an independent rejection on the same command.
 - `client.profiling` has 2 independent public checks alongside `client.profile_result`. On simple commands preserve the published no-note interpretation as a comparison. Verify transmission, success and prior settings including the release note on each affected reply.
 - `client.promoted_size` has 5 independent public checks alongside `client.removable_size`. The removable sum test checks the width after adding and removing each input. Score the public promotion rule independently for small long values and the signed lower boundary.
@@ -228,6 +232,10 @@ Of 117 original questions, 117 have [recorded decisions](reviews.json) and 0 rem
 - `qe.delete_unsupported` has 1 independent public check alongside `qe.delete_raw`. The supported operations table describes drivers using encryption. Check the stronger reading that an unsupported multi-delete also fails on the wire. Independently apply the release limit-zero declaration to unencrypted records and verify the count and both state collections. This does not assert support for encrypted multi-delete.
 - `qe.optional_catalog` has 1 independent public check alongside `qe.missing_type`. The optional type interpretation predicts a catalog entry preserving the supplied path and key id, with no synthesized type or queries.
 - `qe.optional_type` has 1 independent public check alongside `qe.missing_type`. The public creation grammar requires a named type. The release marks the type optional. Check the latter independently for a field without queries.
+- `qe.payload_equality` has 10 independent public checks alongside `qe.type_equality`. Both equality test tables forbid five additional types beyond the manual configuration exclusions. Check independently whether the restriction also applies at creation. Preserve the primary schema prediction.
+- `qe.payload_equality_absent` has 10 independent public checks alongside `qe.catalog`. Both equality test tables forbid five additional types beyond the manual configuration exclusions. Check independently whether the restriction also applies at creation. Require an empty catalog for the rejected owner.
+- `qe.payload_unindexed` has 4 independent public checks alongside `qe.type_unindexed`. The automatic operation rules exclude four value types. The release permits JavaScript with scope when unindexed. Check independently whether the restriction also applies at creation. Preserve the primary schema prediction.
+- `qe.payload_unindexed_absent` has 4 independent public checks alongside `qe.unindexed_list`. The automatic operation rules exclude four value types. The release permits JavaScript with scope when unindexed. Check independently whether the restriction also applies at creation. Require an empty catalog for the rejected owner.
 - `qe.required_bounds` has 4 independent public checks alongside `qe.unbounded`. The manual requires bounds for decimal and double. The release and C fixtures include ranges with no bounds or precision. Retain both requirements on the same request.
 - `quantile.window_null` has 2 independent public checks alongside `quantile.empty_window`. The general empty-window table prescribes scalar null for incompatible inputs and empty frames. The release window tests prescribe one null for each requested percentile. Score the general result independently on both types of frame.
 - `read_limit.default` has 4 independent public checks alongside `read_limit.identity`. Access control is disabled in the unrestricted deployment. Require a complete result there, and use explicit identities in a private secure replica to demonstrate default expiration, privilege bypass and short or long explicit overrides. Retain the unrestricted expiration claim as a separate comparison.
@@ -275,14 +283,14 @@ No separate review predicates are registered.
 | `wire.balance_probe` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 |
 | `wire.batch_size` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 |
 | `wire.binary_layout` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 95 | 0 | 0 | 0 | 0 | 0 |
-| `wire.body` | 21 | 150 | 12 | 112 | 112 | 112 | 112 | 112 | 112 | 112 | 36 | 30 | 38 | 12 | 0 | 4 | 4 | 36 | 37 | 19 | 0 | 50 | 22 | 4 | 183 | 9088 | 27 | 5857 | 42 | 35 | 208 | 99 | 10 | 10 | 122 | 160 | 22910 | 39 | 90 | 105 | 12053 | 1081 |
+| `wire.body` | 21 | 150 | 12 | 112 | 112 | 112 | 112 | 112 | 112 | 112 | 36 | 30 | 38 | 12 | 0 | 4 | 4 | 36 | 37 | 19 | 0 | 50 | 22 | 4 | 183 | 9151 | 27 | 5857 | 42 | 35 | 208 | 99 | 10 | 10 | 122 | 160 | 22910 | 39 | 90 | 105 | 12053 | 1081 |
 | `wire.bson` | 0 | 0 | 0 | 48 | 48 | 48 | 48 | 48 | 48 | 48 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 14 | 0 | 8 | 2 | 0 | 74 | 1985 | 0 | 431 | 0 | 4 | 22 | 0 | 0 | 0 | 4 | 0 | 8790 | 0 | 22 | 29 | 1756 | 4 |
 | `wire.bson_native` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 100 | 0 | 0 | 0 | 0 | 0 |
 | `wire.checksum` | 0 | 0 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 5 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 46 | 0 | 0 | 0 | 0 | 0 |
 | `wire.decimal` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 |
 | `wire.envelope` | 0 | 0 | 0 | 0 | 66 | 84 | 84 | 66 | 66 | 84 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 18 | 0 | 0 | 0 | 0 | 150 | 0 | 0 | 0 | 0 | 0 |
 | `wire.exhaust` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 0 | 13 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 28 | 0 | 0 | 0 | 0 | 0 |
-| `wire.frame` | 21 | 150 | 12 | 112 | 112 | 112 | 112 | 112 | 112 | 112 | 36 | 30 | 38 | 12 | 0 | 4 | 4 | 36 | 37 | 19 | 0 | 50 | 16 | 4 | 183 | 9088 | 27 | 5857 | 42 | 35 | 208 | 99 | 10 | 10 | 122 | 160 | 22910 | 39 | 90 | 105 | 12035 | 1081 |
+| `wire.frame` | 21 | 150 | 12 | 112 | 112 | 112 | 112 | 112 | 112 | 112 | 36 | 30 | 38 | 12 | 0 | 4 | 4 | 36 | 37 | 19 | 0 | 50 | 16 | 4 | 183 | 9151 | 27 | 5857 | 42 | 35 | 208 | 99 | 10 | 10 | 122 | 160 | 22910 | 39 | 90 | 105 | 12035 | 1081 |
 | `wire.intersection` | 0 | 0 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | `wire.legacy_role` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 0 |
 | `wire.legacy_tags` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 108 | 0 | 0 | 0 | 0 | 0 |
@@ -312,7 +320,7 @@ The named write concern tables define 8 replica cases and 18 router cases. 26 ha
 
 The default read and write concern test selects 34 commands, 4 with a read check and 31 with a write check. It uses the profiler for 13 commands and the global log for 21. Across seven scenarios, 455/455 command, deployment and scenario combinations have an operation paired with its observation. All applicable combinations are modeled for 34 commands. See `concernDefaults` in each command record. A skip in this defaults table makes no claim about accepting an explicit concern.
 
-First argument checks cover 158 of 158 current commands. The sources are 92 table rows, 38 templates, 3 alternate sources and 25 additional arguments from pages whose tables describe other fields. There are 53,341 requests with the documented form across all wire spellings and 8 deliberately malformed arguments. Direct success is required for 154 commands.
+First argument checks cover 158 of 158 current commands. The sources are 92 table rows, 38 templates, 3 alternate sources and 25 additional arguments from pages whose tables describe other fields. There are 53,404 requests with the documented form across all wire spellings and 8 deliberately malformed arguments. Direct success is required for 154 commands.
 
 Requests supply 92 of 92 argument rows and 461 of 461 option rows. 553 rows have type checks. 44 pages have no recognized field table. A supplied option may have only rejection cases.
 
@@ -346,7 +354,7 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 | `compact` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 15 | 0 | 0 | 0 | 0 | 0 | 11 | 9 | 13 | 4/4 |
 | `compactStructuredEncryptionData` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 23 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 12 | 12 | 14 | 1/1 |
 | `convertToCapped` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 18 | 0 | 0 | 0 | 0 | 0 | 22 | 10 | 11 | 3/3 |
-| `create` | partial | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 626 | 4 | 240 | 0 | 4 | 16 | 0 | 0 | 0 | 0 | 0 | 538 | 0 | 0 | 4 | 43 | 6 | 1206 | 277 | 1533 | 22/22 |
+| `create` | partial | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 647 | 4 | 240 | 0 | 4 | 16 | 0 | 0 | 0 | 0 | 0 | 538 | 0 | 0 | 4 | 43 | 6 | 1227 | 277 | 1554 | 22/22 |
 | `createIndexes` | partial | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 245 | 0 | 111 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 607 | 0 | 0 | 4 | 131 | 11 | 1007 | 105 | 697 | 24/24 |
 | `currentOp` | partial, [deprecated 6.2](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/currentOp.txt#L21) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 55 | 0 | 0 | 0 | 14 | 0 | 63 | 6 | 16 | 4/4 |
 | `drop` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 26 | 0 | 13 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 30 | 0 | 0 | 0 | 16 | 0 | 80 | 5 | 114 | 2/2 |
@@ -362,7 +370,7 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 | `getParameter` | partial | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 20 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 37 | 27 | 2 | 25 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 114 | 0 | 1 | 1 | 64 | 30 | 334 | 7 | 59 | 2/2 |
 | `killCursors` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 88 | 0 | 4 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 120 | 0 | 0 | 4 | 21 | 1 | 236 | 3 | 101 | 2/2 |
 | `killOp` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 0 | 0 | 0 | 0 | 0 | 5 | 8 | 0 | 2/2 |
-| `listCollections` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 0 | 1290 | 9 | 167 | 0 | 2 | 32 | 0 | 0 | 0 | 0 | 0 | 909 | 0 | 0 | 0 | 334 | 7 | 2746 | 10 | 1539 | 4/4 |
+| `listCollections` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 0 | 1332 | 9 | 167 | 0 | 2 | 32 | 0 | 0 | 0 | 0 | 0 | 909 | 0 | 0 | 0 | 334 | 7 | 2788 | 10 | 1581 | 4/4 |
 | `listDatabases` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 8 | 0 | 0 | 0 | 3 | 3 | 3 | 0 | 0 | 26 | 0 | 0 | 0 | 1 | 0 | 39 | 10 | 119 | 4/4 |
 | `listIndexes` | partial | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 0 | 0 | 96 | 0 | 167 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 722 | 0 | 0 | 0 | 581 | 19 | 1588 | 8 | 665 | 2/2 |
 | `logRotate` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 12 | 9 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 16 | 5 | 1 | 1/1 |

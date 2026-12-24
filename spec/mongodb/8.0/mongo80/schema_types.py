@@ -2,10 +2,9 @@
 
 from dataclasses import replace
 
-from . import bson_types, encrypted_catalog as qe, qe_range
+from . import bson_types, encrypted_catalog as qe, qe_range, schema_limits as limits
 from .operator_trials import WIRE, failure
-from .option_pairs import monitored
-from .terms import Long, Step, ok, require
+from .terms import Long, SourceReview, Step, ok, require
 
 
 PREFIX = "schema_types_"
@@ -14,6 +13,18 @@ NAMES = tuple(bson_types.CODES.values())
 RANGE = frozenset(("date", "decimal", "double", "int", "long"))
 EXCLUDED = frozenset(("object", "array", "decimal", "double"))
 INVALID = {"group": "number", "case": "String", "empty": "", "code": "2"}
+UNINDEXED_RESTRICTIONS = frozenset(("minKey", "maxKey", "undefined", "null"))
+ADDITIONAL_EQUALITY = UNINDEXED_RESTRICTIONS | {"javascriptWithScope"}
+
+
+def eligibility(c, mode):
+    # A value restriction may have a narrower scope than a schema
+    # restriction. Check this implication on the two original replies.
+    attempt, listing = c.steps[-2:]
+    require((attempt.command, listing.command) == ("create", "listCollections"), "owner creation and inspection")
+    key = "qe.payload_" + mode
+    c.steps[-2] = replace(attempt, review=SourceReview(key, failure(None)))
+    c.steps[-1] = replace(listing, review=SourceReview(key + "_absent", qe.cursor([])))
 
 
 def supported(mode, name):
@@ -63,10 +74,32 @@ def history(label, mode, name, array, *, driver):
     control = {"create": qe.RECORDS, "encryptedFields": opts, "$db": c.db}
     c.steps.append(Step((*WIRE, rule), control, ok()))
     c.inspect(opts, initial=True)
+    if mode == "equality" and name in ADDITIONAL_EQUALITY:
+        eligibility(c, mode)
     return replace(c.finish(), name=PREFIX + label)
 
 
-def histories(*, driver):
+def unindexed(name, *, driver):
+    require(name in NAMES, "public BSON name")
+    label = "unindexed_" + name
+    c = qe.Catalog(("tc_" if driver else "tw_") + label.lower())
+    c.listed(qe.RECORDS, False)
+    items = [{**qe.FIELD, "bsonType": name}]
+    limits.create(c, {"fields": items, **qe.STATES}, "qe.type_unindexed", ok())
+    limits.inspect(c, items)
+    if name in UNINDEXED_RESTRICTIONS:
+        eligibility(c, "unindexed")
+    return replace(c.finish(), name=PREFIX + label)
+
+
+def indexed(*, driver):
     for args in subjects():
         plan = history(*args, driver=driver)
-        yield monitored(plan, "client.schema_types") if driver else plan
+        yield limits.client(plan, "client.schema_types") if driver else plan
+
+
+def histories(*, driver):
+    yield from indexed(driver=driver)
+    for name in NAMES:
+        plan = unindexed(name, driver=driver)
+        yield limits.client(plan, "client.schema_types") if driver else plan

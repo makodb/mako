@@ -87,20 +87,19 @@ def metadata(c, label):
     unindexed(c, fields)
 
 
-def client(plan):
-    original = monitored(plan, CLIENT)
+def client(plan, primary=CLIENT):
+    original = monitored(plan, primary)
     calls = list(original.steps)
     for i, step in enumerate(plan.steps):
         if not step.review:
             continue
         call = calls[i]
         event, = stable_client.annotate(call, None).expect.fields["events"]
-        if step.review.rule == "qe.required_bounds":
+        rule = "client." + step.review.rule.split(".")[1]
+        if step.review.rule in ("qe.required_bounds", "qe.payload_equality", "qe.payload_unindexed"):
             expected = server_failure(step.review.expect, event)
-            rule = "client.required_bounds"
         else:
             expected = Contains({"events": [event], "success": True, "reply": step.review.expect}, ("error",))
-            rule = "client." + step.review.rule.split(".")[1]
         calls[i] = ComparedCall.alongside(call, rule, expected)
     return replace(original, steps=tuple(calls))
 

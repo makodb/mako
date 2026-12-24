@@ -1907,6 +1907,7 @@
 {"source": "release/src/mongo/client/read_preference_test.cpp", "lines": 367}
 {"source": "release/src/mongo/crypto/encryption_fields.idl", "lines": 167}
 {"source": "release/src/mongo/crypto/encryption_fields_validation_test.cpp", "lines": 311}
+{"source": "release/src/mongo/crypto/fle_crypto_test.cpp", "lines": 5573}
 {"source": "release/src/mongo/crypto/fle_field_schema.idl", "lines": 504}
 {"source": "release/src/mongo/crypto/fle_stats.idl", "lines": 88}
 {"source": "release/src/mongo/crypto/sha256_block.idl", "lines": 55}

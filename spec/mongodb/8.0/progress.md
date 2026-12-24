@@ -11205,6 +11205,18 @@ release type audit classifies every examined value in this corpus
 and separately counts 53,357 ignored occurrences. The custom
 parsers still leave other possible inputs open.
 
+**Value eligibility and the empty catalog**
+(`5d7a344cfdf3b245`, 11,809 histories, 4,280 rules, 2,161 documents).
+Keep the original table and compare the independent implication
+of the published value restrictions. MongoDB 8.0.38 matched 1,122
+of 1,178 type steps and all 56 independent checks on their replies.
+The five additional equality exclusions recur in both spellings.
+Unindexed declarations reject four of these names and accept
+JavaScript with scope. Each of the 28 create differences has a
+separate catalog result. No encrypted values were processed.
+The omitted-field selection repeats 64/68 primary and 4/12
+independent matches. All 2,940 offline tests passed.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

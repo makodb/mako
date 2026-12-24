@@ -11958,6 +11958,27 @@ declared query representation. Repeat with monitored C database
 commands. These are empty catalog tests. They make no claim about
 the processing of encrypted values.
 
+Repeat all 21 names with `queries` absent. Verify each unindexed
+declaration and require the stored schema to omit `queries`. The
+primary checks follow the configuration table and creation guide.
+Check a separate implication on the same responses. If value
+eligibility is also required at declaration time, creation must
+fail and the subsequent listing must be empty for these names.
+
+| Declaration | Additional names excluded by the value interpretation |
+|---|---|
+| Equality, with either query representation | minKey, maxKey, undefined, null, javascriptWithScope |
+| Unindexed | minKey, maxKey, undefined, null |
+
+The [release equality tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/crypto/fle_crypto_test.cpp#L1682-L1695)
+cover all nine equality exclusions, including the four in the
+configuration table. The [unindexed examples](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/crypto/fle_crypto_test.cpp#L1414-L1427)
+include JavaScript with scope. The [manual's field restrictions](https://www.mongodb.com/docs/v8.0/core/queryable-encryption/reference/supported-operations/#unsupported-field-types)
+cover automatic operations on four value types. Neither source
+specifies that the catalog enforces the same list. Keep the
+implication as an independent prediction, with no payload error
+number transferred to the create command.
+
 [Omitted schema fields](mongo80/schema_limits.py) have two
 separate source questions.
 

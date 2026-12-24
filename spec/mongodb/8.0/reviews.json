@@ -122,6 +122,66 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "qe.payload_equality": {
+      "kind": "release",
+      "reason": "Both equality test tables forbid five additional types beyond the manual configuration exclusions. Check independently whether the restriction also applies at creation. Preserve the primary schema prediction.",
+      "related": [
+        "qe.type_equality"
+      ]
+    },
+    "client.payload_equality": {
+      "kind": "driver",
+      "reason": "Both equality test tables forbid five additional types beyond the manual configuration exclusions. Check independently whether the restriction also applies at creation. Preserve the primary schema prediction.",
+      "related": [
+        "client.schema_types",
+        "qe.payload_equality"
+      ]
+    },
+    "qe.payload_equality_absent": {
+      "kind": "release",
+      "reason": "Both equality test tables forbid five additional types beyond the manual configuration exclusions. Check independently whether the restriction also applies at creation. Require an empty catalog for the rejected owner.",
+      "related": [
+        "qe.catalog"
+      ]
+    },
+    "client.payload_equality_absent": {
+      "kind": "driver",
+      "reason": "Both equality test tables forbid five additional types beyond the manual configuration exclusions. Check independently whether the restriction also applies at creation. Require an empty catalog for the rejected owner.",
+      "related": [
+        "client.schema_types",
+        "qe.payload_equality_absent"
+      ]
+    },
+    "qe.payload_unindexed": {
+      "kind": "release",
+      "reason": "The automatic operation rules exclude four value types. The release permits JavaScript with scope when unindexed. Check independently whether the restriction also applies at creation. Preserve the primary schema prediction.",
+      "related": [
+        "qe.type_unindexed"
+      ]
+    },
+    "client.payload_unindexed": {
+      "kind": "driver",
+      "reason": "The automatic operation rules exclude four value types. The release permits JavaScript with scope when unindexed. Check independently whether the restriction also applies at creation. Preserve the primary schema prediction.",
+      "related": [
+        "client.schema_types",
+        "qe.payload_unindexed"
+      ]
+    },
+    "qe.payload_unindexed_absent": {
+      "kind": "release",
+      "reason": "The automatic operation rules exclude four value types. The release permits JavaScript with scope when unindexed. Check independently whether the restriction also applies at creation. Require an empty catalog for the rejected owner.",
+      "related": [
+        "qe.unindexed_list"
+      ]
+    },
+    "client.payload_unindexed_absent": {
+      "kind": "driver",
+      "reason": "The automatic operation rules exclude four value types. The release permits JavaScript with scope when unindexed. Check independently whether the restriction also applies at creation. Require an empty catalog for the rejected owner.",
+      "related": [
+        "client.schema_types",
+        "qe.payload_unindexed_absent"
+      ]
+    },
     "qe.required_bounds": {
       "kind": "release",
       "reason": "The manual requires bounds for decimal and double. The release and C fixtures include ranges with no bounds or precision. Retain both requirements on the same request.",

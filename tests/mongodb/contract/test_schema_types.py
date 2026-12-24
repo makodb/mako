@@ -27,7 +27,7 @@ class SchemaTypes(unittest.TestCase):
         self.assertEqual({args[1:] for args in subjects},
                          set(product(("equality", "range"), (*cases.NAMES, *cases.INVALID.values()), (False, True))))
         self.assertEqual(len(set(args[0].lower() for args in subjects)), len(subjects))
-        for (label, mode, name, array), plan in zip(subjects, cases.histories(driver=False), strict=True):
+        for (label, mode, name, array), plan in zip(subjects, cases.indexed(driver=False), strict=True):
             before, attempt, *rest = plan.steps
             self.assertEqual(before.command, "listCollections")
             item, = attempt.request["encryptedFields"]["fields"]
