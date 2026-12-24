@@ -210,7 +210,10 @@ def condition(spec, rules):
     return lambda values: all(test(values) for test in predicates)
 
 
-def clause(key, value, rules):
+def clause(key, value, rules, expression):
+    if key == "$expr":
+        require(expression is not None, "$expr outside a permitted top-level predicate")
+        return expression(value)
     if key == "$where":
         from .scripting import where
         return where(value, rules)
@@ -223,7 +226,7 @@ def clause(key, value, rules):
     if key in LOGIC:
         require(type(value) is list and value, "expected nonempty logical clauses")
         rules.add("query.logic")
-        tests = [predicate(sub, rules) for sub in value]
+        tests = [predicate(sub, rules, expression=expression) for sub in value]
         if key == "$and":
             return lambda row: all(p(row) for p in tests)
         return lambda row: any(p(row) for p in tests) == (key == "$or")
@@ -235,7 +238,9 @@ def clause(key, value, rules):
     return lambda row: test(match_paths(row, parts))
 
 
-def predicate(query, rules):
+def predicate(query, rules, *, expression=None):
+    # Only logical clauses inherit a top-level expression environment.
+    # Element predicates and array filters compile without it.
     require(type(query) is dict, "expected a query document")
-    clauses = [clause(k, v, rules) for k, v in query.items()]
+    clauses = [clause(k, v, rules, expression) for k, v in query.items()]
     return lambda row: all(test(row) for test in clauses)

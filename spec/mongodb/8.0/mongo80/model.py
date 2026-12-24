@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 
 from . import aggregation, catalog, collation, crud_options, joins, query, reads, schema, sort_keys, writes
 from .catalog import Catalog
-from .expressions import ExpressionFailure
+from .expressions import ExpressionFailure, selector as expression_selector
 from .query import fields, nat, simple
 from .terms import Bag, Bind, CatalogPage, Contains, History, Kind, Long, NamespaceIn, Number, Ref, Sample, Step
 from .terms import CarryRows, OneOf, Scores, fail, ok, require
@@ -286,7 +286,8 @@ class Model:
             else:
                 fields(request, ["distinct", "key"], ["query", "collation"])
             mode = collation.operation(request, default, rules)
-            matches = collation.matcher(request.get("query", {}), rules, mode)
+            expression = expression_selector(rules, "read.expression")
+            matches = collation.matcher(request.get("query", {}), rules, mode, expression=expression)
             rows = [row for row in rows if matches(row)]
             if command == "count":
                 require(request["query"], "use a nonempty predicate for exact counts")

@@ -51,15 +51,13 @@ def select(rows, request, rules, indexes, identifiers=None, default=None):
         return None
     if any("partialFilterExpression" in spec for spec in indexes.values()) and "hint" not in request:
         rules.add("partial.read")
+    scope = {}
     if "let" in request:
-        query.fields(selector, ["$expr"])
         bindings = request["let"]
         require(type(bindings) is dict and bindings and all(type(n) is int for n in bindings.values()),
                 "integer command constants")
         scope = expressions.bindings(bindings, None, rules, {})
         rules.add("find.let")
-        rows = [row for row in rows if expressions.truth(expressions.value(selector["$expr"], row, rules, scope))]
-        request = {**request, "filter": {}}
 
     hint = request.get("hint")
     natural = False
@@ -99,7 +97,8 @@ def select(rows, request, rules, indexes, identifiers=None, default=None):
         rules.add("find.bounds")
 
     selection = {k: v for k, v in request.items() if k != "projection"}
-    selected = query.select(rows, selection, rules, mode)
+    expression = expressions.selector(rules, "read.expression", scope)
+    selected = query.select(rows, selection, rules, mode, expression=expression)
     if "projection" in request:
         selected = projection.apply(selected, request["projection"], selection.get("filter", {}), rules, mode)
         if selected is None:

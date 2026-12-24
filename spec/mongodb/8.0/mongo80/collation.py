@@ -47,9 +47,9 @@ def equivalent(left, right, mode):
     return key(left) == key(right)
 
 
-def matcher(selector, rules, mode):
+def matcher(selector, rules, mode, *, expression=None):
     if not mode or mode["locale"] == "simple":
-        return predicate(selector, rules)
+        return predicate(selector, rules, expression=expression)
     require(type(selector) is dict and all(type(field) is str and field and not field.startswith("$")
             and "." not in field and type(arg) in (str, int) for field, arg in selector.items()),
             "direct equality on scalar fields")

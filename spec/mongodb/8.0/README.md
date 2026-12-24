@@ -1176,6 +1176,9 @@ a run can make an optional field mandatory.
 Use `--suite field-paths` for [dotted selectors and expressions](interface.md#state-transitions).
 This selection pairs finds and aggregation matches, checks selected
 paths before and after building an index, and monitors C cursors.
+Use `--suite expression-selectors` for [expressions in selectors](interface.md#expressions-in-selectors),
+including command bindings, whole operands, truth conversion and
+the state after ordered item failures.
 Use `--suite compound-comparisons` for [BSON comparisons](interface.md#comparing-compound-values),
 including mixed membership lists, BSON endpoints, old binary subtypes
 and the difference between query candidates and whole expression values.

@@ -56,9 +56,16 @@ def compare(name, left, right):
             "$lte": order <= 0, "$cmp": order}[name]
 
 
-def truth(condition):
-    require(type(condition) is bool, "boolean predicate required")
-    return condition
+truth = sets.boolean
+
+
+def selector(rules, rule, scope=None):
+    """Compile a top-level $expr using the same bindings in each logical branch."""
+    def compile_expression(expr):
+        rules.add(rule)
+        return lambda row: truth(value(expr, row, rules, scope))
+
+    return compile_expression
 
 
 def value(expr, row, rules, scope=None):
@@ -151,7 +158,7 @@ def value(expr, row, rules, scope=None):
         require(type(arg) is list and len(arg) >= 2, "a fallback is required")
         for candidate in arg[:-1]:
             item = evaluate(candidate)
-            if item is not MISSING and item is not None:
+            if item is not MISSING and item is not None and type(item) is not Undefined:
                 return item
         return evaluate(arg[-1])
     if name == "$cond":

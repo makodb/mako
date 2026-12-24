@@ -5,7 +5,7 @@ from copy import deepcopy
 from . import collation, current_date, projection, write_paths
 from .array_updates import ARRAY, compile_change
 from .bson_types import comparison_key
-from .expressions import bindings, truth, value
+from .expressions import bindings, selector as expression_selector
 from .query import fields, literal, order, simple
 from .reshape import transform
 from .terms import (Bag, Binary, BsonLimit, Code, Contains, DBPointer, Decimal128, Kind, Long, Millis, Number,
@@ -171,15 +171,10 @@ def modifications(update, rules, selector, filters):
     return apply
 
 
-def choose(data, selector, spec, multi, rules, scope=None, mode=None):
-    if type(selector) is dict and "$expr" in selector:
-        require(not mode, "collated expression selection")
-        fields(selector, ["$expr"])
-        rules.add("write.expression")
-        selected = [row for row in data.values() if truth(value(selector["$expr"], row, rules, scope))]
-    else:
-        match = collation.matcher(selector, rules, mode)
-        selected = [row for row in data.values() if match(row)]
+def choose(data, selector, spec, multi, rules, scope=None, mode=None, *, upsert=False):
+    expression = None if upsert else expression_selector(rules, "write.expression", scope)
+    match = collation.matcher(selector, rules, mode, expression=expression)
+    selected = [row for row in data.values() if match(row)]
     if spec is not None:
         require(not multi, "sort cannot be used with multi")
         # A write over integral keys can prove uniqueness from the preimage.
@@ -305,7 +300,7 @@ def update(data, request, rules, reject=None, default=None):
                     "int32 c constants")
             local = bindings(op["c"], None, rules, {})
             rules.add("write.variables")
-        selected = choose(data, op["q"], op.get("sort"), multi, rules, scope, mode)
+        selected = choose(data, op["q"], op.get("sort"), multi, rules, scope, mode, upsert=upsert)
         if current_date.malformed(op["u"]):
             require(len(operations) == 1 and selected and set(op) == {"q", "u"}, "isolated invalid date")
             rules.add("date.reject")
@@ -406,7 +401,7 @@ def find_and_modify(data, request, rules, reject=None, default=None):
         return fail()
     require(not mode or remove or type(request["update"]) is dict and set(request["update"]) == {"$set"}
             and "arrayFilters" not in request, "collated remove or assignment only")
-    selected = choose(data, selector, request.get("sort"), False, rules, scope, mode)
+    selected = choose(data, selector, request.get("sort"), False, rules, scope, mode, upsert=upsert)
     before = selected[0] if selected else None
     value = before
     status = {"n": Number(len(selected), True)}

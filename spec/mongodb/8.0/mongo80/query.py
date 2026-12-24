@@ -90,8 +90,8 @@ def project(rows, spec, rules):
     return render(rows, spec, rules, {}, "find")
 
 
-def select(rows, request, rules, mode=None, *, ordered=False):
-    match = collation.matcher(request.get("filter", {}), rules, mode)
+def select(rows, request, rules, mode=None, *, ordered=False, expression=None):
+    match = collation.matcher(request.get("filter", {}), rules, mode, expression=expression)
     rows = [row for row in rows if match(row)]
     if "sort" in request:
         rows = order(rows, request["sort"], rules, mode)

@@ -4528,6 +4528,43 @@ absent field and require a strict comparison for replacement. Ordinary
 numeric, symbol and string, document, array, binary, ObjectId, boolean,
 date and timestamp query ranges retain their type brackets.
 
+### Expressions in selectors
+
+The [expression cases](mongo80/selector_cases.py) apply a single
+predicate to `find`, `$match`, `count` and `distinct` on the identifier.
+For each case require the same membership, with an explicit order
+on both cursor results. An expression can appear alongside a field
+predicate or inside a logical branch. Keep the same input document
+and command bindings through `$and`, `$or` and `$nor`. Compare whole
+expression values in BSON order. For example, `{a: 1}` can select a
+row containing `[1]`. The additional condition
+`{$expr: {$ne: ["$a", 1]}}` keeps that row and excludes a scalar one.
+
+For boolean conversion, reject a row for false, null, missing,
+undefined or numeric zero, including a negatively signed decimal
+zero. Empty strings, empty arrays, documents and nonzero numbers
+pass. An array holding a false value is itself true. The fallback
+in `$ifNull` accepts zero and false but skips missing, undefined
+and null. Exercise both `$cond` forms and ordered `$switch` cases.
+Unsupported symbolic values cannot satisfy a boolean test.
+
+Use the same integer command binding in all branches of a find,
+including a later cursor batch, then change the binding in new
+commands. Reevaluate field comparisons after updates. Check the
+atomic post-image, deletion count and remaining rows through both
+wire and C calls. Restrict these selectors to simple collation and
+total expressions. No branch evaluation order on errors is assumed.
+
+The release tests for [CRUD expressions](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/core/query/expr/expr.js)
+and [expression placement](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/core/query/expr/expr_valid_positions.js)
+supply the negative cases. Reject `$expr` in an element match, an
+upsert filter, a pull condition or an array filter. Check the command
+error for atomic modification separately from the item error on
+update. In an ordered three-item update or delete, a free variable
+in the second filter produces code 17276 at index one. Count and
+preserve the first mutation. Verify that neither later item changed
+the collection.
+
 ### Comparing compound values
 
 For a terminal field value `v`, let `C(v)` contain `v` and, if it is a
@@ -5246,10 +5283,10 @@ nested array as one ordered element and checks the outer result as
 an unordered collection with exact multiplicity. Nested set results
 may feed another set operation or membership test. No positional
 selection on an unordered result is modeled. Boolean conversions
-distinguish false, null and zero from strings and arrays. An empty
+use the [selector rules](#expressions-in-selectors). An empty
 array satisfies universal quantification and fails existential
 quantification. Mixed numeric representations of equivalent elements,
-undefined values and evaluation order on errors remain open.
+undefined set elements and evaluation order on errors remain open.
 
 ### Object expressions
 

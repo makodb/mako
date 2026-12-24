@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from .histories import seed
 from .terms import Bag, Bind, CarryRows, Contains, IfPresent, Kind, Long, Number, Ref, Sample, SourceReview, require
 from .terms import RecoveryResult
-from . import aggregation, catalog, collation, geo_near, query, reads, writes
+from . import aggregation, catalog, collation, expressions, geo_near, query, reads, writes
 
 
 @dataclass(frozen=True)
@@ -206,7 +206,7 @@ class Client:
     def find(self, selector, **opts):
         if "sort" not in opts and "batchSize" in opts and not geo_near.applies(selector):
             require(set(opts) == {"batchSize"}, "unordered full reads only")
-            match = query.predicate(selector, set())
+            match = query.predicate(selector, set(), expression=expressions.selector(set(), "read.expression"))
             rows = [row for row in self.data.values() if match(row)]
             result = Bag(rows)
         else:
@@ -266,7 +266,7 @@ class Client:
 
     def count(self, selector, **opts):
         mode = collation.operation(opts, None, set())
-        match = collation.matcher(selector, set(), mode)
+        match = collation.matcher(selector, set(), mode, expression=expressions.selector(set(), "stage.expression"))
         rows = [r for r in self.data.values() if match(r)]
         stages = [{"$match": selector}]
         if "skip" in opts:

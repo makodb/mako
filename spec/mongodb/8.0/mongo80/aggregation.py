@@ -5,7 +5,7 @@ from copy import deepcopy
 from . import buckets, collation, fulltext, gaps, geo_near, graph, joins, redaction, sampling, text_transform, windows
 from .accumulators import group
 from . import fusion
-from .expressions import MISSING, bindings, path, truth, value
+from .expressions import MISSING, bindings, path, selector
 from .query import fields, nat, order, simple
 from .reshape import transform
 from .terms import Bag, CarryRows, Long, require
@@ -128,12 +128,8 @@ def pipeline(rows, stages, rules, let=None, mode=None, *, scope=None, ordered=Fa
             if position + 1 == len(stages):
                 return rows
             continue
-        if name == "$match" and type(arg) is dict and "$expr" in arg:
-            fields(arg, ["$expr"])
-            rules.add("stage.expression")
-            rows = [row for row in rows if truth(value(arg["$expr"], row, rules, scope))]
-        elif name == "$match":
-            match = collation.matcher(arg, rules, mode)
+        if name == "$match":
+            match = collation.matcher(arg, rules, mode, expression=selector(rules, "stage.expression", scope))
             rows = [row for row in rows if match(row)]
         elif name == "$sort":
             rows = order(rows, arg, rules, mode, allow_unique=True)

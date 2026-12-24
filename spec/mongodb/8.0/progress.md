@@ -9183,6 +9183,22 @@ programs. Participant options, shard statistics, reply conditions
 and shard transactions passed all 1,397 steps. The conditional reply
 suite separately matched three of nine public requirements.
 
+**Expressions in compound selectors**
+(`b9a5dbf406d1e7ef`, 6,179 histories, 3,446 rules, 1,988 documents).
+Apply top-level expression bindings through ordinary and nested
+logical filters, including later cursor batches and write filters.
+Distinguish boolean conversion from null fallback. Compare whole
+field operands in the presence of ordinary query equality. Require
+the same membership in four read commands. Check the rejection of
+unsupported expression positions and the ordered write prefix before
+a free variable error.
+
+Both manifests matched. All 2,325 offline tests and 268 MongoDB 8.0.38
+steps passed, including four C programs. At index one the update
+and delete batches returned code 17276. Only the prefix was applied.
+The compound comparisons, field paths and array sort suites passed
+all 1,310 steps.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

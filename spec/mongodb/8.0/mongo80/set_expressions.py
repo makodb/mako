@@ -1,7 +1,8 @@
 """Set and boolean operations. Nested arrays remain single elements."""
 
-from .predicate import NUMBERS, equals
-from .terms import Bag, require
+from . import bson_types, numeric_order
+from .predicate import equals
+from .terms import Bag, Undefined, require
 
 
 SETS = {"$setUnion", "$setIntersection", "$setDifference", "$setEquals", "$setIsSubset"}
@@ -9,8 +10,15 @@ LOGIC = {"$and", "$or", "$not", "$anyElementTrue", "$allElementsTrue"}
 
 
 def boolean(item):
-    require(item is None or type(item) in (*NUMBERS, str, list, dict, bool), "defined boolean operand")
-    return item is not None and item is not False and not (type(item) in NUMBERS and item == 0)
+    from .expressions import MISSING
+    if item is MISSING or item is None or item is False or type(item) is Undefined:
+        return False
+    if type(item) in numeric_order.TYPES:
+        return numeric_order.key(item) != numeric_order.key(0)
+    # Even an empty string or array is true. Reject unresolved symbolic
+    # terms instead of relying on the language's default truth value.
+    bson_types.name(item)
+    return True
 
 
 def logical(name, items):
