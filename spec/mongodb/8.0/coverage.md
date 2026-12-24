@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `18389086e827f6ae`. Regenerate with `coverage --matrix`.
+Snapshot `c506569fc731ac76`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -771,6 +771,7 @@ Local C programs select 134 additional libmongoc entry points and 6 [libbson tim
 | log-settings | 9 | 208 | 12 |
 | socket-calls | 10 | 250 | 27 |
 | tls-streams | 8 | 286 | 24 |
+| uri-controls | 34 | 157 | 16 |
 | uri-parser | 313 | 1057 | 21 |
 | uri-release | 60 | 153 | 9 |
 | uri-settings | 88 | 881 | 42 |

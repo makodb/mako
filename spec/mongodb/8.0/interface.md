@@ -5341,6 +5341,36 @@ parsed URI to a client. These local programs are excluded from all
 deployment totals. Their verdicts say nothing about DNS, authentication
 or applying an option to a live connection.
 
+#### Separate URI handle controls
+
+When the cross-driver fixture requires a URI handle and the C
+release requires rejection, keep every getter and destroy call
+on the original program. If the handle is missing those calls
+remain blocked. Build a separate [parser program](mongo80/uri_controls.py)
+from the two source requirements before testing the driver. Each
+program uses a fresh local parser and a distinct name. No control
+can supply a verdict to an original program.
+
+* For the four dotted names, change only the dot in the database
+  to an underscore. Retain both socket paths. Check the hosts,
+  database and default authentication source separately.
+* For five extended canonicalization values use the legacy parser
+  spellings `true` and `false`. Preserve all other URI fields.
+  This is a syntax control with no authentication operation.
+* For the 23 eager parser errors choose a typed value from the
+  accepted examples in the C driver's published tests. Retain
+  the compressor and check it alongside its level. For tags and
+  the staleness limit specify a compatible read mode. First require
+  the original error with that mode present, then change only the
+  option value and check the getter.
+
+On every accepted input require construction without a warning
+or error, a byte-for-byte match with the new URI string, each
+applicable getter, and destruction of the handle. The 32 controls
+include calls corresponding to all 91 positions that depend on the
+original handles. Compare API names and arguments in order even
+when an extra getter is required to inspect the corrected field.
+
 ### URI settings and copies
 
 The [option inventory](inventory/uri_option_types.jsonl) pairs the

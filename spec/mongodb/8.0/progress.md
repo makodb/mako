@@ -11238,6 +11238,14 @@ partitions covering the first 32 R40 intervals had the wrong
 number of buckets, at both scales on the raw and C interfaces.
 All source readbacks passed. Keep the whole windows intact.
 
+**URI handles for all 32 blocked call sequences**
+(`c506569fc731ac76`, 11,935 histories, 4,292 rules, 2,161 documents).
+The 34 separate programs preserve the original accessor order, use legal
+inputs from the published URI examples and isolate two read preference
+dependencies. All 157 calls matched libmongoc 2.6.1. The 91 calls that
+require handles absent in the original tests retain their blocked status.
+All 2,948 offline tests passed.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

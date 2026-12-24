@@ -39,6 +39,7 @@ checks two-router refresh, config and data shard addressing and
 the raw and C driver rejection cases.
 
 Use `--suite declaration-booleans` and `--suite declaration-boolean-writes` for [the published optional Boolean parser cases](interface.md#optional-boolean-examples).
+Use `driver-model --offline --suite uri-controls` for [the separate URI handle controls](interface.md#separate-uri-handle-controls).
 Use `--suite renard-tables` for [the dated R80 checks](interface.md#dated-r80-tables).
 Use `--suite bucket-scales` for [the two-decade partitions](interface.md#integer-coefficients-and-binary-scaling).
 Use `--suite boolean-arguments` for the 21 BSON tags on the nine public read flags and their separate numeric controls.

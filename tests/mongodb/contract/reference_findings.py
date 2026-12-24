@@ -366,6 +366,8 @@ def collect(report, files):
     require(set(comparisons) == {key for key, r in rules.items() if "publishedAgainst" in r},
             "missing public requirement")
     expected = {(target, suite) for target, suites in MINIMUM.items() for suite in suites}
+    if "client.uri_control_context" in rules:
+        expected.add(("driver-model", "uri-controls"))
     require(expected <= groups, "incomplete selection")
     sizes = report["ruleEvidence"]["channels"]
     require(len(comparisons) == sizes["probes"]["rules"]
