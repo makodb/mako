@@ -10550,7 +10550,37 @@ whose version string agrees with the numeric patch in the four-part
 version array. Allow build-specific suffixes, engine choices and library
 metadata. Require the 16 MiB BSON document limit. The [command listing](https://www.mongodb.com/docs/v8.0/reference/command/listCommands/)
 must advertise a core set as names or keys in a single list or document.
-Its field name, per-command descriptors and exhaustiveness remain open.
+The manual leaves its field name and descriptors open.
+
+The [release test](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/core/list_commands.js#L4-L45)
+adds a [command directory](mongo80/command_directory.py) check. Require a
+`commands` document with names in ascending order. Every entry is a
+descriptor document. Check help text and boolean `secondaryOk`, `adminOnly`
+and `requiresAuth` fields on `hello` and `isMaster`. Neither greeting nor
+`listCommands` requires authentication. Inserting a document does.
+Require `ping` and the [published version arrays](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/core/version_api_list_commands_verification.js#L10-L16)
+for `find` and `serverStatus`. Exclude the three removed command names
+and `configureFailPoint` on ordinary deployments. Test admin and an
+ordinary database on a standalone, replica member and router. The names
+beyond the specified set remain deployment dependent.
+
+On a standalone, replica set and [protected router](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/auth/listcommands_preauth_sharded_cluster.js#L1-L10)
+follow the [local exception sequence](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/auth/listcommands_preauth_base.js#L1-L17).
+Give each connection history a new private deployment. The router uses
+a dedicated config member with no application data. Only initiation and
+the primary check address that member directly.
+With TLS and no login, list databases and commands. Create the first
+local administrator with a disposable password. The connection still
+has no authenticated users or roles. Listing databases now requires
+authorization. Between two such denials the command directory remains
+readable. Repeat separately through libmongoc. The first-user command
+must be redacted in the monitoring event.
+
+For both protected and ordinary listings check the [C driver's command
+assembly](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-cmd.c#L765-L799).
+On a direct replica connection a generic simple command includes
+`$readPreference` with mode `primaryPreferred` in its started event.
+The standalone and discovered router events omit that field.
 
 Run [hostInfo](https://www.mongodb.com/docs/v8.0/reference/command/hostInfo/)
 and getCmdLineOpts on admin. On the pinned Linux deployment require

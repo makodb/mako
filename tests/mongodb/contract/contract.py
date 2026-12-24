@@ -157,6 +157,7 @@ from mongo80 import api_continuations, api_exclusions, read_admission, result_ca
 from mongo80 import applied_defaults
 from mongo80.stable import histories as stable_histories
 from mongo80 import capped, configured, database_hash, diagnostics, explain, logging, metadata, profiling, range_size
+from mongo80 import command_directory
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
 from mongo80 import bulk as bulk_model, bulk_client, bulk_failures, bulk_handles, collection_bulk
 from mongo80 import collation_cases, merge_cases, output, output_client
@@ -1390,7 +1391,8 @@ def validate(plans, rules, layer="wire"):
         if layer == "wire" and plan.profile == "secure" and any(
                 s.command in ("createUser", "killAllSessions", "killAllSessionsByPattern")
                 or "saslSupportedMechs" in s.request for s in plan.steps):
-            if plan != identity_options.secure():
+            from mongo80.terms import same_pattern
+            if not any(same_pattern(plan, p) for p in (identity_options.secure(), command_directory.anonymous())):
                 raise ValueError("unexpected private account projection")
         if (plan.name.startswith(("analyze_", "driver-analysis_command")) or
                 any(type(s) is shard_analysis.Analyze or s.command == "analyzeShardKey" for s in plan.steps)):
@@ -1574,8 +1576,17 @@ def validate(plans, rules, layer="wire"):
         if any(s.command in ("addShard", "removeShard", "transitionToDedicatedConfigServer") for s in plan.steps):
             if layer != "wire" or plan not in cluster_maintenance():
                 raise ValueError("invalid private cluster maintenance schedule")
-        if plan.profile == replica.SECURE and layer == "wire" and plan != replica.secure_bootstrap():
-            raise ValueError(f"invalid secure replica setup in {plan.name}")
+        if plan.profile == replica.SECURE and layer == "wire":
+            from mongo80.terms import same_pattern
+            permitted = (replica.secure_bootstrap(), command_directory.anonymous(replica.SECURE))
+            if not any(same_pattern(plan, p) for p in permitted):
+                raise ValueError(f"invalid secure replica setup in {plan.name}")
+        if plan.profile == replica.SECURE_ROUTER:
+            from mongo80.terms import same_pattern
+            permitted = ((command_directory.bootstrap(), command_directory.anonymous(replica.SECURE_ROUTER))
+                         if layer == "wire" else (command_directory.anonymous_client(replica.SECURE_ROUTER),))
+            if not any(same_pattern(plan, p) for p in permitted):
+                raise ValueError(f"invalid secure router schedule in {plan.name}")
         if plan.profile == replica.AUTH_REPLICA and (layer != "wire" or plan != auth_retries.bootstrap()):
             raise ValueError("invalid authenticated control setup")
         if plan.profile == oidc.PROFILE or (layer == "client" and oidc.applies(plan)):
@@ -1658,7 +1669,7 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError("invalid forwarded option schedule")
         for index, step in enumerate(plan.steps):
             if getattr(step, "on_member", False) and plan.profile not in (
-                    *replica.MULTI_SHARD, replica.ROUTERS, replica.PRESET, *replica.PROXIED) and (
+                    *replica.MULTI_SHARD, replica.ROUTERS, replica.SECURE_ROUTER, replica.PRESET, *replica.PROXIED) and (
                     plan.profile != replica.ROUTER or layer != "wire"
                     or plan.name not in read_admission_cases() and plan.name not in applied_cases()
                     and not marked and not forwarded and not single_primary and not plan.name.startswith("prepared_")
@@ -2501,6 +2512,8 @@ def _suites():
     plans.extend(status_options_wire)
     identity_options_wire = [identity_options.secure(), identity_options.transactions()]
     plans.extend(identity_options_wire)
+    directory_wire = list(command_directory.histories())
+    plans.extend(directory_wire)
     index_conversion_wire = index_conversion.histories()
     plans.extend(index_conversion_wire)
     restricted_admin_wire = [restricted_admin.anonymous(), restricted_admin.malformed()]
@@ -2869,6 +2882,9 @@ def _suites():
     clients.extend(status_options_clients)
     identity_options_clients = [identity_options.client()]
     clients.extend(identity_options_clients)
+    directory_clients = [*stable_client.ordinary(command_directory.clients()),
+                         *(command_directory.anonymous_client(p) for p in command_directory.SECURED)]
+    clients.extend(directory_clients)
     index_conversion_clients = list(stable_client.ordinary([index_conversion.client()]))
     clients.extend(index_conversion_clients)
     restricted_admin_clients = [restricted_admin.reader()]
@@ -3238,6 +3254,7 @@ def _suites():
             "compression-client": compression_clients,
             "status-options": [*status_options_wire, *status_options_clients],
             "identity-options": [*identity_options_wire, *identity_options_clients],
+            command_directory.SUITE: [*directory_wire, *directory_clients],
             "index-conversion": [*index_conversion_wire, *index_conversion_clients, converted_restart],
             "restricted-admin": [*restricted_admin_wire, *restricted_admin_clients],
             forwarded_options.SUITE: forwarded_options_wire,

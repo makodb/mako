@@ -262,8 +262,8 @@ class Deployment:
                 self.second_proxy = opts["proxy"]
             else:
                 self.first_proxy = opts["proxy"]
-            if self.profile == replica.AUTH_BALANCED:
-                opts["transport_dir"] = self.data / "transport"
+        if self.profile in (replica.AUTH_BALANCED, replica.SECURE_ROUTER):
+            opts["transport_dir"] = self.data / "transport"
         return opts
 
     @property
@@ -450,8 +450,8 @@ def mongos(binary, data, member, *, controls=False, proxy=None, transport_dir=No
             raise ValueError("load balancer requires a separate port")
         args.extend(["--setParameter", f"loadBalancerPort={proxy}"])
     if transport_dir is not None:
-        if proxy is None:
-            raise ValueError("private router transport requires the dedicated proxy profile")
+        if proxy is None and (transport_dir != data / "transport" or controls):
+            raise ValueError("unexpected private router transport")
         args.extend(["--keyFile", transport_dir / "member.key", "--tlsMode", "requireTLS",
                      "--tlsCAFile", transport_dir / "ca.pem", "--tlsCertificateKeyFile", transport_dir / "server.pem",
                      "--tlsAllowConnectionsWithoutCertificates"])
@@ -534,7 +534,7 @@ def server(target, binary, data, profile, replica_port=None, *, peer_port=None, 
         elif profile in server_routers.ROUTED:
             if profile in replica.PROXIED and target != "mongodb":
                 raise ValueError("load balancer requires private MongoDB routers")
-            if profile == replica.AUTH_BALANCED:
+            if profile in (replica.AUTH_BALANCED, replica.SECURE_ROUTER):
                 args.extend(transport.arguments(data, member_key=True))
             if profile == replica.PRESET:
                 if target != "mongodb":

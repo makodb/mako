@@ -724,6 +724,12 @@ class CommandList:
 
 
 @dataclass(frozen=True)
+class SortedCommands:
+    """The release lists commands as ordered names with descriptor documents."""
+    members: Contains
+
+
+@dataclass(frozen=True)
 class ConcernLog:
     """A single tagged operation with a server-selected concern in its log attributes."""
     command: str
@@ -1378,6 +1384,13 @@ def _match(pattern, value, env, path):
                 and len(value) == min(total, 1024) and all(valid_record(item) for item in value)):
             return
         raise Violation(f"{path} expected a bounded buffer of structured log records")
+    elif type(pattern) is SortedCommands:
+        if (type(value) is not dict or not value
+                or any(type(k) is not str or not k or type(v) is not dict for k, v in value.items())
+                or list(value) != sorted(value)):
+            raise Violation(f"{path} expected sorted command descriptors")
+        _match(pattern.members, value, env, path)
+        return
     elif type(pattern) is CommandList:
         _match(ok(), value, env, path)
         for listing in value.values():

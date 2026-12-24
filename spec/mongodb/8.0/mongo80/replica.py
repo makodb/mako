@@ -10,6 +10,7 @@ OPLOG_MB = 64
 BOOTSTRAP = "replica-init"
 SECURE = "secure-replica"
 SECURE_INIT = SECURE + "-init"
+SECURE_ROUTER = "secure-router"
 ROUTER = "router"
 ROUTER_INIT = "router-init"
 ROUTERS = "two-routers"
@@ -23,7 +24,7 @@ PRESET = "preset-router"
 BALANCED = "balanced-routers"
 AUTH_BALANCED = "auth-balanced-routers"
 PROXIED = (BALANCED, AUTH_BALANCED)
-ROUTED = {ROUTER, ROUTERS, PRESET, *PROXIED, *MULTI_SHARD}
+ROUTED = {ROUTER, ROUTERS, SECURE_ROUTER, PRESET, *PROXIED, *MULTI_SHARD}
 STORE = "session-store"
 STORE_INIT = STORE + "-init"
 SAMPLING = "sampling"
@@ -36,6 +37,7 @@ VAULT_FAULTS = "key-vault-write-concern"
 VAULT_PROFILES = (VAULT, VAULT_FAULTS)
 QUERYABLE = "queryable-encryption"
 SETUPS = {"replica": BOOTSTRAP, SECURE: SECURE_INIT, ROUTER: ROUTER_INIT, SHARDS: SHARDS_INIT, STORE: STORE_INIT,
+          SECURE_ROUTER: SECURE_ROUTER + "-init",
           CANDIDATE: CANDIDATE + "-init",
           AUTH_REPLICA: AUTH_REPLICA + "-init",
           **{profile: profile + "-init" for profile in VAULT_PROFILES},
@@ -48,7 +50,7 @@ REOPEN = {"replica", STORE, SHARDS}
 CERTS = "tls-files"
 X509 = "certificate-users"
 AUTH_SINGLE = "auth-standalone"
-TLS = {"secure", SECURE, CERTS, X509, AUTH_REPLICA, AUTH_SINGLE, AUTH_BALANCED}
+TLS = {"secure", SECURE, SECURE_ROUTER, CERTS, X509, AUTH_REPLICA, AUTH_SINGLE, AUTH_BALANCED}
 MEMBER = Ref("member")
 PRIVATE_COMMANDS = {"setDefaultRWConcern", "replSetReconfig", "replSetStepDown", "replSetMaintenance",
                     "replSetSyncFrom", "setQuerySettings", "removeQuerySettings",

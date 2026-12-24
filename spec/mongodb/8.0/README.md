@@ -1457,6 +1457,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run mongodb --suite cr
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite watch-programs --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite split-events
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite diagnostics
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run mongodb --suite command-directory --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite profiling
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite explain
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite metadata

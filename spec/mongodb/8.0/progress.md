@@ -9685,6 +9685,22 @@ remain outside these histories. In separate clusters the two-router
 transaction suite passes all 250 steps and still disagrees with its
 two independent published checks. Both focused audits reconcile.
 
+**Command directory and the local exception**
+(`9c045a73c1574926`, 8,205 histories, 3,697 rules, 2,095 documents).
+All 2,454 offline tests and all 77 steps in `command-directory` pass.
+Keep the general manual check separate from the [release descriptors](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/core/list_commands.js#L4-L45).
+Check sorted names, release API versions, protected commands and
+retired names through raw BSON and C calls. Run the first-user
+transition on new TLS standalones, replicas and routers. Only the
+initialization and primary check address the router's config member.
+The first compilation used the standalone C event on a direct replica
+connection. The [pinned assembly rule](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-cmd.c#L765-L799)
+requires primaryPreferred there. Check that field on both direct
+replicas and its absence on standalones and discovered routers.
+After extending TLS to a single router, the load-balanced pool suite
+passes 315/318 steps. The same three cursor and event ordering
+differences persist. Both reports reconcile with no unchecked steps.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

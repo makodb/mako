@@ -22,7 +22,7 @@ import pool_observations
 import reply_observations
 from mongo80 import auth_monitor, auth_retries, external_pipes, member_discovery, range_cases, search_service
 from mongo80 import balanced, balanced_logs, key_vault, lb_programs, oidc, queryable
-from mongo80 import write_path_cases
+from mongo80 import command_directory, write_path_cases
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
 from mongo80 import await_commit, participant_lookup, partition_source, shard_admission
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
@@ -943,9 +943,14 @@ def deployment_groups(plans):
             for case in cases:
                 yield profile, [setup, case]
             continue
-        if profile == replica.SECURE:
+        if profile in (replica.SECURE, replica.SECURE_ROUTER):
             first, *cases = group
-            if first != replica.secure_bootstrap():
+            if profile == replica.SECURE_ROUTER:
+                allowed = (command_directory.anonymous(profile), command_directory.anonymous_client(profile))
+                if (not same_pattern(first, command_directory.bootstrap())
+                        or any(not any(same_pattern(case, p) for p in allowed) for case in cases)):
+                    raise ValueError("invalid secure router bootstrap or program")
+            elif not same_pattern(first, replica.secure_bootstrap()):
                 raise ValueError("secure replica bootstrap missing or out of order")
             if not cases:
                 yield profile, [first]
