@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `5a622e80968b9ceb`. Regenerate with `coverage --matrix`.
+Snapshot `62ddb5dc9167189d`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -188,6 +188,7 @@ Of 117 original questions, 117 have [recorded decisions](reviews.json) and 0 rem
 - `geo.exclude_box` has 1 independent public check alongside `geo.point_box`. The release geometry comparison test explicitly matches a stored GeoJSON Point with each legacy operand. Project only stored Points and preserve the distinct operand syntax and the original readings of the manual.
 - `geo.exclude_center` has 1 independent public check alongside `geo.point_center`. The release geometry comparison test explicitly matches a stored GeoJSON Point with each legacy operand. Project only stored Points and preserve the distinct operand syntax and the original readings of the manual.
 - `geo.exclude_polygon` has 1 independent public check alongside `geo.point_polygon`. The release geometry comparison test explicitly matches a stored GeoJSON Point with each legacy operand. Project only stored Points and preserve the distinct operand syntax and the original readings of the manual.
+- `greeting.repeat_once` has 1 independent public check alongside `greeting.repeat_type`. The release rejects an incomplete client on an initialized socket as an attempted mutation. Test the same precedence for a string, independently of the document type check.
 - `inspect.background` has 1 independent public check alongside `inspect.standalone`. The release validation hook permits CommandNotSupported for a background scan. Exclude all other errors for this ordinary quiescent collection, check a complete scan or the precise rejection and preserve the UUID and data either way. Continue to check unconditional success independently.
 - `jumbo.size` has 3 independent public checks alongside `placement.status`. The 8.0.38 reply declaration uses safeDouble for chunkSize. The numeric value in MiB must be exact. Check the manual's integer representation independently for every compliant, draining or imbalanced response.
 - `limits.positive_skip` has 2 independent public checks alongside `limits.zero_skip`. The 8.0.38 command test requires all twenty rows after a zero skip. Keep the positive count restriction in the manual as an independent rejection on the same command.

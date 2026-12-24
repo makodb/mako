@@ -40,9 +40,13 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(totals["passedRejection"], totals["rejection"])
         self.assertEqual(totals["positiveTags"], 6 * 21)
         self.assertEqual(totals["paired"], totals["passedPair"])
-        self.assertGreaterEqual(totals["paired"], 700)
+        self.assertGreaterEqual(totals["paired"], 707)
         self.assertEqual(totals["scheduled"], totals["passedScheduled"])
         self.assertEqual(totals["additionalScheduled"], 20)
+        self.assertEqual(totals["restricted"], totals["passedOmission"])
+        self.assertEqual(totals["passedOmission"], 12)
+        self.assertEqual(totals["paired"] + totals["additionalScheduled"] + totals["restricted"],
+                         totals["rejection"])
         options = result["optionEvidence"]
         planned = self.report["optionEvidence"]
         self.assertEqual((options["cells"], options["distinct"]), (461, 460))

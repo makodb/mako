@@ -9861,6 +9861,23 @@ including the order of all keys. Require every primary step of
 the history to pass for credit. Neither schedule adds to the
 synchronous pair count.
 
+The [restriction table](../../../tests/mongodb/contract/input_report.py)
+requires an omission check for each path that has a declared type
+but cannot be accepted on the ordinary request. Within one history
+compare three forms in order.
+
+1. Reject a malformed value. Check the original state.
+2. Reject a well-typed value under the release restriction. For
+   `create.temp` cover both Boolean values. Repeat the state check.
+3. Omit only the restricted field and require success with its
+   effects. For a numbered child, remove both transaction fields,
+   retaining the parent UUID and owner.
+
+Record the typed and ordinary rules, every command position and
+the list of removed fields. Require the complete registered history
+to match before giving omission credit. This category is disjoint
+from positive controls for supplied fields.
+
 #### Find documents and scan positions
 
 The release [find declaration](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/query/find_command.idl#L57-L65)
@@ -10259,6 +10276,15 @@ containing only the `saslStart` marker. Require outer success for
 that document. This covers the argument type, without making any
 claim about authentication. Recheck the original client metadata,
 application name and connection identity after each error.
+
+For the repeated string client, independently apply the
+[release metadata test](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/client_metadata_ismaster.js#L1-L7).
+The published example sends an incomplete document. Extending its
+order of checks to a string predicts code 186 on the initialized
+socket. Keep code 14 for the type-first prediction and require
+code 14 on a fresh socket. After the initial greeting has bound
+the connection, a decoded disagreement does not supply any input
+to the later requests. Check all subsequent observations.
 
 #### Session selector types
 

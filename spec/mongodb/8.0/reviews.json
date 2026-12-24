@@ -122,6 +122,15 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "greeting.repeat_once": {
+      "kind": "release",
+      "reason": "The release rejects an incomplete client on an initialized socket as an attempted mutation. Test the same precedence for a string, independently of the document type check.",
+      "related": [
+        "greeting.repeat_type",
+        "greeting.once",
+        "greeting.shape"
+      ]
+    },
     "client.find_strict_document": {
       "kind": "driver",
       "reason": "Apply the document-only prediction independently to the C simple command. Check the null in the started event and the matching TypeMismatch codes in the reply and the driver error.",

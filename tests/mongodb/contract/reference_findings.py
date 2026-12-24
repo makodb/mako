@@ -100,6 +100,7 @@ TOPICS = (
     ("R80 nominal neighbors", "bucket.neighbors client.bucket_neighbors"),
     ("Explicit null on a find document field", "declaration.find_omission client.find_documents"),
     ("Common metadata and generic argument types", "declaration.common_fields"),
+    ("Type and immutability on a repeated greeting", "greeting.repeat_type"),
     ("Zero divisors", "modulus.zero"),
     ("Percentiles at nonpositive maxima", "quantile.maximum client.quantile_maximum"),
     ("Existing first row in a densified partition", "gaps.occupied client.occupied"),

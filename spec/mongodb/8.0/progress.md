@@ -11057,6 +11057,20 @@ All 2,905 offline tests and 837 primary MongoDB steps passed across
 catalog-declarations, oplog-replay and declaration-sessions. All
 three independent ordinary replay predictions differed.
 
+**All release rejection paths have a planned control**
+(`62ddb5dc9167189d`, 11,483 histories, 4,220 rules, 2,154 documents).
+Require separate evidence for 707 supplied synchronous controls,
+20 feed or overlapping controls and 12 restriction histories. In
+each restriction case require both malformed and typed errors,
+then a successful operation omitting only the restricted fields.
+The counts describe the specification. A reference run must
+establish which controls actually passed.
+All 2,908 offline tests passed. Across hello-fields, declaration-hello,
+declaration-storage and declaration-sessions, 813 of 814 primary steps
+passed. On a repeated client string, code 186 matched the independent
+single-use prediction. Code 14 remains the type-first prediction.
+The six later steps are now checked and passed.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

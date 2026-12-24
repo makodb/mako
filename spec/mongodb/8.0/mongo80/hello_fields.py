@@ -8,7 +8,7 @@ from .placement import cursor
 from .routing import admin
 from .statistics import encoded_size
 from .terms import Bind, Contains, History, IfPresent, Kind, NamespaceIn, Number, Ref, SameInteger
-from .terms import fail, ok, require
+from .terms import SourceReview, fail, ok, require
 
 SUITE = "hello-fields"
 BASE = {"driver": {"name": "wire-spec", "version": "1"}, "os": {"type": "unknown"}}
@@ -60,9 +60,11 @@ def typed_repeats():
     # The C driver monitoring example sends a marker on an already
     # initialized connection. It supplies no credentials or payload.
     marker = {"speculativeAuthenticate": {"saslStart": 1}}
+    malformed = hello("repeat_type", {"client": "application"}, 14)
+    locked = SourceReview("greeting.repeat_once", fail(186))
     return History("greeting_typed_repeats", (
         original, inspect(doc),
-        hello("repeat_type", {"client": "application"}, 14), follow, inspect(doc),
+        replace(malformed, review=locked), follow, inspect(doc),
         hello("marker", marker, again=True),
         hello("repeat_type", {"speculativeAuthenticate": 1}, 14), follow, inspect(doc)))
 

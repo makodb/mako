@@ -51,6 +51,21 @@ class InitialGreeting(unittest.TestCase):
             with self.assertRaises(Violation):
                 check(rejection.expect, {"ok": 0, "code": 186, "errmsg": "mutation"}, {})
 
+    def test_independent_repeat_prediction_and_bounded_continuation(self):
+        from dataclasses import replace
+        import run
+        plan = greeting.typed_repeats()
+        client = plan.steps[2]
+        self.assertEqual(client.review.rule, "greeting.repeat_once")
+        check(client.review.expect, {"ok": 0, "code": 186, "errmsg": "mutation"}, {})
+        with self.assertRaises(Violation):
+            check(client.review.expect, {"ok": 0, "code": 14, "errmsg": "type"}, {})
+        self.assertFalse(run.independent_tail(plan, 1))
+        self.assertTrue(run.independent_tail(plan, 3))
+        self.assertTrue(run.independent_tail(plan, 7))
+        changed = replace(plan, steps=plan.steps[:-1])
+        self.assertFalse(run.independent_tail(changed, 3))
+
     def test_rejected_mutation_cannot_change_connection_or_advertised_name(self):
         start, before, _, changed, continued, after = greeting.connection().steps
         env = {}

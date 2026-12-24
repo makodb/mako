@@ -15,6 +15,48 @@ ALTERNATES = {
 }
 
 
+# A well-typed value is still inadmissible on these public request paths.
+# The two rules cover the typed rejection and the ordinary operation.
+RESTRICTIONS = {
+    ("applyOps", "preCondition"): ("removed", "replay.invalid", "replay.upsert"),
+    **{("applyOps", key): ("transaction-metadata", "replay.reserved", "replay.omitted")
+       for key in ("count", "partialTxn", "prepare")},
+    ("create", "temp"): ("internal-create", "declaration.invalid", "declaration.base"),
+    ("create", "encryptedFields.eccCollection"): ("retired-cache", "qe.removed", "qe.create"),
+    **{(cmd, cmd + suffix + key): ("parent-required", "declaration.session_child", "declaration.session_parent")
+       for cmd, suffix in (("endSessions", "[]."), ("killSessions", "[]."),
+                           ("killAllSessionsByPattern", "[].lsid."))
+       for key in ("txnNumber", "txnUUID")},
+}
+
+
+def removed_fields(path):
+    if path.endswith(".txnNumber"):
+        return [path, path.removesuffix("txnNumber") + "txnUUID"]
+    return [path]
+
+
+def check_restriction(command, path, hit, missed):
+    proof = hit["omission"]
+    category, typed, success = RESTRICTIONS[command, path]
+    require(set(proof) == {"reason", "typedRule", "ordinaryRule", "removed", "typed", "ordinary", "complete"}
+            and proof["reason"] == category and proof["typedRule"] == typed and proof["ordinaryRule"] == success
+            and proof["removed"] == removed_fields(path), "incorrect omission evidence")
+    require(len(proof["typed"]) == (2 if category == "internal-create" else 1),
+            "incomplete typed restriction")
+    previous = hit["step"]
+    for item in (*proof["typed"], proof["ordinary"]):
+        require(set(item) == {"step", "verified"} and type(item["step"]) is int and item["step"] > previous,
+                "wrong omission order")
+        previous = item["step"]
+        key = hit["history"], previous
+        require(item["verified"] is (key not in missed)
+                and missed.get(key, (hit["profile"], command)) == (hit["profile"], command),
+                "wrong omission verdict")
+    require(proof["complete"] is all(name != hit["history"] for name, _ in missed),
+            "omission history verdict mismatch")
+
+
 def paired(hit):
     return hit["verified"] and any(c["verified"] for c in hit.get("controls", []))
 
@@ -35,6 +77,9 @@ def summarize(rows):
             counts["allRejectionsPassed"] += all(site["verified"] for site in hits)
             counts["paired"] += any("controls" in site for site in hits)
             counts["passedPair"] += any(map(paired, hits))
+            if any("omission" in site for site in hits):
+                counts["restricted"] += 1
+                counts["passedOmission"] += any(site.get("omission", {}).get("complete", False) for site in hits)
             if any("scheduledControls" in site for site in hits):
                 counts["scheduled"] += 1
                 counts["passedScheduled"] += any(map(scheduled, hits))
@@ -121,8 +166,16 @@ def reconcile(evidence, fields, names, suites, missed):
         require(bool(row.get("otherDeclaration")) == (key in ALTERNATES), "missing or unexpected alternate")
         for site in row.get("otherDeclaration", ()):
             require((site["rule"], site["alternate"]) == ALTERNATES[key], "wrong alternate")
+        restricted = key in RESTRICTIONS
+        proofs = [site for site in row.get("rejections", []) if "omission" in site]
+        require(len(proofs) == int(restricted), "missing or unexpected omission evidence")
+        if restricted:
+            require(not any("controls" in site or "scheduledControls" in site for site in row["rejections"]),
+                    "restricted input given positive credit")
+            check_restriction(*key, proofs[0], missed)
         seen = set()
         for site in [*tags.values(), *row.get("otherDeclaration", []), *row.get("rejections", [])]:
+            require("omission" not in site or site in proofs, "omission outside rejection")
             identity = site["history"], site["step"], site["occurrence"]
             require(identity not in seen, "repeated release input position")
             seen.add(identity)
@@ -185,6 +238,23 @@ def markdown(evidence):
                     lines.append(f"| `{row['command']}` | `{row['path']}` | {control['schedule']} | "
                                  f"`{hit['history']}` | {hit['step']} | {control['submitted']} | "
                                  f"{control['step']} | {passed} |")
+    if totals.get("restricted"):
+        lines.extend(["", "### Fields excluded from ordinary requests", "",
+                      f"Of {totals['restricted']} restricted paths, {totals['passedOmission']} passed a "
+                      "complete history with rejection of both malformed and correctly typed arguments, "
+                      "then success after omission. Each history checks intervening state. "
+                      "For a numbered child session, removing both the number and UUID restores its parent. "
+                      "These paths have no positive credit for the supplied field.", "",
+                      "| Command | Field | Reason | History | Malformed | Typed | Omitted | All passed |",
+                      "|---|---|---|---|---:|---:|---:|---|"])
+        for row in evidence["paths"]:
+            for hit in row.get("rejections", []):
+                if proof := hit.get("omission"):
+                    typed = ", ".join(str(s["step"]) for s in proof["typed"])
+                    passed = "yes" if proof["complete"] else "no"
+                    lines.append(f"| `{row['command']}` | `{row['path']}` | {proof['reason']} | "
+                                 f"`{hit['history']}` | {hit['step']} | {typed} | "
+                                 f"{proof['ordinary']['step']} | {passed} |")
     lines.extend(["", "### Other boundaries", ""])
     for row in evidence["paths"]:
         if row["boundary"] == "rejection":

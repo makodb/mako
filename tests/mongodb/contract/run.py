@@ -258,6 +258,11 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
         # read. Its socket and member identity belong to the primary.
         return index == len(plan.steps) - 1 and sync_observation(plan, index)
     step = plan.steps[index - 1]
+    if plan.name == "greeting_typed_repeats":
+        # The first hello binds the connection. All subsequent commands
+        # have their complete input and create no new bindings.
+        from mongo80 import hello_fields
+        return index > 1 and same_pattern(plan, hello_fields.typed_repeats())
     if "reshape.commit" in step.rules:
         return bool(step.request and plan.steps[index].request) and resharding_fields.issued(plan, index)
     from mongo80 import declared_shared
