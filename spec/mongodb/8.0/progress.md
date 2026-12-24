@@ -9199,6 +9199,20 @@ and delete batches returned code 17276. Only the prefix was applied.
 The compound comparisons, field paths and array sort suites passed
 all 1,310 steps.
 
+**Multikey equality joins**
+(`c3fdef1de8506926`, 6,227 histories, 3,458 rules, 1,992 documents).
+Distinguish the local key set from foreign candidates in dotted
+paths, nested arrays and missing branches. Count each matched
+identifier once. Check both index directions, mixed BSON, NaN,
+explicit sort, getMore and correlated exclusion. Preserve the
+release's index-specific null case outside the general evaluator.
+
+Both manifest seeds agreed. All 2,331 offline tests and 541 MongoDB
+8.0.38 steps passed, including 15 C programs. At `a.0.x` a local
+null matched seven foreign rows without an index and five with
+either index direction. Joins, expression selectors and transaction
+lookup passed all 913 regression steps.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

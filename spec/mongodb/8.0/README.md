@@ -1176,6 +1176,9 @@ a run can make an optional field mandatory.
 Use `--suite field-paths` for [dotted selectors and expressions](interface.md#state-transitions).
 This selection pairs finds and aggregation matches, checks selected
 paths before and after building an index, and monitors C cursors.
+Use `--suite multikey-joins` for [array and nested join keys](interface.md#multikey-equality-joins),
+including both index directions, correlated subpipelines and a
+release example with different indexed and unindexed matches.
 Use `--suite expression-selectors` for [expressions in selectors](interface.md#expressions-in-selectors),
 including command bindings, whole operands, truth conversion and
 the state after ordered item failures.

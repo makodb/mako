@@ -3,7 +3,8 @@
 from copy import deepcopy
 
 from .expressions import bindings, value
-from .predicate import equals
+from .paths import match_paths
+from .predicate import equal_candidate
 from .query import fields, simple
 from .terms import Bag, Undefined, require
 
@@ -14,8 +15,10 @@ def parse(name, arg):
         simple(arg["as"])
         require(("localField" in arg) == ("foreignField" in arg), "paired equality keys")
         if "localField" in arg:
-            simple(arg["localField"])
-            simple(arg["foreignField"])
+            for key in ("localField", "foreignField"):
+                require(type(arg[key]) is str, "lookup equality path")
+                for part in arg[key].split("."):
+                    simple(part)
         else:
             require("pipeline" in arg, "lookup predicate or pipeline")
         if "let" in arg:
@@ -64,23 +67,36 @@ def inline_rows(expr, scope, rules):
 
 
 def match(local, foreign, spec, rules):
-    key = spec["localField"]
-    other = spec["foreignField"]
-    scalar = (str, int, type(None))
-    if key not in local or any(other not in document for document in foreign):
-        rules.add("lookup.null")
-    values = local.get(key)
-    if type(values) is list:
+    left = spec["localField"].split(".")
+    right = spec["foreignField"].split(".")
+    if len(left) > 1 or len(right) > 1:
+        rules.add("lookup.paths")
+    found = match_paths(local, left)
+    # The local side contributes terminal elements. An empty set of
+    # keys becomes one null, even when the last array was empty.
+    values = found.members or [None]
+    require(all(type(v) is not Undefined for v in values), "undefined local join depends on the engine")
+    if any(type(v) is list for v in found):
         rules.add("lookup.array")
-        require(values, "nonempty local arrays")
-    else:
-        values = [values]
-    if any(type(row.get(other)) is Undefined for row in foreign):
-        require(values == [None], "undefined foreign value and a null or missing local field")
-        rules.add("lookup.undefined")
-    require(all(type(v) in scalar for v in values)
-            and all(type(row.get(other)) in (*scalar, Undefined) for row in foreign), "simple equality inputs")
-    return [row for row in foreign if any(equals(v, row.get(other)) for v in values)]
+    if not found.members:
+        rules.add("lookup.null")
+    if any(part.isdecimal() for part in right):
+        require(all(v is not None for v in values), "numeric foreign null join depends on the index")
+
+    def selected(row):
+        # A foreign terminal array supplies its complete value as well
+        # as individual elements. A missing branch can still match null
+        # alongside sibling values. Visit each document only once.
+        candidates = match_paths(row, right)
+        if candidates.missing:
+            rules.add("lookup.null")
+        if any(type(v) is list for v in candidates):
+            rules.add("lookup.foreign_array")
+        if any(type(v) is Undefined for v in candidates.members) and any(v is None for v in values):
+            rules.add("lookup.undefined")
+        return any(equal_candidate(candidates, v) for v in values)
+
+    return [row for row in foreign if selected(row)]
 
 
 def expand(name, arg, rows, rules, scope, sources, pipeline):

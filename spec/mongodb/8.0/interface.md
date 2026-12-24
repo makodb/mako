@@ -5683,8 +5683,41 @@ before execution. Require its omission when the first stage supplies
 [`$documents`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/documents/)
 and its presence for collection reads. Reject output stages. At the
 database level, check `aggregate: 1` and a leading inline source,
-including both libmongoc pipeline forms. Multikey foreign paths, sharded
-sources and concurrent changes remain open.
+including both libmongoc pipeline forms. See also the separate
+[snapshot joins across shards](#transactional-joins-across-shards).
+
+### Multikey equality joins
+
+For the [equality key cases](mongo80/multikey_joins.py), collect local
+keys by traversing document branches of the path. A terminal array
+contributes its direct elements, so one of those keys can itself be
+an array. Use a single null key when traversal finds no keys. On the
+foreign side consider both a terminal array and its immediate elements.
+A missing document branch can also match null, even when a sibling
+has a non-null value. A scalar member of an intermediate array does
+not supply a document branch.
+
+For each local row, return a foreign document once if any pair of
+keys compares equal. Keep distinct identifiers even if their keys
+coincide. Compare regular expressions as BSON values. Double and
+decimal NaN compare equal. A missing or null local key must not match
+a foreign undefined value alone. Local undefined values are outside
+this evaluator because the release distinguishes execution engines.
+
+Repeat each join with disk use enabled and disabled, then with an
+ascending or descending index on the foreign key. Check exact
+multiplicities, require increasing foreign identifiers when the
+subpipeline requests them and continue the outer cursor. In the
+correlated variant remove the matching local identifier and require
+the remaining foreign identifiers in decreasing order. Index presence
+does not prove that a particular execution strategy ran.
+
+The [release tests](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/aggregation/sources/lookup/lookup_equijoin_semantics_lib.js#L962-L999)
+supply a separate null probe for `a.0.x`. Keep the expected sets
+explicit. Without a foreign index require identifiers 0 through 4,
+10 and 11. With either sorted index require 0 through 4 alone.
+In all three cases exclude the scalar array at identifier 5. The
+general predicate declines numeric foreign paths with a null probe.
 
 ### Recursive lookup
 
