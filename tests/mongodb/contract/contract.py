@@ -163,7 +163,7 @@ from mongo80 import bulk as bulk_model, bulk_client, bulk_failures, bulk_handles
 from mongo80 import collation_cases, merge_cases, output, output_client
 from mongo80 import catalog_client, catalog_options, crud_cases, facet_cases, index_cases as index_conditions
 from mongo80 import array_cases, bucket_cases, join_cases, numeric_cases, object_cases, view_cases, window_cases
-from mongo80 import builtin_roles
+from mongo80 import builtin_roles, cursor_roles
 from mongo80 import defaults, interrupt, locks, plan_cache, query_settings, role_cases, secure, topology, user_cases
 from mongo80 import causal, causal_client, causal_programs, snapshot, snapshot_client, stable_client
 from mongo80 import snapshot_errors, snapshot_programs
@@ -1066,6 +1066,13 @@ def validate(plans, rules, layer="wire"):
             if plan not in router_recoveries():
                 raise ValueError(f"invalid router recovery schedule in {plan.name}")
         database_helpers = layer == "client" and database_api.authorized(plan)
+        cursor_catalog = any("client.cursor_role_catalog" in s.rules for s in plan.steps)
+        if cursor_catalog:
+            from mongo80.terms import same_pattern
+            name = plan.name.removeprefix("driver-cursor_roles_")
+            if (layer != "client" or name not in cursor_roles.CASES
+                    or not same_pattern(plan, cursor_roles.Membership().finish(name))):
+                raise ValueError(f"invalid cursor role schedule in {plan.name}")
         if layer == "wire" and (plan.name.startswith("alias_") or any(
                 type(s) is command_aliases.Alias or next(iter(s.request), None) in command_aliases.NAMES
                 for s in plan.steps)):
@@ -1743,7 +1750,7 @@ def validate(plans, rules, layer="wire"):
                         raise ValueError("database helper requires a fresh disposable input")
                     accounts.add((step.request["database"], setup["createUser"]))
                 elif layer == "client" and plan.profile in replica.TLS and not external and not (
-                        database_helpers and step.command == "usersInfo"):
+                        (database_helpers or cursor_catalog) and step.command == "usersInfo"):
                     if (step.command != "createUser" or type(setup.get("pwd")) is not FreshPassword
                             or setup.get("mechanisms") != [secure.SHA256]):
                         raise ValueError("secure credentials must use a fresh disposable input")
@@ -2852,6 +2859,8 @@ def _suites():
     clients.extend(role_clients)
     builtin_clients = list(builtin_roles.clients())
     clients.extend(builtin_clients)
+    cursor_role_clients = list(cursor_roles.clients())
+    clients.extend(cursor_role_clients)
     user_clients = list(user_cases.clients())
     clients.extend(user_clients)
     secure_clients = list(secure.clients())
@@ -3404,6 +3413,7 @@ def _suites():
             "oplog": log_admin + log_clients + log_restarts,
             "roles": roles + role_clients + [role_restart],
             builtin_roles.SUITE: builtin + builtin_clients,
+            cursor_roles.SUITE: cursor_role_clients,
             "users": users + user_clients + [user_restart],
             "secure": encrypted + secure_clients,
             database_api.SUITE: database_helpers,

@@ -122,6 +122,15 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "client.cursor_role_direct": {
+      "kind": "interpretation",
+      "reason": "connectionStatus refers both to granted roles and to current roles. The release example requires each assigned role to be present. Use the expanded role graph from usersInfo and the inheritance rules for the complete role set. Preserve direct assignments as a separate prediction on the same connection when they differ.",
+      "related": [
+        "client.cursor_role_state",
+        "client.cursor_role_catalog",
+        "user.privileges"
+      ]
+    },
     "date.ordinal_public": {
       "kind": "release",
       "reason": "The format table begins the input day of year at 001. The 8.0.38 date parser unit test explicitly reads 302 and renders day 303. The aggregation example likewise reads 5 as January 6. Require that displacement in the release profile and evaluate one-based input separately on the same dates.",

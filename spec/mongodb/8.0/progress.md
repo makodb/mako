@@ -9869,6 +9869,38 @@ list. Keep the lists separate. Both were already in the full run.
 The corrected role and unchanged search-service suites passed
 92/92 and 84/84 steps respectively.
 
+**Permissions on open cursors**
+
+The initial contract `7d58d42c11ec573e` required just direct
+roles on the initial connection. Eight of 275 steps failed at that
+point and 179 subsequent steps were unchecked. No credential or
+account response was exported. The connection status example
+requires the assigned role to appear and does not constrain every
+other role. The inheritance rule and expanded user metadata
+provide a second reading of the current roles.
+
+At `ffd4c209193a0728`, all 2,522 offline tests passed. The
+manifest has 9,202 histories, 3,789 rules and 2,111 documents.
+Two hash seeds reproduced the same manifest. Both edges of each
+edit check the direct and inherited sets and the user identifiers
+through an independent administrator. The eight cursor programs
+passed 307/307 steps with setup. Where the sets differed, the
+expanded prediction passed and the direct-only prediction failed
+in all 13 comparisons against the same responses.
+
+Revoking membership, removing a parent, withdrawing the action
+or moving it to a different resource each denied continuation
+with code 13. A regrant, restored edge, separate role or unrelated
+revocation preserved it. The other owner continued in every case.
+The session-access suite passed 487/487 steps with its six prior
+independent disagreements. Built-in roles passed 372/372 steps.
+No MongoDB step was blocked or unchecked.
+
+The new monitored command `revokePrivilegesFromRole` extends
+`client.monitor`, which is shared by thousands of histories.
+Regenerating the per-history digests includes that scope change
+even in histories whose requests have not changed.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

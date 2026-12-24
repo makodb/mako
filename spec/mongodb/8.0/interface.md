@@ -2689,6 +2689,42 @@ invalidation test](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e6
 No assumption about client construction implies socket continuity.
 The profile excludes delayed replication and races within a command.
 
+### Permission changes between cursor batches
+
+The [cursor role histories](mongo80/cursor_roles.py) keep a direct
+primary, an administrator and two authenticated owners. Each owner
+opens a sorted find cursor with one row per batch and observes the
+first row. Require a distinct live cursor identifier and an implicit
+session per owner. Between the first and second rows the administrator
+changes a direct membership, parent edge or collection action. One
+owner receives read access through the edited path. The other has a
+separate direct grant.
+
+For each original owner and session, recalculate the effective grants
+when issuing [`getMore`](https://www.mongodb.com/docs/v8.0/reference/command/getMore/).
+Revoking and restoring a path before this point preserves the read.
+So does retaining a second path or removing only an insert action.
+Require the second sorted row and a clear cursor error state. With no
+remaining `find` grant on this collection, require no row, then
+Unauthorized from the cursor error accessor. A clean exhaustion or
+CursorNotFound is a different result. This extends the [release
+examples](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/auth/getMore.js#L155-L216)
+for index and aggregation cursors to a simple unbuffered find.
+Check current identity, role names and exact effective grants after
+each continuation and compare a new find to the same permission rule.
+
+At both edges the administrator checks [`usersInfo`](https://www.mongodb.com/docs/v8.0/reference/command/usersInfo/)
+with expanded privileges. Bind the same user UUID across the edit.
+For a direct set R let H include R and all reachable parents.
+The [release check](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/connection_status.js#L49-L69)
+requires the granted role to appear and leaves the other roles
+unspecified. Interpret the current roles reported on the connection as
+H using the [inheritance rule](https://www.mongodb.com/docs/v8.0/core/authorization/).
+Where H differs from R check the direct-only reading independently
+against the very same response. Both require the complete action set.
+
+### Logout
+
 The [logout histories](mongo80/logout.py) cover the
 [deprecated command](https://www.mongodb.com/docs/v8.0/reference/command/logout/).
 On an anonymous TLS connection before account creation require a

@@ -1823,7 +1823,9 @@ Use `--suite builtin-roles` for the [database role matrix](interface.md#local-bu
 It includes raw metadata queries and nine independent C programs on
 private one-member deployments. The administrator, subject and
 observer use distinct clients. The live case leaves all three open
-across grants and revocations.
+across grants and revocations. Use `--suite cursor-roles` to check
+[permissions between batches](interface.md#permission-changes-between-cursor-batches)
+on two cursors with independent implicit sessions.
 
 The [session-access suite](mongo80/session_access.py) combines TLS,
 authorization and a one-member replica. Each history starts with its

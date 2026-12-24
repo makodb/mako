@@ -54,7 +54,37 @@ def selection(users, command, *, published=False):
     return selected
 
 
-class SessionAccess(Access):
+class CursorOwners(Access):
+    def cursor_call(self, method, rule, result, *, request=None, cmd=None, absent=()):
+        require(self.slot in OWNERS, "authenticated cursor owner")
+        events = []
+        rules = [rule]
+        command = None
+        if cmd:
+            command = next(iter(cmd))
+            rules.extend(("client.monitor", "client.owner_session"))
+            label = "session" + str(self.slot)
+            session = Bind(label, Kind.UUID4, fresh=True) if command == "find" else Ref(label)
+            observed = Contains({**cmd, "lsid": {"id": session}}, ("txnNumber",))
+            events.append({"name": command, "database": self.accounts.database, "command": observed})
+        self.record(Call(tuple(rules), command, {"api": "mongoc_" + method, **(request or {})},
+                         Contains({**result, "events": events}, ("error", *absent))))
+
+    def open_cursor(self):
+        require(("reports", "find") in self.grants and len(self.data.state.data) == 3, "readable test rows")
+        order = {"_id": 1}
+        self.cursor_call("collection_find_with_opts", "client.window_open", {"success": True},
+                         request={"collection": "reports", "database": self.accounts.database,
+                                  "filter": {}, "keepCursor": True, "opts": {"sort": order}})
+        self.cursor_call("cursor_set_batch_size", "client.window_size", {}, request={"batchSize": 1})
+        self.cursor_call("cursor_get_batch_size", "client.window_size", {"batchSize": Long(1)})
+        self.cursor_call("cursor_next", "client.window_find", {"advanced": True, "row": self.data.state.data[1]},
+                         cmd={"find": "reports", "filter": {}, "sort": order, "batchSize": Long(1)})
+        handle = Bind("cursor" + str(self.slot), Kind.LIVE_CURSOR, fresh=True)
+        self.cursor_call("cursor_get_id", "client.window_id", {"id": handle})
+
+
+class SessionAccess(CursorOwners):
     def __init__(self, actions):
         super().__init__(replica=True)
         require(actions and set(actions) <= {KILL, IMPERSONATE, LIST}, "session management actions")
@@ -83,34 +113,6 @@ class SessionAccess(Access):
                              "authenticatedUserRoles": [{"role": "interrupt", "db": "admin"}]},
                             ("authenticatedUserPrivileges",))
         self.send("client.secure_identity", "admin", {"connectionStatus": 1}, ok(authInfo=identity))
-
-    def cursor_call(self, method, rule, result, *, request=None, cmd=None, absent=()):
-        require(self.slot in OWNERS, "authenticated cursor owner")
-        events = []
-        rules = [rule]
-        command = None
-        if cmd:
-            command = next(iter(cmd))
-            rules.extend(("client.monitor", "client.owner_session"))
-            label = "session" + str(self.slot)
-            session = Bind(label, Kind.UUID4, fresh=True) if command == "find" else Ref(label)
-            observed = Contains({**cmd, "lsid": {"id": session}}, ("txnNumber",))
-            events.append({"name": command, "database": self.accounts.database, "command": observed})
-        self.record(Call(tuple(rules), command, {"api": "mongoc_" + method, **(request or {})},
-                         Contains({**result, "events": events}, ("error", *absent))))
-
-    def open_cursor(self):
-        require(("reports", "find") in self.grants and len(self.data.state.data) == 3, "readable test rows")
-        order = {"_id": 1}
-        self.cursor_call("collection_find_with_opts", "client.window_open", {"success": True},
-                         request={"collection": "reports", "database": self.accounts.database,
-                                  "filter": {}, "keepCursor": True, "opts": {"sort": order}})
-        self.cursor_call("cursor_set_batch_size", "client.window_size", {}, request={"batchSize": 1})
-        self.cursor_call("cursor_get_batch_size", "client.window_size", {"batchSize": Long(1)})
-        self.cursor_call("cursor_next", "client.window_find", {"advanced": True, "row": self.data.state.data[1]},
-                         cmd={"find": "reports", "filter": {}, "sort": order, "batchSize": Long(1)})
-        handle = Bind("cursor" + str(self.slot), Kind.LIVE_CURSOR, fresh=True)
-        self.cursor_call("cursor_get_id", "client.window_id", {"id": handle})
 
     def advance(self, slot, closed, compare_survival=False):
         self.slot = slot
