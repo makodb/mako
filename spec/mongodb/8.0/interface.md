@@ -1752,6 +1752,40 @@ Tests do not cover rebalancing after a topology change. Changes of an
 existing field's type, unique shard key refinement and concurrent
 index builds remain outside this model.
 
+### Router option types
+
+The [router controls](mongo80/route_option_pairs.py) use a private
+config shard. Send a generic binary value at each of 26 constrained
+paths individually. Require command failure with a positive code and
+message. A valid control in the same history keeps every other field
+unchanged. On a separate fixture require the corresponding simple C
+command, database, event, returned reply and matching server error.
+
+* On a populated collection with a unique supporting index,
+  [sharding](https://www.mongodb.com/docs/v8.0/reference/command/shardCollection/)
+  must preserve the UUID. Check the unsharded catalog and indexes
+  after each rejection. For a new time series the rejected attempts
+  must leave no public collection. Reject the unknown granularity
+  `weeks`. With `hours`, verify both indexes and two measurements.
+* Request [the existing shard key](https://www.mongodb.com/docs/v8.0/reference/command/reshardCollection/)
+  with `forceRedistribution` false. The [published retry](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/sharding/reshard_collection_retryability_with_uuid.js#L166-L185)
+  preserves the UUID. Check the UUID and key after all seven
+  rejections and the successful command. Verify index definitions,
+  ownership and data in the final state.
+* [Consistency checks](https://www.mongodb.com/docs/v8.0/reference/command/checkMetadataConsistency/)
+  select a clean sharded namespace. The [8.0.38 lock-time constraint](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/metadata_consistency_types.idl#L465-L474)
+  allows zero through 2,147,483,647 milliseconds. Require rejection
+  immediately outside both ends. Require an empty closed cursor at
+  the inclusive maximum and at ten seconds.
+* After malformed balancing requests the catalog must still show
+  128 MiB with balancing and automatic merging enabled. Check 256 MiB
+  with both disabled, then 512 MiB with both enabled. Keep the
+  independent integer type requirement on the raw and C replies.
+  Toggle migration permission separately and check the stored flag.
+* In the cluster-wide case require a rejected time limit to preserve
+  the current mode. Successful stop and start requests must switch
+  the mode and preserve monotonic round counters.
+
 ### Redistribution and key removal
 
 The [redistribution model](mongo80/redistribution.py) runs on private

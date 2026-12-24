@@ -1098,6 +1098,9 @@ Use the suite report to tell a failed command from a missing verdict.
 The positions count attempts. A single failed request can belong
 to more than one pair.
 
+Use `--suite route-option-types` to check [router option types](interface.md#router-option-types),
+catalog transitions, retained identities and both balancer modes.
+
 Use `--suite map-option-types` for the [map-reduce constraints](interface.md#map-reduce).
 Test the strict function signatures, null finalizer, inline selection
 and stored output through the wire and simple C command.

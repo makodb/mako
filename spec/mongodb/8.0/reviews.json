@@ -122,6 +122,14 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "client.route_integer": {
+      "kind": "release",
+      "reason": "The cluster catalog has a numeric range size in the release checks. Keep an independent prediction of the integer form in the manual on the C command result as on the corresponding raw query.",
+      "related": [
+        "client.route_size",
+        "cluster_catalog.balance"
+      ]
+    },
     "map.finalizer": {
       "kind": "release",
       "reason": "The manual lists functions as JavaScript or string. The release declaration explicitly permits null as a finalizer. Predict the result without finalization, and independently check rejection under the narrower type list.",

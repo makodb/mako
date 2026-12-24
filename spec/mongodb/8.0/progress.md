@@ -10481,6 +10481,17 @@ MongoDB steps and 141 failed, 629 passing private C programs and
 There is a passing control and rejection for 193 option paths.
 A passing pair does not remove other missed attempts.
 
+**Router options and unchanged routing state**
+(`0a3651171f42fc52`, 10,526 histories, 4,031 rules, 2,146 documents).
+All 2,731 offline tests and 288 steps across 17 scheduled histories
+passed. The [router suite](interface.md#router-option-types) checks
+26 type contrasts on seven commands and independently checks the
+representation of the catalog's range size. Ten of fourteen integer
+comparisons matched. All five observations of the default 128 MiB
+per path matched. The configured 256 and 512 MiB values matched the
+numeric requirement and failed the integer requirement on both the
+raw and simple C command.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
