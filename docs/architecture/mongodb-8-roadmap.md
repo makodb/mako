@@ -94,6 +94,10 @@ Use the [reference audits](../../spec/mongodb/8.0/validation/README.md)
 for MongoDB and driver evidence. Later focused checks cover only their named
 histories. The [assertion ledger](../../spec/mongodb/8.0/coverage.md#published-assertions)
 is the current inventory of claims and gaps.
+Check [per-rule results](../../spec/mongodb/8.0/validation/README.md#reading-rule-and-operator-evidence)
+by profile. A passing command can leave individual requirements with
+no successful test. Keep the independent public predicates and the
+release requirements separate in the counts.
 
 **Full compatibility remains unverified.** The [command inventory](../../spec/mongodb/8.0/coverage.md#command-obligations)
 has a required success for 154 of 161 pages. The three audit commands

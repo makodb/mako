@@ -9,6 +9,7 @@ import declaration_coverage as declarations
 import ledger
 import manual_results
 import matrix
+import operator_usage
 import sources
 
 
@@ -144,6 +145,7 @@ class Sites:
         return {"suites": self.suites, "programs": len(plans), "active": len(active),
                 "extraCopies": self.copies.total() - len(plans),
                 "planned": counts, "passed": passed, "paths": bindings, "commands": pages,
+                "operators": operator_usage.audit(self.entries()),
                 "functions": self.functions()}
 
 

@@ -309,6 +309,48 @@ program passes. The `uncredited` lists name declarations without any
 passing witness in that category. Incidental calls in the adapter
 are excluded. A passing witness covers its stated behavior only.
 
+## Reading rule and operator evidence
+
+Use `ruleEvidence` to locate untested requirements and failed
+positions. Start with `unscheduled` for registered rules without a
+test. Subtract `withCredit` from `scheduled` to count tested rules
+with no passing position. Subtract `allSites` from `withCredit` to
+count rules with partial evidence. The `layers` table separates wire,
+server and client rules. For each rule in `gaps`, read `planned` and
+`passed`, then use `firstUncredited` to inspect the suite, profile,
+history and one-based step where applicable. The channel and profile
+counts within a gap include only missing credit.
+
+This ledger includes **every scheduled copy**, including repeated
+setup histories and separate control suites. Each rule counts once
+per use in its channel. A failed position withholds credit from
+every rule at that position. It cannot identify which individual
+predicate failed. A rule can occur across several channels and
+profiles, so their distinct rule totals overlap.
+
+| Channel | Unit and condition for credit |
+|---|---|
+| `steps` | One rule at one confirmed MongoDB step, including C calls against a deployment |
+| `probes` | A separately matched public requirement, even if the primary predicate disagrees |
+| `examples` | A separately matched published example within a successful C call |
+| `programs` | One distinct rule per private driver program, only if the entire program passes |
+
+Private programs are grouped under `driver-model/<suite>`. A
+blocked or unobserved check stays in the denominator. A narrow
+example earns no credit from a passing general result alone.
+
+`commandEvidence.operators` uses the same public positions and
+copy policy as the command table. Count each symbol in its own
+syntactic role once per raw request or required command event.
+`passedOK` requires a passing command success without explicit item
+errors. `passedError` requires a passing command rejection. `passedC`
+requires a passing C call with a required command event, including
+events on error paths. `both` requires `passedOK` and `passedC`.
+`formsWithGaps` includes missing pairs and missed individual
+positions. A required rejection may concern a different part of the
+request. For the exact syntax and source scope consult the
+[operator inventory](../coverage.md#operator-inputs-by-role).
+
 ## Reproduce the current result
 
 Run the [independent selections](../completion.md#iteration) on one

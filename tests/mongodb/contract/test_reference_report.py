@@ -38,6 +38,19 @@ class ReferenceReport(unittest.TestCase):
                 audit.audit_one(self.key, [self.plan], {**self.report, **edit}, self.rules,
                                 self.report["historySHA256"])
 
+    def test_rule_gap_keeps_the_rejected_step_and_unexamined_tail(self):
+        report = self.report
+        result = audit.summarize({self.key: [self.plan]}, {self.key: ("0" * 64, report)},
+                                 report["specSHA256"], report["harnessSHA256"], self.rules,
+                                 report["historySHA256"], {"mongod": report["binarySHA256"]})
+        rules = result["ruleEvidence"]
+        self.assertEqual((rules["scheduled"], rules["withCredit"], rules["allSites"]), (1, 1, 0))
+        gap = rules["gaps"]["ping.test"]
+        self.assertEqual((gap["planned"], gap["passed"]), (3, 1))
+        self.assertEqual(gap["profiles"], {"standalone": 2})
+        self.assertEqual(gap["firstUncredited"]["steps"]["step"], 2)
+        self.assertNotIn("private diagnostic", json.dumps(result))
+
     def test_failures_must_belong_to_the_reported_step(self):
         for edit in ({"command": "drop"}, {"obligations": []}, {"type": "unknown"}, {"history": "different"},
                      {"step": 4}, {"step": True}, {"profile": "router"}):

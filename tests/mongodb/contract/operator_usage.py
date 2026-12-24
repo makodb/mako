@@ -4,7 +4,7 @@ An occurrence proves only that the input contains the form. Never scan
 server results, literal payloads, command metadata or opaque driver values.
 """
 
-from collections import Counter
+from collections import Counter, defaultdict
 import re
 
 from mongo80 import shard_analysis
@@ -253,3 +253,42 @@ def collect(plans, citations, rules):
                                     and any(cites(refs, source) for source in row["references"])):
                                 row["stageCitations"][rule] += 1
     return {role + " " + name: row for (role, name), row in sorted(by_role.items())}
+
+
+def audit(entries):
+    """Score syntax at canonical public positions after reconciling every scheduled copy."""
+    forms = sources_by_role()
+    planned, passed = defaultdict(Counter), defaultdict(Counter)
+    missed = {}
+    for step, verified, site in entries:
+        for name, body, category in commands(step):
+            if category == "optionalC":
+                continue
+            for key in sorted(set(command(name, body))):
+                if key not in forms:
+                    continue
+                planned[key][category] += 1
+                if verified:
+                    passed[key][category] += 1
+                else:
+                    missed.setdefault((key, category), {**site, "command": name})
+
+    groups = {}
+    gaps = {}
+    for key in sorted(forms):
+        role, symbol = key
+        row = groups.setdefault(role, Counter())
+        row["total"] += 1
+        for kind, expected, observed in (("ok", "plannedOK", "passedOK"),
+                                         ("error", "plannedError", "passedError"),
+                                         ("requiredC", "plannedC", "passedC")):
+            row[expected] += bool(planned[key][kind])
+            row[observed] += bool(passed[key][kind])
+        row["both"] += bool(passed[key]["ok"] and passed[key]["requiredC"])
+        if not (passed[key]["ok"] and passed[key]["requiredC"]) or passed[key] != planned[key]:
+            gaps[f"{role} {symbol}"] = {
+                "planned": dict(sorted(planned[key].items())),
+                "passed": dict(sorted(passed[key].items())),
+                "firstUncredited": {category: missed[key, category] for category in sorted(planned[key])
+                                    if (key, category) in missed}}
+    return {"roles": groups, "formsWithGaps": gaps}

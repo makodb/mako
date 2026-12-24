@@ -14,6 +14,7 @@ from mongo80 import replica
 from mongo80.client import PublishedCall
 import pool_observations
 import reply_observations
+import rule_evidence
 import run
 import sources
 import targets
@@ -89,7 +90,7 @@ def check_probes(observed, expected, label):
     return {"checked": len(expected), "matched": sum(r["matched"] for r in observed)}
 
 
-def server_summary(plans, report, registry, sites=None):
+def server_summary(plans, report, registry, sites=None, credits=None):
     tasks = [p for _, group in run.deployments(plans) for p in group]
     total = sum(len(p.steps) for p in tasks)
     require(not report["inapplicable"] and report["histories"] == len(tasks) and report["steps"] == total
@@ -215,6 +216,8 @@ def server_summary(plans, report, registry, sites=None):
         if not example["matched"]:
             witnesses[example["rule"]] -= 1
     require(dict(+witnesses) == report["passingWitnesses"], "wrong per-rule witness counts")
+    if credits is not None:
+        credits.server(tasks, report, observed)
     return {"programs": len(plans), "scheduled": len(tasks), "passed": clean,
             "failed": len(tasks) - clean - len(report["blocked"]), "blocked": sorted(report["blocked"]),
             "steps": {"total": total, "passed": passed, "failed": rejected, "unconfirmed": pending,
@@ -225,16 +228,14 @@ def server_summary(plans, report, registry, sites=None):
             **{k: report[k] for k in expected if report.get(k)}}
 
 
-
-
-def audit_one(key, plans, report, registry, hashes, sites=None):
+def audit_one(key, plans, report, registry, hashes, sites=None, credits=None):
     target, suite = key
     require(report["suite"] == suite and report["target"] == target, "wrong evidence source")
     require(report["historySHA256"] == {p.name: hashes[p.name] for p in plans}, "stale selection")
     reviews = contract.mandatory_reviews(plans, registry)
     require(report["mandatoryReviews"] == reviews, "inconsistent outstanding requirements")
     if target == "mongodb":
-        result = server_summary(plans, report, registry, sites)
+        result = server_summary(plans, report, registry, sites, credits)
         require(report["offlineChecks"]["tests"] > 0, "missing offline checks")
         if any("api" in p.steps[0].request for p in plans):
             runtime, = contract.local_cases()[contract.driver_runtime.SUITE]
@@ -259,6 +260,8 @@ def audit_one(key, plans, report, registry, hashes, sites=None):
     else:
         require(target == "driver-model" and "driverSHA256" in report, "wrong driver target")
         result = driver_summary(plans, report)
+        if credits is not None:
+            credits.driver(plans, report)
         if sites is not None:
             sites.local(suite, plans, report["cases"])
         open_issue = bool(reviews)
@@ -273,11 +276,12 @@ def audit_one(key, plans, report, registry, hashes, sites=None):
 def summarize(groups, reports, version, harness, registry, hashes, binaries, sites=None):
     require(set(groups) == set(reports), "incomplete reference evidence")
     results, scheduled_names, identities = [], Counter(), {}
+    credits = rule_evidence.Credits()
     for key, plans in groups.items():
         digest, report = reports[key]
         require(report["specSHA256"] == version and report["harnessSHA256"] == harness, "mixed revisions")
         require(SHA.fullmatch(digest), "invalid report digest")
-        result = audit_one(key, plans, report, registry, hashes, sites)
+        result = audit_one(key, plans, report, registry, hashes, sites, credits)
         for name, value in report.items():
             if name.endswith("SHA256") and name not in ("specSHA256", "harnessSHA256", "historySHA256"):
                 require(SHA.fullmatch(value) and identities.setdefault(name, value) == value, "mixed executable identity")
@@ -292,6 +296,7 @@ def summarize(groups, reports, version, harness, registry, hashes, binaries, sit
         scheduled_names.update(p.name for p in plans)
     require(set(scheduled_names) == set(hashes), "incomplete history manifest")
     return {"format": "mongodb-reference-audit-v1", "server": sources.ORIGINS["release"]["version"],
+            "ruleEvidence": credits.summary(registry),
             **({"commandEvidence": sites.collect()} if sites is not None else {}),
             "libmongoc": sources.C_DRIVER["version"], "specSHA256": version, "harnessSHA256": harness,
             "manifestSHA256": sources.digest(contract_export.manifest(hashes).encode("ascii")),

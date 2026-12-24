@@ -9241,6 +9241,20 @@ steps and three of nine separate manual checks. Ownership passed
 231 of 232 steps. The existing stopped-balancer disagreement
 remains at step six of `owners_drain_paused`.
 
+**Rule and operator evidence**
+(contract `30fb0adbcd115ad5` unchanged).
+Reconcile each scheduled rule occurrence by channel and profile.
+Record the first missing position. Split the C examples from the
+general API predicates. Count each rule once per private C program.
+Join the public operator roles to passed raw and C positions.
+
+On the archived command audit the independent recount identified
+3,178 rules with credit everywhere, 101 with partial credit and 114
+with none. All 3,393 were scheduled. There were 319 raw successes
+and 318 required C event witnesses across 320 operator roles.
+This recount leaves the published audit intact. All 2,351 offline
+tests and 789 MongoDB 8.0.38 regression steps passed.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -39,6 +39,14 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(result["functions"]["public"], len(self.data["publicFunctions"]))
         self.assertGreater(result["planned"]["optionalEvents"], 0)
         self.assertNotIn("optionalEvents", result["passed"])
+        operators = result["operators"]
+        roles = operators["roles"]
+        self.assertEqual({key: row["total"] for key, row in roles.items()},
+                         {"expression": 154, "group": 23, "pipeline": 47, "projection": 3,
+                          "query": 39, "update": 22, "window": 32})
+        self.assertEqual(sum(row["passedOK"] for row in roles.values()), 319)
+        self.assertEqual(sum(row["passedC"] for row in roles.values()), 320)
+        self.assertEqual(list(operators["formsWithGaps"]), ["expression $vectorSearch"])
 
     def test_totals_reconcile_with_command_selection(self):
         report = self.report
