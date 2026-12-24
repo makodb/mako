@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `c4a5d62692464260`. Regenerate with `coverage --matrix`.
+Snapshot `fc4f1687c3f4c662`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -18,7 +18,7 @@ Across those aliases and the deprecated shardcollection request name, 10 of 10 s
 Of the command-specific input paths, 674 occur in a raw request requiring a successful command envelope, 14 occur only in other requests and 0 have no example. 56 paths are internal or ignored. 370 paths have no exact name match in the manual option and syntax ledgers. Neither path presence nor a successful envelope proves that the option took effect.
 88 successful command-specific paths require an internal-client greeting in every positive witness. The detailed inventory marks these separately from fields explicitly declared internal or ignored. 4 paths require the private preset-router fixture for every positive example.
 
-The release type audit covers 748 command and generic paths. It checks 45,659 values against declared BSON forms, enum literals and numeric bounds. Another 35,489 values encounter a custom parser or validator and 39,208 are explicitly ignored at this layer. These are value counts, including nested members and repeated uses.
+The release type audit covers 748 command and generic paths. It checks 45,686 values against declared BSON forms, enum literals and numeric bounds. Another 35,585 values encounter a custom parser or validator and 39,286 are explicitly ignored at this layer. These are value counts, including nested members and repeated uses.
 Of 145 values outside the declaration, 144 occur in requests requiring a command error across 113 paths. The remaining 1 has a second declaration and an independent rejection check. An expected command error need not have been caused by a particular field. See the domain entry for each path in `coverage --details`.
 
 The 14 paths without a successful command envelope have reviewed outcomes. Shutdown checks process exit for 2 options. The other 12 require a command error. These include the removed applyOps precondition, its three transaction fields, the retired encryption cache name, direct use of the temporary collection flag and six internal child session selectors. Each detailed entry identifies a rule and witness. The temporary flag also has a separate positive replay test.
@@ -100,7 +100,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Sampled-que
 | search-peer | 33 | 0 | 144 | 0 | 0 | 0 | 55 | 0 | 55 | 0 |
 | secure | 21 | 0 | 43 | 0 | 0 | 0 | 210 | 0 | 170 | 0 |
 | secure-replica | 29 | 0 | 2 | 0 | 0 | 0 | 793 | 0 | 546 | 0 |
-| session-store | 10 | 1 | 44 | 0 | 0 | 0 | 36 | 0 | 16 | 0 |
+| session-store | 16 | 1 | 122 | 0 | 0 | 0 | 36 | 0 | 16 | 0 |
 | shard-candidate | 10 | 0 | 160 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | standalone | 4293 | 29 | 14926 | 0 | 6 | 1 | 14245 | 3230 | 9527 | 0 |
 | tls-files | 5 | 0 | 32 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
@@ -192,6 +192,7 @@ Of 117 original questions, 117 have [recorded decisions](reviews.json) and 0 rem
 - `selection.empty` has 2 independent public checks alongside `selection.absent`. Both expressions omit the result key for an empty array in the release tests. Keep the manual null case distinct and retain null for null or missing operands.
 - `session.named_survival` has 4 independent public checks alongside `session.context_data`. The manual describes users and roles as owner selectors. The release IDL identifies these fields as impersonation data. With no lsid or uid the release matcher has no session restriction. Retain the owner interpretation for the two unrelated anonymous cursors, alongside explicit identifier controls and the existing two authenticated users.
 - `session.pattern` has 3 independent public checks alongside `session.missing_uid`. The pattern IDL references the full two-field identity. The release example supplies the anonymous owner digest. Test both the rejected UUID-only request with intact cursors and the full selective kill with one surviving cursor. Retain the contrary success and cursor predictions.
+- `session.refresh_missing` has 4 independent public checks alongside `session.refresh_visible`. The manual describes a refresh for an unmatched UUID as having no effect. The release workload refreshes previously unseen identifiers and counts them after synchronization. Check the all-unknown case in the cache and store. Keep a mixed set separate because one session matches.
 - `shared.creation` has 1 independent public check alongside `shared.direct`. The shard fixture disallows implicit creation by default in the sharded procedure. The direct-connection test inserts into a missing collection. Check the stronger interpretation of the disabled metadata flag independently of the unversioned connection's direct insert and its surviving document.
 - `shared.position_present` has 2 independent public checks alongside `shared.commit_position`. The release explicitly declares the position optional. Two published tests remove it before comparing other fields and describe it as shard-only. Neither asserts presence on every shard. Check that stronger interpretation independently from the metadata and command results.
 - `shared.strict_audit` has 1 independent public check alongside `shared.scalar`. The common entry-point arguments declare the audit value as IDLAnyType. The generic argument list declares an object. Check the strict object prediction separately from the read using a scalar, and require rejection of malformed fields inside an actual object.
@@ -221,14 +222,14 @@ No separate review predicates are registered.
 | `wire.balance_probe` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 |
 | `wire.batch_size` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 |
 | `wire.binary_layout` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 95 | 0 | 0 | 0 | 0 | 0 |
-| `wire.body` | 21 | 140 | 12 | 18 | 30 | 38 | 12 | 0 | 4 | 4 | 36 | 30 | 19 | 0 | 26 | 15 | 4 | 183 | 6640 | 15 | 4799 | 42 | 35 | 144 | 43 | 2 | 44 | 160 | 14926 | 32 | 68 | 22 | 10943 | 718 |
+| `wire.body` | 21 | 140 | 12 | 18 | 30 | 38 | 12 | 0 | 4 | 4 | 36 | 30 | 19 | 0 | 26 | 15 | 4 | 183 | 6640 | 15 | 4799 | 42 | 35 | 144 | 43 | 2 | 122 | 160 | 14926 | 32 | 68 | 22 | 10943 | 718 |
 | `wire.bson` | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 14 | 0 | 4 | 2 | 0 | 74 | 1657 | 0 | 366 | 0 | 4 | 22 | 0 | 0 | 4 | 0 | 6378 | 0 | 22 | 0 | 1556 | 4 |
 | `wire.bson_native` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 100 | 0 | 0 | 0 | 0 | 0 |
 | `wire.checksum` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 5 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 16 | 0 | 0 | 0 | 0 | 0 |
 | `wire.decimal` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 |
 | `wire.envelope` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 54 | 0 | 0 | 0 | 0 | 0 |
 | `wire.exhaust` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 0 | 13 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 0 | 0 | 0 | 0 | 0 |
-| `wire.frame` | 21 | 140 | 12 | 18 | 30 | 38 | 12 | 0 | 4 | 4 | 36 | 30 | 19 | 0 | 26 | 11 | 4 | 183 | 6640 | 15 | 4799 | 42 | 35 | 144 | 43 | 2 | 44 | 160 | 14926 | 32 | 68 | 22 | 10925 | 718 |
+| `wire.frame` | 21 | 140 | 12 | 18 | 30 | 38 | 12 | 0 | 4 | 4 | 36 | 30 | 19 | 0 | 26 | 11 | 4 | 183 | 6640 | 15 | 4799 | 42 | 35 | 144 | 43 | 2 | 122 | 160 | 14926 | 32 | 68 | 22 | 10925 | 718 |
 | `wire.legacy_role` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 0 |
 | `wire.legacy_tags` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 108 | 0 | 0 | 0 | 0 | 0 |
 | `wire.negotiate` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 |
@@ -254,7 +255,7 @@ The named write concern tables define 8 replica cases and 18 router cases. 26 ha
 
 The default read and write concern test selects 34 commands, 4 with a read check and 31 with a write check. It uses the profiler for 13 commands and the global log for 21. Across seven scenarios, 455/455 command, deployment and scenario combinations have an operation paired with its observation. All applicable combinations are modeled for 34 commands. See `concernDefaults` in each command record. A skip in this defaults table makes no claim about accepting an explicit concern.
 
-First argument checks cover 158 of 158 current commands. The sources are 92 table rows, 38 templates, 3 alternate sources and 25 additional arguments from pages whose tables describe other fields. There are 39,205 requests with the documented form across all wire spellings and 2 deliberately malformed arguments. Direct success is required for 154 commands.
+First argument checks cover 158 of 158 current commands. The sources are 92 table rows, 38 templates, 3 alternate sources and 25 additional arguments from pages whose tables describe other fields. There are 39,283 requests with the documented form across all wire spellings and 2 deliberately malformed arguments. Direct success is required for 154 commands.
 
 Requests supply 92 of 92 argument rows and 461 of 461 option paths. 553 rows have type checks. 44 pages have no recognized field table. A supplied option may have only rejection cases.
 
@@ -318,7 +319,7 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 
 | Command | Status | balanced-routers | certificate-users | columnstore-enabled | compute | configured | depth-hundred | depth-minimum | historical-series | key-vault-replica | key-vault-write-concern | log-rename | log-reopen | no-scripting | oidc-local-peer | preset-router | private-shutdown | queryable-encryption | rank-fusion | replica | replicated-record-ids | router | sampled-queries | sampling | search-peer | secure | secure-replica | session-store | shard-candidate | standalone | tls-files | two-routers | two-shard-routers | two-shards | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `aggregate` | partial | 0 | 0 | 0 | 17 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 2 | 0 | 0 | 72 | 286 | 0 | 250 | 21 | 13 | 51 | 0 | 0 | 14 | 0 | 3203 | 0 | 0 | 0 | 336 | 0 | 2848 | 1419 | 2629 | 12/12 |
+| `aggregate` | partial | 0 | 0 | 0 | 17 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 2 | 0 | 0 | 72 | 286 | 0 | 250 | 21 | 13 | 51 | 0 | 0 | 62 | 0 | 3203 | 0 | 0 | 0 | 336 | 0 | 2896 | 1419 | 2629 | 12/12 |
 | `count` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 16 | 0 | 32 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 125 | 0 | 0 | 0 | 42 | 0 | 193 | 22 | 31 | 8/8 |
 | `distinct` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 27 | 0 | 19 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 72 | 0 | 0 | 0 | 15 | 0 | 117 | 16 | 41 | 7/7 |
 | `mapReduce` | partial, [deprecated 5.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/fact-use-aggregation-not-map-reduce.rst#L1) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 32 | 0 | 0 | 0 | 16 | 0 | 28 | 24 | 10 | 15/15 |
@@ -436,12 +437,12 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `abortTransaction` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 325 | 0 | 122 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 6 | 163 | 103 | 95 | — |
 | `commitTransaction` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 152 | 0 | 137 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 69 | 10 | 254 | 104 | 110 | — |
-| `endSessions` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 343 | 0 | 68 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 4 | 0 | 55 | 1 | 471 | 4 | 9 | — |
+| `endSessions` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 343 | 0 | 68 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 0 | 0 | 4 | 0 | 55 | 1 | 478 | 4 | 9 | — |
 | `killAllSessions` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 3 | 2 | — |
 | `killAllSessionsByPattern` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 0 | 1 | 0 | 0 | 0 | 2 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 7 | 15 | — |
-| `killSessions` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 9 | 0 | 5 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 7 | 0 | — |
-| `refreshSessions` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 9 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 2 | 0 | — |
-| `startSession` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 367 | 0 | 68 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 0 | 4 | 0 | 73 | 1 | 517 | 2 | 0 | — |
+| `killSessions` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 9 | 0 | 5 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 7 | 0 | — |
+| `refreshSessions` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 9 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 20 | 2 | 0 | — |
+| `startSession` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 367 | 0 | 68 | 0 | 0 | 0 | 0 | 0 | 18 | 0 | 0 | 0 | 4 | 0 | 73 | 1 | 529 | 2 | 0 | — |
 
 ### Sharding Commands
 

@@ -1680,8 +1680,9 @@ Each history runs on its own set. The default selection includes all
 three histories. A successful run requires an early unfreeze, a new
 election on the same connection and exact state after the transition.
 
-The [session-store suite](mongo80/session_store.py) runs the synchronization
-and restart histories on a private replica with
+The [session-store suite](mongo80/session_store.py) runs the synchronization,
+restart and six [unknown session](interface.md#session-ownership) histories
+on separate private replicas with
 `logicalSessionRefreshMillis=1000`. Each starts after a dedicated
 probe UUID reaches the shared store. The two database-level
 `published-reads` projections each use a fresh copy of that setup.
@@ -1691,7 +1692,11 @@ batch can be pending. A 30-second test deadline bounds the wait without
 asserting a server timing guarantee. After synchronization, require the
 same UUID and owner in a read of `config.system.sessions` and the listing.
 The recovery case repeats those reads after a flush, interruption and
-reelection, without refreshing the session. Stage restrictions and C
+reelection, without refreshing the session. For previously absent IDs,
+check both the local cache and the synchronized store. A fresh marker
+establishes the synchronization point after the command. Keep the
+manual's no-effect prediction and the release test's record count as
+separate verdicts. Stage restrictions and C
 cursor calls use the ordinary replica profile.
 
 The [router profile](interface.md#single-config-shard) uses the production

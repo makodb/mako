@@ -280,6 +280,14 @@
       "related": [
         "client.constraint_zero"
       ]
+    },
+    "session.refresh_missing": {
+      "kind": "release",
+      "reason": "The manual describes a refresh for an unmatched UUID as having no effect. The release workload refreshes previously unseen identifiers and counts them after synchronization. Check the all-unknown case in the cache and store. Keep a mixed set separate because one session matches.",
+      "related": [
+        "session.refresh_visible",
+        "session.refresh_set"
+      ]
     }
   },
   "decisions": {

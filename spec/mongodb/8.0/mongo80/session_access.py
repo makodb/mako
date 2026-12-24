@@ -6,7 +6,7 @@ from . import replica
 from .client import Call, ClientHistory, ComparedCall
 from .query import fields
 from .secure import Access, ADMIN, SHA256
-from .sessions import UNUSED
+from .sessions import LIST_ONLY
 from .terms import Binary, Bind, Contains, FreshPassword, Kind, Long, NamespaceIn, Ref, SessionRows, fail, ok, require
 
 
@@ -165,7 +165,7 @@ def inventory():
         command = {"aggregate": "system.sessions" if stored else 1,
                    "pipeline": [{stage: selector}], "cursor": {}}
         if stored:
-            command["pipeline"].append({"$match": {"_id.id": UNUSED}})
+            command["pipeline"].append({"$match": {"_id.id": LIST_ONLY}})
         if not allowed:
             m.send("client.session_forbidden", db, command, fail(13), allowed=False)
             return

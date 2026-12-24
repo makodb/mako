@@ -1496,11 +1496,13 @@ def validate(plans, rules, layer="wire"):
                                         or any("session.cached" in s.rules for s in plan.steps)
                                         or any("client.session_source" in s.rules for s in plan.steps)):
             allowed = ((session_store.bootstrap(), session_store.synced(), session_store.synced(True),
+                        *session_store.unknowns(),
                         *(p for p in sessions.histories() if p.profile == replica.STORE))
                        if layer == "wire" else stable_client.ordinary(
                            estimated.session_case(v) for v in sources.rows("published_reads")
                            if v["suite"] == "db-aggregate"))
-            if plan not in allowed:
+            from mongo80.terms import same_pattern
+            if not any(p.name == plan.name and same_pattern(plan, p) for p in allowed):
                 raise ValueError("invalid session store schedule")
         if plan.profile == replica.SAMPLING and (layer != "wire" or plan not in (
                 observed_queries.bootstrap(), observed_queries.observe(), observed_queries.observe(True))):
@@ -2191,7 +2193,7 @@ def _suites():
     routed_modes = list(routed_concerns.histories())
     concern_rejections_wire = list(concern_rejections.histories())
     session_wire = list(sessions.histories())
-    store_wire = [session_store.bootstrap(), session_store.synced(),
+    store_wire = [session_store.bootstrap(), session_store.synced(), *session_store.unknowns(),
                   *(p for p in session_wire if p.profile == replica.STORE)]
     store_limits = list(session_store.restrictions())
     store_restart = session_store.synced(True)

@@ -2756,6 +2756,21 @@ fresh 16-byte BSON UUID. Refresh and end take arrays of these identifiers.
 No passage of wall-clock time or immediate cleanup of expired sessions is
 assumed. Missing identifiers have no effect on the document data.
 
+For [refreshSessions](https://www.mongodb.com/docs/v8.0/reference/command/refreshSessions/)
+distinguish document data from the session records themselves. The manual
+describes no effect if no session matches. The [release test](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/noPassthrough/refresh_sessions_command.js#L54-L87)
+accounts for new IDs in the cache limit and in the synchronized store.
+Use a fresh replica for each [unknown identifier case](mongo80/session_store.py).
+First check that a valid UUID is absent in both listings. Refresh it
+alone, four times in one array or alongside a known session. Require one
+record with the caller's owner and a BSON date in the local listing.
+Start a new marker session after the command. Once its record is stored,
+require the original active and newly refreshed records in the store.
+Evaluate the manual's empty-result prediction on both observations of
+each all-unknown request. The mixed request already has a match.
+An empty refresh and ending or killing an unknown session each leave
+that ID absent. A separate identifier appears only in listing filters.
+
 For [getMore](https://www.mongodb.com/docs/v8.0/reference/command/getMore/)
 the requested session must equal the original session, including absence.
 After a mismatch, request cleanup without assuming the cursor survived.
@@ -5912,7 +5927,8 @@ This check assumes the release stage is available on the test host.
 
 Use a replica set for the catalog, settings, sampled queries and two
 session listings. The local listing reads memory, the stored listing
-reads `config.system.sessions`. Filter both by an unused UUID and
+reads `config.system.sessions`. Filter both by a UUID reserved exclusively
+for listing filters and
 check the [shared request grammar](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/pipeline/document_source_list_sessions.idl#L39-L64)
 on each path. On the router require an empty distribution for the
 fresh unsharded namespace. Empty controls apply to those selectors

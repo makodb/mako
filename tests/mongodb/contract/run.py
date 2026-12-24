@@ -29,7 +29,7 @@ from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_di
 from mongo80 import driver_helpers, index_cleanup, retention, transfer_handoff, transfer_restart
 from mongo80 import api_exclusions, cursor_outage_client, forced_stepdown, initial_sync, oplog
 from mongo80 import named_concerns, reshard_recovery, retry_timeouts, routed_concerns, shard_transactions
-from mongo80 import maintenance, numeric_fold_cases, place_cases, stable_client, sync_chaining, voters
+from mongo80 import maintenance, numeric_fold_cases, place_cases, session_store, stable_client, sync_chaining, voters
 from mongo80.client import ClientHistory, ComparedCall, PublishedCall
 from mongo80.terms import InterruptCommit, ProcessExit, Step, Violation, check, fail, same_pattern
 from sources import CACHE, C_DRIVER
@@ -236,6 +236,10 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
     if plan.name == partition_source.NAME:
         # Restore the pair and verify a new all-member write under either read outcome.
         return "split.copied" in step.rules and same_pattern(plan, partition_source.history())
+    if "session.refresh_visible" in step.rules:
+        # Neither observation binds a handle. The later marker, stored
+        # listing and cleanup use only the previously verified sessions.
+        return any(p.name == plan.name and same_pattern(plan, p) for p in session_store.unknowns())
     if (index == len(plan.steps) - 1 and step.command == "update" and plan.steps[-1].command == "find"
             and plan.name.removeprefix("driver-").startswith(("write_path_address_", "write_path_null_"))):
         # A failed count leaves a final, independently addressed document

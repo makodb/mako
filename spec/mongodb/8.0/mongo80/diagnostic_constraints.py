@@ -5,7 +5,7 @@ from dataclasses import replace
 from . import replica, session_store
 from .operator_trials import WIRE, Subject, population, reject
 from .placement import cursor
-from .sessions import UNUSED
+from .sessions import LIST_ONLY
 from .terms import Contains, Kind, NamespaceIn, Number, Step
 
 
@@ -103,9 +103,9 @@ def inventory(*, driver):
         for condition in ("position", "user", "db", "array", "flag", "unknown"):
             m, target, _ = seed(name, condition, driver)
             if name == "$listSessions":
-                control, namespace = session_store.listing(UNUSED), session_store.NS
+                control, namespace = session_store.listing(LIST_ONLY), session_store.NS
             else:
-                stages = [{name: {"allUsers": True}}, {"$match": {"_id.id": UNUSED}}]
+                stages = [{name: {"allUsers": True}}, {"$match": {"_id.id": LIST_ONLY}}]
                 control, namespace = command("admin", 1, stages), NamespaceIn("admin")
             invalid = {
                 "user": {"users": [{"user": 12, "db": "admin"}]},

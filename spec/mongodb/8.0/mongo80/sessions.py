@@ -10,8 +10,10 @@ from .model import Model
 from .terms import Binary, Bind, Contains, Kind, Long, NamespaceIn, Number, Ref, SourceReview, Step, fail, ok, require
 
 
-# A fixed valid v4 client ID for operations on an otherwise unused session.
+# Management commands can make this previously unknown session visible.
 UNUSED = Binary(bytes.fromhex("8057d8206c814d17a94f68613febd530"), 4)
+# This separate UUID occurs only as an equality filter in session listings.
+LIST_ONLY = Binary(bytes.fromhex("58dc8cceab9549238cd90bea1316eca1"), 4)
 ANONYMOUS = Binary(sha256(b"").digest())
 PATTERNS = "killAllSessionsByPattern"
 

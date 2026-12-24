@@ -9631,6 +9631,21 @@ command, generic and manual replies, including the four fields
 required under a different condition. No child inherits a pass.
 All 2,439 offline tests and 237 stream restart steps passed.
 
+**Refresh of previously absent sessions**
+(`fc4f1687c3f4c662`, 8,182 histories, 3,681 rules, 2,088 documents).
+All 2,441 offline tests pass. Reserve a UUID solely for session
+listing filters. In fresh replicas distinguish single, repeated, mixed
+and empty refresh arrays from ending or killing a missing session.
+Synchronize an independent marker after the command. Community 8.0.38
+passes all 197 session-store steps, including the [release workload's](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/noPassthrough/refresh_sessions_command.js#L54-L87)
+prediction of one record for a refreshed ID. The [manual's no-effect rule](https://www.mongodb.com/docs/v8.0/reference/command/refreshSessions/)
+fails all four independent checks for all-unknown inputs in the cache
+and store. No unmatched-session claim is applied to a mixed set.
+The focused operator suite passes 6,940 of 6,944 steps, including
+all 12 affected raw and C listing controls. The four UTC date parsing
+checks and four independent zero-skip checks still disagree. Check the
+original shared deployment again in the full selection.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

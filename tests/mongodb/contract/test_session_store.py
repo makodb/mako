@@ -66,5 +66,69 @@ class SessionStoreTests(unittest.TestCase):
         for i, step in enumerate(client.steps):
             self.assertEqual(step.request["database"] + "." + step.request["collection"], store.NS)
             self.assertEqual(step.request["pipeline"],
-                             [{store.STAGE: {"allUsers": True} if i else {}}, {"$match": {"_id.id": store.UNUSED}}])
+                             [{store.STAGE: {"allUsers": True} if i else {}}, {"$match": {"_id.id": store.LIST_ONLY}}])
             self.assertEqual(step.expect.fields["rows"], [])
+
+    def test_control_identifier_is_reserved_for_session_listing_filters(self):
+        self.assertNotEqual(store.LIST_ONLY, store.UNUSED)
+        self.assertEqual(store.LIST_ONLY.subtype, 4)
+        self.assertEqual(len(store.LIST_ONLY.data), 16)
+        self.assertEqual(store.LIST_ONLY.data[6] >> 4, 4)
+
+        def locations(value, path=()):
+            if type(value) is dict:
+                for key, item in value.items():
+                    yield from locations(item, (*path, key))
+            elif type(value) in (tuple, list):
+                for i, item in enumerate(value):
+                    yield from locations(item, (*path, i))
+            elif value == store.LIST_ONLY:
+                yield path
+
+        stages = {store.STAGE, "$listLocalSessions"}
+        seen = set()
+        for plan in contract.compile_plans("all"):
+            for step in plan.steps:
+                for path in locations(step.request):
+                    self.assertEqual(step.command, "aggregate", plan.name)
+                    self.assertEqual(path[-2:], ("$match", "_id.id"), plan.name)
+                    self.assertEqual(path[-4], "pipeline", plan.name)
+                    pipeline = step.request
+                    for item in path[:-3]:
+                        pipeline = pipeline[item]
+                    matches = {key for d in pipeline for key in d} & stages
+                    self.assertEqual(len(matches), 1, plan.name)
+                    seen.update(matches)
+        self.assertEqual(seen, stages)
+
+    def test_unseen_session_is_checked_in_both_listings_on_fresh_members(self):
+        deployments = list(run.deployments(run.selected("session-store", None)))
+        for plan in store.unknowns():
+            with self.subTest(name=plan.name):
+                self.assertIn((replica.STORE, [store.bootstrap(), plan]), deployments)
+                self.assertEqual(len(plan.steps), 13)
+                for index in (3, 4, 6, 11):
+                    step = plan.steps[index - 1]
+                    ns = "admin.$cmd.aggregate" if index in (3, 6) else store.NS
+                    empty = self.reply(ns=ns)
+                    row = {**self.row, "_id": {**self.identity, "id": store.UNUSED}}
+                    single = self.reply(row, ns=ns)
+                    fresh = index in (6, 11) and plan.name.endswith(("_single", "_duplicates", "_mixed"))
+                    self.assertEqual(run.independent_tail(plan, index), fresh)
+                    check(step.expect, single if fresh else empty, self.env)
+                    with self.assertRaises(Violation):
+                        check(step.expect, empty if fresh else single, self.env)
+                    if fresh:
+                        wrong = {**row, "_id": {**row["_id"], "uid": Binary(bytes(32))}}
+                        for rows in ((row, row), (self.row,), (wrong,), ({**row, "lastUse": 123},)):
+                            with self.assertRaises(Violation):
+                                check(step.expect, self.reply(*rows, ns=ns), self.env)
+                    if fresh and not plan.name.endswith("_mixed"):
+                        self.assertEqual(step.review.rule, "session.refresh_missing")
+                        check(step.review.expect, empty, self.env)
+                        with self.assertRaises(Violation):
+                            check(step.review.expect, single, self.env)
+                    else:
+                        self.assertIsNone(step.review)
+                self.assertFalse(run.independent_tail(replace(plan, steps=plan.steps[:-1]), 6))
+                self.assertFalse(run.independent_tail(plan, 9))
