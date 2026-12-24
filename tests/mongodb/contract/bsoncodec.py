@@ -44,7 +44,8 @@ def element(value):
     if type(value) is list:
         return 4, encode({str(i): entry for i, entry in enumerate(value)})
     if type(value) is Binary:
-        return 5, i32(len(value.data)) + bytes([value.subtype]) + value.data
+        inner = i32(len(value.data)) if value.subtype == 2 else b""
+        return 5, i32(len(inner) + len(value.data)) + bytes([value.subtype]) + inner + value.data
     if type(value) is Undefined:
         return 6, b""
     if type(value) is ObjectId and len(value.data) == 12:

@@ -1170,6 +1170,9 @@ a run can make an optional field mandatory.
 Use `--suite field-paths` for [dotted selectors and expressions](interface.md#state-transitions).
 This selection pairs finds and aggregation matches, checks selected
 paths before and after building an index, and monitors C cursors.
+Use `--suite compound-comparisons` for [BSON comparisons](interface.md#comparing-compound-values),
+including mixed membership lists, BSON endpoints, old binary subtypes
+and the difference between query candidates and whole expression values.
 Use `--suite array-sort` for [array sort keys](interface.md#array-sort-keys),
 including compound keys, position selection and parallel array errors.
 Use `--suite project-paths` for [nested projection](interface.md#projecting-nested-fields),

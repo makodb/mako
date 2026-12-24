@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from .terms import Number, Regex, require
+from .terms import Number, Regex, Symbol, require
 
 
 OPS = {"$regexFind", "$regexFindAll", "$regexMatch"}
@@ -108,7 +108,15 @@ def query(arg, options, rules):
         options, arg = arg.options or options, arg.pattern
     compile_pattern(arg, options, 0)
     rules.add("query.regex")
-    return lambda text: type(text) is str and next(scan(text, arg, options), None) is not None
+
+    def matches(text):
+        if type(text) is Symbol:
+            text = text.text
+        if type(text) is Regex:
+            return text.pattern == arg and text.options == options
+        return type(text) is str and next(scan(text, arg, options), None) is not None
+
+    return matches
 
 
 def calculate(op, arg, evaluate, rules):

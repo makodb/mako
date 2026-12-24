@@ -5,11 +5,10 @@ from enum import Enum
 from . import bitwise, numeric, object_expressions as objects, reductions, selections, set_expressions as sets
 from . import calendar, conversions, date_forms, date_math, patterns, text_transform, text_units
 from .paths import extract
-from .predicate import equals
 from . import angles, hash_values, quantiles
 from .query import fields, simple
 from .bson_types import comparison_key
-from .terms import Bag, BsonLimit, Decimal128, Kind, Long, Millis, Regex, require
+from .terms import Bag, BsonLimit, Decimal128, Kind, Long, Millis, Regex, Undefined, require
 
 
 class Missing(Enum):
@@ -47,13 +46,14 @@ def bindings(spec, row, rules, scope):
 
 
 def compare(name, left, right):
+    # Aggregation compares complete operands. Its missing sentinel has
+    # the same rank as Undefined, even though $type distinguishes them.
+    a, b = (comparison_key(Undefined() if v is MISSING else v) for v in (left, right))
     if name in ("$eq", "$ne"):
-        return equals(left, right) == (name == "$eq")
-    require(type(left) is not list and type(right) is not list, "scalar comparison operands")
-    left, right = comparison_key(left), comparison_key(right)
-    return {"$gt": left > right, "$gte": left >= right,
-            "$lt": left < right, "$lte": left <= right,
-            "$cmp": (left > right) - (left < right)}[name]
+        return (a == b) == (name == "$eq")
+    order = (a > b) - (a < b)
+    return {"$gt": order > 0, "$gte": order >= 0, "$lt": order < 0,
+            "$lte": order <= 0, "$cmp": order}[name]
 
 
 def truth(condition):

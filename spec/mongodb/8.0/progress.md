@@ -9128,6 +9128,23 @@ a successful command rose from 444 to 456 of 461. The others describe
 two Enterprise audit options and three shutdown options requiring a
 clean process exit.
 
+**Query candidates and whole BSON operands**
+(`0525cd11f530a8c3`, 6,154 histories, 3,408 rules, 1,981 documents).
+Compare array, document, binary, time and endpoint operands in
+queries. Check mixed membership, stored patterns and nullable paths.
+Preserve old binary framing on OP_MSG and real C calls. Compute the
+seven aggregation relations on 74 ordered pairs, including all BSON
+ranks and absent operands. The release array fixture overwrites the
+observed result when constructing its expected list. Use independent
+rules and explicit identifier checks as described in the
+[comparison profile](interface.md#comparing-compound-values).
+
+Both seeded manifests matched. All 2,303 offline tests passed.
+MongoDB 8.0.38 passed all 701 steps in the 20 new histories. Across
+the new and seven related selections, all 2,155 scheduled steps
+passed. The two independent public comparisons for regular expressions
+in replacement expressions still failed on the string-only release.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

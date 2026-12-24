@@ -4436,9 +4436,63 @@ Use a unique final key to resolve ties and check both scan and hinted reads.
 Aggregation compares across these types. Group extrema exclude null and
 missing values when a present operand exists. Update extrema initialize an
 absent field and require a strict comparison for replacement. Ordinary
-numeric and string query ranges retain their type brackets. Range
-predicates with a boundary value as the operand remain outside this
-scalar profile.
+numeric, symbol and string, document, array, binary, ObjectId, boolean,
+date and timestamp query ranges retain their type brackets.
+
+### Comparing compound values
+
+For a terminal field value `v`, let `C(v)` contain `v` and, if it is a
+traversable array, each immediate member. Union these candidates across
+the matching branches of a dotted path. An explicit final array index and
+a value selected by `$elemMatch` supply a single whole value. Apply each
+[range predicate](https://www.mongodb.com/docs/v8.0/reference/bson-type-comparison-order/#arrays)
+to candidates in the operand's comparison bracket. One candidate per
+predicate suffices. MinKey and MaxKey as operands admit every present BSON
+type. The endpoint examples use present fields. For a null bound the
+strict predicates have no matches. Inclusive predicates select exactly the
+null equality matches, including absent fields. The numeric predicate rule
+for NaN still applies.
+
+Within an array compare the elements in sequence. Within a document
+compare fields in insertion order by value type, then by field name,
+then by value. Recurse and put the shorter sequence first when it is a
+proper prefix. In particular, `[[4]]` is greater than `[5]` as a whole.
+Its member `[4]` is less than `[5]`. The
+[less-than](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/matcher/expression_leaf_test.cpp#L380-L390)
+and [greater-than](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/matcher/expression_leaf_test.cpp#L603-L615)
+matcher tests establish both outcomes. Put both bounds in the same
+`$elemMatch` and no single member satisfies them.
+
+For `$in` a single equality or pattern alternative suffices. Negate that
+result for `$nin`. For `$all`, require a nonempty list with a witness for
+each entry. Entries may reuse a candidate. An array literal can equal an
+entire array or one member. Match a pattern against string or symbol
+text, or against an identical stored pattern with the same flags. The
+[pattern grammar](mongo80/patterns.py) remains bounded. For binary
+operands preserve the raw bytes and subtype, including function data and
+both UUID tags. For [old binary](https://bsonspec.org/spec.html), the
+[outer length](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libbson/src/bson/bson.c#L746-L769)
+counts four additional bytes for the inner int32 payload length.
+Compare the outer lengths first. No conversion to a host UUID occurs.
+
+[Aggregation comparisons](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/exec/document_value/document_value_test.cpp#L2510-L2570)
+take both operands whole. Missing and Undefined tie between MinKey and
+null. Symbol and string compare by the same UTF-8 bytes. Regex sorts
+after timestamp by pattern then options. DBPointer falls between regex
+and code. Scoped code follows plain code, before MaxKey. The examples
+establish cross-type order here and leave the ordering of two distinct
+DBPointers open. For each operand pair check the int32 sign of `$cmp`
+and the six Boolean comparisons, with missing operands in either position.
+
+The [fixtures](mongo80/comparison_cases.py) preserve the input order of
+a [release array test](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/query/array/array_comparison_correctness.js#L12-L59).
+Its helper assigns to `resultSet` while assembling the expected array.
+By the time the assertion runs, both arguments refer to that array.
+Only the inputs and query forms are used here. For example, strict
+`$gt: 2` selects IDs 1, 2, 7, 8, 10, 11, 14, 18, 19, 22 and 23 by
+numeric bracketing and immediate membership. Check each ordered ID
+list through find and pipeline matching, repeat selected predicates
+with a named index, then read the original typed documents again.
 
 ### Published index keys
 

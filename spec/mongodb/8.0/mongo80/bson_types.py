@@ -1,5 +1,7 @@
 """Finite BSON types, query type selectors and recursive value ordering."""
 
+from dataclasses import dataclass
+
 from . import numeric_order
 from .terms import (Binary, BsonLimit, Code, DBPointer, Decimal128, Long, Millis, ObjectId,
                     Regex, Symbol, Timestamp, Undefined, require)
@@ -35,6 +37,19 @@ def selector(value):
     return value
 
 
+@dataclass(frozen=True)
+class PointerKey:
+    """The published comparisons place DBPointer between regex and code."""
+    value: DBPointer
+
+    def __lt__(self, other):
+        require(self == other, "ordering distinct DBPointers is outside the comparison profile")
+        return False
+
+    def __le__(self, other):
+        return self == other or self < other
+
+
 def comparison_key(value):
     """Compare whole values. Sort paths apply array selection separately."""
     if value is BsonLimit.MIN_KEY:
@@ -45,6 +60,8 @@ def comparison_key(value):
         return -1, 0
     if type(value) in numeric_order.TYPES:
         return 0, numeric_order.key(value)
+    if type(value) is Symbol:
+        value = value.text
     if type(value) is str:
         return 1, value.encode("utf-8")
     if type(value) is dict:
@@ -56,7 +73,9 @@ def comparison_key(value):
     if type(value) is list:
         return 3, tuple(comparison_key(x) for x in value)
     if type(value) is Binary:
-        return 4, (len(value.data), value.subtype, value.data)
+        # Legacy subtype 2 includes a second int32 in the outer length.
+        size = len(value.data) + (4 if value.subtype == 2 else 0)
+        return 4, (size, value.subtype, value.data)
     if type(value) is ObjectId:
         return 5, value.data
     if type(value) is bool:
@@ -65,5 +84,14 @@ def comparison_key(value):
         return 7, value.value
     if type(value) is Timestamp:
         return 8, value.value
+    if type(value) is Regex:
+        return 9, (value.pattern.encode("utf-8"), value.options)
+    if type(value) is DBPointer:
+        return 10, PointerKey(value)
+    if type(value) is Code:
+        text = value.text.encode("utf-8")
+        if value.scope is None:
+            return 11, text
+        return 12, (text, comparison_key(value.scope))
     require(value is BsonLimit.MAX_KEY, "covered comparison types")
-    return 9, 0
+    return 13, 0

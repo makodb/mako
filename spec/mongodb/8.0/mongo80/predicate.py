@@ -8,6 +8,10 @@ LOGIC = ("$and", "$or", "$nor")
 
 
 def equals(a, b):
+    if type(a) is Symbol:
+        a = a.text
+    if type(b) is Symbol:
+        b = b.text
     if type(a) is BsonLimit or type(b) is BsonLimit:
         return a is b
     if type(a) in numeric_order.TYPES and type(b) in numeric_order.TYPES:
@@ -62,6 +66,62 @@ def equal_candidate(values, arg):
     return any(equals(v, arg) for v in values) or any(equals(v, arg) for v in members(values))
 
 
+def range_predicate(name, arg, rules):
+    validate(arg)
+    if arg is None:
+        rules.add("query.null_range")
+        return lambda vs: name in ("$gte", "$lte") and equal_candidate(vs, None)
+    boundary = type(arg) is BsonLimit
+    rules.add("query.boundary" if boundary else "query.order")
+    right = bson_types.comparison_key(arg)
+
+    def bound(value):
+        if type(arg) in numeric_order.TYPES:
+            return type(value) in numeric_order.TYPES and numeric_order.bounds(name, value, arg)
+        left = bson_types.comparison_key(value)
+        if not boundary and left[0] != right[0]:
+            return False
+        return {"$lt": left < right, "$lte": left <= right,
+                "$gt": left > right, "$gte": left >= right}[name]
+
+    # A traversable array contributes its direct members. Its entire
+    # value also participates when it falls within the operand bracket.
+    if boundary or type(arg) is list:
+        return lambda vs: any(map(bound, vs)) or any(map(bound, members(vs)))
+    return lambda vs: any(map(bound, members(vs)))
+
+
+def membership(name, arg, rules):
+    require(type(arg) is list, "expected operand list")
+    conjunction = name == "$all"
+    rules.add("query.all" if conjunction else "query.membership")
+    if conjunction and arg and all(type(item) is dict and set(item) == {"$elemMatch"} for item in arg):
+        rules.add("paths.all_elements")
+        tests = [condition(item, rules) for item in arg]
+        return lambda vs: all(test(vs) for test in tests)
+
+    literals, searches = [], []
+    for item in arg:
+        if type(item) is Regex:
+            rules.add("paths.regex_all" if conjunction else "query.regex_in")
+            searches.append(patterns.query(item, "", rules))
+        else:
+            validate(item)
+            if item is None:
+                rules.add("query.null")
+            literals.append(item)
+
+    def matches(vs):
+        if conjunction:
+            return (bool(arg) and all(equal_candidate(vs, x) for x in literals)
+                    and all(any(test(v) for v in members(vs)) for test in searches))
+        found = (any(equal_candidate(vs, x) for x in literals)
+                 or any(test(v) for test in searches for v in members(vs)))
+        return found == (name == "$in")
+
+    return matches
+
+
 def operator(name, arg, rules, options):
     if name in bitwise.TESTS:
         return bitwise.test(name, arg, rules)
@@ -72,31 +132,9 @@ def operator(name, arg, rules, options):
             rules.add("query.null")
         return lambda vs: equal_candidate(vs, arg) == (name == "$eq")
     if name in ("$lt", "$lte", "$gt", "$gte"):
-        require(type(arg) in (*numeric_order.TYPES, str), "ordered numeric or string operand")
-        validate(arg)
-        rules.add("query.order")
-
-        def bound(v):
-            if type(v) in numeric_order.TYPES and type(arg) in numeric_order.TYPES:
-                return numeric_order.bounds(name, v, arg)
-            if not (type(v) is str and type(arg) is str):
-                return False
-            return {"$lt": v < arg, "$lte": v <= arg, "$gt": v > arg, "$gte": v >= arg}[name]
-
-        return lambda vs: any(bound(v) for v in members(vs))
-    if name in ("$in", "$nin"):
-        if name == "$in" and type(arg) is list and any(type(v) is Regex for v in arg):
-            require(all(type(v) is Regex for v in arg), "regular expressions only")
-            rules.add("query.regex_in")
-            tests = [patterns.query(v, "", rules) for v in arg]
-            return lambda vs: any(test(v) for v in members(vs) for test in tests)
-        require(type(arg) is list and all(v is None or type(v) in (str, bool, *numeric_order.TYPES) for v in arg),
-                "membership requires scalar candidates")
-        validate(arg)
-        rules.add("query.membership")
-        if None in arg:
-            rules.add("query.null")
-        return lambda vs: any(equal_candidate(vs, x) for x in arg) == (name == "$in")
+        return range_predicate(name, arg, rules)
+    if name in ("$in", "$nin", "$all"):
+        return membership(name, arg, rules)
     if name == "$exists":
         require(type(arg) is bool, "boolean existence predicate")
         rules.add("query.exists")
@@ -126,21 +164,6 @@ def operator(name, arg, rules, options):
         require(type(arg) is int and arg >= 0, "expected integer array size")
         rules.add("query.size")
         return lambda vs: any(type(v) is list and len(v) == arg for v in vs)
-    if name == "$all":
-        if type(arg) is list and arg and all(type(item) is Regex for item in arg):
-            rules.add("query.all")
-            rules.add("paths.regex_all")
-            tests = [patterns.query(item, "", rules) for item in arg]
-            return lambda vs: all(any(test(v) for v in members(vs)) for test in tests)
-        if type(arg) is list and arg and all(type(item) is dict and set(item) == {"$elemMatch"} for item in arg):
-            rules.add("query.all")
-            rules.add("paths.all_elements")
-            tests = [condition(item, rules) for item in arg]
-            return lambda vs: all(test(vs) for test in tests)
-        require(type(arg) is list and all(type(v) in (str, int, bool) for v in arg),
-                "expected operand list")
-        rules.add("query.all")
-        return lambda vs: bool(arg) and all(equal_candidate(vs, a) for a in arg)
     if name == "$elemMatch":
         require(type(arg) is dict and arg, "element predicate required")
         rules.add("query.element")

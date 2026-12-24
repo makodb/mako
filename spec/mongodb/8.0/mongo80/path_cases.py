@@ -100,8 +100,9 @@ def pipeline(selector):
     return [{"$match": selector}, {"$sort": {"_id": 1}}, {"$project": {"_id": 1}}]
 
 
-def selection(name, rows, selectors, rule, index):
-    model = Model("paths_" + name, "entries", "catalog_paths_" + name)
+def selection(name, rows, selectors, rule, index, *, family="paths"):
+    title = family + "_" + name
+    model = Model(title, "entries", "catalog_" + title)
     coll = model.collection
     model.issue({"insert": coll, "documents": rows}, sequence="documents")
     for query in selectors:
@@ -115,7 +116,7 @@ def selection(name, rows, selectors, rule, index):
         for query in selectors:
             model.issue({"find": coll, "filter": query, "projection": {"_id": 1}, "sort": {"_id": 1},
                          "hint": "path_1"})
-            annotate(model, rule, "paths.hint")
+            annotate(model, rule, family + ".hint")
     model.issue({"find": coll, "sort": {"_id": 1}})
     return model.finish()
 
@@ -128,15 +129,19 @@ def histories():
     yield replace(h, steps=(insert, replace(query, rules=(*query.rules, "paths.extract")), read))
 
 
+def client_selection(name, rows, selectors):
+    c = Client(name)
+    c.insert(rows, many=True)
+    for query in selectors:
+        c.find(query, projection={"_id": 1}, sort={"_id": 1})
+        c.aggregate(pipeline(query))
+    c.find({}, sort={"_id": 1})
+    return c.finish()
+
+
 def clients():
     for name, rows, selectors, _, _ in samples():
-        c = Client("paths_" + name)
-        c.insert(rows, many=True)
-        for query in selectors:
-            c.find(query, projection={"_id": 1}, sort={"_id": 1})
-            c.aggregate(pipeline(query))
-        c.find({}, sort={"_id": 1})
-        yield c.finish()
+        yield client_selection("paths_" + name, rows, selectors)
     c = Client("path_extract")
     c.insert(branches(), many=True)
     c.aggregate(extraction(), batchSize=5)
