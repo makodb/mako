@@ -10145,6 +10145,22 @@ flush preserved the current permissions. On every one of 16 connection
 checks in this run and 13 in the cursor suite the expanded role set
 matched. The separate direct-assignment predictions all failed.
 
+**User cache propagation across two routers**
+
+Two builds of `36e89ac9490c986f` recovered 9,606 histories with 3,912
+rules from 2,125 documents. All 2,616 offline tests passed. Independent
+audit confirmed all 125 steps in the router selection. Eight changes
+tested adding and revoking a cluster action and removing and restoring
+the reader's role. The writing router reflected all changes immediately.
+On the second router the four explicit flushes and four scheduled
+refreshes met their respective requirements. Each change had a second
+check on both routers. Only an exact match of the previous state
+permitted another read in the fifteen-second window.
+
+The command directory passed 77/77 steps and the qualified role suite
+passed 176/176. The 16 separate direct-assignment predictions still
+differed from connection status. There were no unexamined steps.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

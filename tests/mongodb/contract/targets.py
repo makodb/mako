@@ -286,7 +286,7 @@ class Deployment:
 
     @property
     def router_ports(self):
-        if self.profile not in (*server_routers.PAIRS, *replica.PROXIED):
+        if self.profile not in (*server_routers.PAIRS, *replica.PROXIED, replica.SECURE_ROUTER):
             raise ValueError("a router pair requires its own topology")
         first = self.router_port
         if self.endpoint.second_router is None:
@@ -450,8 +450,13 @@ def mongos(binary, data, member, *, controls=False, proxy=None, transport_dir=No
             raise ValueError("load balancer requires a separate port")
         args.extend(["--setParameter", f"loadBalancerPort={proxy}"])
     if transport_dir is not None:
-        if proxy is None and (transport_dir != data / "transport" or controls):
-            raise ValueError("unexpected private router transport")
+        if proxy is None:
+            second = data.name == "second-router" and transport_dir == data.parent / "transport"
+            if controls or not (second or transport_dir == data / "transport"):
+                raise ValueError("unexpected private router transport")
+            if second:
+                from mongo80.router_cache import INTERVAL
+                args.extend(["--setParameter", f"userCacheInvalidationIntervalSecs={INTERVAL}"])
         args.extend(["--keyFile", transport_dir / "member.key", "--tlsMode", "requireTLS",
                      "--tlsCAFile", transport_dir / "ca.pem", "--tlsCertificateKeyFile", transport_dir / "server.pem",
                      "--tlsAllowConnectionsWithoutCertificates"])

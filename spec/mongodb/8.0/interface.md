@@ -2810,8 +2810,37 @@ snapshot the original reader must see each permitted marker and get
 Unauthorized on each inaccessible collection. Compare current roles
 and direct assignments [separately](#permission-changes-between-cursor-batches).
 An [explicit cache flush](https://www.mongodb.com/docs/v8.0/reference/command/invalidateUserCache/)
-must preserve the resulting state. Propagation across processes
-remains open.
+must preserve the resulting state.
+
+**Role changes through two routers**
+
+The [router program](mongo80/router_cache.py) uses two private TLS
+routers with the same configuration server. Keep an administrator
+and the same reader connected to each router through separate
+libmongoc clients. On the first router give a role the cluster
+`listDatabases` action. Remove the reader's membership, restore it
+and finally revoke the action. All four changes must take effect
+immediately on the first router.
+
+On the second router apply the [release propagation test](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/auth/mongos_cache_invalidation.js#L90-L176)
+in two passes. After an administrator flush, require the latest
+identity, role and privilege state on the very next read. Repeat all
+four changes with no manual flush. Configure the second router's
+[invalidation interval](https://www.mongodb.com/docs/v8.0/reference/parameters/#mongodb-parameter-param.userCacheInvalidationIntervalSecs)
+to five seconds. Allow up to fifteen seconds from the first remote
+probe to see the new state. This is the release test's observation
+window. Only an exact match of the preceding state and its successful
+command event permits the same probe to be issued again. Once the
+new state arrives, require a second consistent read at both routers.
+
+Exercise each authorization decision with
+[`listDatabases`](https://www.mongodb.com/docs/v8.0/reference/command/listDatabases/).
+The name filter matches no database. Restricting the listing to
+authorized databases must succeed. An unrestricted listing requires
+the [cluster action](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/auth/list_databases_base.js#L74-L97)
+even for this empty result. Check Unauthorized and a failed C return
+when the role or the action is absent. Concurrent conflicting edits
+and longer propagation chains remain open.
 
 The [resource cases](mongo80/role_resources.py) exercise registration
 of read-only grants with no user assignment. On the private server

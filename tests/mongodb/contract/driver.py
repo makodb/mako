@@ -28,7 +28,7 @@ from mongo80 import grid_retries, monitored_batches, private_logs, transaction_f
 from mongo80 import heartbeat_modes, heartbeat_outage, ordinary_connection, selection_logs, topology_events, topology_logs
 from mongo80 import pool_settings, socket_timeouts, topology_snapshots
 from mongo80 import cursor_outage_client
-from mongo80 import isolation_client
+from mongo80 import isolation_client, router_cache
 from mongo80.terms import FreshPassword, Violation
 from sources import HOME
 
@@ -989,7 +989,61 @@ def _live_calls(binary, uri, plan, request, *, action=None):
                 child.wait()
 
 
+def refresh_cache(call, issue):
+    """Reissue only the same read and only on the complete preceding result."""
+    if call.previous is None:
+        return issue()
+    from mongo80.terms import check
+    deadline = time.monotonic() + call.window
+    while True:
+        value = issue()
+        left = deadline - time.monotonic()
+        if left < 0:
+            raise Violation("router cache refresh window elapsed")
+        try:
+            check(call.previous, value, {}, "previous role")
+        except Violation:
+            # The ordinary application checker must accept this result.
+            return value
+        if not left:
+            raise Violation("router cache refresh window elapsed")
+        time.sleep(min(0.1, left))
+
+
+@contextmanager
+def live_router_cache(binary, ports, plan, trust):
+    """Keep independent clients on each router. Resolve fresh inputs just once."""
+    from contextlib import ExitStack
+    if (not router_cache.registered(plan) or type(ports) is not tuple or len(ports) != 2
+            or any(type(p) is not int or not 0 < p < 65536 for p in ports) or ports[0] == ports[1]
+            or trust is None or Path(trust).name != "ca.pem"):
+        raise ValueError("two private authenticated routers required")
+    batch = list(inputs(plan))
+    with ExitStack() as stack:
+        clients = []
+        for index, port in enumerate(ports):
+            uri = connection_string(port, plan, trust)
+            selected = [(s, data) for s, data in zip(plan.steps, batch, strict=True) if s.router == index]
+            calls, requests = zip(*selected)
+            local = replace(plan, steps=calls)
+            client = _live_calls(binary, uri, local, requests.__getitem__, action=refresh_cache)
+            clients.append(stack.enter_context(client))
+
+        pending = iter(enumerate(plan.steps, 1))
+
+        def advance():
+            position, step = next(pending)
+            try:
+                return clients[step.router]()
+            except MalformedReply as exc:
+                raise MalformedReply(position, exc, complete=exc.complete) from exc
+
+        yield advance
+
+
 def invoke(binary, port, plan, *, trust=None, rtt=None):
+    if router_cache.registered(plan):
+        raise ValueError("router cache reads require two interactive C clients")
     if isinstance(plan, isolation_client.Program) or any(isinstance(s, isolation_client.Controlled) for s in plan.steps):
         raise ValueError("C session replication controls require interactive execution")
     if plan.name == maintenance.RETRY or any(type(s) is maintenance.Transition for s in plan.steps):

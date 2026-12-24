@@ -121,7 +121,7 @@ def command_line():
                                           "read-admission", "applied-concerns",
                                           "topology", "forced-stepdown", "oplog", "sessions", "session-access",
                                           "write-block", "profiling", "builtin-roles", "cursor-roles",
-                                          "qualified-roles",
+                                          "qualified-roles", "router-user-cache",
                                           "cluster-parameters", "read-limits", "router", "placement", "ranges",
                                           "refinement",
                                           "redistribution", "reshard-control", "reshard-clock", "unsharding",

@@ -163,7 +163,7 @@ from mongo80 import bulk as bulk_model, bulk_client, bulk_failures, bulk_handles
 from mongo80 import collated_projections, collated_sets, collation_cases, merge_cases, output, output_client
 from mongo80 import catalog_client, catalog_options, crud_cases, facet_cases, index_cases as index_conditions
 from mongo80 import array_cases, bucket_cases, join_cases, numeric_cases, object_cases, view_cases, window_cases
-from mongo80 import builtin_roles, cursor_roles, qualified_roles
+from mongo80 import builtin_roles, cursor_roles, qualified_roles, router_cache
 from mongo80 import defaults, interrupt, locks, plan_cache, query_settings, role_cases, secure, topology, user_cases
 from mongo80 import causal, causal_client, causal_programs, snapshot, snapshot_client, stable_client
 from mongo80 import snapshot_errors, snapshot_programs
@@ -1622,7 +1622,10 @@ def validate(plans, rules, layer="wire"):
             permitted = (replica.secure_bootstrap(), command_directory.anonymous(replica.SECURE))
             if not any(same_pattern(plan, p) for p in permitted):
                 raise ValueError(f"invalid secure replica setup in {plan.name}")
-        if plan.profile == replica.SECURE_ROUTER:
+        cache_session = router_cache.registered(plan)
+        if cache_session and layer != "client":
+            raise ValueError("authenticated router cache requires the C driver")
+        if plan.profile == replica.SECURE_ROUTER and not cache_session:
             from mongo80.terms import same_pattern
             permitted = ((command_directory.bootstrap(), command_directory.anonymous(replica.SECURE_ROUTER))
                          if layer == "wire" else (command_directory.anonymous_client(replica.SECURE_ROUTER),))
@@ -1677,7 +1680,7 @@ def validate(plans, rules, layer="wire"):
                                               collection_move.move(restart=True), applier_tasks.movement()):
                 raise ValueError("invalid private resharding schedule")
         accounts = set()
-        logins = {}
+        local_logins = ({}, {})
         if layer == "wire" and (plan.name.startswith("stream_forced_")
                                 or any(rule.startswith("force.") for step in plan.steps for rule in step.rules)):
             from mongo80.terms import same_pattern
@@ -1727,6 +1730,7 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError("invalid config member request")
             if layer == "client" and "clientSlot" in step.request:
                 slot = step.request["clientSlot"]
+                logins = local_logins[step.router if cache_session else 0]
                 if qe:
                     if type(slot) is not int or slot != 1:
                         raise ValueError("invalid QE storage client")
@@ -1736,7 +1740,8 @@ def validate(plans, rules, layer="wire"):
                 elif watch:
                     if type(slot) is not int or slot != 1 or watch_scope.ACTOR not in step.rules:
                         raise ValueError(f"invalid watch writer in {plan.name}")
-                elif (plan.profile != replica.SECURE or type(slot) is not int or slot not in (1, 2)
+                elif (plan.profile != replica.SECURE and not cache_session
+                        or type(slot) is not int or slot not in (1, 2)
                         or (step.request["api"] == secure.OPEN) != (slot not in logins)):
                     raise ValueError(f"invalid client slot in {plan.name}")
             if plan.profile in replica.TLS and layer == "wire" and step.reopen_before:
@@ -1751,6 +1756,7 @@ def validate(plans, rules, layer="wire"):
                     raise ValueError("unregistered account or invalid client configuration")
                 identity = (req["authSource"], certificate_users.SUBJECT if certificate else req["username"])
                 slot = req.get("clientSlot", 0)
+                logins = local_logins[step.router if cache_session else 0]
                 if any(k != slot and identity == v for k, v in logins.items()):
                     raise ValueError(f"duplicate client identity in {plan.name}")
                 logins[slot] = identity
@@ -2894,6 +2900,8 @@ def _suites():
     clients.extend(cursor_role_clients)
     qualified_client = qualified_roles.Scenario(True).finish()
     clients.append(qualified_client)
+    cache_session = router_cache.history()
+    clients.append(cache_session)
     user_clients = list(user_cases.clients())
     clients.extend(user_clients)
     secure_clients = list(secure.clients())
@@ -3456,6 +3464,7 @@ def _suites():
             builtin_roles.SUITE: builtin + builtin_clients,
             cursor_roles.SUITE: cursor_role_clients,
             qualified_roles.SUITE: [qualified_wire, qualified_client],
+            router_cache.SUITE: [cache_session],
             "users": users + user_clients + [user_restart],
             "secure": encrypted + secure_clients,
             database_api.SUITE: database_helpers,

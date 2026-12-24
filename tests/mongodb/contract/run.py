@@ -31,7 +31,7 @@ from mongo80 import driver_helpers, index_cleanup, retention, transfer_handoff, 
 from mongo80 import api_exclusions, cursor_outage_client, forced_stepdown, initial_sync, oplog
 from mongo80 import named_concerns, reshard_recovery, retry_timeouts, routed_concerns, routed_isolation, shard_transactions
 from mongo80 import maintenance, numeric_fold_cases, place_cases, session_store, stable_client, sync_chaining, voters
-from mongo80 import text_cases
+from mongo80 import router_cache, text_cases
 from mongo80.client import ClientHistory, ComparedCall, PublishedCall
 from mongo80.terms import Bind, InterruptCommit, ProcessExit, Step, Violation, check, fail, same_pattern
 from sources import CACHE, C_DRIVER
@@ -513,6 +513,12 @@ def execute(target, plans, deployment, report, adapter):
                     report["recoveryCounts"].append(counts)
                 passed.update(step.rules)
                 report["passedSteps"] += 1
+            elif type(plan) is router_cache.Program:
+                native = adapter.driver if isinstance(adapter, Adapters) else adapter
+                with driver.live_router_cache(native, deployment.router_ports, plan, deployment.trust) as advance:
+                    for index, step in enumerate(plan.steps, 1):
+                        check_public_result(plan, index, step, advance(), env, report, passed)
+                        report["passedSteps"] += 1
             elif type(plan) is ClientHistory and (plan.profile == search_service.PROFILE
                                                   or plan.name.startswith("driver-constraint_pipeline_changeStream")):
                 native = adapter.driver if isinstance(adapter, Adapters) else adapter
@@ -1010,7 +1016,8 @@ def deployment_groups(plans):
         if profile in (replica.SECURE, replica.SECURE_ROUTER):
             first, *cases = group
             if profile == replica.SECURE_ROUTER:
-                allowed = (command_directory.anonymous(profile), command_directory.anonymous_client(profile))
+                allowed = (command_directory.anonymous(profile), command_directory.anonymous_client(profile),
+                           router_cache.history())
                 if (not same_pattern(first, command_directory.bootstrap())
                         or any(not any(same_pattern(case, p) for p in allowed) for case in cases)):
                     raise ValueError("invalid secure router bootstrap or program")
