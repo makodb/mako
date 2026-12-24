@@ -1752,6 +1752,37 @@ Tests do not cover rebalancing after a topology change. Changes of an
 existing field's type, unique shard key refinement and concurrent
 index builds remain outside this model.
 
+### Chunk and range transfer options
+
+The [transfer model](mongo80/move_option_pairs.py) stops the balancer
+and inserts eleven records before cutting the key space at zero and
+twenty. The database primary owns all three chunks. Freeze four
+transfers to a second, initially empty shard.
+
+* Use [moveChunk](https://www.mongodb.com/docs/v8.0/reference/command/moveChunk/)
+  with the point zero or the exact bounds of the middle chunk.
+* Use [moveRange](https://www.mongodb.com/docs/v8.0/reference/command/moveRange/)
+  for the same interval or for 1 inclusive to 11 exclusive. The
+  second choice leaves five intervals, four on the original shard.
+
+For each control replace one field at a time with generic binary.
+Require rejection with an error code and message for all thirteen
+manual paths, plus the range deletion flag from the release declaration.
+Repeat with null and a string for the optional Boolean fields from
+the [published IDL tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/idl/idl_test.cpp#L5363-L5410).
+Repeat with the recipient alone changed to an unknown shard name.
+After each error compare the full partition, sorted by lower endpoint,
+and the records held by each member.
+
+Use throttling, one acknowledgment and blocking deletion for the
+positive command. Check both sides of each boundary. Insert one
+new key in the transferred interval and another above it. Require
+exactly one physical copy on the correct shard, a sorted merged
+read through the router and the original database primary. The C
+driver uses the router only. It checks all command events, the
+catalog by UUID and the routed results. Direct member reads belong
+to the raw protocol checks.
+
 ### Zone and chunk option types
 
 The [interval controls](mongo80/range_option_pairs.py) cover eleven

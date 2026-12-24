@@ -1098,6 +1098,9 @@ Use the suite report to tell a failed command from a missing verdict.
 The positions count attempts. A single failed request can belong
 to more than one pair.
 
+Use `--suite move-option-types` for [two-shard transfer checks](interface.md#chunk-and-range-transfer-options).
+Check the exact chunk map, member contents and subsequent writes.
+
 Use `--suite range-option-types` for [zone and chunk controls](interface.md#zone-and-chunk-option-types)
 on one shard, including both split medians and a stored tag readback.
 

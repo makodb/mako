@@ -158,7 +158,8 @@ from mongo80 import applied_defaults, default_admission, default_propagation
 from mongo80.stable import histories as stable_histories
 from mongo80 import capped_option_pairs, catalog_option_pairs, diagnostic_option_pairs
 from mongo80 import identity_option_pairs, index_option_pairs, map_option_pairs, option_pairs
-from mongo80 import range_option_pairs, route_option_pairs, shape_option_pairs, write_boundaries, write_option_pairs
+from mongo80 import move_option_pairs, range_option_pairs, route_option_pairs, shape_option_pairs
+from mongo80 import write_boundaries, write_option_pairs
 from mongo80 import capped, configured, database_hash, diagnostics, explain, logging, metadata, profiling, range_size
 from mongo80 import backup_barriers, command_directory
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
@@ -194,7 +195,8 @@ OPTION_TYPES = {"read_type_": option_pairs, "write_type_": write_option_pairs,
                 "catalog_type_": catalog_option_pairs, "identity_type_": identity_option_pairs,
                 "shape_type_": shape_option_pairs, "capped_type_": capped_option_pairs,
                 "diagnostic_type_": diagnostic_option_pairs, "map_type_": map_option_pairs,
-                "route_type_": route_option_pairs, "range_type_": range_option_pairs}
+                "route_type_": route_option_pairs, "range_type_": range_option_pairs,
+                "move_type_": move_option_pairs}
 OBSERVER_SUITES = (auth_retries.SUITE, auth_monitor.SUITE, lb_programs.SUITE)
 
 
@@ -661,6 +663,7 @@ def paired_schedules(layer):
                 *partitions.histories(), *partition_batches.histories(), *metadata_indexes.histories(),
                 *shard_quantiles.histories(),
                 *partition_moves.histories(), partition_moves.recovery(),
+                *move_option_pairs.histories(driver=False),
                 *partition_distribution.histories(),
                 *partition_drain.histories(), partition_drain.recovery(),
                 *partition_pause.histories(), partition_pause.recovery(),
@@ -682,6 +685,7 @@ def paired_schedules(layer):
                 collection_move.move(restart=True), *interval_moves.histories(), *partition_growth.histories(),
                 partition_atomic.history(), partition_reduce.history(), partition_reduce.history(reopen=True))
     regular = [*owners.clients(), *shard_transactions.clients(), *participant_lookup.clients(),
+               *move_option_pairs.histories(driver=True),
                collection_move.client(), *shard_quantiles.clients(),
                *partition_batches.clients(), interval_moves.client(), partition_growth.client(),
                partition_atomic.client(), partition_reduce.client(), owner_indexes.client(), index_removal.client()]
@@ -2374,11 +2378,11 @@ def _suites():
     profiler = list(profiling.histories())
     runtime.extend(profiler)
     option_suites = {m.SUITE: list(m.histories(driver=False)) for m in OPTION_TYPES.values()}
-    router_options_wire_cases = []
+    topology_options = {replica.ROUTER: [], replica.SHARDS: []}
     for group in option_suites.values():
         for p in group:
-            # The full schedule starts the router later than runtime fixtures.
-            (router_options_wire_cases if p.profile == replica.ROUTER else runtime).append(p)
+            # Register each profile only after its bootstrap.
+            topology_options.get(p.profile, runtime).append(p)
     resets = [*settings.recovery(), configured.startup(True)]
     find_wire = list(find_cases.histories())
     projections = list(projection_cases.histories())
@@ -2441,7 +2445,7 @@ def _suites():
     routed = [*routing.standalone(), routing.bootstrap(), *routing.histories()]
     placement = list(placement_cases.histories())
     plans.extend(routed)
-    plans.extend(router_options_wire_cases)
+    plans.extend(topology_options[replica.ROUTER])
     constraints = list(operator_trials.histories())
     plans.extend(constraints)
     rs.extend(h for h in constraints if h.profile == "replica")
@@ -2498,6 +2502,7 @@ def _suites():
     plans.extend(wildcard_wire)
     owners_wire = owners.histories()
     plans.extend(owners_wire)
+    plans.extend(topology_options[replica.SHARDS])
     final_chunks = drain_last.histories()
     plans.extend(final_chunks)
     default_endpoints = [default_admission.standalone(), default_admission.shards(), default_admission.refresh()]

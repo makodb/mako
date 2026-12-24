@@ -10510,6 +10510,18 @@ mapping, including its query-failure fallback. The final run had no
 skipped steps. The initial driver encoding error was a local harness
 issue, excluded from server evidence.
 
+**Chunk and range transfers on two populated members**
+(`dbcb256a46b73a3b`, 10,544 histories, 4,047 rules, 2,147 documents).
+All 2,740 offline tests and all 636 MongoDB steps in 16 histories
+passed for `move-option-types`. Match thirteen isolated manual
+type pairs and two unknown-recipient value pairs, plus the release
+range deletion field and explicit optional Boolean controls.
+Compare full sorted chunks, both sides of the moved interval and
+new writes to each owner through the router. Raw checks additionally
+require exact document residence on each member after each rejection
+and after the blocking transfer. Both aligned and interior ranges
+retained the expected endpoints and database primary.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
