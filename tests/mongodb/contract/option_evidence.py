@@ -9,7 +9,8 @@ from collections import defaultdict
 import contract_export
 import matrix
 from mongo80 import fields, legacy_hello, operator_trials, prepared, search_option_pairs, search_service, shard_analysis
-from mongo80.terms import Contains, Number, Step
+from mongo80 import voters
+from mongo80.terms import Contains, Number, ProcessExit, Step
 
 
 def same(left, right):
@@ -54,13 +55,17 @@ def pairs(tests):
             if not {search_option_pairs.CONTROL, search_option_pairs.LOCAL,
                     search_option_pairs.FORWARDED}.intersection(step.rules):
                 continue
+        elif type(step) is voters.MemberStep:
+            if (step.command != "setIndexCommitQuorum" or step.via != "primary"
+                    or step.member_event or step.fresh_client):
+                continue
         elif type(step) not in (Step, operator_trials.Rejection):
             continue
-        if (step.reopen_before
-                or step.start_before or step.pending is not None or type(step.expect) is not Contains):
+        if (step.reopen_before or step.start_before or step.pending is not None
+                or type(step.expect) not in (Contains, ProcessExit)):
             continue
         kind = matrix.outcome(step.expect)
-        if kind not in ("ok", "error"):
+        if kind not in ("ok", "error", "exit"):
             continue
         if kind == "ok":
             reply = step.expect.fields
@@ -68,7 +73,7 @@ def pairs(tests):
                     reply.get("nErrors", 0) not in (0, Number(0), Number(0, True))):
                 continue
         context = (site.get("suite"), site["profile"], site["history"], step.sequence, step.flags,
-                   step.on_member, type(step) is search_service.Exchange)
+                   step.on_member, type(step) is search_service.Exchange, type(step) is voters.MemberStep)
         groups[context][kind == "error"].append((step, site, keys))
     for controls, failures in groups.values():
         for good, a, present in controls:
@@ -80,6 +85,10 @@ def pairs(tests):
                         continue
                     if only_change(good.request, bad.request, path):
                         role = "typePair" if bad.invalid_type else "valuePair"
+                        if type(good.expect) is ProcessExit:
+                            if good.command != "shutdown" or not bad.invalid_type or good.expect.status != 0:
+                                continue
+                            role = "exitPair"
                         if type(bad) is search_service.Exchange:
                             if not good.peer or search_option_pairs.CONTROL not in good.rules:
                                 raise ValueError("expected a scripted search control")
@@ -143,6 +152,8 @@ def collect(manual, sites, *, audited=True):
                     raise ValueError(f"unmarked invalid option for {command}.{path}")
                 elif kind == "ok":
                     record(paths[path], "accepted", site)
+                elif kind == "exit" and command == "shutdown" and step.expect.status == 0:
+                    record(paths[path], "cleanExit", site)
                 elif kind == "error":
                     record(paths[path], "typedOnError", site)
             tests.append((step, site, present))
@@ -153,6 +164,8 @@ def collect(manual, sites, *, audited=True):
     roles = ["accepted", "typedOnError", "invalidType", "typePair", "valuePair"]
     if any("forwardedType" in row or "forwardedPair" in row for row in rows):
         roles.extend(("forwardedType", "forwardedPair"))
+    if any("cleanExit" in row or "exitPair" in row for row in rows):
+        roles.extend(("cleanExit", "exitPair"))
     for role in roles:
         entries = [row[role] for row in rows if role in row]
         totals[role] = {"planned": len(entries)}

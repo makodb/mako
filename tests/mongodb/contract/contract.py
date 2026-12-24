@@ -158,7 +158,7 @@ from mongo80 import applied_defaults, default_admission, default_propagation
 from mongo80.stable import histories as stable_histories
 from mongo80 import capped_option_pairs, catalog_option_pairs, diagnostic_option_pairs
 from mongo80 import identity_option_pairs, index_option_pairs, map_option_pairs, option_pairs
-from mongo80 import admin_option_pairs, registration_option_pairs
+from mongo80 import admin_option_pairs, operation_option_pairs, registration_option_pairs
 from mongo80 import move_option_pairs, range_option_pairs, route_option_pairs, shape_option_pairs
 from mongo80 import recipient_option_pairs, write_boundaries, write_option_pairs
 from mongo80 import capped, configured, database_hash, diagnostics, explain, logging, metadata, profiling, range_size
@@ -199,7 +199,7 @@ OPTION_TYPES = {"read_type_": option_pairs, "write_type_": write_option_pairs,
                 "route_type_": route_option_pairs, "range_type_": range_option_pairs,
                 "move_type_": move_option_pairs, "recipient_type_": recipient_option_pairs,
                 "registration_type_": registration_option_pairs, search_option_pairs.PREFIX: search_option_pairs,
-                admin_option_pairs.PREFIX: admin_option_pairs}
+                admin_option_pairs.PREFIX: admin_option_pairs, operation_option_pairs.PREFIX: operation_option_pairs}
 OBSERVER_SUITES = (auth_retries.SUITE, auth_monitor.SUITE, lb_programs.SUITE)
 
 
@@ -1537,9 +1537,11 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError(f"invalid collection management program in {plan.name}")
         if plan.profile == lifecycle.PROFILE or any(
                 s.command == "shutdown" or type(s.expect) is ProcessExit for s in plan.steps):
-            allowed = ((*lifecycle.histories(), lifecycle.recovery(), operational_options.stop())
+            allowed = ((*lifecycle.histories(), lifecycle.recovery(), operational_options.stop(),
+                        operation_option_pairs.shutdown())
                        if layer == "wire" else (lifecycle.denied(),))
-            if plan not in allowed:
+            from mongo80.terms import same_pattern
+            if not any(same_pattern(plan, approved) for approved in allowed):
                 raise ValueError("unexpected private shutdown")
         if plan.profile == replica.CERTS or any(s.command == certificates.COMMAND for s in plan.steps):
             if plan not in ((*certificates.histories(), operational_options.reload())
@@ -1624,7 +1626,7 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError("invalid private node administration schedule")
         if plan.profile == replica.VOTERS:
             allowed = (*voters.wire(), default_propagation.propagation(), *live_quorum.histories(), index_progress.history(),
-                       replica_options.exercise(), replica_options.quorum(),
+                       replica_options.exercise(), replica_options.quorum(), *operation_option_pairs.builds(),
                        *(p for m in VOTER_CONTROLS for p in voter_cases(m))) if layer == "wire" else (
                 *stable_client.ordinary([voters.client()]), *pooled_clients(replica.VOTERS), *isolation_client.histories())
             from mongo80.terms import same_pattern
@@ -1690,11 +1692,15 @@ def validate(plans, rules, layer="wire"):
         # Only interrupt the write started by this exact private schedule.
         # No literal IDs, early handle references, or arbitrary kill requests.
         if any(s.command == "killOp" or "interrupt.observe" in s.rules for s in plan.steps):
-            if layer != "wire" or plan not in (interrupt.interrupted(), operational_options.cancel(),
-                                               result_cases.queues()):
+            from mongo80.terms import same_pattern
+            owned = (interrupt.interrupted(), operational_options.cancel(), result_cases.queues(),
+                     operation_option_pairs.cancel())
+            if layer != "wire" or not any(same_pattern(plan, sample) for sample in owned):
                 raise ValueError("invalid private interruption schedule")
         elif any("quorum.observe" in s.rules or "quorum.change" in s.rules for s in plan.steps):
-            if layer != "wire" or plan not in (*live_quorum.histories(), replica_options.quorum()):
+            from mongo80.terms import same_pattern
+            building = (*live_quorum.histories(), replica_options.quorum(), *operation_option_pairs.builds())
+            if layer != "wire" or not any(same_pattern(plan, sample) for sample in building):
                 raise ValueError("invalid private index build schedule")
         elif plan.name == await_commit.NAME or any(type(s) is await_commit.Controlled for s in plan.steps):
             if layer != "wire" or not same_pattern(plan, await_commit.history()):
@@ -2401,7 +2407,7 @@ def _suites():
     profiler = list(profiling.histories())
     runtime.extend(profiler)
     option_suites = {m.SUITE: list(m.histories(driver=False)) for m in OPTION_TYPES.values()}
-    topology_options = {replica.ROUTER: [], replica.SHARDS: []}
+    topology_options = {replica.ROUTER: [], replica.SHARDS: [], replica.VOTERS: []}
     for group in option_suites.values():
         for p in group:
             # Register each profile only after its bootstrap.
@@ -2448,6 +2454,7 @@ def _suites():
     propagated = default_propagation.propagation()
     voter_wire = [*voters.wire(), propagated]
     plans.extend(voter_wire)
+    plans.extend(topology_options[replica.VOTERS])
     plans.extend(forced)
     replica_options_wire = [replica_options.exercise(), replica_options.quorum(), replica_options.compact()]
     plans.extend(replica_options_wire)

@@ -166,7 +166,9 @@ class Declarations(unittest.TestCase):
             for item in paths:
                 if item["status"] == "other":
                     self.assertIn(item["rule"], contract.rulebook())
-                    self.assertEqual(set(item["outcomes"]), {"exit" if name == "shutdown" else "error"})
+                    self.assertEqual(set(item["outcomes"]), {"exit", "error"} if name == "shutdown" else {"error"})
+                    if name == "shutdown":
+                        self.assertEqual(item["rule"], "stop.options")
                     if item["path"] == "temp":
                         self.assertIn(item["example"]["history"], {"decl_reject_temp_false", "decl_reject_temp_true"})
                 if name == "reshardCollection":

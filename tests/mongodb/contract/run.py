@@ -1261,6 +1261,24 @@ def deployment_groups(plans):
             yield profile, shared
 
 
+def settle_stepdown(deployment, plan):
+    """Do not signal a private member during the election triggered by unfreeze."""
+    from mongo80 import operation_option_pairs as operations
+    if (not plan.name.removeprefix("driver-").startswith(operations.PREFIX + "stepdown_")
+            or deployment.profile != "replica"):
+        return
+    driver = type(plan) is ClientHistory
+    plans = operations.histories(driver=driver)
+    if driver:
+        plans = stable_client.ordinary(plans)
+    if not any(same_pattern(p, plan) for p in plans):
+        raise ValueError("unregistered single-member stepdown")
+    # This readiness barrier earns no step or option credit. It runs
+    # only after all observations, including the zero freeze response.
+    with wire.connect(deployment.port) as stream:
+        wire.exchange(stream, 1, replica.bootstrap().steps[1], member_bindings(deployment))
+
+
 def run_group(target, binary, profile, group, report, adapter):
     with tempfile.TemporaryDirectory(prefix="mongo-contract-") as tmp, ExitStack() as processes:
         try:
@@ -1277,6 +1295,12 @@ def run_group(target, binary, profile, group, report, adapter):
             report["blocked"].extend(h.name for h in group)
             return
         execute(target, group, deployment, report, adapter)
+        try:
+            settle_stepdown(deployment, group[-1])
+        except (Violation, RuntimeError, OSError):
+            report["failures"].append({"type": "shutdown", "profile": profile,
+                                       "reason": "private member did not become ready after unfreeze",
+                                       "history": group[-1].name, "step": 0, "obligations": [], "command": None})
         try:
             processes.close()
         except (RuntimeError, OSError) as error:

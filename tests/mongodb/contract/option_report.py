@@ -22,6 +22,7 @@ from reference_findings import require
 ROLES = ("accepted", "typedOnError", "invalidType", "typePair", "valuePair")
 PAIRS = ("typePair", "valuePair")
 FORWARDED = ("forwardedType", "forwardedPair")
+EXIT = ("cleanExit", "exitPair")
 
 
 def refinements(source):
@@ -103,7 +104,10 @@ def audit_entry(row, role, names, suites, failed):
     missed, example = entry.get("uncredited", []), entry["example"]
     require(integer(planned, 1) and integer(passed) and type(missed) is list and passed + len(missed) == planned,
             "inconsistent option counts")
-    paired = role in PAIRS or role == "forwardedPair"
+    paired = role in PAIRS or role in ("forwardedPair", "exitPair")
+    if role in EXIT:
+        require(row["command"] == "shutdown" and all(x["profile"] == "private-shutdown" for x in (example, *missed)),
+                "exit outside a private shutdown")
     if role in FORWARDED:
         prefix = {"createSearchIndexes": "indexes[].definition.", "updateSearchIndex": "definition."}
         require(row["command"] in prefix and row["path"].startswith(prefix[row["command"]])
@@ -124,7 +128,7 @@ def audit_entry(row, role, names, suites, failed):
 def totals(rows, status):
     result = Counter()
     for row in rows:
-        for role in (*ROLES, *FORWARDED):
+        for role in (*ROLES, *FORWARDED, *EXIT):
             result[role] += bool(row.get(role, {}).get(status))
         result["paired"] += any(row.get(k, {}).get(status) for k in PAIRS)
     return result
@@ -144,15 +148,17 @@ def reconcile(data, manual, names, failures):
     for row in rows:
         expected = manual[row["command"], row["path"]]
         require({k: row[k] for k in expected} == expected, "option cell or type mismatch")
-        require(set(row) <= {"command", "path", "type", "cells", *ROLES, *FORWARDED}, "unknown option role")
-        for role in (*ROLES, *FORWARDED):
+        require(set(row) <= {"command", "path", "type", "cells", *ROLES, *FORWARDED, *EXIT}, "unknown option role")
+        for role in (*ROLES, *FORWARDED, *EXIT):
             if role in row:
                 audit_entry(row, role, names, data["suites"], missed)
-        for role, other in zip((*PAIRS, "forwardedPair"), ("invalidType", "typedOnError", "forwardedType")):
+        for role, other in zip((*PAIRS, "forwardedPair", "exitPair"),
+                               ("invalidType", "typedOnError", "forwardedType", "invalidType"), strict=True):
             if role in row:
-                require("accepted" in row and other in row, "pair without both roles")
+                positive = "cleanExit" if role == "exitPair" else "accepted"
+                require(positive in row and other in row, "pair without both roles")
                 if row[role]["passed"]:
-                    require(row["accepted"]["passed"] and row[other]["passed"], "pair without passing roles")
+                    require(row[positive]["passed"] and row[other]["passed"], "pair without passing roles")
         n = len(row["cells"])
         counts["total"] += n
         if "accepted" in row:
@@ -163,6 +169,8 @@ def reconcile(data, manual, names, failures):
             "manual cell counts disagree")
     predicted = {s: totals(rows, s) for s in ("planned", "passed")}
     extra = FORWARDED if any(set(FORWARDED).intersection(row) for row in rows) else ()
+    if any(set(EXIT).intersection(row) for row in rows):
+        extra += EXIT
     expected = {k: {s: values[k] for s, values in predicted.items()} for k in (*ROLES, "paired", *extra)}
     require(json.dumps(expected, sort_keys=True) == json.dumps(evidence["totals"], sort_keys=True),
             "option role totals disagree")
@@ -226,6 +234,16 @@ def markdown(result):
              f"| **All** | {len(rows)} | {summary(rows)} |"]
     for cmd, group in grouped.items():
         lines.append(f"| `{cmd}` | {len(group)} | {summary(group)} |")
+    exits = [r for r in rows if "cleanExit" in r]
+    if exits:
+        lines.extend(["", "## Clean process exits", "",
+                      "A clean shutdown requires a closed stream and exit status zero.",
+                      "The ordinary acceptance and pair columns exclude these controls.", ""])
+        for row in exits:
+            exit_status = row["cleanExit"]
+            pair = row.get("exitPair", {})
+            lines.append(f"* {link(row)} with {exit_status['passed']}/{exit_status['planned']} clean exits "
+                         f"and {pair.get('passed', 0)}/{pair.get('planned', 0)} type pairs.")
     remote = [r for r in rows if "forwardedType" in r]
     if remote:
         a, b = totals(remote, "passed"), totals(remote, "planned")
@@ -250,7 +268,7 @@ def markdown(result):
                   "the table. The JSON lookup also lists uncredited ordinary requests.", ""])
     missed = []
     for row in rows:
-        for role in ("invalidType", *PAIRS, *FORWARDED):
+        for role in ("invalidType", *PAIRS, *FORWARDED, *EXIT):
             for item in row.get(role, {}).get("uncredited", []):
                 context = f"`{item['suite']}/{item['profile']}/{item['history']}`"
                 steps = ", ".join(map(str, item["positions"]))

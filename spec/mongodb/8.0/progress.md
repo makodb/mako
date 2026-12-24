@@ -10579,6 +10579,21 @@ The ordinary version change, maximum time, commitment, resize,
 default concerns, oplog, write barrier, background compaction and
 connection checks passed.
 
+**Live operations, stepdown and clean shutdown**
+(`332cc4b69c783e31`, 10,592 histories, 4,073 rules, 2,149 documents).
+Two manifest seeds agreed, 2,760 offline tests passed and 125
+of 131 MongoDB steps matched in 14 histories. All steps ran.
+Shutdown required two option rejections and a clean process exit.
+Interruption checked the same tagged worker and quorum changes
+covered a two-index build under success and a unique-key conflict.
+MongoDB accepted a binary force flag during stepdown in each
+transport. The primary was already secondary on the next read
+and the subsequent typed stepdown failed. The six mismatches
+remain visible. After observing the secondary, release the voter
+by zero freeze. A bootstrap hello now waits for election readiness
+before teardown without earning additional step credit. The
+initial teardown timeouts did not recur.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

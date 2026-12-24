@@ -1752,6 +1752,38 @@ Tests do not cover rebalancing after a topology change. Changes of an
 existing field's type, unique shard key refinement and concurrent
 index builds remain outside this model.
 
+### Live operation controls
+
+The [operation cases](mongo80/operation_option_pairs.py) tie each
+request to a private process, operation or index group. Preserve
+the worker's original start point across the additional commands.
+
+* On an isolated elected member reject an unforced stepdown with
+  no eligible successor. Reject a binary force or catch-up time in
+  separate histories and check that the primary remains writable.
+  Require a successful forced stepdown, ping, hello and secondary
+  state on the same member. Release the isolated secondary with
+  a zero freeze before teardown. Repeat through the direct C client.
+  A premature transition cannot change the subsequent requests.
+  Check the original primary expectation and the typed stepdown
+  independently, then keep the secondary and release checks. After
+  the history, wait for the private member to become writable again
+  before sending the process termination signal. This readiness
+  barrier uses the bootstrap hello and earns no coverage credit.
+* Block only the history's tagged insert. Read its operation id
+  from the scoped observation. After rejecting a binary id, observe
+  the same blocked write before cancelling that specific operation.
+  Require interruption, release the lock and check the stored data.
+* Keep a two-index build open on a private three-voter primary.
+  Reject an invalid name list, invalid quorum and a subset of the
+  group. After each rejection the new index cannot serve a hint.
+  Change quorum for the whole group. Inspect both the successful
+  build and the independent unique-key conflict history.
+* Run shutdown only on the designated disposable server. A ping
+  must still succeed after rejection of each malformed option.
+  The positive observation requires a closed connection followed
+  by exit status zero. No ordinary success reply substitutes for it.
+
 ### Administrative option controls
 
 The [administrative cases](mongo80/admin_option_pairs.py) check

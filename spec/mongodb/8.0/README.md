@@ -1081,14 +1081,19 @@ results under `commandEvidence.optionEvidence`.
 | `valuePair` | Both values satisfy the manual type check. One command must succeed and the other must fail. Only this option differs. |
 | `forwardedType` | MongoDB must pass the mistyped Search definition field to the peer and return its scripted error. |
 | `forwardedPair` | Only that inner field differs from a valid request with a scripted success. Both exchange checks must pass. |
+| `cleanExit` | For shutdown the stream must close and the private process must exit with status zero. |
+| `exitPair` | Only the malformed shutdown option changes. Require a command error and a separate clean exit. |
 
 A pair requires two supplied values in the same history and deployment.
 Check exact BSON order, integer widths, double bits, document sequence
 framing and member selection. At a repeated path require one changed
 array member. Assign a nested difference to the most specific eligible
 option. Exclude dynamic keys, omitted fields, concurrent, polling and
-restart steps and controls that require write errors. The only paired
-specialized exchanges are the explicit Search option controls.
+restart steps and controls that require write errors. A synchronous
+change to a live index build may pair with another on the same primary.
+No worker, client switch or voter transition participates in that pair.
+Shutdown exit pairs have their own totals outside ordinary command
+acceptance. Search service exchanges have separate controls as well.
 Count forwarded errors separately from `invalidType`, `typePair`
 and `paired`. An explicit command rejection may also be an operator test.
 The two positions can occur in either order. A control can recur.
@@ -1101,6 +1106,9 @@ success, and `positions` lists which of them did not earn credit.
 Use the suite report to tell a failed command from a missing verdict.
 The positions count attempts. A single failed request can belong
 to more than one pair.
+
+Use `--suite operation-option-types` for [live operation options](interface.md#live-operation-controls)
+on the private primary, three voters and disposable standalones.
 
 Use `--suite admin-option-types` for [administrative options](interface.md#administrative-option-controls)
 on fresh single members, including a real replica configuration change.

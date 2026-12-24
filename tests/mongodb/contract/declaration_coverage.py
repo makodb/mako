@@ -112,7 +112,17 @@ def dispositions(name, items, requests):
             matches = [(s, site) for s, site in matches if type(s.request["temp"]) is bool]
             if {s.request["temp"] for s, site in matches} != {False, True}:
                 raise ValueError("internal temp requires both Boolean client attempts")
-        if not matches or set(row["outcomes"]) != {outcome}:
+        outcomes = {outcome}
+        if category == "clean-exit":
+            # An error on a malformed option may coexist with an exit.
+            # It cannot substitute for the exit or for the other option.
+            malformed = [s for s, site in requests if "option.operation_type" in s.rules
+                         and s.invalid_type == path and present(s.request, path)
+                         and matrix.outcome(s.expect) == "error"]
+            if not malformed:
+                raise ValueError(f"missing shutdown rejection for {path}")
+            outcomes.add("error")
+        if not matches or set(row["outcomes"]) != outcomes:
             raise ValueError(f"missing {outcome} for {name} {path} under {rule}")
         row.update(disposition=category, rule=rule, example=matches[0][1])
 

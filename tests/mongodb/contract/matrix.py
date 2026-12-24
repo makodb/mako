@@ -444,6 +444,11 @@ def markdown(report):
            f"{checks['valuePair']['planned']} change a value within the documented form. "
            f"Both comparisons occur for {overlap} paths. "
            "A pair is a request contrast. The cause of a failure needs independent evidence.")
+    if "cleanExit" in checks:
+        yield ""
+        yield (f"{checks['cleanExit']['planned']} shutdown options use a clean exit as the positive outcome. "
+               f"{checks['exitPair']['planned']} have a paired type rejection. "
+               "No process exit counts as a successful command envelope.")
     if "forwardedPair" in checks:
         yield ""
         yield (f"Separately, {checks['forwardedPair']['planned']} nested Search paths require exact forwarding "

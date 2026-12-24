@@ -4,7 +4,7 @@ from collections import Counter
 import unittest
 
 import contract
-from mongo80 import hashed_cases
+from mongo80 import hashed_cases, replica
 from mongo80 import fusion_cases
 from mongo80 import angle_cases
 from mongo80 import sampling_cases
@@ -120,6 +120,7 @@ class SuiteTests(unittest.TestCase):
         omitted.add(default_admission.PAIR)
         # The compaction history in replica-options still runs in the fast suite.
         omitted.update(("voter_admission", "voter_quorum_api"))
+        omitted.update(h.name for h in contract.compile_plans("operation-option-types") if h.profile == replica.VOTERS)
         omitted.update(h.name for h in contract.compile_plans("live-quorum"))
         omitted.update(h.name for h in contract.compile_plans("index-progress"))
         omitted.add(redistribution.automatic().name)
