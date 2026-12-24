@@ -254,6 +254,12 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
         # read. Its socket and member identity belong to the primary.
         return index == len(plan.steps) - 1 and sync_observation(plan, index)
     step = plan.steps[index - 1]
+    if plan.name in ("aggregate-auto_array_order", "driver-auto_array_order"):
+        from mongo80 import bucket_cases
+        original = bucket_cases.array_comparison(driver=type(plan) is ClientHistory)
+        if type(plan) is ClientHistory:
+            original = next(stable_client.ordinary([original]))
+        return index == 2 and step.command == "aggregate" and same_pattern(plan, original)
     if plan.name.startswith(("aggregate-decimal_cut_", "driver-decimal_cut_")):
         from mongo80 import conversion_cases
         client = type(plan) is ClientHistory

@@ -146,6 +146,22 @@
         "owners.wait_balancer"
       ]
     },
+    "bucket.element": {
+      "kind": "interpretation",
+      "reason": "The manual refers to sort for array keys. Ascending field order selects the minimum element, while canonical expression comparison uses whole arrays. Compare both readings using distinct minima, equal bucket sizes and whole boundaries.",
+      "related": [
+        "bucket.arrays",
+        "bucket.type_order"
+      ]
+    },
+    "client.bucket_element": {
+      "kind": "interpretation",
+      "reason": "Check the same two array orderings on complete C cursor results, without changing the event or readback.",
+      "related": [
+        "client.bucket_arrays",
+        "bucket.element"
+      ]
+    },
     "convert.truncate_decimal": {
       "kind": "interpretation",
       "reason": "Both 8.0.38 conversion examples discard only a low final digit. The release decimal tests distinguish rounding modes, but do not select a mode for this conversion. Keep toward-zero rounding as a separate prediction alongside nearest-even for both signs and three cuts.",

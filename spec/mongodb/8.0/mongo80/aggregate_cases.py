@@ -3,7 +3,7 @@
 from dataclasses import replace
 
 from .model import Model
-from .terms import Contains, Long, SourceReview, ok, require, same_pattern
+from .terms import Bag, Contains, Long, SourceReview, ok, require, same_pattern
 
 
 def run(name, documents, pipelines):
@@ -36,7 +36,7 @@ def published(history, rule, comparison, index=1):
     """Score an independent published reply on the same aggregate and preserve the readback."""
     attempt = history.steps[index]
     require(attempt.command == "aggregate" and attempt.review is None, "single aggregate comparison")
-    if type(comparison) is list:
+    if type(comparison) in (list, Bag):
         ns = attempt.request["$db"] + "." + attempt.request["aggregate"]
         comparison = ok(cursor=Contains({"id": Long(0), "ns": ns, "firstBatch": comparison}))
     require(type(comparison) is Contains and not same_pattern(comparison, attempt.expect),

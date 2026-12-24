@@ -8,7 +8,7 @@ from .reductions import REDUCTIONS, reduce_values
 from .terms import Bag, require
 
 
-def fold(rows, accumulator, ordered, rules, scope, *, role="acc", group_key=None):
+def fold(rows, accumulator, ordered, rules, scope, *, role="acc", group_key=None, automatic=False):
     require(type(accumulator) is dict and len(accumulator) == 1, "one accumulator per field")
     name, arg = next(iter(accumulator.items()))
     rules.add(role + "." + name[1:].lower())
@@ -44,6 +44,9 @@ def fold(rows, accumulator, ordered, rules, scope, *, role="acc", group_key=None
     if name == "$mergeObjects":
         return merge(values)
     if name == "$push":
+        if automatic and MISSING in values:
+            rules.add("bucket.omit_missing")
+            return [v for v in values if v is not MISSING]
         require(MISSING not in values, "push requires present expressions")
         return values
     values = [None if x is MISSING else x for x in values]

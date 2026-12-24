@@ -1,9 +1,10 @@
 """Partition endpoint, cardinality, accumulator and failure witnesses."""
 
-from .aggregate_cases import run
-from .buckets import PREFERRED
+from .aggregate_cases import compared_projection, published, run
+from .buckets import PREFERRED, partition
 from .client import Client
-from .terms import Long
+from .decimal128 import parse
+from .terms import Bag, Long
 
 
 def samples():
@@ -23,7 +24,67 @@ def folded():
             output={"total": {"$sum": "$v"}, "members": {"$push": "$_id"}})]
 
 
+def records(*keys):
+    return [{"_id": i, "v": key} for i, key in enumerate(keys)]
+
+
+def incoming(n, direction=1):
+    output = {"members": {"$push": "$_id"}, "first": {"$first": "$_id"}, "last": {"$last": "$_id"},
+              "front": {"$firstN": {"input": "$_id", "n": 2}}, "back": {"$lastN": {"input": "$_id", "n": 2}},
+              "winner": {"$mergeObjects": "$info"}}
+    return [{"$sort": {"_id": direction}}, auto(n, output=output)]
+
+
+def artwork():
+    prices = ("199.99", "280.00", "76.04", "167.30", "483.00", "385.00", "159.00", "118.42")
+    years = (1926, 1902, 1925, None, 1931, 1913, None, 1918)
+    return [{"_id": i, "price": parse(price), **({"year": y} if y is not None else {})}
+            for i, (price, y) in enumerate(zip(prices, years, strict=True), 1)]
+
+
+def automatic_sets():
+    yield "auto_width", records(2, 4, 1, 7, 0, 5, 3, 6), [
+        [auto(3)], [auto(3, {"$add": ["$v", 1]})], [auto(5)], [auto(6)]]
+    yield "auto_remainder", records(*reversed(range(7))), [[auto(3)], [auto(5)], [auto(2)]]
+    yield "auto_many_last", records(2, 0, 2, 2, 1, 2, 2), [[auto(3)], [auto(2)]]
+    yield "auto_one_part", records(2, 2, 0, 2, 2, 2, 1, 2), [[auto(3)], [auto(4)]]
+    yield "auto_many_first", records(1, 1, 1, 2, 1), [[auto(2)], [auto(6)]]
+    yield "auto_canonical", records("a", 1, "b", 2, 0.0), [[auto(2)], [auto(4)]]
+    yield "auto_documents", records({"z": 1}, {"a": 2}, {"a": 1, "b": 0}, {}, {"a": 1}, {"a": "0"}), [
+        [auto(3)], [auto(4)]]
+    yield "auto_lists", records([2, 4], [0], [5, 6], [2, 4], [7], [1, 2]), [[auto(3)], [auto(4)]]
+    stream = records(9, 0, 5, 2, 7, 2, 6, 3, 4, 8)
+    for row in stream:
+        row["info"] = {"last": row["_id"], "nested": {str(row["_id"]): 1}}
+    yield "auto_incoming", stream, [incoming(1), incoming(2), incoming(2, -1), incoming(3, -1)]
+    price = auto(4, "$price")
+    year = auto(3, "$year", output={"count": {"$sum": 1}, "years": {"$push": "$year"}})
+    yield "auto_artwork", artwork(), [
+        [price], [{"$sort": {"_id": 1}}, {"$facet": {"year": [year], "price": [price]}}],
+        [{"$sort": {"_id": -1}}, year]]
+    sparse = [{"_id": 0, "v": None}, {"_id": 1}, {"_id": 2, "v": 5}, {"_id": 3, "v": 8}]
+    yield "auto_missing", sparse, [
+        [{"$sort": {"_id": 1}}, auto(2, output={"members": {"$push": "$v"}, "n": {"$sum": 1}})],
+        [auto(3, "$absent")]]
+
+
+def array_comparison(*, driver):
+    # The lowest element can occur after the first element. Distinguish
+    # the two orderings without introducing an ambiguous minimum tie.
+    rows = records([7, 0], [1, 6], [5, 2], [3, 4], [8, 9], [10, 11])
+    stages = [auto(3)]
+    parts = partition([(r["v"], r) for r in rows], 3, set(), array_sort=True)
+    alternate = Bag([{"_id": bounds, "count": len(members)} for bounds, members in parts])
+    if driver:
+        return compared_projection("auto_array_order", rows, stages, alternate,
+                                   "client.bucket_arrays", "client.bucket_element")
+    return published(run("auto_array_order", rows, [stages]), "bucket.element", alternate)
+
+
 def histories():
+    yield array_comparison(driver=False)
+    for name, rows, pipelines in automatic_sets():
+        yield run(name, rows, pipelines)
     yield run("fixed_buckets", samples(), [
         [fixed([-2, 0, 5, 10, 20, 21, 50])],
         [fixed([-2, Long(0), 5.0, 10, 21])],
@@ -58,6 +119,14 @@ def histories():
 
 
 def clients():
+    yield array_comparison(driver=True)
+    for name, rows, pipelines in automatic_sets():
+        c = Client(name)
+        c.insert(rows, many=True)
+        for stages in pipelines:
+            c.aggregate(stages)
+        c.find({}, sort={"_id": 1})
+        yield c.finish()
     c = Client("buckets")
     c.insert(samples(), many=True)
     c.aggregate(folded())

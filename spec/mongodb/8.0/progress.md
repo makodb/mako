@@ -10199,6 +10199,22 @@ operator selection matched 9,314/9,320 steps, including all 28 new
 paired constraints on both paths. Six prior date checks differed, as
 did four independent comparisons. No step remained unchecked.
 
+**Automatic partition widths and member order**
+(`41dd93b50653fe84`, 9,710 histories, 3,934 rules and 2,128 source documents).
+
+For automatic buckets compute the initial width, absorb tied runs
+and give the last requested group the remaining rows. Keep whole
+BSON values for boundaries. Check decimal prices, ordered document
+keys, missing years and explicit nulls. Restore the incoming order
+for six order-sensitive accumulators after selecting members.
+
+All 2,633 offline tests passed. The standalone selections matched
+158/158 bucket steps and 112/112 scripting steps. Both the raw and
+C path matched whole-array comparison. The other reading of the
+manual's reference to sorting, ranking arrays by their minimum
+elements, differed twice. Two independent scripting comparisons
+also differed. All four histories retained their final read checks.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

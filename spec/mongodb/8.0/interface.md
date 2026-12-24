@@ -6829,13 +6829,37 @@ Reuse the group folds on each bucket, preserving input order for
 ordered push after a total sort.
 
 For [`$bucketAuto`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bucketAuto/)
-use equal-size sorted partitions with unambiguous cuts, singleton
-groups when keys are distinct and scarce, and one group for constant
-keys. The last upper bound is inclusive. For the manual's zero through
-99 example, use the published series edges and calculate membership
-and counts. Match the output as an unordered collection of intervals.
-The automatic partition is terminal. General granularity rounding,
-uneven cuts, array keys, spill and resource limits remain open.
+on `N` documents and `B` requested buckets without a preferred
+series, return no groups for empty input. Otherwise sort by the
+grouping expression. Fix the width at `max(1, floor(N/B + 1/2))`.
+Take that many remaining rows, then extend through any [equal-key
+run](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/pipeline/document_source_bucket_auto_test.cpp#L172-L268).
+Stop on exhaustion. The [last requested bucket](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/pipeline/document_source_bucket_auto_test.cpp#L281-L308)
+absorbs any remainder. Use the next key as the exclusive upper
+bound until the last output group, whose maximum is inclusive.
+
+Use canonical BSON order, retaining the original typed boundary
+values. Treat missing paths as null keys. Require equal keys to
+have a common representation. Compare arrays lexicographically
+as whole expression values. For an array path check the manual's
+reference to [ascending field sort](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/sort/#sort-by-an-array-field)
+separately. Rank arrays by their least elements for that check.
+Choose distinct minima and keep complete arrays in both answers.
+
+Within each bucket restore the input order before [pushing
+values](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/accumulators/bucketAuto_push.js#L14-L75),
+taking the first or last values, or [merging objects](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/expressions/merge_objects.js#L146-L215).
+Require a known input order for these operations on multiple
+members. In the manual's artwork example, missing years count
+toward the width and contribute no value to `$push`. Use an
+explicit sort for the ordered variant. Check price endpoints as
+exact Decimal128 values.
+
+For the manual's zero through 99 example use the published series
+edges and calculate membership and counts. Match the output as an
+unordered collection of intervals. The automatic partition is
+terminal. General granularity rounding, spill and resource limits
+remain open.
 The driver histories use both accepted pipeline containers and
 continue an explicitly sorted fixed partition across cursor batches.
 

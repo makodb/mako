@@ -1278,6 +1278,9 @@ Use `--suite hashed-keys` for [published BSON key vectors](interface.md#publishe
 `--suite ranges` for split and merge boundaries and `--suite search-service`
 for forwarding definitions to a scripted management peer.
 
+Use `--suite buckets` for [interval partitions](interface.md#interval-partitions),
+including uneven cuts, repeated keys, array ordering, typed endpoints
+and input order in automatic bucket accumulators.
 Use `--suite binary` for [binary conversion](interface.md#binary-conversions)
 with generic, UUID and user-defined bytes. Use `--suite operator-constraints`
 for paired raw and C checks on malformed text, fixed sizes, restricted

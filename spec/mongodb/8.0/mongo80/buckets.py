@@ -3,10 +3,12 @@
 from math import isfinite
 
 from .accumulators import fold
+from .bson_types import comparison_key
 from .expressions import MISSING, value
 from .predicate import NUMBERS
 from .query import fields, simple
-from .terms import Number, require
+from .sort_keys import row_key
+from .terms import Decimal128, Number, require, same_pattern
 
 
 class InvalidBucket(ValueError):
@@ -47,36 +49,68 @@ def fixed(keyed, spec):
     return list(parts.items())
 
 
+def partition(keyed, n, rules, *, array_sort=False):
+    """Determine cuts by value, then restore stream order within each part."""
+    if not keyed:
+        return []
+    ranked = []
+    for i, (key, _) in enumerate(keyed):
+        if key is MISSING:
+            rules.add("bucket.absent")
+            key = None
+        if type(key) is Decimal128:
+            rules.add("bucket.prices")
+        if type(key) is list:
+            rules.add("bucket.arrays")
+        if type(key) is dict:
+            rules.add("bucket.documents")
+        rank = row_key({"v": key}, [("v",)], (1,))[0] if array_sort else comparison_key(key)
+        ranked.append((rank, i, key))
+    ranked.sort(key=lambda item: item[0])
+    for (left, _, first), (right, _, second) in zip(ranked, ranked[1:]):
+        if left == right:
+            require(same_pattern(first, second), "ambiguous representation at an automatic boundary")
+        elif left[0] != right[0]:
+            rules.add("bucket.type_order")
+
+    # Round the *initial* ratio to a nearest integer, ties up. Keep that
+    # width even when a tied run takes more than its requested share.
+    size = len(ranked)
+    width = max(1, (2 * size + n) // (2 * n))
+    if size % n:
+        rules.add("bucket.width")
+    result = []
+    start = 0
+    while start < size:
+        end = size if len(result) + 1 == n else min(start + width, size)
+        while end < size and ranked[end - 1][0] == ranked[end][0]:
+            rules.add("bucket.equal_run")
+            end += 1
+        upper = ranked[min(end, size - 1)][2]
+        lower = ranked[start][2]
+        indices = sorted(i for _, i, _ in ranked[start:end])
+        result.append(({"min": lower, "max": upper}, [keyed[i][1] for i in indices]))
+        start = end
+    return result
+
+
 def automatic(keyed, spec, rules):
     n = spec["buckets"]
     require(type(n) is int and -(2**31) <= n < 2**31, "int32 bucket count")
     if n < 1:
         raise InvalidBucket("bucket.positive")
-    preferred = spec.get("granularity")
+    if "granularity" not in spec:
+        return partition(keyed, n, rules)
+    preferred = spec["granularity"]
     keys = [key for key, _ in keyed]
-    if "granularity" in spec:
-        require(type(preferred) is str and preferred in PREFERRED, "unmodeled granularity")
-        require(all(type(k) is str or type(k) in NUMBERS for k in keys), "non-scalar granularity case")
-        if any(type(k) is str for k in keys):
-            raise InvalidBucket("bucket.numeric")
-        require(n == 5 and all(type(k) is int for k in keys) and sorted(keys) == list(range(100)),
-                "documented granularity data set required")
-        rules.add("bucket.preferred")
-        edges = PREFERRED[preferred]
-    else:
-        if not keys:
-            return []
-        require(all(type(k) is int for k in keys), "automatic integer partition")
-        keys.sort()
-        if len(set(keys)) == 1:
-            edges = (keys[0], keys[-1])
-        else:
-            n = min(n, len(keys))
-            require(len(keys) % n == 0, "uneven automatic partition")
-            width = len(keys) // n
-            require(all(keys[i - 1] < keys[i] for i in range(width, len(keys), width)),
-                    "automatic boundary would divide equal values")
-            edges = (*keys[::width], keys[-1])
+    require(type(preferred) is str and preferred in PREFERRED, "unmodeled granularity")
+    require(all(type(k) is str or type(k) in NUMBERS for k in keys), "non-scalar granularity case")
+    if any(type(k) is str for k in keys):
+        raise InvalidBucket("bucket.numeric")
+    require(n == 5 and all(type(k) is int for k in keys) and sorted(keys) == list(range(100)),
+            "documented granularity data set required")
+    rules.add("bucket.preferred")
+    edges = PREFERRED[preferred]
     result = []
     for i, (lower, upper) in enumerate(zip(edges, edges[1:])):
         final = i == len(edges) - 2
@@ -103,6 +137,10 @@ def separate(name, rows, spec, ordered, rules, scope):
     for key, members in parts:
         item = {"_id": key}
         for field, acc in output.items():
-            item[simple(field)] = fold(members, acc, ordered and not auto, rules, scope)
+            if auto and type(acc) is dict and len(acc) == 1:
+                op = next(iter(acc))
+                if op in ("$first", "$last", "$firstN", "$lastN", "$push", "$mergeObjects"):
+                    rules.add("bucket.input_order")
+            item[simple(field)] = fold(members, acc, ordered, rules, scope, automatic=auto)
         result.append(item)
     return result
