@@ -255,10 +255,12 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
         return index == len(plan.steps) - 1 and sync_observation(plan, index)
     step = plan.steps[index - 1]
     base = plan.name.removeprefix("aggregate-").removeprefix("driver-")
-    if base.startswith("bucket_precision_"):
+    if base.startswith(("bucket_precision_", "bucket_members_", "bucket_scaled_", "bucket_neighbors_")):
         from mongo80 import bucket_cases
         client = type(plan) is ClientHistory
-        candidates = bucket_cases.precision_histories(driver=client)
+        histories = (bucket_cases.precision_histories if base.startswith("bucket_precision_")
+                     else bucket_cases.control_histories)
+        candidates = histories(driver=client)
         if client:
             candidates = stable_client.ordinary(candidates)
         return (step.command == "aggregate"

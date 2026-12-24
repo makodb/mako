@@ -10371,6 +10371,21 @@ The structural manifest and contract digest stay unchanged. All 35
 focused option tests passed, including a second type rejection at
 the same field and isolated failures on either side of a pair.
 
+**Bucket membership, scaling and isolated R80 endpoints**
+(`b78ab7cb9edc09ad`, 10,242 histories, 3,990 rules and 2,135 documents).
+All 2,687 offline tests passed. The focused MongoDB audit checked all
+818 steps across 166 histories. It matched 630 steps and 148 complete
+histories. All 48 membership-only aggregates passed, as did 44 of 48
+integrally scaled aggregates. The four scaled failures used R80 on
+the wire and through libmongoc. For a one-document group at the
+integer midpoint of each nominal R80 interval in one decade, all
+80 comparisons failed on each path. On each path 41 first differed
+at the lower endpoint and 39 at the upper endpoint. These related
+positions need not imply distinct defects. The earlier 20 exact
+and four tolerance failures remain, with no match among 32 separate
+published comparisons. No failed position prevented the next
+independent selection or the final source check.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

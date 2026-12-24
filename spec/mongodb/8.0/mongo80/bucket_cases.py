@@ -104,13 +104,56 @@ def precision(rows, answer):
     return PreferredPartition(tuple(cuts), tuple(groups))
 
 
+def interior_paths(name):
+    output = {"members": {"$push": "$_id"}, "count": {"$sum": 1}}
+    return [[{"$sort": {"_id": -1}}, auto(n, granularity=name, output=output)] for n in (4, 7)]
+
+
+def partition_controls():
+    # Preserve membership while excluding boundary representations from the response.
+    for name in SERIES:
+        yield "members", name, records(*INTERIOR), [p + [{"$unset": "_id"}] for p in interior_paths(name)]
+    # At this scale the selected cuts have coincident single- and double-rounding predictions.
+    keys = [round(v * 10000) for v in INTERIOR]
+    require(tuple(k / 10000 for k in keys) == INTERIOR, "decimal scaling is exact for this fixture")
+    for name in SERIES:
+        yield "scaled", name, records(*keys), interior_paths(name)
+
+    # Probe all adjacent pairs, independently of bucket sizing or absorption.
+    edges = [10 * v for v in SERIES["R80"]] + [10000]
+    midpoints = [(a + b) // 2 for a, b in zip(edges, edges[1:])]
+    yield "neighbors", "R80", records(*midpoints), [
+        [{"$match": {"_id": i}}, auto(1, granularity="R80")] for i in range(len(midpoints))
+    ]
+
+
+def control_histories(*, driver):
+    for kind, name, rows, paths in partition_controls():
+        label = "bucket_" + kind + "_" + name.replace("-", "_")
+        if driver:
+            c = Client(label)
+            c.insert(rows, many=True)
+            for stages in paths:
+                c.aggregate(stages)
+                call = c.calls[-1]
+                c.calls[-1] = replace(call, rules=(*call.rules, "client.bucket_" + kind))
+            c.find({}, sort={"_id": 1})
+            yield c.finish()
+        else:
+            h = run(label, rows, paths)
+            steps = list(h.steps)
+            for i, step in enumerate(steps[1:-1], 1):
+                rules = tuple("bucket." + kind if k == "bucket.series" else k for k in step.rules)
+                steps[i] = replace(step, rules=rules)
+            yield replace(h, steps=tuple(steps))
+
+
 def precision_histories(*, driver):
     """Additional controls with a unique input order and the published double tolerance."""
     for name in SERIES:
         label = "bucket_precision_" + name.replace("-", "_")
         rows = records(*INTERIOR)
-        output = {"members": {"$push": "$_id"}, "count": {"$sum": 1}}
-        paths = [[{"$sort": {"_id": -1}}, auto(n, granularity=name, output=output)] for n in (4, 7)]
+        paths = interior_paths(name)
         if driver:
             c = Client(label)
             c.insert(rows, many=True)
@@ -210,6 +253,7 @@ def array_comparison(*, driver):
 
 
 def histories():
+    yield from control_histories(driver=False)
     yield from precision_histories(driver=False)
     yield array_comparison(driver=False)
     for name, rows, pipelines in automatic_sets():
@@ -253,6 +297,7 @@ def histories():
 
 
 def clients():
+    yield from control_histories(driver=True)
     yield from precision_histories(driver=True)
     yield array_comparison(driver=True)
     for name, rows, pipelines in automatic_sets():

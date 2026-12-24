@@ -174,7 +174,10 @@ def pipeline(rows, stages, rules, let=None, mode=None, *, scope=None, ordered=Fa
             rows = windows.apply(rows, arg, rules, scope)
             ordered = False
         elif name in ("$bucket", "$bucketAuto"):
-            require(name != "$bucketAuto" or position + 1 == len(stages), "automatic bounds are terminal predicates")
+            # Preferred endpoints can be value predicates. They must never
+            # enter another expression as if they were concrete BSON values.
+            require(name != "$bucketAuto" or position + 1 == len(stages)
+                    or stages[position + 1] == {"$unset": "_id"}, "automatic bounds are terminal predicates")
             rows = buckets.separate(name, rows, arg, ordered, rules, scope)
             ordered = False
         elif name == "$group":

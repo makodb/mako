@@ -6919,8 +6919,26 @@ are outside the error interval around every cut. Test the strict
 nominal and rounded-root interpretations separately. These additional
 cases give no credit for either exact comparison.
 
-The automatic partition is terminal. Decimal128 preferred edges,
-other extreme exponents, spill and memory limits remain open.
+Check the same twelve series and two bucket counts in separate
+controls. In one, append [`$unset`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/unset/)
+on the entire `_id` and require only the bag of counts and pushed
+identifier arrays, with exact order inside each array. In another,
+multiply every input key by 10,000 in decimal before encoding it
+as an integer. At that scale the two rounding methods give the
+same integral endpoint for every selected cut. Check each endpoint
+and the same count and order without tolerance.
+
+In a third control, take each adjacent nominal R80 pair in the
+decade from 1,000 through 10,000, including the upper decade
+transition. Select just the integer midpoint by identifier.
+Require one bucket with count one and exactly those two numerical
+endpoints. Score the 80 selections separately. No bucket sizing
+or absorption decision can move a member between groups here.
+
+An automatic partition must end the pipeline or immediately lose
+its entire `_id` to `$unset`. This keeps symbolic endpoints out of
+expression evaluation. Decimal128 preferred edges, other extreme
+exponents, spill and memory limits remain open.
 
 ### Array expansion and facets
 
