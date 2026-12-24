@@ -10399,6 +10399,19 @@ success and failure. Do not claim an invalid-type witness for any
 of the 16 comments, two password inputs or the switch that
 requests stored credentials.
 
+**Query shape option types and values**
+(`48903878c0f4ef62`, 10,394 histories, 4,000 rules and 2,139 documents).
+All 2,697 offline tests passed. The MongoDB check passed 540 steps in
+66 histories including replica setup. The 24 paths across five
+commands include 19 isolated type pairs, five additional value pairs
+and five unrestricted comments. The filter controls check two
+competing collations, replacement, removal and clearing plans without
+losing filters. The replica cases check the empty inventory after
+rejection, bind the installed hash to its debug record, apply the
+setting at a new threshold and remove by shape before a final read.
+A blocked read in the same C history as a malformed setting has a
+separate binding for its reply code.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -8747,6 +8747,46 @@ Even an explicit local level must appear. The [command assembler](https://github
 skips the field on getMore. A malformed level on find fails locally
 before the driver sends an operation.
 
+### Plan cache and query settings option types
+
+The [shape controls](mongo80/shape_option_pairs.py) cover 24 listed
+options on five commands. Use the same shape definitions and the
+same result predicates on raw commands and the C database command.
+Reject a generic binary substitution at each of 19 constrained
+paths. The other five paths are comments. Require a server code and
+nonempty message at each command error. If two operations fail in
+one program, compare the C error for each to its own reply.
+
+1. On a standalone, set two [index filters](https://www.mongodb.com/docs/v8.0/reference/command/planCacheSetFilter/)
+   differing in whether they specify French collation. Use a numeric
+   equality predicate, a descending sort and an inclusion projection.
+   Change the predicate constant for the tested command. Reject
+   binary query, sort, projection or collation on each of the two
+   clear commands and on filter installation. Also test binary
+   `indexes` on installation. Both original filters must still be
+   visible. The typed control must replace or remove only the French
+   filter for the corresponding filter operation.
+   [Clearing plans](https://www.mongodb.com/docs/v8.0/reference/command/planCacheClear/)
+   must keep both filters. Require an empty plan cache in this
+   unqueried fixture.
+2. On the same shapes, reject an [unbound variable](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/index/index_filter_commands.js#L365-L381)
+   on a filter change. On a plan clear require [BadValue](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/query/plan_cache/plan_cache_clear.js#L162-L177)
+   for an unknown operator, sort without query or projection without
+   query. Contrast the latter two with their query-bearing controls
+   and a clear without shape components.
+3. On a private replica member start with no [query settings](https://www.mongodb.com/docs/v8.0/reference/command/setQuerySettings/).
+   Test the hint namespace, its database and collection fields, the
+   allowed index array, framework and rejection switch individually.
+   Also reject an unsupported framework string and an initial
+   `{reject: false}` with no other setting. After each rejection
+   require an empty inventory. On the valid request bind the shape
+   hash and check the debug shape, settings and representative
+   query. With rejection enabled require code 411 at a different
+   threshold. With an index hint and the classic framework require
+   the matching rows. [Remove by shape](https://www.mongodb.com/docs/v8.0/reference/command/removeQuerySettings/)
+   with another threshold, verify the empty inventory and repeat
+   the read successfully.
+
 ### Role and user option types
 
 The [identity histories](mongo80/identity_option_pairs.py) exercise

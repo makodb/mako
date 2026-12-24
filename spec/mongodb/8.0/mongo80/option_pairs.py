@@ -113,6 +113,7 @@ def history(command, path, value, *, driver):
 def monitored(plan, rule="client.option_pair"):
     """Each reply is checked with the same predicate used on the wire."""
     calls = []
+    bound_code = False
     for step in plan.steps:
         request, event = simple_command(step, plan.profile)
         monitor = "client.monitor"
@@ -121,7 +122,10 @@ def monitored(plan, rule="client.option_pair"):
             monitor = "client.identity_redaction"
         extra = ("client.option_direct",) if plan.profile == "replica" else ()
         if step.expect.fields["ok"] == Number(0):
-            result = server_failure(step.expect, event)
+            # Several rejections in the same history may have different codes.
+            binding = "constraintCode" + (str(len(calls) + 1) if bound_code else "")
+            result = server_failure(step.expect, event, binding=binding)
+            bound_code |= type(step.expect.fields["code"]) is not int
         else:
             result = Contains({"events": [event], "success": True, "reply": step.expect}, ("error",))
         calls.append(Call((monitor, rule, *extra), step.command, request, result))

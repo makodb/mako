@@ -1096,6 +1096,10 @@ Use the suite report to tell a failed command from a missing verdict.
 The positions count attempts. A single failed request can belong
 to more than one pair.
 
+Use `--suite shape-option-types` for [plan-cache and query settings options](interface.md#plan-cache-and-query-settings-option-types).
+The checks compare unaffected filters, settings inventory, application
+to later queries and cleanup.
+
 Use `--suite identity-option-types` for [role and user options](interface.md#role-and-user-option-types).
 These controls check public metadata, redaction, role inheritance,
 privilege replacement and user identity in disposable databases.

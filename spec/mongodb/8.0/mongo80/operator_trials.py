@@ -116,11 +116,10 @@ def calculated_failure(m, target, rule):
     return reject(m, target, step.request, step.rules, codes)
 
 
-def server_failure(reply, started):
+def server_failure(reply, started, *, binding="constraintCode"):
     """Bind a nonliteral code to this reply and compare the C error in the same call."""
     code = reply.fields["code"]
     if type(code) is not int:
-        binding = "constraintCode"
         reply = replace(reply, fields={**reply.fields, "code": Bind(binding, code)})
         code = Ref(binding)
     error = Contains({"domain": "server", "code": code, "message": Kind.NONEMPTY})
