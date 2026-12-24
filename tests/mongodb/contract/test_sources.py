@@ -66,7 +66,10 @@ class SourceTests(unittest.TestCase):
 
     def test_offline_cache_uses_content_and_never_shares_mutable_results(self):
         path = "manual/reference/command/ping.txt"
+        from mongo80.idl_shapes import PARSERS
+        serializer = next(iter(PARSERS.values()))
         with tempfile.TemporaryDirectory() as tmp, patch.object(sources, "SPEC", Path(tmp)), \
+                patch.dict(PARSERS, {}, clear=True), \
                 patch.dict(contract.ledger.fields.ROW_REVIEWS, {}, clear=True):
             root = Path(tmp)
             (root / "inventory").mkdir()
@@ -80,6 +83,8 @@ class SourceTests(unittest.TestCase):
             commands.write_text(json.dumps({"command": "ping", "removed": None}))
             bounds.write_text(json.dumps({"source": path, "lines": 2}))
             contract.rulebook()["demo.rule"]["commands"].clear()
+            with patch.dict(PARSERS, {"extra": serializer}), self.assertRaisesRegex(ValueError, "source bounds"):
+                contract.rulebook()
             self.assertEqual(contract.rulebook()["demo.rule"]["commands"], ["ping"])
             for file, before, after in ((bounds, "2", "1"), (commands, "ping", "pong"),
                                         (lock, "ping", "pong"), (rules, "#L2", "#L3")):

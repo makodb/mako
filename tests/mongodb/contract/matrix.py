@@ -228,9 +228,10 @@ def markdown(report):
            "These are value counts, including nested members and repeated uses.")
     yield (f"Of {bson['outside']} values outside the declaration, {bson['rejected']} occur in requests requiring "
            f"a command error across {bson['pathsWithRejection']} paths. "
-           f"The remaining {bson['alternate']} has a second declaration and an independent rejection check. "
+           f"A second declaration and an independent rejection check cover {bson['alternate']} other occurrences. "
            "An expected command error need not have been caused by a particular field. "
-           "See the domain entry for each path in `coverage --details`.")
+           f"See the domain entry for each path in `coverage --details`. Its `customParsers` table gives "
+           f"the checked forms and sources for {len(release['customParsers'])} additional BSON serializers.")
     yield ""
     yield (f"The {paths['other']} paths without a successful command envelope have reviewed outcomes. "
            f"Shutdown checks process exit for {limits['clean-exit']} options. The other "

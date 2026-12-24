@@ -83,6 +83,10 @@ class RequestAudit:
         self.totals["paths"] += 1
         self.totals["pathsWithRejection"] += bool(rejected)
         result = {"values": dict(sorted(counts.items()))}
+        parsers = sorted({f["type"] for f in variants if isinstance(f["type"], str)
+                          and f["type"] in forms.PARSERS})
+        if parsers:
+            result["parsers"] = parsers
         if rejected:
             result["rejectionSites"] = rejected
         if disagreements:

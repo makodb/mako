@@ -9751,6 +9751,25 @@ put a requested collation in `opts` of
 `mongoc_collection_read_command_with_opts`. Require the same document
 on the started command and its absence for an inherited comparison.
 
+#### Additional BSON serializers
+
+[The shape table](mongo80/idl_shapes.py) identifies named
+serializers whose release declarations delegate parsing through
+`any`. Each entry starts with the pinned declaration and includes
+the additional manual, driver or test sources for its predicates.
+Run `coverage --details` to see `declarations.customParsers` and
+the matching parser names in individual input domains.
+
+The labels `object`, `string` and other BSON names check physical
+type. `documents` requires an array whose elements are documents.
+`limit` checks the delete selector values zero and one. The labels
+`unset` and `asUserFragment` match only those literal strings.
+An accepted outer shape still needs the per-command semantic checks.
+For example, a string is a valid hint shape even when the named
+index is absent. Unlisted forms remain custom. An outside value
+paired with a predicted command error is a planned rejection.
+The separate reference audit decides whether the check passed.
+
 #### Find documents and scan positions
 
 The release [find declaration](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/query/find_command.idl#L57-L65)

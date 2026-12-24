@@ -397,7 +397,7 @@ def check_evidence(citation, files, docs=None, driver=None, limits=None):
         raise ValueError(f"source lines missing {citation}")
 
 
-def validate_rules(data, commands, files, reviews, *, limits=None, docs=None, driver=None):
+def validate_rules(data, commands, files, reviews, *, limits=None, docs=None, driver=None, serializers=()):
     for (name, _, _, _), (_, _, _, *lines) in reviews:
         for span in lines:
             check_evidence(f"manual/reference/command/{name}.txt#{span}", files, docs, driver, limits)
@@ -457,27 +457,33 @@ def validate_rules(data, commands, files, reviews, *, limits=None, docs=None, dr
                 raise ValueError(f"change stream stage cited outside a watch in {key}")
             check_evidence(citation, files, docs, driver, limits)
         rules[key] = rule
+    for citation in serializers:
+        check_evidence(citation, files, docs, driver, limits)
     return rules
 
 
 @lru_cache(maxsize=2)
-def validate_offline(data, manifest, commands, bounds, reviews):
+def validate_offline(data, manifest, commands, bounds, reviews, serializers):
     """Cache successful validation within this process, keyed by all inputs."""
     files = sources.parse_manifest(manifest.decode())
     limits = {r["source"]: r["lines"] for r in map(json.loads, bounds.splitlines())}
-    validate_rules(data, map(json.loads, commands.splitlines()), files, reviews, limits=limits)
+    validate_rules(data, map(json.loads, commands.splitlines()), files, reviews,
+                   limits=limits, serializers=serializers)
 
 
 def rulebook(docs=None, driver=None, *, prerequisites=False):
+    from mongo80.idl_shapes import PARSERS
+    serializers = tuple(dict.fromkeys(c for shape in PARSERS.values() for c in shape.evidence))
     data = (sources.SPEC / ("prerequisites.json" if prerequisites else "rules.json")).read_bytes()
     reviews = tuple(ledger.fields.ROW_REVIEWS.items())
     if docs is not None or driver is not None:
         # Re-extraction always checks each cited line against the full sources.
-        return validate_rules(data, sources.rows("commands"), sources.manifest(), reviews, docs=docs, driver=driver)
+        return validate_rules(data, sources.rows("commands"), sources.manifest(), reviews,
+                              docs=docs, driver=driver, serializers=serializers)
     inventory = sources.SPEC / "inventory"
     validate_offline(data, (sources.SPEC / "sources.sha256").read_bytes(),
                      (inventory / "commands.jsonl").read_bytes(),
-                     (inventory / "source_lines.jsonl").read_bytes(), reviews)
+                     (inventory / "source_lines.jsonl").read_bytes(), reviews, serializers)
     # Test callers can mutate a returned rule without affecting other callers.
     return {r["id"]: r for r in json.loads(data)}
 

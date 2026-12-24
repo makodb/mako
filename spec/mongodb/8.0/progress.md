@@ -10919,6 +10919,15 @@ paths. Five reads with disputed metadata returned the expected ordered
 rows. Preserve all 19 primary discrepancies and the six independent
 misses in the affected selections. No steps went unchecked.
 
+**BSON forms for eighteen named parsers**
+(`de8f0e5a9f38c0b7`, 11,409 histories, 4,204 rules, 2,154 documents).
+Coverage now identifies 727 of 748 input paths with planned rejections.
+All 2,876 offline tests passed. Five MongoDB 8.0.38 suites matched
+1,906 of 1,912 primary steps. The six differences are the accepted
+delete limit and the resulting readback and count on the wire and C
+paths. Both independent map checks still differ. All steps received
+verdicts.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

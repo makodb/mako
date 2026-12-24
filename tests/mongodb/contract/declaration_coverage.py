@@ -343,7 +343,10 @@ def crosswalk(plans, entries, *, handles, include_generic=True):
         entry["release"] = {"declaration": record, "inputs": items, "replies": fields}
     results = manual_results.bind(entries, requests, mention)
     scopes = reply_coverage.bind(entries, requests, common_replies, mention, complete=include_generic)
+    from dataclasses import asdict
+    from mongo80.idl_shapes import PARSERS
     return {"version": sources.ORIGINS["release"]["version"], "commands": dict(sorted(counts.items())),
+            "customParsers": {k: asdict(row) for k, row in sorted(PARSERS.items())},
             "bsonInputs": dict(sorted(audit.totals.items())),
             "firstArguments": dict(sorted(arguments.items())),
             "writeConcern": dict(sorted(concerns.items())),

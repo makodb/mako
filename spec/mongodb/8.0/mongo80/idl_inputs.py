@@ -4,6 +4,7 @@ from enum import IntEnum
 import math
 
 from . import terms as t
+from .idl_shapes import PARSERS
 
 
 class Form(IntEnum):
@@ -73,6 +74,10 @@ def matches(expr, value, types, scope):
             return Form.UNRESOLVED
         return Form.CHECKED if value in decl["values"] else Form.OUTSIDE
     if "any" in decl["bson"]:
+        if parser := PARSERS.get(expr):
+            accepted = parser.accepts(key, value)
+            if accepted is not None:
+                return Form.CHECKED if accepted else Form.OUTSIDE
         if expr == "shard_version":
             # The release names an object. Keep older representations
             # custom. The generic binary case is a distinct BSON type.
