@@ -10873,6 +10873,14 @@ of preparation and offline tests. Recent separate runs spent a
 combined 403.539 s in those phases on their respective snapshots.
 This comparison sums the repeated work across invocations.
 
+**Bucket flags and supplied upsert framing**
+(`e17ff72fb8cc8e8d`, 11,395 histories, 4,191 rules, 2,154 documents).
+Time series routing and catalog checks matched all 76 steps over
+11 histories, including the logical index retained after a rejected
+bucket drop. Supplied upsert checks passed 120/120 steps in 32
+histories with inline and sequence input. The shared offline
+check passed all 2,867 tests.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -23,7 +23,14 @@ class BucketRewrites(unittest.TestCase):
                         self.assertTrue(request["ns"].startswith("sensors.system.buckets."))
                     else:
                         self.assertTrue(request[step.command].startswith("system.buckets."))
-                    self.assertIs(request[br.FLAG], True)
+                    if "declaration.bucket_flag" in step.rules:
+                        from mongo80.declared_booleans import WRONG
+                        self.assertIn(request[br.FLAG], WRONG)
+                    elif "declaration.bucket_index" in step.rules:
+                        from mongo80.terms import Binary
+                        self.assertIsInstance(request[br.FLAG], Binary)
+                    else:
+                        self.assertIs(request[br.FLAG], True)
 
     def test_only_the_reviewed_rewrite_can_target_a_member(self):
         plan = br.write("insert")

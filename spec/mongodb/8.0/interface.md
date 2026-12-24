@@ -9777,6 +9777,21 @@ Verify the typed result and final router contents. Keep the
 existing sampled query witnesses and the two-item write controls.
 The bulk control checks write effects only.
 
+#### Time series writes and supplied upserts
+
+For [bucket rewrites](mongo80/bucket_rewrites.py) keep the private
+connection and bucket namespace constant. Reject the optional Boolean
+examples on the four write commands and the bulk namespace entry.
+For dropIndexes use binary against its plain Boolean. Check the
+logical index again through the router before the accepted drop.
+Read the resulting measurements through the logical namespace.
+
+For [supplied upserts](mongo80/supplied.py) send the same malformed
+and valid option values as body arrays and as document sequences.
+Require an empty collection after each failed update or bulkWrite.
+Then check the supplied document, matched pipeline update and
+subsequent no-op with the same framing.
+
 #### Certificate command fields
 
 The driver authentication specification provides the alternate

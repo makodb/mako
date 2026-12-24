@@ -1,5 +1,7 @@
 """Supplied pipeline upserts, shared by update and bulkWrite."""
 
+from dataclasses import replace
+
 from .bulk import Bulk
 from .model import Model
 
@@ -70,6 +72,19 @@ def batch(bulk, ordered, sequence):
     return store.finish()
 
 
+def field_types(control):
+    from .declared_booleans import errors
+    from .placement import cursor
+    write, read = control.steps[:2]
+    path = ("ops" if write.command == "bulkWrite" else "updates") + "[].upsertSupplied"
+    empty = replace(read, expect=cursor([], read.expect.fields["cursor"].fields["ns"]))
+    framing = tuple(r for r in write.rules if r in ("wire.sequence", "bulk.sequences"))
+    steps = []
+    for bad in errors(write, path, rule="declaration.upsert_supplied"):
+        steps.extend((replace(bad, rules=(*bad.rules, *framing), sequence=write.sequence), empty))
+    return replace(control, steps=(*steps, *control.steps))
+
+
 def histories():
     for bulk in (False, True):
         for ordered in (False, True):
@@ -77,4 +92,5 @@ def histories():
                 yield batch(bulk, ordered, sequence)
         for case in ("ordinary", "insert", "disabled", "absent", "empty", "scalar"):
             for sequence in (False, True):
-                yield plan(bulk, case, sequence)
+                control = plan(bulk, case, sequence)
+                yield field_types(control) if case == "insert" else control

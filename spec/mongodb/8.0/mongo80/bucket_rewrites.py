@@ -99,11 +99,29 @@ def invalid(cmd, member):
     return finish(s)
 
 
+def field_types(plan):
+    from . import declared_booleans, declared_catalog
+    steps = []
+    for s in plan.steps:
+        if s.on_member and s.command in ("insert", "update", "delete", "findAndModify", "bulkWrite"):
+            path = "nsInfo[]." + FLAG if s.command == "bulkWrite" else FLAG
+            for bad in declared_booleans.errors(s, path, rule="declaration.bucket_flag"):
+                steps.append(replace(bad, on_member=True))
+        elif s.on_member and s.command == "dropIndexes":
+            bad = declared_catalog.rejected(s, FLAG, "declaration.bucket_index")
+            # A rejected drop leaves the logical index visible through the router.
+            listing = steps[-1]
+            require(listing.command == "listIndexes" and not listing.on_member, "logical index inventory")
+            steps.extend((replace(bad, on_member=True), listing))
+        steps.append(s)
+    return replace(plan, steps=tuple(steps))
+
+
 def histories():
     for cmd in ("insert", "update", "delete", "findAndModify"):
-        yield write(cmd)
-    yield indexed()
-    yield bulk()
+        yield field_types(write(cmd))
+    yield field_types(indexed())
+    yield field_types(bulk())
     for cmd in ("insert", "delete"):
         for member in (False, True):
             yield invalid(cmd, member)
