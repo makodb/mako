@@ -9,7 +9,7 @@ import subprocess
 import time
 
 from mongo80 import catalog_storage, index_progress, live_quorum, primary_catchup, record_replication, replica, voters
-from mongo80 import await_commit, initial_sync, member_discovery, sync_chaining
+from mongo80 import await_commit, initial_sync, isolation_client, member_discovery, sync_chaining
 from mongo80 import partition_source
 from mongo80 import reshard_recovery as recovery
 from mongo80 import retry_timeouts as deadlines
@@ -37,10 +37,13 @@ def catchup_selection(group):
 
 def chaining_selection(group):
     from mongo80 import read_isolation
-    if not any(p.name in (sync_chaining.NAME, sync_chaining.DISABLED, sync_chaining.LAGGED, *read_isolation.NAMES)
-               or any(isinstance(s, sync_chaining.Controlled) for s in p.steps) for p in group):
+    if not any(isinstance(p, isolation_client.Program)
+               or p.name in (sync_chaining.NAME, sync_chaining.DISABLED, sync_chaining.LAGGED, *read_isolation.NAMES)
+               or any(isinstance(s, (sync_chaining.Controlled, isolation_client.Controlled)) for s in p.steps)
+               for p in group):
         return False
-    if not any(same_pattern(list(group), [voters.bootstrap(), plan]) for plan in sync_chaining.histories()):
+    plans = [*sync_chaining.histories(), *isolation_client.histories()]
+    if not any(same_pattern(list(group), [voters.bootstrap(), plan]) for plan in plans):
         raise ValueError("unexpected chaining fixture")
     return True
 
@@ -265,9 +268,9 @@ class Group:
         return voters.bindings(self.addresses, self.roles)
 
     def transition(self, step):
-        if type(step) in (primary_catchup.Controlled, sync_chaining.Controlled):
+        if type(step) in (primary_catchup.Controlled, sync_chaining.Controlled, isolation_client.Controlled):
             model = primary_catchup if self.catchup else sync_chaining if self.chaining else None
-            plans = (model.histories() if model is sync_chaining else
+            plans = ([*model.histories(), *isolation_client.histories()] if model is sync_chaining else
                      [model.history()] if model is primary_catchup else ())
             if self.roles is None or not any(same_pattern(step, s) for plan in plans for s in plan.steps):
                 raise ValueError("unexpected replication control")

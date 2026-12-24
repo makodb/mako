@@ -2618,6 +2618,39 @@ times from insert replies and require `S < T < U`.
 These schedules cover a stable primary. Routed lag and concurrent
 elections require separate deployment controls.
 
+#### C sessions during replication lag
+
+The [C application](mongo80/isolation_client.py) uses libmongoc with
+three seeds, a replica set name and retries disabled. Submit a majority
+read default. Insert the seed in a setup session with three acknowledgments.
+In a new session stop both producers before inserting the next row with
+one acknowledgment. Submit both write options as 32-bit integers.
+The [driver encodes](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-write-concern.c#L289-L312)
+numeric `w` as int32 and positive `wtimeout` as int64 in each started
+command. Match the operation time of the succeeded event
+to the [session getter](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_client_session_get_operation_time.rst#L11-L16).
+Require a nondecreasing time at the next sample after every cursor,
+including a cursor which ended in an error.
+
+For both find and aggregate inspect the session ID, time limit, query
+and [read concern](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/causal-consistency/causal-consistency.md#L252-L263)
+on the sole started command. With causal consistency, use the session's
+latest operation time as the lower bound. With it disabled, omit the
+bound and omit the whole concern when there is no explicit level.
+
+| Collection read level during the pause | Causal session | Noncausal session |
+| --- | --- | --- |
+| Unset, inheriting majority | Deadline | Seed only |
+| Majority | Deadline | Seed only |
+| Local | Both rows | Both rows |
+
+Every deadline requires zero rows, server-domain code 50 and a
+[cursor error document](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_cursor_error_document.rst#L19-L32)
+with the same server code. Resume replication and require the causal
+find and aggregate to see both rows in the original session. In each
+program a final independent session writes a third row with three
+acknowledgments and reads the whole collection locally.
+
 #### Routing and rejection
 
 The [endpoint cases](mongo80/default_admission.py) separate an

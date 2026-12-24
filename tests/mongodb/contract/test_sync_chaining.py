@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 import contract
-from mongo80 import primary_catchup, replica, sync_chaining as model, voters
+from mongo80 import isolation_client, primary_catchup, replica, sync_chaining as model, voters
 from mongo80.terms import Long, Violation, check, resolve, same_pattern
 import run
 import voter_target
@@ -24,7 +24,8 @@ class Chaining(unittest.TestCase):
     def test_private_schedule_and_restrictions(self):
         plans = run.selected(model.SUITE, None)
         self.assertEqual(list(run.deployments(plans)),
-                         [(replica.VOTERS, [self.setup, plan]) for plan in model.histories()])
+                         [(replica.VOTERS, [self.setup, plan])
+                          for plan in [*model.histories(), *isolation_client.histories()]])
         group = run.selected(model.SUITE, model.NAME)
         probe = run.selected(model.SUITE, model.DISABLED)
         self.assertTrue(voter_target.chaining_selection(probe))

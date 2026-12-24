@@ -10035,6 +10035,22 @@ was followed by a status with no source, then the receiver
 converged to the primary after another write. Retain the first
 failure. There were no blocked or unchecked steps.
 
+**C session clocks during a replication pause**
+
+Two monitored libmongoc programs use separate sessions for setup,
+measurement and final verification. Check operation times, inherited and
+explicit read levels, four causal cursor errors, noncausal visibility
+and the committed result after the pause. In the first pass the
+specification expected a 32-bit write timeout. The pinned C serializer
+requires a 64-bit timeout and 32-bit numeric acknowledgment count.
+A rejecting test now checks both types. All 58 calls passed on the
+corrected revision, including the 50 previously unchecked calls.
+
+Both builds of `eb125b3a22e1de71` reproduced 9,501 histories from
+3,860 rules and 2,122 source documents. All 2,579 offline tests and
+361 MongoDB steps passed across 16 histories in `sync-chaining`,
+including setup. The independent report check found no missing verdicts.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

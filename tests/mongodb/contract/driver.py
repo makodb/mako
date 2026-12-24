@@ -28,6 +28,7 @@ from mongo80 import grid_retries, monitored_batches, private_logs, transaction_f
 from mongo80 import heartbeat_modes, heartbeat_outage, ordinary_connection, selection_logs, topology_events, topology_logs
 from mongo80 import pool_settings, socket_timeouts, topology_snapshots
 from mongo80 import cursor_outage_client
+from mongo80 import isolation_client
 from mongo80.terms import FreshPassword, Violation
 from sources import HOME
 
@@ -919,6 +920,14 @@ def live_encryption(binary, port, plan, bindings):
     return _bound_calls(binary, port, plan, bindings)
 
 
+def live_isolation(binary, ports, plan):
+    from mongo80.terms import same_pattern
+    if not any(same_pattern(plan, expected) for expected in isolation_client.histories()):
+        raise ValueError("unrecognized client replication schedule")
+    uri = connection_string(ports, plan, None)
+    return _live_calls(binary, uri, plan, lambda index: bsoncodec.encode(plan.steps[index].request))
+
+
 def _bound_calls(binary, port, plan, bindings):
     from mongo80.terms import resolve
     uri = connection_string(port, plan, None)
@@ -976,6 +985,8 @@ def _live_calls(binary, uri, plan, request, *, action=None):
 
 
 def invoke(binary, port, plan, *, trust=None, rtt=None):
+    if isinstance(plan, isolation_client.Program) or any(isinstance(s, isolation_client.Controlled) for s in plan.steps):
+        raise ValueError("C session replication controls require interactive execution")
     if plan.name == maintenance.RETRY or any(type(s) is maintenance.Transition for s in plan.steps):
         raise ValueError("automatic compaction repetitions require call-by-call execution")
     if cursor_outage_client.between_calls(plan):

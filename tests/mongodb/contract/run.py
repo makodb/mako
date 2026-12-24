@@ -25,7 +25,7 @@ from mongo80 import auth_monitor, auth_retries, external_pipes, member_discovery
 from mongo80 import balanced, balanced_logs, key_vault, lb_programs, oidc, queryable
 from mongo80 import backup_barriers, command_directory, locks, wire_compression, write_path_cases
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
-from mongo80 import await_commit, participant_lookup, partition_source, shard_admission
+from mongo80 import await_commit, isolation_client, participant_lookup, partition_source, shard_admission
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
 from mongo80 import driver_helpers, index_cleanup, retention, transfer_handoff, transfer_restart
 from mongo80 import api_exclusions, cursor_outage_client, forced_stepdown, initial_sync, oplog
@@ -527,6 +527,14 @@ def execute(target, plans, deployment, report, adapter):
                         if type(step) is maintenance.Transition:
                             report["compactionAttempts"].append({"history": plan.name, "step": index,
                                                                 "calls": attempts.pop("calls")})
+                        report["passedSteps"] += 1
+            elif type(plan) is isolation_client.Program:
+                native = adapter.driver if isinstance(adapter, Adapters) else adapter
+                with driver.live_isolation(native, deployment.ports, plan) as advance:
+                    for index, step in enumerate(plan.steps, 1):
+                        if type(step) is isolation_client.Controlled:
+                            deployment.transition(step)
+                        check_public_result(plan, index, step, advance(), env, report, passed)
                         report["passedSteps"] += 1
             elif type(plan) is queryable.Program:
                 native = adapter.driver if isinstance(adapter, Adapters) else adapter

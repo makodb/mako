@@ -120,7 +120,7 @@ from mongo80 import oidc, queryable
 from mongo80 import record_replication
 from mongo80 import await_commit, initial_sync, member_discovery, replica_options
 from mongo80 import forced_stepdown, partition_source, reshard_recovery, retry_timeouts, sync_chaining
-from mongo80 import index_progress
+from mongo80 import index_progress, isolation_client
 from mongo80 import admission, concern_options, concern_rejections, operational_options, oplog_replay
 from mongo80 import named_concerns, routed_concerns
 from mongo80 import collection_guards
@@ -478,8 +478,10 @@ def driver_events(plan, step, seen, drops):
                            or plan.profile != "replica" and not routed_watch or clock)):
         raise ValueError(f"{plan.name} incomplete change stream observations")
     seed = plan.profile == replica.SHARD_ROUTERS and shard_transactions.SEED in step.rules and step.command == "find"
+    lag = type(plan) is isolation_client.Program and isolation_client.WRITE in step.rules and step.command == "insert"
     if (clock != ("clocks" in step.expect.fields) or clock != ("observeTimes" in step.request)
-            or clock and (len(step.expect.fields["clocks"]) != len(events) or plan.profile != "replica" and not seed)):
+            or clock and (len(step.expect.fields["clocks"]) != len(events)
+                          or plan.profile != "replica" and not (seed or lag))):
         raise ValueError(f"{plan.name} incomplete logical clock observations")
     optional = [i for i, event in enumerate(events) if type(event) is IfPresent]
     if optional != ([1] if resume or watch_resume.REOPEN in step.rules else
@@ -1587,13 +1589,14 @@ def validate(plans, rules, layer="wire"):
             allowed = (*voters.wire(), default_propagation.propagation(), *live_quorum.histories(), index_progress.history(),
                        replica_options.exercise(), replica_options.quorum(),
                        *(p for m in VOTER_CONTROLS for p in voter_cases(m))) if layer == "wire" else (
-                *stable_client.ordinary([voters.client()]), *pooled_clients(replica.VOTERS))
+                *stable_client.ordinary([voters.client()]), *pooled_clients(replica.VOTERS), *isolation_client.histories())
             from mongo80.terms import same_pattern
             if not any(p.name == plan.name and same_pattern(p, plan) for p in allowed):
                 if plan.name == member_discovery.NAME:
                     raise ValueError("invalid member discovery schedule")
                 raise ValueError("invalid three-voter schedule")
-        elif any(isinstance(step, voters.MemberStep) for step in plan.steps):
+        elif (isinstance(plan, isolation_client.Program)
+              or any(isinstance(step, (voters.MemberStep, isolation_client.Controlled)) for step in plan.steps)):
             raise ValueError("member addressing outside three-voter profile")
         if plan.name in applied_cases() or any(type(s) is applied_defaults.Application for s in plan.steps):
             from mongo80.terms import same_pattern
@@ -3174,6 +3177,8 @@ def _suites():
     clients.extend(routing_admin_clients)
     decimal_clients = list(stable_client.ordinary([decimal_cases.client()]))
     clients.extend(decimal_clients)
+    lag_clients = isolation_client.histories()
+    private_controls[sync_chaining.SUITE].extend(lag_clients)
     private_controls[balanced.SUITE].append(balanced.client())
     balanced_observers = balanced_logs.histories()
     private_controls[balanced_logs.SUITE] = balanced_observers
@@ -3185,7 +3190,8 @@ def _suites():
     import conditional
     conditional.validate_references(sources.rows("conditional"), [*key_clients, *qe_clients])
     private_controls[queryable.SUITE].extend(qe_clients)
-    validate([*clients, balanced.client(), *balanced_observers, *key_clients, *machine, *qe_clients], rules, "client")
+    validate([*clients, *lag_clients, balanced.client(), *balanced_observers, *key_clients, *machine, *qe_clients],
+             rules, "client")
     examples = published_examples(clients, programs, sources.rows("assertions"))
     guards = {c.name: ("versioned_api/" + c.suite + ".json", c.index, c.parameters)
               for c in api_peer.CASES if c.suite}

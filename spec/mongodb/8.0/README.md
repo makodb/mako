@@ -1653,7 +1653,7 @@ commands are included in the field inventory. The default deployment
 selection excludes this fixture.
 
 The [chaining suite](interface.md#secondary-to-secondary-replication)
-uses a fresh group for each of six histories. Select
+uses a fresh group for each of eight histories. Select
 `run mongodb --offline --suite sync-chaining` explicitly. The
 override and disabled-request cases share an initial sequence.
 Each required switch to a secondary uses a prior read showing that the
@@ -1665,6 +1665,9 @@ hold replication while checking snapshots, inherited read levels,
 causal deadlines and stale settings. Select `--case voter_snapshot_lag`,
 `--case voter_default_causal_lag` or `--case voter_stale_defaults` to
 run one history with its own setup.
+Select `--case driver-lag_causal` or `--case driver-lag_noncausal`
+for the [monitored C sessions](interface.md#c-sessions-during-replication-lag).
+Each case runs in one C process from setup through final readback.
 
 Use `--suite partition-source` for two fresh three-member sets.
 Two private loopback relays separate the primary from one passive
