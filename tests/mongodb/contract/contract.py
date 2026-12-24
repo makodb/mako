@@ -1890,6 +1890,9 @@ def isolated():
                 if (path.name == "numeric_order.py" and node.module == "decimal"
                         and [a.name for a in node.names] == ["Decimal"]):
                     continue
+                if (path.name == "numeric.py" and node.module == "decimal"
+                        and [a.name for a in node.names] == ["Decimal", "ROUND_CEILING", "ROUND_DOWN", "ROUND_FLOOR"]):
+                    continue
                 if path.name == "arithmetic.py" and (node.module, [a.name for a in node.names]) in (
                         ("decimal", ["Context", "Decimal", "ROUND_HALF_EVEN"]),
                         ("operator", ["add", "mul", "sub"])):

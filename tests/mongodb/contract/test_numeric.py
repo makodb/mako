@@ -45,7 +45,7 @@ class NumericTests(unittest.TestCase):
         for expression in (("sqrt", -1), ("pow", 0, -1), ("round", "3"), ("trunc", 1, 101)):
             with self.assertRaises(ExpressionFailure):
                 compute(*expression)
-        for expression in (("sqrt", 2), ("ln", 2), ("log", 5, 2), ("round", 0.1, 1)):
+        for expression in (("sqrt", 2), ("ln", 2), ("log", 5, 2), ("abs", Long(-(2**63)))):
             with self.assertRaises(Unsupported):
                 compute(*expression)
         self.assertIsNone(compute("sqrt", None))
@@ -55,7 +55,7 @@ class NumericTests(unittest.TestCase):
     def test_invalid_commands_leave_source_history_intact(self):
         errors = next(p for p in numeric_cases.histories() if p.name == "aggregate-invalid_arithmetic")
         for step in errors.steps[1:-1]:
-            rejection = {"ok": 0, "code": 2, "errmsg": "invalid"}
+            rejection = {"ok": 0, "code": 51081 if "numeric.operand" in step.rules else 2, "errmsg": "invalid"}
             if step.review:
                 check(step.review.expect, rejection, {})
                 with self.assertRaises(Violation):

@@ -5001,23 +5001,39 @@ Subtracting a numeric interval uses the corresponding rounding.
 Reject offset or result overflow with code 15. Subtracting two dates
 returns a signed int64 difference in the bounded domain.
 
-The [numeric evaluator](mongo80/numeric.py) gives signed remainder
-the dividend's sign. For the selected double fractions it rounds
-their rational representations with ties to even or truncates toward zero.
+The [numeric evaluator](mongo80/numeric.py) applies the requested
+place to the exact integer ratio of each stored double. Round to
+nearest with ties to even or truncate toward zero. At one place,
+double 0.05 rounds to 0.1 while decimal 0.05 rounds to 0.0. At two
+places, double 4.56 truncates to 4.55 while decimal 4.56 stays 4.56.
+For decimals use a private Decimal128 context and quantize to the
+requested scale. Limit added zeros to the available 34 digits.
+Check signed overflow into int64 and reject rounding beyond int64.
+For ceiling and floor preserve the input type and use the indicated
+direction on both sides of zero.
 For [`$round`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/round/#definition)
 and [`$trunc`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/trunc/#definition),
 check the inclusive range `-20 <= place <= 100`. The [release tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/expressions/round_trunc.js#L49-L124)
 exercise 100 and require 51083 at -21 and 101. Test both endpoints on
-int32, int64 and exact double inputs. Score the manual's exclusive
-bounds independently.
+int32, int64 and exact double inputs. Also test a decimal place of
+100 on a decimal operand. Score the manual's exclusive bounds independently.
+The [position cases](mongo80/place_cases.py) distinguish a fractional
+place, double or decimal NaN, a nonnumeric operand, a binary place,
+too many arguments and a null or absent place. For ambiguous codes
+use the specific pairs in the [release error groups](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/libs/sbe_assert_error_override.js#L142-L147).
+
+For [remainder](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/mod/),
+use the wider input type in all 16 ordered pairs of numeric types.
+The nonzero remainder has the dividend's sign. Check mixed decimals
+by type and value. Test zero divisors and [nonfinite binary operands](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/expressions/expression_mod.js#L89-L100)
+separately. Preserve the exact stored inputs through cursor readback.
 
 The [cases](mongo80/numeric_cases.py) cover exact binary quotients,
 perfect squares, small powers, logarithms of exact powers, the
 exponential at zero, null operands and selected invalid domains.
 They include a C cursor and nested map and reduce expressions.
-Decimal rounding and remainder, general real powers, nonfinite inputs,
-zero modulus, cancellation after intermediate overflow and
-precision-sensitive transcendental values remain open.
+General real powers, nonfinite decimal remainder, cancellation after
+intermediate overflow and precision-sensitive transcendental values remain open.
 
 ### Trigonometric and hyperbolic expressions
 

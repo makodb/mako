@@ -76,7 +76,7 @@ class Decimal128:
 
 @dataclass(frozen=True)
 class DecimalResult:
-    """A Decimal128 reduction whose value is specified independently of its quantum."""
+    """A Decimal128 result whose value is specified independently of its quantum."""
     expected: Decimal128
 
     def __post_init__(self):

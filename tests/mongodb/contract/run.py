@@ -27,7 +27,7 @@ from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_di
 from mongo80 import driver_helpers, index_cleanup, retention, transfer_handoff, transfer_restart
 from mongo80 import api_exclusions, cursor_outage_client, forced_stepdown, initial_sync, oplog
 from mongo80 import named_concerns, reshard_recovery, retry_timeouts, routed_concerns, shard_transactions
-from mongo80 import maintenance, numeric_fold_cases, stable_client, sync_chaining, voters
+from mongo80 import maintenance, numeric_fold_cases, place_cases, stable_client, sync_chaining, voters
 from mongo80.client import ClientHistory, ComparedCall, PublishedCall
 from mongo80.terms import InterruptCommit, ProcessExit, Step, Violation, check, fail, same_pattern
 from sources import CACHE, C_DRIVER
@@ -231,6 +231,10 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
             return (index in (7, 8, 9) and step.command == "autoCompact"
                     and any(same_pattern(p, plan) for p in stable_client.ordinary(maintenance.clients())
                             if p.name == plan.name))
+        if plan.name.startswith("driver-place_"):
+            return (index == 2 and step.command == "aggregate"
+                    and any(same_pattern(p, plan) for p in stable_client.ordinary(place_cases.clients())
+                            if p.name == plan.name))
         return (type(step) is ComparedCall and step.review.rule == "client.promoted_size"
                 and index == len(plan.steps) - 1
                 and any(same_pattern(p, plan) for p in stable_client.ordinary(numeric_fold_cases.clients())
@@ -280,6 +284,10 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
                 and any(same_pattern(plan, p) for p in routed_txn.recoveries()))
     if plan.profile != "standalone" or step.command != "aggregate":
         return False
+    if plan.name in ("aggregate-modulus_zero", "aggregate-modulus_decimal_zero"):
+        # Each divisor is a literal in its own read-only pipeline. No
+        # cursor, value or binding from a previous error feeds the next.
+        return any(same_pattern(p, plan) for p in place_cases.histories() if p.name == plan.name)
     # Ordinary, ground, read-only aggregation followed by the original
     # data read. Keep an intervening sort/projection with its own predicate.
     if any(type(s) is not Step or s.flags or s.reopen_before or s.start_before

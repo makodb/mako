@@ -9013,6 +9013,30 @@ That earlier run passed 53,051/53,092 default steps, with 38 failures
 and three unchecked after a C restart. It is diagnostic only. The
 report correction needs a fresh single-revision audit.
 
+**Rounding and signed remainders** (`022b6ecbd95943e7`,
+5,994 histories, 3,344 rules and 1,934 documents). Test integral
+precision arguments across BSON widths, double fractions around
+decimal boundaries, decimal quantization through 34 digits, directed
+rounding and all 16 ordered numeric width pairs for remainder.
+Verify individual errors and all independent final reads.
+
+Both hash seeds agreed and all 2,261 offline tests passed.
+MongoDB 8.0.38 passed 270/284 numeric steps in 62/74 histories,
+11/11 decimal transport steps and 2,306/2,346 aggregate steps in
+454/490 histories. Every step received a verdict. None of ten
+independent precision boundary predictions matched, including
+the two Decimal128 cases. Three of 65 independent aggregate
+predictions matched.
+
+The minimum int32 rounded to tens yielded positive 2147483646.
+The int64 control for the same negative input passed. Both ceiling
+and floor returned decimal NaN for both signs of decimal infinity.
+These differences occurred through both raw and C cursors. Four zero
+divisor cases with a decimal operand returned 5733415. Keep the
+published integer and slot-based error codes under test. The release
+does not directly assert the negative overflow or signed decimal
+infinity outputs. Their rules identify the extrapolations.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
