@@ -851,6 +851,68 @@ python3 tests/mongodb/contract/option_report.py --revision 6611347cfb "$file"
 python3 tests/mongodb/contract/assertion_evidence.py --revision 6611347cfb "$file"
 ```
 
+## Release input controls
+
+The [combined audit](input-options.json) uses commit
+`ce7b6bdcb922febdea6940ae1cca58759391793d`, digest
+`62ddb5dc9167189d`, MongoDB 8.0.38 and libmongoc 2.6.1. The 57
+selections cover 11,483 distinct histories. Each MongoDB selection
+passed 2,908 offline tests. Later histories have their own digests
+in the [milestone log](../progress.md).
+
+| Selection | Histories or programs passed | MongoDB steps passed |
+|---|---:|---:|
+| Main | 10,613 / 10,779 | 96,328 / 96,683 |
+| 26 supplemental | 1,235 / 1,240 | 13,078 / 13,083 |
+| 30 private C | 629 / 683 | — |
+
+Every MongoDB step received a verdict. All 358 failures in the
+[release field audit](#release-field-declarations) recur by suite,
+history, position and command. Two more positions failed.
+
+* Repeated client metadata in `greeting_typed_repeats` at step 3
+  failed the type check. The same reply matched the independent
+  repeated-metadata requirement with code 186.
+* At step 29 in `voter_chaining_disabled`, the first observation
+  following the replicated write still reported a secondary as
+  the sync source. A later read reported the expected primary.
+  An independent run of the same schedule under
+  `a71d3703f3e532c5` passed all 413 steps. Keep both observations.
+
+The [comparison index](input-findings.md) groups the 360 failed steps
+and 54 private program failures into 53 topics. Of 663 independent
+comparisons, 99 passed both checks, 502 only the primary, 38 only
+the independent check and 24 neither. All ten literal examples passed.
+All 4,220 rules were scheduled. Of these, 3,907 passed at every
+position, 161 at some positions and 152 at none.
+
+The [input report](input-coverage.md#release-input-declarations)
+tracks 748 release paths. It requires rejections on 739. At least one
+passed on 734 paths and all passed on 732. The 1,177 matching errors
+among 1,184 occurrences include requests with multiple invalid values.
+Isolating one field at a time yielded passing contrasts on 701 of 707
+paths. The six outstanding paths are `hello.client` and the five
+generic fields with competing predictions. All 126 combinations for
+the six unrestricted fields passed. Keep the two ignored paths and
+the competing `$audit` declaration separate. The manual field inventory
+has 455 accepted paths and 373 passing single-field contrasts.
+
+Of 4,549 private calls, 4,404 matched, 44 failed, ten had peer
+interruptions and 91 were blocked by missing URI handles. Of 6,303
+executable published assertion sites, 6,294 passed. There are 2,400
+gated sites and two explicit ignores. Separate controls passed for 279
+explicit operations and 16 server cases. Another 80 conditional cases
+lack a separate witness.
+
+Reproduce the reports with
+
+```sh
+file=spec/mongodb/8.0/validation/input-options.json
+python3 tests/mongodb/contract/reference_findings.py --revision ce7b6bdcb9 "$file"
+python3 tests/mongodb/contract/option_report.py --revision ce7b6bdcb9 "$file"
+python3 tests/mongodb/contract/assertion_evidence.py --revision ce7b6bdcb9 "$file"
+```
+
 ## Reading command evidence
 
 New reports include `commandEvidence`. Compare `planned` with

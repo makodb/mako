@@ -207,6 +207,13 @@ also accounts for 54 failed private C programs and 662 independent
 comparisons. Keep the conflicting declarations for explicit null and
 binary metadata available for independent review.
 
+The [release input audit](../../spec/mongodb/8.0/validation/README.md#release-input-controls)
+at `ce7b6bdcb9` records 109,406 passing MongoDB steps out of 109,766.
+The [index](../../spec/mongodb/8.0/validation/input-findings.md)
+also accounts for 54 failed private programs and 663 independent
+comparisons. The [input report](../../spec/mongodb/8.0/validation/input-coverage.md#release-input-declarations)
+distinguishes rejections, single-field contrasts and unrestricted fields.
+
 The [reply conditions](../../spec/mongodb/8.0/README.md#reply-conditions)
 link optional fields and omissions to specific rules. Reconcile the
 confirmed field observations in each new audit. For a missing field

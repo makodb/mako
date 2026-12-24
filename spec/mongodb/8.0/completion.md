@@ -86,6 +86,14 @@ Of 662 independent comparisons, 134 passed. Fourteen explicit nulls
 and five binary metadata requests passed the independent prediction
 while failing the primary one. Later release input controls are separate.
 
+The [release input audit](validation/README.md#release-input-controls)
+at `ce7b6bdcb9` covers 11,483 histories and 4,220 rules. All
+109,766 MongoDB steps received verdicts. The [index](validation/input-findings.md)
+groups 360 failed steps and 54 failed private programs into 53 topics.
+Of 663 independent comparisons, 137 passed. The first [release path
+report](validation/input-coverage.md#release-input-declarations) records
+passing single-field contrasts on 701 of 707 paired paths.
+
 ## Evidence and decisions
 
 Use the pinned 8.0 manual, driver specifications and public C driver

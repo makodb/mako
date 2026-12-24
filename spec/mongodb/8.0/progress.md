@@ -11151,6 +11151,16 @@ javascriptWithScope. Both paths and both query spellings produced
 Every range case matched. Keep the table prediction. No field
 values were processed. The parser audit retains 250 occurrences.
 
+**Combined audit of the release input controls**
+At `ce7b6bdcb9`, all 109,766 MongoDB steps in 27 selections
+received verdicts. Of these, 109,406 passed. All 358 earlier
+failures recurred. Two additional differences concerned repeated
+client metadata and the timing of a replica sync source read.
+The 30 private C selections passed 629/683 programs. See the
+[input report](validation/input-coverage.md#release-input-declarations)
+for 748 paths and the [findings](validation/input-findings.md) for
+53 topics. Keep later controls at their separate digests.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
