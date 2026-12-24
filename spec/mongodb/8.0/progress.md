@@ -10693,6 +10693,14 @@ mixed action lists. Every negative input is followed by a role lookup,
 then the valid control and cleanup. MongoDB matched 700 steps across
 56 raw and C histories. All 2,814 offline tests passed.
 
+**Session selector types**
+(`58e1e0db73340d5f`, 11,215 histories, 4,135 rules, 2,152 documents).
+MongoDB matched 591/591 steps across 95 histories, including 31
+selector controls on both paths. Check the original open cursor
+on the wire after a malformed request, distinguish refresh from
+end and kill for child selectors, and read the complete result
+with libmongoc. The 2,818 offline tests passed.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

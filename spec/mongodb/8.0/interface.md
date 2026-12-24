@@ -9751,6 +9751,28 @@ put a requested collation in `opts` of
 `mongoc_collection_read_command_with_opts`. Require the same document
 on the started command and its absence for an inherited comparison.
 
+#### Session selector types
+
+Each [selector history](mongo80/declared_sessions.py) uses a private
+replica. It creates one session and a separate collection. Compare
+end, refresh, kill, named-user and pattern selectors. Replace a
+command array or one member at a time. Check UUID, owner, child
+transaction, user and role fields against the release declarations.
+Keep the owner-only pattern restricted to a synthetic unused identifier.
+Include the parent identifier in every user or role context pattern.
+
+On the wire open a sorted cursor under the new session and fetch
+one row. After the rejected command require the same session and
+cursor to return all remaining rows. Submit the typed selector.
+Refresh accepts the child forms. End, kill and pattern selectors
+reject the child with code 72. Compare all rows and end the parent
+unless the valid command ended it already.
+
+For the C path bind the session UUID from a checked startSession
+reply and resolve it on the same client. Check the monitored fields,
+C and server error codes and a separate complete read after each
+selector. Only the raw history checks the open cursor.
+
 #### Typed privilege declarations
 
 The [role cases](mongo80/declared_privileges.py) use unassigned
