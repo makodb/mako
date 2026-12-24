@@ -9852,6 +9852,23 @@ ten peer failures. The call accounting in that archive precedes
 the controlled post-failure checks in `1d773d4fd`. The positional
 and string extensions have separate focused results above.
 
+**Database roles and permission changes**
+
+At `8f2f29ba2860ac12`, all 2,516 offline tests passed. The
+contract has 9,194 histories, 3,782 rules and 2,109 documents.
+Two hash seeds produced the same manifest. The five built-in role
+queries and nine authenticated programs passed 372/372 steps
+including replica setup. Checks include the exact release grants for
+`read`, the selected grants for four other roles, two unions, no
+roles, ordinary data, index and system collection access and a
+separate database. The administrator changed membership six times
+without reopening either application client.
+
+The focused `roles` selection was reusing the search-service client
+list. Keep the lists separate. Both were already in the full run.
+The corrected role and unchanged search-service suites passed
+92/92 and 84/84 steps respectively.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

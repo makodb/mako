@@ -163,6 +163,7 @@ from mongo80 import bulk as bulk_model, bulk_client, bulk_failures, bulk_handles
 from mongo80 import collation_cases, merge_cases, output, output_client
 from mongo80 import catalog_client, catalog_options, crud_cases, facet_cases, index_cases as index_conditions
 from mongo80 import array_cases, bucket_cases, join_cases, numeric_cases, object_cases, view_cases, window_cases
+from mongo80 import builtin_roles
 from mongo80 import defaults, interrupt, locks, plan_cache, query_settings, role_cases, secure, topology, user_cases
 from mongo80 import causal, causal_client, causal_programs, snapshot, snapshot_client, stable_client
 from mongo80 import snapshot_errors, snapshot_programs
@@ -2351,6 +2352,8 @@ def _suites():
     plans.extend(parameter_local)
     roles = list(role_cases.histories())
     plans.extend(roles)
+    builtin = list(builtin_roles.histories())
+    plans.extend(builtin)
     role_restart = role_cases.permissions(reopen=True)
     users = list(user_cases.histories())
     plans.extend(users)
@@ -2847,6 +2850,8 @@ def _suites():
     clients.extend(log_clients)
     role_clients = list(stable_client.ordinary(role_cases.clients()))
     clients.extend(role_clients)
+    builtin_clients = list(builtin_roles.clients())
+    clients.extend(builtin_clients)
     user_clients = list(user_cases.clients())
     clients.extend(user_clients)
     secure_clients = list(secure.clients())
@@ -3094,8 +3099,8 @@ def _suites():
     clients.extend(search_clients)
     hosted_clients = list(stable_client.ordinary(search_indexes.stage_clients()))
     clients.extend(hosted_clients)
-    role_clients = list(stable_client.ordinary(search_service.clients()))
-    clients.extend(role_clients)
+    service_clients = list(stable_client.ordinary(search_service.clients()))
+    clients.extend(service_clients)
     cluster_clients = list(stable_client.ordinary(cluster_catalog.clients()))
     clients.extend(cluster_clients)
     analyzer_clients = list(stable_client.ordinary(query_analyzer.clients()))
@@ -3296,7 +3301,7 @@ def _suites():
             "restricted-admin": [*restricted_admin_wire, *restricted_admin_clients],
             forwarded_options.SUITE: forwarded_options_wire,
             session_context.SUITE: session_context_wire,
-            search_service.SUITE: search_service_wire + role_clients,
+            search_service.SUITE: search_service_wire + service_clients,
             query_telemetry.SUITE: query_telemetry_wire,
             index_forms.SUITE: index_forms_wire,
             snapshot_cursors.SUITE: snapshot_cursors_wire,
@@ -3398,6 +3403,7 @@ def _suites():
             forced_stepdown.SUITE: forced,
             "oplog": log_admin + log_clients + log_restarts,
             "roles": roles + role_clients + [role_restart],
+            builtin_roles.SUITE: builtin + builtin_clients,
             "users": users + user_clients + [user_restart],
             "secure": encrypted + secure_clients,
             database_api.SUITE: database_helpers,

@@ -1819,6 +1819,12 @@ inputs on its private pipe. Reports contain the failing step and rule
 identifiers and omit the account payloads. There is no external
 connection string or account input.
 
+Use `--suite builtin-roles` for the [database role matrix](interface.md#local-built-in-roles).
+It includes raw metadata queries and nine independent C programs on
+private one-member deployments. The administrator, subject and
+observer use distinct clients. The live case leaves all three open
+across grants and revocations.
+
 The [session-access suite](mongo80/session_access.py) combines TLS,
 authorization and a one-member replica. Each history starts with its
 own initiation and primary check. The C driver keeps two cursor owners

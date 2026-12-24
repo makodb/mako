@@ -2570,8 +2570,10 @@ grouping by resource. Check named, qualified, array and all-role
 selectors, built-in visibility, loopback address restrictions and the
 count of user roles removed. A C client exercises an inheritance graph.
 A durable history flushes the catalog and reopens the store before
-reading it again. Actual permission checks, cross-database inheritance,
-built-in privilege definitions and cache propagation remain open.
+reading it again. The [built-in role profile](#local-built-in-roles)
+covers selected privilege definitions, live permission checks and
+membership changes. Cross-database role inheritance and cache
+propagation between processes remain open.
 
 The [resource cases](mongo80/role_resources.py) exercise registration
 of read-only grants with no user assignment. On the private server
@@ -2638,9 +2640,54 @@ ordinary collections in this database, apply the document transition
 only when (collection, action) belongs to G. Otherwise require code 13,
 a false C return and a populated error. Re-read the allowed collection
 after every denied insert. A grant followed by revocation tests both
-directions of membership change across new connections. Revocation
-on existing connections, TLS rejection and multi-member authentication
-remain open. Certificate replacement has a separate schedule.
+directions of membership change across new connections. TLS rejection
+and multi-member authentication remain open. Certificate replacement
+has a separate schedule.
+
+### Local built-in roles
+
+The [role model](mongo80/builtin_roles.py) checks the [built-in
+roles](https://www.mongodb.com/docs/v8.0/reference/built-in-roles/)
+in an ordinary database. For an assigned role set R, the effective
+actions at a resource are the union of the actions granted by each
+member of R at that resource. An empty collection name on the database
+resource covers ordinary collections only. Require the same rule on
+the role metadata returned by `rolesInfo` and on the user privileges
+returned by `connectionStatus`. For `read` use the complete [release
+assertions](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/auth/builtin_roles.js#L53-L88)
+including `planCacheRead` on both the ordinary database and `system.js`.
+For the other four roles restrict comparison to the declared actions
+and resources in `privileges`. Check lack of an action as well as
+its presence. Reject a grant on another database.
+
+| Role | Ordinary documents | Index list | Create and drop indexes | Additional reads |
+|---|---|---|---|---|
+| `read` | Read | Yes | No | `system.js` |
+| `readWrite` | Read and write | Yes | Yes | `system.js` |
+| `dbAdmin` | None | Yes | Yes | `system.profile` |
+| `userAdmin` | None | No | No | Other roles |
+| `dbOwner` | Read and write | Yes | Yes | Both system collections and other roles |
+
+All principals can inspect their explicitly assigned roles. Use
+`viewRole` to determine access to another role. Check a sorted
+read-only pipeline, count and distinct under the same `find` action.
+Use the corresponding [write actions](https://www.mongodb.com/docs/v8.0/reference/privilege-actions/)
+for insert, update and delete. The atomic update with a returned image
+also requires `find`. With no applicable grant require code 13, a
+failed C call and no data or index change. Use a separate observer
+client for readback. Repeat a read and insert against a collection of
+the same name with different initial contents in a second database.
+
+Keep three distinct libmongoc clients on the direct primary. The
+administrator changes a single membership at a time while the subject
+and observer keep their original clients. Require the next read,
+insert, index listing and identity check to reflect the new union.
+For example, revoking `read` while retaining `readWrite` preserves both
+read and write access. Revoking both removes access. This is an
+inference for sequential calls from the manual and the [cache
+invalidation test](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/auth/user-cache-invalidation.js#L91-L107).
+No assumption about client construction implies socket continuity.
+The profile excludes delayed replication and races within a command.
 
 The [logout histories](mongo80/logout.py) cover the
 [deprecated command](https://www.mongodb.com/docs/v8.0/reference/command/logout/).

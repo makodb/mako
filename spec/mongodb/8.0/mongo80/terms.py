@@ -777,6 +777,33 @@ class GrantedActions:
 
 
 @dataclass(frozen=True)
+class LocalActions:
+    """Effective privileges on a finite set of resources and actions, including absent grants."""
+    database: str
+    domain: tuple[tuple[str, str], ...]
+    granted: tuple[tuple[str, str], ...]
+
+    def accepts(self, value):
+        if type(value) is not list or not self.domain:
+            return False
+        actual = set()
+        for item in value:
+            if type(item) is not dict or set(item) != {"resource", "actions"}:
+                return False
+            target, actions = item["resource"], item["actions"]
+            if (type(target) is not dict or set(target) != {"db", "collection"}
+                    or target["db"] != self.database or type(target["collection"]) is not str
+                    or type(actions) is not list or not actions
+                    or any(type(a) is not str or not a for a in actions)):
+                return False
+            name = target["collection"]
+            for coll, action in self.domain:
+                if action in actions and (name == coll or name == "" and not coll.startswith("system.")):
+                    actual.add((coll, action))
+        return actual == set(self.granted)
+
+
+@dataclass(frozen=True)
 class Privileges:
     """Exact resource/action relation, independent of array order and grouping."""
     database: str
@@ -1226,7 +1253,7 @@ def _match(pattern, value, env, path):
             raise Violation(f"{path} reused value for fresh handle {pattern.name}")
         env[pattern.name] = value
         return
-    if type(pattern) in (Kind, NamespaceIn, Privileges, GrantedActions, RecordMean):
+    if type(pattern) in (Kind, NamespaceIn, Privileges, GrantedActions, LocalActions, RecordMean):
         if pattern.accepts(value):
             return
     elif type(pattern) is OneOf:

@@ -119,7 +119,7 @@ def command_line():
                                           "api-exclusions", "reply-fields", "reply-conditions",
                                           "read-admission", "applied-concerns",
                                           "topology", "forced-stepdown", "oplog", "sessions", "session-access",
-                                          "write-block", "profiling",
+                                          "write-block", "profiling", "builtin-roles",
                                           "cluster-parameters", "read-limits", "router", "placement", "ranges",
                                           "refinement",
                                           "redistribution", "reshard-control", "reshard-clock", "unsharding",
