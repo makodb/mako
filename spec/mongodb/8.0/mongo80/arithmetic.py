@@ -5,7 +5,7 @@ from math import isfinite
 from operator import add, mul, sub
 
 from . import decimal128 as bid
-from .terms import Decimal128, Long, Millis, require
+from .terms import Decimal128, Long, Millis, Number, require
 
 
 OPS = {"$add": add, "$subtract": sub, "$multiply": mul, "$divide": None}
@@ -142,6 +142,14 @@ def calculate(name, args, rules):
         require(all(x is MISSING or x is None or type(x) in TYPES for x in args), "multiple failure conditions")
         rules.add("arithmetic.null")
         return None
+    if (len(args) == 2 and name in ("$add", "$subtract") and any(type(x) is Millis for x in args)
+            and any(type(x) is Number for x in args)):
+        # Calendar parts have a known integer value with no promised
+        # BSON width. Both integer widths give the same date displacement.
+        amount, = (x for x in args if type(x) is Number)
+        require(amount.integral and type(amount.value) is int and -(2**63) <= amount.value < 2**63,
+                "exact integral displacement")
+        args = [x.value if type(x) is Number else x for x in args]
     if any(type(x) not in (*TYPES, Millis) for x in args):
         invalid(name)
     result = args[0]

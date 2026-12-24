@@ -11299,6 +11299,19 @@ passed all 451 steps and 2,960 offline tests. The external number table
 check now verifies 240 entries in three revisions, including the
 Preferred_number page as it appeared in May 2016.
 
+**Date displacements before the epoch**
+(`f51b6b5c0907a0a8`, 12,046 histories, 4,312 rules, 2,162 documents).
+All 2,964 offline tests passed. Of 222 MongoDB steps in
+`epoch-parts`, 158 passed the primary requirements. The 64
+different direct shifts matched the signed remainder calculation
+on both the wire and C paths. Each comparison also checked both
+explicit recompositions, the aligned shift and all 42 rows.
+The separate component and millisecond controls passed. Calendar
+and signed components differ by 1,000 ms for the negative instants
+with a fractional second. The signed reading is diagnostic only.
+All follow-up reads passed. The earlier `date-math` selection
+gave 111/122 with seven epoch and four ObjectId differences.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

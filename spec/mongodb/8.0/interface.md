@@ -6473,6 +6473,30 @@ of 1,000 milliseconds separately. The libbson append and iterator
 checks cover the same negative values and the signed int64 limits.
 The raw and C cursor checks retain the exact signed date predictions.
 
+#### Subsecond displacement
+
+Run the [component schedules](mongo80/epoch_controls.py) with
+`--suite epoch-parts`. For each date record its signed millisecond
+count, the start of the UTC second, the calendar millisecond and
+the signed remainder modulo 1,000. The [calendar component](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/millisecond/)
+ranges from 0 through 999. The [remainder](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/mod/#negative-dividend)
+has the dividend's sign. In binary date addition or subtraction a
+known integral component has the same displacement at either integer
+width. No width is inferred for an expression with a numeric result.
+
+For each of the two date shift operators take amounts −1, 0 and 1
+with each unit in UTC and at +04:45. For units of at least one second
+shift both the original date and its aligned second. Add each of the
+two components separately to that aligned result. Require the direct
+shift to equal the calendar reconstruction. A second predicate tests
+the signed reconstruction while retaining every other output field.
+The two predictions differ by 1,000 milliseconds exactly for negative
+nonintegral seconds. The signed composition is an inference for
+diagnosis. The manual documents the components independently.
+For millisecond shifts compare against elapsed arithmetic directly.
+On both paths check all 42 rows in order, then read the original
+collection independently of any result comparisons.
+
 For fixed offsets and UTC, number aligned units in local time.
 Subtract the start index from the end index to count boundaries,
 including a transition across midnight in a single millisecond.

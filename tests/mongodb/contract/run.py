@@ -296,6 +296,9 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
     if {declared_shared.METADATA, declared_shared.VERSION, declared_shared.PARTICIPANT}.intersection(step.rules):
         return declared_shared.independent(plan, index)
     base = plan.name.removeprefix("aggregate-").removeprefix("driver-")
+    if base.startswith("epoch_parts_"):
+        from mongo80 import epoch_controls
+        return epoch_controls.independent(plan, index)
     if base.startswith("bucket_decade_"):
         from mongo80 import scale_controls
         if index != 2 or step.command != "aggregate":

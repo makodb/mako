@@ -104,7 +104,7 @@ from mongo80 import child_sessions, declared_transactions
 from mongo80 import exchange
 from mongo80 import cursor_metrics
 from mongo80 import index_replies
-from mongo80 import renard_cases, scale_controls
+from mongo80 import epoch_controls, renard_cases, scale_controls
 from mongo80 import request_metadata
 from mongo80 import hello_fields
 from mongo80 import legacy_fields
@@ -270,6 +270,7 @@ AGGREGATE_FAMILIES = {
     "series": series_cases,
     "reductions": reduction_cases,
     "date-math": date_math_cases,
+    "epoch-parts": epoch_controls,
     "date-forms": date_form_cases,
     "date-input": date_input_cases,
     "calendar": calendar_cases,

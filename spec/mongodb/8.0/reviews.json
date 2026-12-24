@@ -122,6 +122,22 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "date.signed_shift": {
+      "kind": "interpretation",
+      "related": [
+        "date.parts_shift",
+        "date.pre_epoch"
+      ],
+      "reason": "The calendar field is nonnegative and the signed remainder follows the dividend. Compare a shifted second plus each component using the same result. The signed expression is a diagnostic inference. The documented date displacement retains the calendar portion."
+    },
+    "client.signed_shift": {
+      "kind": "driver",
+      "related": [
+        "client.parts_shift",
+        "date.signed_shift"
+      ],
+      "reason": "Carry both calendar and signed remainder readings through an ordered aggregate cursor. Both require the same command events and all projected component values."
+    },
     "path.present_clear": {
       "kind": "interpretation",
       "related": [

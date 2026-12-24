@@ -113,7 +113,7 @@ TOPICS = (
     ("Existing first row in a densified partition", "gaps.occupied client.occupied"),
     ("Removable sum type", "window.removable_size client.removable_size"),
     ("Single-value deviation on the classic engine", "window.classic_zero"),
-    ("Dates before the epoch", "date.pre_epoch client.pre_epoch"),
+    ("Dates before the epoch", "date.pre_epoch client.pre_epoch date.parts_shift client.parts_shift"),
     ("ObjectId timestamps from 2038", "calendar.unsigned client.oid_unsigned"),
     ("Sunday week and weekday inputs", "date.parse_sunday date.input_week_label"),
     ("Repeated time zone", "date.double_zone"),
