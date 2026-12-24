@@ -138,7 +138,7 @@ from mongo80 import query_analyzer
 from mongo80 import observed_queries
 from mongo80 import sample_markers
 from mongo80 import binary_cases, calendar_cases, conversion_cases, date_form_cases, date_math_cases
-from mongo80 import bson_cases
+from mongo80 import bson_cases, numeric_order_cases
 from mongo80 import decimal_cases, gap_cases, graph_cases, pattern_cases, quantile_cases
 from mongo80 import reduction_cases, series_cases, text_cases, text_transform_cases
 from mongo80 import hashed_cases
@@ -195,6 +195,7 @@ AGGREGATE_FAMILIES = {
     "redaction": redaction_cases,
     "object-expressions": object_cases,
     "numeric": numeric_cases,
+    "numeric-order": numeric_order_cases,
     "graph": graph_cases,
     "quantiles": quantile_cases,
     "gaps": gap_cases,
@@ -1886,6 +1887,9 @@ def isolated():
             if isinstance(node, ast.Import):
                 modules = {a.name for a in node.names}
             elif isinstance(node, ast.ImportFrom) and not node.level:
+                if (path.name == "numeric_order.py" and node.module == "decimal"
+                        and [a.name for a in node.names] == ["Decimal"]):
+                    continue
                 if path.name == "arithmetic.py" and (node.module, [a.name for a in node.names]) in (
                         ("decimal", ["Context", "Decimal", "ROUND_HALF_EVEN"]),
                         ("operator", ["add", "mul", "sub"])):

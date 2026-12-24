@@ -8966,6 +8966,21 @@ All 25 failure locations also occur in the default audit on
 `098a56b71`. None of the 50 secondary public checks in that
 selection matched.
 
+**Numeric equivalence, bounds and unique indexes**
+(`8e986f908a460de7`, 5,925 histories, 3,315 rules and 1,921 documents).
+Represent doubles exactly for comparison. Use a common numeric
+bracket for integer widths, double and decimal. Keep query matching
+with NaN separate from sort and expression order. Repeat the full
+scalar selections under a natural hint and a named index. Check both
+unique-index build failure and ordered write errors with readback.
+
+Both seeds agreed and 2,239 offline tests passed. On MongoDB 8.0.38
+`numeric-order` passed all 195 steps in nine histories including two
+C driver histories. BSON values, Decimal128 storage, index conditions
+and arithmetic passed 178, 11, 108 and 143 steps respectively. All
+eight independent precision endpoint checks still differ from the
+manual.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

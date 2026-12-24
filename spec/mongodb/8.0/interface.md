@@ -4413,16 +4413,46 @@ scalar MinKey. Stored JavaScript values are inert data in these histories.
 
 The [simple comparison model](https://www.mongodb.com/docs/v8.0/reference/bson-type-comparison-order/)
 first orders supported scalar types and then compares their values. Missing
-and null tie for sorting. Finite doubles and integer widths use a common
+and null tie for sorting. Doubles, decimal values and integer widths use a common
 numeric order. Compare UTF-8 strings by bytes. For BinData compare length,
 subtype and unsigned payload bytes in that order. Dates precede timestamps.
 Use a unique final key to resolve ties and check both scan and hinted reads.
 Aggregation compares across these types. Group extrema exclude null and
 missing values when a present operand exists. Update extrema initialize an
 absent field and require a strict comparison for replacement. Ordinary
-numeric and string query ranges retain their type brackets. Decimal ordering,
-array sort keys and range predicates with a boundary value as the operand
+numeric and string query ranges retain their type brackets. Array sort
+keys and range predicates with a boundary value as the operand
 remain outside this scalar profile.
+
+### Numeric comparisons
+
+Use the exact [numeric order](mongo80/numeric_order.py) for scalar
+comparisons. Integer width, decimal scale and the sign of zero do
+not break ties. Keep the full mathematical value of each binary64
+operand. The 15-digit arithmetic conversion would change comparisons.
+The double 0.1 exceeds decimal 0.1, while the double 0.3 is less than
+decimal 0.3. Decimal 5.01 and 5.0100 match the same records and the
+nearby double matches a distinct record in the [release checks](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/query/double_decimal_compare.js#L11-L34).
+Check exact integers beyond the double significand and nonzero
+subnormals at each format's smallest positive exponent.
+
+All covered NaNs form one class below other numeric values for
+sorting and expression comparison. A [query bound](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/query/nan.js#L25-L103)
+uses a different rule. A strict comparison with NaN never matches.
+An inclusive comparison involving NaN requires NaN on both sides.
+Equality includes double and decimal NaNs. Signed infinities compare
+equal between the two floating types when their signs agree.
+
+Run each [selection](mongo80/numeric_order_cases.py) twice. First
+use a natural scan, then create an ascending index and name it in
+the hint. Require the complete original typed documents and a unique
+integer suffix on every sort. On a unique index, equal numeric keys
+violate the constraint even across different encodings. A duplicate
+at build time fails the command. A subsequent insert proves that the
+failed build left no constraint. After a successful build check the
+write error and the ordered stop separately. Compare all surviving
+rows. The C driver checks filters, sorted cursor batches, and the
+seven expression relations over the same scalar domain.
 
 ### Decimal128
 
@@ -4444,7 +4474,7 @@ also defines textual forms for infinities and NaNs. Text can discard
 payload or sign information. Preserve those original bits in BSON.
 The typing rules include Decimal128 in both `decimal` and `number`.
 See [numeric expressions](#numeric-expressions) for arithmetic.
-General decimal comparison remains open.
+See [numeric comparisons](#numeric-comparisons) for ordering and equivalence.
 
 ## State transitions
 

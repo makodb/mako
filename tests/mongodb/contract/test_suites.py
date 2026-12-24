@@ -23,7 +23,8 @@ from mongo80 import pattern_cases
 from mongo80 import text_transform_cases
 from mongo80 import text_cases
 from mongo80 import expiry, pool_events, redistribution, retention
-from mongo80 import array_cases, bucket_cases, facet_cases, join_cases, numeric_cases, object_cases, window_cases
+from mongo80 import array_cases, bucket_cases, facet_cases, join_cases, numeric_cases, numeric_order_cases
+from mongo80 import object_cases, window_cases
 
 
 class SuiteTests(unittest.TestCase):
@@ -153,7 +154,7 @@ class SuiteTests(unittest.TestCase):
                     "strings": text_transform_cases,
                     "text-units": text_cases,
                     "array-expressions": array_cases, "object-expressions": object_cases,
-                    "numeric": numeric_cases, "windows": window_cases}
+                    "numeric": numeric_cases, "numeric-order": numeric_order_cases, "windows": window_cases}
         for name, cases in families.items():
             with self.subTest(suite=name):
                 expected = [*cases.histories(), *cases.clients()]

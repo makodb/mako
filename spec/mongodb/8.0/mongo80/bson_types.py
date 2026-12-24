@@ -1,7 +1,6 @@
 """Finite BSON types, query type selectors and simple scalar comparison."""
 
-from math import isfinite
-
+from . import numeric_order
 from .terms import (Binary, BsonLimit, Code, DBPointer, Decimal128, Long, Millis, ObjectId,
                     Regex, Symbol, Timestamp, Undefined, require)
 
@@ -42,9 +41,8 @@ def comparison_key(value):
         return -2, 0
     if value is None:
         return -1, 0
-    if type(value) in NUMBERS:
-        require(isfinite(value), "finite order")
-        return 0, value
+    if type(value) in numeric_order.TYPES:
+        return 0, numeric_order.key(value)
     if type(value) is str:
         return 1, value.encode("utf-8")
     if type(value) is list:

@@ -1,6 +1,6 @@
 """Documented query predicates for simple collation over a finite BSON domain."""
 
-from . import bitwise, bson_types, patterns
+from . import bitwise, bson_types, numeric_order, patterns
 from .bson_types import NUMBERS
 from .terms import BsonLimit, DBPointer, Decimal128, Long, Regex, Symbol, Undefined, require
 LOGIC = ("$and", "$or", "$nor")
@@ -9,9 +9,8 @@ LOGIC = ("$and", "$or", "$nor")
 def equals(a, b):
     if type(a) is BsonLimit or type(b) is BsonLimit:
         return a is b
-    require(type(a) is not Decimal128 and type(b) is not Decimal128, "decimal comparison")
-    if type(a) in NUMBERS and type(b) in NUMBERS:
-        return a == b
+    if type(a) in numeric_order.TYPES and type(b) in numeric_order.TYPES:
+        return numeric_order.key(a) == numeric_order.key(b)
     if type(a) is not type(b):
         return False
     if type(a) is list:
@@ -42,7 +41,7 @@ def members(values):
 
 def validate(value):
     require((type(value) in bson_types.TYPES or type(value) is BsonLimit)
-            and type(value) not in (Decimal128, Regex, Undefined, Symbol, DBPointer), "unsupported comparison type")
+            and type(value) not in (Regex, Undefined, Symbol, DBPointer), "unsupported comparison type")
     if type(value) is int:
         require(-(2**31) <= value < 2**31, "out-of-range int32")
     if type(value) is list:
@@ -71,13 +70,14 @@ def operator(name, arg, rules, options):
             rules.add("query.null")
         return lambda vs: equal_candidate(vs, arg) == (name == "$eq")
     if name in ("$lt", "$lte", "$gt", "$gte"):
-        require(type(arg) in (*NUMBERS, str), "ordered numeric or string operand")
+        require(type(arg) in (*numeric_order.TYPES, str), "ordered numeric or string operand")
         validate(arg)
         rules.add("query.order")
 
         def bound(v):
-            numeric = type(v) in NUMBERS and type(arg) in NUMBERS
-            if not numeric and not (type(v) is str and type(arg) is str):
+            if type(v) in numeric_order.TYPES and type(arg) in numeric_order.TYPES:
+                return numeric_order.bounds(name, v, arg)
+            if not (type(v) is str and type(arg) is str):
                 return False
             return {"$lt": v < arg, "$lte": v <= arg, "$gt": v > arg, "$gte": v >= arg}[name]
 
@@ -88,7 +88,7 @@ def operator(name, arg, rules, options):
             rules.add("query.regex_in")
             tests = [patterns.query(v, "", rules) for v in arg]
             return lambda vs: any(test(v) for v in members(vs) for test in tests)
-        require(type(arg) is list and all(v is None or type(v) in (str, int, bool) for v in arg),
+        require(type(arg) is list and all(v is None or type(v) in (str, bool, *numeric_order.TYPES) for v in arg),
                 "membership requires scalar candidates")
         validate(arg)
         rules.add("query.membership")

@@ -1167,6 +1167,12 @@ a run can make an optional field mandatory.
 
 ## Checking a target
 
+For scalar BSON numbers, run the [arithmetic](interface.md#numeric-expressions)
+selection with `--suite numeric` and the [comparison](interface.md#numeric-comparisons)
+selection with `--suite numeric-order`. The second suite keeps
+numeric equivalence separate from stored representation, exercises
+both natural scans and hinted indexes, and checks real C cursors.
+
 Choose **one target** per invocation. Each run compiles expectations
 before it opens a connection. The controller starts a fresh loopback-only
 deployment for each required profile, one at a time.

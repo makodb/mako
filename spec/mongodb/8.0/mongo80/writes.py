@@ -1,7 +1,6 @@
 """Sequential acknowledged writes over a collection keyed by int32 _id."""
 
 from copy import deepcopy
-from math import isfinite
 
 from . import collation, current_date, projection
 from .array_updates import ARRAY, compile_change
@@ -37,8 +36,6 @@ def validate(value, *, stored=False, root=True):
     elif type(value) is list:
         for item in value:
             validate(item, stored=stored, root=False)
-    elif type(value) is float:
-        require(isfinite(value), "non-finite doubles are outside this domain")
     elif type(value) is Code:
         validate(value.scope)
     elif type(value) is ObjectId:
@@ -50,7 +47,7 @@ def validate(value, *, stored=False, root=True):
         require(-(2**63) <= value.value < 2**63, "datetime range")
     elif type(value) is Timestamp:
         require(value.value != 0, "nonzero timestamp to avoid automatic initialization")
-    elif value is not None and type(value) not in (Long, Decimal128, BsonLimit, Regex, RepeatedText,
+    elif value is not None and type(value) not in (float, Long, Decimal128, BsonLimit, Regex, RepeatedText,
                                                  Undefined, DBPointer, Symbol):
         literal(value)
 

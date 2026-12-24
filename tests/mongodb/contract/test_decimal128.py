@@ -57,14 +57,14 @@ class DecimalTests(unittest.TestCase):
         with self.assertRaises(Unsupported):
             parse("0" * 32769)
 
-    def test_aliases_include_decimals_without_permitting_numeric_comparison(self):
+    def test_aliases_and_numeric_equality_serve_different_purposes(self):
         for alias, length in (("decimal", 12), ("number", 15), ("double", 1)):
             match = predicate({"v": {"$type": alias}}, set())
             self.assertEqual(sum(match(d) for d in decimal_cases.samples()), length)
-        with self.assertRaises(Unsupported):
-            predicate({"v": 42}, set())({"v": parse("42")})
-        with self.assertRaises(Unsupported):
-            predicate({"v": parse("2.5")}, set())
+        self.assertTrue(predicate({"v": 42}, set())({"v": parse("42")}))
+        self.assertTrue(predicate({"v": parse("2.5")}, set())({"v": 2.5}))
+        self.assertFalse(predicate({"v": parse("0.1")}, set())({"v": 0.1}))
+        self.assertFalse(predicate({"v": {"$type": "decimal"}}, set())({"v": 2.5}))
 
     def test_little_endian_layout_and_recovery(self):
         value = parse("-1.00")
