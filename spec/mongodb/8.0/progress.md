@@ -11194,6 +11194,17 @@ conflict on $oplogQueryData passed the independent member read.
 All 2,936 offline tests passed. The input audit now leaves 24
 unmodeled occurrences.
 
+**Boolean arguments across the BSON type table**
+(`a7b46db40a26d866`, 11,767 histories, 4,271 rules, 2,160 documents).
+Require Boolean values for the eight public find flags using
+optionalBool and for aggregate allowDiskUse. Include 20 other
+tags per field and numeric zero and one at four widths. All
+562 steps in the new selection and 444 published-example steps
+passed on MongoDB 8.0.38. All 2,938 offline tests passed. The
+release type audit classifies every examined value in this corpus
+and separately counts 53,357 ignored occurrences. The custom
+parsers still leave other possible inputs open.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

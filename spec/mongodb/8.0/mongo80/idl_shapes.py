@@ -41,7 +41,20 @@ def shape(checked, outside, *evidence):
     return Shape(tuple(checked.split()), tuple(outside.split()), evidence)
 
 
+PUBLIC_FLAGS = ("allowDiskUse", "allowPartialResults", "awaitData", "noCursorTimeout",
+                "returnKey", "showRecordId", "singleBatch", "tailable")
+
+
 PARSERS = {
+    "optionalBool": shape(
+        "bool", "string object array bindata undefined objectid date null regex dbPointer javascript "
+        "symbol timestamp limit",
+        "release/src/mongo/db/basic_types.idl#L138-L148",
+        "release/src/mongo/db/basic_types.idl#L118-L136",
+        "release/src/mongo/idl/idl_test.cpp#L5363-L5411",
+        "manual/reference/command/find.txt#L52-L73",
+        "manual/reference/command/aggregate.txt#L48-L57",
+    ),
     "IDLAnyType": shape(
         "any", "",
         "release/src/mongo/db/basic_types.idl#L345-L351",

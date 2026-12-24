@@ -16,7 +16,7 @@ class DeclaredCustomTypes(unittest.TestCase):
         return inputs.domain({"type": name}, value, self.types, {})
 
     def test_citations_start_at_the_matching_any_serializer(self):
-        self.assertEqual(len(inputs.PARSERS), 22)
+        self.assertEqual(len(inputs.PARSERS), 23)
         for name, shape in inputs.PARSERS.items():
             decl = self.types[name]
             with self.subTest(name=name):
@@ -25,10 +25,13 @@ class DeclaredCustomTypes(unittest.TestCase):
                 self.assertTrue(set(shape.checked).isdisjoint(shape.outside))
                 self.assertEqual(len(set(shape.evidence)), len(shape.evidence))
                 expected = inputs.Form.CHECKED if name in ("IDLAnyType", "Comment") else inputs.Form.CUSTOM
+                if name == "optionalBool":
+                    expected = inputs.Form.OUTSIDE
                 self.assertIs(self.form(name, Undefined()), expected)
 
     def test_outer_shapes_do_not_license_unknown_representations(self):
         cases = {
+            "optionalBool": ([True, False], ["invalid", None, {}, [], Undefined()]),
             "indexHint": (["_id_", {"_id": 1}], []),
             "aggregateCursor": ([{"batchSize": 0}], []),
             "explainVerbosity": ([False, True], []),

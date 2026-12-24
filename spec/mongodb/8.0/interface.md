@@ -10145,8 +10145,22 @@ for `optionalBool`. The [published parser test](https://github.com/mongodb/mongo
 checks both Boolean values, omission, null, BSON undefined and
 the string `abc`. Treat Boolean as checked and the last three
 explicit examples as outside the domain. Omission creates no BSON
-occurrence. Leave other types and strings classified as custom
-unless a separate source establishes the behavior.
+occurrence. Keep the literal parser examples distinct from the
+following argument grammar predictions.
+
+For the [Boolean forms](mongo80/idl_shapes.py) use the release
+description of an optional Boolean and the distinct numeric
+conversions declared for `safeBool`. Treat nonnumeric non-Boolean
+tags as outside the optional Boolean form. For numeric tags keep
+the custom classification unless the public field specifies a
+Boolean. The find syntax specifies eight such flags and aggregate
+specifies `allowDiskUse`. The [argument histories](mongo80/boolean_arguments.py)
+check each of those nine fields with all 21 BSON tags. Include
+zero and one as int32, int64, double and decimal separately.
+After the errors, require a filtered cursor with the flag false,
+repeat with true for disk use, and check both original rows with
+the flag omitted. The C path checks the transmitted values and
+the matching server and application errors.
 
 The [read histories](mongo80/declared_booleans.py) replace one flag
 at a time on find, aggregate, count, distinct and collStats.

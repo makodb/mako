@@ -76,7 +76,7 @@ from mongo80 import status_options
 from mongo80 import identity_options
 from mongo80 import collection_management, index_conversion
 from mongo80 import restricted_admin
-from mongo80 import declared_any, forwarded_options
+from mongo80 import boolean_arguments, declared_any, forwarded_options
 from mongo80 import session_context
 from mongo80 import search_option_pairs, search_service
 from mongo80 import query_telemetry
@@ -215,6 +215,7 @@ OPTION_TYPES = {"read_type_": option_pairs, "write_type_": write_option_pairs,
                 rotation_option_pairs.PREFIX: rotation_option_pairs, dynamic_option_pairs.PREFIX: dynamic_option_pairs,
                 bson_option_values.PREFIX: bson_option_values,
                 declared_any.PREFIX: declared_any,
+                boolean_arguments.PREFIX: boolean_arguments,
                 declared_catalog.PREFIX: declared_catalog,
                 declared_changes.PREFIX: declared_changes,
                 declared_identity.PREFIX: declared_identity,

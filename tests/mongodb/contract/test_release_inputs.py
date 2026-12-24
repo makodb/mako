@@ -75,6 +75,9 @@ class InputTypes(unittest.TestCase):
         data = contract.coverage(details=True)["declarations"]
         counts = data["bsonInputs"]
         self.assertEqual(counts["paths"], 688 + 60)
+        self.assertEqual(counts.get("custom", 0), 0)
+        self.assertEqual(counts.get("unresolved", 0), 0)
+        self.assertGreater(counts["ignored"], 0)
         self.assertEqual(counts["outside"], counts["rejected"] + 2)
         self.assertEqual(counts["pathsWithRejection"], 739)
         self.assertEqual({k: v for k, v in counts.items() if k.startswith("boundary.")},

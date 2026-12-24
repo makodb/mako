@@ -5,7 +5,7 @@ import math
 
 from . import terms as t
 from .idl_callbacks import CALLBACKS
-from .idl_shapes import PARSERS
+from .idl_shapes import PARSERS, PUBLIC_FLAGS
 
 
 class Form(IntEnum):
@@ -95,13 +95,6 @@ def matches(expr, value, types, scope):
                 return Form.IGNORED
             if key in ("string", "bindata"):
                 return Form.OUTSIDE
-        if expr == "optionalBool":
-            # The published IDL parser test covers exactly these five
-            # explicit values. Omission has no BSON input occurrence.
-            if key == "bool":
-                return Form.CHECKED
-            if key in ("null", "undefined") or type(value) is str and value == "abc":
-                return Form.OUTSIDE
         return Form.CUSTOM
     if key not in decl["bson"]:
         return Form.OUTSIDE
@@ -122,6 +115,11 @@ def domain(field, value, types, scope):
     if field.get("ignore"):
         return Form.IGNORED
     result = matches(field["type"], value, types, scope)
+    # The public flags use the strict Boolean argument grammar. Numeric
+    # coercion belongs to safeBool. Keep unnamed optional inputs separate.
+    if (result is Form.CUSTOM and field["type"] == "optionalBool" and field.get("name") in PUBLIC_FLAGS
+            and tag(value, scope) in ("int", "long", "double", "decimal")):
+        return Form.OUTSIDE
     if result < Form.CUSTOM:
         return result
     for name, arg in field.get("validator", {}).items():

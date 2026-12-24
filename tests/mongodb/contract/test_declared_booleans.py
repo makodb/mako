@@ -33,8 +33,9 @@ class DeclaredBooleans(unittest.TestCase):
         types = {r["symbol"]: r for r in sources.rows("declarations") if "command" not in r}
         self.assertEqual(types["optionalBool"]["bson"], ["any"])
         form = idl_inputs.Form
-        for kind, values in ((form.CHECKED, (True, False)), (form.OUTSIDE, (None, Undefined(), "abc")),
-                             (form.CUSTOM, (0, 1, Long(0), 0.0, "other", Binary(b"wrong"), {}, []))):
+        for kind, values in ((form.CHECKED, (True, False)),
+                             (form.OUTSIDE, (None, Undefined(), "abc", "other", Binary(b"wrong"), {}, [])),
+                             (form.CUSTOM, (0, 1, Long(0), 0.0))):
             for value in values:
                 result = idl_inputs.domain({"type": "optionalBool"}, value, types, {})
                 self.assertIs(result, kind)

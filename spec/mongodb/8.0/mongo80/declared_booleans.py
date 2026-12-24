@@ -3,6 +3,7 @@
 from dataclasses import replace
 
 from . import legacy_fields as legacy, storage_statistics
+from .idl_shapes import PUBLIC_FLAGS
 from .operator_trials import WIRE, failure
 from .option_pairs import malformed, monitored
 from .terms import Step, Undefined
@@ -12,8 +13,7 @@ SUITE = "declaration-booleans"
 PREFIX = "typed_bool_"
 WRONG = (None, Undefined(), "abc")
 RESUME = "$_requestResumeToken"
-FIND = ("allowDiskUse", "allowPartialResults", "awaitData", "noCursorTimeout",
-        "returnKey", "showRecordId", "singleBatch", "tailable")
+FIND = PUBLIC_FLAGS
 READS = {
     "find": (*FIND, "allowSpeculativeMajorityRead", "readOnce", "mirrored", RESUME),
     "aggregate": ("allowDiskUse", "isMapReduceCommand", "$_requestReshardingResumeToken", RESUME),
