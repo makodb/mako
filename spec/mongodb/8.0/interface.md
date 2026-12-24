@@ -9751,6 +9751,22 @@ put a requested collation in `opts` of
 `mongoc_collection_read_command_with_opts`. Require the same document
 on the started command and its absence for an inherited comparison.
 
+#### Typed catalog changes
+
+The [collMod transitions](mongo80/declared_changes.py) bind one
+namespace, read its state and request one malformed field. Require
+a positive command error and the original state. Then supply the
+valid value in an otherwise identical request and re-read the same
+state. Use a fresh namespace for each field and for its C counterpart.
+
+For a secondary index inspect visibility, TTL, unique preparation and
+conversion in both directions. A dry run leaves preparation intact.
+For collections inspect the validator and its policies, capped count,
+image settings, time-series window and expiry. Inspect the mixed-schema
+flag through the release catalog expression. For views read distinct
+rows from the original and changed source or pipeline and check the
+final definition. Each C failure must report the server's error code.
+
 #### Typed release fields in the catalog
 
 The [release catalog cases](mongo80/declared_catalog.py) specify

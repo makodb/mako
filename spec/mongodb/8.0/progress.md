@@ -10659,6 +10659,16 @@ MongoDB matched all 162 steps in 31 selected histories, including
 replica initialization. The downstream findings reader also verifies
 the source position and minimum time of early failpoint replies.
 
+**Atomic changes on typed collMod requests**
+(`7ad389f1324c31ad`, 10,943 histories, 4,119 rules, 2,152 documents).
+The 23 paired fields cover secondary indexes, validation policies,
+image capture, capped counts, views and time-series changes. Compare
+independent state before and after rejection and again after the
+valid request. The syntax ledger excludes the 21 designated negative
+inputs from its positive counts. The other two fields come from the
+release declaration. All 2,802 offline tests passed. MongoDB matched
+314 of 314 steps in 47 histories, including replica initialization.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

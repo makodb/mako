@@ -44,12 +44,11 @@ def lock_report():
     return History("storage_dump", tuple(steps))
 
 
-def mixed():
-    s = measurements.Series("mixed_flag")
-    s.create(measurements.META)
-    s.insert(measurements.batch_input())
-    bucket = "system.buckets." + s.name
-    key = "timeseriesBucketsMayHaveMixedSchemaData"
+MIXED = "timeseriesBucketsMayHaveMixedSchemaData"
+
+
+def mixed_query(bucket):
+    key = MIXED
     path = "$md.options.storageEngine.wiredTiger.configString"
     # The release helper consults the prior field only when the engine
     # setting is absent. Verify a real time series on every observation.
@@ -57,10 +56,18 @@ def mixed():
     current = {"$eq": [path, "app_metadata=(" + key + "=true)"]}
     value = {"$cond": [{"$eq": [{"$type": path}, "missing"]}, legacy, current]}
     project = {"_id": 0, "mixed": value, "time": "$md.options.timeseries.timeField"}
+    return {"aggregate": bucket, "pipeline": [{"$listCatalog": {}}, {"$project": project}], "cursor": {}}
+
+
+def mixed():
+    s = measurements.Series("mixed_flag")
+    s.create(measurements.META)
+    s.insert(measurements.batch_input())
+    bucket = "system.buckets." + s.name
     for enabled in (None, True, False):
         if enabled is not None:
-            s.step("stats.mixed", {"collMod": s.name, key: enabled}, ok())
-        query = {"aggregate": bucket, "pipeline": [{"$listCatalog": {}}, {"$project": project}], "cursor": {}}
+            s.step("stats.mixed", {"collMod": s.name, MIXED: enabled}, ok())
+        query = mixed_query(bucket)
         row = {"mixed": bool(enabled), "time": "time"}
         s.step("stats.mixed", query, measurements.batch("sensors." + bucket, [row]))
         s.catalog()

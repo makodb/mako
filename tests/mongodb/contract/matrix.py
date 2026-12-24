@@ -475,6 +475,8 @@ def markdown(report):
            f"Separate syntax checks cover {counts['syntaxWitnessed']} of {counts['syntaxInput']} selected "
            f"paths. Missing inputs account for {counts.get('syntaxOpen', 0)} paths. "
            f"Unresolved source readings account for {counts.get('syntaxUnresolved', 0)}. "
+           f"Among these paths, {counts.get('syntaxPathsWithRejection', 0)} also have a designated "
+           "type rejection. These rejections receive no positive occurrence credit. "
            "The counts include each command argument. Nested fields count "
            "separately. A matching input establishes its form only.")
     yield ""

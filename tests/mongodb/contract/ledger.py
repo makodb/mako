@@ -40,7 +40,7 @@ def alternate_inputs(name, slots, requests, totals):
     return checked
 
 
-def templates(requests, commands, totals, pages):
+def templates(requests, commands, totals, pages, negatives):
     reviewed = set()
     for source in sources.rows("syntax"):
         name = source["command"]
@@ -59,11 +59,25 @@ def templates(requests, commands, totals, pages):
                 items.append({**slot, "status": "unresolved", "occurrences": 0})
                 totals["syntaxUnresolved"] += 1
                 continue
-            values = [v for s in requests[name] for v in syntax.values(s.request, path)]
-            if not all(syntax.accepts(label, v) is True for v in values):
-                raise ValueError(f"{name}.{path} expected {label} at syntax line {slot['line']}")
-            totals["syntaxWitnessed" if values else "syntaxOpen"] += 1
-            items.append({**slot, "status": "witnessed" if values else "open", "occurrences": len(values)})
+            positive = invalid = 0
+            for index, step in enumerate(requests[name]):
+                checks = [syntax.accepts(label, v) for v in syntax.values(step.request, path)]
+                if step.invalid_type == path:
+                    if len(checks) != 1 or checks[0] is not False:
+                        raise ValueError(f"{name}.{path} requires one known syntax mismatch")
+                    negatives.remove((name, index, path))
+                    invalid += 1
+                elif any(result is not True for result in checks):
+                    raise ValueError(f"{name}.{path} expected {label} at syntax line {slot['line']}")
+                else:
+                    positive += len(checks)
+            totals["syntaxWitnessed" if positive else "syntaxOpen"] += 1
+            item = {**slot, "status": "witnessed" if positive else "open", "occurrences": positive}
+            if invalid:
+                item["invalidOccurrences"] = invalid
+                totals["syntaxInvalidOccurrences"] += invalid
+                totals["syntaxPathsWithRejection"] += 1
+            items.append(item)
         totals["syntaxReviewed" if items else "syntaxMissing"] += 1
         if name in syntax.OTHER:
             source = {**source, "alternate": alternate_inputs(name, source.get("alternate"), requests[name], totals)}
@@ -168,7 +182,7 @@ def options(plans, only=None):
                               **({"concernDefaults": command["concernDefaults"]} if not command["removed"] else {}),
                               "rawOperations": len(requests[name]),
                               "fields": records}
-    templates(requests, commands, totals, nonstandard)
+    templates(requests, commands, totals, nonstandard, negatives)
     if negatives:
         raise ValueError(f"unmatched invalid_type path {sorted(negatives)[0]}")
     if not set(fields.PARENTS).union(fields.OUTPUT) <= known_tables:
