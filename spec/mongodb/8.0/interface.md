@@ -10344,6 +10344,8 @@ database command. These predicates address the pinned release.
   priority at strengths one and two without a separate case level.
   Require an error message, an empty filtered catalog and a successful
   create with the same name. Check the new collection's effective values.
+  Keep each known field present when correcting a type, using the
+  corresponding default for US English.
 * Accept US English defaults, explicit options, strengths one through
   five, separate case levels and reversed secondary comparisons. Treat
   int32, int64 and double one as the same strength in stored metadata
@@ -11050,7 +11052,9 @@ document in collection options, nested index defaults and an explicit
 per-index declaration. Repeating the same creation leaves a stored
 document intact. Verify visibility after a flush and restart. Reject a
 scalar in place of the engine document or the default storageEngine
-document. A failed index build must leave exactly the identifier index.
+document. For invalid nested defaults, read an empty catalog,
+then create the same collection using the documented compressor and
+verify the stored option. A failed index build must leave exactly the identifier index.
 Under [strict Stable API V1](https://www.mongodb.com/docs/v8.0/reference/command/create/)
 either collection option fails before the namespace becomes visible.
 
@@ -11473,6 +11477,10 @@ The [declaration cases](mongo80/catalog_declarations.py) verify both
 command replies and persisted index definitions. For an ordinary
 primary index accept v1 or v2, use v2 by default and canonicalize a
 supplied name. Check invalid combinations leave a reusable namespace.
+After rejecting a scalar primary index or a nonnumeric flags value,
+correct just that field. Check the primary index again. With no
+pending drops compare the list with the flag disabled to requests
+using invalid values and otherwise identical options.
 On this release a collection outside `local` cannot opt out of the
 primary index. Follow the
 [standalone example](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/index/index9.js#L10-L26)
@@ -12284,6 +12292,9 @@ Send `{analyzeShardKey: "db.collection", key: {f: 1}, ...options, $db: "admin"}`
 The command accepts top-level boolean `keyCharacteristics` and
 `readWriteDistribution` (both default true), an optional positive
 `sampleSize` or a `sampleRate` in (0, 1] and a `$readPreference`.
+After a string characteristics flag, string rate or zero sample
+size, read back every document and fix just that option. Verify
+the complete population and repeat the readback.
 An explicit primary preference and the direct C driver's
 primaryPreferred event are separate checks. A successful simple
 command returns the same typed metrics. Never count the C event
@@ -12855,7 +12866,9 @@ unlimited read afterwards.
 The [storage cases](mongo80/storage_statistics.py) select numeric
 WiredTiger statistics, retaining cache counters while suppressing the
 creation string and metadata. Verify totals for both verbosity choices
-and waiting policies with no competing lock. Exercise the lock dump
+and waiting policies with no competing lock. Reject a bad validation
+level before repeating the same request with strict validation.
+Exercise the lock dump
 switch as a command option only. On a time series, inspect the mixed
 schema flag through the internal bucket catalog before enabling it,
 with it enabled and after clearing it. Read the logical measurements and

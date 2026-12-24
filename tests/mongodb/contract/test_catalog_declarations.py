@@ -8,6 +8,13 @@ from mongo80.terms import Long, Violation, check
 
 
 class CatalogDeclarations(unittest.TestCase):
+    def test_zero_flags_and_primary_definition_replace_only_the_bad_value(self):
+        for label, path, value in (("scalar", "idIndex", d.PRIMARY), ("flags", "flags", 0)):
+            plan = next(p for p in d.histories() if p.name == "decl_reject_" + label)
+            bad, absent, control = plan.steps[:3]
+            self.assertEqual(absent.expect.fields["cursor"].fields["firstBatch"], [])
+            self.assertEqual(control.request, {**bad.request, path: value})
+
     def test_deprecated_flag_is_not_a_catalog_setting(self):
         create, catalog, _ = d.no_flags().steps
         self.assertEqual(create.request["flags"], 0)

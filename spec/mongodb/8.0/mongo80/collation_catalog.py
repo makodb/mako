@@ -78,7 +78,10 @@ def plans(side):
         c = Catalog("icu_" + side + "_reject_" + label)
         c.add(rule, {"create": NAME, "collation": mode}, failure(code))
         c.metadata(exists=False)
-        c.create("locale_us", collation=en())
+        # Keep the rejected field present when a named default can
+        # replace its value without changing the English catalog.
+        control = en(**{k: ENGLISH[k] for k in mode if k in ENGLISH and k != "locale"})
+        c.create("locale_us", collation=control)
         c.metadata(options=Contains({"collation": ENGLISH}))
         yield c.finish()
     for label, mode in accepted():

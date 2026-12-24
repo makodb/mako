@@ -292,7 +292,7 @@ class MatrixTests(unittest.TestCase):
         row = self.data["commands"]["analyzeShardKey"]
         self.assertEqual(row["helperCalls"], {"replica": 9, "standalone": 1})
         self.assertEqual(self.report["generated"]["shellCalls"], 10)
-        self.assertEqual(row["wire"], {"replica": 32, "router": 1, "two-shards": 25, "standalone": 1})
+        self.assertEqual(row["wire"], {"replica": 35, "router": 1, "two-shards": 25, "standalone": 1})
         declarations = [s for p in contract.compile_plans("declaration-queries") for s in p.steps
                         if s.command == "analyzeShardKey"]
         self.assertEqual([matrix.outcome(s.expect) for s in declarations if "api" not in s.request],

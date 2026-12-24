@@ -21,6 +21,9 @@ def details(label, options):
             engine.update(creationString=Kind.NONEMPTY, metadata=Kind.DOCUMENT)
             hidden = ()
         reply = replace(step.expect, fields={**step.expect.fields, "wiredTiger": Contains(engine, hidden)})
+        if fields.get("validationLevel") == "strict":
+            bad = {**step.request, **fields, "validationLevel": "invalid"}
+            m.steps.insert(-1, Step(("wire.frame", "wire.body", "stats.invalid"), bad, REJECT))
         m.steps[-1] = replace(step, request={**step.request, **fields}, expect=reply,
                               rules=(*step.rules, "stats.detail"))
     return m.finish()

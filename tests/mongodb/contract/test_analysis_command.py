@@ -3,6 +3,7 @@ from dataclasses import replace
 import unittest
 
 import contract
+import option_evidence
 from mongo80 import analysis_command as model, shard_analysis
 from mongo80.terms import Long, Step, Violation, check
 
@@ -33,6 +34,16 @@ class AnalyzeCommand(unittest.TestCase):
                 self.assertEqual(next(iter(request)), "analyzeShardKey")
                 self.assertEqual(len(request["key"]), 1)
                 self.assertFalse({"opts", "shardKey"}.intersection(request))
+
+    def test_correct_only_one_input_before_measuring_the_population(self):
+        for label, path in (("bad_bool", "keyCharacteristics"), ("bad_rate", "sampleRate"),
+                            ("zero_size", "sampleSize")):
+            bad, before, valid, after = self.cases["analyze_wire_" + label].steps[-4:]
+            self.assertTrue(option_evidence.only_change(bad.request, valid.request, path))
+            self.assertTrue(set(model.OUTPUT) <= set(bad.expect.absent))
+            self.assertIn("keyCharacteristics", valid.expect.fields)
+            self.assertEqual(before.request, after.request)
+            self.assertEqual(before.expect, after.expect)
 
     def test_complete_population_and_widths_are_required(self):
         step = self.cases["analyze_wire_repeated"].steps[2]

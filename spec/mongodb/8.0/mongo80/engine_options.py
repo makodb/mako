@@ -112,6 +112,9 @@ def histories(vector):
         s = Options("bad_" + name)
         s.create(options)
         s.list()
+        if name in ("default", "nested"):
+            s.create({"indexOptionDefaults": engine})
+            s.list()
         yield s.m.finish()
     s = Options("bad_index")
     s.create(engine)

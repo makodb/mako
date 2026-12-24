@@ -26,7 +26,9 @@ class LocaleGrammar(unittest.TestCase):
             self.assertEqual([s.command for s in plan.steps], ["create", "listCollections"] * 2)
             self.assertEqual(first.request["create"], valid.request["create"])
             self.assertEqual(probe.request, created.request)
-            self.assertEqual(valid.request["collation"], c.en())
+            spec = valid.request["collation"]
+            self.assertEqual(set(spec), {"locale"} | (set(first.request["collation"]) & set(c.ENGLISH)))
+            self.assertEqual({**c.ENGLISH, **spec}, c.ENGLISH)
             new = created.expect.fields["cursor"].fields["firstBatch"]
             previous = probe.expect.fields["cursor"].fields["firstBatch"]
             row = {"type": "collection", "name": c.NAME, "options": {"collation": c.ENGLISH}}

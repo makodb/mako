@@ -38,6 +38,13 @@ class EngineTests(TestCase):
             invalid, = [s for s in plan.steps if "engine.invalid" in s.rules]
             with self.assertRaises(Violation):
                 check(invalid.expect, {"ok": 1}, {})
+            if plan.name in ("engine_bad_default", "engine_bad_nested"):
+                wrong, absent, control, created = plan.steps
+                self.assertEqual(absent.expect.fields["cursor"].fields["firstBatch"], [])
+                opts = self.vector["indexOptions"]
+                self.assertEqual(control.request, {**wrong.request, "indexOptionDefaults": opts})
+                entry, = created.expect.fields["cursor"].fields["firstBatch"]
+                self.assertEqual(entry.fields["options"].fields, {"indexOptionDefaults": opts})
 
     def test_recovery_preserves_both_levels(self):
         cases = engine.lifecycle(self.vector, True).steps

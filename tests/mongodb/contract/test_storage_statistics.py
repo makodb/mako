@@ -5,6 +5,14 @@ from mongo80.terms import Long, Violation, check
 
 
 class StorageStatistics(unittest.TestCase):
+    def test_strict_statistics_change_only_validation_level(self):
+        plan = next(p for p in stats.histories() if p.name == "statistics_details_strict")
+        bad, good = [s for s in plan.steps if "validationLevel" in s.request]
+        self.assertIs(bad.expect, stats.REJECT)
+        self.assertEqual(bad.request, {**good.request, "validationLevel": "invalid"})
+        self.assertEqual(good.request["validationLevel"], "strict")
+        self.assertIn("wiredTiger", good.expect.fields)
+
     def test_limits_include_the_crossing_record_and_require_named_counts(self):
         limits = {"records": (192, 2), "bytes": (64, 1), "equal": (192, 2), "unlimited": (384, 3),
                   "both": (64, 1)}

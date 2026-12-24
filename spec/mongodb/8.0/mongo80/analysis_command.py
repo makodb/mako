@@ -86,6 +86,12 @@ def histories():
         step = command(m.database + "." + m.collection, field, rows, rejection=rejection, error=code, **options)
         m.steps.append(step)
         readback(m)
+        corrections = {"bad_bool": {"keyCharacteristics": True}, "bad_rate": {"sampleRate": 1.0},
+                       "zero_size": {"sampleSize": Long(len(rows))}}
+        if label in corrections:
+            fixed = {**options, **corrections[label]}
+            m.steps.append(command(m.database + "." + m.collection, field, rows, **fixed))
+            readback(m)
         yield m.finish()
 
     m = Model("analyze_wire_namespace", "items", "catalog_analysis_wire_namespace", profile="replica")

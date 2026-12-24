@@ -53,7 +53,13 @@ def reject(label, code=None, **fields):
     c = Catalog("reject_" + label)
     c.add("invalid", {"create": NAME, **fields}, fail(code) if code else INVALID)
     c.metadata(exists=False)
-    c.create("base")
+    if label == "scalar":
+        c.create("primary", idIndex=PRIMARY)
+    elif label == "flags":
+        c.create("flags", flags=0)
+        c.metadata(options=Contains({}, ("flags", "temp")), idIndex=index())
+    else:
+        c.create("base")
     c.indexes([index()])
     return c.finish()
 
@@ -149,6 +155,7 @@ def pages():
               cursor(rows, ns))
     for flag in ("yes", {}):
         c.add("pages", {**listing, "includePendingDrops": flag}, fail(14))
+    c.add("pages", {**listing, "includePendingDrops": False}, cursor(rows, ns))
     for size in (-1, "bad"):
         c.add("pages", {**listing, "cursor": {"batchSize": size}}, INVALID)
     c.add("pages", {**listing, "cursor": {"batchSize": 0}},

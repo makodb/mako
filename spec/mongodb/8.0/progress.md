@@ -10971,6 +10971,15 @@ offline tests passed. The three MongoDB selections matched 365 of 370
 primary steps and five of fifteen independent checks. The five known
 metadata discrepancies remained. No step lacked a verdict.
 
+**Catalog definitions, storage and sampling controls**
+(`6f6751e223dfbda3`, 11,473 histories, 4,213 rules, 2,154 documents).
+Retain named collation options while correcting them. Check the same
+namespace after rejected primary index, flags or storage defaults.
+Vary one field in catalog listings, statistics and shard key sampling.
+All 2,895 offline tests passed. All 1,114 MongoDB steps matched in
+catalog-declarations, collation-catalog, storage-statistics, engine-options
+and shard-analysis-command.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
