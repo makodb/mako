@@ -122,6 +122,38 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "date.input_year_equivalent": {
+      "kind": "interpretation",
+      "related": [
+        "date.input_year_controls",
+        "date.layout_error"
+      ],
+      "reason": "The table prescribes four year digits. The release rejects 201 alone under %Y, which also omits the month and day. The release accepts unpadded fields for %G and %m. Extending this to %Y is a diagnostic inference only."
+    },
+    "client.input_year_equivalent": {
+      "kind": "driver",
+      "related": [
+        "client.input_year_controls",
+        "date.input_year_equivalent"
+      ],
+      "reason": "Check the corresponding server interpretation through the monitored C aggregate. Require identical request events, controls and row order on the two readings."
+    },
+    "date.input_zone_equivalent": {
+      "kind": "interpretation",
+      "related": [
+        "date.input_zone_controls",
+        "date.double_zone"
+      ],
+      "reason": "The manual bars a time zone with a Z suffix. The release rejection uses a nonzero regional offset. Treating a second UTC indication as equivalent to UTC alone is a separate inference. Each prediction includes both controls."
+    },
+    "client.input_zone_equivalent": {
+      "kind": "driver",
+      "related": [
+        "client.input_zone_controls",
+        "date.input_zone_equivalent"
+      ],
+      "reason": "Check the corresponding server interpretation through the monitored C aggregate. Require identical request events, controls and row order on the two readings."
+    },
     "calendar.signed_seconds": {
       "kind": "release",
       "related": [

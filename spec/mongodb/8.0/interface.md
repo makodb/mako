@@ -6456,6 +6456,24 @@ check the release test's year-only inputs `201` and `20i7` under `%Y`.
 Use a separate width test with the complete dates `0201-07-04` and
 `201-07-04`. Only the padded year satisfies the table's four digits.
 
+The [calendar input controls](mongo80/calendar_input.py) place
+the year first, between the month and day, or last. Use twelve
+years with one to four digits. Alongside the direct answer check
+the padded date, the same digits as an ISO week year and a date
+missing its day. The [release cases](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/expressions/date_from_string.js#L521-L559)
+permit a short month and a short ISO year. Extending this to
+calendar years is a separate prediction for complete dates.
+
+The [timezone rule](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/dateFromString/)
+prohibits a timezone option on text ending in `Z`. Require the
+conversion fallback for that combination. Verify the date with
+each indication in isolation. Compare the three zero-offset names
+and both signs in three numeric formats with an inference that an
+equivalent explicit offset preserves the instant. Include nonzero
+offsets as controls. Only zero offsets have a second prediction.
+On both the raw and monitored C requests, keep the fallback value,
+instant and adjusted local time distinct. Read back all inputs.
+
 The [ordinal unit test](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/query/datetime/date_time_support_test.cpp#L1042-L1051)
 and [aggregation test](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/aggregation/expressions/date_from_string.js#L553-L560)
 use January 1 plus `j` days for input `%j`. The manual lists the day

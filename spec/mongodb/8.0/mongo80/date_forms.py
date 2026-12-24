@@ -144,7 +144,9 @@ def input_date(arg, evaluate, rules):
     try:
         return parse(text, fmt, zone, rules)
     except ExpressionFailure as error:
-        if "onError" not in arg or not (error.code == 241 or str(error) == "date.parse"):
+        # The manual specifies a parse fallback even when the source
+        # does not fix an error code for the redundant time zone.
+        if "onError" not in arg or not (error.code == 241 or str(error) in ("date.parse", "date.double_zone")):
             raise
         rules.add("date.input_fallback")
         if type(fmt) is str and fmt.endswith((" %w", " %U")):

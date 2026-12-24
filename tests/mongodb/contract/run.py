@@ -296,6 +296,9 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
     if {declared_shared.METADATA, declared_shared.VERSION, declared_shared.PARTICIPANT}.intersection(step.rules):
         return declared_shared.independent(plan, index)
     base = plan.name.removeprefix("aggregate-").removeprefix("driver-")
+    if base.startswith("calendar_input_"):
+        from mongo80 import calendar_input
+        return calendar_input.independent(plan, index)
     if base.startswith("arithmetic_plan_"):
         from mongo80 import arithmetic_plans
         return arithmetic_plans.independent(plan, index)

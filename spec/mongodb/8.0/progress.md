@@ -11336,6 +11336,19 @@ infinity and twelve error code differences for a remainder with
 decimal promotion. All settings and final reads passed. Every
 position has a verdict.
 
+**Calendar field width and repeated time zones**
+(`0934004e1da8f015`, 12,098 histories, 4,330 rules, 2,166 documents).
+All 2,976 offline tests passed. MongoDB gave 68/90 in
+`calendar-input`. Of 24 independent comparisons, 20 matched.
+All six year comparisons matched unpadded input with a complete
+month and day. UTC and the six signed zero spellings preserved
+the instant. GMT used the primary fallback. With Z as the option
+both predictions failed, including a command error on the wire.
+All nonzero offset controls and final reads passed. In the earlier
+suites `date-input` gave 57/63 with six Sunday field differences
+and `date-forms` gave 82/84 with both signed ObjectId checks
+matching. Every step received a verdict.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
