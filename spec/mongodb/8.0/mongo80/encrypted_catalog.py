@@ -137,6 +137,11 @@ def compact(label, *, token=INERT, factor=None, information=False, accepted=True
     c.add("compact" if accepted else "deny", request, ok(stats=statistics()) if accepted else REJECT)
     c.inspect(opts)
     c.empty(interrupted=interrupted)
+    if not accepted and factor is not None:
+        retry = {**request, "anchorPaddingFactor": 0.0 if factor < 0 else 1.0}
+        c.add("compact", retry, ok(stats=statistics()))
+        c.inspect(opts)
+        c.empty()
     if interrupted:
         retry = {COMPACT: RECORDS, "compactionTokens": {"private": INERT}}
         c.add("resume", retry, ok(stats=statistics()))

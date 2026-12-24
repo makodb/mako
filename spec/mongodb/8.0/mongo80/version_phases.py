@@ -54,4 +54,10 @@ def histories():
                            review=SourceReview("phases.scope", expected))
         else:
             step = routing.admin("phases.input", request, expected)
-        yield History("phases_" + name, (state(shard=False), step, state(shard=False)), "replica")
+        steps = [state(shard=False), step, state(shard=False)]
+        if name == "unsharded_start":
+            for field, value, code in (("phase", "commit", 2), ("phase", 1, 14),
+                                       ("changeTimestamp", 1, 14), ("fromConfigServer", {}, 14)):
+                steps.append(routing.admin("phases.input", {**request, field: value}, fail(code)))
+                steps.append(state(shard=False))
+        yield History("phases_" + name, tuple(steps), "replica")

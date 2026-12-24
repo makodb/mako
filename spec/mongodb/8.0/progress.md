@@ -10990,6 +10990,15 @@ All 2,896 offline tests and 556 MongoDB steps passed across
 split-aggregates, scan-resume, declaration-hello, declaration-queries
 and external-pipes.
 
+**Feature compatibility, bucket limits and empty compaction**
+(`ac12a2a5fdb6453c`, 11,477 histories, 4,213 rules, 2,154 documents).
+Reject one malformed field on an otherwise complete confirmed start
+request targeting 8.0. Vary each bucket limit separately. Correct only
+the padding factor on an empty state and verify the owner again.
+All 2,899 offline tests and 689 primary MongoDB steps passed across
+version-phases, shard-fields and encrypted-catalog. All three competing
+shard-only predictions differed on the ordinary replica set.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

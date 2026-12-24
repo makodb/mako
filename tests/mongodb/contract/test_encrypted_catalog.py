@@ -145,11 +145,21 @@ class EncryptedDeclarations(unittest.TestCase):
             def owner(s):
                 return s.expect.fields["cursor"].fields["firstBatch"][0].fields["info"].fields["uuid"]
             self.assertIsInstance(owner(a), qe.Bind)
-            self.assertEqual(len(rest), 2 if h.name == "qe_compact_bad_type" else 1)
+            repeated = h.name in ("qe_compact_bad_type", "qe_compact_below", "qe_compact_above")
+            self.assertEqual(len(rest), 2 if repeated else 1)
             for b in rest:
                 self.assertIsInstance(owner(b), qe.Ref)
                 self.assertEqual(owner(a).name, owner(b).name)
             self.assertEqual(h.steps[-1].request["filter"]["name"], qe.ECOC + ".compact")
+
+    def test_padding_retry_changes_only_the_factor(self):
+        for invalid, bound in ((-0.01, 0.0), (1.01, 1.0)):
+            plan = qe.compact("padding", factor=invalid, accepted=False)
+            bad, good = [s for s in plan.steps if s.command == qe.COMPACT]
+            self.assertIn("qe.deny", bad.rules)
+            self.assertEqual(bad.request["anchorPaddingFactor"], invalid)
+            self.assertEqual({**bad.request, "anchorPaddingFactor": bound}, good.request)
+            check(good.expect, {"ok": 1, "stats": qe.statistics()}, {})
 
     def test_failed_compaction_keeps_the_original_queue_until_retry(self):
         plan = qe.compact("bad_type", token="invalid", accepted=False)

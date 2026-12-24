@@ -11213,6 +11213,12 @@ the shard key index and the default compound index. Use timestamps to
 read both measurements sharing one public identifier. The C driver also
 issues the new collection sequence through the router.
 
+For [custom buckets](mongo80/shard_fields.py), begin with equal one-hour
+limits. Set each limit separately to zero or to one second over a year.
+These also make the limits unequal. Require rejection and an empty
+catalog after each attempt, then create with the original pair, check
+the indexes and read back both measurements.
+
 Reject a missing supporting index on a populated collection. Reject
 the identifier, an ordinary reading, hashed time and time before
 another key. Time as the final ranged key is deprecated in 8.0.
@@ -11717,7 +11723,9 @@ and the 2.6.1 absence check. It does not prescribe a server error number.
 Use empty clustered state collections, a supporting index and inert
 binary input to exercise compaction. Require zero counters and no
 temporary collection on success. Check both padding boundaries, a
-missing entry and out-of-range values. For a nonbinary value, the
+missing entry and out-of-range values. After each invalid factor check
+the catalog and empty state, change just the factor to the nearest
+boundary and check the counters and empty state again. For a nonbinary value, the
 [coordinator phases](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/s/compact_structured_encryption_data_coordinator.idl#L39-L46)
 allow a rename before the failure. Check this ordering on the pinned
 release by binding the original queue UUID. Require that UUID under
@@ -12099,6 +12107,13 @@ Require [confirmation](https://www.mongodb.com/docs/v8.0/reference/command/setFe
 on admin, with separate negative cases for omitted and false values.
 Exercise the option for a bounded wait on the primary. The schedule
 contains no upgrade, downgrade or target other than 8.0.
+
+The [coordinated phase checks](mongo80/version_phases.py) issue the three
+phases with a shared timestamp on an initialized shard. On a separate
+replica set, score the confirmed no-op and the declared shard scope
+independently. Keep the complete start request while substituting an
+unknown phase or a wrong type for one coordination field. Require a
+stable version without a pending transition after every request.
 
 For [outgoing connection cleanup](https://www.mongodb.com/docs/v8.0/reference/command/dropConnections/),
 use only the private listener or an incomplete localhost name.

@@ -39,6 +39,16 @@ class ShardFields(unittest.TestCase):
             self.assertEqual(lookup.request["filter"], {"uuid": sf.CURRENT})
             self.assertEqual(lookup.expect.fields["cursor"].fields["firstBatch"], [{"shard": "config"}])
 
+    def test_bucket_limits_are_changed_separately_before_creation(self):
+        plan = sf.series_case("custom", sf.measurements.CUSTOM)
+        *rejected, control = [s for s in plan.steps if s.command == "shardCollection"]
+        fields = control.request["timeseries"]
+        self.assertEqual([s.request for s in rejected], [
+            {**control.request, "timeseries": {**fields, k: v}}
+            for k in sf.measurements.CUSTOM for v in (0, 31536001)])
+        for read in plan.steps[1:8:2]:
+            self.assertEqual(read.expect.fields["cursor"].fields["firstBatch"], [])
+
     def test_invalid_bucket_never_leaves_a_measurement_namespace(self):
         plan = sf.series_case("test", {"bucketRoundingSeconds": 1})
         rejected, verify = plan.steps

@@ -32,6 +32,14 @@ class VersionPhases(unittest.TestCase):
             with self.assertRaises(Violation):
                 check(step.expect, {"ok": 0, "code": 2, "errmsg": "bad phase"}, {})
 
+    def test_start_controls_retain_the_other_phase_fields_and_confirm(self):
+        plan, = (p for p in fp.histories() if p.name == "phases_unsharded_start")
+        control, *bad = plan.steps[1::2]
+        self.assertEqual([s.request for s in bad], [
+            {**control.request, k: value} for k, value in
+            (("phase", "commit"), ("phase", 1), ("changeTimestamp", 1), ("fromConfigServer", {}))])
+        self.assertEqual(plan.steps[::2], (fp.state(shard=False),) * 6)
+
     def test_pending_or_old_version_is_not_stable(self):
         for extra in ({"version": "7.0"}, {"targetVersion": "8.0"}, {"previousVersion": "8.0"}):
             with self.assertRaises(Violation):

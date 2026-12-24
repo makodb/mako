@@ -140,6 +140,13 @@ def series_case(label, custom):
     opts = {"timeField": "timestamp", "metaField": "metadata", **custom}
     key = {"metadata.sensorId": 1}
     if measurements.valid({"timeseries": opts}):
+        if custom == measurements.CUSTOM:
+            for field in measurements.CUSTOM:
+                for value in (0, 31536001):
+                    request = {"shardCollection": s.namespace, "key": key,
+                               "timeseries": {**opts, field: value}}
+                    s.steps.append(admin("keys.invalid_bucket", request, fail()))
+                    s.catalog()
         s.shard(key, opts)
         step = s.steps[-1]
         s.steps[-1] = replace(step, rules=(*step.rules, "keys.bucket"))
