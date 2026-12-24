@@ -2072,6 +2072,9 @@ def isolated():
                 if (path.name == "numeric_order.py" and node.module == "decimal"
                         and [a.name for a in node.names] == ["Decimal"]):
                     continue
+                if (path.name == "conversions.py" and node.module == "decimal"
+                        and [a.name for a in node.names] == ["Decimal", "Inexact", "Underflow"]):
+                    continue
                 if (path.name == "numeric.py" and node.module == "decimal"
                         and [a.name for a in node.names] == ["Decimal", "ROUND_CEILING", "ROUND_DOWN", "ROUND_FLOOR"]):
                     continue

@@ -10180,6 +10180,25 @@ The other field, outcome and cleanup predicates passed before a
 difference was attributed. Three failures in the wider metadata
 programs remain independent of the mapped published handshake case.
 
+**Finite precision and conversion failures**
+(`88475b20f3baa138`, 9,686 histories, 3,922 rules and 2,126 source documents).
+
+Model one-step rounding to normal binary64 from integer, date and
+decimal ratios, fifteen-digit decimal conversion of finite nonzero
+doubles and the range and syntax checks for bounded exponent text.
+The release's two examples of precision loss both discard a low digit.
+Compare nearest-even and toward-zero interpretations independently
+for positive and negative ties, digits above halfway and carries.
+
+All 2,628 offline tests passed. MongoDB 8.0.38 matched 236/248 conversion
+steps. The 12 differences all concern discarded decimal text digits.
+The same responses matched all 12 toward-zero predictions, including
+the named, numeric and shorthand targets. Four double-to-int range
+checks and two special text checks still differed. All final reads passed. The
+operator selection matched 9,314/9,320 steps, including all 28 new
+paired constraints on both paths. Six prior date checks differed, as
+did four independent comparisons. No step remained unchecked.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

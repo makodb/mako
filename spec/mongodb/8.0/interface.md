@@ -5741,14 +5741,53 @@ exercise the nearest doubles outside both endpoints. Verify code 241
 and explicit fallback values. Apply the manual's truncation-first
 reading independently to these inputs. Integer text requires a
 base-ten integer, so a trailing decimal point and fraction fail.
-Require an exact binary value for a successful conversion to double.
-For decimal output preserve input precision and isolate the manual's
-[worked double example](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/toDecimal/).
 Numeric zeros become false. Strings, including empty strings and
 `"false"`, and empty arrays or documents become true. ObjectId text
 uses exactly 24 hexadecimal digits. Date-to-number conversion uses
-milliseconds. More general floating-point rounding and unlisted text
-grammars remain open.
+milliseconds.
+
+#### Finite floating point conversions
+
+Convert BSON integers and date milliseconds to an exact signed
+integer. For Decimal128 and decimal text, retain the coefficient
+and power of ten as a ratio. For a normal binary64 result, choose
+the exponent by comparing the ratio with powers of two. Divide at
+the unit of the last place and compare twice the remainder with
+the divisor. Round up if larger or if equal with an odd quotient.
+Check for a carry into the next exponent. The [release examples](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/pipeline/expression_convert_test.cpp#L1396-L1475)
+cover lossy conversion, both overflow signs and dates. Check the
+type even when rounding yields an integer.
+
+For conversion to Decimal128, preserve existing decimal bits.
+Represent integral inputs exactly. Round finite nonzero doubles
+to fifteen decimal digits from the stored fraction, including
+trailing zeros. The [manual example](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/toDecimal/)
+and [release decimal tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/platform/decimal128_test.cpp#L127-L205)
+anchor this release profile. Compare the decimal sign, coefficient
+and exponent. For decimal text retain the input exponent where
+representable. [Aggregation](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/pipeline/expression_convert_test.cpp#L3100-L3165)
+accepts inexact decimal text. Both published examples discard a
+low final digit. For 35 significant digits compare two extensions
+from the [release rounding tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/platform/decimal128_test.cpp#L1218-L1309).
+Predict nearest with ties to even and separately truncate toward
+zero. Test the two signs independently. Use below-half and even-tie
+controls, an odd tie, a digit above half and a carry. Score all
+three target spellings on each wire reply and each C cursor.
+The applicable mode is an inference in both readings.
+The [driver constructor](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/bson-decimal128/decimal128.md#L56-L99)
+requires exact string conversion.
+
+For both floating point targets use a complete ASCII significand
+with one or more digits, an optional sign, at most one point and
+an optional `e` or `E` with signed or unsigned exponent digits.
+Limit this domain to 96 bytes and absolute exponent at most 9999.
+The [paired cases](mongo80/conversion_cases.py) check malformed
+text, overflow and underflow, with ConversionFailure (241) or
+the selected fallback. Accept exact decimal subnormal text through
+`1E-6176`. Reject inexact decimal underflow and nonzero text below
+half the minimum binary64 subnormal. Leave the remaining binary64
+subnormal boundary, Decimal128 to double underflow, double zero to
+decimal quantum and unlisted special spellings open.
 
 #### Infinity and NaN
 

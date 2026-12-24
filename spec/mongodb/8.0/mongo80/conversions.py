@@ -1,8 +1,9 @@
 """Source-directed conversions. An unmodeled case must bypass onError."""
 
-from math import isfinite, isnan
+from decimal import Decimal, Inexact, Underflow
+from math import isfinite, isnan, ldexp
 
-from . import binary_conversion as binary, calendar, decimal128
+from . import arithmetic, binary_conversion as binary, calendar, decimal128
 from .query import fields
 from .terms import Binary, Decimal128, Long, Millis, ObjectId, Regex, Timestamp, require
 
@@ -63,28 +64,71 @@ def integer(n, width, rules):
     return Long(n) if width == 64 else int(n)
 
 
-def as_double(n):
+class FloatingFailure(InvalidConversion):
+    """ConversionFailure on a malformed or unrepresentable finite numeric input."""
+
+
+def unsigned(text):
+    return text[1:] if text[:1] in ("+", "-") else text
+
+
+def decimal_text(text, rules):
+    require(text.isascii() and len(text) <= 96, "bounded ASCII decimal text")
+    significand, marker, exponent = unsigned(text).lower().partition("e")
+    if (not significand.replace(".", "", 1).isdigit()
+            or marker and not unsigned(exponent).isdigit()):
+        require("nan" not in text.lower() and "inf" not in text.lower(), "unknown special spelling")
+        rules.add("convert.floating_syntax")
+        raise FloatingFailure()
+    if marker:
+        require(abs(int(exponent)) <= 9999, "bounded decimal exponent")
+    rules.add("convert.floating_text")
+    return Decimal(text)
+
+
+def binary64(top, bottom, rules, *, text=False, negative_zero=False):
+    """Round one exact ratio at the 53rd binary digit without a floating point intermediate."""
+    if not top:
+        return -0.0 if negative_zero else 0.0
+    sign, top = (-1 if top < 0 else 1), abs(top)
+    order = top.bit_length() - bottom.bit_length()
+    if (top << max(0, -order)) < (bottom << max(0, order)):
+        order -= 1
+    if order < -1022:
+        require(text and order < -1075, "subnormal boundary or decimal underflow")
+        rules.add("convert.double_range")
+        raise FloatingFailure()
+    if order > 1023:
+        rules.add("convert.double_range")
+        raise FloatingFailure()
+    shift = order - 52
+    divisor = bottom << max(0, shift)
+    bits, remainder = divmod(top << max(0, -shift), divisor)
+    if remainder:
+        rules.add("convert.round_binary")
+        if 2 * remainder > divisor or 2 * remainder == divisor and bits % 2:
+            bits += 1
+    if order == 1023 and bits == 1 << 53:
+        rules.add("convert.double_range")
+        raise FloatingFailure()
+    return ldexp(sign * bits, shift)
+
+
+def as_double(n, rules):
     if type(n) is float:
         return n
     if type(n) is str:
-        plain_string(n)
-        require(len(n) <= 34, "short decimal text")
-        n = decimal128.parse(n)
+        value = decimal_text(n, rules)
+        return binary64(*value.as_integer_ratio(), rules, text=True, negative_zero=value.is_signed())
     if type(n) is Decimal128:
-        top, bottom = decimal_ratio(n)
-        require(abs(top) <= 2**53 * bottom and (not top or abs(top) * 2**53 >= bottom),
-                "bounded decimal magnitude")
-        result = top / bottom
-        numerator, denominator = result.as_integer_ratio()
-        require(numerator * bottom == top * denominator, "exact binary result")
-        return result
+        return binary64(*decimal_ratio(n), rules, negative_zero=bool(n.bits & decimal128.SIGN))
     if type(n) is Millis:
         n = n.value
-    require(type(n) in (int, Long, bool) and abs(n) <= 2**53, "exact integral double")
-    return float(n)
+    require(type(n) in (int, Long, bool) and -(2**63) <= n < 2**63, "integral BSON value")
+    return binary64(int(n), 1, rules)
 
 
-def as_decimal(n):
+def as_decimal(n, rules):
     if type(n) is Decimal128:
         return n
     if type(n) is Millis:
@@ -92,12 +136,18 @@ def as_decimal(n):
     if type(n) in (int, Long, bool):
         return decimal128.parse(str(int(n)))
     if type(n) is float:
-        require(n == 2.5, "precision from the manual's worked example")
-        return decimal128.parse("2.50000000000000")
-    require(type(n) is str, "plain decimal input")
-    plain_string(n)
-    require(len(n.lstrip("-").replace(".", "").lstrip("0")) <= 34, "at most 34 significant digits")
-    return decimal128.parse(n)
+        require(n != 0, "nonzero double for exact decimal quantum")
+        rules.add("convert.promote_double")
+        return arithmetic.encode(arithmetic.decimal(n))
+    require(type(n) is str, "decimal text")
+    ctx = arithmetic.context()
+    rounded = ctx.create_decimal(decimal_text(n, rules))
+    if not rounded.is_finite() or ctx.flags[Underflow]:
+        rules.add("convert.decimal_range")
+        raise FloatingFailure()
+    if ctx.flags[Inexact]:
+        rules.add("convert.round_decimal")
+    return arithmetic.encode(rounded)
 
 
 def as_string(n):
@@ -160,7 +210,7 @@ def cast(n, target, rules):
     if nonfinite(n):
         return special(n, target, rules)
     if (type(n) is str and n.isascii() and target in ("double", "decimal")
-            and (n[1:] if n[:1] in ("+", "-") else n).lower() in ("inf", "infinity", "nan")):
+            and unsigned(n).lower() in ("inf", "infinity", "nan")):
         return special_text(n, target, rules)
     if target == "bool":
         if type(n) is Decimal128:
@@ -172,9 +222,9 @@ def cast(n, target, rules):
     if target in ("int", "long"):
         return integer(n, 32 if target == "int" else 64, rules)
     if target == "double":
-        return as_double(n)
+        return as_double(n, rules)
     if target == "decimal":
-        return as_decimal(n)
+        return as_decimal(n, rules)
     if target == "date":
         if type(n) in (Long, float, Decimal128):
             return Millis(int(integer(n, 64, rules)))
@@ -252,7 +302,7 @@ def calculate(op, arg, evaluate, rules):
             rules.add("convert.fallback")
             return evaluate(arg["onError"])
         outside_int = target == "int" and type(n) is float and not (-2**31 <= n <= 2**31 - 1)
-        code = 241 if outside_int or nonfinite(n) else None
+        code = 241 if outside_int or nonfinite(n) or isinstance(error, FloatingFailure) else None
         if type(error) is binary.InvalidFormat and error.rule == "convert.utf8_error":
             code = 241
         raise ExpressionFailure("convert.error", code) from error

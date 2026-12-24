@@ -66,6 +66,7 @@ def floating_text():
 
 
 def floating_sets():
+    yield from finite_sets()
     numbers = docs(*(v for _, v in nonfinite_values()))
     for name, rows, methods in (("nonfinite_numbers", numbers, ("$toString", "$toBool", "$toDecimal", "$toDouble")),
                                 ("nonfinite_words", floating_text(), ("$toDouble", "$toDecimal"))):
@@ -74,6 +75,85 @@ def floating_sets():
     numbers = [*numbers, {"_id": 8, "v": None}, {"_id": 9}, {"_id": 10, "v": 1.5}]
     fallback = {k: conversion(k, onError="invalid", onNull="absent") for k in ("int", "long", "date")}
     yield "nonfinite_fallback", numbers, [project(**fallback)]
+
+
+def finite_sets():
+    large = 0xf0000000000000f
+    integral = [Long(n) for n in (2**53 - 1, 2**53, 2**53 + 1, 2**53 + 3, -(2**53 + 3), large, 2**63 - 1)]
+    values = [*integral, Millis(large), Millis(-large), parse("1.125000000000000000005"),
+              parse("-2.015"), parse("0.1"), parse("1E+308"), parse("-3E-308")]
+    yield "rounded_binary", docs(*values), [forms("$toDouble")]
+    text = ("0.1", "-2.015", ".5", "+5", "+5.0e42", "-485.381e-8", "10000000000000000001",
+            "1.125000000000000000005", "2.2250738585072014e-308", "1.7976931348623157e308")
+    yield "binary_text", docs(*text), [forms("$toDouble")]
+    doubles = (0.1, 1.25, -1.0, 0.0127, 724.8799725651578, -0.09645061728395000478,
+               123456789012344.5, 123456789012345.5, 2.0**1000, 2.0**-1022, -float.fromhex("0x1.fffffffffffffp1023"))
+    yield "rounded_decimal", docs(*doubles), [forms("$toDecimal")]
+    decimals = ("2.02E200", "-0", "-0.0", "+0", "+0.0", "1E-6176", "9." + "9" * 33 + "E6144",
+                "10000000000000000000000000000000001", "1.1250000000000000000000000000000001",
+                "1." + "0" * 33 + "5", "-1." + "0" * 32 + "14")
+    yield "decimal_text", docs(*decimals), [forms("$toDecimal")]
+    for kind in ("double", "decimal"):
+        bad = [invalid for target, _, _, invalid, _ in finite_rejections() if kind == target]
+        rows = docs(*bad, "1.25e1", None)
+        rows.append({"_id": len(rows) + 1})
+        fallback = conversion(kind, onError="invalid", onNull="absent")
+        yield "finite_fallback_" + kind, rows, [project(v=fallback)]
+
+
+def finite_rejections():
+    for label, sign in (("positive", ""), ("negative", "-")):
+        yield "double", "overflow_" + label, sign + "1E308", sign + "1E309", "convert.double_range"
+        yield "double", "underflow_" + label, sign + "3E-308", sign + "1E-1000", "convert.double_range"
+        yield "double", "decimal_" + label, parse(sign + "1E308"), parse(sign + "1E309"), "convert.double_range"
+        yield "decimal", "overflow_" + label, sign + "1E6144", sign + "1E6145", "convert.decimal_range"
+        tiny = "-1E-6177" if sign else "1E-6178"
+        yield "decimal", "underflow_" + label, sign + "1E-6176", tiny, "convert.decimal_range"
+    for label, good, bad in (("point", ".5", ".5."), ("suffix", "5.5", "5.5f"), ("exponent", "1.5e-1", "1.5e-")):
+        yield "double", label, good, bad, "convert.floating_syntax"
+    yield "decimal", "exponent", "2.02E+1", "2.02E+", "convert.floating_syntax"
+
+
+def finite_trials(*, driver):
+    from .operator_trials import Subject, calculated
+
+    for kind, label, good, bad, rule in finite_rejections():
+        row = {"_id": 1, "v": bad, "valid": good}
+        for op in ("$to" + kind.capitalize(), "$convert"):
+            subject = Subject("expression", op, "finite_" + kind + "_" + label)
+
+            def pipeline(field):
+                expr = conversion(kind, field) if op == "$convert" else {op: field}
+                return project(out=expr)
+
+            yield calculated(subject, [row], pipeline("$valid"), pipeline("$v"), rule, driver=driver)
+
+
+# Retain 34 significant digits and compare two rounding modes from
+# the release's decimal tests. The published conversion examples have
+# low discarded digits, which cannot distinguish the two predictions.
+DECIMAL_DROPS = {"half": "15", "above": "06", "carry": "99"}
+
+
+def decimal_comparison(label, sign, *, driver):
+    name = "decimal_cut_" + label + ("_minus" if sign else "_plus")
+    prefix = sign + "1." + "0" * 32
+    rows = docs(*(prefix + pair for pair in ("04", "05", "14", DECIMAL_DROPS[label])))
+    pipeline = forms("$toDecimal")
+    toward_zero = []
+    for row in rows:
+        truncated = parse(row["v"][:-1])
+        toward_zero.append({"_id": row["_id"], "short": truncated, "named": truncated, "numeric": truncated})
+    if driver:
+        return compared_projection(name, rows, pipeline, toward_zero,
+                                   "client.round_decimal", "client.truncate_decimal")
+    return published(run(name, rows, [pipeline]), "convert.truncate_decimal", toward_zero)
+
+
+def decimal_comparisons(*, driver):
+    for label in DECIMAL_DROPS:
+        for sign in ("", "-"):
+            yield decimal_comparison(label, sign, driver=driver)
 
 
 def words_comparison(*, driver):
@@ -107,6 +187,7 @@ def nonfinite_trials(*, driver):
 
 def histories():
     yield words_comparison(driver=False)
+    yield from decimal_comparisons(driver=False)
     for name, rows, pipelines in floating_sets():
         yield run(name, rows, pipelines)
     yield run("truth_values", flags(), [forms("$toBool")])
@@ -163,6 +244,7 @@ def histories():
 
 def clients():
     yield words_comparison(driver=True)
+    yield from decimal_comparisons(driver=True)
     for name, rows, pipelines in floating_sets():
         c = Client(name)
         c.insert(rows, many=True)

@@ -146,6 +146,22 @@
         "owners.wait_balancer"
       ]
     },
+    "convert.truncate_decimal": {
+      "kind": "interpretation",
+      "reason": "Both 8.0.38 conversion examples discard only a low final digit. The release decimal tests distinguish rounding modes, but do not select a mode for this conversion. Keep toward-zero rounding as a separate prediction alongside nearest-even for both signs and three cuts.",
+      "related": [
+        "convert.round_decimal",
+        "convert.floating_text"
+      ]
+    },
+    "client.truncate_decimal": {
+      "kind": "interpretation",
+      "reason": "Test the two decimal modes on a C cursor. Compare complete rows under each reading while holding the request, events and stored text fixed.",
+      "related": [
+        "client.round_decimal",
+        "convert.truncate_decimal"
+      ]
+    },
     "text.replace_octets": {
       "kind": "interpretation",
       "reason": "The release examples count empty boundaries on ASCII only. The manual describes an exact match in code points. Preserve the extension to every UTF-8 byte boundary as an independent prediction for the numeric projection.",

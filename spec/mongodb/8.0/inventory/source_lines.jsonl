@@ -1876,6 +1876,7 @@
 {"source": "release/jstests/with_mongot/vector_search_mocked/vector_search.js", "lines": 336}
 {"source": "release/jstests/with_mongot/vector_search_mocked/vector_search_error_cases.js", "lines": 85}
 {"source": "release/src/mongo/base/error_codes.yml", "lines": 662}
+{"source": "release/src/mongo/base/parse_number_test.cpp", "lines": 550}
 {"source": "release/src/mongo/bson/bson_depth.h", "lines": 72}
 {"source": "release/src/mongo/client/hedging_mode.idl", "lines": 43}
 {"source": "release/src/mongo/client/read_preference.idl", "lines": 91}

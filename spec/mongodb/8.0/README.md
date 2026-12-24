@@ -1283,6 +1283,11 @@ with generic, UUID and user-defined bytes. Use `--suite operator-constraints`
 for paired raw and C checks on malformed text, fixed sizes, restricted
 subtypes, and target documents computed from fields.
 
+Use `--suite conversions` for [finite rounding](interface.md#finite-floating-point-conversions),
+special numbers, field-selected targets and fallback expressions.
+The `operator-constraints` selection pairs malformed text and out-of-range
+numbers with successful controls using both the wire and C driver.
+
 For scalar BSON numbers, run the [arithmetic](interface.md#numeric-expressions)
 selection with `--suite numeric` and the [comparison](interface.md#numeric-comparisons)
 selection with `--suite numeric-order`. The second suite keeps

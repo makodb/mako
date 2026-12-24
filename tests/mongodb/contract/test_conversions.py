@@ -99,6 +99,36 @@ class ConversionTests(unittest.TestCase):
         self.assertEqual(raw.steps[1].review.rule, "convert.numeric_spelling")
         self.assertEqual(client.steps[1].review.rule, "client.numeric_spelling")
 
+    def test_rounding_modes_diverge_only_on_the_probe_row(self):
+        raw = list(cases.decimal_comparisons(driver=False))
+        clients = list(stable_client.ordinary(cases.decimal_comparisons(driver=True)))
+        self.assertEqual(len(raw), 6)
+        for wire, client in zip(raw, clients, strict=True):
+            for plan in (wire, client):
+                self.assertEqual([i for i in range(1, 4) if run.independent_tail(plan, i)], [2])
+                altered = replace(plan, steps=(*plan.steps[:-1], plan.steps[0]))
+                self.assertFalse(run.independent_tail(altered, 2))
+            event, cursor = wire.steps[1], client.steps[1]
+            self.assertEqual(event.review.rule, "convert.truncate_decimal")
+            self.assertEqual(cursor.review.rule, "client.truncate_decimal")
+            even = event.expect.fields["cursor"].fields["firstBatch"]
+            zero = event.review.expect.fields["cursor"].fields["firstBatch"]
+            self.assertEqual(even, cursor.expect.fields["rows"])
+            self.assertEqual(zero, cursor.review.expect.fields["rows"])
+            self.assertEqual(even[:-1], zero[:-1])
+            self.assertEqual(len(even), 4)
+            with self.assertRaises(Violation):
+                check(even, zero, {})
+            with self.assertRaises(Violation):
+                check(zero, even, {})
+            sign = "-" if wire.name.endswith("_minus") else ""
+            before, after = (("1", "2") if "half" in wire.name else
+                             ("9", "10") if "carry" in wire.name else ("0", "1"))
+            for result, ending in ((zero, before), (even, after)):
+                expected = parse(sign + "1." + ending.zfill(33))
+                for form in ("short", "named", "numeric"):
+                    self.assertEqual(result[-1][form], expected)
+
     def test_int32_range_precedes_double_truncation_and_follows_decimal_truncation(self):
         for n in (-2**31, 2**31 - 1):
             outside = n + (0.5 if n > 0 else -0.5)
@@ -146,7 +176,7 @@ class ConversionTests(unittest.TestCase):
                             cases.conversion("other", onError=0),
                             cases.conversion("double", onError=0)):
             with self.assertRaises(Unsupported):
-                value(unsupported, {"v": "0.1"}, set())
+                value(unsupported, {"v": "1e-310"}, set())
 
     def test_type_tags_survive_numeric_target_expressions(self):
         for code, expected in ((1, 1.0), (16, 1), (18, Long(1)), (8, True), (19, parse("1")), (2, "1")):
@@ -172,8 +202,74 @@ class ConversionTests(unittest.TestCase):
         self.assertEqual(cast(Millis(-1001), "decimal"), parse("-1001"))
         self.assertEqual(cast(Millis(-1001), 18), Long(-1001))
         self.assertEqual(cast(parse("-0.125"), "double"), -0.125)
-        with self.assertRaises(Unsupported):
-            cast(1.25, "decimal", onError=0)
+        self.assertEqual(cast(1.25, "decimal", onError=0), parse("1.25000000000000"))
+
+    def test_rounding_uses_the_original_ratio_and_carries_into_the_next_exponent(self):
+        self.assertEqual(cast(Long(2**53 + 1), 1), 2.0**53)
+        self.assertEqual(cast(Long(2**53 + 3), 1), 2.0**53 + 4)
+        self.assertEqual(cast(Long(2**63 - 1), 1), 2.0**63)
+        for operand in (Long(0xf0000000000000f), Millis(0xf0000000000000f)):
+            self.assertEqual(cast(operand, "double"), 0xf00000000000000)
+        self.assertEqual(cast(parse("-2.015"), 1).hex(), (-2.015).hex())
+        self.assertEqual(cast(parse("1.125000000000000000005"), 1), 1.125)
+        self.assertEqual(cast("0.1", 1).hex(), "0x1.999999999999ap-4")
+        self.assertEqual(cast("+5.0e42", 1), 5e42)
+        self.assertEqual(cast("1.7976931348623157e308", 1).hex(), "0x1.fffffffffffffp+1023")
+        self.assertEqual(cast("2.2250738585072014e-308", 1).hex(), "0x1.0000000000000p-1022")
+        self.assertEqual(cast("1e-324", 1, onError=71), 71)
+        for token in ("1e-310", "1e-323", "1e10000", "1" * 97, parse("1e-5900")):
+            with self.assertRaises(Unsupported):
+                cast(token, 1, onError="invalid")
+
+    def test_exact_decimal_quantum_does_not_use_the_host_context(self):
+        from decimal import localcontext, ROUND_FLOOR
+
+        for value, expected in ((0.1, "0.100000000000000"), (-1.0, "-1.00000000000000"),
+                                (123456789012344.5, "123456789012344"),
+                                (123456789012345.5, "123456789012346"),
+                                (2.0**1000, "1.07150860718627E+301"),
+                                (2.0**-1022, "2.22507385850720E-308"),
+                                ("10000000000000000000000000000000001", "1." + "0" * 33 + "E+34"),
+                                ("1." + "0" * 33 + "5", "1." + "0" * 33),
+                                ("-1." + "0" * 32 + "15", "-1." + "0" * 32 + "2"),
+                                ("-0.0", "-0.0"), ("+0", "0"), ("1E-6176", "1E-6176")):
+            with self.subTest(value=value), localcontext(prec=2, rounding=ROUND_FLOOR):
+                self.assertEqual(cast(value, 19), parse(expected))
+        self.assertNotEqual(cast(0.1, "decimal"), parse("0.1"))
+
+    def test_rounding_and_range_are_target_specific(self):
+        from mongo80.decimal128 import InvalidDecimal
+
+        too_long = "1.1250000000000000000000000000000001"
+        self.assertEqual(cast(too_long, 19), parse("1.125" + "0" * 30))
+        with self.assertRaises(InvalidDecimal):
+            parse(too_long)
+        for token in ("-1E-1000", "1E309"):
+            self.assertEqual(cast(token, 19), parse(token))
+            self.assertEqual(cast(token, 1, onError=71), 71)
+        for target, label, valid, invalid, rule in cases.finite_rejections():
+            with self.subTest(target=target, case=label):
+                self.assertIsNotNone(cast(valid, target))
+                rules = set()
+                expr = cases.conversion(target, onError=71, onNull=72)
+                self.assertEqual(value(expr, {"v": invalid}, rules), 71)
+                self.assertTrue({rule, "convert.fallback"} <= rules)
+                self.assertEqual(value(expr, {}, set()), 72)
+                with self.assertRaises(ExpressionFailure) as thrown:
+                    cast(invalid, target)
+                self.assertEqual(thrown.exception.code, 241)
+
+    def test_each_finite_failure_has_a_typed_c_error_and_an_unchanged_source(self):
+        raw = list(cases.finite_trials(driver=False))
+        self.assertEqual(len(raw), 28)
+        for plan, driver in zip(raw, cases.finite_trials(driver=True), strict=True):
+            call = operator_trials.monitored(driver)
+            insert, control, error, read = plan.steps
+            self.assertEqual(call.steps[2].subject, error.subject)
+            self.assertEqual(error.expect.fields["code"], 241)
+            self.assertEqual(call.steps[2].expect.fields["error"].fields["code"], 241)
+            self.assertEqual(read.expect.fields["cursor"].fields["firstBatch"], insert.request["documents"])
+            self.assertEqual(len(control.expect.fields["cursor"].fields["firstBatch"]), 1)
 
     def test_identifier_requires_exactly_24_hex_digits(self):
         text = "5ab9cbfa31c2ab715d42129e"
