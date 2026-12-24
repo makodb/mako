@@ -118,7 +118,7 @@ from mongo80 import encrypted_catalog
 from mongo80 import auth_monitor, auth_retries, balanced, balanced_logs, key_vault, lb_programs, primary_catchup
 from mongo80 import oidc, queryable
 from mongo80 import record_replication
-from mongo80 import initial_sync, member_discovery, replica_options
+from mongo80 import await_commit, initial_sync, member_discovery, replica_options
 from mongo80 import forced_stepdown, reshard_recovery, retry_timeouts, sync_chaining
 from mongo80 import index_progress
 from mongo80 import admission, concern_options, concern_rejections, operational_options, oplog_replay
@@ -180,7 +180,7 @@ import operator_usage
 
 
 VOTER_CONTROLS = (primary_catchup, record_replication, member_discovery, initial_sync, reshard_recovery,
-                  retry_timeouts, sync_chaining)
+                  retry_timeouts, sync_chaining, await_commit)
 PRIVATE_SUITES = (*(m.SUITE for m in VOTER_CONTROLS), resharding_fields.CONTROL,
                   balanced.SUITE, balanced_logs.SUITE, key_vault.SUITE, oidc.SUITE, queryable.SUITE)
 OBSERVER_SUITES = (auth_retries.SUITE, auth_monitor.SUITE, lb_programs.SUITE)
@@ -1525,6 +1525,9 @@ def validate(plans, rules, layer="wire"):
         elif any("quorum.observe" in s.rules or "quorum.change" in s.rules for s in plan.steps):
             if layer != "wire" or plan not in (*live_quorum.histories(), replica_options.quorum()):
                 raise ValueError("invalid private index build schedule")
+        elif plan.name == await_commit.NAME or any(type(s) is await_commit.Controlled for s in plan.steps):
+            if layer != "wire" or not same_pattern(plan, await_commit.history()):
+                raise ValueError("invalid awaitData schedule")
         elif any(getattr(s, "start_before", 0) or {"reshape.observe", "reshape.local"}.intersection(s.rules)
                  or s.command in ("commitReshardCollection", "abortReshardCollection", "abortMoveCollection",
                                   "abortUnshardCollection") for s in plan.steps):
@@ -1548,6 +1551,8 @@ def validate(plans, rules, layer="wire"):
         if plan.profile == replica.VOTERS:
             refs = member_discovery.HOSTS if plan.name == member_discovery.NAME else (
                 *voters.HOSTS, *voters.MEMBERS.values(), *voters.MEMBER_IDS.values())
+            if plan.name == await_commit.NAME:
+                refs = await_commit.HOSTS
             bound = {ref.name: ref.kind for ref in refs}
         if plan.profile in replica.ROUTED:
             bound["configConnection"] = Kind.STRING
@@ -1695,7 +1700,7 @@ def validate(plans, rules, layer="wire"):
                                             "voter.maintenance_state", "voter.sync_status",
                                             "quorum.observe", "catchup.metrics", "sync.complete",
                                             "recover.local", "region.advertise", "chain.source",
-                                            "chain.advertise"}.intersection(step.rules):
+                                            "chain.advertise", "await.advanced"}.intersection(step.rules):
                             raise ValueError(f"invalid follower wait in {plan.name}")
                     elif observed_queries.WAITS.intersection(step.rules) or marked:
                         if not wait or not (marked or plan.profile == replica.SAMPLING) or not step.pending:

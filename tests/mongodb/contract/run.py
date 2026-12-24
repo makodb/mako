@@ -24,7 +24,7 @@ from mongo80 import auth_monitor, auth_retries, external_pipes, member_discovery
 from mongo80 import balanced, balanced_logs, key_vault, lb_programs, oidc, queryable
 from mongo80 import write_path_cases
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
-from mongo80 import shard_admission
+from mongo80 import await_commit, shard_admission
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
 from mongo80 import driver_helpers, index_cleanup, retention, transfer_handoff, transfer_restart
 from mongo80 import api_exclusions, cursor_outage_client, forced_stepdown, initial_sync, oplog
@@ -64,7 +64,8 @@ def selected(suite, case):
         plans = [h for h in plans if h.name == case]
     if not plans:
         raise ValueError(f"no such history {case}")
-    if suite in (member_discovery.SUITE, initial_sync.SUITE, reshard_recovery.SUITE, retry_timeouts.SUITE):
+    if suite in (member_discovery.SUITE, initial_sync.SUITE, reshard_recovery.SUITE, retry_timeouts.SUITE,
+                 await_commit.SUITE):
         # Each has its own topology and initialization.
         return plans
     for model in (server_faults, server_routers):
@@ -573,6 +574,8 @@ def execute(target, plans, deployment, report, adapter):
                                 sockets.close()
                                 connections.clear()
                                 deployment.transition(step)
+                            if plan.name == await_commit.NAME and step.start_before:
+                                voter_target.require_pending(inflight, awaiting=True)
                             port = deployment.select(step, env)
                         elif isinstance(step, owners.DataStep):
                             port = deployment.data_port
@@ -596,7 +599,7 @@ def execute(target, plans, deployment, report, adapter):
                         # The index build must still be pending. A failed
                         # donor can reply before its last recipient cleans up.
                         if multi and inflight and not step.start_before and plan.name != reshard_recovery.NAME:
-                            voter_target.require_pending(inflight)
+                            voter_target.require_pending(inflight, awaiting=plan.name == await_commit.NAME)
                         if index in early:
                             number, write = early[index]
                             peer = sockets.enter_context(wire.connect(port))
@@ -689,6 +692,8 @@ def execute(target, plans, deployment, report, adapter):
                                 continue
                         if multi:
                             deployment.verify_window(step)
+                            if plan.name == await_commit.NAME and step.start_before:
+                                report["awaitData"].append(deployment.completion())
                         if "force.release" in step.rules:
                             verify_unfreeze(stepdown_sent)
                             stepdown_sent = None
@@ -809,7 +814,8 @@ def deployment_groups(plans):
                 yield profile, [*setup, *(p for p in cases if p.name != name)]
             continue
         if profile == replica.VOTERS:
-            if (voter_target.discovery_selection(group) or voter_target.sync_selection(group)
+            if (voter_target.await_selection(group) or voter_target.discovery_selection(group)
+                    or voter_target.sync_selection(group)
                     or voter_target.recovery_selection(group) or voter_target.timeout_selection(group)):
                 yield profile, group
                 continue
@@ -1032,7 +1038,7 @@ def empty_counts():
     return {"passedHistories": 0, "passedSteps": 0, "passingWitnesses": {},
             "failures": [], "sourceReviews": [], "blocked": [], "responseStreams": [],
             "interruptedCommits": [], "publishedExamples": [], "historyTimes": [], "optionalReplies": [],
-            "recoveryCounts": []}
+            "recoveryCounts": [], "awaitData": []}
 
 
 def private_replacement(plan):
@@ -1133,7 +1139,7 @@ def evaluate_groups(target, binary, groups, adapter):
     witnesses = Counter()
     for result in results:
         for field in ("passedHistories", "passedSteps", "failures", "sourceReviews", "blocked", "responseStreams",
-                      "interruptedCommits", "publishedExamples", "optionalReplies", "recoveryCounts"):
+                      "interruptedCommits", "publishedExamples", "optionalReplies", "recoveryCounts", "awaitData"):
             summary[field] += result[field]
         witnesses.update(result["passingWitnesses"])
     summary["passingWitnesses"] = dict(witnesses)

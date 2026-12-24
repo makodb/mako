@@ -9,7 +9,7 @@ import subprocess
 import time
 
 from mongo80 import catalog_storage, index_progress, live_quorum, primary_catchup, record_replication, replica, voters
-from mongo80 import initial_sync, member_discovery, sync_chaining
+from mongo80 import await_commit, initial_sync, member_discovery, sync_chaining
 from mongo80 import reshard_recovery as recovery
 from mongo80 import retry_timeouts as deadlines
 from mongo80.terms import Step, Violation, check, ok, same_pattern
@@ -17,8 +17,10 @@ import targets
 import wire
 
 
-def require_pending(inflight):
+def require_pending(inflight, *, awaiting=False):
     if select.select(list(inflight.values()), [], [], 0)[0]:
+        if awaiting:
+            raise Violation("getMore completed or closed before release")
         raise Violation("index creation replied or closed before the quorum change")
 
 
@@ -83,7 +85,18 @@ def timeout_selection(group):
     return True
 
 
+def await_selection(group):
+    if not any(p.name == await_commit.NAME or any(type(s) is await_commit.Controlled for s in p.steps)
+               for p in group):
+        return False
+    if not same_pattern(list(group), [await_commit.history()]):
+        raise ValueError("unexpected awaitData fixture")
+    return True
+
+
 def deployment(target, binary, data, group):
+    if await_selection(group):
+        return AwaitGroup(target, binary, data)
     if timeout_selection(group):
         return TimeoutGroup(target, binary, data)
     if recovery_selection(group):
@@ -308,6 +321,84 @@ class Group:
                 raise TimeoutError("election exclusion expired before role checks finished")
         if "voter.release" in step.rules:
             self.exclusions.pop(step.via)
+
+
+class AwaitGroup(Group):
+    """One active follower and three paused followers in an owned group."""
+
+    size = len(await_commit.HOSTS)
+    controlled_members = (1, 2, 3, 4)
+
+    def __init__(self, target, binary, data):
+        if target != "mongodb":
+            raise ValueError("awaitData controls require a private MongoDB group")
+        super().__init__(target, binary, data)
+        self.enabled = {}
+        self.started = self.releasing = None
+        self.allowed = [s for s in await_commit.history().steps if s.before]
+
+    def bindings(self):
+        return await_commit.bindings(self.addresses)
+
+    def assignment(self, samples):
+        if len(samples) != self.size:
+            raise Violation("one observation per data member required")
+        for sample in samples:
+            check(ok(), sample, {})
+        if (samples[0].get("isWritablePrimary") is not True
+                or any(s.get("secondary") is not True for s in samples[1:])
+                or len({s.get("setVersion") for s in samples}) > 1
+                or len({s.get("primary") for s in samples}) > 1):
+            return None
+        # Fixed by the initiating configuration. Never derive a target
+        # address from the values returned by the servers.
+        return {name: n for n, name in enumerate(await_commit.ROLES)}
+
+    def control(self, gate):
+        key = gate.via, gate.point
+        if self.roles is None or (key in self.enabled) == (gate.action == "enable"):
+            raise ValueError("out-of-order awaitData control")
+        fixture = gate.command(self.enabled[key] if gate.action == "wait" else None)
+        port = self.ports[self.roles[gate.via]]
+        with wire.connect(port) as channel:
+            channel.settimeout(35)
+            if gate.action == "enable":
+                # Even if reading the count fails, attempt to turn it off.
+                self.enabled[key] = None
+            answer = wire.observe(channel, 1, Step((), fixture.request, fixture.expect), {})
+            check(fixture.expect, answer, {}, "awaitData prerequisite")
+            if gate.action == "enable":
+                self.enabled[key] = answer["count"]
+            elif gate.action == "disable":
+                del self.enabled[key]
+
+    def select(self, step, env):
+        if step.before:
+            if not self.allowed or not same_pattern(step, self.allowed[0]):
+                raise ValueError("unrecognized awaitData control step")
+            self.allowed.pop(0)
+            if step.start_before:
+                self.releasing = time.monotonic_ns()
+            for gate in step.before:
+                self.control(gate)
+            if "await.behind" in step.rules:
+                self.started = time.monotonic_ns()
+        return super().select(step, env)
+
+    def completion(self):
+        if self.enabled or self.allowed:
+            raise Violation("incomplete awaitData prerequisites")
+        return await_commit.observation(self.started, self.releasing, time.monotonic_ns())
+
+    def close(self):
+        try:
+            for role, point in list(self.enabled):
+                try:
+                    self.control(await_commit.Gate(role, point, "disable"))
+                except (OSError, ValueError, Violation, RuntimeError):
+                    pass
+        finally:
+            super().close()
 
 
 class TimeoutGroup(Group):

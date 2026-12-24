@@ -9283,6 +9283,19 @@ and the all-string sample passed. The partition and rank suites
 passed all 490 release steps. Both independent scalar-null predictions
 for percentile windows still disagreed.
 
+**Commit progress on a waiting secondary**
+(`39f81bd5fcaf0b7f`, 6,382 histories, 3,503 rules, 2,007 documents).
+The new five-voter selection ran twice on Community 8.0.38.
+Both runs passed 20/20. A held tailable read completed in
+2.00 seconds against a 180-second limit after the committed
+position advanced past the supplied timestamp. It preserved the
+cursor, delivered the next document once on the following request
+and rejected reuse after close. The second report also passed
+independent reconciliation. Discovery, retry timeouts and
+request metadata passed 309/309 primary steps in the repeat.
+The separate discovery probe still disagrees. All 2,368 offline
+checks passed.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

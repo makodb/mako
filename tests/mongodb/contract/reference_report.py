@@ -10,7 +10,7 @@ import command_evidence
 import contract
 import contract_export
 import driver_model
-from mongo80 import replica
+from mongo80 import await_commit, replica
 from mongo80.client import PublishedCall
 import pool_observations
 import reply_observations
@@ -88,6 +88,22 @@ def check_probes(observed, expected, label):
     require([{k: v for k, v in r.items() if k != "matched"} for r in observed] == expected,
             f"incomplete or mismatched {label} results")
     return {"checked": len(expected), "matched": sum(r["matched"] for r in observed)}
+
+
+def await_window(measured, observed):
+    """Only a completed, checked held getMore can supply timing evidence."""
+    requests = [step for _, _, step in observed if "await.early" in step.rules]
+    require(type(measured) is list and len(requests) == len(measured) <= 1, "wrong awaitData observations")
+    if not measured:
+        return []
+    row, = measured
+    require(type(row) is dict and set(row) == {"history", "beforeReleaseNS", "elapsedNS"}
+            and row["history"] == await_commit.NAME, "invalid awaitData location")
+    delay, total = row["beforeReleaseNS"], row["elapsedNS"]
+    limit = requests[0].request["maxTimeMS"]
+    require(type(delay) is int and type(total) is int and 0 <= delay <= total < limit * 1_000_000,
+            "unverified awaitData deadline")
+    return [{**row, "maxTimeMS": limit}]
 
 
 def server_summary(plans, report, registry, sites=None, credits=None):
@@ -224,6 +240,7 @@ def server_summary(plans, report, registry, sites=None, credits=None):
                       "uncheckedAfterFailure": after, "blocked": unstarted},
             "failures": details, "probes": probes, "offlineTests": report["offlineChecks"]["tests"],
             "optionalReplies": reply_observations.summarize(report.get("optionalReplies", []), observed),
+            "awaitData": await_window(report.get("awaitData", []), observed),
             "recoveryCounts": pool_observations.summarize(report.get("recoveryCounts", []), observed),
             **{k: report[k] for k in expected if report.get(k)}}
 

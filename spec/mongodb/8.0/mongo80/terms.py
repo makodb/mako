@@ -347,6 +347,12 @@ class LaterTime(TimeFloor):
 
 
 @dataclass(frozen=True)
+class EarlierTime:
+    """A logical timestamp strictly before an observed upper bound."""
+    upper: Ref
+
+
+@dataclass(frozen=True)
 class AppliedDelay:
     """Difference in whole seconds fields of two BSON replication timestamps."""
     earlier: Ref
@@ -1139,6 +1145,10 @@ def _match(pattern, value, env, path):
                 and value == f'requested member "{target}" is more than 10 seconds behind us'):
             return
         raise Violation(f"{path} expected the lag warning for the requested member")
+    if type(pattern) is EarlierTime:
+        upper = resolve(pattern.upper, env)
+        if Kind.LOGICAL_TIME.accepts(upper) and Kind.LOGICAL_TIME.accepts(value) and value.value < upper.value:
+            return
     if type(pattern) in (TimeFloor, LaterTime):
         lower = resolve(pattern.lower, env)
         if (Kind.LOGICAL_TIME.accepts(lower) and Kind.LOGICAL_TIME.accepts(value)

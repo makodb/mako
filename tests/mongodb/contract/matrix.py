@@ -329,6 +329,7 @@ def markdown(report):
            "No-scripting disables server-side JavaScript. Replica uses one voting "
            "member. Voters uses three private data-bearing processes and needs persistent storage. "
            "The optional member-discovery history adds an arbiter to its own group. "
+           "Await-commit uses five data members with one electable primary. "
            "Initial-sync uses two established members and one new nonvoting member. "
            "Preset-router enables test commands only on the private config shard and its router. "
            "Session-store shortens the logical session refresh period. Sampling uses a private "

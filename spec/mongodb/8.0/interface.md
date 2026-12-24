@@ -8580,6 +8580,46 @@ wait only before iteration. Require maxTimeMS on waiting continuations
 with a positive configured wait and omit it on polling continuations.
 Destroying the cursor releases its original handle.
 
+### Commit progress during awaitData
+
+Run the [commit-position schedule](mongo80/await_commit.py) only
+in its own five-member replica set. The
+[MongoDB regression case](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/replsets/awaitdata_getmore_new_last_committed_optime.js)
+covers a change of committed position while a continuation is
+pending. The contract below specifies both sides of that change.
+
+1. Disable chaining and keep one member electable. Check the five
+   greetings and configuration. Establish a default write concern
+   of one, then replicate a 2,048-byte capped collection to all five
+   members. Pause three secondary producers and wait for a new
+   entry at each pause.
+2. Insert two documents with two acknowledgments. Read them on the
+   remaining secondary using a tailable awaitData cursor. Bind its
+   nonzero ID. Require the secondary's committed timestamp strictly
+   below the write timestamp and its applied position at or above it.
+   Retain this applied timestamp and the matching election term.
+3. Submit a refresh using that timestamp and term as
+   `lastKnownCommittedOpTime`. Hold its insert-wait decision on the
+   same secondary. Check the position inequalities again. Require
+   evidence that the refresh has reached the pause before resuming
+   the three producers.
+4. Insert a third document with five acknowledgments. Its operation
+   time must be strictly later than the retained timestamp. Wait
+   until the reader's committed and applied positions cover the
+   third write in the same term. Require the refresh still pending
+   before releasing it.
+5. The held request must return an empty batch before its
+   180-second limit. Keep its cursor and namespace. The next two requests
+   must yield only the third document, then an empty batch. Kill
+   the cursor and require code 43 on further use.
+
+Measure from before dispatch through the checked reply with a
+monotonic clock. Report the offsets at the release barrier and
+completion. A socket timeout cannot establish an early result.
+The private controls target only the named secondary processes
+and check entry relative to each observed enable count. They do
+not supply public command evidence.
+
 ## Catalog and constraints
 
 Each [catalog history](mongo80/catalog_cases.py) owns one private database.
