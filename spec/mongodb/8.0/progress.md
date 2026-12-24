@@ -9269,6 +9269,20 @@ independent predictions of scalar null. The original suite passed
 60 of 65 steps. All five upper-endpoint disagreements for negative
 or zero maxima remain, including the original C case.
 
+**Percentiles across two shards**
+(`07fe066705a093af`, 6,381 histories, 3,492 rules, 2,007 documents).
+Check four disjoint ranges and four distributions against independent
+global and per-group ranks. Require the exact contents of both owners
+on either side of a rejected probability expression. Inspect all
+continuations of the 25 groups in raw and monitored C cursors.
+
+Both manifest seeds agreed. All 2,362 offline tests and 296 MongoDB
+8.0.38 steps passed, including four C programs. The overlapping
+samples returned 230 at the 90th percentile. Both one-sided samples
+and the all-string sample passed. The partition and rank suites
+passed all 490 release steps. Both independent scalar-null predictions
+for percentile windows still disagreed.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

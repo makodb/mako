@@ -85,7 +85,7 @@ from mongo80 import snapshot_cursors
 from mongo80 import analysis_workload
 from mongo80 import database_sizes
 from mongo80 import shared_arguments
-from mongo80 import participant_lookup, participant_options, shard_admission
+from mongo80 import participant_lookup, participant_options, shard_admission, shard_quantiles
 from mongo80 import placement_versions
 from mongo80 import split_aggregates
 from mongo80 import bucket_rewrites
@@ -619,6 +619,7 @@ def paired_schedules(layer):
                 *jumbo.recovery(),
                 *permitted_transactions(layer, True),
                 *partitions.histories(), *partition_batches.histories(), *metadata_indexes.histories(),
+                *shard_quantiles.histories(),
                 *partition_moves.histories(), partition_moves.recovery(),
                 *partition_distribution.histories(),
                 *partition_drain.histories(), partition_drain.recovery(),
@@ -641,7 +642,7 @@ def paired_schedules(layer):
                 collection_move.move(restart=True), *interval_moves.histories(), *partition_growth.histories(),
                 partition_atomic.history(), partition_reduce.history(), partition_reduce.history(reopen=True))
     regular = [*owners.clients(), *shard_transactions.clients(), *participant_lookup.clients(),
-               collection_move.client(),
+               collection_move.client(), *shard_quantiles.clients(),
                *partition_batches.clients(), interval_moves.client(), partition_growth.client(),
                partition_atomic.client(), partition_reduce.client(), owner_indexes.client(), index_removal.client()]
     return (*transfer_cases(), *cursor_outage_client.histories(), *stable_client.ordinary(regular))
@@ -2327,6 +2328,8 @@ def _suites():
     plans.extend(shard_counters)
     enlisted = participant_lookup.histories()
     plans.extend(enlisted)
+    rank_merges = shard_quantiles.histories()
+    plans.extend(rank_merges)
     moves = [collection_move.move(cancel=True), collection_move.move()]
     plans.extend(moves)
     admission_wire = list(admission.histories())
@@ -2717,6 +2720,8 @@ def _suites():
     clients.extend(shard_txn_clients)
     enlisted_clients = list(stable_client.ordinary(participant_lookup.clients()))
     clients.extend(enlisted_clients)
+    rank_clients = list(stable_client.ordinary(shard_quantiles.clients()))
+    clients.extend(rank_clients)
     move_client, = stable_client.ordinary([collection_move.client()])
     clients.append(move_client)
     mixed_clients = list(stable_client.ordinary(partition_batches.clients()))
@@ -3067,6 +3072,7 @@ def _suites():
             shard_transactions.SUITE: [owners.bootstrap(), *shard_txn_wire, *shard_txn_clients],
             shard_statistics.SUITE: [owners.bootstrap(), *shard_counters],
             participant_lookup.SUITE: [owners.bootstrap(), *enlisted, *enlisted_clients],
+            shard_quantiles.SUITE: [owners.bootstrap(), *rank_merges, *rank_clients],
             shard_admission.SUITE: prospective,
             transfer_loss.SUITE: [owners.bootstrap(), *interrupted_transfers],
             transfer_handoff.SUITE: [two_routers, *handoff_clients],

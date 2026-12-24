@@ -5575,6 +5575,34 @@ containing only strings. The [rank cases](mongo80/quantile_ranks.py)
 also require the monitored driver to return the complete ordered
 rows across batches of two.
 
+### Percentiles across owners
+
+The [routed cases](mongo80/shard_quantiles.py) use the
+[8.0.38 merge schedule](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/sharding/query/agg_percentile.js#L16-L109).
+Split the empty ranged collection at -100, 0 and 100. Move both
+nonnegative ranges before writing. Insert the identifiers from -200
+through 199. Check the catalog, the 200 rows on each member and
+the routed results against the same placement model. Count every
+document, but include only numeric inputs in the ordered sample.
+
+| Values on the first owner | Values on the second owner | Global 90th percentile |
+|---|---|---|
+| 1 through 200 | 201 through 270 and 1 through 130 | 230 |
+| -200 through -1 | Strings | -21 |
+| Strings | 200 down to 1 | 180 |
+| Strings | Strings | Null entry |
+
+The overlap case has 130 duplicated values. The global rank selects
+the 360th observation. The local 90th percentiles are 180 and 250.
+For a second pipeline, group identifiers by their nonnegative
+residue modulo 25. Each owner has eight documents in every group.
+Check the count, lower median and four percentile positions with
+a repeated request. Sort by residue and require batches of 7, 7,
+7 and 4 rows. Repeat with libmongoc and check all continuations.
+Separately reject a row-dependent probability on the router. After
+the error require the same collection identity, four ranges and
+full member contents.
+
 ### Window functions
 
 [`$setWindowFields`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/setWindowFields/)

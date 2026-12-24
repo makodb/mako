@@ -380,6 +380,9 @@ remain attached to their source rows.
 
 ### Shard admission
 
+Use `--suite shard-quantiles` for [percentile merges across two owners](interface.md#percentiles-across-owners),
+including a shard with no numeric input and group batches through the C driver.
+
 Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run mongodb --offline --suite shard-admission`
 for [default write concern on an incoming replica](interface.md#default-write-concern-at-shard-admission).
 Each case starts with a fresh private cluster. Only the unregistered

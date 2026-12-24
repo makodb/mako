@@ -157,7 +157,7 @@ def command_line():
                                           "clustered", "collection-management",
                                           "wildcards",
                                           "owners", "shard-transactions", "shard-transaction-recovery",
-                                          "shard-statistics", "transaction-lookup", "shard-admission",
+                                          "shard-statistics", "transaction-lookup", "shard-admission", "shard-quantiles",
                                           "transfer-loss", "transfer-handoff", "transfer-clients",
                                           "transfer-restart", "transfer-member-restart",
                                           "collection-move", "move-recovery", "partitions", "partition-loss", "metadata-indexes",
