@@ -10386,6 +10386,19 @@ and four tolerance failures remain, with no match among 32 separate
 published comparisons. No failed position prevented the next
 independent selection or the final source check.
 
+**Role and user option types**
+(`136699ecfa390ec3`, 10,344 histories, 3,994 rules and 2,135 documents).
+All 2,692 offline tests and all 622 MongoDB steps passed across
+102 histories. The 16 commands cover 71 manual option cells on
+70 distinct paths. Each of 51 constrained paths has an isolated
+binary type rejection on both the raw and monitored C paths.
+Each includes an unchanged-state read, a typed control and a final
+metadata observation. Verify existing user UUIDs after updates and
+empty started-event bodies for account creation and updates on
+success and failure. Do not claim an invalid-type witness for any
+of the 16 comments, two password inputs or the switch that
+requests stored credentials.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

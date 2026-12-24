@@ -115,12 +115,16 @@ def monitored(plan, rule="client.option_pair"):
     calls = []
     for step in plan.steps:
         request, event = simple_command(step, plan.profile)
+        monitor = "client.monitor"
+        if step.command in ("createUser", "updateUser"):
+            event = {**event, "command": {}}
+            monitor = "client.identity_redaction"
         extra = ("client.option_direct",) if plan.profile == "replica" else ()
         if step.expect.fields["ok"] == Number(0):
             result = server_failure(step.expect, event)
         else:
             result = Contains({"events": [event], "success": True, "reply": step.expect}, ("error",))
-        calls.append(Call(("client.monitor", rule, *extra), step.command, request, result))
+        calls.append(Call((monitor, rule, *extra), step.command, request, result))
     return ClientHistory("driver-" + plan.name, tuple(calls), profile=plan.profile)
 
 

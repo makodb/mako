@@ -8747,6 +8747,46 @@ Even an explicit local level must appear. The [command assembler](https://github
 skips the field on getMore. A malformed level on find fails locally
 before the driver sends an operation.
 
+### Role and user option types
+
+The [identity histories](mongo80/identity_option_pairs.py) exercise
+the eight user and eight role commands in the [release declarations](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/commands/user_management_commands.idl#L101-L410).
+The manual lists 71 option cells and 70 distinct paths. It lists
+`createUser.digestPassword` twice. For 51 paths use this sequence
+on a fresh local database, once on the wire and once through the
+simple C database command.
+
+1. Set up a local role with a collection privilege. When the
+   subject already exists, also set up its original public
+   metadata and bind the user UUID on an explicit name lookup.
+2. Replace just the tested option with generic BSON binary.
+   Require a command error with positive code and nonempty
+   message. Forbid a result list, cursor, item or concern error
+   and any role fragment. Read the public state again.
+3. Send the typed request. For writes, check the role graph,
+   privilege sets, address lists, visible user metadata or
+   removal count as applicable. For listings, vary visibility,
+   built-in inclusion or a filter and require unchanged state.
+   Require the original UUID on each later lookup of an
+   existing user, including a password-bearing update.
+
+The binary substitution is outside the [numeric and Boolean domain](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/basic_types.idl#L125-L136)
+of `safeBool`. Test the outer restriction array and both
+[inner arrays](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/auth/address_restriction.idl#L43-L52)
+separately. Use the [role listing](https://www.mongodb.com/docs/v8.0/reference/command/rolesInfo/)
+switch for privileges without ruling out the separate fragment
+form. The [user filter](https://www.mongodb.com/docs/v8.0/reference/command/usersInfo/)
+selects one of two local accounts.
+
+The other 19 paths have positive coverage in this suite. Comments
+permit any BSON value. Each password input is freshly generated
+on a disposable deployment. Keep `showCredentials` false and
+require credentials to be absent. For both successful and rejected
+account creation and update calls require an [empty monitored
+command body](https://specifications.readthedocs.io/en/latest/command-logging-and-monitoring/command-logging-and-monitoring/#security).
+The event still identifies the command and database. Give it no
+credit for API field absence or any other hidden request fields.
+
 ### Collection and database option types
 
 The [catalog option histories](mongo80/catalog_option_pairs.py)

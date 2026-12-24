@@ -37,6 +37,11 @@ def annotate(call, config):
     expected = dict(call.expect.fields)
     if not expected["events"]:
         return call
+    if "client.identity_redaction" in call.rules:
+        require(config is None and call.command in ("createUser", "updateUser")
+                and len(expected["events"]) == 1 and expected["events"][0]["command"] == {},
+                "empty command body for a sensitive ordinary call")
+        return call  # No API field can be observed in an empty event.
     events = []
     for item in expected["events"]:
         event = item.pattern if type(item) is IfPresent else item

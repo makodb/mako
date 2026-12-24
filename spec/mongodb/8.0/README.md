@@ -1096,6 +1096,10 @@ Use the suite report to tell a failed command from a missing verdict.
 The positions count attempts. A single failed request can belong
 to more than one pair.
 
+Use `--suite identity-option-types` for [role and user options](interface.md#role-and-user-option-types).
+These controls check public metadata, redaction, role inheritance,
+privilege replacement and user identity in disposable databases.
+
 Use `--suite catalog-option-types` for [collection and database options](interface.md#collection-and-database-option-types).
 It covers creation, filtered discovery, same-database renames
 and removal in separate private databases.
