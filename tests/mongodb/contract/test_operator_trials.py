@@ -36,7 +36,8 @@ class ConstraintTests(unittest.TestCase):
             if raw.steps[-3].command == "killCursors":
                 self.assertEqual([s.command for s in raw.steps[:-2]], ["insert", "aggregate", "killCursors"])
             else:
-                self.assertIn([s.command for s in raw.steps[:-3]], [["insert"], ["insert", "createIndexes"]])
+                self.assertIn([s.command for s in raw.steps[:-3]],
+                              [["insert"], ["insert", "createIndexes"], ["insert", "getParameter"]])
             self.assertEqual(raw.steps[-2].subject, peer.steps[-2].subject)
             self.assertEqual(raw.steps[-2].subject.name, key)
             first_raw, first_peer = raw.steps[0].request, peer.steps[0].request
@@ -65,8 +66,8 @@ class ConstraintTests(unittest.TestCase):
         self.assertEqual(summary["roles"]["projection"], {"cases": 12, "commandErrors": 12, "passedRaw": 12,
                                                            "passedC": 12, "passedBoth": 12, "forms": 3, "complete": 3})
         self.assertEqual(summary["rootPlacement"], ["$eq", "$exists", "$gt", "$gte", "$lt", "$lte", "$ne", "$not"])
-        self.assertEqual(summary["roles"]["pipeline"], {"cases": 159, "commandErrors": 159, "passedRaw": 159,
-                                                         "passedC": 159, "passedBoth": 159, "forms": 42, "complete": 42})
+        self.assertEqual(summary["roles"]["pipeline"], {"cases": 187, "commandErrors": 187, "passedRaw": 187,
+                                                         "passedC": 187, "passedBoth": 187, "forms": 43, "complete": 43})
         self.assertEqual(summary["incomplete"], [])
 
     def test_standalone_statistics_have_no_shard_and_a_bson_clock(self):
@@ -181,6 +182,32 @@ class ConstraintTests(unittest.TestCase):
                 pair = [truncated, raw if plan is peer else peer]
                 with self.assertRaisesRegex(ValueError, "closing the live control"):
                     operator_usage.audit(entries(pair))
+
+    def test_fusion_needs_enabled_flags_and_a_ranked_control(self):
+        raw, peer = self.pair("pipeline_rankFusion_unionWith_lookup")
+        flags = ("featureFlagRankFusionBasic", "featureFlagRankFusionFull")
+        valid = {"ok": 1, "featureCompatibilityVersion": {"version": "8.0"},
+                 **{key: {"value": True} for key in flags}}
+        check(raw.steps[1].expect, valid, {})
+        for key in flags:
+            self.assertRaises(Violation, check, raw.steps[1].expect, {**valid, key: {"value": False}}, {})
+        batch = raw.steps[2].expect.fields["cursor"].fields["firstBatch"]
+        self.assertEqual([r["_id"] for r in batch], [1, 3, 4, 5, 2])
+        self.assertEqual(raw.steps[3].expect.fields["code"], 11178500)
+        for plan in (raw, peer):
+            self.assertEqual(plan.profile, "rank-fusion")
+            missed = operator_usage.audit(entries([raw, peer], (plan.name, 2)))["constraints"]
+            self.assertEqual(missed["withoutPass"], ["pipeline $rankFusion"])
+            no_flags = replace(plan, steps=(plan.steps[0], *plan.steps[2:]))
+            with self.assertRaisesRegex(ValueError, "explicit flag check"):
+                operator_usage.audit(entries([no_flags, peer if plan is raw else raw]))
+
+    def test_weight_name_error_depends_on_count(self):
+        for name, code in (("misnamed", 9967500), ("extra", 9460301),
+                           ("negative", 9460300), ("numeric", 13118)):
+            raw, peer = self.pair("pipeline_rankFusion_" + name)
+            self.assertEqual(raw.steps[-2].expect.fields["code"], code)
+            self.assertEqual(peer.steps[-2].expect.fields["error"].fields["code"], code)
 
     def test_primary_preferred_is_emitted_only_for_a_direct_member(self):
         for case in ("listSessions_user", "currentOp_position", "shardedDataDistribution_database"):

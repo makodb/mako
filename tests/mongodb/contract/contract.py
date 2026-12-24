@@ -1331,7 +1331,9 @@ def validate(plans, rules, layer="wire"):
             import contract_export
             options = stable_client.ordinary(fusion_cases.clients()) if layer == "client" else fusion_cases.histories()
             expected = next((p for p in options if p.name == plan.name), None)
-            if expected is None or contract_export.term(plan) != contract_export.term(expected):
+            if expected is None:
+                expected = constraint_plans(layer).get(plan.name)
+            if (expected is None or contract_export.term(plan) != contract_export.term(expected)):
                 raise ValueError(f"unregistered rank fusion profile or command in {plan.name}")
         if layer == "wire" and plan.profile == "secure" and any(
                 s.command in ("createUser", "killAllSessions", "killAllSessionsByPattern")

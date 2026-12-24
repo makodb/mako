@@ -9536,6 +9536,17 @@ All 170 additional steps ran, including the handle checks and final
 reads. The operator suite passed 6,524 of 6,530 steps. The timezone
 and skip discrepancies remain.
 
+**Flagged rank fusion grammar**
+(`9f9ad5db2b1bcdda`, 8,133 histories, 3,657 rules, 2,080 documents).
+The first offline check detected extra entries in the existing fusion
+suite. Keep its membership intact. Run the additional constraints
+through the operator suite and the complete schedule. All 2,424
+offline tests then passed. All 28 rank fusion pairs passed with both
+flags enabled at FCV 8.0. This includes six checks under lookup and
+union. All 280 added steps passed. The operator suite passed 6,804
+of 6,810 steps with only the six previous differences and no blocked
+or unchecked steps. The default feature gate remains separate.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

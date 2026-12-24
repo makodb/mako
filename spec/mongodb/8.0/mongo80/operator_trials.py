@@ -13,7 +13,7 @@ WIRE = ("wire.frame", "wire.body")
 CLIENT = "client.constraint"
 DIRECT = "client.constraint_direct"
 CLIENT_RULES = {"update": "client.constraint_item", "createIndexes": "client.constraint_index",
-                "killCursors": "client.constraint_kill"}
+                "killCursors": "client.constraint_kill", "getParameter": "client.constraint_flags"}
 
 
 @dataclass(frozen=True)
@@ -153,7 +153,8 @@ def monitored(plan):
 
 def programs(*, driver):
     from . import diagnostic_constraints, expression_constraints, expression_domains, group_constraints
-    from . import query_constraints, stage_constraints, stream_constraints, update_constraints, window_constraints
+    from . import query_constraints, rank_constraints, stage_constraints, stream_constraints
+    from . import update_constraints, window_constraints
     yield from window_constraints.cases(driver=driver)
     yield from group_constraints.cases(driver=driver)
     yield from expression_constraints.cases(driver=driver)
@@ -163,6 +164,7 @@ def programs(*, driver):
     yield from stage_constraints.cases(driver=driver)
     yield from diagnostic_constraints.cases(driver=driver)
     yield from stream_constraints.cases(driver=driver)
+    yield from rank_constraints.cases(driver=driver)
 
 
 def histories():

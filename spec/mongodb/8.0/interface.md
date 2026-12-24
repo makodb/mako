@@ -5883,6 +5883,17 @@ Check each one against the bound operation time as well. For the
 [split stage](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/change_streams/split_large_event.js#L9-L48)
 distinguish use outside a stream from repetition and nonfinal placement.
 
+For the [rank fusion cases](mongo80/rank_constraints.py) first read
+the two feature flags and the feature compatibility version. Run on
+the dedicated enabled member. The weighted control combines two orders
+without a score tie. Check the resulting documents and their order.
+A feature rejection cannot satisfy a grammar check. Distinguish the
+[weight map errors](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/pipeline/document_source_rank_fusion_test.cpp#L1064-L1209)
+for an unknown key, an excess key, a string value and a negative
+weight. Check input names, empty selections, unranked branches and
+document rewrites separately. The [placement restriction](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/aggregation/sources/rankFusion/rank_fusion_not_allowed_in_sub_pipeline.js#L9-L39)
+applies inside either lookup or union, including both orders of nesting.
+
 ### Window functions
 
 [`$setWindowFields`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/setWindowFields/)
