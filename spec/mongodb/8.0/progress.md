@@ -10669,6 +10669,14 @@ inputs from its positive counts. The other two fields come from the
 release declaration. All 2,802 offline tests passed. MongoDB matched
 314 of 314 steps in 47 histories, including replica initialization.
 
+**Collection UUID and statement number types**
+(`fa3b94787988ce3d`, 10,983 histories, 4,123 rules, 2,152 documents).
+The 20 pairs bind the UUID from a verified catalog reply or assign an
+int32 statement number or vector. They check the original namespace,
+indexes and rows between rejected requests. The registered C adapter
+resolves the current UUID after the listing on the same client. All
+2,806 offline tests passed. MongoDB matched 754 steps in 40 histories.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

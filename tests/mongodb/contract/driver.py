@@ -919,6 +919,19 @@ CAPPED_CURSORS = ("driver-capped_type_getMore_", "driver-capped_type_killCursors
 ADMIN_CONFIGS = ("driver-admin_type_config", "driver-admin_type_config_force")
 
 
+IDENTITY_PREFIX = "driver-typed_identity_"
+
+
+def live_identity(binary, port, plan, bindings):
+    """Resolve the catalog UUID on the same client after checking its listing."""
+    from mongo80 import declared_identity, stable_client
+    from mongo80.terms import same_pattern
+    expected = stable_client.ordinary(declared_identity.histories(driver=True))
+    if not plan.name.startswith(IDENTITY_PREFIX) or not any(same_pattern(plan, p) for p in expected):
+        raise ValueError("expected a registered collection identity history")
+    return _bound_calls(binary, port, plan, bindings)
+
+
 def live_admin_config(binary, port, plan, bindings):
     """Only the registered one-voter tag changes use a live config version."""
     from mongo80 import admin_option_pairs as admin, stable_client

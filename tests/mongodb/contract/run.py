@@ -591,6 +591,7 @@ def execute(target, plans, deployment, report, adapter):
                         report["passedSteps"] += 1
             elif type(plan) is ClientHistory and (plan.profile == search_service.PROFILE
                                                   or plan.name in driver.ADMIN_CONFIGS
+                                                  or plan.name.startswith(driver.IDENTITY_PREFIX)
                                                   or plan.name.startswith(driver.CAPPED_CURSORS)
                                                   or plan.name.startswith("driver-constraint_pipeline_changeStream")):
                 native = adapter.driver if isinstance(adapter, Adapters) else adapter
@@ -599,6 +600,8 @@ def execute(target, plans, deployment, report, adapter):
                     open_calls = driver.live_search_constraint
                 elif plan.name in driver.ADMIN_CONFIGS:
                     open_calls = driver.live_admin_config
+                elif plan.name.startswith(driver.IDENTITY_PREFIX):
+                    open_calls = driver.live_identity
                 elif plan.name.startswith(driver.CAPPED_CURSORS):
                     open_calls = driver.live_capped_cursor
                 else:

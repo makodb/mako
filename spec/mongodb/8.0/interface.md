@@ -9751,6 +9751,28 @@ put a requested collation in `opts` of
 `mongoc_collection_read_command_with_opts`. Require the same document
 on the started command and its absence for an inherited comparison.
 
+#### Typed collection and statement identities
+
+The [typed identity histories](mongo80/declared_identity.py) use the
+[release BSON declarations](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/basic_types.idl)
+and a UUID bound by [listCollections](https://www.mongodb.com/docs/v8.0/reference/command/listCollections/).
+Reject 16 generic binary bytes and a UUID-shaped string. Accept the
+actual collection UUID with BSON subtype four. For a bulk request the
+UUID is part of the namespace entry. Check the collection identity,
+ready indexes and all rows after every invalid request.
+
+Both the statement base and each member of a statement vector are
+BSON int32. Reject an int64 or double with the same numerical value
+and reject a binary replacement for the number or vector. Check
+single-statement findAndModify separately from the two-operation
+write commands. Verify state and results after the valid int32 control.
+
+Each C history stays on one client. Wait for the checked catalog entry
+before sending the request that uses its UUID. The adapter accepts only
+the complete registered history for this incremental exchange. Neither
+a successful command with item errors nor an early client exception
+satisfies the required server command error.
+
 #### Typed catalog changes
 
 The [collMod transitions](mongo80/declared_changes.py) bind one
