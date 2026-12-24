@@ -158,7 +158,7 @@ from mongo80 import applied_defaults, default_admission, default_propagation
 from mongo80.stable import histories as stable_histories
 from mongo80 import capped_option_pairs, catalog_option_pairs, diagnostic_option_pairs
 from mongo80 import identity_option_pairs, index_option_pairs, map_option_pairs, option_pairs
-from mongo80 import declared_administration, declared_writes
+from mongo80 import declared_administration, declared_queries, declared_writes
 from mongo80 import declared_hello, declared_metadata
 from mongo80 import declared_privileges, declared_sessions
 from mongo80 import declared_catalog, declared_changes, declared_encryption, declared_identity
@@ -219,7 +219,8 @@ OPTION_TYPES = {"read_type_": option_pairs, "write_type_": write_option_pairs,
                 declared_hello.PREFIX: declared_hello,
                 declared_metadata.PREFIX: declared_metadata,
                 declared_writes.PREFIX: declared_writes,
-                declared_administration.PREFIX: declared_administration}
+                declared_administration.PREFIX: declared_administration,
+                declared_queries.PREFIX: declared_queries}
 OBSERVER_SUITES = (auth_retries.SUITE, auth_monitor.SUITE, lb_programs.SUITE)
 
 
@@ -699,7 +700,7 @@ def paired_schedules(layer):
                 *partition_cleanup.histories(),
                 *migration_fields.paired(),
                 *command_aliases.paired(),
-                *shard_streams.paired(), *routed_restart.paired(), *stream_sharding.paired(),
+                *shard_streams.paired(), declared_queries.targeted(), *routed_restart.paired(), *stream_sharding.paired(),
                 shared_arguments.member_info(),
                 version_phases.sequence(),
                 applier_tasks.moving(), applier_tasks.movement(),
@@ -1417,7 +1418,8 @@ def validate(plans, rules, layer="wire"):
         if (plan.profile == external_pipes.PROFILE or plan.name.startswith("pipes_") or any(
                 isinstance(s, external_pipes.Input) or external_pipes.OPTION in s.request for s in plan.steps)):
             from mongo80.terms import same_pattern
-            expected = next((p for p in external_pipes.histories() if p.name == plan.name), None)
+            feeds = declared_queries.feeds if plan.name.startswith(declared_queries.PREFIX) else external_pipes.histories
+            expected = next((p for p in feeds() if p.name == plan.name), None)
             if layer != "wire" or not same_pattern(plan, expected):
                 raise ValueError(f"invalid external data source in {plan.name}")
         if plan.name == maintenance.RETRY or any(type(s) is maintenance.Transition or maintenance.REPEAT in s.rules
@@ -1493,7 +1495,11 @@ def validate(plans, rules, layer="wire"):
                 options = (analysis_command.clients() if layer == "client" else
                            (*shard_analysis.histories(), *analysis_command.histories(), *analysis_workload.histories(),
                             operational_options.analysis(), result_cases.analysis(), *analysis_orphans.histories()))
-                analysis_cases = {p.name: p for p in options}
+                controls = declared_queries.histories(driver=layer == "client")
+                if layer == "client":
+                    controls = stable_client.ordinary(controls)
+                typed = [p for p in controls if any(s.command == "analyzeShardKey" for s in p.steps)]
+                analysis_cases = {p.name: p for p in (*options, *typed)}
             allowed = analysis_cases.get(plan.name)
             if (plan != allowed or contract_export.canonical(contract_export.term(plan)) !=
                     contract_export.canonical(contract_export.term(allowed))):
@@ -1909,7 +1915,7 @@ def validate(plans, rules, layer="wire"):
                                                 drain_last.completion())
                                             or "stream.await" in step.rules
                                             and (plan.name.startswith((routed_restart.PREFIX, stream_sharding.PREFIX))
-                                                 or plan in shard_streams.paired())
+                                                 or plan in shard_streams.paired() or plan == declared_queries.targeted())
                                             and step.command == "getMore" and step.pending == streams.empty_batch(step.request)
                                             or "transfer.active" in step.rules
                                             or type(step) is outage.RestoreData and "outage.restore" in step.rules

@@ -38,6 +38,8 @@ for offline checks of the same revision boundaries. The
 checks two-router refresh, config and data shard addressing and
 the raw and C driver rejection cases.
 
+Use `--suite declaration-queries` for [external sources, shard selection and legacy query options](interface.md#query-source-and-target-types).
+
 Use `--suite declaration-storage` for [record IDs, temporary names and replay options](interface.md#storage-field-types).
 
 Use `--suite declaration-administration` for [parameter selectors and administration types](interface.md#administrative-field-types).

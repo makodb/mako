@@ -9751,6 +9751,21 @@ put a requested collation in `opts` of
 `mongoc_collection_read_command_with_opts`. Require the same document
 on the started command and its absence for an inherited comparison.
 
+#### Query source and target types
+
+The [query declaration histories](mongo80/declared_queries.py)
+reject malformed legacy query options on count and aggregate.
+Compare the filtered result and the full collection on both
+paths. For shard analysis, require a malformed distribution flag
+to fail without metrics. The typed analysis covers every record.
+Supply an explicit primary read preference only on the wire.
+
+In compute mode reject a malformed source array, collection name,
+stream list or URL without starting a writer. Then read the fixed
+local BSON stream through both batches. On a two-shard cluster
+reject a malformed passthrough document. Open a targeted stream,
+check only the local events and read back the writes to both shards.
+
 #### Storage field types
 
 The [storage suite](mongo80/declared_storage.py) registers exact raw

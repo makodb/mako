@@ -197,4 +197,8 @@ class Declarations(unittest.TestCase):
         self.assertEqual(inputs["key"]["status"], "success")
         self.assertNotIn("shardKey", inputs)
         self.assertFalse(inputs["key"]["manualInput"])
-        self.assertEqual(inputs["$readPreference"]["example"]["history"], "analyze_wire_primary")
+        preference = inputs["$readPreference"]
+        self.assertEqual(preference["example"]["history"], "typed_query_primary")
+        self.assertEqual(preference["example"]["step"], 4)
+        rejected, = preference["domain"]["rejectionSites"]
+        self.assertEqual((rejected["history"], rejected["step"]), ("typed_query_primary", 3))

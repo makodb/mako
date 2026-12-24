@@ -34,9 +34,9 @@ def invalid():
     yield reject("output", target, [*live, {"$out": "output"}], 6273802, 20)
 
 
-def isolated(scope, target):
+def isolated(scope, target, *, suffix=""):
     require(scope in ("collection", "cluster") and target in (routing.SHARD, owners.SHARD), "known stream")
-    label = "per_" + scope + "_" + target
+    label = "per_" + scope + "_" + target + suffix
     db = "route_" + label
     stream = streams.Stream(label, database=db, scope=scope)
     model = stream.model

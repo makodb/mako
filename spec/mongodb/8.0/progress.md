@@ -10785,6 +10785,15 @@ offline tests passed. Require the correct temporary flag and UUID
 across renames, the record ID setting and row after a rejected
 modification and both keys after bounded replay.
 
+**Typed query sources and targets**
+(`0b1572f17fe41b1b`, 11,319 histories, 4,166 rules, 2,154 documents).
+The four additional raw analysis commands and two monitored
+calls required updating stale counters and the first positive
+preference example. With those checks exact, 2,846 offline tests
+and 83/83 MongoDB steps passed. Read the declared feed through
+getMore after rejection and check change stream visibility
+on the selected shard against data on both owners.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
