@@ -1848,6 +1848,17 @@ permits success while leaving the target unchanged. Check that
 distinction after one more replicated write. The [partitioned test](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/replsets/no_chaining.js#L55-L66)
 disconnects a member and has a different reachability condition.
 
+Keep the first status check strict. If both source fields on the
+receiver agree with the top-level fields and indicate the requested
+secondary or no source, retain the failure and complete five more
+checks. Require the same configuration and a false local override.
+Replicate another write, verify the resulting prefix and wait up to
+30 seconds for the follower to use the primary. Issue no second source
+request. The [release test](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/replsets/disabling_chaining_changes_sync_source.js#L35-L38)
+uses another write to trigger reevaluation. This later observation
+cannot establish what happened immediately after the request.
+A malformed or inconsistent first reply stops the schedule.
+
 In `voter_secondary_chaining`, advance all three members without
 issuing the disabled request. Set [enableOverrideClusterChainingSetting](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/repl/repl_server_parameters.idl#L475-L484)
 at runtime on the second follower. Read the parameter on all three

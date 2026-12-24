@@ -128,8 +128,12 @@ def disabled():
     # secondary was selected. No subsequent override depends on it.
     poll = source("left", "primary", wait=False)
     poll = replace(poll, rules=(*poll.rules, "chain.ignored"))
-    return History(DISABLED, (*baseline(), select("left", "right", "chain.ignored"), *advance(), poll),
-                   replica.VOTERS)
+    # Keep the first status independent of subsequent source reevaluation.
+    final = source("left", "primary")
+    final = replace(final, rules=(*final.rules, "chain.recheck"))
+    return History(DISABLED, (*baseline(), select("left", "right", "chain.ignored"), *advance(), poll,
+                              config(), parameter("left", False), write(5), read("left", 5, catchup=True),
+                              final), replica.VOTERS)
 
 
 def operations():

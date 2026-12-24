@@ -26,7 +26,8 @@ from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage,
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
 from mongo80 import driver_helpers, index_cleanup, retention, transfer_handoff, transfer_restart
 from mongo80 import api_exclusions, cursor_outage_client, forced_stepdown, initial_sync, oplog
-from mongo80 import named_concerns, reshard_recovery, retry_timeouts, routed_concerns, shard_transactions, voters
+from mongo80 import named_concerns, reshard_recovery, retry_timeouts, routed_concerns, shard_transactions
+from mongo80 import sync_chaining, voters
 from mongo80.client import ComparedCall, PublishedCall
 from mongo80.terms import InterruptCommit, ProcessExit, Step, Violation, check, fail, same_pattern
 from sources import CACHE, C_DRIVER
@@ -198,13 +199,15 @@ def cursor_clients(plan, deployment):
 
 
 def sync_observation(plan, index):
-    """A bounded read on the selected secondary, before or after the second write."""
+    """A bounded read of a selection expected to converge on the primary."""
+    if plan.name == sync_chaining.DISABLED:
+        return (type(index) is int and index == len(plan.steps) and same_pattern(plan, sync_chaining.disabled()))
     return (type(index) is int and 0 < index <= len(plan.steps)
             and plan.name == "voter_sync_primary" and "voter.sync_status" in plan.steps[index - 1].rules
             and plan.steps[index - 1].pending is not None and same_pattern(plan, voters.sync_primary()))
 
 
-def independent_tail(plan, index, *, sync_timeout=False):
+def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
     """Can the rest be checked after a fully decoded response failed its predicate?
 
     This is a property of the frozen schedule. No reply is an input to
@@ -212,6 +215,10 @@ def independent_tail(plan, index, *, sync_timeout=False):
     """
     if type(index) is not int or not 0 < index < len(plan.steps):
         return False
+    if chaining:
+        # These five checks parse no data from the rejected source sample.
+        return (not sync_timeout and plan.name == sync_chaining.DISABLED and index == len(plan.steps) - 5
+                and same_pattern(plan, sync_chaining.disabled()))
     if sync_timeout:
         # Only the second convergence check leaves just one independent
         # read. Its socket and member identity belong to the primary.
@@ -306,6 +313,8 @@ def record_failure(target, failures, plan, index, step, error, *, continued=Fals
                "type": "violation" if isinstance(error, Violation) else "adapter-or-transport"}
     if isinstance(error, wire.SyncSourceTimeout):
         failure.update(type="sync-source-timeout", syncSourceWindow=error.window)
+    if isinstance(error, wire.ChainingMismatch):
+        failure.update(type="chaining-mismatch", observedSource=error.source)
     if isinstance(error, pool_observations.CounterMismatch):
         failure.update(type="pool-counter-mismatch", recoveryCounts=error.counts)
     if continued:
@@ -616,8 +625,9 @@ def execute(target, plans, deployment, report, adapter):
                                     matched = wire.exchange(connection, index, step, env)
                             except (wire.ReplyMismatch, wire.SyncSourceTimeout) as error:
                                 timeout = isinstance(error, wire.SyncSourceTimeout)
+                                chaining = isinstance(error, wire.ChainingMismatch)
                                 if (logging or pending or inflight
-                                        or not independent_tail(plan, index, sync_timeout=timeout)):
+                                        or not independent_tail(plan, index, sync_timeout=timeout, chaining=chaining)):
                                     raise
                                 record_failure(target, failures, plan, index, step, error, continued=True)
                                 continue

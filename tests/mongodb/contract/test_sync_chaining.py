@@ -116,7 +116,7 @@ class Chaining(unittest.TestCase):
 
     def test_only_coherent_source_failures_get_a_diagnostic(self):
         env = voters.bindings(ADDRESSES, {"primary": 0, "left": 1, "right": 2})
-        poll = model.disabled().steps[-1]
+        poll = model.disabled().steps[-6]
 
         def status(i):
             source = {"syncSourceId": i, "syncSourceHost": ADDRESSES[i] if i >= 0 else ""}
@@ -146,8 +146,12 @@ class Chaining(unittest.TestCase):
         for value in (0, 1, True):
             with self.assertRaises(Violation):
                 check(model.parameter("left", False).expect, {"ok": 1, model.OVERRIDE: value}, {})
-        request, write, read, status = model.disabled().steps[-4:]
+        request, write, read, status = model.disabled().steps[-9:-5]
         self.assertIn("chain.ignored", status.rules)
+        final = model.disabled().steps[-1]
+        self.assertIn("chain.recheck", final.rules)
+        self.assertTrue(final.pending)
+        self.assertEqual(status.expect, final.expect)
         self.assertFalse(any("chain.ignored" in step.rules for step in self.plan.steps))
         self.assertEqual([s.command for s in (request, write, read, status)],
                          ["replSetSyncFrom", "insert", "find", "replSetGetStatus"])

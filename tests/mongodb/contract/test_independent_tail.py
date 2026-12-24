@@ -12,7 +12,7 @@ import failpoint_target
 import reference_report
 import run
 import wire
-from mongo80 import fail_points, owners, rotation, shard_transactions, voters
+from mongo80 import fail_points, owners, rotation, shard_transactions, sync_chaining, voters
 from mongo80.terms import Bind, History, Kind, Long, Step, Violation, check, ok
 
 
@@ -105,6 +105,7 @@ class IndependentTail(unittest.TestCase):
         # precompiled schedule. No session or endpoint comes from a failure.
         server = SimpleNamespace(profile=plan.profile, port=1, router_port=2, data_port=3,
                                  reopen=lambda: None, bindings=dict, verify_window=lambda step: None,
+                                 transition=lambda step: None,
                                  select=lambda step, env: 1 if step.via == "primary" else 2)
         report = dict(run.empty_counts(), inapplicable=[], histories=2, steps=len(setup.steps) + len(plan.steps),
                       additionalReplicaBootstraps=0, deploymentHistories={plan.profile: 2}, offlineChecks={"tests": 1})
@@ -175,6 +176,40 @@ class IndependentTail(unittest.TestCase):
             del bad["failures"][0]["syncSourceWindow"]
             with self.assertRaisesRegex(ValueError, "unverified continuation"):
                 reference_report.server_summary([setup, plan], bad, {})
+
+    def test_only_a_complete_disabled_status_has_an_independent_recheck(self):
+        setup, plan = voters.bootstrap(), sync_chaining.disabled()
+        sample = len(plan.steps) - 5
+        self.assertTrue(run.independent_tail(plan, sample, chaining=True))
+        self.assertFalse(run.independent_tail(plan, sample))
+        self.assertFalse(run.independent_tail(plan, sample, sync_timeout=True))
+        self.assertFalse(run.independent_tail(plan, sample + 1, chaining=True))
+        changed = replace(plan, steps=(*plan.steps[:-1], plan.steps[-6]))
+        self.assertFalse(run.independent_tail(changed, sample, chaining=True))
+        for observed in ("requested secondary", "no source"):
+            report, audit, calls = self.ordered(setup, plan, sample, wire.ChainingMismatch(observed))
+            self.assertEqual(audit["failures"][0]["observedSource"], observed)
+            self.assertEqual(audit["steps"]["uncheckedAfterFailure"], 0)
+            self.assertEqual([command for _, _, command in calls[sample:]],
+                             ["replSetGetConfig", "getParameter", "insert", "find", "replSetGetStatus"])
+            for delta in ({"type": "violation"}, {"observedSource": "primary"}, {"step": sample + 1},
+                          {"continued": False}):
+                bad = deepcopy(report)
+                bad["failures"][0].update(delta)
+                with self.assertRaises(ValueError):
+                    reference_report.server_summary([setup, plan], bad, {})
+        for error in (wire.ReplyMismatch("incoherent"), TimeoutError("socket")):
+            report, audit, _ = self.ordered(setup, plan, sample, error)
+            self.assertNotIn("continued", report["failures"][0])
+            self.assertEqual(audit["steps"]["uncheckedAfterFailure"], 5)
+
+    def test_disabled_recheck_has_a_bounded_independent_window(self):
+        setup, plan = voters.bootstrap(), sync_chaining.disabled()
+        error = wire.SyncSourceTimeout(31, 8, "other secondary")
+        report, audit, _ = self.ordered(setup, plan, len(plan.steps), error)
+        self.assertNotIn("continued", report["failures"][0])
+        self.assertEqual(audit["failures"][0]["syncSourceWindow"], error.window)
+        self.assertFalse(run.sync_observation(plan, len(plan.steps) - 5))
 
     def test_first_secondary_timeout_or_unknown_response_stops(self):
         setup, plan = voters.bootstrap(), voters.sync_primary()

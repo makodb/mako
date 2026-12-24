@@ -207,6 +207,15 @@ continuation. A failed commit counter after a successful retry can leave
 the original readbacks independent of the sample. The exact history,
 step and remaining operations must match in each case.
 
+For [disabled chaining](../interface.md#secondary-to-secondary-replication),
+a complete first status showing the requested secondary or no source
+can leave a later convergence check independent. Preserve the source
+category on the failure. For a subsequent convergence timeout require
+the same bounded observation data as for ordinary primary selection.
+For [monitor recovery](../mongo80/pool_recovery.py) the counter-only
+failure class requires both cumulative counts and all applicable
+pool clear counts. The auditor rechecks those against the program.
+
 For revisions with [conditional reply checks](../README.md#reply-conditions),
 the auditor requires one `optionalReplies` observation for each such
 field on a confirmed step. Totals group by source, wire command and

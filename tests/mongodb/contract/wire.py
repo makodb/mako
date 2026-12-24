@@ -211,6 +211,16 @@ class ReplyMismatch(Violation):
     """One complete reply was decoded but failed its command predicate."""
 
 
+class ChainingMismatch(ReplyMismatch):
+    """A complete disabled-request status with mutually consistent source fields."""
+
+    def __init__(self, source):
+        if source not in ("requested secondary", "no source"):
+            raise ValueError("unrecognized disabled-request source")
+        self.source = source
+        super().__init__(f"expected primary with chaining disabled, observed {source}")
+
+
 class SyncSourceTimeout(TimeoutError):
     """The last reply matched a permitted interim status at the deadline."""
 
@@ -259,7 +269,7 @@ def exchange(connection, number, step, env, *, workload=None, moving=None, check
                             check(voters.source_status("left", source), value, dict(env))
                         except Violation:
                             continue
-                        raise ReplyMismatch(f"expected primary with chaining disabled, observed {label}") from error
+                        raise ChainingMismatch(label) from error
                 if value.get("ok") == 0 and "code" in value:
                     raise ReplyMismatch(f"{error} (command error {value['code']!r})") from error
                 raise ReplyMismatch(str(error)) from error
@@ -310,7 +320,7 @@ def exchange(connection, number, step, env, *, workload=None, moving=None, check
                     raise TimeoutError("no synchronized session within the 30 second test window")
                 if "voter.visible" in step.rules:
                     raise TimeoutError("no follower convergence within the 30 second test window")
-                if "voter.sync_status" in step.rules:
+                if "voter.sync_status" in step.rules or "chain.recheck" in step.rules:
                     # The pending predicate above checked the local member row,
                     # top-level fields and role against the original bindings.
                     last = "none" if value["syncSourceId"] == -1 else "other secondary"

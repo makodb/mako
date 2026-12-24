@@ -8932,6 +8932,23 @@ four for network error and timeout. All three wait counts were one.
 The two final counts were zero and one respectively. Leave the
 earlier failing cleanup observation in its original audit.
 
+**Source reevaluation after disabling chaining**
+(`b759a68c192aa9ad`, 5,899 histories and 3,299 rules).
+Preserve the first single-sample status requirement. After a coherent
+but wrong source, verify the configuration, parameter and another
+replicated prefix before separately requiring convergence on the primary.
+Require exactly this schedule and status class for continuation.
+Incoherent replies, framing failures and lost connections stop the run.
+
+Both hash seeds agreed. All 2,227 offline tests passed. MongoDB 8.0.38
+passed 95/96 chaining steps. Step 29 reported no source. All five
+subsequent checks passed, including convergence on the primary.
+Forced stepdown passed 66/66 steps. Pool faults passed 194/195.
+In `pool-recovery-hello-network-error-1`, the count increased from
+zero to five with a four-entry control. The pool wait observed one
+clear and the event and data checks passed. Retain this as a counter
+failure alongside the preceding successful observation.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -107,6 +107,11 @@ def server_summary(plans, report, registry):
         plan = index[name]
         timeout = f["type"] == "sync-source-timeout"
         mismatch = f["type"] == "pool-counter-mismatch"
+        chaining = f["type"] == "chaining-mismatch"
+        require(chaining == ("observedSource" in f), "wrong chaining failure type")
+        if chaining:
+            require(f.get("continued") is True and f["observedSource"] in ("requested secondary", "no source"),
+                    "invalid disabled-request observation")
         require(mismatch == ("recoveryCounts" in f), "wrong pool recovery failure type")
         if mismatch:
             require(n == 1 and len(plan.steps) == 1, "wrong pool counter position")
@@ -120,9 +125,11 @@ def server_summary(plans, report, registry):
                     and type(window["polls"]) is int and window["polls"] > 0
                     and window["last"] in ("none", "other secondary"), "invalid sync source window")
         if "continued" in f:
-            require(f["continued"] is True and (f["type"] == "violation" or timeout) and occurrences[name] == 1
+            require(f["continued"] is True and (f["type"] == "violation" or timeout or chaining)
+                    and occurrences[name] == 1
                     and not failures[name] and n > max(continued[name], default=0)
-                    and run.independent_tail(plan, n, sync_timeout=timeout), "unverified continuation after a failure")
+                    and run.independent_tail(plan, n, sync_timeout=timeout, chaining=chaining),
+                    "unverified continuation after a failure")
             continued[name].add(n)
         measured = "elapsedNS" in f
         if measured or (f.get("continued") and name == "failpoint_delay"):
@@ -133,7 +140,7 @@ def server_summary(plans, report, registry):
         if f["type"] in ("startup", "shutdown"):
             require(n == 0 and not f["obligations"] and f["command"] is None, "misattributed process failure")
         else:
-            require((timeout or mismatch or f["type"] in ("violation", "adapter-or-transport"))
+            require((timeout or mismatch or chaining or f["type"] in ("violation", "adapter-or-transport"))
                     and 0 <= n <= len(plan.steps),
                     "wrong failure type or position")
             step = plan.steps[max(0, n - 1)]
@@ -148,6 +155,8 @@ def server_summary(plans, report, registry):
             details[-1]["elapsedNS"] = f["elapsedNS"]
         if timeout:
             details[-1]["syncSourceWindow"] = f["syncSourceWindow"]
+        if chaining:
+            details[-1]["observedSource"] = f["observedSource"]
         if mismatch:
             details[-1]["recoveryCounts"] = f["recoveryCounts"]
     witnesses = Counter()
