@@ -9751,6 +9751,23 @@ put a requested collation in `opts` of
 `mongoc_collection_read_command_with_opts`. Require the same document
 on the started command and its absence for an inherited comparison.
 
+#### Typed privilege declarations
+
+The [role cases](mongo80/declared_privileges.py) use unassigned
+roles on the private admin database. Compare creation, replacement,
+grant and revocation for each privilege shape. A wrong BSON type
+in the action array, resource or its five fields requires a command
+error. Check a mixed action array too. Require code 40414 for a missing
+resource or action array. The [release parser tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/auth/privilege_parser_test.cpp#L72-L186)
+require code 2 for conflicting selectors, a database without a
+collection or bucket selector and a collection without its database.
+
+After every rejection read the same role with privileges displayed.
+Require original absence or the same direct and inherited privileges.
+Apply the valid request, check the new grants, drop the role and require
+absence. The C simple command exercises a separate set of role names
+with the same comparisons. No role is assigned to an account.
+
 #### Types in encrypted field metadata
 
 The [metadata controls](mongo80/declared_encryption.py) use a synthetic

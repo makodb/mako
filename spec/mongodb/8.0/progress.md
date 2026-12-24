@@ -10685,6 +10685,14 @@ case has independent state checks. Metadata validation uses synthetic
 identifiers and no external key service. All 2,811 offline tests passed.
 MongoDB matched all 1,638 steps in 115 histories with replica setup.
 
+**Privilege resource and action documents**
+(`982e98c765a7d851`, 11,153 histories, 4,131 rules, 2,152 documents).
+For four role commands and seven nested paths the unassigned-role
+histories check type errors, required keys, conflicting selectors and
+mixed action lists. Every negative input is followed by a role lookup,
+then the valid control and cleanup. MongoDB matched 700 steps across
+56 raw and C histories. All 2,814 offline tests passed.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
