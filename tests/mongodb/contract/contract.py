@@ -1319,11 +1319,13 @@ def validate(plans, rules, layer="wire"):
             if layer != "wire" or not same_pattern(plan, owners.drain(paused=True)):
                 raise ValueError("invalid two-shard paused removal")
         if (plan.profile == search_service.PROFILE or plan.name.startswith("search_peer_")
-                or any(isinstance(s, search_service.Exchange) for s in plan.steps)):
+                or any(isinstance(s, (search_service.Exchange, operator_trials.SearchCall)) for s in plan.steps)):
             from mongo80.terms import same_pattern
-            expected = next((p for p in (*search_service.histories(), operational_options.search())
-                             if p.name == plan.name), None)
-            if layer != "wire" or not same_pattern(plan, expected):
+            expected = constraint_plans(layer).get(plan.name)
+            if expected is None and layer == "wire":
+                expected = next((p for p in (*search_service.histories(), operational_options.search())
+                                 if p.name == plan.name), None)
+            if expected is None or not same_pattern(plan, expected):
                 raise ValueError(f"invalid search peer in {plan.name}")
         if plan.profile == query_telemetry.PROFILE or plan.name.startswith(("stats_group_", "stats_cursor_")):
             from mongo80.terms import same_pattern

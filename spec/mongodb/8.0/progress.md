@@ -9561,6 +9561,24 @@ required steps, 6,830 passed. The four duplicate-timezone differences
 remain and all 190 required pipeline pairs passed. No failed public
 check receives credit for a successful release check.
 
+**Paired checks for every documented pipeline stage**
+(`e7bbe477c4d2d5a4`, 8,161 histories, 3,666 rules, 2,082 documents).
+All 2,428 offline tests passed. The 11 new search pairs passed all
+110 steps. The isolated peer supplied the fixed hits, metadata and
+index definition. The real MongoDB server and C driver had to match
+the command, collection identity, remote requests and exact result.
+Invalid requests required no remote call. This does not validate an
+Atlas deployment or ranking algorithm.
+
+All 201 pairs for the 47 pipeline stages passed their required checks.
+Across all 849 operator pairs, 847 passed on both paths. The two
+timezone differences account for all four failed steps in the 6,944
+scheduled observations, including initialization. None was blocked
+or left unchecked. Four independent manual zero skip checks differed
+from the release. Of the 320 indexed roles, only the expression entry
+for `$vectorSearch` lacks a paired positive use. The declaration
+describes a stage. The expression rejection cannot establish success.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

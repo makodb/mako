@@ -9,8 +9,9 @@ import threading
 import bsoncodec
 import loss
 import wire
-from mongo80 import search_service
-from mongo80.terms import Violation, check
+from mongo80 import operator_trials, search_service
+from mongo80.client import Call
+from mongo80.terms import Step, Violation, check
 
 HELLO = {"ok": 1.0, "ismaster": True, "isWritablePrimary": True, "helloOk": True,
          "minWireVersion": 0, "maxWireVersion": 25, "maxBsonObjectSize": 16777216,
@@ -40,14 +41,27 @@ class Script:
         self.pending = None
         self.failure = None
 
-    @contextmanager
     def exchange(self, step, env):
+        if type(step) is not search_service.Exchange:
+            raise Violation("unregistered search request")
+        return self._conversation(step.peer, env)
+
+    def constraint(self, step, env):
+        if type(step) is operator_trials.SearchCall:
+            return self._conversation(step.peer, env)
+        if type(step) not in (Step, Call, operator_trials.Rejection, operator_trials.RejectedCall):
+            raise Violation("unregistered search constraint")
+        # The seed, catalog lookup, rejection and final read must be local.
+        return self._conversation((), env)
+
+    @contextmanager
+    def _conversation(self, script, env):
         with self.lock:
             if self.failure:
                 raise self.failure
-            if self.pending is not None or type(step) is not search_service.Exchange:
-                raise Violation("unregistered or overlapping search request")
-            self.pending = deque(step.peer)
+            if self.pending is not None:
+                raise Violation("overlapping search request")
+            self.pending = deque(script)
             self.bindings = dict(env)
         try:
             yield

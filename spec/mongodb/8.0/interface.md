@@ -5911,6 +5911,24 @@ weight. Check input names, empty selections, unranked branches and
 document rewrites separately. The [placement restriction](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/aggregation/sources/rankFusion/rank_fusion_not_allowed_in_sub_pipeline.js#L9-L39)
 applies inside either lookup or union, including both orders of nesting.
 
+The [search controls](mongo80/search_constraints.py) check MongoDB's
+integration with a local scripted peer. After inserting three records,
+read the catalog identity on that same connection and require its UUID
+in the forwarded request. Keep peer responses fixed in the contract.
+Advance the C program one call at a time. Require both text batches
+and the remote continuation, only the metadata result for a metadata
+query, one local document under a vector limit of one, and the selected
+index definition for a named listing.
+
+The catalog lookup, invalid request and final read require peer silence.
+Reject [prohibited facets](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/facet/),
+late or mixed leading stages, conflicting selectors and the release
+[vector restrictions](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/with_mongot/vector_search_mocked/vector_search_error_cases.js#L39-L60).
+These checks do not establish managed service availability, index
+construction, relevance or vector ranking. Record the expression entry
+for `$vectorSearch` separately. A stage success cannot establish an
+expression form.
+
 ### Window functions
 
 [`$setWindowFields`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/setWindowFields/)

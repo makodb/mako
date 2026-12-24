@@ -37,7 +37,8 @@ class ConstraintTests(unittest.TestCase):
                 self.assertEqual([s.command for s in raw.steps[:-2]], ["insert", "aggregate", "killCursors"])
             else:
                 self.assertIn([s.command for s in raw.steps[:-3]],
-                              [["insert"], ["insert", "createIndexes"], ["insert", "getParameter"]])
+                              [["insert"], ["insert", "createIndexes"], ["insert", "getParameter"],
+                               ["insert", "listCollections"]])
             self.assertEqual(raw.steps[-2].subject, peer.steps[-2].subject)
             self.assertEqual(raw.steps[-2].subject.name, key)
             first_raw, first_peer = raw.steps[0].request, peer.steps[0].request
@@ -66,8 +67,9 @@ class ConstraintTests(unittest.TestCase):
         self.assertEqual(summary["roles"]["projection"], {"cases": 12, "commandErrors": 12, "passedRaw": 12,
                                                            "passedC": 12, "passedBoth": 12, "forms": 3, "complete": 3})
         self.assertEqual(summary["rootPlacement"], ["$eq", "$exists", "$gt", "$gte", "$lt", "$lte", "$ne", "$not"])
-        self.assertEqual(summary["roles"]["pipeline"], {"cases": 190, "commandErrors": 190, "passedRaw": 190,
-                                                         "passedC": 190, "passedBoth": 190, "forms": 43, "complete": 43})
+        self.assertEqual(summary["roles"]["pipeline"], {"cases": 201, "commandErrors": 201, "passedRaw": 201,
+                                                         "passedC": 201, "passedBoth": 201, "forms": 47, "complete": 47})
+        self.assertEqual(summary["withoutPair"], ["expression $vectorSearch"])
         self.assertEqual(summary["incomplete"], [])
 
     def test_standalone_statistics_have_no_shard_and_a_bson_clock(self):
@@ -252,6 +254,55 @@ class ConstraintTests(unittest.TestCase):
             raw, peer = self.pair("pipeline_rankFusion_" + name)
             self.assertEqual(raw.steps[-2].expect.fields["code"], code)
             self.assertEqual(peer.steps[-2].expect.fields["error"].fields["code"], code)
+
+    def test_search_exchange_requires_catalog_identity_and_two_text_batches(self):
+        import search_target
+        from mongo80 import search_service as service
+        from mongo80.terms import Binary
+
+        raw, client = self.pair("pipeline_search_late")
+        for plan in (client, raw):
+            request = plan.steps[0].request
+            coll = request.get("command", request)["insert"]
+            self.assertEqual(plan.profile, "search-peer")
+            script = search_target.Script()
+            dispatch = script.constraint if plan is client else script.exchange
+            _, catalog, stage, bad, read = plan.steps
+            self.assertEqual(catalog.command, "listCollections")
+            identifier = Binary(bytes(range(16)), 4)
+            definition = {"type": "collection", "name": coll, "info": {"uuid": identifier}}
+            reply = {"ok": 1, "cursor": {"id": Long(0), "ns": "contract.$cmd.listCollections",
+                                         "firstBatch": [definition]}}
+            env = {}
+            check(catalog.expect.fields["reply"] if plan is client else catalog.expect, reply, env)
+            request = {"search": coll, "query": service.QUERY, "collectionUUID": identifier, "$db": "contract"}
+            with dispatch(stage, env):
+                initial = script.respond(request)
+                self.assertEqual(initial["cursor"]["nextBatch"], service.HITS[:1])
+                more = {"getMore": initial["cursor"]["id"], "collection": coll, "$db": "contract"}
+                self.assertEqual(script.respond(more)["cursor"]["nextBatch"], service.HITS[1:])
+            with self.assertRaisesRegex(Violation, "missing 1"):
+                with dispatch(stage, env):
+                    script.respond(request)
+            with self.assertRaises(Violation):
+                with dispatch(stage, env):
+                    script.respond({**request, "collectionUUID": Binary(bytes(16), 4)})
+            for local in (bad, read):
+                with script.constraint(local, env), self.assertRaises(Violation):
+                    script.respond(request)
+            stats = operator_usage.audit(entries([raw, client], (plan.name, 2)))["constraints"]
+            self.assertEqual(stats["withoutPass"], ["pipeline $search"])
+
+    def test_search_caller_requires_a_registered_script_and_checked_output(self):
+        for label in ("search_facet", "searchMeta_facet", "vectorSearch_lookup", "listSearchIndexes_selectors"):
+            raw, client = self.pair("pipeline_" + label)
+            modified = replace(client.steps[2], peer=())
+            bad = replace(client, steps=(*client.steps[:2], modified, *client.steps[3:]))
+            self.assertRaises(ValueError, driver.live_search_constraint, None, 22051, bad, {})
+            self.assertRaises(ValueError, operator_usage.audit, entries([raw, bad]))
+            batch = client.steps[2].expect.fields["reply"].fields["cursor"].fields["firstBatch"]
+            self.assertTrue(batch)
+            self.assertRaises(Violation, check, batch, [], {})
 
     def test_primary_preferred_is_emitted_only_for_a_direct_member(self):
         for case in ("listSessions_user", "currentOp_position", "shardedDataDistribution_database"):

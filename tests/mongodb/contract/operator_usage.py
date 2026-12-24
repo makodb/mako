@@ -262,8 +262,9 @@ def constraint_evidence(samples, forms):
         before = [item.command for _, item, _ in records[:-3]]
         watch = [item.command for _, item, _ in records[:-2]] == ["insert", "aggregate", "killCursors"]
         flags = before == ["insert", "getParameter"]
+        search = before == ["insert", "listCollections"]
         if ([row[0] for row in records] != list(range(1, len(records) + 1))
-                or not (watch or flags) and before not in (["insert"], ["insert", "createIndexes"])):
+                or not (watch or flags or search) and before not in (["insert"], ["insert", "createIndexes"])):
             raise ValueError("operator constraint needs consecutive setup, control, rejection and readback")
         control = records[1 if watch else -3][1]
         failed = records[-2][1]
@@ -276,6 +277,10 @@ def constraint_evidence(samples, forms):
             raise ValueError("stream constraint requires closing the live control")
         if flags != (key == ("pipeline", "$rankFusion")):
             raise ValueError("fusion constraint requires an explicit flag check")
+        service = (target.role == "pipeline" and target.operator in
+                   ("$search", "$searchMeta", "$vectorSearch", "$listSearchIndexes"))
+        if service != search or service and not getattr(control, "peer", ()):
+            raise ValueError("search constraint requires a catalog lookup and a scripted exchange")
         if name != ("driver-" if client else "") + target.name or key not in forms:
             raise ValueError("unknown operator constraint")
         for item in (control, failed):

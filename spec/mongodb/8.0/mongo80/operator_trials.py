@@ -4,6 +4,7 @@ from dataclasses import dataclass, replace
 
 from .client import Call, ClientHistory, ComparedCall
 from .model import Model
+from .search_service import Exchange
 from .terms import Bind, Contains, IfPresent, Kind, Number, OneOf, Ref, Step, require, same_pattern
 
 
@@ -13,7 +14,8 @@ WIRE = ("wire.frame", "wire.body")
 CLIENT = "client.constraint"
 DIRECT = "client.constraint_direct"
 CLIENT_RULES = {"update": "client.constraint_item", "createIndexes": "client.constraint_index",
-                "killCursors": "client.constraint_kill", "getParameter": "client.constraint_flags"}
+                "killCursors": "client.constraint_kill", "getParameter": "client.constraint_flags",
+                "listCollections": "client.constraint_search"}
 
 
 @dataclass(frozen=True)
@@ -37,6 +39,11 @@ class Rejection(Step):
 @dataclass(frozen=True, kw_only=True)
 class RejectedCall(Call):
     subject: Subject
+
+
+@dataclass(frozen=True, kw_only=True)
+class SearchCall(Call):
+    peer: tuple
 
 
 def failure(code):
@@ -146,6 +153,10 @@ def monitored(plan):
             calls.append(RejectedCall(*args, Contains(fields, ("error",)), subject=step.subject))
         elif type(step) is Rejection:
             calls.append(RejectedCall(*args, server_failure(step.expect, started), subject=step.subject))
+        elif type(step) is Exchange:
+            require(step.command == "aggregate" and step.peer and not step.review, "one scripted search control")
+            rules = (*args[0], "client.constraint_search")
+            calls.append(SearchCall(rules, step.command, req, Contains(fields, ("error",)), peer=step.peer))
         else:
             call = Call(*args, Contains(fields, ("error",)))
             if step.review:
@@ -159,7 +170,7 @@ def monitored(plan):
 
 def programs(*, driver):
     from . import diagnostic_constraints, expression_constraints, expression_domains, group_constraints
-    from . import query_constraints, rank_constraints, stage_constraints, stream_constraints
+    from . import query_constraints, rank_constraints, search_constraints, stage_constraints, stream_constraints
     from . import update_constraints, window_constraints
     yield from window_constraints.cases(driver=driver)
     yield from group_constraints.cases(driver=driver)
@@ -171,6 +182,7 @@ def programs(*, driver):
     yield from diagnostic_constraints.cases(driver=driver)
     yield from stream_constraints.cases(driver=driver)
     yield from rank_constraints.cases(driver=driver)
+    yield from search_constraints.cases(driver=driver)
 
 
 def histories():

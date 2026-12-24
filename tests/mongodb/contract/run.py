@@ -2,7 +2,7 @@
 
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -455,11 +455,15 @@ def execute(target, plans, deployment, report, adapter):
                     report["recoveryCounts"].append(counts)
                 passed.update(step.rules)
                 report["passedSteps"] += 1
-            elif type(plan) is ClientHistory and plan.name.startswith("driver-constraint_pipeline_changeStream"):
+            elif type(plan) is ClientHistory and (plan.profile == search_service.PROFILE
+                                                  or plan.name.startswith("driver-constraint_pipeline_changeStream")):
                 native = adapter.driver if isinstance(adapter, Adapters) else adapter
-                with driver.live_watch_constraint(native, deployment.port, plan, env) as advance:
+                search = plan.profile == search_service.PROFILE
+                open_calls = driver.live_search_constraint if search else driver.live_watch_constraint
+                with open_calls(native, deployment.port, plan, env) as advance:
                     for index, step in enumerate(plan.steps, 1):
-                        actual = advance()
+                        with deployment.search.constraint(step, env) if search else nullcontext():
+                            actual = advance()
                         try:
                             check_public_result(plan, index, step, actual, env, report, passed)
                         except Violation as error:
@@ -678,6 +682,9 @@ def execute(target, plans, deployment, report, adapter):
                             matched = wire.exchange(connection, index, step.after_removal(), env)
                         elif type(step) is search_service.Exchange:
                             with deployment.search.exchange(step, env):
+                                matched = wire.exchange(connection, index, step, env)
+                        elif plan.profile == search_service.PROFILE:
+                            with deployment.search.constraint(step, env):
                                 matched = wire.exchange(connection, index, step, env)
                         elif index_cleanup.DROP in step.rules:
                             matched = check_cleanup(connection, deployment, plan, index, env)

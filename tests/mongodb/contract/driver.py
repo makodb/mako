@@ -858,6 +858,16 @@ def live_cursor(binary, port, plan):
     return _live_calls(binary, uri, plan, requests.__getitem__)
 
 
+def live_search_constraint(binary, port, plan, bindings):
+    """Run each API call inside its own search service expectations."""
+    from mongo80 import operator_trials, search_constraints, stable_client
+    from mongo80.terms import same_pattern
+    pairs = (operator_trials.monitored(p) for p in search_constraints.cases(driver=True))
+    if not any(same_pattern(plan, p) for p in stable_client.ordinary(pairs)):
+        raise ValueError("a registered search constraint is required")
+    return _bound_calls(binary, port, plan, bindings)
+
+
 def live_watch_constraint(binary, port, plan, bindings):
     """Delay each C call until the preceding reply has passed and bound its handles."""
     from mongo80 import operator_trials, stable_client, stream_constraints
