@@ -7,6 +7,7 @@ from mongo80.terms import IfPresent
 import c_headers
 import declaration_coverage as declarations
 import ledger
+import input_evidence
 import reply_evidence
 import matrix
 import operator_usage
@@ -149,6 +150,7 @@ class Sites:
                 "extraCopies": self.copies.total() - len(plans),
                 "planned": counts, "passed": passed, "paths": bindings, "commands": pages,
                 "replyConditions": conditions, "optionEvidence": options,
+                "inputEvidence": input_evidence.collect(self.programs, self.missed),
                 "operators": operator_usage.audit(self.entries()),
                 "functions": self.functions()}
 

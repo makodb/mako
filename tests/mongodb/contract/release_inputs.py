@@ -73,7 +73,10 @@ class RequestAudit:
                 if (any_type and outcome == "ok" and result is forms.Form.CHECKED
                         and (type(value) in bson_types.TYPES or type(value) in (Code, BsonLimit))):
                     name = bson_types.name(value)
-                    typed.setdefault(name, {**site, "command": step.command, "occurrence": index})
+                    # Keep the first structural example in coverage. During
+                    # validation prefer a site that passed every deployment.
+                    if name not in typed or site.get("verified") and not typed[name].get("verified"):
+                        typed[name] = {**site, "command": step.command, "occurrence": index}
                 if result is forms.Form.UNRESOLVED:
                     raise ValueError(f"unresolved release input {step.command}.{path} in {site['history']}")
                 if result is forms.Form.OUTSIDE:

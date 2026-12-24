@@ -9815,6 +9815,28 @@ those with a competing prediction. Everything else without a
 primary rejection remains open. Ignoring `$db` in the generic
 parser leaves the wire framing requirement in force.
 
+#### Checking release input evidence
+
+The reference report records the type checks separately in
+`commandEvidence.inputEvidence`. The [reader](../../../tests/mongodb/contract/input_report.py)
+uses the archived declarations and the reconciled step positions.
+Run `option_report.py` against the reference audit and its pinned
+revision to see any unpaired paths, failed controls and missing
+literal type witnesses. The asterisk denotes a generic argument.
+
+For each predicted command error containing an outside value,
+record its history, one-based step, zero-based occurrence and
+outcome. Give the rejection credit only if all scheduled copies
+passed. A separate count requires a successful control in the
+same history, using the same command, endpoint and framing without
+reopening the connection. Apply the [manual pair checks](../../../tests/mongodb/contract/option_evidence.py)
+to the declared path. The control has to carry the same field
+and a value within its modeled input forms. A clean private
+shutdown is an eligible control. A successful envelope reporting
+write errors is ineligible. The verifier records the individual
+positions, including controls that failed. A type contrast alone
+cannot isolate changes to server state between requests.
+
 #### Find documents and scan positions
 
 The release [find declaration](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/query/find_command.idl#L57-L65)

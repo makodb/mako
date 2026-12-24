@@ -4,8 +4,10 @@ import unittest
 import command_evidence
 import contract
 import deployment_scope
+import input_report
 import matrix
 import reply_evidence
+import sources
 from mongo80.terms import Contains, OneOf, fail, ok
 
 
@@ -27,6 +29,18 @@ class MatrixTests(unittest.TestCase):
         for suite, plans in contract.local_cases().items():
             sites.local(suite, plans, [p.name for p in plans])
         result = sites.collect()
+        inputs = result["inputEvidence"]
+        definitions = input_report.inventory(sources.rows("declarations"))
+        input_report.reconcile(inputs, definitions, set(sites.programs), set(suites), {})
+        totals = inputs["totals"]
+        audit = self.report["declarations"]["bsonInputs"]
+        self.assertEqual(totals["outsideOccurrences"], audit["rejected"])
+        self.assertEqual(totals["paths"], audit["paths"])
+        self.assertEqual(totals["rejection"], audit["pathsWithRejection"])
+        self.assertEqual(totals["passedRejection"], totals["rejection"])
+        self.assertEqual(totals["positiveTags"], 6 * 21)
+        self.assertEqual(totals["paired"], totals["passedPair"])
+        self.assertGreaterEqual(totals["paired"], 627)
         options = result["optionEvidence"]
         planned = self.report["optionEvidence"]
         self.assertEqual((options["cells"], options["distinct"]), (461, 460))

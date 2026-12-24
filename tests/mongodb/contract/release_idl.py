@@ -106,6 +106,36 @@ def leaves(expr, suffix=""):
         raise ValueError("invalid type reference")
 
 
+def field_paths(row, types, prefix="", ancestry=(), private=False):
+    """Follow references and anonymous chains. Keep repeated variant paths distinct."""
+    for name in row["chains"]:
+        if name in ancestry:
+            raise ValueError("cyclic anonymous declaration")
+        yield from field_paths(types[name], types, prefix, (*ancestry, name), private)
+    for item in row["fields"]:
+        path = prefix + item["name"]
+        private_path = private or item.get("stability") == "internal" or item.get("ignore", False)
+        yield path, {**item, "source": row["source"], "symbol": row["symbol"], "privatePath": private_path}
+        for name, suffix in leaves(item["type"]):
+            if types[name]["kind"] == "structs" and name not in ancestry:
+                yield from field_paths(types[name], types, path + suffix + ".", (*ancestry, name), private_path)
+
+
+def declarations(row, types):
+    name = row["command"]
+    if row["kind"] == "commands":
+        yield from field_paths(row, types)
+        if "argument" in row:
+            for ref, suffix in leaves(row["argument"]):
+                if types[ref]["kind"] == "structs":
+                    yield from field_paths(types[ref], types, name + suffix + ".")
+    elif row["kind"] in ("options", "request"):
+        prefix = name + "." if row["kind"] == "options" else ""
+        for path, item in field_paths(types[row["symbol"]], types, prefix):
+            if path != name:
+                yield path, item
+
+
 def fields(data):
     for name, field in data.get("fields", {}).items():
         if isinstance(field, str):

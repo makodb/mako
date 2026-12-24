@@ -10946,6 +10946,16 @@ The four focused suites combined matched 962 of 963 steps. The
 oplog marker conflict remained and its independent read prediction
 matched. All scheduled steps received verdicts.
 
+**Release input evidence and single-field controls**
+(`f75b2795cb8548a5`, 11,467 histories, 4,213 rules, 2,154 documents).
+Publish rejection occurrences, successful control positions and per-tag
+examples with separate pass counts in the next reference audit. The
+structural check finds 627 of the 739 rejection paths have a same-history
+control before any reference verdict. All 2,889 offline tests passed.
+Five focused MongoDB selections matched 1,661 of 1,671 primary steps and
+four of ten independent checks. Four known read discrepancies and six
+delete-limit effects remained. No steps were skipped.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

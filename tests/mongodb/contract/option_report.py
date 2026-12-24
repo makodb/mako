@@ -15,6 +15,7 @@ import sys
 import tarfile
 
 import assertion_evidence
+import input_report
 import reference_findings as refs
 from reference_findings import require
 
@@ -23,9 +24,7 @@ ROLES = ("accepted", "typedOnError", "invalidType", "typePair", "valuePair")
 PAIRS = ("typePair", "valuePair")
 FORWARDED = ("forwardedType", "forwardedPair")
 EXIT = ("cleanExit", "exitPair")
-BSON_TYPES = frozenset(("minKey", "double", "string", "object", "array", "binData", "undefined",
-                        "objectId", "bool", "date", "null", "regex", "dbPointer", "javascript",
-                        "symbol", "javascriptWithScope", "int32", "timestamp", "int64", "decimal", "maxKey"))
+BSON_TYPES = (input_report.TYPES - {"int", "long"}) | {"int32", "int64"}
 
 
 def refinements(source):
@@ -225,6 +224,12 @@ def inspect(report, revision):
     failed = [f for s in report["suites"] if s["target"] == "mongodb" for f in s["failures"]]
     manual = cells(inventory, refinements(files["mongo80/fields.py"]))
     result = reconcile(report["commandEvidence"], manual, names, failed)
+    data = report["commandEvidence"]
+    if "inputEvidence" in data:
+        declarations, = assertion_evidence.read_inventory(commit, files, ("declarations",))
+        missed = {(f["history"], f["step"]): (f["profile"], f["command"]) for f in failed}
+        result["inputEvidence"] = input_report.reconcile(
+            data["inputEvidence"], input_report.inventory(declarations), names, data["suites"], missed)
     if "mongo80/bson_option_values.py" in files:
         require("unrestricted" in result, "missing unrestricted BSON evidence")
     origin = json.loads(files["origins.json"])["manual"]
@@ -331,6 +336,8 @@ def markdown(result):
                 pair = f" with control {item['control']}" if "control" in item else ""
                 missed.append(f"* {link(row)} {role} in {context} at {item['step']}{pair}. Failed positions {steps}.")
     lines.extend(missed or ["All scheduled rejections and pairs passed."])
+    if "inputEvidence" in result:
+        lines.extend(input_report.markdown(result["inputEvidence"]))
     return "\n".join(lines) + "\n"
 
 

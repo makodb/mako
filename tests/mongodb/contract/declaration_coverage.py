@@ -10,42 +10,12 @@ import default_tables
 import deployment_scope
 import manual_results
 import matrix
-import release_idl
+from release_idl import declarations, field_paths
 import release_inputs
 import reply_coverage
 import sources
 import write_concern_tables
 import mode_tables
-
-
-def field_paths(row, types, prefix="", ancestry=(), private=False):
-    """Follow references and anonymous chains. Keep repeated variant paths distinct."""
-    for name in row["chains"]:
-        if name in ancestry:
-            raise ValueError("cyclic anonymous declaration")
-        yield from field_paths(types[name], types, prefix, (*ancestry, name), private)
-    for item in row["fields"]:
-        path = prefix + item["name"]
-        private_path = private or item.get("stability") == "internal" or item.get("ignore", False)
-        yield path, {**item, "source": row["source"], "symbol": row["symbol"], "privatePath": private_path}
-        for name, suffix in release_idl.leaves(item["type"]):
-            if types[name]["kind"] == "structs" and name not in ancestry:
-                yield from field_paths(types[name], types, path + suffix + ".", (*ancestry, name), private_path)
-
-
-def declarations(row, types):
-    name = row["command"]
-    if row["kind"] == "commands":
-        yield from field_paths(row, types)
-        if "argument" in row:
-            for ref, suffix in release_idl.leaves(row["argument"]):
-                if types[ref]["kind"] == "structs":
-                    yield from field_paths(types[ref], types, name + suffix + ".")
-    elif row["kind"] in ("options", "request"):
-        prefix = name + "." if row["kind"] == "options" else ""
-        for path, item in field_paths(types[row["symbol"]], types, prefix):
-            if path != name:
-                yield path, item
 
 
 def present(doc, path):
@@ -253,14 +223,9 @@ def strict_api(record, listed, requests, totals):
             "checked": expected in sites}
 
 
-def crosswalk(plans, entries, *, handles, include_generic=True):
-    rows = sources.rows("declarations")
-    types = {r["symbol"]: r for r in rows if "command" not in r}
-    records = {r["command"]: r for r in rows if "command" in r}
-    if len(records) + len(types) != len(rows) or records.keys() != {r["command"] for r in sources.rows("commands")}:
-        raise ValueError("inconsistent command declaration inventory")
+def input_requests(plans, audit):
+    """Capture symbolic scopes before each command for planning and validation."""
     requests = defaultdict(list)
-    audit = release_inputs.RequestAudit(types, handles)
     for plan in plans:
         internal = set()
         initial = {"member": Kind.STRING} if plan.profile in replica.SETUPS else {}
@@ -280,6 +245,17 @@ def crosswalk(plans, entries, *, handles, include_generic=True):
                     site["internalHandshake"] = True
                 requests[step.command].append((step, site))
                 scope = audit.bind(scope, step, site)
+    return requests
+
+
+def crosswalk(plans, entries, *, handles, include_generic=True):
+    rows = sources.rows("declarations")
+    types = {r["symbol"]: r for r in rows if "command" not in r}
+    records = {r["command"]: r for r in rows if "command" in r}
+    if len(records) + len(types) != len(rows) or records.keys() != {r["command"] for r in sources.rows("commands")}:
+        raise ValueError("inconsistent command declaration inventory")
+    audit = release_inputs.RequestAudit(types, handles)
+    requests = input_requests(plans, audit)
     counts, stable = Counter(), []
     arguments = Counter()
     concerns = Counter()
