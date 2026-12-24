@@ -8715,6 +8715,45 @@ Even an explicit local level must appear. The [command assembler](https://github
 skips the field on getMore. A malformed level on find fails locally
 before the driver sends an operation.
 
+### Collection and database option types
+
+The [catalog option histories](mongo80/catalog_option_pairs.py)
+cover all 38 listed rows for [create](https://www.mongodb.com/docs/v8.0/reference/command/create/),
+[listCollections](https://www.mongodb.com/docs/v8.0/reference/command/listCollections/),
+[listDatabases](https://www.mongodb.com/docs/v8.0/reference/command/listDatabases/),
+[renameCollection](https://www.mongodb.com/docs/v8.0/reference/command/renameCollection/),
+[drop](https://www.mongodb.com/docs/v8.0/reference/command/drop/) and
+[dropDatabase](https://www.mongodb.com/docs/v8.0/reference/command/dropDatabase/).
+Use different private databases for the wire and monitored C cases.
+Require two successful comment forms on each command, and isolate
+one malformed binary value for each of the other 32 options.
+
+Seed the source and use a fresh name for a collection or view.
+A rejected declaration leaves that name absent. After the typed
+command check the stored settings, the kind of object, the filtered
+view rows when applicable and all original source rows. Keep related
+options together. Supply the size for a capped collection, match
+both custom time series intervals and use a validator with each
+validation mode. Preimage capture and encrypted field declarations
+use a replica set. Check the full collation defaults and the schema
+of the single declared encrypted field. Command-only fields must
+be absent from the stored options.
+
+Observe an exact name and type for a collection listing with
+`nameOnly`. A corresponding database listing reports only the name.
+Test the authorization flags on the access-control-disabled profile.
+Bind the source UUID before a same-database rename. Verify its
+preservation and check the competing document and the source rows after
+a failed replacement. For an occupied target, require the old source
+contents to replace the destination on a successful rename.
+Verify that a rejected drop leaves the name visible and the original
+rows readable. A successful drop must remove its own name.
+
+The [rename declaration](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/commands/rename_collection.idl#L45-L55)
+also permits a target UUID. The binary rejection uses subtype zero
+and a five-byte value outside both forms. The boolean control does
+not establish UUID admission.
+
 ### Index command option types
 
 The [index histories](mongo80/index_option_pairs.py) isolate the 26

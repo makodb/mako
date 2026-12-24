@@ -272,7 +272,8 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
         candidates = cases.histories(driver=driver)
         if driver:
             candidates = stable_client.ordinary(candidates)
-        return (index > 1 and (cases is not contract.write_boundaries or cases.independent(plan, index))
+        independent = getattr(cases, "independent", None)
+        return (index > 1 and (independent is None or independent(plan, index))
                 and any(p.name == plan.name and same_pattern(p, plan) for p in candidates))
     if plan.name in ("aggregate-auto_array_order", "driver-auto_array_order"):
         from mongo80 import bucket_cases

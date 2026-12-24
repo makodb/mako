@@ -10331,6 +10331,20 @@ rows and verifies the catalog after each command. The operator suite
 passed 9,346/9,352 steps. Three prior date cases differed on both
 paths and four independent checks differed. No step was unchecked.
 
+**Collection and database option types**
+(`9a75cfd4dd54e8c3`, 10,168 histories, 3,982 rules and 2,135 source documents).
+
+Check all 38 option rows of create, renameCollection, listCollections,
+listDatabases, drop and dropDatabase. Verify stored declarations and
+effects after each request. Bind the source UUID on same-database
+renames. Check competing data before replacement and confirm names
+and rows after rejected drops. The 32 type pairs and six comment
+controls use independent wire and C namespaces. All 2,676 offline
+tests passed. All 77 live histories including setup and all 472 steps
+passed. Across the contract 193 distinct option paths have a planned
+comparison. Of these 168 have a type pair, 53 have a value pair and
+28 have both.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -1088,6 +1088,10 @@ errors. An explicit command rejection may also be an operator test.
 The two positions can occur in either order. A control can recur.
 The totals count distinct paths in each category, which may overlap.
 
+Use `--suite catalog-option-types` for [collection and database options](interface.md#collection-and-database-option-types).
+It covers creation, filtered discovery, same-database renames
+and removal in separate private databases.
+
 Use `--suite index-option-types` to check [all index option rows](interface.md#index-command-option-types)
 in `createIndexes`, `listIndexes` and `dropIndexes` and inspect
 the stored definitions after each request.
