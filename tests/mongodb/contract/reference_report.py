@@ -96,8 +96,8 @@ def compaction_attempts(measured, observed):
     require(type(measured) is list and len(measured) == len(transitions), "missing compaction attempt count")
     for row, (name, n, step) in zip(measured, transitions, strict=True):
         require(type(row) is dict and set(row) == {"history", "step", "calls"}
-                and row["history"] == name == maintenance.RETRY and type(row["step"]) is int and row["step"] == n
-                and type(row["calls"]) is int and 1 <= row["calls"] <= step.retries + 1,
+                and row["history"] == name and type(row["step"]) is int and row["step"] == n
+                and type(row["calls"]) is int and step.injected < row["calls"] <= step.retries + 1,
                 "invalid compaction attempt count")
     return measured
 

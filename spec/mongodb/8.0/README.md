@@ -294,6 +294,14 @@ names a supplemental program. The primary C history keeps its own
 fast relay check. A relay alone cannot verify server installation.
 The default run and command page counts exclude these programs.
 
+Two additional standalone programs exercise the explicit compaction
+retry limit. Select `--case native-driver-maintenance_retry_0` for
+restart or `--case native-driver-maintenance_retry_1` for immediate
+stop. Their source is the release workload, separate from the unified
+test index. The `compactionAttempts` records count simple calls per
+successful transition. The ordinary `maintenance` suite runs without
+injected errors.
+
 ### Router faults
 
 Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite router-faults`.

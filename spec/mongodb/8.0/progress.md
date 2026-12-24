@@ -9603,6 +9603,17 @@ Keep the original first-attempt verdicts and classify a failure
 as busy only after also checking its command event and error.
 The separate manual check on unchanged settings failed again.
 
+**Controlled busy transitions**
+(`c4a5d62692464260`, 8,176 histories, 3,677 rules and 2,086 documents).
+All 2,438 offline tests and 2,413 focused server fault steps passed.
+Two forced refusals on restart led to three C calls. Ten on immediate
+stop led to eleven. In both cases the test point's entry count rose
+by exactly the configured number before disablement. Both follow-up
+data and index checks passed. These two applications are separate
+from the 272 programs linked to published unified tests. All 164
+ordinary maintenance steps also passed. The independent public
+check on unchanged settings still differed.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -472,7 +472,8 @@ def execute(target, plans, deployment, report, adapter):
                             record_failure(target, failures, plan, index, step, error, continued=True)
                             continue
                         report["passedSteps"] += 1
-            elif type(plan) is ClientHistory and plan.name == maintenance.RETRY:
+            elif (type(plan) is ClientHistory and plan.name == maintenance.RETRY or
+                  type(plan) is server_faults.Native and plan.suite == maintenance.CONTROL_SUITE):
                 native = adapter.driver if isinstance(adapter, Adapters) else adapter
                 attempts = {}
                 with driver.live_compaction(native, deployment.port, plan, attempts) as advance:

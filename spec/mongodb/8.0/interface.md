@@ -9831,6 +9831,15 @@ number of C calls per successful transition in the report. The original
 single-call checks keep their own verdict even if the second application
 succeeds.
 
+The two additional `server-faults` programs use a separate standalone
+test process each. Enable [failCommand](https://github.com/mongodb/mongo/wiki/The-failCommand-fail-point)
+only around restart or immediate stop, returning code 314 twice or
+ten times respectively. Check every scheduled refusal before accepting
+success. Disable the point and verify the exact increase in its entry
+count. Continue to check ordinary command events, indexes and data.
+These are tests of an application loop. They add no unified driver
+assertion sites and give no evidence about spontaneous busy frequency.
+
 A one-pass request has no fixed completion time. Its history ends without another
 configuration request. Use a private process for every background case.
 Check the distinction between the cluster action for background work

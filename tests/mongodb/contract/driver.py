@@ -870,6 +870,9 @@ def compaction_action(step, issue, attempts):
         try:
             check(step.busy, observed, {}, "busy")
         except Violation:
+            if repeats < step.injected:
+                # A success before all scheduled refusals is itself a failure.
+                raise
             # The caller still has to check the complete success predicate.
             return observed
         if repeats == step.retries:
@@ -880,7 +883,7 @@ def compaction_action(step, issue, attempts):
 
 def live_compaction(binary, port, plan, attempts):
     from mongo80.terms import same_pattern
-    if not same_pattern(plan, maintenance.retrying()):
+    if not any(same_pattern(plan, p) for p in (maintenance.retrying(), *maintenance.controlled())):
         raise ValueError("a registered background compaction application is required")
     uri = connection_string(port, plan, None)
     requests = list(inputs(plan))

@@ -12,17 +12,21 @@ import obligations
 import run
 import sources
 from mongo80 import concern_errors, fail_points, server_commit, server_crud, server_faults as model, server_writes
-from mongo80 import server_log_controls
+from mongo80 import maintenance, server_log_controls
 from mongo80.terms import Long, Violation, check
 
 
 class ServerFaultTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.plans = contract.compile_plans(model.SUITE)[1:]
+        all_plans = contract.compile_plans(model.SUITE)[1:]
+        cls.plans = [p for p in all_plans if p.suite != maintenance.CONTROL_SUITE]
+        cls.compaction = [p for p in all_plans if p.suite == maintenance.CONTROL_SUITE]
         cls.rows = [r for r in sources.rows("unified") if "serverFault" in r and native_links.family(r) is model]
 
     def test_all_native_cases_are_opt_in_and_linked(self):
+        self.assertEqual(self.compaction, list(maintenance.controlled()))
+        self.assertTrue({p.name for p in self.compaction}.isdisjoint(p.name for p in contract.compile_plans("all")))
         self.assertEqual(len(self.plans), 272)
         names = {p.name for p in self.plans}
         self.assertTrue(names.isdisjoint(p.name for p in contract.compile_plans("all")))

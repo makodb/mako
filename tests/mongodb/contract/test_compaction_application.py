@@ -64,6 +64,36 @@ class CompactionApplication(unittest.TestCase):
             driver.compaction_action(ordinary, issue, {})
             issue.assert_called_once()
 
+    def test_controlled_application_checks_each_refusal_before_retrying(self):
+        for plan, count in zip(m.controlled(), (2, 10), strict=True):
+            i, = [i for i, s in enumerate(plan.steps) if m.CONTROL in s.rules]
+            step = plan.steps[i]
+            self.assertEqual(step.injected, count)
+            fault = plan.steps[i - 1].request["command"]
+            self.assertEqual(fault["data"], {"failCommands": ["autoCompact"], "errorCode": 314})
+            self.assertEqual(fault["mode"], {"times": count})
+            self.assertEqual(plan.steps[i + 1].request["command"], {"configureFailPoint": "failCommand", "mode": "off"})
+            self.assertEqual(plan.profile, "test-commands")
+            self.assertEqual(len(list(driver.inputs(plan))), len(plan.steps))
+            with patch.object(driver, "_live_calls", return_value="verified"):
+                self.assertEqual(driver.live_compaction(None, 22051, plan, {}), "verified")
+            invalid = replace(plan, steps=plan.steps[:i] + (replace(step, injected=0),) + plan.steps[i + 1:])
+            with self.assertRaises(ValueError):
+                driver.live_compaction(None, 22051, invalid, {})
+            measured = {"history": plan.name, "step": i + 1, "calls": count + 1}
+            observed = [(plan.name, i + 1, step)]
+            with self.assertRaises(ValueError):
+                reference_report.compaction_attempts([dict(measured, calls=count)], observed)
+            self.assertEqual(reference_report.compaction_attempts([measured], observed), [measured])
+            with patch.object(driver.time, "sleep"):
+                for n in (0, count - 1):
+                    early = Mock(side_effect=[result(step, True)] * n + [result(step)])
+                    with self.assertRaises(Violation):
+                        driver.compaction_action(step, early, {})
+                complete = Mock(side_effect=[result(step, True)] * count + [result(step)])
+                check(step.expect, driver.compaction_action(step, complete, {}), {})
+                self.assertEqual(complete.call_count, count + 1)
+
     def test_canonical_program_and_counts_are_mandatory(self):
         observed = [(self.plan.name, i, step) for i, step in self.transitions]
         rows = [{"history": self.plan.name, "step": i, "calls": i} for i, _ in self.transitions]

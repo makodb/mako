@@ -2052,6 +2052,9 @@ def native_programs(rules, rows, model=server_faults):
         raise ValueError("unmatched published server control")
     result = [] if model is server_discovery else [model.bootstrap()]
     result.extend({p.name: p for p in programs.values()}.values())
+    if model is server_faults:
+        # Independent controls supply no credit for a published unified test.
+        result.extend(maintenance.controlled())
     active = set()
     for program in result:
         for step in program.steps:

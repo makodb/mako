@@ -49,7 +49,9 @@ class SuiteTests(unittest.TestCase):
         controls = {h.name: h for h in fail_points.histories()}
         self.assertTrue((full.keys() | observers.keys()).isdisjoint(controls))
         self.assertCountEqual(controls.keys(), [p.name for p in suites[fail_points.SUITE]])
-        native = {p.name: p for p in [server_faults.bootstrap(), *native_links.registered().values()]}
+        from mongo80 import maintenance
+        native = {p.name: p for p in [server_faults.bootstrap(), *native_links.registered().values(),
+                                    *maintenance.controlled()]}
         self.assertTrue((full.keys() | observers.keys() | controls.keys()).isdisjoint(native))
         self.assertCountEqual(native.keys(), [p.name for p in suites[server_faults.SUITE]])
         routers = {p.name: p for p in [server_routers.bootstrap(), *native_links.routers().values()]}

@@ -187,6 +187,8 @@ def clients():
 
 RETRY = "driver-maintenance_retry"
 REPEAT = "client.maintenance_retry"
+CONTROL = "client.fault_compaction"
+CONTROL_SUITE = "maintenance/autoCompact"
 
 
 @dataclass(frozen=True)
@@ -195,6 +197,7 @@ class Transition(Call):
     busy: Contains
     retries: int = 10
     pause_ms: int = 1
+    injected: int = 0
 
 
 def busy_reply(call):
@@ -214,6 +217,24 @@ def retrying():
             call = Transition((*call.rules, REPEAT), call.command, call.request, call.expect, busy_reply(call))
         calls.append(call)
     return replace(simple, steps=tuple(calls))
+
+
+def controlled():
+    """Private application controls, independent of the unified test inventory."""
+    from . import server_faults
+
+    plan = retrying()
+    for index, (start, count) in enumerate(((7, 2), (8, 10))):
+        call = plan.steps[start]
+        require(type(call) is Transition and call.request["command"]["autoCompact"] is (index == 0)
+                and count <= call.retries, "controlled restart or immediate stop")
+        point = {"configureFailPoint": "failCommand", "mode": {"times": count},
+                 "data": {"failCommands": ["autoCompact"], "errorCode": 314}}
+        steps = list(plan.steps)
+        steps[start] = replace(call, rules=(*call.rules, CONTROL), injected=count)
+        application = replace(plan, name=RETRY + "_" + str(index), steps=tuple(steps))
+        yield server_faults.with_control(application, CONTROL_SUITE, index, start, point, start, start + 1,
+                                         count, shared=True, owner="client")
 
 
 def permissions():
