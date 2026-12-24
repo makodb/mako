@@ -9924,6 +9924,18 @@ zero to four. The 72 added raw and C rejection pairs passed.
 The operator suite passed 8,602/8,608 steps. It retained all six
 date mismatches and four failed independent public checks.
 
+**Trace comparison results to their sources**
+
+The host [index](validation/README.md#reading-the-comparison-index)
+reads an immutable commit and a reconciled audit. Reproduced the
+`74d9a0ca7` result under two Python hash seeds in both output
+formats. All 351 source and review links resolve to the correct
+entries in that commit. The 90 step failures and 54 program failures
+group into 35 review topics. Of 407 independent checks, 49 matched
+alongside the step, 350 had only the primary step pass, four matched only
+the independent clause and four matched neither. Eight index tests
+passed on the host and in the container.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

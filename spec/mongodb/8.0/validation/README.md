@@ -616,6 +616,41 @@ All the calls in that program stay unattributed. Missing observations
 and failures in postconditions also earn no call matches. The audit
 exports positions without BSON values, exception messages or wire data.
 
+## Reading the comparison index
+
+Use a Git checkout containing the revision named for the audit. Run
+[reference_findings.py](../../../../tests/mongodb/contract/reference_findings.py)
+from the repository root on the host. For example, to reproduce the
+index for the first audit with private call positions, run
+
+```sh
+python3 tests/mongodb/contract/reference_findings.py \
+  --revision 74d9a0ca7 spec/mongodb/8.0/validation/driver-calls.json
+```
+
+Add `--json` for the exact history and position of each comparison,
+the SHA-256 of the audit, the clauses and their source ranges, and
+the decision behind each independently checked reading. The script
+reads Git objects directly. It can run with a newer working tree.
+The revision must reproduce the contract and history manifest.
+
+Use only a reconciled `reference-report` result. The index groups
+observations after validation. It does not read the original BSON,
+replay the tests or award rule credit. A step contributes one
+failure even when it includes several predicates. A private program
+contributes one failure even when a guarded continuation checks
+more calls. The subject of a general driver assertion can depend
+on its exact history. The JSON retains the original position rules
+separately from the clauses selected for review. New failure types
+without a mapping remain visible under *Needs classification*.
+
+Compare independent predictions on the same reply. All MongoDB steps
+must have a verdict to do this. If a primary step fails while the
+independent check passes, inspect the original position before
+deciding whether those predicates disagree about the same field.
+The [review ledger](../reviews.json) records source interpretations.
+A server observation cannot silently change a clause.
+
 ## Reproduce the current result
 
 Run the [independent selections](../completion.md#iteration) on one

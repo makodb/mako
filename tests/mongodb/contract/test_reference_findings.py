@@ -1,0 +1,135 @@
+"""The source index must not assign conclusions to missing observations."""
+
+from copy import deepcopy
+import hashlib
+import json
+import unittest
+from unittest.mock import patch
+
+import reference_findings as findings
+
+
+def rule(key, **extra):
+    return {"id": key, "obligation": "finite rule", "evidence": ["manual/file.txt#L1"], **extra}
+
+
+def digest(value):
+    return hashlib.sha256(value).hexdigest()
+
+
+class Findings(unittest.TestCase):
+    def setUp(self):
+        registry = [rule("sample.fraction"), rule("public", publishedAgainst="sample.fraction"),
+                    rule("client.socket_accept_ms"), rule("client.exhaust_flag")]
+        ledger = {"decisions": {"sample.fraction": {"kind": "interpretation", "reason": "two readings",
+                                                    "related": ["public"]}}}
+        self.files = {
+            "rules.json": ("[\n" + ",\n".join("  " + json.dumps(r) for r in registry) + "\n]\n").encode(),
+            "reviews.json": json.dumps(ledger, indent=2).encode(),
+            "histories.sha256": b"hash  data\nhash  call\nhash  peer\n",
+            "mongo80/model.py": b"model",
+        }
+        comparison = {"rule": "public", "against": "sample.fraction", "history": "data"}
+        sites = [dict(comparison, step=n, matched=n in (1, 3)) for n in range(1, 5)]
+        failed = [{"history": "data", "step": n, "profile": "replica", "command": "aggregate",
+                   "obligations": ["sample.fraction"], "type": "violation", "reason": "private value"}
+                  for n in (3, 4)]
+        self.live = {"target": "mongodb", "suite": "all", "publishedChecks": sites, "failures": failed,
+                     "probes": {"publishedChecks": {"checked": 4, "matched": 2},
+                                "publishedExamples": {"checked": 0, "matched": 0}},
+                     "steps": {"passed": 2, "failed": 2, "total": 4, "uncheckedAfterFailure": 0,
+                               "blocked": 0, "unconfirmed": 0}}
+        invalid = {"history": "call", "rules": ["client.socket_accept_ms"], "blockedByMissingURI": 0,
+                   "callMismatch": {"rules": ["client.socket_accept_ms"], "step": 2, "api": "accept"}}
+        peer = {"history": "peer", "rules": ["client.exhaust_flag"],
+                "peerMismatch": {"phase": "request", "prior": 0}}
+        self.local = {"target": "driver-model", "suite": "socket-calls", "passed": 0, "failed": 2,
+                      "programs": 2, "failures": [invalid, peer],
+                      "calls": {"total": 3, "matched": 1, "failed": 1, "unattributed": 1, "uncheckedAfterFailure": 0}}
+        self.report = {
+            "server": "8.0", "libmongoc": "2.6", "format": "mongodb-reference-audit-v1",
+            "specSHA256": digest(b"".join(k.encode() + b"\0" + v + b"\0" for k, v in sorted(self.files.items()))),
+            "uniqueHistories": 3, "manifestSHA256": digest(self.files["histories.sha256"]),
+            "ruleEvidence": {"registered": 4, "channels": {"probes": {"planned": 4, "passed": 2, "rules": 1},
+                                                          "examples": {"planned": 0, "passed": 0}}},
+            "suites": [self.live, self.local],
+        }
+        baseline = {"mongodb": {"all"}, "driver-model": {"socket-calls"}}
+        active = patch.object(findings, "MINIMUM", baseline)
+        active.start()
+        self.addCleanup(active.stop)
+
+    def test_one_comparison_per_response_even_if_the_primary_step_failed(self):
+        index = findings.collect(self.report, self.files)
+        item = index["comparisons"]["public"]
+        self.assertEqual([item[k] for k in ("both", "stepOnly", "publicOnly", "neither")], [1, 1, 1, 1])
+        self.assertEqual(index["channels"], {"step": 2, "call": 1, "peer": 1})
+        self.assertNotIn("private value", json.dumps(index))
+        self.assertEqual(len(index["topics"]["Fractional sample size"]), 2)
+        markdown = findings.markdown(index, "a" * 40, self.files)
+        self.assertIn("rules.json#L2", markdown)
+        self.assertIn("reviews.json#L3", markdown)
+        self.assertIn("Public requirement alone matched | 1", markdown)
+
+    def test_never_infer_a_pass_from_absence_in_an_incomplete_report(self):
+        for key in ("blocked", "unconfirmed", "uncheckedAfterFailure"):
+            edited = deepcopy(self.report)
+            edited["suites"][0]["steps"][key] = 1
+            with self.assertRaisesRegex(ValueError, "step verdict"):
+                findings.collect(edited, self.files)
+        self.report["suites"].pop()
+        with self.assertRaisesRegex(ValueError, "incomplete selection"):
+            findings.collect(self.report, self.files)
+
+    def test_immutable_source_and_identity(self):
+        for name in self.files:
+            changed = {**self.files, name: self.files[name] + b" "}
+            with self.assertRaisesRegex(ValueError, "contract digest"):
+                findings.collect(self.report, changed)
+        self.report["manifestSHA256"] = "a" * 64
+        with self.assertRaisesRegex(ValueError, "manifest digest"):
+            findings.collect(self.report, self.files)
+
+    def test_misattribution_and_duplicate_replies_cannot_hide_in_the_totals(self):
+        for field, value in (("step", 1), ("against", "client.exhaust_flag"), ("matched", 0)):
+            edited = deepcopy(self.report)
+            edited["suites"][0]["publishedChecks"][1][field] = value
+            with self.assertRaises(ValueError):
+                findings.collect(edited, self.files)
+        self.live["failures"][0]["obligations"] = ["client.exhaust_flag"]
+        with self.assertRaisesRegex(ValueError, "not bound"):
+            findings.collect(self.report, self.files)
+
+    def test_unclassified_failure_and_a_later_private_mismatch(self):
+        extra = self.local["failures"][0]
+        extra["postFailure"] = {"mismatch": {**extra["callMismatch"], "step": 3}}
+        self.local["calls"].update(total=4, failed=2)
+        index = findings.collect(self.report, self.files)
+        self.assertEqual(index["channels"]["call"], 1)
+        self.assertEqual(index["topics"]["Socket accept deadline"][0]["laterFailure"]["step"], 3)
+        self.assertEqual(findings.classify("example", ["other"], {"other": {}}),
+                         ("Needs classification", ["other"]))
+        with self.assertRaises(ValueError):
+            findings.classify("example", ["other"], {})
+
+    def test_private_peer_is_not_a_call_failure(self):
+        self.local["calls"].update(unattributed=0, failed=2)
+        with self.assertRaisesRegex(ValueError, "private call"):
+            findings.collect(self.report, self.files)
+
+    def test_ambiguous_topics_and_unknown_later_failures_are_rejected(self):
+        with self.assertRaisesRegex(ValueError, "overlapping"):
+            findings.classify("data", ["path.already_null", "sample.fraction"],
+                              {"path.already_null": {}, "sample.fraction": {}})
+        extra = self.local["failures"][0]
+        extra["postFailure"] = {"mismatch": {**extra["callMismatch"], "step": 3,
+                                              "rules": ["client.exhaust_flag"]}}
+        self.local["calls"].update(total=4, failed=2)
+        with self.assertRaisesRegex(ValueError, "unbound later"):
+            findings.collect(self.report, self.files)
+
+    def test_literal_examples_need_individual_verdicts(self):
+        self.live["probes"]["publishedExamples"].update(checked=1, matched=1)
+        self.report["ruleEvidence"]["channels"]["examples"].update(planned=1, passed=1)
+        with self.assertRaisesRegex(ValueError, "literal example verdict"):
+            findings.collect(self.report, self.files)

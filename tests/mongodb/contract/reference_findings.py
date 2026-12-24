@@ -1,0 +1,397 @@
+"""Read a reconciled reference audit against one immutable specification.
+
+The index is downstream of reference_report. It cannot generate a history,
+modify a verdict or make a failed position eligible for rule credit.
+"""
+
+import argparse
+from collections import Counter, defaultdict
+import hashlib
+import io
+import json
+from pathlib import Path
+import re
+import subprocess
+import tarfile
+
+
+ROOT = Path(__file__).resolve().parents[3]
+PREFIX = "spec/mongodb/8.0/"
+BLOB = "https://github.com/makodb/mako/blob/"
+
+# These are the baseline selections of the first audit that recorded
+# call attribution. An additional suite can contribute its own positions.
+MINIMUM = {
+    "mongodb": set((
+        "all failpoints server-faults router-faults discovery-faults pool-faults "
+        "pool-events driver-helpers primary-catchup record-replication member-discovery "
+        "initial-sync reshard-recovery retry-timeouts sync-chaining await-commit "
+        "partition-source preset-resharding balanced-endpoints balanced-logging key-vault "
+        "oidc-protocol queryable authenticated-retries authentication-monitoring "
+        "balanced-pools"
+    ).split()),
+    "driver-model": set((
+        "local driver-runtime log-settings uri-parser uri-release uri-settings "
+        "socket-calls tls-streams bson-time library insert_many exhaust api metadata "
+        "visibility log-redaction selection-outage heartbeat-outage concern-events "
+        "implicit-reads count bulk-errors write-errors error-api grid-removal grid-status "
+        "grid-write grid-reject silent-hints commit"
+    ).split()),
+}
+
+
+def require(test, message):
+    if not test:
+        raise ValueError(message)
+
+
+def revision_files(revision):
+    """Use Git objects without checking out a branch or following archive links."""
+    require(bool(re.fullmatch("[a-f0-9]{9,40}", revision)), "use the commit hash")
+    commit = subprocess.check_output(
+        ["git", "rev-parse", "--verify", revision + "^{commit}"], cwd=ROOT, text=True).strip()
+    data = subprocess.check_output(["git", "archive", "--format=tar", commit, "--", PREFIX], cwd=ROOT)
+    files = {}
+    with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+        for member in archive:
+            path = member.name.removeprefix(PREFIX)
+            if re.fullmatch(r"[^/]+\.(?:json|sha256)|mongo80/[^/]+\.py", path):
+                require(member.isfile() and path not in files, "invalid specification member")
+                files[path] = archive.extractfile(member).read()
+    return commit, files
+
+
+def specification(files, report):
+    digest = hashlib.sha256()
+    for name, data in sorted(files.items()):
+        digest.update(name.encode() + b"\0" + data + b"\0")
+    require(digest.hexdigest() == report["specSHA256"], "contract digest mismatch")
+    histories = files["histories.sha256"]
+    require(hashlib.sha256(histories).hexdigest() == report["manifestSHA256"], "manifest digest mismatch")
+    names = {line.split("  ", 1)[1] for line in histories.decode().splitlines()}
+    require(len(names) == report["uniqueHistories"], "history inventory mismatch")
+    registry = json.loads(files["rules.json"])
+    rules = {row["id"]: row for row in registry}
+    require(len(rules) == len(registry) == report["ruleEvidence"]["registered"], "rule inventory mismatch")
+    ledger = json.loads(files["reviews.json"])
+    decisions = {**ledger["decisions"], **ledger.get("supplemental", {})}
+    return names, rules, decisions
+
+
+# Assign one review topic to a position even when the same failed
+# comparison prevents credit for many unrelated obligations.
+# Each title is paired with server or driver rules for the behavior.
+# A position without a recognized rule stays visible in its own group.
+TOPICS = (
+    ("Null array updates", "path.already_null"),
+    ("Fractional sample size", "sample.fraction"),
+    ("Rounding the smallest int32", "places.negative"),
+    ("Decimal infinity and directed rounding", "directed.infinite"),
+    ("Zero divisors", "modulus.zero"),
+    ("Percentiles at nonpositive maxima", "quantile.maximum client.quantile_maximum"),
+    ("Existing first row in a densified partition", "gaps.occupied client.occupied"),
+    ("Removable sum type", "window.removable_size client.removable_size"),
+    ("Single-value deviation on the classic engine", "window.classic_zero"),
+    ("Dates before the epoch", "date.pre_epoch client.pre_epoch"),
+    ("ObjectId timestamps from 2038", "calendar.unsigned client.oid_unsigned"),
+    ("Sunday week and weekday inputs", "date.parse_sunday date.input_week_label"),
+    ("Repeated time zone", "date.double_zone"),
+    ("Three-digit calendar year", "date.layout_error"),
+    ("Empty search at a code point boundary", "text.search_empty"),
+    ("Backup timeout type", "backup.field_type backup.syntax_type client.backup_type"),
+    ("Prepared transaction and backup deadline", "backup.wait"),
+    ("Hashed key selection", "chunk.clear_hashed"),
+    ("Rotation comment in the log", "log.comment"),
+    ("Draining a shard with the balancer paused", "owners.wait_balancer"),
+    ("Strict API admission of movePrimary", "api.primary"),
+    ("Primary after the strict API command", "api.unchanged"),
+    ("Authentication error on checkout", "client.fault_auth_checkout"),
+    ("Cursor checkout behind the load balancer", "client.fault_lb_cursor"),
+    ("Load-balanced service generation", "client.fault_lb_generation"),
+    ("Primary source with chaining disabled", "chain.ignored chain.recheck"),
+    ("Connection string parsing", "client.uri_exception_canonical client.uri_exception_negative "
+                                  "client.uri_exception_eager client.uri_exception_dotted"),
+    ("Socket accept deadline", "client.socket_accept_ms"),
+    ("Ordered writes after the first error", "client.split_stop"),
+    ("Exhaust request", "client.exhaust_flag"),
+    ("Late application name", "client.metadata_late"),
+    ("Handshake metadata tuple", "client.metadata_tuple client.metadata_alignment"),
+    ("Legacy write error domain", "client.legacy_write_error"),
+    ("GridFS removal identifiers", "client.grid_multiple_ids"),
+    ("GridFS close and flush", "client.grid_status_close client.grid_status_flush"),
+    ("GridFS short writes", "client.grid_short_write"),
+    ("GridFS rejection by the peer", "client.grid_peer_write"),
+)
+
+
+# Generic client assertions on a few histories check complete rows or an
+# entire command failure. Attach the relevant server rule as context,
+# without counting it as a second failed position.
+CLIENT_CASES = (
+    (r"write_path_(null_(slot|nested)|address_(empty|nested|slot))", "client.update", "path.already_null"),
+    (r"place_lower", "client.aggregate", "places.negative"),
+    (r"place_(ceil|floor)_(plus|minus)", "client.aggregate", "directed.infinite"),
+    (r"date_input_sunday", "client.aggregate", "date.parse_sunday"),
+    (r"date_input_incomplete_week(day)?", "client.aggregate", "date.input_week_label"),
+    (r"constraint_expression_dateFromString_(zero|zone)", "client.constraint", "date.double_zone"),
+    (r"constraint_expression_dateFromString_digits_year", "client.constraint", "date.layout_error"),
+    (r"indexOfCP_(end|zero|equal)", "client.aggregate", "text.search_empty"),
+)
+
+
+def classify(history, obligations, rules):
+    require(obligations and set(obligations) <= rules.keys(), "unknown position rule")
+    context = set()
+    if history.startswith("driver-"):
+        for pattern, generic, related in CLIENT_CASES:
+            if generic in obligations and re.fullmatch(pattern, history[7:]):
+                require(related in rules, "unknown contextual rule")
+                context.add(related)
+    matches = []
+    for title, fields in TOPICS:
+        associated = sorted(set(fields.split()).intersection(set(obligations) | context))
+        if associated:
+            matches.append((title, associated))
+    require(len(matches) <= 1, "overlapping review topics")
+    return matches[0] if matches else ("Needs classification", sorted(obligations))
+
+
+def position(suite, failure, rules):
+    name = failure["history"]
+    site = {"history": name, "suite": suite["suite"]}
+    if suite["target"] == "mongodb":
+        obligations = failure["obligations"]
+        site.update(channel="step", step=failure["step"], command=failure["command"],
+                    profile=failure["profile"], outcome=failure["type"],
+                    continued=failure.get("continued", False))
+    else:
+        obligations = failure["rules"]
+        if "callMismatch" in failure:
+            call = failure["callMismatch"]
+            require("peerMismatch" not in failure and set(call["rules"]) <= set(obligations),
+                    "conflicting private call")
+            site.update(channel="call", step=call["step"], api=call["api"])
+            obligations = call["rules"]
+            other = failure.get("postFailure", {}).get("mismatch")
+            if other:
+                require(other["step"] > call["step"] and set(other["rules"]) <= set(failure["rules"]),
+                        "unbound later failure")
+                site["laterFailure"] = {k: other[k] for k in ("api", "step", "rules")}
+            for key in ("blockedByMissingURI", "matchedAfterFailure", "unexaminedTail"):
+                if key in failure:
+                    site[key] = failure[key]
+        elif "peerMismatch" in failure:
+            peer = failure["peerMismatch"]
+            site.update(channel="peer", phase=peer["phase"], prior=peer["prior"])
+        else:
+            site["channel"] = "program"
+    title, keys = classify(name, obligations, rules)
+    return title, {**site, "rules": keys, "positionRules": obligations}
+
+
+def published(suite, failed, names, rules, decisions):
+    """Cross-tabulate predicates on one reply. Failure on the primary step
+    may concern a different field than the independent comparison.
+    """
+    checks = suite.get("publishedChecks", [])
+    counts = suite["probes"]["publishedChecks"]
+    require(len(checks) == counts["checked"] and sum(c["matched"] is True for c in checks) == counts["matched"],
+            "independent comparison totals disagree")
+    sites = set()
+    for probe in checks:
+        key, anchor = probe["rule"], probe["against"]
+        loc = probe["history"], probe["step"]
+        require(loc[0] in names and type(loc[1]) is int and loc[1] > 0 and loc not in sites,
+                "invalid or duplicate comparison position")
+        sites.add(loc)
+        require(key in rules and anchor in rules and rules[key].get("publishedAgainst") == anchor,
+                "independent comparison authority mismatch")
+        record = key if anchor in decisions.get(key, {}).get("related", []) else anchor
+        require(record in decisions and (record == key or key in decisions[anchor].get("related", [])),
+                "unlinked source decision")
+        require(type(probe["matched"]) is bool, "missing comparison verdict")
+        if loc in failed:
+            require(anchor in failed[loc], "independent comparison not bound to failed step")
+        yield key, record, dict(suite=suite["suite"], history=loc[0], step=loc[1],
+                                stepPassed=loc not in failed, matched=probe["matched"])
+
+
+def collect(report, files):
+    """Reject stale manifests or incomplete deployment runs before inferring
+    primary step passes from absence in the failure list.
+    """
+    require(report["format"] == "mongodb-reference-audit-v1", "unknown reference report")
+    names, rules, decisions = specification(files, report)
+    topics, comparisons = defaultdict(list), {}
+    groups, counts, examples, channels = set(), Counter(), Counter(), Counter()
+    calls = Counter()
+    for suite in report["suites"]:
+        target, selection = suite["target"], suite["suite"]
+        require(target in ("mongodb", "driver-model") and (target, selection) not in groups,
+                "unknown or repeated selection")
+        groups.add((target, selection))
+        require(not suite.get("blocked"), "blocked programs")
+        deployment = target == "mongodb"
+        if deployment:
+            summary = suite["steps"]
+            require(summary["passed"] + summary["failed"] == summary["total"]
+                    and all(summary[k] == 0 for k in ("blocked", "uncheckedAfterFailure", "unconfirmed")),
+                    "missing step verdict")
+            require(summary["failed"] == len(suite["failures"]), "failure count mismatch")
+            counts.update(steps=summary["total"], failedSteps=summary["failed"])
+            literal = suite.get("publishedExamples", [])
+            measured = suite["probes"]["publishedExamples"]
+            require(len(literal) == measured["checked"] and all(type(ex["matched"]) is bool for ex in literal)
+                    and sum(ex["matched"] for ex in literal) == measured["matched"],
+                    "literal example verdict mismatch")
+            examples.update(suite["probes"]["publishedExamples"])
+        else:
+            require(suite["programs"] == suite["passed"] + suite["failed"]
+                    and len(suite["failures"]) == suite["failed"], "private program count mismatch")
+            counts.update(programs=suite["programs"], failedPrograms=suite["failed"])
+            at = suite["calls"]
+            total = sum(at[k] for k in ("matched", "failed", "uncheckedAfterFailure", "unattributed"))
+            require(total + at.get("blockedByMissingURI", 0) == at["total"], "call accounting mismatch")
+            attributed = sum(("callMismatch" in f) + ("mismatch" in f.get("postFailure", {}))
+                             for f in suite["failures"])
+            require(attributed == at["failed"], "missing private call mismatch")
+            calls.update(at)
+        failed = {}
+        for entry in suite["failures"]:
+            title, detail = position(suite, entry, rules)
+            name = entry["history"]
+            key = (name, entry["step"]) if deployment else name
+            require(name in names and key not in failed, "invalid failure position")
+            if deployment:
+                require(type(entry["step"]) is int and entry["step"] > 0, "invalid step")
+            failed[key] = detail["positionRules"]
+            topics[title].append(detail)
+            channels[detail["channel"]] += 1
+        if deployment:
+            for rule, decision, info in published(suite, failed, names, rules, decisions):
+                group = comparisons.setdefault(rule, {"against": rules[rule]["publishedAgainst"],
+                                                       "decision": decision, "sites": []})
+                group["sites"].append(info)
+    require(set(comparisons) == {key for key, r in rules.items() if "publishedAgainst" in r},
+            "missing public requirement")
+    expected = {(target, suite) for target, suites in MINIMUM.items() for suite in suites}
+    require(expected <= groups, "incomplete selection")
+    sizes = report["ruleEvidence"]["channels"]
+    require(len(comparisons) == sizes["probes"]["rules"]
+            and sum(len(g["sites"]) for g in comparisons.values()) == sizes["probes"]["planned"]
+            and sum(t["matched"] for g in comparisons.values() for t in g["sites"]) == sizes["probes"]["passed"],
+            "public coverage mismatch")
+    require(examples["checked"] == sizes["examples"]["planned"] and examples["matched"] == sizes["examples"]["passed"],
+            "literal example counts disagree")
+    for name, group in comparisons.items():
+        tally = Counter((s["stepPassed"], s["matched"]) for s in group["sites"])
+        group.update(both=tally[True, True], stepOnly=tally[True, False],
+                     publicOnly=tally[False, True], neither=tally[False, False])
+    references = {r for cases in topics.values() for f in cases for r in f["rules"]}
+    references.update(comparisons)
+    references.update(x["against"] for x in comparisons.values())
+    return {"contract": report["specSHA256"], "manifest": report["manifestSHA256"],
+            "server": report["server"], "libmongoc": report["libmongoc"], "counts": dict(counts),
+            "channels": dict(channels), "calls": dict(calls), "examples": dict(examples), "selectionCount": len(groups),
+            "topics": dict(topics), "comparisons": comparisons,
+            "rules": {k: {"obligation": rules[k]["obligation"], "evidence": rules[k]["evidence"]}
+                      for k in sorted(references)},
+            "decisions": {g["decision"]: decisions[g["decision"]] for g in comparisons.values()}}
+
+
+def markdown(index, commit, files):
+    fence = chr(96)
+    prefix = BLOB + commit + "/" + PREFIX
+    locations = {}
+    for num, line in enumerate(files["rules.json"].decode().splitlines(), 1):
+        if line.startswith('  {"id":'):
+            locations[json.loads(line.rstrip(","))["id"]] = num
+    decisions = {line.split('"')[1]: num
+                 for num, line in enumerate(files["reviews.json"].decode().splitlines(), 1)
+                 if line.startswith('    "') and line.endswith('": {')}
+
+    def link(key):
+        return f"[{fence}{key}{fence}]({prefix}rules.json#L{locations[key]})"
+
+    c, channels, calls = index["counts"], index["channels"], index["calls"]
+    server, driver = index["server"], index["libmongoc"]
+    lines = [
+        f"# Comparison index for MongoDB {server} and libmongoc {driver}", "",
+        f"Commit {fence}{commit}{fence} covers {index['selectionCount']} selections.",
+        f"The contract digest begins with {fence}{index['contract'][:16]}{fence}.",
+        "Each link opens the clause with its source references at that revision.", "",
+        f"- MongoDB passed {c['steps'] - c['failedSteps']:,} of {c['steps']:,} steps.",
+        f"  All {c['failedSteps']} failed steps are counted separately, including",
+        "  checks of later state after an earlier failure.",
+        f"- The private C driver passed {c['programs'] - c['failedPrograms']:,} of {c['programs']:,} programs.",
+        f"  The first failure was attributed to a call in {channels.get('call', 0)} programs",
+        f"  and to a peer interaction in {channels.get('peer', 0)} programs.",
+        f"- Of {calls['total']:,} private calls, {calls['matched']:,} matched and {calls['failed']} failed.",
+        f"  Missing URI handles blocked {calls.get('blockedByMissingURI', 0)} calls,",
+        f"  {calls['unattributed']} have no individual verdict and",
+        f"  {calls['uncheckedAfterFailure']} were unchecked after an earlier discrepancy.",
+        "", "## Failed steps and programs", "",
+        "Each failed step or program appears once. Related clauses help trace",
+        "a comparison to its source. A step with multiple checks can fail on",
+        "one field while withholding credit from all of them. The counts",
+        "cannot establish a root cause. The JSON index retains the original",
+        "position rules alongside the related clauses.", "",
+        "| Review topic | MongoDB steps | Private C programs | Related clauses |",
+        "|---|---:|---:|---|",
+    ]
+    for label, entries in sorted(index["topics"].items(), key=lambda pair: (-len(pair[1]), pair[0])):
+        keys = sorted({key for item in entries for key in item["rules"]})
+        steps = sum(item["channel"] == "step" for item in entries)
+        lines.append(f"| {label} | {steps} | {len(entries) - steps} | {', '.join(map(link, keys))} |")
+    probes = index["comparisons"]
+    columns = ("both", "stepOnly", "publicOnly", "neither")
+    total = [sum(row[k] for row in probes.values()) for k in columns]
+    e = index["examples"]
+    lines.extend([
+        "", "## Independent public requirements", "",
+        f"Across {len(probes)} public rules, {total[0] + total[2]} of {sum(total)} comparisons matched.",
+        f"Separately, {e['matched']} of {e['checked']} literal examples matched.",
+        "Neither group adds steps. Each comparison below uses the response",
+        "already checked by the primary step. A primary failure can concern",
+        "a different field from the public requirement.", "",
+        "| Result on the same response | Comparisons |", "|---|---:|",
+        f"| Both matched | {total[0]} |",
+        f"| Primary step alone matched | {total[1]} |",
+        f"| Public requirement alone matched | {total[2]} |",
+        f"| Neither matched | {total[3]} |", "",
+        "Use the decision link for the interpretation of each pair. The",
+        "primary clause is the anchor for the independent comparison.", "",
+        "| Public rule | Primary clause | Both | Step only | Public only | Neither | Decision |",
+        "|---|---|---:|---:|---:|---:|---|",
+    ])
+    for key, row in sorted(probes.items()):
+        decision = row["decision"]
+        url = prefix + "reviews.json#L" + str(decisions[decision])
+        kind = index["decisions"][decision]["kind"]
+        counts = " | ".join(str(row[c]) for c in columns)
+        lines.append(f"| {link(key)} | {link(row['against'])} | {counts} | [{kind}]({url}) |")
+    return "\n".join(lines) + "\n"
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Group source comparisons from a verified reference-report file.")
+    parser.add_argument("audit", type=Path, help="reconciled audit JSON from reference-report")
+    parser.add_argument("--revision", required=True, help="immutable Git commit hash containing the specification")
+    parser.add_argument("--json", action="store_true", help="emit positions, source ranges and decisions as JSON")
+    args = parser.parse_args(argv)
+    try:
+        commit, files = revision_files(args.revision)
+        data = args.audit.read_bytes()
+        index = collect(json.loads(data), files)
+        index["auditSHA256"] = hashlib.sha256(data).hexdigest()
+        index["revision"] = commit
+        if args.json:
+            print(json.dumps(index, indent=2, ensure_ascii=False, sort_keys=True))
+        else:
+            print(markdown(index, commit, files), end="")
+    except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError, tarfile.TarError) as exc:
+        parser.error(str(exc))
+
+
+if __name__ == "__main__":
+    main()
