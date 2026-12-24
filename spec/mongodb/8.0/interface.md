@@ -9751,6 +9751,23 @@ put a requested collation in `opts` of
 `mongoc_collection_read_command_with_opts`. Require the same document
 on the started command and its absence for an inherited comparison.
 
+#### Optional Boolean examples
+
+The release uses an `any` BSON declaration with a custom parser
+for `optionalBool`. The [published parser test](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/idl/idl_test.cpp#L5363-L5411)
+checks both Boolean values, omission, null, BSON undefined and
+the string `abc`. Treat Boolean as checked and the last three
+explicit examples as outside the domain. Omission creates no BSON
+occurrence. Leave other types and strings classified as custom
+unless a separate source establishes the behavior.
+
+The [read histories](mongo80/declared_booleans.py) replace one flag
+at a time on find, aggregate, count, distinct and collStats.
+Require three command errors, the typed result and a subsequent
+read or statistics check without the selected flag. Check both
+the raw and monitored C commands. In particular, preserve the
+distinction between a missing field, null and undefined.
+
 #### Resharding field types
 
 The [layout histories](mongo80/resharding_fields.py) check thirteen

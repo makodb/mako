@@ -73,6 +73,13 @@ def matches(expr, value, types, scope):
             return Form.UNRESOLVED
         return Form.CHECKED if value in decl["values"] else Form.OUTSIDE
     if "any" in decl["bson"]:
+        if expr == "optionalBool":
+            # The published IDL parser test covers exactly these five
+            # explicit values. Omission has no BSON input occurrence.
+            if key == "bool":
+                return Form.CHECKED
+            if key in ("null", "undefined") or type(value) is str and value == "abc":
+                return Form.OUTSIDE
         return Form.CUSTOM
     if key not in decl["bson"]:
         return Form.OUTSIDE

@@ -38,6 +38,8 @@ for offline checks of the same revision boundaries. The
 checks two-router refresh, config and data shard addressing and
 the raw and C driver rejection cases.
 
+Use `--suite declaration-booleans` for [the published optional Boolean parser cases](interface.md#optional-boolean-examples).
+
 Use `--suite resharding-fields` and `--suite preset-resharding` for [resharding field types and placement](interface.md#resharding-field-types).
 
 Use `--suite declaration-placement` for [collection identity and placement field types](interface.md#placement-field-types).

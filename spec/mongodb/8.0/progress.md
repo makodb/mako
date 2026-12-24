@@ -10811,6 +10811,14 @@ six distribution fields, three zone fields and four preset fields.
 Keep the preset controls on the isolated test-command profile.
 The offline suite passed 2,851 tests.
 
+**Optional Boolean parser examples**
+(`c341746912aceab8`, 11,365 histories, 4,175 rules, 2,154 documents).
+The pinned IDL test distinguishes omission and both Boolean values
+from null, BSON undefined and the string abc. Keep other unproven
+types custom. Check 21 read flags through raw BSON and C commands.
+All 258 steps passed in 42 histories. The offline suite passed
+2,853 tests.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
