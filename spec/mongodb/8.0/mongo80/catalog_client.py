@@ -19,7 +19,11 @@ def index_name(keys):
     require(type(keys) is dict and keys, "nonempty ordinary index")
     require(all(type(d) in (int, Long) and d in (1, -1) for d in keys.values()),
             "directional keys only")
-    return "_".join(f"{simple(field)}_{direction}" for field, direction in keys.items())
+    for field in keys:
+        require(type(field) is str, "index field name")
+        for part in field.split("."):
+            simple(part)
+    return "_".join(f"{field}_{direction}" for field, direction in keys.items())
 
 
 class CatalogClient(Client):
@@ -49,6 +53,12 @@ class CatalogClient(Client):
         opts = {"comment": "build"}
         cmd = {"createIndexes": self.collection, "indexes": specs}
         result = self.catalog.transition(cmd, "contract", self.collection, self.data, set())
+        if getattr(result.fields.get("code"), "value", None) == 16746:
+            self.call("create_indexes_with_opts", {"models": models, "opts": opts},
+                      ("client.index_create", "client.index_ambiguous"), [{**cmd, **opts}],
+                      success=False, reply=result,
+                      error=Contains({"domain": "server", "code": 16746, "message": Kind.NONEMPTY}))
+            return
         require("numIndexesAfter" in result.fields, "successful builds")
         self.record("collection_create_indexes_with_opts", "client.index_create", {**cmd, **opts},
                     args={"models": models, "opts": opts}, reply=result)

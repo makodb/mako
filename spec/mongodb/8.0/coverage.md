@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `f13422fd470af2b1`. Regenerate with `coverage --matrix`.
+Snapshot `c325afda903dfe92`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -18,7 +18,7 @@ Across those aliases and the deprecated shardcollection request name, 10 of 10 s
 Of the command-specific input paths, 674 occur in a raw request requiring a successful command envelope, 14 occur only in other requests and 0 have no example. 56 paths are internal or ignored. 370 paths have no exact name match in the manual option and syntax ledgers. Neither path presence nor a successful envelope proves that the option took effect.
 88 successful command-specific paths require an internal-client greeting in every positive witness. The detailed inventory marks these separately from fields explicitly declared internal or ignored. 4 paths require the private preset-router fixture for every positive example.
 
-The release type audit covers 748 command and generic paths. It checks 42,079 values against declared BSON forms, enum literals and numeric bounds. Another 25,941 values encounter a custom parser or validator and 32,060 are explicitly ignored at this layer. These are value counts, including nested members and repeated uses.
+The release type audit covers 748 command and generic paths. It checks 42,261 values against declared BSON forms, enum literals and numeric bounds. Another 26,101 values encounter a custom parser or validator and 32,358 are explicitly ignored at this layer. These are value counts, including nested members and repeated uses.
 Of 145 values outside the declaration, 144 occur in requests requiring a command error across 113 paths. The remaining 1 has a second declaration and an independent rejection check. An expected command error need not have been caused by a particular field. See the domain entry for each path in `coverage --details`.
 
 The 14 paths without a successful command envelope have reviewed outcomes. Shutdown checks process exit for 2 options. The other 12 require a command error. These include the removed applyOps precondition, its three transaction fields, the retired encryption cache name, direct use of the temporary collection flag and six internal child session selectors. Each detailed entry identifies a rule and witness. The temporary flag also has a separate positive replay test.
@@ -101,7 +101,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Sampled-que
 | secure | 21 | 0 | 43 | 0 | 0 | 0 | 210 | 0 | 170 | 0 |
 | secure-replica | 29 | 0 | 2 | 0 | 0 | 0 | 793 | 0 | 546 | 0 |
 | session-store | 10 | 1 | 44 | 0 | 0 | 0 | 36 | 0 | 16 | 0 |
-| standalone | 2417 | 29 | 9921 | 0 | 6 | 1 | 8715 | 3230 | 4504 | 0 |
+| standalone | 2479 | 29 | 10219 | 0 | 6 | 1 | 8838 | 3230 | 4624 | 0 |
 | tls-files | 5 | 0 | 32 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | two-routers | 76 | 0 | 68 | 0 | 0 | 0 | 925 | 86 | 395 | 0 |
 | two-shard-routers | 7 | 0 | 22 | 0 | 0 | 0 | 228 | 0 | 102 | 0 |
@@ -210,14 +210,14 @@ No separate review predicates are registered.
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `wire.balance_probe` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 |
 | `wire.batch_size` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 |
-| `wire.body` | 21 | 140 | 12 | 18 | 30 | 38 | 12 | 0 | 4 | 4 | 12 | 6 | 19 | 0 | 26 | 15 | 4 | 43 | 6088 | 15 | 4691 | 42 | 35 | 79 | 43 | 2 | 44 | 9921 | 32 | 68 | 22 | 9996 | 595 |
-| `wire.bson` | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 14 | 0 | 4 | 2 | 0 | 18 | 1491 | 0 | 350 | 0 | 4 | 0 | 0 | 0 | 4 | 3799 | 0 | 22 | 0 | 1445 | 4 |
+| `wire.body` | 21 | 140 | 12 | 18 | 30 | 38 | 12 | 0 | 4 | 4 | 12 | 6 | 19 | 0 | 26 | 15 | 4 | 43 | 6088 | 15 | 4691 | 42 | 35 | 79 | 43 | 2 | 44 | 10219 | 32 | 68 | 22 | 9996 | 595 |
+| `wire.bson` | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 14 | 0 | 4 | 2 | 0 | 18 | 1491 | 0 | 350 | 0 | 4 | 0 | 0 | 0 | 4 | 3940 | 0 | 22 | 0 | 1445 | 4 |
 | `wire.bson_native` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 100 | 0 | 0 | 0 | 0 | 0 |
 | `wire.checksum` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 5 | 0 | 0 | 0 | 0 | 0 | 0 | 16 | 0 | 0 | 0 | 0 | 0 |
 | `wire.decimal` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 |
 | `wire.envelope` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 54 | 0 | 0 | 0 | 0 | 0 |
 | `wire.exhaust` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 0 | 13 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 0 | 0 | 0 | 0 | 0 |
-| `wire.frame` | 21 | 140 | 12 | 18 | 30 | 38 | 12 | 0 | 4 | 4 | 12 | 6 | 19 | 0 | 26 | 11 | 4 | 43 | 6088 | 15 | 4691 | 42 | 35 | 79 | 43 | 2 | 44 | 9921 | 32 | 68 | 22 | 9978 | 595 |
+| `wire.frame` | 21 | 140 | 12 | 18 | 30 | 38 | 12 | 0 | 4 | 4 | 12 | 6 | 19 | 0 | 26 | 11 | 4 | 43 | 6088 | 15 | 4691 | 42 | 35 | 79 | 43 | 2 | 44 | 10219 | 32 | 68 | 22 | 9978 | 595 |
 | `wire.legacy_role` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 0 |
 | `wire.legacy_tags` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 108 | 0 | 0 | 0 | 0 | 0 |
 | `wire.negotiate` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 |
@@ -243,7 +243,7 @@ The named write concern tables define 8 replica cases and 18 router cases. 26 ha
 
 The default read and write concern test selects 34 commands, 4 with a read check and 31 with a write check. It uses the profiler for 13 commands and the global log for 21. Across seven scenarios, 455/455 command, deployment and scenario combinations have an operation paired with its observation. All applicable combinations are modeled for 34 commands. See `concernDefaults` in each command record. A skip in this defaults table makes no claim about accepting an explicit concern.
 
-First argument checks cover 158 of 158 current commands. The sources are 92 table rows, 38 templates, 3 alternate sources and 25 additional arguments from pages whose tables describe other fields. There are 32,057 requests with the documented form across all wire spellings and 2 deliberately malformed arguments. Direct success is required for 154 commands.
+First argument checks cover 158 of 158 current commands. The sources are 92 table rows, 38 templates, 3 alternate sources and 25 additional arguments from pages whose tables describe other fields. There are 32,355 requests with the documented form across all wire spellings and 2 deliberately malformed arguments. Direct success is required for 154 commands.
 
 Requests supply 92 of 92 argument rows and 461 of 461 option paths. 553 rows have type checks. 44 pages have no recognized field table. A supplied option may have only rejection cases.
 
@@ -270,7 +270,7 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 | `compactStructuredEncryptionData` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 7 | 4 | 1/1 |
 | `convertToCapped` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0 | 0 | 0 | 17 | 4 | 0 | 3/3 |
 | `create` | partial | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 271 | 2 | 188 | 0 | 4 | 10 | 0 | 0 | 0 | 239 | 0 | 0 | 0 | 17 | 5 | 649 | 89 | 885 | 22/22 |
-| `createIndexes` | partial | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 147 | 0 | 97 | 0 | 0 | 0 | 0 | 0 | 0 | 373 | 0 | 0 | 0 | 102 | 8 | 670 | 60 | 318 | 24/24 |
+| `createIndexes` | partial | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 147 | 0 | 97 | 0 | 0 | 0 | 0 | 0 | 0 | 397 | 0 | 0 | 0 | 102 | 8 | 681 | 73 | 324 | 24/24 |
 | `currentOp` | partial, [deprecated 6.2](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/currentOp.txt#L21) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 23 | 0 | 0 | 0 | 0 | 0 | 20 | 3 | 0 | 4/4 |
 | `drop` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 18 | 0 | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 23 | 0 | 0 | 0 | 8 | 0 | 54 | 2 | 107 | 2/2 |
 | `dropConnections` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 0 | 3 | 6 | 3 | 2/2 |
@@ -287,7 +287,7 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 | `killOp` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 3 | 5 | 0 | 2/2 |
 | `listCollections` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 503 | 5 | 96 | 0 | 2 | 10 | 0 | 0 | 0 | 458 | 0 | 0 | 0 | 334 | 7 | 1411 | 6 | 296 | 4/4 |
 | `listDatabases` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 0 | 0 | 0 | 1 | 0 | 26 | 1 | 29 | 4/4 |
-| `listIndexes` | partial | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 82 | 0 | 127 | 0 | 0 | 0 | 0 | 0 | 0 | 424 | 0 | 0 | 0 | 533 | 13 | 1183 | 3 | 255 | 2/2 |
+| `listIndexes` | partial | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 82 | 0 | 127 | 0 | 0 | 0 | 0 | 0 | 0 | 463 | 0 | 0 | 0 | 533 | 13 | 1222 | 3 | 261 | 2/2 |
 | `logRotate` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 4 | 1 | 1/1 |
 | `reIndex` | partial, [deprecated 6.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/reIndex.txt#L21) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 0 | 0 | 0 | 0 | 3 | 4 | 5 | — |
 | `removeQuerySettings` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 12 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 10 | 3 | 1 | — |
@@ -355,7 +355,7 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 | `serverStatus` | partial | 5 | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 24 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 16 | 0 | 118 | 12 | 184 | 8 | 8 | — |
 | `shardConnPoolStats` | removed in 5.0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
 | `top` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 | 8 | 2 | 0 | — |
-| `validate` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 15 | 0 | 0 | 0 | 0 | 0 | 9 | 8 | 2 | 5/5 |
+| `validate` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 54 | 0 | 0 | 0 | 0 | 0 | 48 | 8 | 2 | 5/5 |
 | `validateDBMetadata` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 22 | 0 | 0 | 0 | 0 | 0 | 24 | 2 | 2 | 3/3 |
 | `whatsmyuri` | partial, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/whatsmyuri.txt#L18) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 2 | 1 | 1 | — |
 
@@ -381,10 +381,10 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 25 | 0 | 19 | 0 | 0 | 0 | 2 | 0 | 0 | 68 | 0 | 0 | 0 | 0 | 0 | 99 | 15 | 97 | 21/21 |
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 43 | 0 | 160 | 0 | 0 | 0 | 0 | 0 | 0 | 111 | 0 | 0 | 0 | 21 | 6 | 230 | 108 | 218 | 10/10 |
-| `find` | partial | 0 | 51 | 0 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 3 | 1 | 0 | 9 | 1095 | 3 | 1088 | 5 | 2 | 0 | 0 | 0 | 6 | 2764 | 0 | 14 | 0 | 4802 | 159 | 9791 | 239 | 2962 | 22/22 |
-| `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 38 | 0 | 242 | 0 | 0 | 0 | 0 | 0 | 0 | 85 | 0 | 0 | 0 | 19 | 5 | 260 | 129 | 166 | 15/15 |
-| `insert` | partial | 0 | 8 | 0 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 3 | 1 | 0 | 9 | 1066 | 1 | 507 | 4 | 2 | 5 | 0 | 0 | 1 | 1628 | 0 | 8 | 0 | 465 | 112 | 3498 | 322 | 2251 | 6/6 |
-| `update` | partial | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 77 | 0 | 163 | 0 | 1 | 0 | 0 | 0 | 0 | 290 | 0 | 4 | 0 | 490 | 6 | 918 | 112 | 495 | 16/16 |
+| `find` | partial | 0 | 51 | 0 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 3 | 1 | 0 | 9 | 1095 | 3 | 1088 | 5 | 2 | 0 | 0 | 0 | 6 | 2857 | 0 | 14 | 0 | 4802 | 159 | 9884 | 239 | 3006 | 22/22 |
+| `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 38 | 0 | 242 | 0 | 0 | 0 | 0 | 0 | 0 | 91 | 0 | 0 | 0 | 19 | 5 | 260 | 135 | 166 | 15/15 |
+| `insert` | partial | 0 | 8 | 0 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 3 | 1 | 0 | 9 | 1066 | 1 | 507 | 4 | 2 | 5 | 0 | 0 | 1 | 1676 | 0 | 8 | 0 | 465 | 112 | 3546 | 322 | 2277 | 6/6 |
+| `update` | partial | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 77 | 0 | 163 | 0 | 1 | 0 | 0 | 0 | 0 | 339 | 0 | 4 | 0 | 490 | 6 | 967 | 112 | 533 | 16/16 |
 
 ### Replication Commands
 

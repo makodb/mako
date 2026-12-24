@@ -134,9 +134,11 @@ class Client:
         errors = result.get("writeErrors")
         options = {}
         if errors:
-            rules += ("client.write_error",)
+            code = errors[0].fields["code"].value
+            require(code in (11000, 16746), "duplicate key or ambiguous index path")
+            rules += ("client.write_error" if code == 11000 else "client.insert_ambiguous",)
             reply["writeErrors"] = errors
-            options["error"] = Contains({"domain": "server", "code": 11000, "message": Kind.NONEMPTY})
+            options["error"] = Contains({"domain": "server", "code": code, "message": Kind.NONEMPTY})
         elif not many:
             reply["insertedId"] = docs[0]["_id"]
         if many:

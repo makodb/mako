@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 
+from . import write_paths
 from .predicate import condition, equals, predicate
 from .query import fields, literal, nat, simple
 from .terms import require
@@ -95,25 +96,22 @@ def compile_change(update, selector, filters, rules):
 
         return change
 
-    require(tail and name in ("$set", "$inc"), "unmodeled dotted modifier")
-    literal(arg)
+    require(tail and name in ("$set", "$inc", "$unset"), "unmodeled dotted modifier")
+    if not (arg is None and name == "$set" and not tail[0].startswith("$")):
+        literal(arg)
     if not tail[0].startswith("$"):
-        require(name == "$set" and filters is None, "only ordinary dotted set")
+        require(name in ("$set", "$unset") and filters is None, "ordinary dotted set or unset")
         for part in tail:
             simple(part)
-        rules.add("modify.path")
+        remove = name == "$unset"
+        rules.add("path.unset" if remove else "modify.path")
 
         def dotted(row, inserting=False):
-            result = deepcopy(row)
-            parent = result
-            for part in (key, *tail[:-1]):
-                parent = parent.setdefault(part, {})
-                require(type(parent) is dict, "dotted path through scalar")
-            parent[tail[-1]] = arg
-            return result
+            return write_paths.modify(row, (key, *tail), arg, remove, rules)
 
         return dotted
 
+    require(name in ("$set", "$inc"), "positional set or increment")
     position = tail[0]
     require(len(tail) <= 2, "one level below the array")
     child = simple(tail[1]) if len(tail) == 2 else None

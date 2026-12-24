@@ -1174,6 +1174,8 @@ Use `--suite array-sort` for [array sort keys](interface.md#array-sort-keys),
 including compound keys, position selection and parallel array errors.
 Use `--suite project-paths` for [nested projection](interface.md#projecting-nested-fields),
 including updates, identifier handling, numeric names and path collisions.
+Use `--suite write-paths` for [numeric update paths](interface.md#writing-numeric-paths),
+index errors, post-error validation and ordered write counts.
 
 For scalar BSON numbers, run the [arithmetic](interface.md#numeric-expressions)
 selection with `--suite numeric` and the [comparison](interface.md#numeric-comparisons)

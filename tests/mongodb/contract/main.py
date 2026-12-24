@@ -248,7 +248,8 @@ def command_line():
                                           "queryable",
                                           "query-samples",
                                           "sample-markers",
-                                          "image-expiry", "projection", "date-updates", "bitwise", "settings", "fast", "all"],
+                                          "image-expiry", "projection", "date-updates", "write-paths",
+                                          "bitwise", "settings", "fast", "all"],
                      default="all")
     run.add_argument("--case", help="run one named history")
     run.add_argument("--offline", action="store_true")

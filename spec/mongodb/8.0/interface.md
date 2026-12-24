@@ -4424,6 +4424,52 @@ numeric and string query ranges retain their type brackets. Range
 predicates with a boundary value as the operand remain outside this
 scalar profile.
 
+### Writing numeric paths
+
+The [modifier model](mongo80/write_paths.py) resolves one address
+at a time. In a document, use the exact key even if it consists of
+digits. In an array, a canonical nonnegative integer selects a
+zero-based position. Missing parents created by `$set` are documents.
+An offset past the end of an existing array extends it with null
+padding. When more components remain, the new member starts as a
+document. For example, setting `a.2.b` to 2 transforms
+`{a: [{b: 0}]}` into `{a: [{b: 0}, null, {b: 2}]}`. For
+`{a: {b: 0}}` the result is `{a: {b: 0, "2": {b: 2}}}`.
+These are [release examples](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/update/set_node_test.cpp#L648-L681).
+The executable examples bound padding to 1,024 new holes for
+resource use. This number does not specify a server limit.
+
+Setting a child of a scalar or using a field name at an array
+fails with PathNotViable (28). An ordinary `$unset` leaves a
+nonexistent path unchanged. At an array position it assigns null
+without shortening the array. The unchanged-document rule predicts
+a zero modified count for a second clear of the same array element.
+This is a testable inference. The [manual](https://www.mongodb.com/docs/v8.0/reference/command/update/#mongodb-data-update.nModified)
+describes matched and modified counts and the release examples
+cover setting an identical value and clearing an existing non-null
+element. They do not specify the count for an already-null slot.
+Keep that case separate from an absent position, an existing null
+document field and an assignment of null to the same value. The
+last read uses a literal collection name and no previous result.
+Check it even after a decoded count comparison fails.
+
+For an [ordinary index](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/index/indexu.js#L13-L89)
+a component can name both an existing offset and a field of an
+immediate document member. Detect the ambiguity even if it is in
+the middle of a key and the selected member lacks a later field.
+An out-of-bounds position cannot cause such a collision. Distinguish
+`"00"` and `"-1"` from array offsets.
+
+Reject a build with code 16746 and omit its index from the catalog.
+Under an existing index, check each proposed row before committing.
+An ordered insert retains the successful prefix. Insert and update
+return item errors. A failed findAndModify is a command error.
+The [programs](mongo80/write_path_cases.py) check catalog contents,
+full foreground validation, ordered reads, subsequent writes and
+the C error and reply channels. The [update regression](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/write/update/update_numeric_field_name.js#L9-L28)
+requires the index to survive both rejected paths. Only ordinary
+single-field numeric indexes are in this check.
+
 ### Projecting nested fields
 
 Compile a [projection](mongo80/project_paths.py) into a tree with one

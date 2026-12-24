@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 
-from . import collation, current_date, projection
+from . import collation, current_date, projection, write_paths
 from .array_updates import ARRAY, compile_change
 from .bson_types import comparison_key
 from .expressions import bindings, truth, value
@@ -340,12 +340,19 @@ def update(data, request, rules, reject=None, default=None):
             n += 1
             inserted.append(Contains({"index": Number(index, True), "_id": row["_id"]}))
         for row in selected:
-            new = apply(row)
-            if reject and (violation := reject(new)):
+            try:
+                new = apply(row)
+            except write_paths.PathNotViable:
+                rules.add("path.invalid")
+                code = 28
+            else:
+                violation = reject(new) if reject else None
+                code = violation.code if violation else None
+            if code is not None:
                 require(len(operations) == 1 and not multi, "one rejected update at a time")
                 return Contains({"ok": Number(1), "n": Number(0, True),
                                  "nModified": Number(0, True),
-                                 "writeErrors": [write_error(index, violation.code)]},
+                                 "writeErrors": [write_error(index, code)]},
                                 ("writeConcernError", "upserted"))
             data[row["_id"]] = new
             n += 1
@@ -422,9 +429,14 @@ def find_and_modify(data, request, rules, reject=None, default=None):
             require(type(selector["_id"]) is int, "explicit upsert identifier")
             rules.add("atomic.upsert")
         if before is not None or upsert:
-            post = apply(before if before is not None else selector, inserting=before is None)
+            try:
+                post = apply(before if before is not None else selector, inserting=before is None)
+            except write_paths.PathNotViable:
+                rules.add("path.invalid")
+                return Contains(fail(28).fields, ("writeErrors",))
             if reject and (violation := reject(post)):
-                rules.add("atomic.unique" if violation.code == 11000 else "atomic.validation")
+                if violation.code in (11000, 121):
+                    rules.add("atomic.unique" if violation.code == 11000 else "atomic.validation")
                 return Contains({**fail(violation.code).fields, **violation.info}, ("writeErrors",))
             data[post["_id"]] = post
             if before is None:

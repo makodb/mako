@@ -139,6 +139,7 @@ from mongo80 import observed_queries
 from mongo80 import sample_markers
 from mongo80 import binary_cases, calendar_cases, conversion_cases, date_form_cases, date_math_cases
 from mongo80 import bson_cases, numeric_order_cases, path_cases, project_cases, sort_cases
+from mongo80 import write_path_cases
 from mongo80 import decimal_cases, gap_cases, graph_cases, pattern_cases, quantile_cases
 from mongo80 import reduction_cases, series_cases, text_cases, text_transform_cases
 from mongo80 import hashed_cases
@@ -2048,6 +2049,8 @@ def _suites():
     create_quorum = catalog_options.quorum()
     index_reopen = catalog_options.hidden(reopen=True)
     catalog.extend(index_cases)
+    write_paths = list(write_path_cases.histories())
+    catalog.extend(write_paths)
     filtered = list(index_conditions.histories())
     index_restarts = [index_conditions.partial(reopen=True), index_conditions.ttl(reopen=True)]
     catalog.extend(filtered)
@@ -2829,6 +2832,8 @@ def _suites():
     projection_clients = list(stable_client.ordinary(projection_cases.clients()))
     find_clients.extend(projection_clients)
     clients.extend(find_clients)
+    write_path_clients = list(stable_client.ordinary(write_path_cases.clients()))
+    clients.extend(write_path_clients)
     collated_clients = list(stable_client.ordinary(collation_cases.clients()))
     clients.extend(collated_clients)
     bulk_option_calls = list(stable_client.ordinary(bulk_client.option_histories()))
@@ -3269,6 +3274,7 @@ def _suites():
             "merge": merged + output_levels + merge_clients,
             "crud-options": crud_wire + crud_clients,
             "date-updates": dated + [empty_changes] + date_clients,
+            "write-paths": write_paths + write_path_clients,
             "index-options": index_cases + [create_quorum, index_reopen] + catalog_clients,
             collection_api.SUITE: direct_collections,
             "index-conditions": filtered + index_restarts + filtered_clients,

@@ -3,7 +3,7 @@
 from copy import deepcopy
 from dataclasses import dataclass, field
 
-from . import collation, fulltext, geo, index_conditions
+from . import collation, fulltext, geo, index_conditions, write_paths
 from .predicate import predicate
 from .query import fields, simple
 from .terms import Bag, Bind, Contains, Kind, Long, Number, Ref, fail, ok, require
@@ -105,6 +105,9 @@ class Catalog:
                                                                 "details": Kind.DOCUMENT})})
                 rules.add("validation.warn")
             for name, spec in self.indexes.items():
+                if any(write_paths.ambiguous(row, key) for key in spec["key"] if "." in key):
+                    rules.add("path.ambiguous_write")
+                    return Rejection(16746, {})
                 if "expireAfterSeconds" in spec:
                     index_conditions.retained(row, next(iter(spec["key"])))
                 if name == "_id_" or not (spec.get("unique") or spec.get("prepareUnique")):
@@ -153,7 +156,10 @@ class Catalog:
             if "collation" in definition or mode:
                 collation.validate(mode)
                 rules.add("collation.index")
-            name = simple(definition["name"])
+            name = definition["name"]
+            require(type(name) is str, "index name")
+            for part in name.split("."):
+                simple(part)
             key = definition["key"]
             require(type(key) is dict and len(key) == 1, "one key per index")
             path, direction = next(iter(key.items()))
@@ -163,6 +169,12 @@ class Catalog:
                 for part in path.split("."):
                     simple(part)
                 rules.add("paths.index")
+                if any(part.lstrip("-").isdecimal() for part in path.split(".")[1:]):
+                    rules.add("path.index_position")
+                if any(write_paths.ambiguous(row, path) for row in data.values()):
+                    require(len(definitions) == 1 and name not in self.indexes, "one new index")
+                    rules.add("path.ambiguous_build")
+                    return fail(16746)
             else:
                 simple(path)
             if direction in ("2d", "2dsphere"):
@@ -356,7 +368,9 @@ class Catalog:
             return ok(hidden_old=old, hidden_new=hidden)
         if name == "validate":
             fields(cmd, [name], ["full"])
-            require(cmd.get("full", False) is False, "ordinary validation only")
+            require(type(cmd.get("full", False)) is bool, "boolean full validation")
+            if cmd.get("full"):
+                rules.add("path.validate")
             rules.add("catalog.validate")
             return ok(valid=True, nrecords=Number(len(data), True), nIndexes=Number(len(self.indexes), True))
         require(False, f"unsupported catalog command {name}")

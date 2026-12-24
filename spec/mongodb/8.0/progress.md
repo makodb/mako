@@ -9080,6 +9080,28 @@ passed 499 of 535 histories and 2,823 of 2,863 steps. All 40 failures
 were in earlier sampling, numeric, window, date or identifier cases.
 Three of 65 independent public requirements matched there.
 
+**Numeric write paths and index ambiguity** (`c325afda903dfe92`,
+6,127 histories, 3,389 rules and 1,968 documents). Separate field
+names from array offsets in dotted modifiers. Check null padding,
+code 28 for a nonviable path, 16746 on a build or rejected
+post-image, ordered insert effects, C errors and full index
+validation. Keep the post-operation read independent of a failed
+modified-count check for the exact frozen schedules.
+
+Both seeded manifests matched and all 2,287 offline tests passed.
+MongoDB 8.0.38 passed 411 of 421 write-path steps. Five raw and
+five C updates that unset an already-null element reported one
+modification. The unchanged-document interpretation predicts zero.
+This includes initially null elements and repeated clears. All ten
+final reads passed. Clearing a missing slot, removing a field
+whose value is null and setting null on an already-null value had
+the predicted counts. The published release tests establish no
+exact modified count for the ambiguous case. Keep the discrepancy.
+
+Catalog passed 1,339 of 1,344 steps, with the same five raw failures
+and two of 18 independent public requirements matched. Index options,
+index conditions and date updates passed all 268 steps.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
