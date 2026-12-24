@@ -203,7 +203,8 @@ def paths(plans, pages, requests, sites):
                 continue
             path = item["path"]
             hits = [(outcome == "ok", verified) for step, outcome, verified in requests[name]
-                    if step.invalid_type != path and fields.values(step.request, path)]
+                    if step.invalid_type != path and not fields.omitted_find_document(step, path)
+                    and fields.values(step.request, path)]
             family = "manualOptions" if item["role"] == "option" else "manualArguments"
             record(name, family, path, hits)
         for slot in manual[name].get("syntax", {}).get("inputs", []):

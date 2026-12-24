@@ -10889,6 +10889,17 @@ three reports. Each malformed getMore left the original cursor
 able to deliver the four remaining records and its batch metrics.
 The shared offline gate passed 2,868 tests.
 
+**Document omission and scan tokens**
+(`773415733722b26d`, 11,409 histories, 4,198 rules, 2,154 documents).
+The 2,871 offline tests passed. MongoDB matched 229/229 scan steps
+and 400/400 read option steps. The document comparison matched
+82/96 with a verdict on every step. Explicit null differed in
+all seven raw cases (TypeMismatch) and seven C calls (command
+failure). The generic object prediction on the deprecated field
+matched. Preserve the release description and manual input shapes,
+including both checks on this disputed case. Omission, empty
+documents and all following controls matched.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

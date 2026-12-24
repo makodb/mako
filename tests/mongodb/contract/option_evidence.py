@@ -153,7 +153,8 @@ def collect(manual, sites, *, audited=True):
         for step, site in sites.get(command, ()):
             if step.command != command or (audited and type(site.get("verified")) is not bool):
                 raise ValueError("inconsistent option evidence")
-            present = {path for path in paths if fields.values(step.request, path)}
+            present = {path for path in paths if not fields.omitted_find_document(step, path)
+                       and fields.values(step.request, path)}
             if not present:
                 continue
             kind = matrix.outcome(step.expect)

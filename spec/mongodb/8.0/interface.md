@@ -9751,6 +9751,31 @@ put a requested collation in `opts` of
 `mongoc_collection_read_command_with_opts`. Require the same document
 on the started command and its absence for an inherited comparison.
 
+#### Find documents and scan positions
+
+The release [find declaration](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/query/find_command.idl#L57-L65)
+uses a custom serializer for nine fields. It describes an owned
+document and omits empty, missing or null values. Check the BSON
+shape of documents, count null as ignored, and reject strings and
+binary. Other non-document forms remain custom.
+
+The [raw and monitored cases](mongo80/declared_find_documents.py)
+compare omission, an empty document and explicit null on six
+manual fields plus the deprecated `$queryOptions`. Treat the null
+as a release-only example. It provides no manual document credit
+or type rejection. Require the typed controls to distinguish
+filtering, ordering, projection, both index bounds and collation.
+Verify the original rows afterward. On [natural scans](mongo80/scan_resume.py)
+check the two saved position fields with string and document
+inputs. Use the saved token before and after deleting its record.
+
+For `$queryOptions: null`, the
+[generic argument declaration](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/idl/generic_argument.idl#L172-L177)
+requires a document. Use the command-specific serializer for the
+primary predicate and independently check the generic TypeMismatch
+prediction on the same raw response. The exception is limited to
+the exact standalone request and its two predicates.
+
 #### Private exchange and forwarded fields
 
 The [exchange fixture](mongo80/exchange.py) uses a direct

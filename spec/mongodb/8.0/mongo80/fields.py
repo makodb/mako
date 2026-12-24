@@ -191,6 +191,13 @@ def locate(command, table, line, symbol):
     return "option", PARENTS.get(pair, "") + symbol
 
 
+def omitted_find_document(step, path):
+    """A release-only null control supplies no manual document witness."""
+    return (step.command == "find" and "declaration.find_omission" in step.rules
+            and path in ("filter", "sort", "projection", "min", "max", "collation")
+            and path in step.request and step.request[path] is None)
+
+
 def values(doc, path):
     if not path:
         return []

@@ -100,6 +100,9 @@ def deleted(op, index):
     nearest = query(op, **{START: Ref("token")})
     suffix = batch(db, index + 1, 4)
     for cmd in (exact, nearest):
+        if START in cmd and index == 0:
+            bad = {**cmd, START: "string"}
+            steps.append(wire(db, "declaration.scan_token", bad, fail(14)))
         steps.append(wire(db, "scan.missing", cmd, suffix))
     remove = {"delete": ROWS, "deletes": [{"q": {"_id": position(index, "_id")}, "limit": 1}]}
     steps.append(wire(db, "scan.missing", remove, ok(n=1)))

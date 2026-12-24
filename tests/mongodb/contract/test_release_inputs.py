@@ -71,13 +71,22 @@ class InputTypes(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unreviewed success"):
             audit.check("a[].x", fields, [(replace(step, expect=ok()), site)])
 
-    def test_all_declared_paths_and_only_documented_alternative(self):
+    def test_all_declared_paths_and_only_documented_alternatives(self):
         data = contract.coverage(details=True)["declarations"]
         counts = data["bsonInputs"]
         self.assertEqual(counts["paths"], 688 + 60)
-        self.assertEqual(counts["outside"], counts["rejected"] + 1)
+        self.assertEqual(counts["outside"], counts["rejected"] + 2)
         self.assertGreaterEqual(counts["pathsWithRejection"], 111)
-        self.assertEqual(counts["alternate"], 1)
+        self.assertEqual(counts["alternate"], 2)
+        option, = [item for item in data["genericInputs"] if item["path"] == "$queryOptions"]
+        site, = option["domain"]["otherDeclaration"]
+        self.assertEqual((site["rule"], site["alternate"]),
+                         ("declaration.find_omission", "declaration.find_legacy_strict"))
+        step = next(s for p in contract.compile_plans("wire") for s in p.steps
+                    if s.review and s.review.rule == "declaration.find_legacy_strict")
+        for altered in (replace(step, review=None), replace(step, on_member=True)):
+            with self.assertRaisesRegex(ValueError, "unreviewed success"):
+                release_inputs.alternate(altered, site, "$queryOptions", None)
         audit, = [item for item in data["genericInputs"] if item["path"] == "$audit"]
         site, = audit["domain"]["otherDeclaration"]
         self.assertEqual((site["rule"], site["alternate"]), ("shared.scalar", "shared.strict_audit"))

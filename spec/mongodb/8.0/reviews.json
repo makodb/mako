@@ -122,6 +122,14 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "declaration.find_legacy_strict": {
+      "kind": "release",
+      "reason": "The find request specifies a custom document serializer that ignores null at $queryOptions. Use its command-specific behavior for the primary predicate. Check the generic object requirement and TypeMismatch independently on the same response.",
+      "related": [
+        "declaration.find_omission",
+        "declaration.find_document"
+      ]
+    },
     "option.merge_envelope": {
       "kind": "release",
       "reason": "Separate the shared ErrorReply fields for a malformed bounds array from command rejection and retention of all three original cuts.",

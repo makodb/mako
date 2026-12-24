@@ -73,6 +73,15 @@ def matches(expr, value, types, scope):
             return Form.UNRESOLVED
         return Form.CHECKED if value in decl["values"] else Form.OUTSIDE
     if "any" in decl["bson"]:
+        if expr == "object_owned_nonempty_serialize":
+            # The find declaration accepts a document and ignores a
+            # null. Its serializer also omits an empty object.
+            if key == "object":
+                return Form.CHECKED
+            if key == "null":
+                return Form.IGNORED
+            if key in ("string", "bindata"):
+                return Form.OUTSIDE
         if expr == "optionalBool":
             # The published IDL parser test covers exactly these five
             # explicit values. Omission has no BSON input occurrence.

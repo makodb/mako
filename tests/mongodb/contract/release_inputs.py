@@ -24,6 +24,13 @@ def occurrences(doc, path):
 
 def alternate(step, site, path, value):
     """Two source declarations cover the same argument with different BSON domains."""
+    if path == "$queryOptions" and step.command == "find" and value is None:
+        from mongo80 import declared_find_documents as docs
+        plan = docs.history(docs.OPTIONS, driver=False)
+        control, = (s for s in plan.steps if s.review)
+        if (site["history"] == plan.name and site["profile"] == plan.profile and not site.get("internalHandshake")
+                and same_pattern(step, control)):
+            return {"rule": docs.ABSENT, "alternate": docs.STRICT}
     if (path == "$audit" and step.command == "find" and site.get("internalHandshake")
             and site["profile"] == "router" and step.on_member and "shared.scalar" in step.rules
             and type(value) is int and value == 1 and step.review

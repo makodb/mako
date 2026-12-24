@@ -179,6 +179,11 @@ def options(plans, only=None):
                             negatives.discard((name, index, path))
                             item["invalidOccurrences"] = item.get("invalidOccurrences", 0) + 1
                             totals["invalidOccurrences"] += 1
+                        elif fields.omitted_find_document(step, path):
+                            if found != [False] or step.expect.fields.get("ok") != Number(1):
+                                raise ValueError(f"invalid find null omission at {path}")
+                            item["ignoredOccurrences"] = item.get("ignoredOccurrences", 0) + 1
+                            totals["ignoredFindDocuments"] += 1
                         elif False in found:
                             source = table.get("source", "manual")
                             raise ValueError(f"{name}.{path} expected {label} at {source} line {row}")
