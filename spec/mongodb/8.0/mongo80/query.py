@@ -84,15 +84,10 @@ def order(rows, spec, rules, mode=None, *, allow_unique=False):
 
 def project(rows, spec, rules):
     require(type(spec) is dict and spec, "expected nonempty projection")
-    for key, flag in spec.items():
-        simple(key)
+    for flag in spec.values():
         require(type(flag) is int and flag in (0, 1), "binary projection flags only")
-    modes = {flag for key, flag in spec.items() if key != "_id"}
-    require(len(modes) <= 1, "mixed projection")
-    include = next(iter(modes), spec.get("_id"))
-    rules.add("query.project")
-    return [{key: value for key, value in row.items()
-             if spec.get(key, key == "_id" or not include)} for row in rows]
+    from .project_paths import render
+    return render(rows, spec, rules, {}, "find")
 
 
 def select(rows, request, rules, mode=None, *, ordered=False):

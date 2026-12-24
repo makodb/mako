@@ -4424,6 +4424,47 @@ numeric and string query ranges retain their type brackets. Range
 predicates with a boundary value as the operand remain outside this
 scalar profile.
 
+### Projecting nested fields
+
+Compile a [projection](mongo80/project_paths.py) into a tree with one
+field per edge, before reading any input. Expand top-level dotted keys
+and nested documents into the same tree. An existing leaf cannot
+have children (31249). A new leaf cannot replace an existing branch
+or duplicate a leaf (31250). Check both orders on matching and empty
+inputs. The [release examples](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/bugs/server6177.js#L10-L13)
+distinguish these codes. The [general conflict test](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/query/project/projection_conflicts.js#L9-L16)
+accepts either. Keep this distinction visible when checking a more
+specific prediction.
+
+For an array at a branch, apply that same branch to each element,
+recursing through nested arrays. Preserve empty arrays. In a
+[projection](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/project/#array-index)
+a numeric component always names a field. In particular, including
+`a.2` from `a: [0, 1, 2]` produces an empty array.
+
+| Operation | Present document | Scalar or missing branch |
+|---|---|---|
+| Include | Keep named descendants, even if the resulting document is empty | Omit |
+| Exclude or unset | Keep unrelated fields and remove excluded leaves | Leave unchanged |
+| Compute a descendant | Build a document from selected and computed fields | Start with an empty document |
+| Set or add a descendant | Overwrite selected leaves and retain siblings | Start with an empty document |
+
+Retain the identifier unless explicitly excluded or projected more
+narrowly. Evaluate expressions against the original input of the
+stage. The next stage sees the previous output. Omit a leaf when
+its expression yields a missing value, including `$$REMOVE`. Existing
+fields retain their order. Append new siblings in specification order.
+An assigned constant preserves existing arrays on the way to the
+leaf, replacing scalar members with the required subdocuments.
+
+The [programs](mongo80/project_cases.py) cover raw commands and
+batched C cursors, named multikey hints, pipeline updates and the
+before and after images of findAndModify. They use simple collation.
+Combinations with positional or slice projections still have their
+separate, narrower domain. Covered plans involving missing index
+keys and projections mixing nested syntax with dots inside a nested
+object are outside these cases.
+
 ### Array sort keys
 
 The [sort key model](mongo80/sort_keys.py) associates each candidate

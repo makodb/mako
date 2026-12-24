@@ -1,44 +1,13 @@
 """Read-only document transformations shared by pipeline contexts."""
 
-from .expressions import MISSING, value
-from .query import fields, project, simple
+from .expressions import value
+from .project_paths import render
+from .query import fields
 from .terms import require
 
 
-def assign(output, key, item):
-    simple(key)
-    if item is MISSING:
-        output.pop(key, None)
-    else:
-        output[key] = item
-
-
-def flag(v):
-    return type(v) in (int, bool) and v in (0, 1)
-
-
 def projection(rows, spec, rules, scope):
-    require(type(spec) is dict and spec, "nonempty projection")
-    if all(flag(v) for v in spec.values()):
-        return project(rows, {k: int(v) for k, v in spec.items()}, rules)
-    rules.add("stage.computed")
-    for k, v in spec.items():
-        simple(k)
-        require(type(v) is not int or flag(v), "literal number requires $literal")
-        require(k == "_id" or not flag(v) or v, "cannot combine exclusion and computation")
-        require(type(v) is not dict or any(key.startswith("$") for key in v),
-                "nested projection not modeled")
-    output = []
-    for row in rows:
-        doc = {"_id": row["_id"]} if "_id" in row and "_id" not in spec else {}
-        for key, expr in spec.items():
-            if flag(expr):
-                if expr and key in row:
-                    doc[key] = row[key]
-            else:
-                assign(doc, key, value(expr, row, rules, scope))
-        output.append(doc)
-    return output
+    return render(rows, spec, rules, scope, "$project")
 
 
 def transform(rows, stage, arg, rules, scope):
@@ -46,18 +15,11 @@ def transform(rows, stage, arg, rules, scope):
         return projection(rows, arg, rules, scope)
     if stage == "$unset":
         names = [arg] if type(arg) is str else arg
-        require(type(names) is list and names, "nonempty unset")
-        names = {simple(k) for k in names}
-        return [{k: v for k, v in row.items() if k not in names} for row in rows]
+        require(type(names) is list and names and all(type(k) is str for k in names), "nonempty unset")
+        return render(rows, dict.fromkeys(names, 0), rules, scope, stage)
     if stage in ("$set", "$addFields"):
         require(type(arg) is dict, "field expressions required")
-        output = []
-        for row in rows:
-            doc = dict(row)
-            for key, expr in arg.items():
-                assign(doc, key, value(expr, row, rules, scope))
-            output.append(doc)
-        return output
+        return render(rows, arg, rules, scope, stage) if arg else rows
     if stage == "$replaceRoot":
         fields(arg, ["newRoot"])
         arg = arg["newRoot"]

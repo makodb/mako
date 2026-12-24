@@ -1172,6 +1172,8 @@ This selection pairs finds and aggregation matches, checks selected
 paths before and after building an index, and monitors C cursors.
 Use `--suite array-sort` for [array sort keys](interface.md#array-sort-keys),
 including compound keys, position selection and parallel array errors.
+Use `--suite project-paths` for [nested projection](interface.md#projecting-nested-fields),
+including updates, identifier handling, numeric names and path collisions.
 
 For scalar BSON numbers, run the [arithmetic](interface.md#numeric-expressions)
 selection with `--suite numeric` and the [comparison](interface.md#numeric-comparisons)

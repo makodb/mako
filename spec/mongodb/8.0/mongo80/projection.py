@@ -1,6 +1,6 @@
-"""Find and findAndModify projections over one array and ordinary scalar fields."""
+"""Find and findAndModify projections, including array operators and computed paths."""
 
-from . import query
+from . import project_paths, query
 from .predicate import condition, predicate
 from .terms import LastField, require
 
@@ -30,7 +30,8 @@ def violation(spec):
                 return "projection.take"
         if type(expr) is dict and type(expr.get("$elemMatch")) is dict and "$text" in expr["$elemMatch"]:
             return "projection.text"
-    if any(key.startswith(prefix + ".") for key in spec for prefix in spec):
+    if any(key.startswith(prefix + ".") and not project_paths.nested(spec[prefix])
+           for key in spec for prefix in spec):
         return "projection.parent"
     if len({bool(v) for k, v in spec.items() if k != "_id" and flag(v)}) > 1:
         return "projection.mix"
@@ -104,7 +105,13 @@ def apply(rows, spec, selector, rules, mode=None):
     """Return None for a required command failure, never for an unmodeled input."""
     if reason := violation(spec):
         rules.add(reason)
-        return None
+        if reason != "projection.parent":
+            return None
+    if not any(k.endswith(".$") or type(v) is dict and v.keys() & {"$slice", "$elemMatch"}
+               for k, v in spec.items()):
+        if not all(flag(v) for v in spec.values()) or any("." in k for k in spec):
+            require(not mode or mode["locale"] == "simple", "simple projection comparison")
+            return project_paths.render(rows, spec, rules, {}, "find")
     ordinary = {query.simple(k): int(bool(v)) for k, v in spec.items() if flag(v) and not k.endswith(".$")}
     if any(flag(v) and (type(v) is bool or v not in (0, 1)) for v in spec.values()):
         rules.add("projection.flags")

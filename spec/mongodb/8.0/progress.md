@@ -9065,6 +9065,21 @@ All 2,273 offline tests passed. MongoDB 8.0.38 passed all 382 steps
 in 27 sorting histories and 1,264 steps in the field-paths,
 numeric-order, bson-values and reads selections.
 
+**Nested field projection** (`f13422fd470af2b1`, 6,065 histories,
+3,377 rules and 1,961 documents). Compile nested and dotted field
+selections into a tree. Preserve arrays during recursive computation,
+separate scalar omission from replacement and keep numeric field
+names distinct from array offsets. Check conflict codes against
+matching and empty inputs. Read the same inputs through an index,
+C cursors, pipeline writes and findAndModify images.
+
+The two seeded manifests matched. All 2,280 offline tests passed.
+MongoDB 8.0.38 passed all 193 steps of 30 new histories and all 289
+steps of projection, joins, bitwise and array-expressions. Aggregate
+passed 499 of 535 histories and 2,823 of 2,863 steps. All 40 failures
+were in earlier sampling, numeric, window, date or identifier cases.
+Three of 65 independent public requirements matched there.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
