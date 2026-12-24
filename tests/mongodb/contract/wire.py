@@ -8,7 +8,7 @@ import time
 from bsoncodec import cstring, decode, encode, i32, prepare_request
 from message_codec import MAX_FRAME, OP_COMPRESSED, OP_MSG, unwrap, wrap
 from mongo80 import boundaries, cursor_outage, dedicated_auto, exhaust, index_outage, jumbo, partition_drain, partition_pause, retention
-from mongo80 import voters
+from mongo80 import default_admission, default_propagation, voters
 from mongo80.internal_info import Identify
 from mongo80.legacy_hello import Greeting
 from mongo80.terms import Violation, check, resolve
@@ -263,7 +263,7 @@ def exchange(connection, number, step, env, *, workload=None, moving=None, check
     if moving is not None and not {"transfer.active", "transfer.online", "transfer.abort"}.intersection(step.rules):
         raise ValueError("unexpected concurrent collection move")
     slow = bool({"expiry.await", "sampler.purge", jumbo.WAIT, dedicated_auto.WAIT, partition_drain.WAIT,
-                 partition_pause.ROUND, "defaults.propagate",
+                 partition_pause.ROUND, default_propagation.WAIT, default_admission.WAIT,
                  *retention.WAITS}.intersection(step.rules))
     if workload is not None:
         expected = "find" if "sampler.read" in step.rules else "update" if "sampler.write" in step.rules else None
@@ -339,7 +339,7 @@ def exchange(connection, number, step, env, *, workload=None, moving=None, check
                 if workload is not None or {"sampler.ready", "sampler.marker", "sampler.routed_ready",
                                             "sampler.shard_ready"}.intersection(step.rules):
                     raise TimeoutError("no active analyzer or stored sample within the 30 second workload window")
-                if "defaults.propagate" in step.rules:
+                if {default_propagation.WAIT, default_admission.WAIT}.intersection(step.rules):
                     raise TimeoutError("no matching defaults revision within 120 seconds")
                 if slow:
                     raise TimeoutError("no completed pre-image purge within the test window")

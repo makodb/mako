@@ -154,7 +154,7 @@ from mongo80.bulk_client import histories as bulk_client_histories
 from mongo80.aggregate_cases import histories as aggregate_histories
 from mongo80.atomic_client import histories as atomic_client_histories
 from mongo80 import api_continuations, api_exclusions, read_admission, result_cases
-from mongo80 import applied_defaults, default_propagation
+from mongo80 import applied_defaults, default_admission, default_propagation
 from mongo80.stable import histories as stable_histories
 from mongo80 import capped, configured, database_hash, diagnostics, explain, logging, metadata, profiling, range_size
 from mongo80 import backup_barriers, command_directory
@@ -638,7 +638,7 @@ def paired_schedules(layer):
     if layer == "wire":
         return (*owners.histories(), owners.recovery(), *dedicated.histories(), *dedicated.recovery(),
                 concern_options.primary(pair=True), collection_move.move(cancel=True, admission=True),
-                *routed_concerns.histories(), *backup_barriers.paired(),
+                *routed_concerns.histories(), default_admission.shards(), *backup_barriers.paired(),
                 api_exclusions.cluster(), api_exclusions.primary(), *result_cases.paired(),
                 *dedicated_load.histories(), *dedicated_load.recovery(),
                 *dedicated_ranges.histories(), *dedicated_ranges.recovery(),
@@ -1104,7 +1104,8 @@ def validate(plans, rules, layer="wire"):
                 for s in plan.steps):
             if paired_plans is None:
                 allowed = ((*routed_txn.clients(True), *pinning_cases(), *pooled_clients(replica.ROUTERS))
-                           if layer == "client" else (routed_txn.bootstrap(), *routed_txn.recoveries()))
+                           if layer == "client" else (routed_txn.bootstrap(), *routed_txn.recoveries(),
+                                                      default_admission.refresh()))
                 paired_plans = {p.name: p for p in allowed}
             if plan != paired_plans.get(plan.name):
                 raise ValueError(f"invalid two-router schedule in {plan.name}")
@@ -1826,6 +1827,9 @@ def validate(plans, rules, layer="wire"):
                     elif retention.WAITS.intersection(step.rules):
                         if not step.pending or plan != retention.schedule():
                             raise ValueError(f"invalid TTL removal wait in {plan.name}")
+                    elif default_admission.WAIT in step.rules:
+                        if not wait or plan.profile != replica.ROUTERS or plan.name != default_admission.PAIR:
+                            raise ValueError("invalid router settings refresh")
                     elif plan.profile == replica.VOTERS:
                         if not wait or not {"voter.visible", "voter.successor", "voter.rejoin",
                                             "voter.maintenance_state", "voter.sync_status", default_propagation.WAIT,
@@ -2297,6 +2301,8 @@ def _suites():
     rs.extend(global_defaults)
     default_restart = default_propagation.recovery()
     rs.append(default_restart)
+    default_errors = default_admission.invalid()
+    rs.append(default_errors)
     members = list(topology.histories())
     forced = forced_stepdown.histories()
     rs.extend(members)
@@ -2450,6 +2456,8 @@ def _suites():
     plans.extend(wildcard_wire)
     owners_wire = owners.histories()
     plans.extend(owners_wire)
+    default_endpoints = [default_admission.standalone(), default_admission.shards(), default_admission.refresh()]
+    plans.extend(default_endpoints)
     plans.extend(concern_options_wire)
     plans.extend(named_wire)
     plans.extend(routed_modes)
@@ -2854,6 +2862,8 @@ def _suites():
     clients.extend(concern_clients)
     default_clients = list(stable_client.ordinary(defaults.clients()))
     clients.extend(default_clients)
+    default_rejections = list(stable_client.ordinary(default_admission.clients()))
+    clients.extend(default_rejections)
     topology_clients = list(stable_client.ordinary(topology.clients()))
     clients.extend(topology_clients)
     log_clients = list(stable_client.ordinary(oplog.clients()))
@@ -3205,6 +3215,7 @@ def _suites():
     deferred.update(h.name for h in loaded if long_replacement(h))
     deferred.update(h.name for h in evacuated if long_replacement(h))
     deferred.add(move_client.name)
+    deferred.add(default_admission.PAIR)
     controls = [h for h in changes if not long_replacement(h)]
     raw = [h for h in plans if not any(type(s) is shard_analysis.Analyze for s in h.steps)]
     fast = [h for h in raw + clients if h.name not in deferred and h.profile != replica.VOTERS]
@@ -3412,6 +3423,7 @@ def _suites():
             "read-limits": deadlines + limit_clients,
             "defaults": global_defaults + default_clients,
             default_propagation.SUITE: [default_restart, propagated],
+            default_admission.SUITE: [default_errors, *default_endpoints, *default_rejections],
             "topology": members + topology_clients,
             forced_stepdown.SUITE: forced,
             "oplog": log_admin + log_clients + log_restarts,

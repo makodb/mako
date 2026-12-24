@@ -22,7 +22,7 @@ from mongo80 import conversion_cases
 from mongo80 import pattern_cases
 from mongo80 import text_transform_cases
 from mongo80 import text_cases
-from mongo80 import expiry, pool_events, redistribution, retention
+from mongo80 import default_admission, expiry, pool_events, redistribution, retention
 from mongo80 import array_cases, bucket_cases, facet_cases, join_cases, numeric_cases, numeric_order_cases
 from mongo80 import object_cases, window_cases
 
@@ -115,6 +115,7 @@ class SuiteTests(unittest.TestCase):
         omitted.add("sampler_distribution")
         omitted.update(h.name for h in contract.compile_plans("shard-analysis"))
         omitted.update(h.name for h in contract.compile_plans("voters"))
+        omitted.add(default_admission.PAIR)
         # The compaction history in replica-options still runs in the fast suite.
         omitted.update(("voter_admission", "voter_quorum_api"))
         omitted.update(h.name for h in contract.compile_plans("live-quorum"))

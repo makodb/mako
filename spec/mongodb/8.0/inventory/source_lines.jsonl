@@ -1819,6 +1819,7 @@
 {"source": "release/jstests/sharding/read_pref_with_hedging_mode.js", "lines": 51}
 {"source": "release/jstests/sharding/read_write_concern_defaults_application.js", "lines": 1161}
 {"source": "release/jstests/sharding/read_write_concern_defaults_commands_api.js", "lines": 378}
+{"source": "release/jstests/sharding/read_write_concern_defaults_propagation.js", "lines": 30}
 {"source": "release/jstests/sharding/refine_collection_shard_key_basic.js", "lines": 857}
 {"source": "release/jstests/sharding/remove1.js", "lines": 65}
 {"source": "release/jstests/sharding/remove3.js", "lines": 47}

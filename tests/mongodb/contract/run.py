@@ -1002,7 +1002,7 @@ def deployment_groups(plans):
             if group[0] != owners.bootstrap():
                 raise ValueError("missing or out-of-order two-shard bootstrap")
             repeated = [p for p in group[1:] if any(getattr(s, "reopen_before", False) or "jumbo.imbalance" in s.rules
-                        or s.command in ("setParameter", "setFeatureCompatibilityVersion", "removeShard",
+                        or s.command in ("setParameter", "setDefaultRWConcern", "setFeatureCompatibilityVersion", "removeShard",
                                          "movePrimary", "moveCollection", "moveChunk", "moveRange",
                                          "transitionToDedicatedConfigServer", "clearJumboFlag")
                         for s in p.steps)]
@@ -1080,12 +1080,12 @@ def deployment_groups(plans):
         if profile == replica.ROUTERS:
             if group[0] != routed_txn.bootstrap():
                 raise ValueError("two-router bootstrap missing or out of order")
-            # Commit category deltas are process-wide. Give each recovery
-            # its own router pair, including when the whole suite runs.
+            # Both commit counters and the settings cache are shared.
+            # Keep each recovery and each global change on a fresh pair.
             isolated = {p.name for p in routed_txn.recoveries()}
             shared = [group[0]]
             for plan in group[1:]:
-                if plan.name in isolated:
+                if plan.name in isolated or any(s.command == "setDefaultRWConcern" for s in plan.steps):
                     yield profile, [group[0], plan]
                 else:
                     shared.append(plan)

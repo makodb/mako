@@ -2576,8 +2576,47 @@ two update values across the restart. Check the inherited and explicit
 write concerns with actual inserts. Change both settings, reject an
 attempt to clear the write default, then repeat the flush, restart
 and readback with the second revision. No startup fault is injected.
-Read isolation during replication lag and cross-router refresh remain
-separate questions.
+Read isolation during replication lag remains open.
+
+#### Routing and rejection
+
+The [endpoint cases](mongo80/default_admission.py) separate an
+ordinary data shard from the primary that also serves as the
+configuration server. The [8.0 command tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/sharding/read_write_concern_defaults_commands_api.js#L274-L354)
+supply distinct rejection codes.
+
+| Recipient on `admin` | Getter | Valid read default change |
+|---|---|---|
+| Standalone | 51300 | 51300 |
+| Replica set secondary | Can lag | 10107 |
+| Ordinary data shard primary | 51301 | 51301 |
+| Replica set primary | Current | Apply |
+| Router | Can lag | Persist through the configuration server |
+
+For [two routers](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/sharding/read_write_concern_defaults_propagation.js#L17-L23)
+alternate the writer and acknowledge each change with majority.
+Compare the update with the database and cache on the configuration
+primary. At the other router, query the cache **before** a lookup
+that may refresh it. Repeat at the writer. In each two-minute
+observation window accept only the preceding revision until the
+current one arrives. The second round through both routers requires
+the current version immediately. Keep this process pair private
+to the experiment.
+
+On a replica set primary, install both concerns, then exercise
+the [release rejection cases](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/sharding/read_write_concern_defaults_commands_api.js#L56-L122).
+A string cache flag or scalar concern returns 14. Missing settings,
+unacknowledged writes, disallowed levels and time selectors return
+2. An unrecognized level allows 9 or 2. Clearing a configured write
+concern returns 20. After each failure compare both getter paths
+with the revision established before any rejection.
+
+For the direct replica connection and the standalone, replay the
+commands through [the C simple command](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_client_command_simple.rst#L11-L47).
+Require one started event per operation, with the supplied settings
+and no inherited concerns. On failure check a false return, a
+nonempty error and the command reply separately. On the replica
+set the post-error getters still have to match both revision fields.
 
 ## Role administration
 

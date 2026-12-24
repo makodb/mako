@@ -28,7 +28,10 @@ public checks separately.
 
 Use `--suite default-propagation` for [replica set defaults](interface.md#global-concern-defaults)
 across elections and restarts. Use `--module test_default_propagation`
-for offline checks of the same revision boundaries.
+for offline checks of the same revision boundaries. The
+[`default-admission` suite](interface.md#routing-and-rejection)
+checks two-router refresh, config and data shard addressing and
+the raw and C driver rejection cases.
 
 Use `--suite array-updates` for [nested updates](interface.md#updates-through-arrays).
 It checks raw writes, the C collection APIs, conflict errors, images and

@@ -115,7 +115,7 @@ def command_line():
                                           "interrupt", "cache", "query-settings", "concern", "write-concern-options",
                                           "named-concerns", "routed-concerns",
                                           "concern-rejections", "command-admission", "defaults", "default-propagation",
-                                          "replica",
+                                          "default-admission", "replica",
                                           "api-continuations", "api-commands", "operational-options",
                                           "api-exclusions", "reply-fields", "reply-conditions",
                                           "read-admission", "applied-concerns",

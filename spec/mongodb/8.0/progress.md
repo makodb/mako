@@ -9956,6 +9956,22 @@ the earlier defaults suite 72/72, and the overlapping voter suite
 three-member reads and on the five single-member checks. The voter
 suite repeats those same six comparisons.
 
+**Router propagation and rejection codes**
+
+At `9e7e94bfac8468e9` all 2,547 offline tests passed. Two hash
+seeds reproduced 9,412 histories, 3,814 rules and 2,116 documents.
+The [endpoint suite](interface.md#routing-and-rejection) passed
+145/145 steps. It distinguishes a standalone, a replica set,
+a configuration primary, a data shard and two routers. It also
+exercises 12 invalid inputs over raw OP_MSG and the C driver,
+checking both read paths after each rejection.
+
+The propagation, original defaults and concern rejection suites
+passed 97/97, 72/72 and 437/437 steps. Their separate public
+predictions matched 0/6, 0/5 and 0/5. All steps had verdicts.
+The two router processes were fresh for the refresh
+history. Its two-minute waits stay outside the fast selection.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
