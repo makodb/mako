@@ -9,6 +9,26 @@ from mongo80.terms import Binary, Long, Number, Undefined
 
 
 class DeclaredBooleans(unittest.TestCase):
+    def test_metric_and_forwarded_controls_retain_the_same_target(self):
+        from mongo80 import cursor_metrics as metrics, split_aggregates as split
+        seen = set()
+        for plan in (*metrics.histories(), *split.histories()):
+            control = plan.steps[-1]
+            wrong = [s for s in plan.steps if {"declaration.stats_flag", "declaration.split_flags"}.intersection(s.rules)]
+            for i, bad in enumerate(wrong):
+                path, = [k for k in bad.request if bad.request[k] != control.request[k]]
+                self.assertIs(type(control.request[path]), bool)
+                self.assertEqual(bad.request, {**control.request, path: (None, Undefined(), "abc")[i % 3]})
+                self.assertEqual(bad.expect.fields["ok"], Number(0))
+                seen.add((control.command, path))
+                if control.command == "getMore":
+                    self.assertEqual(bad.request["getMore"], control.request["getMore"])
+                    batch = control.expect.fields["cursor"].fields
+                    self.assertEqual(len(batch["nextBatch"]), 4)
+                    self.assertIn("metrics", batch)
+        self.assertEqual(seen, {("aggregate", k) for k in (split.ORIGIN, split.MERGE, split.BROADCAST, split.HYBRID)}
+                         | {(op, metrics.FEATURE) for op in ("find", "aggregate", "getMore")})
+
     def test_release_examples_do_not_expand_the_any_serializer_to_all_types(self):
         types = {r["symbol"]: r for r in sources.rows("declarations") if "command" not in r}
         self.assertEqual(types["optionalBool"]["bson"], ["any"])

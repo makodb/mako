@@ -10881,6 +10881,14 @@ bucket drop. Supplied upsert checks passed 120/120 steps in 32
 histories with inline and sequence input. The shared offline
 check passed all 2,867 tests.
 
+**Split pipeline and batch metrics flags**
+(`a2002718b7de7f10`, 11,395 histories, 4,193 rules, 2,154 documents).
+All 115 split aggregation steps, 43 cursor metrics steps and
+258 repeated read checks passed, with 76 histories across the
+three reports. Each malformed getMore left the original cursor
+able to deliver the four remaining records and its batch metrics.
+The shared offline gate passed 2,868 tests.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -29,6 +29,14 @@ def errors(control, field, *, manual=False, rule="declaration.optional_read"):
         yield Step((*WIRE, rule), body, failure(None), invalid_type=field if manual else None)
 
 
+def before_last(plan, rule, *paths):
+    """Check fields of the final command on the same connection."""
+    *head, control = plan.steps
+    for path in paths:
+        head.extend(errors(control, path, rule=rule))
+    return replace(plan, steps=(*head, control))
+
+
 def history(command, field, side):
     label = PREFIX + command + "_" + field.lstrip("$_")
     if command == "collStats":

@@ -82,11 +82,15 @@ def more(enabled, *, first=False):
 
 
 def histories():
+    from .declared_booleans import before_last
+    rule = "declaration.stats_flag"
     for op in ("find", "aggregate"):
         for enabled in (None, False, True):
-            yield scan(op, "plain", enabled)
+            plan = scan(op, "plain", enabled)
+            yield before_last(plan, rule, FEATURE) if enabled else plan
     for kind in ("missing", "index", "view"):
         yield scan("find", kind, True)
     for enabled in (None, False, True):
-        yield more(enabled)
+        plan = more(enabled)
+        yield before_last(plan, rule, FEATURE) if enabled else plan
     yield more(True, first=True)

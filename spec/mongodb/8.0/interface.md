@@ -9841,6 +9841,14 @@ both sides of the moved interval. Only `secondaryThrottle` uses
 the optional parser on moveRange. Its `waitForDelete` is a
 plain Boolean.
 
+The [split pipeline](mongo80/split_aggregates.py) exercises four
+optional flags after the release internal handshake. Retain the
+same stages and concerns for each single-field change. On the
+[metrics fixture](mongo80/cursor_metrics.py) check the same
+examples on find, aggregate and getMore. After all three rejected
+continuations, require the original cursor to return all four
+remaining records and the metrics for that batch.
+
 #### Resharding field types
 
 The [layout histories](mongo80/resharding_fields.py) check thirteen

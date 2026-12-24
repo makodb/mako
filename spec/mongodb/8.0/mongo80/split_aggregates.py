@@ -97,13 +97,15 @@ def forwarded(label, opts, code=None, *, view=False):
 
 
 def histories():
+    from .declared_booleans import before_last
     for control in ("forceClassicEngine", "trySbeEngine"):
         yield partial(control)
     for args in router_options():
         yield routed(*args)
-    yield forwarded("broadcast", {BROADCAST: True, "stmtId": 3})
-    yield forwarded("ordinary", {BROADCAST: False, MERGE: False})
-    yield forwarded("source", {HYBRID: True})
+    rule = "declaration.split_flags"
+    yield before_last(forwarded("broadcast", {BROADCAST: True, "stmtId": 3}), rule, BROADCAST)
+    yield before_last(forwarded("ordinary", {BROADCAST: False, MERGE: False}), rule, ORIGIN, MERGE)
+    yield before_last(forwarded("source", {HYBRID: True}), rule, HYBRID)
     yield forwarded("view", {HYBRID: True}, 166, view=True)
     yield forwarded("view_plain", {}, view=True)
     for i, key in enumerate((BROADCAST, "stmtId", HYBRID, MERGE)):
