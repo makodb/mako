@@ -149,6 +149,14 @@ def verify_cursor_request(message, turn):
     check(Contains({**pattern.fields, "$db": turn.request["database"]}, pattern.absent), body, {}, name)
 
 
+class PeerMismatch(Violation):
+    """Which part of a private exchange failed, without retaining wire data."""
+
+    def __init__(self, reason, phase, prior):
+        super().__init__(str(reason))
+        self.position = {"phase": phase, "prior": prior}
+
+
 def cursor_exchange(sock, script):
     previous = None
     sent = pushed = 0
@@ -164,7 +172,10 @@ def cursor_exchange(sock, script):
             if previous is not None:
                 raise Violation("request during continuation")
             source = loss.frame(sock)
-            verify_cursor_request(source, turn)
+            try:
+                verify_cursor_request(source, turn)
+            except Violation as error:
+                raise PeerMismatch(error, "request", seq - 2) from error
             sent += 1
         data = reply(source, seq, turn.reply, more=turn.more)
         sock.sendall(data)
@@ -181,6 +192,7 @@ class Peer(socketserver.BaseRequestHandler):
         peer = self.server
         peer.connections += 1
         self.request.settimeout(10)
+        checking_request = False
         try:
             handshake, limits, script = peer.handshake, peer.limits, peer.script
             if peer.connections == 1:
@@ -194,7 +206,12 @@ class Peer(socketserver.BaseRequestHandler):
             first = loss.frame(self.request)
             if not first:
                 raise Violation("missing handshake")
-            check(handshake, client_frames.greeting(first, metadata=peer.metadata or peer.logs), {}, "greeting")
+            try:
+                check(handshake, client_frames.greeting(first, metadata=peer.metadata or peer.logs), {}, "greeting")
+            except Violation as error:
+                if peer.connections == 1:
+                    raise PeerMismatch(error, "handshake", 0) from error
+                raise
             legacy = handshake.fields["opcode"] == 2004
             self.request.sendall(reply(first, 1, limits, greeting=legacy))
             if peer.exhaust:
@@ -204,6 +221,7 @@ class Peer(socketserver.BaseRequestHandler):
                     message = loss.frame(self.request)
                     if message is None:
                         raise Violation(f"missing {event['name']} request {number - 1}")
+                    checking_request = True
                     if peer.implicit_read:
                         verify_command(message, event, limits, peer.bindings, ("find", "endSessions"))
                     elif peer.session_script:
@@ -234,6 +252,7 @@ class Peer(socketserver.BaseRequestHandler):
                         verify_hint_write(message, event, limits)
                     else:
                         verify_batch(message, event, limits)
+                    checking_request = False
                     peer.received += 1
                     if peer.silent_hint:
                         if result is not None:
@@ -245,9 +264,14 @@ class Peer(socketserver.BaseRequestHandler):
             extra = loss.frame(self.request)
             if extra is not None:
                 name = loss.command(extra)
-                raise Violation(f"unexpected {name} after permitted batch {peer.received}")
+                reason = f"unexpected {name} after permitted batch {peer.received}"
+                if not peer.reconnect and not peer.session_script:
+                    raise PeerMismatch(reason, "extra", peer.received + peer.pushed)
+                raise Violation(reason)
         except (OSError, Violation, ValueError, struct.error) as error:
-            peer.errors.append(str(error))
+            if checking_request and type(error) is Violation and not peer.session_script:
+                error = PeerMismatch(error, "request", peer.received)
+            peer.errors.append(error)
 
 
 class Unreachable(socketserver.BaseRequestHandler):
@@ -283,6 +307,26 @@ def closed_seed(case):
             raise Violation("incomplete greeting closures")
 
 
+class CallMismatch(Violation):
+    """First failed call predicate after a complete observation stream was decoded."""
+
+    def __init__(self, n, step, reason):
+        super().__init__(str(reason))
+        self.position = {"step": n, "api": step.request["api"], "rules": list(step.rules)}
+
+
+def check_calls(plan, values):
+    if len(values) != len(plan.steps):
+        raise Violation("incomplete private driver observations")
+    bindings = {}
+    for n, (step, value) in enumerate(zip(plan.steps, values, strict=True), 1):
+        try:
+            check(step.expect, value, bindings, f"{step.request['api']}[{n}]")
+        except Violation as error:
+            raise CallMismatch(n, step, error) from error
+    return bindings
+
+
 def unreachable(binary, case, plan, replies):
     if case not in (*selection_outage.CASES, *heartbeat_outage.CASES) or (plan, replies) != case.compile():
         raise Violation("unreviewed discovery failure")
@@ -294,9 +338,7 @@ def unreachable(binary, case, plan, replies):
     closed = sum(p.closed for p in peers)
     if not closed:
         raise Violation("missing greeting closure")
-    bindings = {}
-    for step, value in zip(plan.steps, observations, strict=True):
-        check(step.expect, value, bindings, step.request["api"])
+    check_calls(plan, observations)
     return {"greetingsClosed": closed}
 
 
@@ -337,18 +379,20 @@ def exercise(binary, case, plan, replies):
                 server.join()
         except driver.MalformedReply as bad:
             if peer.errors:
+                if type(peer.errors[0]) is PeerMismatch:
+                    raise peer.errors[0] from bad
                 raise Violation(f"peer request: {peer.errors[0]}. Callback: {bad}") from bad
             raise
         if peer.metadata and select.select([peer], [], [], 0)[0]:
             raise Violation("additional connection queued during metadata update")
     if peer.errors:
+        if type(peer.errors[0]) is PeerMismatch:
+            raise peer.errors[0]
         raise Violation(peer.errors[0])
     if (peer.connections != 1 + int(bool(peer.reconnect))
             or peer.received + peer.pushed != len(events) + int(peer.session_script)):
         raise Violation("incomplete driver conversation")
-    bindings = {}
-    for step, value in zip(plan.steps, observations, strict=True):
-        check(step.expect, value, bindings, step.request["api"])
+    bindings = check_calls(plan, observations)
     if peer.concern or peer.implicit_read:
         if peer.bindings != {"logical": bindings["logical"]}:
             raise Violation("retry session differs from the command callback")
@@ -414,9 +458,7 @@ def exercise_local(binary, plan):
         raise ValueError("expected a registered local driver plan")
     else:
         values = driver.invoke_local(binary, plan)
-    bindings = {}
-    for index, (step, value) in enumerate(zip(plan.steps, values, strict=True), 1):
-        check(step.expect, value, bindings, f"{step.request['api']}[{index}]")
+    check_calls(plan, values)
 
 
 def select_suites(suite, name=None):
@@ -449,10 +491,15 @@ def evaluate(binary, compiled, report):
                 result = {"calls": len(plan.steps)}
             else:
                 result = exercise(binary, case, plan, replies)
-            report["cases"][plan.name] = {**result, "rules": rules}
+            report["cases"][plan.name] = {**result, "rules": rules, "checkedCalls": len(plan.steps)}
             print(plan.name, "passed,", ", ".join(f"{k}={v}" for k, v in result.items()))
         except (Violation, OSError, ValueError) as error:
-            report["failures"].append({"case": plan.name, "rules": rules, "reason": str(error)[:256]})
+            failure = {"case": plan.name, "rules": rules, "reason": str(error)[:256]}
+            if type(error) is CallMismatch:
+                failure["callMismatch"] = error.position
+            if type(error) is PeerMismatch:
+                failure["peerMismatch"] = error.position
+            report["failures"].append(failure)
             print(f"{plan.name} failed, {str(error)[:256]}")
 
 

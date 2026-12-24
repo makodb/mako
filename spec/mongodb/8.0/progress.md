@@ -9760,6 +9760,19 @@ previous redundant-zone differences and four independent public
 differences remain. The older date forms suite passed 82/84 with
 the same two unsigned ObjectId issues as before.
 
+**Private C call and peer attribution**
+
+The specification stayed at `1793430b3e5cb7b1`. All 2,481
+offline tests passed. All 30 private
+selections completed. A separate audit verified 626/680 passing
+programs. Of 4,537 planned calls, 4,325 matched, including 23
+checked before the first failure. There were 44 individual call
+mismatches and 113 later calls without a verdict. In ten other
+programs the peer detected two handshake differences, two invalid
+requests and six additional requests. Their 55 calls stay
+unattributed. No failed program gained credit for a declaration or
+a rule. See [the call counts](validation/README.md#reading-private-driver-calls).
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

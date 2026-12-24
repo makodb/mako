@@ -97,6 +97,6 @@ class TLSPrograms(unittest.TestCase):
             self.assertEqual(issue.call_args.args, (root / "other",))
             self.assertFalse(root.exists())
         with patch("driver.invoke_tls", return_value=[]) as adapter:
-            with self.assertRaises(ValueError):
+            with self.assertRaisesRegex(Violation, "incomplete private driver observations"):
                 driver_model.exercise_local("driver", plan)
             adapter.assert_called_once_with("driver", plan)

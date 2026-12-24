@@ -1576,6 +1576,8 @@ or verdict participates in this cache.
 
 Use the [reference audit](validation/README.md) to reconcile a full
 set of MongoDB and standalone driver reports against the manifest.
+Read [private call and peer positions](validation/README.md#reading-private-driver-calls)
+separately from MongoDB steps and whole-program credit.
 A run writes one fresh JSON verdict under
 `$CARGO_TARGET_DIR/mongodb-spec/reports/<target>/`. It contains digests,
 counts and failing obligations, with no response corpus. An adapter failure

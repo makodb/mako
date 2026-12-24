@@ -76,10 +76,58 @@ def driver_summary(plans, report):
     index = {p.name: sorted({r for s in p.steps for r in s.rules}) for p in plans}
     passed = {name: v["rules"] for name, v in report["cases"].items()}
     failed = {f["case"]: f["rules"] for f in report["failures"]}
-    require(len(failed) == len(report["failures"]) and not passed.keys() & failed.keys() and passed | failed == index,
+    require(len(index) == len(plans) and len(failed) == len(report["failures"])
+            and not passed.keys() & failed.keys() and passed | failed == index,
             "missing, duplicated or misattributed driver result")
+    failures = {f["case"]: f for f in report["failures"]}
+    details = []
+    calls = {"total": 0, "matched": 0, "failed": 0, "uncheckedAfterFailure": 0, "unattributed": 0}
+    for plan in sorted(plans, key=lambda p: p.name):
+        length = len(plan.steps)
+        calls["total"] += length
+        if plan.name in passed:
+            entry = report["cases"][plan.name]
+            count = entry.get("checkedCalls")
+            require(type(count) is int and count == length and not {"callMismatch", "peerMismatch"}.intersection(entry),
+                    "wrong completed driver call count")
+            calls["matched"] += length
+            continue
+        failure = failures[plan.name]
+        require("checkedCalls" not in failure, "driver failure claimed completed calls")
+        detail = {"history": plan.name, "rules": failed[plan.name]}
+        details.append(detail)
+        if "peerMismatch" in failure:
+            site = failure["peerMismatch"]
+            require("callMismatch" not in failure and report.get("suite") in contract.DRIVER_SUITES
+                    and type(site) is dict and set(site) == {"phase", "prior"} and type(site["prior"]) is int,
+                    "invalid private peer position")
+            events = sum(len(step.expect.fields["events"]) for step in plan.steps)
+            phase, prior = site["phase"], site["prior"]
+            require((phase == "handshake" and prior == 0) or (phase == "request" and 0 <= prior < events)
+                    or (phase == "extra" and prior == events), "private peer position outside the script")
+            detail["peerMismatch"] = site
+        if "callMismatch" not in failure:
+            # A malformed observation, peer failure or missing postcondition
+            # cannot locate a single call. Do not infer a prefix from text.
+            calls["unattributed"] += length
+            continue
+        position = failure["callMismatch"]
+        require(type(position) is dict and set(position) == {"step", "api", "rules"}
+                and type(position["step"]) is int and 1 <= position["step"] <= length,
+                "invalid private call position")
+        n = position["step"]
+        step = plan.steps[n - 1]
+        require(type(position["api"]) is str and position["api"] == step.request.get("api")
+                and position["rules"] == list(step.rules), "misattributed private call")
+        calls["matched"] += n - 1
+        calls["failed"] += 1
+        calls["uncheckedAfterFailure"] += length - n
+        detail["callMismatch"] = position
+        detail["unexaminedTail"] = length - n
+    require(calls["total"] == sum(v for k, v in calls.items() if k != "total"),
+            "inconsistent private call evidence")
     return {"programs": len(index), "passed": len(passed), "failed": len(failed),
-            "failures": [{"history": name, "rules": failed[name]} for name in sorted(failed)]}
+            "calls": calls, "failures": details}
 
 
 def check_probes(observed, expected, label):

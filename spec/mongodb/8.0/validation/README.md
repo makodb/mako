@@ -520,6 +520,34 @@ positions. A required rejection may concern a different part of the
 request. For the exact syntax and source scope consult the
 [operator inventory](../coverage.md#operator-inputs-by-role).
 
+## Reading private driver calls
+
+Each new `driver-model` suite also counts C calls in `calls`. These
+programs run locally or use a scripted peer. Keep their results separate
+from live MongoDB steps. The counts partition the calls in the frozen
+plans.
+
+| Bucket | Required evidence |
+|---|---|
+| `matched` | All calls in passing programs plus the checked prefix before a call mismatch |
+| `failed` | The first predicate violation in a complete array of call observations |
+| `uncheckedAfterFailure` | Remaining calls after that position |
+| `unattributed` | All calls in programs where no individual violation can be established |
+
+`callMismatch` identifies the one-based step, API and rules from the
+plan. The auditor rechecks each field and computes `unexaminedTail`.
+The later calls may depend on an unavailable handle or an unbound
+value. Neither a prefix nor a matching subset earns rule or declaration
+credit for a failed program.
+
+`peerMismatch` instead locates a discrepancy in a private exchange.
+`phase` identifies the initial handshake, a request within the script
+or an extra request after it. `prior` counts preceding scripted events,
+including pushed replies where applicable. These are protocol events.
+All the calls in that program stay unattributed. Missing observations
+and failures in postconditions also earn no call matches. The audit
+exports positions without BSON values, exception messages or wire data.
+
 ## Reproduce the current result
 
 Run the [independent selections](../completion.md#iteration) on one
