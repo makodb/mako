@@ -105,14 +105,12 @@ def field_projection(case, inputs):
 
 
 def range_projection(case, inputs):
-    domain = f.DefaultRange("Int") if case == DEFAULT_RANGE else r.Domain("Int")
+    domain = f.DefaultRange("Int") if case == DEFAULT_RANGE else f.LongTrim("Int")
     obj = ranges.projection(domain, inputs)
     obj["createEntities"].extend(crud.projection(r.Domain("Int"), "InsertFind", inputs)["createEntities"][3:])
     if case == WRONG:
         # This test spells trimFactor as int64 and checks a wrong-type
         # find only after a successful insert of the correct BSON type.
-        fields = obj["initialData"][0]["createOptions"]["encryptedFields"]
-        fields["fields"][0]["queries"]["trimFactor"] = {"$numberLong": "1"}
         insert, find = obj["tests"][-2:]
         find["operations"].insert(0, obj["tests"][0]["operations"][0])
         find["operations"][1]["arguments"]["sort"] = {"_id": 1}
@@ -141,4 +139,6 @@ def cases(inputs, root=None):
             if case != WRONG:
                 item["explicitHistory"] = "qe-range-defaults" if case == DEFAULT_RANGE else "qe-field-" + case.lower()
                 item["explicitCheck"] = "storedTags" if case == DEFAULT_RANGE else "fieldSelection"
+            else:
+                item.update(explicitHistory="qe-field-range-wrong-type", explicitCheck="reject")
             yield item

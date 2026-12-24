@@ -2683,6 +2683,7 @@
 {"source": "libmongoc/src/libmongoc/tests/json/client_side_encryption/unified/fle2v2-Rangev2-Int-InsertFind.json", "lines": 538}
 {"source": "libmongoc/src/libmongoc/tests/json/client_side_encryption/unified/fle2v2-Rangev2-Int-Update.json", "lines": 557}
 {"source": "libmongoc/src/libmongoc/tests/json/client_side_encryption/unified/fle2v2-Rangev2-Long-Correctness.json", "lines": 1412}
+{"source": "libmongoc/src/libmongoc/tests/json/client_side_encryption/unified/fle2v2-Rangev2-WrongType.json", "lines": 204}
 {"source": "libmongoc/src/libmongoc/tests/json/client_side_encryption/unified/fle2v2-Update.json", "lines": 633}
 {"source": "libmongoc/src/libmongoc/tests/json/client_side_encryption/unified/fle2v2-validatorAndPartialFieldExpression.json", "lines": 304}
 {"source": "libmongoc/src/libmongoc/tests/json/client_side_encryption/unified/getKey.json", "lines": 319}

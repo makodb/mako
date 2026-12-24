@@ -2,7 +2,7 @@ from copy import deepcopy
 import unittest
 
 import conditional
-from mongo80 import qe_catalog as c, qe_fields as f, queryable as q
+from mongo80 import qe_catalog as c, qe_explicit as x, qe_fields as f, queryable as q
 from mongo80.terms import Violation, check
 import published_qe_catalog as catalog
 import published_qe_fields as fields
@@ -24,8 +24,22 @@ class FieldTests(unittest.TestCase):
             self.assertEqual(sum(len(list(conditional.operation_sites(r))) for r in actual), total)
         wrong = [r for r in self.records if "Rangev2-WrongType" in r["suite"]]
         self.assertEqual([len(r["operations"]) for r in wrong], [1, 2])
-        self.assertTrue(all("explicitHistory" not in r for r in wrong))
+        self.assertTrue(all(r["explicitHistory"] == "qe-field-range-wrong-type"
+                            and r["explicitCheck"] == "reject" for r in wrong))
         self.assertEqual(wrong[0]["fileRequirements"][0]["maxServerVersion"], "8.99.99")
+
+    def test_wrong_type_field_control_preserves_trim_width_and_sort(self):
+        plan, = [p for p in f.histories(self.inputs) if p.name == "qe-field-range-wrong-type"]
+        steps = plan.steps
+        local, = [s.request["encryptedFieldsMap"] for s in steps if "encryptedFieldsMap" in s.request]
+        opts = local[q.NAMESPACE]["fields"][0]["queries"]
+        self.assertIs(type(opts["trimFactor"]), f.Long)
+        trim, = [s.request["trimFactor"] for s in steps if "trimFactor" in s.request]
+        self.assertIs(type(trim), int)
+        self.assertEqual(trim, 1)
+        self.assertEqual([s.request["value"] for s in steps if x.REJECT in s.rules], [0.0])
+        self.assertEqual(sum(x.BOUND in s.rules for s in steps), 1)
+        self.assertEqual([s.request["opts"] for s in steps if x.FIND in s.rules], [{"sort": {"_id": 1}}])
 
     def test_map_controls_namespace_lookup(self):
         for case in f.CASES:

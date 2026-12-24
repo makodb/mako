@@ -11256,6 +11256,16 @@ geometric rounding matched none of the 448 differing R40 predictions.
 The two R80 readings still disagree at all 32 changing predictions.
 All 2,950 offline tests passed.
 
+**Explicit lower bounds of the wrong BSON type**
+(`cf81e4a67b312d5a`, 11,953 histories, 4,297 rules, 2,161 documents).
+Bounded date, int, long, double and Decimal128 cases reject a
+wrong-type query locally before retrying at the same position with the
+correct type. The field-map variant also checks a refused value and a
+sorted read. Seven conditional cases gain separate evidence, bringing
+the total to 286 local counterparts and 16 server controls. No original
+automatic assertion gains credit. MongoDB 8.0.38 and libmongoc passed
+all 5,970 queryable steps and all 2,952 offline tests passed.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

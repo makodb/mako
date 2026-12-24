@@ -16,6 +16,7 @@ EXPR = "client.range_expression"
 FIND = "client.range_find"
 AGG = "client.range_aggregate"
 REJECT = "client.range_reject"
+BOUND = "client.range_wrong_bound"
 READ = "client.range_verify"
 
 
@@ -52,13 +53,13 @@ def failure(method, *, rule=REJECT, **args):
     return replace(explicit(method, rule, **args), expect=expected)
 
 
-def write(domain, position, *, initial=False):
+def write(domain, position, *, initial=False, mapped=False):
     identifier = f"value{position}"
     query = q.lookup([q.FIRST])["command"].fields if initial else None
     yield explicit("encrypt", INSERT, value=domain.value(position), command=query,
                    expect={"value": Bind(identifier, Kind.ENCRYPTED)})
     doc = {**domain.doc(position), domain.path: Ref(identifier, Kind.ENCRYPTED)}
-    yield replace(q.insert(doc, domain.fields(), remote=initial), rules=(INSERT,))
+    yield replace(q.insert(doc, domain.fields(), remote=initial and not mapped), rules=(INSERT,))
 
 
 def payload(expression, domain, prefix, term):
@@ -133,6 +134,31 @@ def program(domain, inputs, *, edges=False):
     return q.finish("range-" + domain.name.lower() + ("-edges" if edges else ""), steps)
 
 
+def wrong_bound(domain, inputs, *, field_case=False):
+    """Only typed min/max identify the destination type in explicit Range options."""
+    require(domain.bounded, "explicit range bound needs a declared endpoint type")
+    wrong, = (p for case in r.scenarios(domain) for p in case.queries if p.wrong_type)
+    key, master, _ = q.fixtures(inputs)
+    local = {q.NAMESPACE: domain.fields()} if field_case else None
+    steps = [q.plain(), *q.seed([key]), q.create(domain.fields()), *q.configure(master, local),
+             *configure(master), *options(domain), *write(domain, 0, initial=True, mapped=field_case)]
+    if field_case:
+        steps.append(failure("encrypt", value=domain.value(0, wrong=True)))
+    expr = r.Predicate(wrong.terms).expression(domain)
+    steps.extend([
+        explicit("encrypt_opts_set_query_type", queryType="range"),
+        failure("encrypt_expression", rule=BOUND, expression={"$and": [wrong.filter(domain)]}),
+        explicit("encrypt_expression", EXPR, expression=expr,
+                 expect={"value": payload(expr, domain, "control", Bind)}),
+        read(domain, "find", payload(expr, domain, "control", Ref), [domain.doc(0)],
+             initial=True, sorted_result=field_case),
+        explicit("encrypt_opts_destroy"), explicit("destroy"),
+        read(domain, "find", {}, [domain.doc(0)]),
+    ])
+    return q.finish("field-range-wrong-type" if field_case else "range-bound-" + domain.name.lower(), steps)
+
+
 def histories(inputs):
-    return [program(domain, inputs, edges=edges) for domain in map(r.Domain, r.TYPES)
-            for edges in (False, True) if not edges or domain.bounded]
+    programs = [program(domain, inputs, edges=edges) for domain in map(r.Domain, r.TYPES)
+                for edges in (False, True) if not edges or domain.bounded]
+    return programs + [wrong_bound(d, inputs) for d in map(r.Domain, r.TYPES) if d.bounded]

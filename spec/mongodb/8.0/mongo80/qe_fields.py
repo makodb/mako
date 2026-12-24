@@ -3,7 +3,7 @@
 from dataclasses import replace
 
 from . import qe_crud as crud, qe_explicit as x, qe_range as r, queryable as q
-from .terms import Contains, Kind, require
+from .terms import Contains, Kind, Long, require
 
 
 MAP = "client.qe_field_map"
@@ -16,6 +16,15 @@ LOCAL = "EncryptedFields-vs-EncryptedFieldsMap"
 DEFAULTS = "EncryptedFieldsMap-defaults"
 PLAIN = "NoEncryption"
 CASES = (DECRYPT, LOCAL, DEFAULTS, PLAIN)
+
+
+class LongTrim(r.Domain):
+    """The WrongType fixture spells trimFactor as int64. The C setter takes int32."""
+
+    def fields(self):
+        fields = super().fields()
+        fields["fields"][0]["queries"]["trimFactor"] = Long(1)
+        return fields
 
 
 class DefaultRange(r.Domain):
@@ -106,4 +115,5 @@ def program(inputs, case):
 
 
 def histories(inputs):
-    return [default_range(inputs), *(program(inputs, case) for case in CASES)]
+    return [default_range(inputs), *(program(inputs, case) for case in CASES),
+            x.wrong_bound(LongTrim("Int"), inputs, field_case=True)]

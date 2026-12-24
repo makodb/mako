@@ -103,4 +103,6 @@ def cases(inputs, root=None):
                     item["explicitCheck"] = "singleton"
                 else:
                     item["explicitCheck"] = "results"
+            elif domain.bounded and not case.inputs and any(p.wrong_type for p in case.queries):
+                item.update(explicitHistory="qe-range-bound-" + domain.name.lower(), explicitCheck="reject")
             yield item

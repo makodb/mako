@@ -24,7 +24,7 @@ class RangeTests(unittest.TestCase):
         self.assertTrue(conditional.identical(records, self.cases))
         self.assertEqual(len(records), 159)
         self.assertEqual(sum(len(item["operations"]) for item in records), 453)
-        self.assertEqual(sum("explicitHistory" in item for item in records), 150)
+        self.assertEqual(sum("explicitHistory" in item for item in records), 155)
         for item in records:
             if "explicitHistory" in item:
                 self.assertIn(item["explicitHistory"], self.programs)
@@ -33,6 +33,31 @@ class RangeTests(unittest.TestCase):
         assertions[i]["sites"][-1]["status"] = "modeled"
         with self.assertRaises(ValueError):
             conditional.summarize(rows, assertions, sources.rows("conditional"), self.inputs, sources.rows("vault_keys"))
+
+    def test_wrong_bound_then_same_value_with_declared_bson_type(self):
+        for domain in map(r.Domain, r.TYPES):
+            row, = [item for item in self.cases if item["suite"] == domain.source
+                    and item["description"].startswith("Wrong type: Find")]
+            self.assertEqual(row["requires"], ["automaticQueryAnalysis"])
+            if not domain.bounded:
+                self.assertNotIn("explicitHistory", row)
+                with self.assertRaises(ValueError):
+                    x.wrong_bound(domain, self.inputs)
+                continue
+            self.assertEqual(row["explicitCheck"], "reject")
+            steps = self.programs[row["explicitHistory"]].steps
+            i, = [n for n, s in enumerate(steps) if x.BOUND in s.rules]
+            wrong, right, find = steps[i:i + 3]
+            for step, bad in ((wrong, True), (right, False)):
+                value = step.request["expression"]["$and"][0][domain.path]["$gte"]
+                self.assertIs(type(value), type(domain.value(0, wrong=bad)))
+                self.assertEqual(value, domain.value(0, wrong=bad))
+            rejection = dict(success=False, clientEncryptionError=True, events=[], error=1)
+            check(wrong.expect, rejection, {})
+            with self.assertRaises(Violation):
+                check(wrong.expect, dict(rejection, value={}), {})
+            for s in (find, steps[-1]):
+                self.assertEqual([row.fields for row in s.expect.fields["rows"]], [domain.doc(0)])
 
     def test_type_identity_and_constraints(self):
         for name, zero in zip(r.TYPES, (Millis(0), decimal128.parse("0.0"), decimal128.parse("0.0"),
