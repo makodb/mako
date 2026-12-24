@@ -1,4 +1,4 @@
-"""Historical R80 additions under the manual's repeating 10.3 endpoint."""
+"""Isolated R40 boundaries and historical R80 additions."""
 
 from dataclasses import replace
 
@@ -6,7 +6,7 @@ from . import stable_client
 from .aggregate_cases import run
 from .bucket_cases import auto, records
 from .client import Client, ComparedCall
-from .granularity import R80_ADDITIONS, SERIES
+from .granularity import GEOMETRIC, R80_ADDITIONS, SERIES
 from .terms import Number, SourceReview, require
 
 
@@ -16,6 +16,9 @@ PREFIX = "r80_table_"
 # columns against the pinned revisions independently of target execution.
 AUGUST_2024 = (*R80_ADDITIONS[:30], 575, *R80_ADDITIONS[31:])
 DECEMBER_2026 = R80_ADDITIONS
+R40_PREFIX = "r40_table_"
+R40_RULES = ("R40", "r40_nominal", "r40_formula", SERIES["R40"], GEOMETRIC["R40"])
+R80_RULES = ("R80", "r80_archive", "r80_revision", AUGUST_2024, DECEMBER_2026)
 
 
 def candidates():
@@ -31,9 +34,17 @@ def candidates():
     yield "second", mid[40:]
 
 
+def r40():
+    edges = [10 * n for n in SERIES["R40"]] + [10000]
+    for delta, label in ((-1, "below"), (0, "exact"), (1, "above")):
+        yield label, [edge + delta for edge in edges[:-1]]
+    for label, p, q in (("low", 1, 3), ("middle", 1, 2), ("high", 2, 3)):
+        yield label, [a + p * (b - a) // q for a, b in zip(edges, edges[1:])]
+
+
 def interval(table, key):
-    require(table in (AUGUST_2024, DECEMBER_2026) and type(key) is int and 1000 <= key < 10000,
-            "one R80 additions decade")
+    require(table in (*R40_RULES[3:], *R80_RULES[3:]) and type(key) is int and 999 <= key < 10000,
+            "bounded R40 or R80 additions key")
     edges = [table[-1], *(k * 10 for k in table), table[0] * 100]
     return max(e for e in edges if e < key), min(e for e in edges if e > key)
 
@@ -43,8 +54,10 @@ def prediction(key, index, table):
     return [{"_id": {"min": Number(low), "max": Number(high)}, "count": 1, "members": [index]}]
 
 
-def evaluate(step, key, index, *, driver):
+def evaluate(step, key, index, rules, *, driver):
     """The two readings differ only in the predicted interval."""
+    _, primary, comparison, first, second = rules
+
     def reply(table):
         fields = step.expect.fields
         rows = prediction(key, index, table)
@@ -56,40 +69,49 @@ def evaluate(step, key, index, *, driver):
 
     rule = "client.bucket_" if driver else "bucket."
     retained = tuple(k for k in step.rules if k != "bucket.series")
-    original = replace(step, rules=(*retained, rule + "r80_archive"), expect=reply(AUGUST_2024))
-    if interval(AUGUST_2024, key) == interval(DECEMBER_2026, key):
+    original = replace(step, rules=(*retained, rule + primary), expect=reply(first))
+    if interval(first, key) == interval(second, key):
         return original
-    alternate = reply(DECEMBER_2026)
+    alternate = reply(second)
     if driver:
         events = stable_client.annotate(step, None).expect.fields["events"]
         alternate = replace(alternate, fields={**alternate.fields, "events": events})
-        return ComparedCall.alongside(original, rule + "r80_revision", alternate)
-    return replace(original, review=SourceReview(rule + "r80_revision", alternate))
+        return ComparedCall.alongside(original, rule + comparison, alternate)
+    return replace(original, review=SourceReview(rule + comparison, alternate))
 
 
-def trial(label, keys, *, driver):
+def trial(label, keys, *, driver, prefix=PREFIX):
     inputs = records(*keys)
-    name = PREFIX + label
+    require(prefix in (PREFIX, R40_PREFIX), "declared series")
+    rules = R80_RULES if prefix == PREFIX else R40_RULES
+    name = prefix + label
     output = {"members": {"$push": "$_id"}, "count": {"$sum": 1}}
-    paths = [[{"$match": {"_id": i}}, auto(1, granularity="R80", output=output)] for i in range(len(keys))]
+    paths = [[{"$match": {"_id": i}}, auto(1, granularity=rules[0], output=output)] for i in range(len(keys))]
     if driver:
         client = Client(name)
         client.insert(inputs, many=True)
         for i, pipeline in enumerate(paths):
             client.aggregate(pipeline)
-            client.calls[-1] = evaluate(client.calls[-1], keys[i], i, driver=True)
+            client.calls[-1] = evaluate(client.calls[-1], keys[i], i, rules, driver=True)
         client.find({}, sort={"_id": 1})
         return client.finish()
     plan = run(name, inputs, paths)
-    steps = [evaluate(s, keys[i], i, driver=False) for i, s in enumerate(plan.steps[1:-1])]
+    steps = [evaluate(s, keys[i], i, rules, driver=False) for i, s in enumerate(plan.steps[1:-1])]
     return replace(plan, steps=(plan.steps[0], *steps, plan.steps[-1]))
 
 
-def histories():
+def archived(*, driver):
     for label, keys in candidates():
-        yield trial(label, keys, driver=False)
+        yield trial(label, keys, driver=driver)
+
+
+def histories():
+    yield from archived(driver=False)
+    for label, keys in r40():
+        yield trial(label, keys, driver=False, prefix=R40_PREFIX)
 
 
 def clients():
-    for label, keys in candidates():
-        yield trial(label, keys, driver=True)
+    yield from archived(driver=True)
+    for label, keys in r40():
+        yield trial(label, keys, driver=True, prefix=R40_PREFIX)

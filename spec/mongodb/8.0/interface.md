@@ -7458,6 +7458,24 @@ The verifier uses the Python trust store. Where Python has its
 own certificate bundle, `SSL_CERT_FILE` can select the system CA
 file for this command.
 
+#### R40 neighbor controls
+
+The R40 columns in both dated tables agree. Use these forty
+members at integer scale to isolate the intervals from any
+decision about the number of buckets or their membership.
+Check the integer directly below each member, the member itself
+and the integer immediately above it. For each interval also check
+the integer floors of its two third points and its midpoint. The
+series repeats across decades. For instance, the strict neighbors
+of 1,000 are 950 and 1,060.
+
+For each selected identifier check one member, count one and
+both exact endpoints. Independently round the fortieth roots to
+three significant digits and compare wherever a boundary differs.
+Use the same selection and monitored command for both readings.
+After each set of forty commands check the original documents
+in ascending identifier order.
+
 #### Integer coefficients and binary scaling
 
 For each of the other eleven nominal decimal series compare a

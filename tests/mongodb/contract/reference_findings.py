@@ -99,6 +99,7 @@ TOPICS = (
     ("Integer-scaled preferred buckets", "bucket.scaled client.bucket_scaled"),
     ("R80 nominal neighbors", "bucket.neighbors client.bucket_neighbors"),
     ("Historical R80 additions", "bucket.r80_archive client.bucket_r80_archive"),
+    ("Isolated R40 intervals", "bucket.r40_nominal client.bucket_r40_nominal"),
     ("Preferred intervals at two decimal scales", "bucket.decade client.bucket_decade"),
     ("Explicit null on a find document field", "declaration.find_omission client.find_documents"),
     ("Common metadata and generic argument types", "declaration.common_fields"),

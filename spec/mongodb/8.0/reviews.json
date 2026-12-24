@@ -122,6 +122,22 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "bucket.r40_formula": {
+      "kind": "release",
+      "related": [
+        "bucket.r40_nominal",
+        "bucket.root_series"
+      ],
+      "reason": "The manual expresses Renard members as rounded geometric roots. Compare three significant digits to the two dated R40 columns at every distinguishable boundary."
+    },
+    "client.bucket_r40_formula": {
+      "kind": "driver",
+      "related": [
+        "client.bucket_r40_nominal",
+        "bucket.r40_formula"
+      ],
+      "reason": "The manual expresses Renard members as rounded geometric roots. Compare three significant digits to the two dated R40 columns at every distinguishable boundary."
+    },
     "bucket.coefficient": {
       "kind": "release",
       "reason": "The published rounding tests compare scaled values within an absolute tolerance. Separately test the exact binary64 scaling of the smallest integral coefficient table at every nominal edge.",

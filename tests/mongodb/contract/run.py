@@ -302,15 +302,19 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
                     candidate, = stable_client.ordinary([candidate])
                 return same_pattern(plan, candidate)
         return False
-    if base.startswith("r80_table_"):
+    if base.startswith(("r80_table_", "r40_table_")):
         from mongo80 import renard_cases
         driver = type(plan) is ClientHistory
-        groups = ((label, keys) for label, keys in renard_cases.candidates()
-                  if base == renard_cases.PREFIX + label)
+        if base.startswith(renard_cases.PREFIX):
+            prefix, cases = renard_cases.PREFIX, renard_cases.candidates()
+        else:
+            prefix, cases = renard_cases.R40_PREFIX, renard_cases.r40()
         if index == 1 or step.command != "aggregate":
             return False
-        for label, keys in groups:
-            candidate = renard_cases.trial(label, keys, driver=driver)
+        for label, keys in cases:
+            if base != prefix + label:
+                continue
+            candidate = renard_cases.trial(label, keys, driver=driver, prefix=prefix)
             if driver:
                 candidate, = stable_client.ordinary([candidate])
             return same_pattern(plan, candidate)

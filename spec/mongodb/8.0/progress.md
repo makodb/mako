@@ -11246,6 +11246,16 @@ dependencies. All 157 calls matched libmongoc 2.6.1. The 91 calls that
 require handles absent in the original tests retain their blocked status.
 All 2,948 offline tests passed.
 
+**R40 differences localized to a single nominal boundary**
+(`2e4236fd102fc494`, 11,947 histories, 4,296 rules, 2,161 documents).
+Each R40 position has its own operation for an exact key, either
+neighbour and three interior points. MongoDB 8.0.38 matched 456 of the
+480 R40 steps and all 510 earlier revision steps. All 24 differences
+use 3.15 or 3.55 across the 3.35 boundary, on both paths. Independent
+geometric rounding matched none of the 448 differing R40 predictions.
+The two R80 readings still disagree at all 32 changing predictions.
+All 2,950 offline tests passed.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -35,8 +35,8 @@ class DatedRenardTables(unittest.TestCase):
 
     def test_each_selection_records_a_single_identifier_and_checks_both_predicates(self):
         count = compared = 0
-        clients = stable_client.ordinary(cases.clients())
-        for (name, keys), plan, app in zip(cases.candidates(), cases.histories(), clients, strict=True):
+        clients = stable_client.ordinary(cases.archived(driver=True))
+        for (name, keys), plan, app in zip(cases.candidates(), cases.archived(driver=False), clients, strict=True):
             self.assertEqual(len(plan.steps), len(keys) + 2)
             self.assertEqual(plan.steps[0].request["documents"], cases.records(*keys))
             for p in (plan, app):
