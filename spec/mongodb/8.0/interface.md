@@ -10247,7 +10247,18 @@ status, wire version 25, a positive connection identifier and a topology
 version with the correct BSON types. On the raw socket also require the
 same connection identifier and cover the internal client document and
 its two declared wire versions. The C driver performs its own initial
-handshake. Its monitored simple command covers the other ten fields.
+handshake. Its monitored simple command covers the other eleven fields.
+
+The [connection histories](mongo80/hello_fields.py) also distinguish
+an invalid first greeting from a later greeting on an initialized
+socket. Check a client string separately from a second valid metadata
+document. The former tests the TypeMismatch prediction and the
+latter must fail with ClientMetadataCannotBeMutated. Compare the
+integer speculative argument with the [C monitoring example](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/unified/observeSensitiveCommands.json#L165-L241)
+containing only the `saslStart` marker. Require outer success for
+that document. This covers the argument type, without making any
+claim about authentication. Recheck the original client metadata,
+application name and connection identity after each error.
 
 #### Session selector types
 

@@ -30,6 +30,27 @@ class InitialGreeting(unittest.TestCase):
         with self.assertRaises(Violation):
             check(steps[-1].expect, {"ok": 1., "automationServiceDescriptor": ""}, {})
 
+    def test_malformed_repeats_keep_the_original_client_and_connection(self):
+        from option_evidence import only_change
+        original, first, client, after, second, marker, malformed, last, third = greeting.typed_repeats().steps
+        self.assertEqual(first, second)
+        self.assertEqual(second, third)
+        self.assertEqual(after, last)
+        self.assertEqual(marker.request["speculativeAuthenticate"], {"saslStart": 1})
+        self.assertTrue(only_change(client.request, original.request, "client"))
+        self.assertTrue(only_change(malformed.request, marker.request, "speculativeAuthenticate"))
+        env = {}
+        expected = {"ok": 1, "isWritablePrimary": True, "maxWireVersion": 25, "connectionId": 17}
+        check(original.expect, expected, env)
+        for success in (after, marker, last):
+            check(success.expect, expected, env)
+            with self.assertRaises(Violation):
+                check(success.expect, {**expected, "connectionId": 18}, env)
+        for rejection in (client, malformed):
+            check(rejection.expect, {"ok": 0, "code": 14, "errmsg": "type"}, {})
+            with self.assertRaises(Violation):
+                check(rejection.expect, {"ok": 0, "code": 186, "errmsg": "mutation"}, {})
+
     def test_rejected_mutation_cannot_change_connection_or_advertised_name(self):
         start, before, _, changed, continued, after = greeting.connection().steps
         env = {}

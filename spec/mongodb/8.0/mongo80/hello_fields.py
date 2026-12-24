@@ -53,6 +53,20 @@ def connection():
     return History("greeting_once", steps)
 
 
+def typed_repeats():
+    doc = {**BASE, "application": {"name": "contract-typed"}}
+    original = hello("metadata", {"client": doc})
+    follow = hello("metadata", {}, again=True)
+    # The C driver monitoring example sends a marker on an already
+    # initialized connection. It supplies no credentials or payload.
+    marker = {"speculativeAuthenticate": {"saslStart": 1}}
+    return History("greeting_typed_repeats", (
+        original, inspect(doc),
+        hello("repeat_type", {"client": "application"}, 14), follow, inspect(doc),
+        hello("marker", marker, again=True),
+        hello("repeat_type", {"speculativeAuthenticate": 1}, 14), follow, inspect(doc)))
+
+
 def descriptor():
     def change(value, result):
         return admin("greeting.service", {"setParameter": 1, "automationServiceDescriptor": value}, result)
@@ -104,6 +118,7 @@ def negotiations():
 def histories():
     yield from negotiations()
     yield connection()
+    yield typed_repeats()
     yield descriptor()
     yield first("minimal", BASE)
     yield first("extension", {**BASE, "custom": {"nested": 1}})

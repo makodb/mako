@@ -11036,6 +11036,16 @@ outcomes for still active transactions separate.
 All 2,903 offline tests and 444 MongoDB steps passed across
 prepared and declaration-transactions.
 
+**Later greetings on an initialized connection**
+(`e88a3459f5ecd5ee`, 11,483 histories, 4,218 rules, 2,154 documents).
+Test the type prediction on a malformed repeated client field.
+Check a speculative argument carrying the credential-free marker in
+the public C monitoring test. All 2,904 offline tests passed.
+Of 159 primary steps across hello-fields and declaration-hello, 152
+passed. Code 186 differed from the type prediction of 14. This run
+left six later checks without a verdict. The next greeting run
+retains the type rule alongside the metadata mutation prediction.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
