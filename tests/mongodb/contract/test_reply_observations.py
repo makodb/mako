@@ -52,7 +52,11 @@ class OptionalReplies(unittest.TestCase):
         plans = suites["reply-conditions"] + suites["member-discovery"]
         self.assertEqual({p.name for p in plans}, set(expected))
         self.assertTrue(all(expected[p.name] is p for p in plans))
-        self.assertEqual(sum(len(observations.selected(s)) for p in plans for s in p.steps), 141)
+        self.assertEqual(sum(len(observations.selected(s)) for p in plans for s in p.steps), 144)
+        self.assertEqual([(i, observations.selected(s)) for i, s in enumerate(expected["exchange_types"].steps, 1)
+                          if observations.selected(s)],
+                         [(11, ("cursors[].cursor.invalidated", "cursors[].cursor.partialResultsReturned",
+                                "cursors[].cursor.type"))])
         for label in ("maxSize", "maxObjects"):
             sizes = expected["typed_admin_" + label]
             self.assertEqual([(i, observations.selected(s)) for i, s in enumerate(sizes.steps, 1)

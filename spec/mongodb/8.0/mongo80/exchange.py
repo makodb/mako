@@ -91,7 +91,19 @@ def invalid():
     yield "missing", {k: v for k, v in SINGLE.items() if k != "key"}, 50967
 
 
+def field_types():
+    from .declared_catalog import rejected
+    opening, seed, control, *drain = consumers("types", "keyRange", preserve=True).steps
+    steps = [opening, seed]
+    for path in ["exchange", *("exchange." + key for key in control.request["exchange"])]:
+        bad = rejected(control, path, "declaration.exchange")
+        result = replace(bad.expect, absent=(*bad.expect.absent, "cursors"))
+        steps.append(replace(bad, expect=result))
+    return History("exchange_types", (*steps, control, *drain))
+
+
 def histories():
+    yield field_types()
     yield consumers("turns", "roundrobin")
     yield consumers("all", "broadcast")
     yield consumers("order", "keyRange")

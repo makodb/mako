@@ -9751,6 +9751,23 @@ put a requested collation in `opts` of
 `mongoc_collection_read_command_with_opts`. Require the same document
 on the started command and its absence for an inherited comparison.
 
+#### Private exchange and forwarded fields
+
+The [exchange fixture](mongo80/exchange.py) uses a direct
+standalone connection with the release test handshake. Replace
+the entire exchange document or one of its seven fields by BSON
+binary. No rejected request can return either cursor shape.
+Use the ordered key range control to open two cursors and drain
+their respective halves.
+
+The [forwarded commands](mongo80/forwarded_options.py) seed and
+read through the router. Send member requests only on the private
+connection after its handshake. Keep both applicable concern
+documents fixed. Check the runtime constants object on five
+commands and the settings object, framework and optional reject
+flag on three reads. Verify the typed results and router state.
+These checks give no external caller permission to set the fields.
+
 #### Certificate command fields
 
 The driver authentication specification provides the alternate

@@ -1,5 +1,7 @@
 """Server-to-server constants and query options on the private config shard."""
 
+from dataclasses import replace
+
 from . import legacy_fields, replica, sample_markers
 from .placement import cursor
 from .routing import WIRE
@@ -93,8 +95,27 @@ def settings(op):
     return History(db, tuple(steps), replica.ROUTER)
 
 
+def field_types(plan):
+    """Preserve the private member socket and both concern documents."""
+    from . import declared_booleans, declared_catalog
+    steps = []
+    for step in plan.steps:
+        if "forward.variables" in step.rules:
+            bad = declared_catalog.rejected(step, "runtimeConstants", "declaration.constants")
+            steps.append(replace(bad, on_member=True))
+        if "forward.settings" in step.rules:
+            rule = "declaration.forward_settings"
+            for path in ("querySettings", "querySettings.queryFramework"):
+                bad = declared_catalog.rejected(step, path, rule)
+                steps.append(replace(bad, on_member=True))
+            for bad in declared_booleans.errors(step, "querySettings.reject", rule=rule):
+                steps.append(replace(bad, on_member=True))
+        steps.append(step)
+    return replace(plan, steps=tuple(steps))
+
+
 def histories():
     for op in ("aggregate", "find", "update", "findAndModify", "delete"):
-        yield runtime(op)
+        yield field_types(runtime(op))
     for op in ("aggregate", "find", "distinct"):
-        yield settings(op)
+        yield field_types(settings(op))

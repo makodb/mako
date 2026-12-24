@@ -10846,6 +10846,14 @@ read and logout passed. All 120 MongoDB steps across 16 histories
 and 2,858 offline tests passed. Check the exact membership and
 registration order of the certificate group.
 
+**Private exchange and forwarded fields**
+(`f8f5dc3233ddb753`, 11,395 histories, 4,185 rules, 2,154 documents).
+MongoDB matched 83/83 exchange steps over 21 histories and 65/65
+forwarded steps in nine histories. The raw controls exercise all
+eight exchange shapes, five constant documents and three settings
+fields on three reads. Three new conditional checks belong to
+the two-cursor response. All 2,860 offline tests passed.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
