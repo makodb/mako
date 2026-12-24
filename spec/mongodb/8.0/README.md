@@ -38,6 +38,8 @@ for offline checks of the same revision boundaries. The
 checks two-router refresh, config and data shard addressing and
 the raw and C driver rejection cases.
 
+Use `--suite collation-catalog` for the [release grammar, rejected declarations and inheritance](interface.md#collation-grammar-and-catalog).
+
 Use `--suite linguistic-collation` for [case, accents, variable characters and German dictionary and phonebook order](interface.md#linguistic-comparisons).
 
 Use `--suite numeric-collation` for [digit runs and multikey ordering](interface.md#numeric-string-ordering)

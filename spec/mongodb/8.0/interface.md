@@ -9751,6 +9751,30 @@ put a requested collation in `opts` of
 `mongoc_collection_read_command_with_opts`. Require the same document
 on the started command and its absence for an inherited comparison.
 
+#### Collation grammar and catalog
+
+The [declaration cases](mongo80/collation_catalog.py) apply the
+[8.0.38 parser tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/query/collation/collator_factory_icu_test.cpp)
+to the [collection and index contract](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/collation.js#L79-L151).
+Check the same histories with raw commands and the monitored simple
+database command. These predicates address the pinned release.
+
+* Reject the 37 malformed locale strings with code 2. The four unsupported
+  alias and identifier examples require a positive code. Check each
+  of the ten wrong field types for code 14. Invalid enumerations and
+  the four prohibited strength values require code 2. Missing locale
+  requires 40414 and an incompatible version string requires 161.
+* Reject an unknown field, backwards primary strength and lower or upper
+  priority at strengths one and two without a separate case level.
+  Require an error message, an empty filtered catalog and a successful
+  create with the same name. Check the new collection's effective values.
+* Accept US English defaults, explicit options, strengths one through
+  five, separate case levels and reversed secondary comparisons. Treat
+  int32, int64 and double one as the same strength in stored metadata
+  while retaining the input BSON type in the request. Compare the complete
+  expanded collation including version `57.1` on the collection, primary
+  index and a new secondary index with no collation override.
+
 #### Linguistic comparisons
 
 The [finite keys](mongo80/linguistic.py) use the

@@ -10634,11 +10634,21 @@ of 52 collation histories including 20 new raw and C programs with
 **Case, accents and locale-specific order**
 (`3cadbd222aa7fab1`, 10,677 histories, 4,099 rules, 2,152 documents).
 The release factory tests and manual define a finite US English and
-German domain. The 28 new histories compare 51 profiles through raw
-queries and C collection operations. They check original spellings,
+German domain. The 28 new histories use 35 profiles in 51 comparisons
+through raw queries and C collection operations. They check original spellings,
 directed sorting, equality, upper bounds and counts. All 2,788 offline
 tests and 2,236 live steps across 80 collation histories passed. Other
 alphabets and general ICU behavior remain open.
+
+**Collation declarations and persistence in the catalog**
+(`3cb8fc15eece97cb`, 10,867 histories, 4,111 rules, 2,152 documents).
+All 2,793 offline tests passed. The raw and C catalog cases cover 66
+invalid and 29 valid declarations each. MongoDB matched the specified
+rejections, empty catalog after rejection, reuse of the name, stored
+types, expanded defaults and index inheritance. The combined collation
+selection passed all 2,996 steps in 270 histories. The release input
+ledger now identifies rejected values on 349 of 748 paths. This count
+does not imply the command failed for the designated reason.
 
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands

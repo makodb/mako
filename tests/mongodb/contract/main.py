@@ -86,6 +86,7 @@ def command_line():
                                           "command-directory", "explain",
                                           "storage", "stable", "metadata", "capped", "tail", "reads", "cursors",
                                           "cursor-replies", "collation", "numeric-collation", "linguistic-collation",
+                                          "collation-catalog",
                                           "bulk-handles", "collection-bulk", "bulk-api",
                                           "published-bulk", "published-examples", "published-reads", "stored-keys",
                                           "identifier-fields", "published-updates",

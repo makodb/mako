@@ -158,7 +158,7 @@ from mongo80 import applied_defaults, default_admission, default_propagation
 from mongo80.stable import histories as stable_histories
 from mongo80 import capped_option_pairs, catalog_option_pairs, diagnostic_option_pairs
 from mongo80 import identity_option_pairs, index_option_pairs, map_option_pairs, option_pairs
-from mongo80 import collation_runs, linguistic_cases
+from mongo80 import collation_catalog, collation_runs, linguistic_cases
 from mongo80 import bson_option_values, dynamic_option_pairs
 from mongo80 import account_option_pairs, rotation_option_pairs, sampling_option_pairs
 from mongo80 import admin_option_pairs, operation_option_pairs, registration_option_pairs
@@ -2439,6 +2439,8 @@ def _suites():
     collated.extend(numeric_runs)
     linguistic = list(linguistic_cases.histories(driver=False))
     collated.extend(linguistic)
+    locales = list(collation_catalog.histories(driver=False))
+    collated.extend(locales)
     collation_reopen = collation_cases.recovery()
     catalog.extend(collated)
     plans = histories() + find_wire + catalog + bulk + aggregate + stable + concern + diagnostic + rs + runtime
@@ -3164,6 +3166,8 @@ def _suites():
     collated_clients.extend(run_clients)
     linguistic_clients = list(stable_client.ordinary(linguistic_cases.histories(driver=True)))
     collated_clients.extend(linguistic_clients)
+    locale_clients = list(stable_client.ordinary(collation_catalog.histories(driver=True)))
+    collated_clients.extend(locale_clients)
     clients.extend(collated_clients)
     bulk_option_calls = list(stable_client.ordinary(bulk_client.option_histories()))
     clients.extend(bulk_option_calls)
@@ -3596,6 +3600,7 @@ def _suites():
             "collation": collated + collated_clients + [collation_reopen],
             collation_runs.SUITE: numeric_runs + run_clients,
             linguistic_cases.SUITE: linguistic + linguistic_clients,
+            collation_catalog.SUITE: locales + locale_clients,
             "bulk-options": bulk_options + bulk_option_calls,
             "bulk-handles": handle_calls,
             "collection-bulk": collection_batches,
