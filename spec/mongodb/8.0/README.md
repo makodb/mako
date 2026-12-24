@@ -1177,6 +1177,7 @@ default histories and in the separate member discovery fixture.
 scripts/mongodb_container.sh --staged bash scripts/test_mongodb.sh run mongodb --offline --suite reply-conditions
 scripts/mongodb_container.sh --staged bash scripts/test_mongodb.sh run mongodb --offline --suite member-discovery
 scripts/mongodb_container.sh --staged bash scripts/test_mongodb.sh run mongodb --offline --suite await-commit
+scripts/mongodb_container.sh --staged bash scripts/test_mongodb.sh run mongodb --offline --suite partition-source
 ```
 
 After the primary predicate succeeds, `optionalReplies` records how
@@ -1596,6 +1597,11 @@ Each required switch to a secondary uses a prior read showing that the
 selected source is ahead. Compare the committed setting with the
 parameter on each individual member. The third history pauses a donor
 and requires independently measured timestamp lag before the warning.
+Use `--suite partition-source` for a disconnected pair in a
+three-member replica set. Two private loopback relays separate
+the primary from one passive member. Require both directions to
+fail and recover before counting the convergence evidence.
+
 Use `--suite await-commit` for the private five-member
 [commit progress check](interface.md#commit-progress-during-awaitdata).
 Reserve one reader and pause the other three secondaries. Check both

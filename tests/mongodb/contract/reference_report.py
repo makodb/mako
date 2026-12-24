@@ -10,7 +10,7 @@ import command_evidence
 import contract
 import contract_export
 import driver_model
-from mongo80 import await_commit, replica
+from mongo80 import await_commit, partition_source, replica
 from mongo80.client import PublishedCall
 import pool_observations
 import reply_observations
@@ -88,6 +88,23 @@ def check_probes(observed, expected, label):
     require([{k: v for k, v in r.items() if k != "matched"} for r in observed] == expected,
             f"incomplete or mismatched {label} results")
     return {"checked": len(expected), "matched": sum(r["matched"] for r in observed)}
+
+
+def partition_window(measured, observed):
+    """Require a disconnected interval with two-sided refusal and a fixed release delay."""
+    restores = [step for name, _, step in observed if name == partition_source.NAME
+                and step.member_event == "restore"]
+    require(type(measured) is list and len(restores) == len(measured) <= 1, "wrong partition observations")
+    if not measured:
+        return []
+    row, = measured
+    numbers = {"samples", "spanNS", "afterReleaseNS", "fromPrimary", "toPrimary"}
+    require(type(row) is dict and set(row) == numbers | {"history"} and row["history"] == partition_source.NAME
+            and all(type(row[key]) is int and row[key] > 0 for key in numbers)
+            and row["samples"] == partition_source.SAMPLES + 1
+            and row["spanNS"] >= partition_source.INTERVAL * partition_source.SAMPLES * 10**9
+            and row["afterReleaseNS"] >= partition_source.AFTER_SECONDS * 10**9, "unverified isolated link")
+    return [row]
 
 
 def await_window(measured, observed):
@@ -241,6 +258,7 @@ def server_summary(plans, report, registry, sites=None, credits=None):
             "failures": details, "probes": probes, "offlineTests": report["offlineChecks"]["tests"],
             "optionalReplies": reply_observations.summarize(report.get("optionalReplies", []), observed),
             "awaitData": await_window(report.get("awaitData", []), observed),
+            "partitions": partition_window(report.get("partitions", []), observed),
             "recoveryCounts": pool_observations.summarize(report.get("recoveryCounts", []), observed),
             **{k: report[k] for k in expected if report.get(k)}}
 

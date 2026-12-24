@@ -24,7 +24,7 @@ from mongo80 import auth_monitor, auth_retries, external_pipes, member_discovery
 from mongo80 import balanced, balanced_logs, key_vault, lb_programs, oidc, queryable
 from mongo80 import write_path_cases
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
-from mongo80 import await_commit, shard_admission
+from mongo80 import await_commit, partition_source, shard_admission
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
 from mongo80 import driver_helpers, index_cleanup, retention, transfer_handoff, transfer_restart
 from mongo80 import api_exclusions, cursor_outage_client, forced_stepdown, initial_sync, oplog
@@ -65,7 +65,7 @@ def selected(suite, case):
     if not plans:
         raise ValueError(f"no such history {case}")
     if suite in (member_discovery.SUITE, initial_sync.SUITE, reshard_recovery.SUITE, retry_timeouts.SUITE,
-                 await_commit.SUITE):
+                 await_commit.SUITE, partition_source.SUITE):
         # Each has its own topology and initialization.
         return plans
     for model in (server_faults, server_routers):
@@ -227,6 +227,9 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
         # read. Its socket and member identity belong to the primary.
         return index == len(plan.steps) - 1 and sync_observation(plan, index)
     step = plan.steps[index - 1]
+    if plan.name == partition_source.NAME:
+        # Restore the pair and verify a new all-member write under either read outcome.
+        return "split.copied" in step.rules and same_pattern(plan, partition_source.history())
     if (index == len(plan.steps) - 1 and step.command == "update" and plan.steps[-1].command == "find"
             and plan.name.removeprefix("driver-").startswith(("write_path_address_", "write_path_null_"))):
         # A failed count leaves a final, independently addressed document
@@ -694,6 +697,8 @@ def execute(target, plans, deployment, report, adapter):
                                 continue
                         if multi:
                             deployment.verify_window(step)
+                            if plan.name == partition_source.NAME and step.member_event == "restore":
+                                report["partitions"].append(deployment.observation())
                             if plan.name == await_commit.NAME and step.start_before:
                                 report["awaitData"].append(deployment.completion())
                         if "force.release" in step.rules:
@@ -816,7 +821,8 @@ def deployment_groups(plans):
                 yield profile, [*setup, *(p for p in cases if p.name != name)]
             continue
         if profile == replica.VOTERS:
-            if (voter_target.await_selection(group) or voter_target.discovery_selection(group)
+            if (voter_target.partition_selection(group) or voter_target.await_selection(group)
+                    or voter_target.discovery_selection(group)
                     or voter_target.sync_selection(group)
                     or voter_target.recovery_selection(group) or voter_target.timeout_selection(group)):
                 yield profile, group
@@ -1040,7 +1046,7 @@ def empty_counts():
     return {"passedHistories": 0, "passedSteps": 0, "passingWitnesses": {},
             "failures": [], "sourceReviews": [], "blocked": [], "responseStreams": [],
             "interruptedCommits": [], "publishedExamples": [], "historyTimes": [], "optionalReplies": [],
-            "recoveryCounts": [], "awaitData": []}
+            "recoveryCounts": [], "awaitData": [], "partitions": []}
 
 
 def private_replacement(plan):
@@ -1141,7 +1147,8 @@ def evaluate_groups(target, binary, groups, adapter):
     witnesses = Counter()
     for result in results:
         for field in ("passedHistories", "passedSteps", "failures", "sourceReviews", "blocked", "responseStreams",
-                      "interruptedCommits", "publishedExamples", "optionalReplies", "recoveryCounts", "awaitData"):
+                      "interruptedCommits", "publishedExamples", "optionalReplies", "recoveryCounts", "awaitData",
+                      "partitions"):
             summary[field] += result[field]
         witnesses.update(result["passingWitnesses"])
     summary["passingWitnesses"] = dict(witnesses)

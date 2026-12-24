@@ -259,6 +259,13 @@
       "related": [
         "client.grid_files_status_261"
       ]
+    },
+    "split.unchanged": {
+      "kind": "release",
+      "reason": "The 8.0 manual describes a successful no-op when chaining is disabled. The partitioned release test forces the remaining path and requires catch-up. Score one read against both complete prefixes before restoring the direct path.",
+      "related": [
+        "split.copied"
+      ]
     }
   },
   "decisions": {

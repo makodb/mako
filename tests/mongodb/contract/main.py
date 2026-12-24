@@ -240,7 +240,7 @@ def command_line():
                                           "voters",
                                           "primary-catchup", "sync-chaining",
                                           "record-replication",
-                                          "await-commit",
+                                          "await-commit", "partition-source",
                                           "member-discovery", "initial-sync", "reshard-recovery", "retry-timeouts",
                                           "preset-resharding",
                                           "authenticated-retries",

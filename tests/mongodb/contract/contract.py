@@ -119,7 +119,7 @@ from mongo80 import auth_monitor, auth_retries, balanced, balanced_logs, key_vau
 from mongo80 import oidc, queryable
 from mongo80 import record_replication
 from mongo80 import await_commit, initial_sync, member_discovery, replica_options
-from mongo80 import forced_stepdown, reshard_recovery, retry_timeouts, sync_chaining
+from mongo80 import forced_stepdown, partition_source, reshard_recovery, retry_timeouts, sync_chaining
 from mongo80 import index_progress
 from mongo80 import admission, concern_options, concern_rejections, operational_options, oplog_replay
 from mongo80 import named_concerns, routed_concerns
@@ -181,7 +181,7 @@ import operator_usage
 
 
 VOTER_CONTROLS = (primary_catchup, record_replication, member_discovery, initial_sync, reshard_recovery,
-                  retry_timeouts, sync_chaining, await_commit)
+                  retry_timeouts, sync_chaining, await_commit, partition_source)
 PRIVATE_SUITES = (*(m.SUITE for m in VOTER_CONTROLS), resharding_fields.CONTROL,
                   balanced.SUITE, balanced_logs.SUITE, key_vault.SUITE, oidc.SUITE, queryable.SUITE)
 OBSERVER_SUITES = (auth_retries.SUITE, auth_monitor.SUITE, lb_programs.SUITE)
@@ -1708,7 +1708,7 @@ def validate(plans, rules, layer="wire"):
                                             "voter.maintenance_state", "voter.sync_status",
                                             "quorum.observe", "catchup.metrics", "sync.complete",
                                             "recover.local", "region.advertise", "chain.source",
-                                            "chain.advertise", "await.advanced"}.intersection(step.rules):
+                                            "chain.advertise", "await.advanced", "split.health"}.intersection(step.rules):
                             raise ValueError(f"invalid follower wait in {plan.name}")
                     elif observed_queries.WAITS.intersection(step.rules) or marked:
                         if not wait or not (marked or plan.profile == replica.SAMPLING) or not step.pending:

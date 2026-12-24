@@ -10,10 +10,12 @@ import time
 
 from mongo80 import catalog_storage, index_progress, live_quorum, primary_catchup, record_replication, replica, voters
 from mongo80 import await_commit, initial_sync, member_discovery, sync_chaining
+from mongo80 import partition_source
 from mongo80 import reshard_recovery as recovery
 from mongo80 import retry_timeouts as deadlines
 from mongo80.terms import Step, Violation, check, ok, same_pattern
 import targets
+import partition_links
 import wire
 
 
@@ -94,7 +96,18 @@ def await_selection(group):
     return True
 
 
+def partition_selection(group):
+    if not any(p.name == partition_source.NAME or any(type(s) is partition_source.Isolated for s in p.steps)
+               for p in group):
+        return False
+    if not same_pattern(list(group), [partition_source.history()]):
+        raise ValueError("unexpected partitioned source fixture")
+    return True
+
+
 def deployment(target, binary, data, group):
+    if partition_selection(group):
+        return PartitionGroup(target, binary, data)
     if await_selection(group):
         return AwaitGroup(target, binary, data)
     if timeout_selection(group):
@@ -321,6 +334,75 @@ class Group:
                 raise TimeoutError("election exclusion expired before role checks finished")
         if "voter.release" in step.rules:
             self.exclusions.pop(step.via)
+
+
+class PartitionGroup(Group):
+    """Two endpoints use fixed bridges. All contract reads go directly to owned processes."""
+
+    controlled_members = (0, 1, 2)
+
+    def __init__(self, target, binary, data):
+        if target != "mongodb":
+            raise ValueError("the isolated source selection requires private MongoDB processes")
+        super().__init__(target, binary, data)
+        self.links = partition_links.Links(self.ports)
+        self.baseline = None
+        self.samples = 0
+        self.spread = None
+        self.after = None
+        self.refusals = None
+
+    def __enter__(self):
+        self.links.__enter__()
+        self.addresses = self.links.addresses
+        return super().__enter__()
+
+    def close(self):
+        try:
+            super().close()
+        finally:
+            self.links.close()
+
+    def transition(self, step):
+        if (self.roles != {"primary": 0, "left": 1, "right": 2} or type(step) is not partition_source.Isolated
+                or not any(same_pattern(s, step) for s in partition_source.history().steps)):
+            raise ValueError("unexpected private source selection event")
+        action = step.member_event
+        if action == "disconnect":
+            self.links.disconnect()
+        elif action == "restore":
+            self.refusals = self.links.restore()
+        elif not self.links.cut:
+            raise ValueError("source selection requires the disconnected pair")
+        for i, control in enumerate(step.before, 1):
+            with wire.connect(self.ports[self.roles[control.via]]) as connection:
+                connection.settimeout(20)
+                cmd = Step((), control.request, control.expect)
+                wire.exchange(connection, i, cmd, {})
+        if step.wait_seconds:
+            start = time.monotonic_ns()
+            time.sleep(step.wait_seconds)
+            if action == "release":
+                self.after = time.monotonic_ns() - start
+
+    def verify_window(self, step):
+        super().verify_window(step)
+        self.links.verify()
+        if "split.stale" in step.rules:
+            now = time.monotonic_ns()
+            if self.baseline is None:
+                self.baseline = now
+            elif step.member_event == "sample":
+                self.samples += 1
+                self.spread = now - self.baseline
+
+    def observation(self):
+        if (self.refusals is None or self.samples != partition_source.SAMPLES
+                or self.spread < partition_source.INTERVAL * self.samples * 10**9
+                or self.after is None or self.after < partition_source.AFTER_SECONDS * 10**9):
+            raise Violation("unconfirmed private isolation window")
+        return {"history": partition_source.NAME, "samples": self.samples + 1, "spanNS": self.spread,
+                "afterReleaseNS": self.after, "fromPrimary": self.refusals[0], "toPrimary": self.refusals[1]}
 
 
 class AwaitGroup(Group):

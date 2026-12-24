@@ -1983,6 +1983,37 @@ uses another write to trigger reevaluation. This later observation
 cannot establish what happened immediately after the request.
 A malformed or inconsistent first reply stops the schedule.
 
+The [partitioned source test](mongo80/partition_source.py) uses the
+[release's disconnected pair](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/replsets/no_chaining.js)
+on three private voters. Only member 0 is electable. Keep chaining
+disabled and verify that the local override is off on every member.
+
+1. Start with a row on every member and the primary as source on
+   both secondaries. Break only the link between members 0 and 2 in
+   both directions. Both endpoints must report the peer down and
+   member 1 healthy.
+2. Write another row and verify it on member 1. Require member 2 to
+   retain its original prefix at six observations over at least ten
+   seconds. Recheck the broken link.
+3. [Pause the receiver](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/replsets/rslib.js#L42-L65),
+   write a third row and verify it on member 1. Confirm member 2
+   still has only the first row. Ask it once to follow member 1.
+4. Restart the producer and wait ten seconds. Score **one** read,
+   with no outcome-dependent retries. The release test predicts
+   three rows. The [documented no-op](https://www.mongodb.com/docs/v8.0/reference/command/replSetSyncFrom/#behavior)
+   predicts only the first. An intermediate prefix satisfies neither.
+   The elapsed intervals are test parameters.
+5. Reconfirm both directions, reconnect, verify health and write a
+   fourth row with three acknowledgments. Check the complete prefix
+   and convergence on the primary at both followers.
+
+Two fixed loopback listeners relay only to their own corresponding
+child processes. The initial test greeting identifies a member and
+cannot select an upstream host. Application commands go directly to
+the private processes. Record only the sample count, elapsed times
+and two refusal counts. Both counts must be positive. The report
+checker rejects incomplete or shortened windows.
+
 In `voter_secondary_chaining`, advance all three members without
 issuing the disabled request. Set [enableOverrideClusterChainingSetting](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/repl/repl_server_parameters.idl#L475-L484)
 at runtime on the second follower. Read the parameter on all three

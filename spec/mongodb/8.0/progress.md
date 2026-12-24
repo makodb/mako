@@ -9377,6 +9377,19 @@ document copies and rename. Collection watches closed after the
 respective terminal events. A rejected replacement preserved both
 identities, both indexes and both streams.
 
+**Forced replication over an isolated pair**
+(`9132305d489a8ad7`, 6,454 histories, 3,542 rules, 2,013 documents).
+All 2,389 offline tests passed. On three private MongoDB 8.0.38 voters
+the release schedule passed 39/39 steps. Both sides lost contact, with
+68 and 106 refused connections. Six reads over 10.012 seconds found
+only the original document. After the explicit source request and
+producer restart the single read at ten seconds found all three rows.
+The independent manual prediction failed. Both followers then
+confirmed the fourth row and the primary source after reconnection.
+The five-voter commit case passed 20/20. Healthy chaining passed
+119/119 in this run. The earlier transient source change on the healthy
+set remains a separate observation.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
