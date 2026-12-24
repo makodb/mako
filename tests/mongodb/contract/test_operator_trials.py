@@ -32,7 +32,9 @@ class ConstraintTests(unittest.TestCase):
             self.assertIn([s.command for s in raw.steps[:-3]], [["insert"], ["insert", "createIndexes"]])
             self.assertEqual(raw.steps[-2].subject, peer.steps[-2].subject)
             self.assertEqual(raw.steps[-2].subject.name, key)
-            self.assertNotEqual(raw.steps[0].request["insert"], peer.steps[0].request["command"]["insert"])
+            first_raw, first_peer = raw.steps[0].request, peer.steps[0].request
+            self.assertNotEqual((first_raw["$db"], first_raw["insert"]),
+                                (first_peer["database"], first_peer["command"]["insert"]))
             self.assertEqual(raw.steps[0].request["documents"], peer.steps[0].request["command"]["documents"])
             self.assertEqual(raw.steps[-1].command, "find")
             self.assertEqual(peer.steps[-1].command, "find")
@@ -56,7 +58,41 @@ class ConstraintTests(unittest.TestCase):
         self.assertEqual(summary["roles"]["projection"], {"cases": 12, "commandErrors": 12, "passedRaw": 12,
                                                            "passedC": 12, "passedBoth": 12, "forms": 3, "complete": 3})
         self.assertEqual(summary["rootPlacement"], ["$eq", "$exists", "$gt", "$gte", "$lt", "$lte", "$ne", "$not"])
+        self.assertEqual(summary["roles"]["pipeline"], {"cases": 113, "commandErrors": 113, "passedRaw": 113,
+                                                         "passedC": 113, "passedBoth": 113, "forms": 29, "complete": 29})
         self.assertEqual(summary["incomplete"], [])
+
+    def test_writing_stage_must_preserve_destination(self):
+        for op in ("out", "merge"):
+            raw, peer = self.pair(f"pipeline_{op}_terminal")
+            self.assertNotEqual(raw.steps[0].request["$db"], peer.steps[0].request["database"])
+            valid, bad = [s.request["pipeline"] for s in raw.steps[1:3]]
+            self.assertEqual(list(valid[-1]), ["$" + op])
+            self.assertEqual(bad[-2], valid[-1])
+            self.assertEqual(raw.steps[-1].request["find"], "destination")
+            batch = raw.steps[-1].expect.fields["cursor"].fields["firstBatch"]
+            original = raw.steps[0].request["documents"][0]
+            check(batch, [{**original, "copy": 1}], {})
+            self.assertRaises(Violation, check, batch, [{**original, "copy": 2}], {})
+            self.assertRaises(Violation, check, batch, [], {})
+
+    def test_bucket_edges_and_bucket_count_are_different_rules(self):
+        raw, _ = self.pair("pipeline_bucketAuto_count_large")
+        limit = raw.steps[-2].request["pipeline"][0]["$bucketAuto"]["buckets"]
+        self.assertIs(type(limit), Long)
+        self.assertEqual(limit, 2**31)
+        cases = {"bucket_bounds_scalar": 40200, "bucket_bounds_short": 40192,
+                 "bucket_bounds_field": 40191, "bucket_bounds_mixed": 40193,
+                 "bucket_bounds_repeat": 40194, "bucketAuto_count_zero": 40243,
+                 "bucketAuto_count_large": 40242, "bucketAuto_count_text": 40241}
+        for suffix, expected in cases.items():
+            raw, _ = self.pair("pipeline_" + suffix)
+            for code in cases.values():
+                reply = {"ok": 0, "code": code, "errmsg": "rejected"}
+                if code == expected:
+                    check(raw.steps[-2].expect, reply, {})
+                else:
+                    self.assertRaises(Violation, check, raw.steps[-2].expect, reply, {})
 
     def test_index_is_an_independent_prerequisite_on_both_paths(self):
         for label in ("query_text_nor", "query_minDistance_near", "query_nearSphere_point"):

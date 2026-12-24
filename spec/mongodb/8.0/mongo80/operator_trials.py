@@ -143,13 +143,14 @@ def monitored(plan):
 
 def programs(*, driver):
     from . import expression_constraints, expression_domains, group_constraints
-    from . import query_constraints, update_constraints, window_constraints
+    from . import query_constraints, stage_constraints, update_constraints, window_constraints
     yield from window_constraints.cases(driver=driver)
     yield from group_constraints.cases(driver=driver)
     yield from expression_constraints.cases(driver=driver)
     yield from expression_domains.cases(driver=driver)
     yield from update_constraints.cases(driver=driver)
     yield from query_constraints.cases(driver=driver)
+    yield from stage_constraints.cases(driver=driver)
 
 
 def histories():

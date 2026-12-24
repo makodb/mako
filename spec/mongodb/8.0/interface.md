@@ -5826,6 +5826,24 @@ logical clauses and regular expression flags. In [find projections](https://gith
 distinguish two positional paths from a repeated positional token,
 and a slice argument count error from a nested element predicate error.
 
+The [pipeline cases](mongo80/stage_constraints.py) distinguish stage
+arguments from expressions inside them. Check field specifications,
+replacement roots, unwinding, filtering, sorting, counting, sampling,
+window and gap stages, grouping and both kinds of buckets. Preserve
+the distinct [bucket boundary](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/pipeline/document_source_bucket_test.cpp#L280-L355)
+and [automatic count](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/pipeline/document_source_bucket_auto_test.cpp#L567-L646)
+codes. Check a dollar-prefixed field name, an embedded null byte and
+a dotted name as separate count specifications. For limit and skip
+use two ordered rows so the count-one controls return a document.
+
+Use a database aggregate for `$documents`, a self-reference for the
+recursive lookup and inline documents for ordinary lookup and union.
+Build a planar index before checking proximity options. For the
+output stages give each path its own database. The successful control
+writes a copy marker of one. A nonterminal output stage with a marker
+of two must fail without changing the destination. Read the destination
+and verify the original marker and every copied field.
+
 ### Window functions
 
 [`$setWindowFields`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/setWindowFields/)

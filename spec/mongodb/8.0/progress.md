@@ -9489,6 +9489,17 @@ separate successful index build before the control. All 630 additional
 steps passed. The combined selection passed 5,194 of 5,198 steps,
 retaining the four timezone discrepancies and every final read.
 
+**Pipeline arguments, placement and writes**
+(`4792802d1d5cb65c`, 7,985 histories, 3,625 rules, 2,070 documents).
+All 2,414 offline tests passed. Of 113 paired controls and rejections
+for 29 pipeline stages, 112 passed on both MongoDB 8.0.38 paths.
+The manual requires a positive count for `$skip`. Both raw BSON and
+libmongoc accepted zero. The zero `$limit` check got the required
+error. Retain that distinction. Across all 761 pairs, 6,110 of 6,116
+steps passed. The two skip observations and four duplicate-timezone
+observations account for the six failures. Every final read ran,
+including the checks on `$out` and `$merge` destinations.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
