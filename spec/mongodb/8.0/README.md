@@ -26,6 +26,12 @@ passing at `26542939a`. Compare the recorded digest before applying a
 verdict to a later history. The report lists failures and independent
 public checks separately.
 
+For date parsing, select `date-input` to exercise the
+[input grammar](interface.md#date-construction-parts-and-text)
+with raw commands and C cursors. The `operator-constraints` suite
+compares valid and invalid forms and checks the original rows
+after the attempted operation.
+
 ## Quick offline iteration
 
 For a focused edit run the relevant test modules by exact filename

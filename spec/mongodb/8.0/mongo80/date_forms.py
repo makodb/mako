@@ -1,8 +1,8 @@
 """Civil date construction, exact parts, formatting and a finite parse grammar."""
 
-from . import calendar as cal
+from . import calendar as cal, date_parser
 from .query import fields
-from .terms import Long, Millis, Number, require
+from .terms import Long, Millis, Number, Undefined, require
 
 
 OPS = {"$dateFromParts", "$dateToParts", "$dateFromString", "$dateToString"}
@@ -89,59 +89,78 @@ def render(local, fmt, minutes):
 def parse(text, fmt, zone, rules):
     from .expressions import ExpressionFailure
 
-    require(type(text) is str and (fmt is None or type(fmt) is str), "date text and optional format")
-    if fmt is None and len(text) == 24 and text[:5].isascii() and text[:5].isdigit() and text[5] == "-":
+    if type(text) is not str:
+        raise ExpressionFailure("date.input_type", 241)
+    if fmt is not None:
+        local, shift = date_parser.formatted(text, fmt, MONTHS, rules)
+        if fmt.endswith("Z") and text.endswith("Z"):
+            shift = 0
+    elif len(text) == 24 and text[:5].isascii() and text[:5].isdigit() and text[5] == "-":
         require(int(text[:5]) > 9999, "year beyond four digits")
         cal.parse_text("2000" + text[5:] + "Z")
         raise ExpressionFailure("date.parse")
-    if fmt is None and len(text) == 11 and text[3] == text[6] == " ":
+    elif len(text) == 11 and text[3] == text[6] == " ":
         names = [month[:3].lower() for month in MONTHS]
         require(text[:3] in names, "English abbreviated month")
         local = cal.Civil(cal.digits(text[7:], 4), names.index(text[:3]) + 1, cal.digits(text[4:6], 2)).instant()
-    elif fmt in ("%m-%d-%Y", "%d-%m-%Y"):
-        require(len(text) == 10 and text[2] == text[5] == "-", "separated date")
-        a, b = cal.digits(text[:2], 2), cal.digits(text[3:5], 2)
-        m, d = (a, b) if fmt.startswith("%m") else (b, a)
-        local = cal.Civil(cal.digits(text[6:], 4), m, d).instant()
+        shift = None
     else:
-        require(fmt in (None, "%Y-%m-%d", DEFAULT, DEFAULT + "Z"), "covered date layout")
-        if fmt is not None:
-            require(len(text) == {"%Y-%m-%d": 10, DEFAULT: 23, DEFAULT + "Z": 24}[fmt]
-                    and (len(text) == 10 or text[10] == "T") and (len(text) != 24 or text.endswith("Z")),
-                    "exact layout")
+        local, shift = date_parser.automatic(text, rules)
+    if zone is not None and shift is not None:
         if text.endswith("Z"):
-            if zone is not None:
-                # The release test fixes the code for a named regional
-                # timezone. The manual also prohibits a redundant UTC zone.
-                raise ExpressionFailure("date.double_zone", 241 if zone == "Europe/Amsterdam" else None)
-            return cal.parse_text(text)
-        require(len(text) in (10, 19, 23), "ISO date or local time")
-        local = cal.parse_text(text + ("Z" if len(text) > 10 else ""))
-    shift = 0 if zone is None else offset(zone, local.value, rules)
-    return Millis(local.value - shift * 60000)
+            # The release test fixes the code for a named regional
+            # timezone. The manual also prohibits a redundant UTC zone.
+            raise ExpressionFailure("date.double_zone", 241 if zone == "Europe/Amsterdam" else None)
+        raise ExpressionFailure("date.zone_conflict", 241)
+    if zone is not None:
+        shift = offset(zone, local.value, rules)
+    return Millis(local.value - (shift or 0) * 60000)
+
+
+def input_date(arg, evaluate, rules):
+    from .expressions import ExpressionFailure, MISSING
+
+    def nullish(item):
+        return item is None or item is MISSING or type(item) is Undefined
+
+    if type(arg) is not dict:
+        raise ExpressionFailure("date.object", 40540)
+    if set(arg) - {"dateString", "timezone", "format", "onNull", "onError"}:
+        raise ExpressionFailure("date.unknown", 40541)
+    require("dateString" in arg, "source date text expression")
+    text = evaluate(arg["dateString"])
+    if nullish(text):
+        rules.add("date.null_input")
+        return evaluate(arg.get("onNull"))
+    zone = evaluate(arg["timezone"]) if "timezone" in arg else None
+    fmt = evaluate(arg["format"]) if "format" in arg else None
+    if not nullish(fmt) and type(fmt) is not str:
+        raise ExpressionFailure("date.layout_type", 40684)
+    if type(text) is str and (("timezone" in arg and nullish(zone)) or ("format" in arg and nullish(fmt))):
+        rules.add("date.null_config")
+        return None
+    if type(text) is str:
+        require(zone is None or type(zone) is str, "explicit timezone")
+    try:
+        return parse(text, fmt, zone, rules)
+    except ExpressionFailure as error:
+        if "onError" not in arg or not (error.code == 241 or str(error) == "date.parse"):
+            raise
+        rules.add("date.input_fallback")
+        if type(fmt) is str and fmt.endswith((" %w", " %U")):
+            rules.add("date.input_week_label")
+        if str(error) == "date.parse":
+            rules.add("date.parse")
+        return evaluate(arg["onError"])
 
 
 def calculate(op, arg, evaluate, rules):
-    from .expressions import ExpressionFailure, MISSING
+    from .expressions import MISSING
 
     if op == "$dateFromParts":
         return build(arg, evaluate, rules)
     if op == "$dateFromString":
-        fields(arg, ["dateString"], ["timezone", "format", "onNull", "onError"])
-        text = evaluate(arg["dateString"])
-        if text is None or text is MISSING:
-            return evaluate(arg.get("onNull"))
-        zone = evaluate(arg["timezone"]) if "timezone" in arg else None
-        fmt = evaluate(arg["format"]) if "format" in arg else None
-        require("timezone" not in arg or type(zone) is str, "explicit timezone")
-        require("format" not in arg or type(fmt) is str, "explicit format")
-        try:
-            return parse(text, fmt, zone, rules)
-        except ExpressionFailure as err:
-            if "onError" not in arg or str(err) != "date.parse":
-                raise
-            rules.add("date.parse")
-            return evaluate(arg["onError"])
+        return input_date(arg, evaluate, rules)
     fields(arg, ["date"], ["timezone", "iso8601"] if op == "$dateToParts" else ["timezone", "format", "onNull"])
     value = evaluate(arg["date"])
     if op == "$dateToString" and (value is None or value is MISSING):

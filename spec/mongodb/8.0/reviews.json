@@ -122,6 +122,13 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "date.ordinal_public": {
+      "kind": "release",
+      "reason": "The format table begins the input day of year at 001. The 8.0.38 date parser unit test explicitly reads 302 and renders day 303. The aggregation example likewise reads 5 as January 6. Require that displacement in the release profile and evaluate one-based input separately on the same dates.",
+      "related": [
+        "date.ordinal_input"
+      ]
+    },
     "rmode.details": {
       "kind": "release",
       "reason": "The insert and update manuals list the effective concern under errInfo. The shared release IDL makes the entire object optional. The CRUD specification treats it as opaque when present. Check the stronger manual reading at both router batch sites independently of delivery and of the combined code required for several errors.",

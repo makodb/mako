@@ -9741,6 +9741,25 @@ Snappy exhaust batches passed. The public protocol permits plain
 replies and early return of control. This result does not establish
 compression of other opcodes or encrypted C frame observation.
 
+**Date input layouts and rejection boundaries**
+(`1793430b3e5cb7b1`, 8,698 histories, 3,740 rules, 2,102 documents).
+All 2,475 offline tests passed. The parser cases cover every input
+specifier in the pinned manual. The new suite passed 57/63 live
+steps. The release's zero-based ordinal examples passed. The separate
+one-based public interpretation failed. MongoDB rejected both
+`%U` and `%w` with 18536, together and in isolation. On the incomplete
+date a control without either field used the fallback. The corresponding
+C calls also disagreed for the two fields and their combination.
+No reply or data predicate was dropped.
+
+The operator suite passed 7,146/7,152 steps. Of 26 additional raw and
+C rejection pairs, only the three-digit year in a complete calendar
+date succeeded where a rejection was required. The padded control
+and both malformed year-only release examples passed. The four
+previous redundant-zone differences and four independent public
+differences remain. The older date forms suite passed 82/84 with
+the same two unsigned ObjectId issues as before.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

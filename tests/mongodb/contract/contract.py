@@ -137,7 +137,7 @@ from mongo80 import engine_options
 from mongo80 import query_analyzer
 from mongo80 import observed_queries
 from mongo80 import sample_markers
-from mongo80 import binary_cases, calendar_cases, conversion_cases, date_form_cases, date_math_cases
+from mongo80 import binary_cases, calendar_cases, conversion_cases, date_form_cases, date_input_cases, date_math_cases
 from mongo80 import bson_cases, numeric_order_cases, path_cases, project_cases, sort_cases
 from mongo80 import comparison_cases, multikey_joins, selector_cases, write_path_cases
 from mongo80 import decimal_cases, gap_cases, graph_cases, pattern_cases, quantile_cases, quantile_ranks
@@ -214,6 +214,7 @@ AGGREGATE_FAMILIES = {
     "reductions": reduction_cases,
     "date-math": date_math_cases,
     "date-forms": date_form_cases,
+    "date-input": date_input_cases,
     "calendar": calendar_cases,
     "binary": binary_cases,
     "bson-values": bson_cases,

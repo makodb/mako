@@ -117,6 +117,41 @@ def text():
         yield "$split", label, ["$s", "b"], args, reason
 
 
+def input_errors():
+    good = {"dateString": "2017-07-04", "format": "%Y-%m-%d"}
+    yield "object", good, "2017-07-04", "date.object"
+    yield "unknown", good, {**good, "extra": 1}, "date.unknown"
+    yield "value_type", good, {**good, "dateString": 5}, "date.input_type"
+    yield "format_type", good, {**good, "format": 5}, "date.layout_type"
+    yield "format_object", good, {**good, "format": {}}, "date.layout_type"
+    yield "invalid_code", good, {**good, "format": "%n", "onError": 1}, "date.invalid_code"
+    yield "trailing_percent", good, {**good, "format": "%Y-%m-%d%"}, "date.unterminated"
+
+    def trial(label, control, bad, fmt, rule="date.layout_error"):
+        return label, {"dateString": control, "format": fmt}, {"dateString": bad, "format": fmt}, rule
+
+    yield "empty_format", good, {**good, "format": ""}, "date.layout_error"
+    yield trial("digits_year", "0201-07-04", "201-07-04", "%Y-%m-%d")
+    yield "year_only", good, {"dateString": "201", "format": "%Y"}, "date.layout_error"
+    yield "year_letter", good, {"dateString": "20i7", "format": "%Y"}, "date.layout_error"
+    yield trial("trailing", "2017-07-04", "2017-07-04 extra", "%Y-%m-%d")
+    yield trial("missing", "2017-07-04", "2017-07", "%Y-%m-%d")
+    yield trial("null_byte", "12/31/2018", "12/31\0/2018", "%m/%d/%Y")
+    yield "format_null_byte", good, {**good, "format": "%Y-%m\0-%d"}, "date.layout_error"
+    yield trial("short_month", "Dec 31 2018", "Dece 31 2018", "%b %d %Y")
+    yield trial("millisecond", "2017-01-01T00:00:00.3", "2017-01-01T00:00:00.i", "%Y-%m-%dT%H:%M:%S.%L")
+    yield trial("iso_week", "2017-53", "2017-55", "%G-%V", "date.iso_error")
+    yield trial("iso_day", "2017-7", "2017-8", "%G-%u", "date.iso_error")
+    yield trial("iso_zero", "2017-1", "2017-0", "%G-%u", "date.iso_error")
+    yield trial("iso_width", "2017-1", "2017-11", "%G-%u")
+    yield trial("minutes_sign", "2017 +500", "2017 500", "%G %Z", "date.offset_error")
+    yield "mixed_calendar", good, {"dateString": "12/31/2018", "format": "%m/%d/%G"}, "date.iso_error"
+    yield "no_year", good, {"dateString": "ISO Week 52", "format": "ISO Week %V"}, "date.iso_error"
+    base = {"dateString": "4/26/1992:+0445", "format": "%m/%d/%Y:%z"}
+    yield "explicit_zone", base, {**base, "timezone": "+0500"}, "date.zone_conflict"
+    yield "text_zone", good, {"dateString": "2017-07-12T22:23:55 Europe/Amsterdam"}, "date.zone_in_text"
+
+
 def dates():
     for name in sorted(DATES | ISO | TIME):
         yield name, "string", "$when", "2018-03-20", "calendar.string"
@@ -130,6 +165,8 @@ def dates():
     parsed = {"dateString": "2017-02-08T12:10:40.787Z"}
     for label, zone in (("zone", "UTC"), ("zero", "+00:00"), ("offset", "-05"), ("named", "Europe/Amsterdam")):
         yield "$dateFromString", label, parsed, {**parsed, "timezone": zone}, "date.double_zone"
+    for label, valid, invalid, rule in input_errors():
+        yield "$dateFromString", label, valid, invalid, rule
     direct = {"date": "$when", "unit": "month", "binSize": 1}
     for label, count in (("zero", 0), ("negative", -1)):
         yield "$dateTrunc", label, direct, {**direct, "binSize": count}, "date.size"

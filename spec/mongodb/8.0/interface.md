@@ -5382,6 +5382,53 @@ null inputs use a separate fallback. Keep unmodeled layouts outside
 the grammar even when a fallback is provided. Other named zones and
 historical transitions need independent rules.
 
+The [date input grammar](mongo80/date_parser.py) treats
+[format specifiers](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/dateFromString/#format-specifiers)
+as fields separated by literal text. A pair of percent characters
+consumes one percent. Match the whole ASCII input. Use at most 96
+layout characters and 128 input characters in this model. Require
+distinct fields, an unambiguous date family and a complete clock if
+present. Match English full and three-letter month names without
+regard to case. The [release tests](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/aggregation/expressions/date_from_string.js#L17-L68)
+permit one to three fractional digits. Pad on the right to milliseconds.
+The unformatted cases include an alternate dot before the seconds,
+numeric offsets, GMT-prefixed offsets and the fixed
+[abbreviations](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/aggregation/expressions/date_from_string.js#L405-L425)
+in the release examples. For a signed offset `%z` convert hours and
+minutes to minutes. For `%Z` use the signed minute count directly.
+Subtract that displacement from the local representation.
+
+For `%G`, `%V` and `%u` use the Monday of ISO week one, a one-based
+week in 1 through 53 and a one-based weekday in 1 through 7. Start at
+week one and weekday one if omitted. For `%Y`, `%U` and `%w` measure
+weeks from the first Sunday. Week zero precedes it. The input table
+uses zero for Sunday, distinct from the output table. Include only
+tuples landing within the stated calendar year. To isolate recognition
+of each specifier, keep the date incomplete and append `%U` or `%w`
+to a calendar layout. A recognized field preserves the conversion
+fallback. A syntax error violates that prediction. Independently
+check the release test's year-only inputs `201` and `20i7` under `%Y`.
+Use a separate width test with the complete dates `0201-07-04` and
+`201-07-04`. Only the padded year satisfies the table's four digits.
+
+The [ordinal unit test](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/query/datetime/date_time_support_test.cpp#L1042-L1051)
+and [aggregation test](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/aggregation/expressions/date_from_string.js#L553-L560)
+use January 1 plus `j` days for input `%j`. The manual lists the day
+of year as 001 through 366. Limit this comparison to 001 through
+365 in both leap and ordinary years. In a separate predicate use January 1 plus
+`j - 1` days for those same documents. Require exact BSON dates in
+both comparisons. The output field retains one-based numbering.
+
+Check the [fallback ordering](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/aggregation/expressions/date_from_string_on_error.js#L29-L176)
+with field paths. A missing, null or undefined date string selects
+`onNull`, defaulting to null. A non-string number, array or object
+selects `onError` even with null option values. With string input a
+supplied nullish zone or format yields null before parsing. A missing
+`onError` path omits the projected result. Keep invalid format syntax,
+such as `%n`, distinct from a conversion failure. The fallback cannot
+catch the syntax error. Unmodeled calendar dates and formats still
+suspend prediction.
+
 ### Date arithmetic and boundaries
 
 The [arithmetic model](mongo80/date_math.py) converts a date, timestamp
