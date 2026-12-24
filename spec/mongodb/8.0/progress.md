@@ -11071,6 +11071,18 @@ passed. On a repeated client string, code 186 matched the independent
 single-use prediction. Code 14 remains the type-first prediction.
 The six later steps are now checked and passed.
 
+**R80 additions column**
+(`7e631e3130b5a565`, 11,483 histories, 4,226 rules, 2,154 documents).
+The manual gives a decade endpoint of 10.3. Score the separate
+Renard additions column beginning at 1.03 on the same 80 midpoint,
+two scaled and two precision requests per path. All 2,910 offline
+tests passed. The bucket suite matched 630 of 818 primary steps,
+the same 188 differences. Of 200 independent predictions 160 matched.
+The new interpretation accounted for 76 of 80 midpoint replies on
+each path and both partitions at each scale. The four remaining
+midpoints per path straddle the 5,800 boundary. The raw endpoint
+at step 61 was 5,750. Retain the published values and the difference.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

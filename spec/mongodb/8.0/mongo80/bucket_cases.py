@@ -5,10 +5,10 @@ from math import inf, nan
 
 from .aggregate_cases import compare_aggregate, compared_projection, published, run
 from .buckets import PREFERRED, partition
-from .client import Client
+from .client import Client, ComparedCall
 from .decimal128 import parse
-from .granularity import BINARY, GEOMETRIC, SERIES, parts
-from .terms import Bag, Long, Number, OneOf, PreferredPartition, require, same_pattern
+from .granularity import BINARY, GEOMETRIC, R80_ADDITIONS, SERIES, parts
+from .terms import Bag, Long, Number, OneOf, PreferredPartition, SourceReview, require, same_pattern
 
 
 def samples():
@@ -127,6 +127,43 @@ def partition_controls():
     ]
 
 
+def addition_rows(kind, rows, stages):
+    """Use the R80 additions column as a separate repeating series."""
+    if kind == "neighbors":
+        match, stage = stages
+        require(stage == auto(1, granularity="R80"), "one R80 interval")
+        key = match["$match"]["_id"]
+        selected, = (r for r in rows if r["_id"] == key)
+        incoming = [selected]
+    else:
+        require(kind in ("precision", "scaled") and stages in interior_paths("R80"), "ordered R80 partition")
+        incoming = sorted(rows, key=lambda r: -r["_id"])
+    n = stages[-1]["$bucketAuto"]["buckets"]
+    groups = parts([(r["v"], r) for r in incoming], n, "R80", set(), series={"R80": R80_ADDITIONS})
+    if kind == "neighbors":
+        (bounds, members), = groups
+        return [{"_id": bounds, "count": len(members)}]
+    batch = Bag([{"_id": bounds, "count": len(group), "members": [r["_id"] for r in group]}
+                 for bounds, group in groups])
+    return precision(rows, batch) if kind == "precision" else batch
+
+
+def additional(step, name, kind, rows, *, driver):
+    if name != "R80" or kind == "members":
+        return step
+    batch = addition_rows(kind, rows, step.request["pipeline"])
+    fields = step.expect.fields
+    if driver:
+        require(not same_pattern(fields["rows"], batch), "distinct C additions result")
+        other = replace(step.expect, fields={**fields, "rows": batch})
+        return ComparedCall.alongside(step, "client.bucket_additions_" + kind, other)
+    cursor = fields["cursor"]
+    require(not same_pattern(cursor.fields["firstBatch"], batch), "distinct wire additions result")
+    other = replace(cursor, fields={**cursor.fields, "firstBatch": batch})
+    reply = replace(step.expect, fields={**fields, "cursor": other})
+    return replace(step, review=SourceReview("bucket.additions_" + kind, reply))
+
+
 def control_histories(*, driver):
     for kind, name, rows, paths in partition_controls():
         label = "bucket_" + kind + "_" + name.replace("-", "_")
@@ -136,7 +173,8 @@ def control_histories(*, driver):
             for stages in paths:
                 c.aggregate(stages)
                 call = c.calls[-1]
-                c.calls[-1] = replace(call, rules=(*call.rules, "client.bucket_" + kind))
+                original = replace(call, rules=(*call.rules, "client.bucket_" + kind))
+                c.calls[-1] = additional(original, name, kind, rows, driver=True)
             c.find({}, sort={"_id": 1})
             yield c.finish()
         else:
@@ -144,7 +182,7 @@ def control_histories(*, driver):
             steps = list(h.steps)
             for i, step in enumerate(steps[1:-1], 1):
                 rules = tuple("bucket." + kind if k == "bucket.series" else k for k in step.rules)
-                steps[i] = replace(step, rules=rules)
+                steps[i] = additional(replace(step, rules=rules), name, kind, rows, driver=False)
             yield replace(h, steps=tuple(steps))
 
 
@@ -162,7 +200,8 @@ def precision_histories(*, driver):
                 call = c.calls[-1]
                 old = call.expect.fields
                 expect = replace(call.expect, fields={**old, "rows": precision(rows, old["rows"])})
-                c.calls[-1] = replace(call, rules=(*call.rules, "client.bucket_precision"), expect=expect)
+                original = replace(call, rules=(*call.rules, "client.bucket_precision"), expect=expect)
+                c.calls[-1] = additional(original, name, "precision", rows, driver=True)
             c.find({}, sort={"_id": 1})
             yield c.finish()
         else:
@@ -175,7 +214,8 @@ def precision_histories(*, driver):
                 cursor = replace(old, fields={**old.fields, "firstBatch": batch})
                 expect = replace(step.expect, fields={**step.expect.fields, "cursor": cursor})
                 rules = tuple("bucket.precision" if key == "bucket.series" else key for key in step.rules)
-                steps[i] = replace(step, rules=rules, expect=expect)
+                original = replace(step, rules=rules, expect=expect)
+                steps[i] = additional(original, name, "precision", rows, driver=False)
             yield replace(history, steps=tuple(steps))
 
 

@@ -5,7 +5,7 @@ import unittest
 
 import run
 from mongo80 import aggregation, bucket_cases as cases, stable_client
-from mongo80.terms import Bag, Number, Unsupported, check
+from mongo80.terms import Bag, Number, Unsupported, Violation, check, same_pattern
 
 
 def result(step):
@@ -57,6 +57,67 @@ class ControlTests(unittest.TestCase):
             a, b = edges[i:i + 2]
             self.assertEqual(2 * keys[i], a + b)
             check(result(step), [{"_id": {"min": a, "max": b}, "count": 1}], {})
+
+    def test_additional_column_and_its_two_decade_transitions(self):
+        extra = cases.R80_ADDITIONS
+        self.assertEqual(len(extra), 40)
+        self.assertEqual(extra[0], 103)
+        self.assertEqual(extra[-1], 975)
+        self.assertEqual(tuple(sorted((*extra, *cases.SERIES["R40"]))), cases.SERIES["R80"])
+        wire, client = self.raw[-1], self.client[-1]
+        edges = [975, *(k * 10 for k in extra), 10300]
+        for row, step, call in zip(wire.steps[0].request["documents"], wire.steps[1:-1],
+                                    client.steps[1:-1], strict=True):
+            low = max(edge for edge in edges if edge < row["v"])
+            high = min(edge for edge in edges if edge > row["v"])
+            reply = [{"_id": {"min": low, "max": high}, "count": 1}]
+            self.assertEqual(step.review.rule, "bucket.additions_neighbors")
+            self.assertEqual(call.review.rule, "client.bucket_additions_neighbors")
+            alternative = result(step.review)
+            check(alternative, reply, {})
+            self.assertTrue(same_pattern(alternative, result(call.review)))
+            original, = call.expect.fields["events"]
+            compared, = call.review.expect.fields["events"]
+            self.assertTrue(same_pattern(original["command"].fields, compared["command"].fields))
+            # The ordinary client has a separate API omission obligation.
+            self.assertEqual(original["command"].absent, compared["command"].absent + stable_client.API_KEYS)
+            self.assertEqual({**original, "command": compared["command"]}, compared)
+            with self.assertRaises(Violation):
+                check(result(step), reply, {})
+            for other in ({"min": low - 1, "max": high}, {"min": low, "max": high + 1}):
+                with self.assertRaises(Violation):
+                    check(alternative, [{"_id": other, "count": 1}], {})
+
+    def test_ordered_addition_controls_check_both_scales(self):
+        runs = (self.raw, list(cases.precision_histories(driver=False)))
+        clients = (self.client, list(stable_client.ordinary(cases.precision_histories(driver=True))))
+        for raw, driver in zip(runs, clients, strict=True):
+            changed = 0
+            for plan, client in zip(raw, driver, strict=True):
+                for wire, call in zip(plan.steps[1:-1], client.steps[1:-1], strict=True):
+                    if "neighbors" in plan.name:
+                        continue
+                    if not plan.name.endswith("_R80") or "members" in plan.name:
+                        self.assertIsNone(wire.review)
+                        continue
+                    changed += 1
+                    prediction = result(wire.review)
+                    self.assertTrue(same_pattern(prediction, result(call.review)))
+                    count = wire.request["pipeline"][-1]["$bucketAuto"]["buckets"]
+                    edges = ([243, 1030, 1850, 8250, 9250] if count == 4 else
+                             [243, 307, 1280, 1850, 4370, 8750, 9250])
+                    expected = []
+                    for low, high in zip(edges, edges[1:]):
+                        ids = [i for i, v in enumerate(cases.INTERIOR) if low <= round(1000 * v) < high]
+                        a, b = ((low * 10, high * 10) if "scaled" in plan.name else (low / 1000, high / 1000))
+                        expected.append({"_id": {"min": a, "max": b}, "members": ids[::-1], "count": len(ids)})
+                    check(prediction, expected[::-1], {})
+                    with self.assertRaises(Violation):
+                        check(result(wire), expected, {})
+                    expected[0]["members"].reverse()
+                    with self.assertRaises(Violation):
+                        check(prediction, expected, {})
+            self.assertEqual(changed, 2)
 
     def test_monitoring_and_read_only_recovery(self):
         for plan, client in zip(self.raw, self.client, strict=True):

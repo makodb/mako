@@ -7360,6 +7360,28 @@ Require one bucket with count one and exactly those two numerical
 endpoints. Score the 80 selections separately. No bucket sizing
 or absorption decision can move a member between groups here.
 
+#### R80 additions
+
+The [manual](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bucketAuto/#renard-series)
+specifies an exceptional upper limit of 10.3 for R80. The
+[Renard table](https://en.wikipedia.org/wiki/Renard_series#R10,_R20,_R40,_and_R80_series)
+displays the additional members in a column separate from R40.
+These facts give a second reading of the series name. From the
+nominal set of 80 members remove the 40 R40 members. The result
+starts at 1.03, ends at 9.75 and repeats at 10.3. For example,
+the integer 1,015 has neighbors 1,000 and 1,030 in the full series
+and 975 and 1,030 in the additions column.
+
+The [release rounding tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/pipeline/granularity_rounder_preferred_numbers_test.cpp#L62-L121)
+refer to the series selected by name. They do not enumerate its
+members. Treat the additions column as an independent prediction.
+Score it on each of the 80 original midpoint requests, the two
+scaled partitions and the two unscaled precision controls. Retain
+the same selection, order, accumulator rules and numerical tolerance.
+On the C path require the same monitored command. Preserve the
+full-series result on every request and the separate rounded-root
+checks. No disagreement authorizes accepting either result at will.
+
 An automatic partition must end the pipeline or immediately lose
 its entire `_id` to `$unset`. This keeps symbolic endpoints out of
 expression evaluation. Decimal128 preferred edges, other extreme

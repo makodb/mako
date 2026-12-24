@@ -47,6 +47,9 @@ SERIES = {**{"R" + str(n): RENARD[::80 // n] for n in (5, 10, 20, 40, 80)},
           **{"E" + str(n): E24[::24 // n] for n in (6, 12, 24)},
           **{"E" + str(n): E192[::192 // n] for n in (48, 96, 192)},
           "1-2-5": (100, 200, 500)}
+# The separate R80 additions column starts at 1.03 and wraps to
+# 10.3, the exceptional upper limit in the bucketAuto manual.
+R80_ADDITIONS = tuple(k for k in RENARD if k not in SERIES["R40"])
 BINARY = "POWERSOF2"
 
 

@@ -122,6 +122,57 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "bucket.additions_neighbors": {
+      "kind": "release",
+      "reason": "The 8.0 manual gives R80 an exceptional limit of 10.3. The additions to R40 start at 1.03 and repeat at 10.3. Test the addition column on all eighty integer midpoints.",
+      "related": [
+        "bucket.neighbors",
+        "bucket.series",
+        "bucket.root_series"
+      ]
+    },
+    "client.bucket_additions_neighbors": {
+      "kind": "driver",
+      "reason": "The C collection aggregate must preserve the marked selection and check the independent series on that cursor. Test the addition column on all eighty integer midpoints.",
+      "related": [
+        "client.bucket_neighbors",
+        "bucket.additions_neighbors"
+      ]
+    },
+    "bucket.additions_scaled": {
+      "kind": "release",
+      "reason": "The 8.0 manual gives R80 an exceptional limit of 10.3. The additions to R40 start at 1.03 and repeat at 10.3. Compare whole buckets after scaling the keys by ten thousand.",
+      "related": [
+        "bucket.scaled",
+        "bucket.series",
+        "bucket.root_series"
+      ]
+    },
+    "client.bucket_additions_scaled": {
+      "kind": "driver",
+      "reason": "The C collection aggregate must preserve the marked selection and check the independent series on that cursor. Compare whole buckets after scaling the keys by ten thousand.",
+      "related": [
+        "client.bucket_scaled",
+        "bucket.additions_scaled"
+      ]
+    },
+    "bucket.additions_precision": {
+      "kind": "release",
+      "reason": "The 8.0 manual gives R80 an exceptional limit of 10.3. The additions to R40 start at 1.03 and repeat at 10.3. Compare the unscaled partition with the same finite tolerance.",
+      "related": [
+        "bucket.precision",
+        "bucket.series",
+        "bucket.root_series"
+      ]
+    },
+    "client.bucket_additions_precision": {
+      "kind": "driver",
+      "reason": "The C collection aggregate must preserve the marked selection and check the independent series on that cursor. Compare the unscaled partition with the same finite tolerance.",
+      "related": [
+        "client.bucket_precision",
+        "bucket.additions_precision"
+      ]
+    },
     "greeting.repeat_once": {
       "kind": "release",
       "reason": "The release rejects an incomplete client on an initialized socket as an attempted mutation. Test the same precedence for a string, independently of the document type check.",
