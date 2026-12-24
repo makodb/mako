@@ -951,7 +951,7 @@ def validate(plans, rules, layer="wire"):
         names.add(plan.name)
         if (plan.name.removeprefix("driver-").startswith(operator_trials.PREFIX)
                 or any(isinstance(s, (operator_trials.Rejection, operator_trials.RejectedCall))
-                       or any(k.startswith("limits.") or k == operator_trials.CLIENT
+                       or any(k.startswith("limits.") or k in (operator_trials.CLIENT, operator_trials.DIRECT)
                               or k in operator_trials.CLIENT_RULES.values()
                               for k in s.rules)
                        for s in plan.steps)):
@@ -2235,8 +2235,6 @@ def _suites():
     collation_reopen = collation_cases.recovery()
     catalog.extend(collated)
     plans = histories() + find_wire + catalog + bulk + aggregate + stable + concern + diagnostic + rs + runtime
-    constraints = list(operator_trials.histories())
-    plans.extend(constraints)
     collision, = sources.rows("merge_collision")
     collision_wire = write_responses.wire(collision)
     plans.append(collision_wire)
@@ -2281,6 +2279,10 @@ def _suites():
     routed = [*routing.standalone(), routing.bootstrap(), *routing.histories()]
     placement = list(placement_cases.histories())
     plans.extend(routed)
+    constraints = list(operator_trials.histories())
+    plans.extend(constraints)
+    rs.extend(h for h in constraints if h.profile == "replica")
+    routed.extend(h for h in constraints if h.profile == replica.ROUTER)
     plans.extend(explicit_samples)
     plans.extend(sample_edges)
     router_transactions = list(routed_txn.histories())
@@ -3003,6 +3005,7 @@ def _suites():
     clients.extend(join_clients)
     route_clients = list(stable_client.ordinary(routing.clients()))
     clients.extend(route_clients)
+    route_clients.extend(c for c in constraint_clients if c.profile == replica.ROUTER)
     router_transaction_clients = list(routed_txn.clients())
     clients.extend(router_transaction_clients)
     paired_router_clients = list(routed_txn.clients(True))

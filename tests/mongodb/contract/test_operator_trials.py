@@ -3,7 +3,7 @@ import unittest
 
 import contract
 from mongo80 import operator_trials as trials
-from mongo80.terms import Long, Unsupported, Violation, check
+from mongo80.terms import Long, Millis, Unsupported, Violation, check
 import operator_usage
 import run
 
@@ -28,6 +28,7 @@ class ConstraintTests(unittest.TestCase):
         self.assertEqual(self.bson.keys(), self.driver.keys())
         for key, raw in self.bson.items():
             peer = self.driver[key]
+            self.assertEqual(raw.profile, peer.profile)
             self.assertEqual([s.command for s in raw.steps], [s.command for s in peer.steps])
             self.assertIn([s.command for s in raw.steps[:-3]], [["insert"], ["insert", "createIndexes"]])
             self.assertEqual(raw.steps[-2].subject, peer.steps[-2].subject)
@@ -58,9 +59,66 @@ class ConstraintTests(unittest.TestCase):
         self.assertEqual(summary["roles"]["projection"], {"cases": 12, "commandErrors": 12, "passedRaw": 12,
                                                            "passedC": 12, "passedBoth": 12, "forms": 3, "complete": 3})
         self.assertEqual(summary["rootPlacement"], ["$eq", "$exists", "$gt", "$gte", "$lt", "$lte", "$ne", "$not"])
-        self.assertEqual(summary["roles"]["pipeline"], {"cases": 113, "commandErrors": 113, "passedRaw": 113,
-                                                         "passedC": 113, "passedBoth": 113, "forms": 29, "complete": 29})
+        self.assertEqual(summary["roles"]["pipeline"], {"cases": 142, "commandErrors": 142, "passedRaw": 142,
+                                                         "passedC": 142, "passedBoth": 142, "forms": 40, "complete": 40})
         self.assertEqual(summary["incomplete"], [])
+
+    def test_standalone_statistics_have_no_shard_and_a_bson_clock(self):
+        examples = {"collStats": {"ns": None, "count": Long(1), "localTime": Millis(100)},
+                    "indexStats": {"name": "_id_", "key": {"_id": 1},
+                                   "accesses": {"ops": Long(0), "since": Millis(101)}}}
+        for op, fields in examples.items():
+            raw, _ = self.pair(f"pipeline_{op}_position")
+            command = raw.steps[1].request
+            batch = raw.steps[1].expect.fields["cursor"].fields["firstBatch"]
+            row = {**fields, "host": "db.example:27017"}
+            if op == "collStats":
+                row["ns"] = command["$db"] + "." + command["aggregate"]
+                wrong = [{"count": 0}, {"localTime": 100}, {"ns": "contract.other"}]
+            else:
+                wrong = [{"name": "other"}, {"accesses": {"ops": -1, "since": Millis(101)}},
+                         {"accesses": {"ops": 0, "since": Long(101)}}]
+            check(batch, [row], {})
+            for patch in [*wrong, {"shard": "shard0"}, {"host": ""}]:
+                self.assertRaises(Violation, check, batch, [{**row, **patch}], {})
+
+    def test_active_operation_is_tagged_on_each_path(self):
+        raw, client = self.pair("pipeline_currentOp_database")
+        batch = raw.steps[1].expect.fields["cursor"].fields["firstBatch"]
+        tag = raw.steps[1].request["comment"]
+        other = client.steps[1].request["command"]["comment"]
+        self.assertNotEqual(tag, other)
+        row = {"op": "command", "active": True, "command": {"comment": tag}}
+        check(batch, [row], {})
+        for wrong in ([], [row, row], [{**row, "active": False}], [{**row, "command": {"comment": other}}]):
+            self.assertRaises(Violation, check, batch, wrong, {})
+
+    def test_primary_preferred_is_emitted_only_for_a_direct_member(self):
+        for case in ("listSessions_user", "currentOp_position", "shardedDataDistribution_database"):
+            raw, client = self.pair("pipeline_" + case)
+            for step, call in zip(raw.steps, client.steps):
+                command = call.request["command"]
+                self.assertNotIn("$readPreference", step.request)
+                self.assertNotIn("$readPreference", command)
+                pattern = call.expect.fields["events"][0]["command"]
+                preferred = {**command, "$readPreference": {"mode": "primaryPreferred"}}
+                if client.profile == "replica":
+                    check(pattern, preferred, {})
+                    self.assertRaises(Violation, check, pattern, command, {})
+                else:
+                    check(pattern, command, {})
+                    self.assertRaises(Violation, check, pattern, preferred, {})
+                for invalid in ("primary", "secondaryPreferred", "nearest"):
+                    bad = {**command, "$readPreference": {"mode": invalid}}
+                    self.assertRaises(Violation, check, pattern, bad, {})
+
+    def test_no_credit_for_changing_operator_deployment(self):
+        for case, expected in (("listSessions_user", "replica"), ("shardedDataDistribution_database", "router")):
+            for plan, layer in zip(self.pair("pipeline_" + case), ("wire", "client")):
+                self.assertEqual(plan.profile, expected)
+                wrong = replace(plan, profile="standalone")
+                with self.assertRaisesRegex(ValueError, "invalid operator constraint history"):
+                    contract.validate([wrong], contract.rulebook(), layer)
 
     def test_writing_stage_must_preserve_destination(self):
         for op in ("out", "merge"):

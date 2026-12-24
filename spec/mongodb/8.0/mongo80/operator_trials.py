@@ -11,6 +11,7 @@ SUITE = "operator-constraints"
 PREFIX = "constraint_"
 WIRE = ("wire.frame", "wire.body")
 CLIENT = "client.constraint"
+DIRECT = "client.constraint_direct"
 CLIENT_RULES = {"update": "client.constraint_item", "createIndexes": "client.constraint_index"}
 
 
@@ -113,11 +114,19 @@ def monitored(plan):
         cmd = dict(step.request)
         db = cmd.pop("$db")
         req = {"api": "mongoc_database_command_simple", "database": db, "command": cmd}
-        absent = tuple(k for k in ("readConcern", "$readPreference", "writeConcern") if k not in cmd)
-        started = {"name": step.command, "database": db, "command": Contains(cmd, absent)}
+        # The raw database API does not use write mode for an insert.
+        # Direct replica connections apply the Single topology OP_MSG rule.
+        emitted = cmd
+        extra = ()
+        if plan.profile == "replica":
+            require("$readPreference" not in cmd, "default primary preference")
+            emitted = {**cmd, "$readPreference": {"mode": "primaryPreferred"}}
+            extra = (DIRECT,)
+        absent = tuple(k for k in ("readConcern", "$readPreference", "writeConcern") if k not in emitted)
+        started = {"name": step.command, "database": db, "command": Contains(emitted, absent)}
         fields = {"events": [started], "success": True, "reply": step.expect}
         rule = CLIENT_RULES.get(step.command, CLIENT)
-        args = (("client.monitor", rule), step.command, req)
+        args = (("client.monitor", rule, *extra), step.command, req)
         if type(step) is Rejection and "writeErrors" in step.expect.fields:
             # The simple command API reports envelope success. Its reply
             # retains the failed item and the zero write counts.
@@ -138,11 +147,11 @@ def monitored(plan):
             calls.append(RejectedCall(*args, Contains(fields), subject=step.subject))
         else:
             calls.append(Call(*args, Contains(fields, ("error",))))
-    return ClientHistory("driver-" + plan.name, tuple(calls))
+    return ClientHistory("driver-" + plan.name, tuple(calls), profile=plan.profile)
 
 
 def programs(*, driver):
-    from . import expression_constraints, expression_domains, group_constraints
+    from . import diagnostic_constraints, expression_constraints, expression_domains, group_constraints
     from . import query_constraints, stage_constraints, update_constraints, window_constraints
     yield from window_constraints.cases(driver=driver)
     yield from group_constraints.cases(driver=driver)
@@ -151,6 +160,7 @@ def programs(*, driver):
     yield from update_constraints.cases(driver=driver)
     yield from query_constraints.cases(driver=driver)
     yield from stage_constraints.cases(driver=driver)
+    yield from diagnostic_constraints.cases(driver=driver)
 
 
 def histories():

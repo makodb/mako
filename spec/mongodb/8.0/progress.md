@@ -9500,6 +9500,18 @@ steps passed. The two skip observations and four duplicate-timezone
 observations account for the six failures. Every final read ran,
 including the checks on `$out` and `$merge` destinations.
 
+**Diagnostic stages across three deployments**
+(`4c94324cf8e94915`, 8,043 histories, 3,641 rules, 2,074 documents).
+All 2,418 offline tests passed. The initial direct-member driver
+cases incorrectly prohibited a read preference. The Single topology
+rule and the raw mode in libmongoc require primaryPreferred in the
+emitted command. Correct that predicate on direct replica connections
+only. Verify omission from the API input and the other two deployments.
+All 29 diagnostic pairs for 11 stages then passed. The full selection
+passed 6,354 of 6,360 steps, with just the known timezone and skip
+differences. This includes 244 new steps for commands and topology
+initialization. No step was left unchecked.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

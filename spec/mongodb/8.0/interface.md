@@ -5844,6 +5844,30 @@ writes a copy marker of one. A nonterminal output stage with a marker
 of two must fail without changing the destination. Read the destination
 and verify the original marker and every copied field.
 
+The [diagnostic cases](mongo80/diagnostic_constraints.py) use the same
+deployment type on both paths. On a [direct replica connection](https://specifications.readthedocs.io/en/latest/server-selection/server-selection/#topology-type-single)
+the [raw command mode](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-database.c#L190-L207)
+does not set the write bit, even for an insert. For a default primary
+preference require the [OP_MSG command builder](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-cmd.c#L765-L799)
+to add `$readPreference` with mode `primaryPreferred`. Keep the field
+out of the caller's arguments. The standalone and default router
+events omit the field.
+
+On a standalone inspect one collection
+or its primary index, excluding shard metadata and requiring BSON dates.
+Match an active [current operation](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/currentOp/)
+by the unique comment of the command under test. For query statistics
+isolate the command and namespace. No find has occurred there yet.
+This check assumes the release stage is available on the test host.
+
+Use a replica set for the catalog, settings, sampled queries and two
+session listings. The local listing reads memory, the stored listing
+reads `config.system.sessions`. Filter both by an unused UUID and
+check the [shared request grammar](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/pipeline/document_source_list_sessions.idl#L39-L64)
+on each path. On the router require an empty distribution for the
+fresh unsharded namespace. Empty controls apply to those selectors
+only. Other sessions, settings or operations may exist.
+
 ### Window functions
 
 [`$setWindowFields`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/setWindowFields/)
