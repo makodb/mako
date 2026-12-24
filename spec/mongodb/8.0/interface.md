@@ -9751,6 +9751,21 @@ put a requested collation in `opts` of
 `mongoc_collection_read_command_with_opts`. Require the same document
 on the started command and its absence for an inherited comparison.
 
+#### Bulk and legacy write types
+
+The [write controls](mongo80/declared_writes.py) use two documents,
+one malformed command, a sorted read, the typed command and another
+sorted read. Require a command error without a cursor or individual
+write errors, followed by both unchanged documents. Check both reads
+on the wire and through the monitored C database command.
+
+For inline bulk commands check both arrays, the cursor, a descending
+sort that selects the second document and an upsert for a missing
+identifier. Match the per-operation result and aggregate counts.
+For the inherited delete flag require exactly one deletion. For
+the two findAndModify batch settings require the original value,
+the modification metadata and the exact increment after the write.
+
 #### Transaction field types
 
 Use the [raw router histories](mongo80/declared_transactions.py)

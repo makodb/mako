@@ -10746,6 +10746,14 @@ positions remained unchecked. Review implicit abort semantics
 against the driver specification and release tests before
 claiming an outcome for invalid recovery tokens.
 
+**Write declaration types**
+(`1ad58c356725f851`, 11,280 histories, 4,149 rules, 2,152 documents).
+All 2,832 offline tests and 80/80 MongoDB steps passed. Confirm
+both initial records after rejecting one malformed bulk field,
+a deletion flag or a findAndModify batch field. Check the chosen
+record, upsert identifier or removed record after the typed write
+on the wire and through the C database command.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

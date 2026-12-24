@@ -38,6 +38,8 @@ for offline checks of the same revision boundaries. The
 checks two-router refresh, config and data shard addressing and
 the raw and C driver rejection cases.
 
+Use `--suite declaration-writes` for [bulk arrays and legacy write fields](interface.md#bulk-and-legacy-write-types).
+
 Use `--suite declaration-transactions` for [transaction start and recovery token types](interface.md#transaction-field-types).
 
 Use `--suite declaration-metadata` for [shared read fields, clocks and cursor terms](interface.md#shared-read-field-types).
