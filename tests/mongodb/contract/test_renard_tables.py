@@ -17,7 +17,14 @@ class DatedRenardTables(unittest.TestCase):
         return f'<script>{{"wgRevisionId":{revision}}}</script><table>{header}{rows}</table>'
 
     def test_reject_wrong_revision_missing_or_reordered_members(self):
-        first, last = renard_tables.TABLES
+        earliest, first, last = renard_tables.TABLES
+        self.assertEqual(renard_tables.TABLES[earliest], renard_tables.TABLES[first])
+        self.assertIn("Preferred_number&oldid=721221223", renard_tables.source(earliest))
+        self.assertIn("Renard_series&oldid=1240794561", renard_tables.source(first))
+        with self.assertRaises(ValueError):
+            renard_tables.source(0)
+        with self.assertRaisesRegex(ValueError, "column mismatch"):
+            renard_tables.verify(earliest, self.page(earliest).replace("3.35", "3.34"))
         old = self.page(first)
         for rev, (_, digest) in renard_tables.TABLES.items():
             self.assertEqual(renard_tables.verify(rev, self.page(rev)), digest)

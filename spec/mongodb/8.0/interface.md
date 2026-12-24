@@ -7443,6 +7443,10 @@ retain two dated interpretations of the additional column. The
 gives 5.75 at the 31st position. The
 [December 2026 revision](https://en.wikipedia.org/w/index.php?title=Renard_series&oldid=1390497805)
 gives 5.80. The other 39 additions and all 40 R40 values agree.
+The [May 2016 table](https://en.wikipedia.org/w/index.php?title=Preferred_number&oldid=721221223)
+on the page linked directly by the manual agrees with the August
+2024 table on all 80 entries. All three editions include 3.35
+between 3.15 and 3.55 in R40.
 The manual does not choose a revision. The earlier table is a
 historical interpretation of an external reference. It does not
 establish the current ISO standard or its use in MongoDB.
@@ -7458,8 +7462,8 @@ upper neighbors, exactly one member with the selected identifier
 and unit count. Read the complete source after each group.
 
 The [table verifier](../../../tests/mongodb/contract/renard_tables.py)
-checks both revision identifiers and all 160 entries. It checks a
-digest of each ordered additions column in integer hundredths.
+checks the three revision identifiers and all 240 entries. It checks
+digests of both ordered columns in integer hundredths.
 To repeat this optional check with network access, run
 
 ```sh
@@ -7472,7 +7476,7 @@ file for this command.
 
 #### R40 neighbor controls
 
-The R40 columns in both dated tables agree. Use these forty
+The R40 columns in all three dated tables agree. Use these forty
 members at integer scale to isolate the intervals from any
 decision about the number of buckets or their membership.
 Check the integer directly below each member, the member itself
@@ -8546,6 +8550,29 @@ rows and drained destruction have no callbacks. For a
 check both callbacks including the killed id and the three empty
 result arrays. Read every original row afterwards. These controls give
 no evidence of the pool count during a failing getMore.
+
+#### Connection loss and cursor cleanup
+
+Use the [three public C driver failure inputs](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/load_balancers/cursors.json#L379-L817)
+in separate C schedules. Route the load balanced listener to one
+private router. Arm and disable failCommand on the same client outside
+the callback window. Require one activation even if the command errors.
+
+* For a network error during getMore, require false from next, no
+  document, a failed command callback and a local error. Destroy the
+  cursor without a kill or a reconnect for cleanup.
+* Drop the connection during killCursors after reading one row.
+  The destructor has no result. Inspect its failed command callback.
+* Return code 7 for getMore. Require the server code and message in
+  both error accessors, no row and a local error. Release the live
+  cursor on the original connection. Check the killed identifier.
+
+On the final ordered read require the original logical server and
+service. Require a new positive server connection id after either
+socket loss and the original one after a command rejection. Keep the
+check of the read and the activation counter independent of the
+comparison on the failed command. A complete native batch is required
+before any such later observation can be scored.
 
 ### Initial monitor recovery
 

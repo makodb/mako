@@ -135,7 +135,8 @@ TOPICS = (
     ("Authentication error on checkout", "client.fault_auth_checkout"),
     ("Cursor checkout behind the load balancer", "client.fault_lb_cursor"),
     ("C cursor connection behind the load balancer",
-     "client.balance_cursor client.balance_destroy client.balance_buffer"),
+     "client.balance_cursor client.balance_destroy client.balance_buffer client.balance_control "
+     "client.balance_dropped client.balance_rejected client.balance_release client.balance_reconnect"),
     ("Load-balanced service generation", "client.fault_lb_generation"),
     ("Primary source with chaining disabled", "chain.ignored chain.recheck"),
     ("Connection string parsing", "client.uri_exception_canonical client.uri_exception_negative "

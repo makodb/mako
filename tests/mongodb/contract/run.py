@@ -279,6 +279,12 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
     if "shared.seconds" in step.rules:
         from mongo80 import request_metadata
         return index > 1 and any(same_pattern(plan, p) for p in request_metadata.wire_staleness())
+    if plan.profile == replica.BALANCED and type(plan) is ClientHistory:
+        # A complete driver batch is already available. The failed
+        # command, cursor teardown and readback feed no later requests.
+        from mongo80 import balanced_cursor_faults as faults
+        independent = {faults.DROP, faults.REJECT, faults.RELEASE, faults.RECOVER, "client.balance_destroy"}
+        return (bool(independent.intersection(step.rules)) and faults.registered(plan))
     if plan.name == "greeting_typed_repeats":
         # The first hello binds the connection. All subsequent commands
         # have their complete input and create no new bindings.
@@ -735,7 +741,8 @@ def execute(target, plans, deployment, report, adapter):
                 if plan.profile in server_routers.PAIRS:
                     port = deployment.router_ports
                 if plan.profile == replica.BALANCED:
-                    port = deployment.balanced["multiple"]
+                    from mongo80 import balanced_cursor_faults as faults
+                    port = deployment.balanced["single" if faults.registered(plan) else "multiple"]
                 if type(plan) is descriptions.View:
                     env[descriptions.ADDRESS.name] = f"127.0.0.1:{port}"
                 native = adapter.driver if isinstance(adapter, Adapters) else adapter

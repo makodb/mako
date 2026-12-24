@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from . import balanced_cursors, command_logs as log, replica, selection_logs as select
+from . import balanced_cursor_faults, balanced_cursors, command_logs as log, replica, selection_logs as select
 from . import topology_events as events, topology_logs as journal
 from .terms import Bind, HexObjectId, Kind, Ref, require
 
@@ -88,4 +88,4 @@ def published():
 
 
 def histories():
-    return [*published(), *balanced_cursors.histories()]
+    return [*published(), *balanced_cursors.histories(), *balanced_cursor_faults.histories()]

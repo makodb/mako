@@ -433,10 +433,10 @@ def validate_rules(data, commands, files, reviews, *, limits=None, docs=None, dr
             admitted = names | {prepared.SETUP}
         if native:
             admitted = names.union([fail_points.CONFIGURE])
-        if key == "client.vault_control":
+        if key in ("client.vault_control", "client.balance_control"):
             if (rule["layer"] != "client" or rule["commands"] != [fail_points.CONFIGURE]
                     or not any(ref.startswith(sources.FAIL_COMMAND + "#") for ref in rule["evidence"])):
-                raise ValueError("unregistered key vault test control")
+                raise ValueError("unregistered private test control")
             admitted = {fail_points.CONFIGURE}
         if (key in rules or not re.fullmatch(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*", key)
                 or rule["layer"] not in ("server", "wire", "client")

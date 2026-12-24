@@ -2262,6 +2262,12 @@ points of early destruction. The [identity checks](interface.md#load-balanced-c-
 apply to the service, the server connection and the cursor.
 Pool checkout assertions stay on the separate observer.
 
+Three further [failure controls](mongo80/balanced_cursor_faults.py)
+exercise the C cursor against a single backing router. Check the
+one-shot activation counter, public errors and connection identity
+across a dropped getMore, a dropped killCursors and a rejected getMore.
+Each runs in a separate temporary deployment.
+
 ## Explicit encryption
 
 Use MongoDB Community with the [public C driver](https://www.mongodb.com/docs/languages/c/c-driver/current/security/in-use-encryption/)

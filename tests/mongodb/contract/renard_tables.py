@@ -1,4 +1,4 @@
-"""Verify the two dated number tables referenced by the bucketAuto histories.
+"""Verify three dated number tables referenced by the bucketAuto histories.
 
 Optional online audit of the external mathematical convention. The
 server and driver declarations use their usual offline source manifest.
@@ -12,7 +12,10 @@ from urllib.request import Request, urlopen
 from mongo80 import renard_cases as cases
 
 
+EARLIEST = 721221223
+R40_DIGEST = "88a448fee1dbea93d7b78a850d7ac36a45e69106a2dd1b0f0e42a8acf9c35ff6"
 TABLES = {
+    EARLIEST: (cases.AUGUST_2024, "91242deb7a615523acace66d9b66e69675abaf86e1db08619526fa46ebb90213"),
     1240794561: (cases.AUGUST_2024, "91242deb7a615523acace66d9b66e69675abaf86e1db08619526fa46ebb90213"),
     1390497805: (cases.DECEMBER_2026, "44dc28efc291aecc3b7cccffb9ea6ddbcaa8a194772c3b1ce51a715232d7ef00"),
 }
@@ -63,14 +66,20 @@ def verify(revision, html):
         if len(cells) != 40 or not all(re.fullmatch(r"[1-9]\.\d{2}", cell) for cell in cells):
             raise ValueError("incomplete decimal column")
         values = tuple(int(cell.replace(".", "")) for cell in cells)
-        if values != target or (col == -1 and fingerprint(values) != digest):
+        if values != target or fingerprint(values) != (digest if col == -1 else R40_DIGEST):
             raise ValueError("column mismatch")
     return digest
 
 
+def source(revision):
+    if type(revision) is not int or revision not in TABLES:
+        raise ValueError("unregistered revision")
+    name = "Preferred_number" if revision == EARLIEST else "Renard_series"
+    return f"https://en.wikipedia.org/w/index.php?title={name}&oldid={revision}"
+
+
 if __name__ == "__main__":
     for revision in TABLES:
-        url = "https://en.wikipedia.org/w/index.php?title=Renard_series&oldid=" + str(revision)
-        request = Request(url, headers={"User-Agent": "MongoDBInterfaceTableAudit/1.0 (github.com/makodb/mako)"})
+        request = Request(source(revision), headers={"User-Agent": "MongoDBInterfaceTableAudit/1.0 (github.com/makodb/mako)"})
         with urlopen(request, timeout=30) as page:
             print(revision, verify(revision, page.read().decode("utf-8")))

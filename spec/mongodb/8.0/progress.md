@@ -11288,6 +11288,17 @@ No connection pool count is inferred from C command callbacks.
 **Argument and encrypted field audit at `7e5c03f0e6`**
 The [57-selection report](validation/README.md#command-arguments-and-encrypted-fields) accounts for all 112,299 MongoDB steps, all 683 private C programs and 947 independent comparisons. There were 424 primary step failures. All 64 new differences match a separate source interpretation. All 4,280 rules have at least one scheduled witness.
 
+**Socket loss, server refusal and cursor cleanup**
+(`82953c5f41ef05db`, 11,972 histories, 4,308 rules, 2,162 documents).
+Three C programs use the published faults on an isolated service.
+A lost getMore cannot issue a kill on a new connection. A rejected
+getMore with code 7 keeps the original connection through the kill.
+Both socket drops require new server connection IDs for the final read.
+All three activation counters increased by one. The combined selection
+passed all 451 steps and 2,960 offline tests. The external number table
+check now verifies 240 entries in three revisions, including the
+Preferred_number page as it appeared in May 2016.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

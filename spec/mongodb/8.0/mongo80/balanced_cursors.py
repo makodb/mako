@@ -28,10 +28,10 @@ def pinned(call, *, first=False):
     return replace(call, rules=(*rules, PIN))
 
 
-def command(call, operation, response, index=0):
+def command(call, operation, response, index=0, *, failure=None):
     call = stable_client.annotate(call, None)
     sent, = call.expect.fields["events"]
-    callbacks = apm.pair(sent, operation, response, None, index)
+    callbacks = apm.pair(sent, operation, response, failure, index)
     fields = {"callbacks": callbacks, **call.expect.fields}
     return pinned(replace(call, rules=(*call.rules, "client.apm_pair"), request={**call.request, "observeApm": True},
                           expect=replace(call.expect, fields=fields)))
