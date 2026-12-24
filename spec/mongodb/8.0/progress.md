@@ -11324,6 +11324,18 @@ values. The remaining seven differences were pre-epoch shifts.
 All positions received verdicts. The unsigned driver requirement
 and signed server reading remain distinct.
 
+**Arithmetic projections on keyed lookups**
+(`bc177f6a492ea9d7`, 12,068 histories, 4,322 rules, 2,166 documents).
+All 2,973 offline tests passed. The new projection controls gave
+267/405 steps. All 75 forced classic plans passed. With
+`trySbeEngine`, none of the 75 explanations established a slot
+plan for the keyed projection. No result here certifies slot-based
+arithmetic. The forced, permissive and default C selections each
+had five differences on signed rounding overflow, four on decimal
+infinity and twelve error code differences for a remainder with
+decimal promotion. All settings and final reads passed. Every
+position has a verdict.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -296,6 +296,9 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
     if {declared_shared.METADATA, declared_shared.VERSION, declared_shared.PARTICIPANT}.intersection(step.rules):
         return declared_shared.independent(plan, index)
     base = plan.name.removeprefix("aggregate-").removeprefix("driver-")
+    if base.startswith("arithmetic_plan_"):
+        from mongo80 import arithmetic_plans
+        return arithmetic_plans.independent(plan, index)
     if getattr(getattr(step, "review", None), "rule", None) in ("calendar.signed_seconds", "client.oid_signed_seconds"):
         from mongo80 import objectid_seconds
         return objectid_seconds.independent(plan, index)

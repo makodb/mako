@@ -6827,6 +6827,31 @@ decimal scaling. Check the resulting rounded double exactly.
 Unrounded accuracy on general inputs, signed zero, Decimal128,
 overflow and branch cuts remain open.
 
+#### Arithmetic projections by engine
+
+The [projection controls](mongo80/arithmetic_plans.py) store each operand
+and select one document by its key. Test rounding on both sides of
+the int32 limits and near ties at the tens place. Check seven negative
+places, overflow to int64 and a long carrying the lower int32 limit.
+Check ceiling and floor separately on signed decimal and double
+infinities, finite values and NaN. The [decimal tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/platform/decimal128_test.cpp#L1345-L1363)
+preserve special values under each rounding mode. Applying that
+result to both projection operators is an inference. For remainder
+use the product of four dividend types and six signed or scaled
+zero representations. Verify a nonzero divisor for each type.
+
+Use a private deployment per family and setting. Read back the
+setting and require [query planner evidence](https://www.mongodb.com/docs/v8.0/reference/explain-results/)
+for each exact projection. A classic winning plan has a stage
+and no slot-based plan. For the slot-based control require a query
+plan stage and a nonempty slot plan description. Require the complete
+pipeline to have been optimized into the query. A fallback does
+not establish a slot-based control. The plan check describes the
+explanation and cannot prove the next call took the same path.
+Run the separate C command checks on the default settings. For each
+zero divisor compare the server reply and driver error using a new
+binding. Verify ordered collection contents after each family.
+
 ### Numeric reductions
 
 The [reduction rules](mongo80/reductions.py) use a single array's
