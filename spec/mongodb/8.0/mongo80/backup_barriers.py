@@ -5,6 +5,7 @@ from dataclasses import replace
 from . import locks, owner_indexes, owners, partitions, prepared, replica, routing, secure
 from .client import ClientHistory
 from .model import Model
+from .option_pairs import monitored, rejection
 from .terms import Contains, Long, Number, ShardResult, ShardResults, fail, ok, require
 
 SUITE = "backup-barriers"
@@ -12,6 +13,8 @@ FIELD = "fsyncLockAcquisitionTimeoutMillis"
 SYNTAX = "fsyncLockAcquisitionTimeout"
 PREFIX = "prepared_fsync_"
 PROBES = (FIELD, SYNTAX)
+WAIT = {FIELD: "backup.wait", SYNTAX: "backup.syntax_wait"}
+TYPED = ("lock", FIELD, "$all", "$ownOps")
 
 
 def name(option, wide):
@@ -60,7 +63,32 @@ def invalid_case(option):
     return b.finish()
 
 
+def option_control(path):
+    """A malformed acquisition is terminal, even on the private driver deployment."""
+    require(path in TYPED, "one documented backup or current operation field")
+    barrier = locks.Barrier("option_" + path.removeprefix("$"))
+    steps = barrier.model.steps
+    if path in ("lock", FIELD):
+        barrier.status()
+        barrier.acquire(timed=path == FIELD)
+        control = steps[-1]
+        barrier.status()
+        barrier.release()
+        barrier.status()
+    else:
+        # The all-operations control has no filter whose precedence could
+        # affect the result. The own-operations control selects an idle ns.
+        controls = {p.name: p for p in locks.histories()}
+        control = (controls["locks_all"].steps[0] if path == "$all"
+                   else controls["locks_filters"].steps[1])
+        steps.append(control)
+    steps.append(rejection(routing.WIRE, control.request, path, "backup.option_type"))
+    return barrier.finish()
+
+
 def clients():
+    for path in TYPED:
+        yield monitored(option_control(path), "client.backup_option")
     for option in PROBES:
         for wide in False, True:
             a = secure.Access()
@@ -74,8 +102,9 @@ def clients():
             yield ClientHistory("driver-locks_" + name(option, wide), tuple(a.calls))
 
 
-def limited():
-    return {"fsync": 1, "lock": True, FIELD: 250}
+def limited(option=FIELD):
+    require(option in PROBES, "declared acquisition timeout field")
+    return {"fsync": 1, "lock": True, option: 250}
 
 
 def abort_local():
@@ -84,11 +113,12 @@ def abort_local():
     return replace(abort, request={**abort.request, "writeConcern": {"w": 1}})
 
 
-def deadline():
+def deadline(option=FIELD):
     """Terminal check. The adapter aborts the private fixture even after a missed deadline."""
-    db = PREFIX + "deadline"
+    stmt = limited(option)
+    db = PREFIX + ("deadline" if option == FIELD else "syntax_deadline")
     return prepared.schedule(db, (*prepared.begin(db), prepared.setup(),
-                                  locks.admin("backup.wait", limited(), fail())))
+                                  locks.admin(WAIT[option], stmt, fail())))
 
 
 def worker():
@@ -103,10 +133,10 @@ def worker():
     return replace(locks.admin("backup.worker", stmt, batch([match])), pending=batch([]))
 
 
-def contended(commit):
+def contended(commit, option=FIELD):
     """Hold the transaction until its independent backup worker is queued."""
     require(type(commit) is bool, "transaction decision")
-    db = PREFIX + ("commit" if commit else "abort")
+    db = PREFIX + ("" if option == FIELD else "syntax_") + ("commit" if commit else "abort")
     steps = [*prepared.begin(db), prepared.setup(), worker(), prepared.setup(True)]
     if commit:
         cmd = {"commitTransaction": 1, **prepared.FIELDS, "commitTimestamp": prepared.TS,
@@ -117,15 +147,16 @@ def contended(commit):
     acquire = locks.admin("backup.queued", {"fsync": 1, "lock": True}, ok(lockCount=Number(1, True)))
     release = locks.admin("backup.released", {"fsyncUnlock": 1}, ok(lockCount=Number(0, True)))
     steps.extend((replace(acquire, start_before=3), release, prepared.read(db, commit)))
-    steps.append(locks.admin("backup.retry", limited(), ok(lockCount=Number(1, True))))
+    steps.append(locks.admin("backup.retry", limited(option), ok(lockCount=Number(1, True))))
     steps.extend((release, prepared.read(db, commit), prepared.end()))
     return prepared.schedule(db, tuple(steps))
 
 
 def conflicts():
-    yield deadline()
-    yield contended(False)
-    yield contended(True)
+    for option in PROBES:
+        yield deadline(option)
+        yield contended(False, option)
+        yield contended(True, option)
 
 
 def member_status(b):
@@ -190,6 +221,8 @@ def paired():
 
 
 def histories():
+    for path in TYPED:
+        yield option_control(path)
     for option in PROBES:
         yield timed(option, False)
         yield timed(option, True)

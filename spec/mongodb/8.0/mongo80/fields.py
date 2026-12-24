@@ -117,6 +117,7 @@ REFINEMENTS = {
     ("bulkWrite", 181, "ops[].hint", "document"): ("document or string", "bulk.hint"),
     ("bulkWrite", 243, "comment", "string"): ("any", "bulk.comment"),
     ("bulkWrite", 274, "writeConcern", "string"): ("document", "bulk.concern"),
+    ("mapReduce", 158, "finalize", "javascript or string"): ("javascript or string or null", "map.null"),
     ("profile", 145, "filter", "object"): ("object or unset", "profile.unset"),
     ("updateZoneKeyRange", 102, "zone", "string"): ("string or null", "zone.unbind"),
 }

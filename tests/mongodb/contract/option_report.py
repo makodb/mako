@@ -5,6 +5,7 @@ examples and missed positions without running code from the old revision.
 """
 
 import argparse
+import ast
 from collections import Counter, defaultdict
 import hashlib
 import json
@@ -22,11 +23,28 @@ ROLES = ("accepted", "typedOnError", "invalidType", "typePair", "valuePair")
 PAIRS = ("typePair", "valuePair")
 
 
-def cells(commands):
-    """Resolve included tables, overrides and repeated rows using the current field reader."""
+def refinements(source):
+    """Read the historical type table as data. Never import an archived module."""
+    found = [node.value for node in ast.parse(source).body if isinstance(node, ast.Assign)
+             and any(isinstance(t, ast.Name) and t.id == "REFINEMENTS" for t in node.targets)]
+    require(len(found) == 1 and isinstance(found[0], ast.Dict), "missing or ambiguous type table")
+    rules = ast.literal_eval(found[0])
+    require(len(rules) == len(found[0].keys), "duplicate option refinement")
+    for key, value in rules.items():
+        require(type(key) is tuple and len(key) == 4 and type(key[0]) is str and integer(key[1], 1)
+                and type(key[2]) is str and (key[3] is None or type(key[3]) is str)
+                and type(value) is tuple and len(value) == 2 and all(type(v) is str and v for v in value),
+                "invalid option refinement")
+    return rules
+
+
+def cells(commands, overrides=None):
+    """Resolve included tables and repeated rows with the pinned type refinements."""
     if __name__ == "__main__":
         sys.path.insert(0, str(refs.ROOT / refs.PREFIX))
     from mongo80 import fields
+    if overrides is None:
+        overrides = fields.REFINEMENTS
     result = {}
     for page in commands:
         command = page["command"]
@@ -39,7 +57,7 @@ def cells(commands):
                     label = info.get("effectiveType", label)
                 else:
                     role, path = fields.locate(command, table["line"], int(line), symbol)
-                    label, _ = fields.REFINEMENTS.get((command, int(line), path, label), (label, None))
+                    label, _ = overrides.get((command, int(line), path, label), (label, None))
                 if role != "option":
                     continue
                 source = table.get("source", "manual/reference/command/" + command + ".txt")
@@ -151,7 +169,8 @@ def inspect(report, revision):
     names, _, _ = refs.specification(files, report)
     inventory, = assertion_evidence.read_inventory(commit, files, ("commands",))
     failed = [f for s in report["suites"] if s["target"] == "mongodb" for f in s["failures"]]
-    result = reconcile(report["commandEvidence"], cells(inventory), names, failed)
+    manual = cells(inventory, refinements(files["mongo80/fields.py"]))
+    result = reconcile(report["commandEvidence"], manual, names, failed)
     origin = json.loads(files["origins.json"])["manual"]
     source = "https://github.com/{repository}/blob/{revision}/{root}/".format(**origin)
     return {"revision": commit, "contract": report["specSHA256"], "manual": source, **result}
@@ -239,7 +258,7 @@ def main(argv=None):
             print(markdown(result), end="")
             return
         print(json.dumps(result, indent=2, sort_keys=True))
-    except (OSError, TypeError, KeyError, ValueError, subprocess.CalledProcessError, tarfile.TarError) as exc:
+    except (OSError, SyntaxError, TypeError, KeyError, ValueError, subprocess.CalledProcessError, tarfile.TarError) as exc:
         parser.error(str(exc))
 
 

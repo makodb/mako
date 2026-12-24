@@ -122,6 +122,20 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "map.finalizer": {
+      "kind": "release",
+      "reason": "The manual lists functions as JavaScript or string. The release declaration explicitly permits null as a finalizer. Predict the result without finalization, and independently check rejection under the narrower type list.",
+      "related": [
+        "map.null"
+      ]
+    },
+    "client.map_finalizer": {
+      "kind": "release",
+      "reason": "On the same simple C call check both the declared nullable finalizer and the failure implied by a strict reading of the manual. Require the original BSON null in the event.",
+      "related": [
+        "client.map_null"
+      ]
+    },
     "convert.numeric_spelling": {
       "kind": "release",
       "reason": "The release exercises signed, case-insensitive nonfinite spellings for numeric conversions. The manual requires base-ten numeric text. Keep the independent fallback prediction for both floating point targets.",

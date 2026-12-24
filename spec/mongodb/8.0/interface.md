@@ -7655,6 +7655,35 @@ the command arguments, reply and stored rows. A failpoint-induced
 write concern error, secondary execution and partial multi-row failure
 remain open.
 
+The [option histories](mongo80/map_option_pairs.py) substitute one
+generic binary value at a time for the 14 constrained
+[`mapReduce` arguments](https://www.mongodb.com/docs/v8.0/reference/command/mapReduce/).
+The remaining option, `comment`, accepts any BSON type. For each
+malformed request require command failure with a positive code and
+nonempty message. The C command must report that same code in its
+server error and preserve the submitted argument in the started event.
+Apply these additional checks to the same five input rows.
+
+* Filter on positive values, sort by descending `_id` and keep the
+  first three. Multiply by three, group and add four per key.
+  The results must be 37 for key 2 and 31 for key 3. Ignore order.
+  The [release parser tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/commands/map_reduce_parse_test.cpp#L53-L94)
+  also motivate removing each required field, adding an unknown
+  field and adding an unknown property beside the inline selector.
+* The [function error tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/query/mr/mr_fail_invalid_js.js#L49-L106)
+  require failure for a missing nested property in the reducer and
+  an incorrect argument count for `emit`. The input includes two
+  selected rows for key 2 so the reducer must run.
+* With merge output, check both collections before the valid command.
+  Key 1 in the destination must still have value 50. After the valid
+  command require values 3, 11 and 9 for keys 1 to 3 respectively.
+  Key 9 retains value 12. The input must be unchanged at both reads.
+* The [8.0.38 declaration](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/commands/map_reduce.idl#L58-L65)
+  permits BSON null [for the finalizer](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/commands/map_reduce.idl#L115-L118).
+  Require unfinalized sums as with an omitted finalizer. Independently
+  apply the manual's narrower JavaScript or string requirement to the
+  same raw and C results. An explicit null must survive in the event.
+
 ## C application boundary
 
 For a public call a, the [client transition](mongo80/client.py) emits a
@@ -11963,6 +11992,15 @@ last operation on its private process. The C path must preserve the
 submitted field, width and command outcome in a simple call. Acceptance
 on an idle process does not establish that the timeout took effect.
 
+In separate raw and C cases, change only one typed field to generic
+binary after a successful control. Check the full zero, one, zero
+lock sequence for `lock` and the field-table timeout. For
+[`currentOp`](https://www.mongodb.com/docs/v8.0/reference/command/currentOp/)
+require a nonempty unfiltered inventory with `$all` and no matches on
+an unused namespace with `$ownOps`. Require a command error with a
+positive code and message on each malformed request. A failed type
+check is terminal so a possible lock cannot affect a later probe.
+
 Only the field table specifies the unit and failure condition. The
 [release contention test](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/sharding/fsync_with_prepared_transaction.js#L75-L105)
 identifies a conflicting prepared transaction. On the primary of the
@@ -11971,9 +12009,11 @@ must produce a command failure while the transaction remains prepared.
 Do not send a separate command deadline. Give the reply ten seconds to
 arrive. A missed observation is a failure. Abort the fixture on its own
 socket and release any late lock during teardown. This cleanup earns
-no credit. There is no exact latency requirement.
+no credit. There is no exact latency requirement. Repeat with the
+shorter syntax spelling on its own deployment, separately testing
+the interpretation that it has the same unit and effect.
 
-On two fresh deployments dispatch a lock with the default timeout on
+For each spelling, on two fresh deployments dispatch a lock with the default timeout on
 a separate connection. Use the [published worker filter](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/sharding/fsync_with_prepared_transaction.js#L30-L45)
 to prove the conflict. Require the original prepare timestamp on
 repetition. Commit at that timestamp or abort. Use local acknowledgment

@@ -10452,6 +10452,23 @@ postconditions after that error. Neither live selection exercised
 this branch. An [option reader](../../../tests/mongodb/contract/option_report.py)
 can reconcile individual paths against a frozen audit.
 
+**Map-reduce functions and backup deadlines**
+(`3c3036da26a213c6`, 10,514 histories, 4,024 rules, 2,146 documents).
+Both selections passed 2,724 offline tests. All 156 steps in the 32
+[map-reduce histories](interface.md#map-reduce) passed. The two
+independent predictions from the narrower manual type list failed.
+Supplying a BSON null finalizer returned the unfinalized sums on
+both paths, as predicted from the release declaration.
+
+The [backup suite](mongo80/backup_barriers.py) checked 325 steps in
+34 histories. Fourteen failed. MongoDB accepted binary for `lock`,
+`fsyncLockAcquisitionTimeoutMillis`, `$ownOps` and `$all`, and a string
+for each spelling of the timeout, on both the raw and C paths. Neither
+250 ms request produced a failure within the ten-second observation
+window on a primary with a prepared write. Both succeeded after each
+transaction decision. Preserve the two deadline failures separately
+from the twelve type differences. No later observations were skipped.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

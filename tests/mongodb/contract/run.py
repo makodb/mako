@@ -206,7 +206,8 @@ def cursor_clients(plan, deployment):
 
 def backup_deadline(plan, index, connection, port, env):
     """Use a second socket so even a stuck worker cannot strand a prepared write."""
-    if index != len(plan.steps) or not same_pattern(plan, backup_barriers.deadline()):
+    if index != len(plan.steps) or not any(same_pattern(plan, backup_barriers.deadline(option))
+                                          for option in backup_barriers.PROBES):
         raise ValueError("invalid terminal backup deadline")
     step = plan.steps[-1]
     with wire.connect(port) as peer:
@@ -858,7 +859,7 @@ def execute(target, plans, deployment, report, adapter):
                         elif plan.profile == search_service.PROFILE:
                             with deployment.search.constraint(step, env):
                                 matched = wire.exchange(connection, index, step, env)
-                        elif "backup.wait" in step.rules:
+                        elif not set(backup_barriers.WAIT.values()).isdisjoint(step.rules):
                             matched = backup_deadline(plan, index, connection, port, env)
                         elif index_cleanup.DROP in step.rules:
                             matched = check_cleanup(connection, deployment, plan, index, env)

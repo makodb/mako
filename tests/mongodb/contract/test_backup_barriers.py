@@ -5,9 +5,11 @@ import unittest
 from unittest.mock import patch
 
 import contract
+import ledger
+import option_evidence
 import run
 from mongo80 import backup_barriers as backup, owners, prepared, replica
-from mongo80.terms import Long, Unsupported, Violation, check, same_pattern
+from mongo80.terms import Binary, Long, Unsupported, Violation, check, same_pattern
 
 
 def tagged(p, rule):
@@ -15,6 +17,54 @@ def tagged(p, rule):
 
 
 class BackupBarrierTests(unittest.TestCase):
+    def test_binary_substitution_is_last_on_each_private_process(self):
+        plans = [backup.option_control(path) for path in backup.TYPED]
+        _, manual = ledger.options(plans)
+        meta = option_evidence.planned({c: manual[c] for c in ("currentOp", "fsync")}, plans)
+        self.assertEqual(meta["totals"]["typePair"]["planned"], len(backup.TYPED))
+        clients = {p.name: p for p in backup.clients()}
+        for path, plan in zip(backup.TYPED, plans, strict=True):
+            bad = plan.steps[-1]
+            self.assertEqual(bad.invalid_type, path)
+            self.assertEqual(bad.request[path], Binary(b"wrong"))
+            client = clients["driver-" + plan.name]
+            self.assertFalse(client.steps[-1].expect.fields["success"])
+            self.assertEqual(client.steps[-1].request["command"][path], bad.request[path])
+            self.assertFalse(run.independent_tail(plan, len(plan.steps) - 1))
+            with self.assertRaises(Violation):
+                check(bad.expect, {"ok": 0, "errmsg": "no integer code"}, {})
+            if path in (backup.FIELD, "lock"):
+                self.assertEqual([s.command for s in plan.steps],
+                                 ["currentOp", "fsync", "currentOp", "fsyncUnlock", "currentOp", "fsync"])
+                self.assertEqual(plan.steps[0], plan.steps[-2])
+                self.assertTrue(plan.steps[2].expect.fields["fsyncLock"])
+
+    def test_syntax_request_runs_on_both_sides_of_each_decision(self):
+        self.assertEqual(len({p.name for p in backup.conflicts()}), 6)
+        initial = backup.deadline(backup.SYNTAX)
+        limited = initial.steps[-1]
+        self.assertIn("backup.syntax_wait", limited.rules)
+        self.assertEqual(limited.request, {"fsync": 1, "lock": True, backup.SYNTAX: 250, "$db": "admin"})
+        self.assertTrue(limited.on_member)
+        for commit in False, True:
+            plan = backup.contended(commit, backup.SYNTAX)
+            retry, = tagged(plan, "backup.retry")
+            self.assertTrue(same_pattern(limited.request, retry.request))
+            self.assertEqual(len(tagged(plan, "backup.released")), 2)
+            self.assertEqual(plan.steps[-2], replace(prepared.read(plan.name, commit), on_member=True))
+        with self.assertRaises(Unsupported):
+            backup.deadline("unknown")
+        wrong = replace(initial, steps=(*initial.steps[:-1], backup.deadline().steps[-1]))
+        with self.assertRaises(ValueError):
+            run.backup_deadline(wrong, len(wrong.steps), None, 1, {})
+        with (patch.object(run.wire, "connect"), patch.object(run.wire, "dispatch"),
+              patch.object(run.select, "select", return_value=([], [], [])),
+              patch.object(run.wire, "completion", return_value={"ok": 0}),
+              patch.object(run.wire, "exchange") as aborted):
+            with self.assertRaises(TimeoutError):
+                run.backup_deadline(initial, len(initial.steps), None, 1, {})
+            self.assertEqual(aborted.call_args.args[2].command, "abortTransaction")
+
     def test_integer_request_and_type_control_on_each_path(self):
         clients = {p.name: p for p in backup.clients()}
         for option in backup.PROBES:
@@ -147,7 +197,7 @@ class BackupBarrierTests(unittest.TestCase):
     def test_fresh_process_for_every_acquisition(self):
         plans = run.selected(backup.SUITE, None)
         groups = list(run.deployments(plans))
-        self.assertEqual(len(groups), 15)
+        self.assertEqual(len(groups), 26)
         for profile, group in groups:
             if profile == "standalone":
                 self.assertEqual(len(group), 1)

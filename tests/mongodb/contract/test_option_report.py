@@ -28,6 +28,19 @@ def audit(data, missed=(2,)):
 
 
 class OptionReportTests(unittest.TestCase):
+    def test_historical_type_overrides_are_data(self):
+        cells = sources.rows("commands")
+        table = """REFINEMENTS = {("mapReduce", 158, "finalize", "javascript or string"):
+                                     ("javascript or string or null", "map.null")}"""
+        overrides = report.refinements(table + "\nraise RuntimeError('untrusted file')")
+        self.assertEqual(report.cells(cells, overrides)["mapReduce", "finalize"]["type"],
+                         "javascript or string or null")
+        self.assertEqual(report.cells(cells, {})["mapReduce", "finalize"]["type"], "javascript or string")
+        for bad in ("", table + "\n" + table, "REFINEMENTS = {1: 2}", "REFINEMENTS = {1: execute()}",
+                    "REFINEMENTS = {1: 2, 1: 3}", table.replace("158", "True")):
+            with self.assertRaises(ValueError):
+                report.refinements(bad)
+
     def test_all_cells_resolve_including_shared_and_repeated_rows(self):
         records = report.cells(sources.rows("commands"))
         self.assertEqual((sum(len(r["cells"]) for r in records.values()), len(records)), (461, 460))

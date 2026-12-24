@@ -111,6 +111,8 @@ TOPICS = (
     ("Empty search at a code point boundary", "text.search_empty"),
     ("Empty replacement between Unicode characters", "text.replace_unicode client.replace_unicode"),
     ("Backup timeout type", "backup.field_type backup.syntax_type client.backup_type"),
+    ("Backup and operation inventory option types", "backup.option_type client.backup_option"),
+    ("Prepared transaction and syntax deadline", "backup.syntax_wait"),
     ("Prepared transaction and backup deadline", "backup.wait"),
     ("Hashed key selection", "chunk.clear_hashed"),
     ("Rotation comment in the log", "log.comment"),

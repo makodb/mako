@@ -157,7 +157,7 @@ from mongo80 import api_continuations, api_exclusions, read_admission, result_ca
 from mongo80 import applied_defaults, default_admission, default_propagation
 from mongo80.stable import histories as stable_histories
 from mongo80 import capped_option_pairs, catalog_option_pairs, diagnostic_option_pairs
-from mongo80 import identity_option_pairs, index_option_pairs, option_pairs
+from mongo80 import identity_option_pairs, index_option_pairs, map_option_pairs, option_pairs
 from mongo80 import shape_option_pairs, write_boundaries, write_option_pairs
 from mongo80 import capped, configured, database_hash, diagnostics, explain, logging, metadata, profiling, range_size
 from mongo80 import backup_barriers, command_directory
@@ -193,7 +193,7 @@ OPTION_TYPES = {"read_type_": option_pairs, "write_type_": write_option_pairs,
                 "write_boundary_": write_boundaries, "index_type_": index_option_pairs,
                 "catalog_type_": catalog_option_pairs, "identity_type_": identity_option_pairs,
                 "shape_type_": shape_option_pairs, "capped_type_": capped_option_pairs,
-                "diagnostic_type_": diagnostic_option_pairs}
+                "diagnostic_type_": diagnostic_option_pairs, "map_type_": map_option_pairs}
 OBSERVER_SUITES = (auth_retries.SUITE, auth_monitor.SUITE, lb_programs.SUITE)
 
 
@@ -970,8 +970,8 @@ def independent_review(step):
         return True
     # A simple-command failure compares the two codes in one C result.
     # check_public_result supplies an empty environment and discards it.
-    return (type(step) is ComparedCall and step.review.rule == "client.positive_skip"
-            and "client.constraint_zero" in step.rules
+    same_reply = {"client.positive_skip": "client.constraint_zero", "client.map_finalizer": "client.map_null"}
+    return (type(step) is ComparedCall and same_reply.get(step.review.rule) in step.rules
             and terms == [Bind("constraintCode", Kind.POSITIVE), Ref("constraintCode")])
 
 
@@ -1673,7 +1673,8 @@ def validate(plans, rules, layer="wire"):
         elif plan.name == await_commit.NAME or any(type(s) is await_commit.Controlled for s in plan.steps):
             if layer != "wire" or not same_pattern(plan, await_commit.history()):
                 raise ValueError("invalid awaitData schedule")
-        elif any({"backup.wait", "backup.worker", "backup.queued"}.intersection(s.rules) for s in plan.steps):
+        elif any({*backup_barriers.WAIT.values(), "backup.worker", "backup.queued"}.intersection(s.rules)
+                 for s in plan.steps):
             from mongo80.terms import same_pattern
             if layer != "wire" or not any(same_pattern(plan, p) for p in backup_barriers.conflicts()):
                 raise ValueError("invalid prepared backup schedule")

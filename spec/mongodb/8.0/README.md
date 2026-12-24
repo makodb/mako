@@ -1096,6 +1096,10 @@ Use the suite report to tell a failed command from a missing verdict.
 The positions count attempts. A single failed request can belong
 to more than one pair.
 
+Use `--suite map-option-types` for the [map-reduce constraints](interface.md#map-reduce).
+Test the strict function signatures, null finalizer, inline selection
+and stored output through the wire and simple C command.
+
 Use `--suite diagnostic-option-types` for [diagnostic commands](interface.md#diagnostic-option-types).
 Compare public statistics, lookup scopes, catalog identities,
 hypothetical writes and profiling state around invalid requests.
@@ -2009,7 +2013,10 @@ allows up to 120 seconds for a background pass. Exceeding that window
 means the adapter failed to establish the purge precondition. No
 specific deletion schedule is required by the specification.
 
-Every backup lock history runs on its own private standalone process.
+Each standalone backup history runs in its own process. The
+`backup-barriers` suite also uses private sharded deployments to
+check both published timeout names during a prepared transaction and
+after commit or abort. Measure lock depth on both owners separately.
 The `locks` suite checks administrative lock counts, bounded writes,
 visibility and the legacy `currentOp` command, including an open source
 question about filter precedence.
