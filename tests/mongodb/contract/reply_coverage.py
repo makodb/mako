@@ -13,6 +13,10 @@ def index(cases):
         if (case.source not in ("generic", "command", "manual") or case.status not in ("conditional", "forbidden")
                 or not (case.rule and case.limit and case.condition and case.commands and case.paths)):
             raise ValueError("invalid reply scope")
+        if case.required_at is not None and (case.status != "conditional" or case.source != "generic"
+                or type(case.required_at) is not tuple or len(case.required_at) != 2
+                or not all(type(value) is str and value for value in case.required_at)):
+            raise ValueError("invalid required reply witness")
         owners = ("*",) if case.source == "generic" else case.commands
         for owner in owners:
             for path in case.paths:
@@ -39,10 +43,26 @@ def bind(entries, requests, generic, mention, *, complete):
         path = item["path"]
         key = (source, command, path)
         case = scopes.get(key)
-        if status == "required":
-            if case:
-                raise ValueError(f"positive reply needs updated scope {key}")
+        if status == "required" and not case:
             return
+        positive = None
+        if case and case.required_at:
+            # A new positive site for a generic field does not remove the
+            # conditional checks at its other commands.
+            owner, rule = case.required_at
+            if status != "required":
+                raise ValueError(f"missing required reply {key}")
+            for step, site in requests.get(owner, ()):
+                if (rule in step.rules and matrix.outcome(step.expect) == "ok"
+                        and mention(step.expect, segments(path)) == "required"):
+                    positive = {"command": owner, "rule": rule, "witness": site}
+                    break
+            if not positive:
+                raise ValueError(f"no required witness for {owner}.{path} with {rule}")
+            controls.add(rule)
+            status = case.status
+        elif status == "required":
+            raise ValueError(f"positive reply needs updated scope {key}")
         if not case or status != case.status or key not in remaining:
             raise ValueError(f"review reply scope {key} ({status})")
         remaining.remove(key)
@@ -58,7 +78,9 @@ def bind(entries, requests, generic, mention, *, complete):
         item["scope"] = {"condition": case.condition, "limit": case.limit, "rule": case.rule,
                          "witnesses": sites}
         controls.add(case.rule)
-        totals[status] += 1
+        if positive:
+            item["scope"]["requiredAt"] = positive
+        totals["mixed" if positive else status] += 1
         if status == "conditional":
             live[source] += item["observations"][status]
 

@@ -1620,6 +1620,7 @@
 {"source": "release/jstests/noPassthroughWithMongod/dropindexes_duplicate_fields.js", "lines": 44}
 {"source": "release/jstests/noPassthroughWithMongod/exchangeProducer.js", "lines": 323}
 {"source": "release/jstests/noPassthroughWithMongod/exchange_keyrange_maxkey.js", "lines": 54}
+{"source": "release/jstests/noPassthroughWithMongod/fcv_changes_close_connections.js", "lines": 105}
 {"source": "release/jstests/noPassthroughWithMongod/include_query_stats_metrics.js", "lines": 170}
 {"source": "release/jstests/noPassthroughWithMongod/index_limits_not_bypassed.js", "lines": 33}
 {"source": "release/jstests/noPassthroughWithMongod/ttl1.js", "lines": 61}

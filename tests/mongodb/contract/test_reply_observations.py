@@ -129,6 +129,11 @@ class OptionalReplies(unittest.TestCase):
         for field in ("condition", "limit", "rule", "status", "source"):
             with self.assertRaisesRegex(ValueError, "invalid reply"):
                 reply_coverage.index([replace(case, **{field: ""})])
+        mixed, = (r for r in reply_scope.CASES if r.required_at is not None)
+        for override in ({"source": "manual"}, {"status": "forbidden"}, {"required_at": "ab"},
+                         {"required_at": ("aggregate", "")}, {"required_at": ("aggregate",)}):
+            with self.assertRaisesRegex(ValueError, "invalid required"):
+                reply_coverage.index([replace(mixed, **override)])
         entries = {"create": {"fields": [], "release": {"replies": [{"status": "conditional",
                                                                     "path": "another"}]}}}
         with self.assertRaisesRegex(ValueError, "review reply scope"):

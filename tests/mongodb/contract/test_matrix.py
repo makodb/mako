@@ -58,7 +58,7 @@ class MatrixTests(unittest.TestCase):
     def test_reply_scopes_identify_witnesses_without_promoting_absences(self):
         release = self.report["declarations"]
         self.assertEqual(release["replyScope"], {
-            "paths": {"conditional": 27, "excluded": 64, "forbidden": 29}, "rules": 18,
+            "paths": {"conditional": 26, "mixed": 1, "excluded": 64, "forbidden": 29}, "rules": 19,
             "conditionalChecks": {"command": 110, "generic": 5, "manual": 16}})
         fields = self.report["fields"]
         find = {r["path"]: r for r in fields["find"]["release"]["replies"]}
@@ -68,6 +68,8 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(child["occurrences"], 0)
         generic = {r["path"]: r for r in release["genericReplies"]}
         self.assertEqual(set(generic["additionalParticipants"]["scope"]["witnesses"]), {"insert", "find"})
+        positive = generic["additionalParticipants"]["scope"]["requiredAt"]
+        self.assertEqual((positive["command"], positive["rule"]), ("aggregate", "enlist.internal"))
         checks = next(r for r in fields["lockInfo"]["fields"] if r["path"] == "convertMode")["replyBindings"]
         self.assertEqual([r["scope"]["rule"] for r in checks], ["locks.queues", "locks.queues"])
 

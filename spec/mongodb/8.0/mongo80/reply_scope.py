@@ -17,10 +17,12 @@ class Case:
     condition: str
     limit: str
     source: str = "command"
+    required_at: tuple[str, str] | None = None
 
 
-def optional(commands, paths, rule, condition, limit, source="command"):
-    return Case(tuple(commands.split()), tuple(paths.split()), "conditional", rule, condition, limit, source)
+def optional(commands, paths, rule, condition, limit, source="command", *, required_at=None):
+    return Case(tuple(commands.split()), tuple(paths.split()), "conditional", rule, condition, limit,
+                source, required_at)
 
 
 def omitted(commands, paths, rule, condition, limit, source="command"):
@@ -104,7 +106,8 @@ def scopes():
                    "The separate presence probe and the router omission check have distinct outcomes.", "generic")
     yield optional("find insert", "additionalParticipants", "participant.read_only",
                    "The internal single-participant transaction can report only an empty list.",
-                   "No extra participant is enlisted by these requests.", "generic")
+                   "A shard-side lookup which enlists another participant has a separate positive witness.",
+                   "generic", required_at=("aggregate", "enlist.internal"))
     yield omitted("ping", "$configServerState $gleStats", "shared.external_time",
                   "An external router ping excludes both internal metadata objects.",
                   "No positive internal producer is established by non-forwarding.", "generic")

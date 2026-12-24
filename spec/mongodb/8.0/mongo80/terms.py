@@ -1146,8 +1146,8 @@ def _match(pattern, value, env, path):
             return
     if type(pattern) is Advanced:
         previous = resolve(pattern.previous, env)
-        if (Kind.NONNEGATIVE.accepts(previous) and Kind.NONNEGATIVE.accepts(value)
-                and value >= previous + pattern.minimum):
+        kind = Kind.COUNTER if pattern.previous.kind is Kind.COUNTER else Kind.NONNEGATIVE
+        if kind.accepts(previous) and kind.accepts(value) and value >= previous + pattern.minimum:
             return
     if type(pattern) is Metric:
         previous = resolve(pattern.previous, env)

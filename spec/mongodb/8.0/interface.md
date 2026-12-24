@@ -673,6 +673,53 @@ At each such sample require no pending prepare and no new prepared
 abort. The model does not require a particular duration, coordinator
 selection or an opportunity to observe the prepared state in flight.
 
+### Transactional joins across shards
+
+MongoDB 8.0 permits a transaction to use `$lookup` with a sharded
+foreign collection. The [participant model](mongo80/participant_lookup.py)
+starts with one chunk of accounts on the database primary. Split the
+items at zero. Check that keys −7 and −1 remain on that primary and
+that 1 and 7 reside on the second shard. Match each account's code
+to the item key and return accounts in increasing identifier order.
+All but the local control use the two positive keys.
+
+Read the original join before starting the transaction. Increment the
+first account's amount or the corresponding item's rank by three for
+each indicated write. Require the in-transaction join to see those
+changes. After an abort both changes disappear. Check the final join,
+the two individual collections and the rows on each member.
+
+| Operation before the join | Join target | Decision | Commit category |
+| --- | --- | --- | --- |
+| None | Local | Commit | `singleShard` |
+| None | Remote | Commit | `readOnly` |
+| Update item | Remote | Commit | `singleWriteShard` |
+| Update account | Remote | Commit | `singleWriteShard` |
+| Update item, then account | Remote | Commit | `twoPhaseCommit` |
+| Update item, then account | Remote | Abort | None |
+
+For the remote read-only case, commit an independent increment of
+five to the item's rank between two joins. The outside join sees the
+new rank. Both transactional joins see the original, as required by
+the snapshot. Contact counts must advance by at least the number of
+owners contacted. Count participants at commit only after a commit.
+Require exact changes to the number of initiations and successes by
+category. Through libmongoc check all five remote cases, including
+the pinned router, the explicit session and the use of the last
+recovery token on the terminal command.
+
+A separate internal connection to the account owner supplies the
+router's snapshot time and the catalog's shard version. Require a
+read-only reply with exactly one `additionalParticipants` entry.
+That entry must name the foreign owner and mark it read-only. If a
+term is present it must match the election term read from that
+member. Commit on both participants with the same session and
+transaction number. On the same internal connection bracket a
+rejected read without read concern with two successful local reads.
+The external router must omit participant metadata. The existing
+direct single-owner reads and inserts still constrain an optional
+empty array.
+
 ### Commit recovery on another router
 
 After an acknowledged write transaction, explicitly retry its commit

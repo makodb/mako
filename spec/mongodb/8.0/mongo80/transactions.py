@@ -78,7 +78,13 @@ class Transactions:
         if name in source:
             model.state = deepcopy(source[name])
         model.state.handles = self.handles
-        handle = model.issue(request)
+        # Collection-backed joins must use the same version as the
+        # local statement, including earlier writes by this transaction.
+        sources = None
+        if cmd == "aggregate" and any("$lookup" in stage for stage in request["pipeline"]):
+            sources = {other: list(state.data.values()) for other, state in source.items()
+                       if self.databases.get(other, "contract") == model.database}
+        handle = model.issue(request, sources=sources)
         step = model.steps[0]
         require(step.expect.fields["ok"] == Number(1) and "writeErrors" not in step.expect.fields,
                 "statement error requires an abort rule")

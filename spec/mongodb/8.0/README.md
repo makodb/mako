@@ -380,6 +380,12 @@ remain attached to their source rows.
 
 ### Shard transactions
 
+Use `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run mongodb --offline --suite transaction-lookup`
+for [transactional joins](interface.md#transactional-joins-across-shards).
+The suite checks six routed histories, a direct participant and five
+libmongoc programs on an isolated cluster. The two collections are
+sharded. Their joins exercise both existing and new participants.
+
 Use `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite shard-statistics`
 for [router and primary counters](interface.md#transaction-accounting-by-role).
 The cases distinguish contact from commit participation and separate

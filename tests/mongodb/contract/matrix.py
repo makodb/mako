@@ -273,6 +273,7 @@ def markdown(report):
     yield ""
     yield (f"The [reply conditions](mongo80/reply_scope.py) link {reviewed['conditional']} conditional "
            f"paths and {reviewed['forbidden']} omission checks to {scope['rules']} named rules. "
+           f"Generic fields with both required and conditional checks total {reviewed.get('mixed', 0)}. "
            f"Another {reviewed['excluded']} paths point to the excluded parent. "
            f"Across the release and manual tables, {sum(scope['conditionalChecks'].values()):,} conditional "
            "field checks are scheduled. Inspect `scope` for the witness and its limits. "

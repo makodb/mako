@@ -9147,7 +9147,7 @@ in replacement expressions still failed on the string-only release.
 
 **Replication source replies and measured lag**
 (`bfe67b95ea54e749`, 6,155 histories, 3,422 rules, 1,984 documents).
-Require exact codes and names on six rejection kinds, including a
+Require exact codes and names on seven rejection cases, including a
 voter selecting a newly readable nonvoter. Require the requested
 address on a healthy selection. Check a stopped donor's applied
 time, its peer's heartbeat view of that time and an eleven-second
@@ -9164,6 +9164,24 @@ disabled-chaining status identified the requested secondary. The
 rerun identified the primary. Both lag-warning histories satisfied
 the same timestamp and address checks. Keep the separate disabled
 request discrepancy open.
+
+**Transactional joins across shards**
+(`dd5a809c28c50850`, 6,167 histories, 3,438 rules, 1,985 documents).
+A snapshot join can enlist a second participant. Check the local
+control, remote reads, an existing writer on either member, two
+writers and an abort. Verify both committed collections, all resident
+rows and exact commit categories. Require a nonempty participant
+list on an internal aggregate while keeping the independent
+conditional checks on direct single-owner requests.
+
+The first direct setup lacked explicit read concern. The release
+test for internal connections requires it. Bracket the rejected
+find with successful local reads and preserve the original positive
+participant predicate. The two manifests matched. All 2,317 offline
+tests and 592 MongoDB 8.0.38 steps passed, including five C session
+programs. Participant options, shard statistics, reply conditions
+and shard transactions passed all 1,397 steps. The conditional reply
+suite separately matched three of nine public requirements.
 
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
