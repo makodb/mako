@@ -9751,6 +9751,30 @@ put a requested collation in `opts` of
 `mongoc_collection_read_command_with_opts`. Require the same document
 on the started command and its absence for an inherited comparison.
 
+#### Types in encrypted field metadata
+
+The [metadata controls](mongo80/declared_encryption.py) use a synthetic
+UUID, a range configuration and ordinary public data. Replace one
+field at a time with generic BSON binary. Require a positive command
+error. The simple database command must expose the original field and
+return the same server code. These cases need no key lookup, encrypted
+payload, external credentials or automatic query analysis.
+
+* On creation check both state collection names, the array of fields,
+  its four members and every range option under both the object and
+  single-element array forms. Require absence of the data collection
+  and three state names after failure. For the retired cache, the string
+  form must also fail. Omit that field for the successful control.
+  Inspect the complete stored schema.
+* In ordinary operations compare the version, schema map and processed
+  flag. Put these fields inside the namespace entry for bulkWrite.
+  For other commands also check the parent document. Read back public
+  rows and both auxiliary collections after each operation.
+* For empty compaction inspect all four metadata paths. Require the
+  owner UUID to remain the same and both state collections to stay
+  empty. Require absence of temporary and retired names and check
+  zero counters on success.
+
 #### Typed collection and statement identities
 
 The [typed identity histories](mongo80/declared_identity.py) use the

@@ -38,6 +38,8 @@ for offline checks of the same revision boundaries. The
 checks two-router refresh, config and data shard addressing and
 the raw and C driver rejection cases.
 
+Use `--suite declaration-encryption` for [typed encrypted field declarations](interface.md#types-in-encrypted-field-metadata) with synthetic identifiers.
+
 Use `--suite declaration-identity` for [UUID and statement number BSON types](interface.md#typed-collection-and-statement-identities).
 
 Use `--suite declaration-changes` for [atomic changes to catalog settings](interface.md#typed-catalog-changes).

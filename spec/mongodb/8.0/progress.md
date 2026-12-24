@@ -10677,6 +10677,14 @@ indexes and rows between rejected requests. The registered C adapter
 resolves the current UUID after the listing on the same client. All
 2,806 offline tests passed. MongoDB matched 754 steps in 40 histories.
 
+**Encrypted field and metadata declaration shapes**
+(`6803b7c63e4de44c`, 11,097 histories, 4,127 rules, 2,152 documents).
+The 57 raw and 57 C histories check range declarations, command
+envelopes on ordinary public fields and empty compaction. Each negative
+case has independent state checks. Metadata validation uses synthetic
+identifiers and no external key service. All 2,811 offline tests passed.
+MongoDB matched all 1,638 steps in 115 histories with replica setup.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
