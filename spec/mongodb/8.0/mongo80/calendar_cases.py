@@ -1,7 +1,6 @@
 """Dates, ISO week boundaries, unsigned object times and logical timestamps."""
 
-from dataclasses import replace
-
+from . import objectid_seconds
 from .aggregate_cases import run
 from .array_cases import project
 from .calendar import Civil, DATES, ISO, TIME
@@ -62,7 +61,7 @@ def histories():
               [forms("$toDate"), components()])
     for name, when in (("boundary", 0x80000000), ("last", 0xffffffff)):
         for kind, pipeline in (("convert", forms("$toDate")), ("parts", components())):
-            yield run(f"oid_{name}_{kind}", identifiers(when), [pipeline])
+            yield objectid_seconds.wire(f"oid_{name}_{kind}", identifiers(when), pipeline)
     yield run("bad_date_parts", docs("2018-03-20"), [project(result={op: "$v"}) for op in sorted(DATES | ISO | TIME)])
     yield run("bad_stamp", docs(Millis(0)), [project(result={op: text}) for op in ("$tsSecond", "$tsIncrement")
                                              for text in ("$v", "2018-03-20")])
@@ -83,5 +82,5 @@ def clients():
     c = Client("oid_epoch")
     c.insert(identifiers(0, 0x7fffffff, 0x80000000, 0xffffffff), many=True)
     c.aggregate(forms("$toDate"), batchSize=3)
-    h = c.finish()
-    yield replace(h, steps=(h.steps[0], replace(h.steps[1], rules=(*h.steps[1].rules, "client.oid_unsigned"))))
+    objectid_seconds.client(c)
+    yield c.finish()

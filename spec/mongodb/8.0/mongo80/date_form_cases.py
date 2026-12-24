@@ -1,5 +1,6 @@
 """Create dates, convert parts and round-trip exact text layouts."""
 
+from . import objectid_seconds
 from .aggregate_cases import run
 from .array_cases import project
 from .calendar import Civil
@@ -66,7 +67,7 @@ def histories():
     yield run("civil_stamp", stamps(), [parts(), project(date=render())])
     yield run("civil_id", identifiers(0, 0x7fffffff), [parts(), project(date=render())])
     for name, pipeline in (("parts", parts()), ("format", project(date=render()))):
-        yield run("civil_id_" + name, identifiers(0x80000000, 0xffffffff), [pipeline])
+        yield objectid_seconds.wire("civil_id_" + name, identifiers(0x80000000, 0xffffffff), pipeline)
     yield run("winter", winter(), [parts(timezone="America/New_York"), spelling("America/New_York"),
                                     spelling("+04:30"), project(local=render(timezone="America/New_York"))])
     yield run("spelling", samples(), [spelling("UTC"), spelling("-05:30"), spelling("+04:45")])

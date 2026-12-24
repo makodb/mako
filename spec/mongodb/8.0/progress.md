@@ -11312,6 +11312,18 @@ with a fractional second. The signed reading is diagnostic only.
 All follow-up reads passed. The earlier `date-math` selection
 gave 111/122 with seven epoch and four ObjectId differences.
 
+**ObjectId seconds in server expressions and libbson**
+(`e1ac68dad5ecdb89`, 12,059 histories, 4,314 rules, 2,164 documents).
+All 2,968 offline tests passed. The private libbson check passed
+7/7 programs and 57/57 individual calls with unsigned seconds.
+On MongoDB 8.0.38, `objectid-seconds` gave 24/36, `calendar`
+79/84, `date-forms` 82/84 and `date-math` 111/122. All 23
+ObjectId differences matched the signed interpretation derived from
+the release tests. Explicit date and timestamp fields retained their
+values. The remaining seven differences were pre-epoch shifts.
+All positions received verdicts. The unsigned driver requirement
+and signed server reading remain distinct.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

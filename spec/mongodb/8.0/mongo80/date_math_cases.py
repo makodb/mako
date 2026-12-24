@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 
+from . import objectid_seconds
 from .aggregate_cases import run
 from .array_cases import project
 from .calendar import Civil
@@ -97,7 +98,7 @@ def histories():
     yield run("stamp_math", since_epoch(stamps()), list(operations.values()))
     yield run("id_math", since_epoch(identifiers(0, 0x7fffffff)), list(operations.values()))
     for name, stages in operations.items():
-        yield run("id_math_" + name, since_epoch(identifiers(0x80000000, 0xffffffff)), [stages])
+        yield objectid_seconds.wire("id_math_" + name, since_epoch(identifiers(0x80000000, 0xffffffff)), stages)
 
 
 def clients():

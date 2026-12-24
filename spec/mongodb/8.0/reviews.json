@@ -122,6 +122,23 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "calendar.signed_seconds": {
+      "kind": "release",
+      "related": [
+        "calendar.unsigned",
+        "calendar.objectid"
+      ],
+      "reason": "The 8.0.38 OID deserialization test reads 0xdeadbeef as a signed int32. A separate release test requires equivalent dates and ObjectIds in calendar expressions. Extend that test to high-bit seconds while preserving the driver standard's unsigned requirement."
+    },
+    "client.oid_signed_seconds": {
+      "kind": "driver",
+      "related": [
+        "client.oid_unsigned",
+        "calendar.signed_seconds",
+        "client.oid_time"
+      ],
+      "reason": "Distinguish libbson's unsigned local timestamp accessor from the independently predicted server expression results on the C aggregate cursor. Both readings require the same command event sequence."
+    },
     "date.signed_shift": {
       "kind": "interpretation",
       "related": [

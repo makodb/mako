@@ -22,7 +22,17 @@ class BsonTimeTests(unittest.TestCase):
         self.assertEqual(declarations["bson_iter_date_time"]["return"], "int64_t")
         self.assertTrue(all(s.command is None and s.expect.fields["events"] == []
                             for p in self.cases for s in p.steps))
-        self.assertEqual(sum(len(p.steps) for p in self.cases), 53)
+        self.assertEqual(sum(len(p.steps) for p in self.cases), 57)
+
+    def test_release_bytes_in_the_c_timestamp_accessor(self):
+        _, parse, render, time = self.cases[4].steps
+        raw = bytes.fromhex("deadbeef0000000000112233")
+        self.assertEqual(int.from_bytes(raw[:4], "big", signed=True), -559038737)
+        check(parse.expect.fields["value"], ObjectId(raw), {})
+        check(render.expect.fields["value"], raw.hex(), {})
+        check(time.expect.fields["value"], Long(3735928559), {})
+        with self.assertRaises(Violation):
+            check(time.expect.fields["value"], Long(-559038737), {})
 
     def test_unsigned_seconds_and_exact_object_id_bytes_are_both_observed(self):
         for case, n in zip(self.cases[:4], (0, 2**31 - 1, 2**31, 2**32 - 1), strict=True):

@@ -1,6 +1,7 @@
 """Local libbson helpers for the two time representations used by calendar expressions."""
 
 from .client import Call, ClientHistory
+from .objectid_seconds import RELEASE
 from .terms import Contains, Long, Millis, ObjectId, require
 
 
@@ -14,9 +15,11 @@ def call(api, rule, value, **options):
 
 
 def histories(examples):
-    """Consume the four timestamp examples extracted from the pinned libbson tests."""
+    """Check four pinned libbson examples and the separate release deserialization value."""
     programs = []
-    for row in examples:
+    require(len(examples) == 4, "all pinned ObjectId time cases")
+    release = {"objectId": RELEASE.hex(), "milliseconds": 0xdeadbeef * 1000}
+    for row in (*examples, release):
         text = row["objectId"]
         oid = ObjectId(bytes.fromhex(text))
         seconds = int.from_bytes(oid.data[:4], "big", signed=False)
@@ -26,7 +29,6 @@ def histories(examples):
                  call("oid_to_string", "client.oid_parse", text.lower()),
                  call("oid_get_time_t", "client.oid_time", Long(seconds)))
         programs.append(ClientHistory(f"bson-objectid-{seconds:08x}", calls, profile=PROFILE))
-    require(len(programs) == 4, "all pinned ObjectId time cases")
     sample = "aB123456" * 3
     checks = [(sample, 24, True), (sample, 25, True), (sample, 23, False), (sample[:-1], 23, False),
               (sample + "0", 25, False), ("z" + sample[1:], 24, False), ("", 0, False)]

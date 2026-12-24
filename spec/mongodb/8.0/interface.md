@@ -6369,6 +6369,30 @@ same boundary instants as BSON dates and logical timestamps in separate
 aggregation controls. Keep the unsigned requirement on ObjectId input
 and on the monitored C cursor.
 
+#### ObjectId seconds in server expressions
+
+The [8.0.38 deserialization test](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/bson/oid_test.cpp#L115-L138)
+interprets the leading bytes `de ad be ef` as −559,038,737 seconds.
+The [driver rule](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/bson-objectid/objectid.md#L37-L45)
+requires 3,735,928,559. Test the release's exact twelve bytes locally
+through libbson with that unsigned value. Preserve the unsigned
+expectation for aggregation. The [release expression suite](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/expressions/object_ids_for_date_expressions.js#L13-L43)
+compares ObjectIds with equivalent dates but does not cross 2038.
+Apply that equivalence a second time with the signed interpretation.
+The extension to high-bit expression inputs remains an inference.
+
+The [signed-seconds comparison](mongo80/objectid_seconds.py) changes
+only the equivalent date in the evaluator. Both predicates read the
+same reply. They cover the original conversion, calendar and date
+arithmetic cases and the monitored conversion cursor. Six additional
+projections use nine instants and two suffixes at each instant.
+Include the second on either side of the high-bit transition, the
+release value and the maximum. Compare conversion, UTC and offset
+parts, ISO formatting, second counts and day boundaries alongside
+both concrete dates and a logical timestamp. The C path uses two
+continuations. Every additional history ends with a separate check
+of the original documents.
+
 The [date conversion](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/toDate/)
 accepts signed long milliseconds, truncated fractional milliseconds,
 and a subset of ISO dates with explicit time offsets or UTC. Calendar
