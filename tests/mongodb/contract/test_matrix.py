@@ -2,6 +2,7 @@ from collections import Counter
 import unittest
 
 import contract
+import deployment_scope
 import matrix
 from mongo80.terms import Contains, OneOf, fail, ok
 
@@ -11,6 +12,21 @@ class MatrixTests(unittest.TestCase):
     def setUpClass(cls):
         cls.report = contract.coverage(details=True)
         cls.data = cls.report["matrix"]
+
+    def test_totals_reconcile_with_command_selection(self):
+        report = self.report
+        records = report["fields"]
+        for name, entry in records.items():
+            profiles = entry["deployments"]["outcomesByProfile"]
+            self.assertEqual(sum(v["count"] for group in profiles.values() for v in group.values()),
+                             entry["rawOperations"], name)
+            for profile, outcomes in profiles.items():
+                self.assertTrue(all(v["example"]["profile"] == profile for v in outcomes.values()))
+                self.assertEqual(sum(v["count"] for v in outcomes.values()),
+                                 report["matrix"]["commands"][name]["wire"][profile])
+        for name in deployment_scope.ATLAS_SEARCH:
+            profiles = records[name]["deployments"]["outcomesByProfile"]
+            self.assertEqual({k for k, v in profiles.items() if "ok" in v}, {"search-peer"})
 
     def test_each_active_command_has_a_required_error(self):
         rows = self.data["commands"]

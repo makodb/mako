@@ -14,6 +14,7 @@ import time
 import urllib.request
 
 import c_headers
+import deployment_scope
 
 HOME = Path(__file__).resolve().parent
 SPEC = HOME.parents[2] / "spec/mongodb/8.0"
@@ -323,10 +324,12 @@ def command_rows(docs):
         category = index.pop(name, None)
         removal = re.search(r"^\s*\*?Removed in MongoDB (\d+\.\d+)\.", page[:1800], re.M)
         notices = command_notices(docs, path)
+        removed = removal[1] if removal else None
         yield {"command": name, "line": line, "index": category,
+               "deployments": deployment_scope.extract(docs, path, removed),
                **first_argument(name, docs),
                **({"notices": notices} if notices else {}),
-               "removed": removal[1] if removal else None, "tables": list(command_tables(page, docs))}
+               "removed": removed, "tables": list(command_tables(page, docs))}
     if index:
         raise ValueError(f"missing command pages {sorted(index)}")
 
@@ -1396,6 +1399,7 @@ def summary():
     indexed = {(row["role"], row["symbol"]) for row in refs}
     return {
         "lockedDocuments": len(files),
+        "deployments": deployment_scope.summarize(commands),
         "commandPages": len(commands),
         "indexNames": sum(bool(c["index"]) for c in commands),
         "removed": [c["command"] for c in commands if c["removed"]],

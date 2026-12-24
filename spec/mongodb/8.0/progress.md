@@ -8827,6 +8827,25 @@ and 74/74 in `search-service` and 11/11 and 34/34 in `search-stages`.
 The separate `view.single_accept` and `view.natural` checks still
 disagreed. Search service checks use a local scripted peer.
 
+**Command availability** (`e5ef601d0b53859a`, 5,894 histories and
+1,895 documents). Record the environment list, Atlas tier notices,
+more specific conditions and raw outcomes by profile on all 161
+pages. Retain the literal includes for three missing .txt fragments
+and resolve only the reviewed .rst counterparts. Check the endpoint
+for each successful config server transition, including the router
+used during donor recovery. Search uses a local service peer.
+Community rejects the three auditing commands.
+
+Both seeds agreed. All 2,195 offline tests passed. MongoDB 8.0.38
+passed all 11 search histories (74 steps), four audit histories
+(17 steps) and one donor recovery history (50 steps).
+
+The [routed audit](validation/README.md#routed-write-concerns)
+covers 5,876 programs on the earlier revision. Its default suite
+reported 39 failures and eight unchecked steps. Independent repeats
+on that revision passed 21/21 and 63/63 steps, including the missing
+observations. Preserve the original result.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

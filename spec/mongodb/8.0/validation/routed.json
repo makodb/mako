@@ -1,0 +1,4836 @@
+{
+  "executables": {
+    "binarySHA256": "ef7e49b6b3fd6ba2a7214d0592ce073badf8bddbc5e966c83ad5e41dc34af0b2",
+    "driverSHA256": "dc7e8e8e823836a995659ecdc548e35928f84df45fba42873c6f0fcf03b201b2",
+    "libmongocryptSHA256": "f2d710b824e06be33724e54d86a0b0736b9438b129a5c2f1f5b319442527bf75",
+    "mapHelperSHA256": "e6f8191a282ef77e526f8f8f63753a437e4aa4bc78f5edd8b6b6ed0eaebd5363",
+    "routerBinarySHA256": "54be24f88ea683a1b7fc1d2b789370a21fbe0c0101ab406bb3ebc3516a26cb15",
+    "rustDriverSHA256": "bfeb487b07515888a351fd59ebe9b7a720b62930417a883c23b2c3b9cfc14e6d",
+    "shellSHA256": "2e7019c75f9871c4de064cd0806348070c35e45c7513e89f87cab83117ee8aa8",
+    "vaultDriverSHA256": "d7e1bc696923e25dc711ba11594db88b683fb66938836cf6e54fbcd8d7255f92",
+    "vaultLibbsonSHA256": "f5e57a98e21792fd6bd3cc4b82576399bdb3178c0ca9b0ec900769bea4cab964",
+    "vaultLibmongocSHA256": "b0bf8bbb8e7e5dbfccf7128cf46561b528ddf6795ad4dc5e7e40d1bef6a34a79"
+  },
+  "format": "mongodb-reference-audit-v1",
+  "harnessSHA256": "baeaa2ecf396656550ff052362d8e46f1357693341c20e9ef9d1c0fa782a08c5",
+  "libmongoc": "2.6.1",
+  "manifestSHA256": "d1be1d32e92ec7193a52aa8ae16dea22e9a4fb9954a91f384474582efafa0c13",
+  "server": "8.0.38",
+  "specSHA256": "0f432487997ea5999f9e2b97bf0babf25fb135d6c80a22bfa8fb31633709f54b",
+  "suiteSelections": 5908,
+  "suites": [
+    {
+      "blocked": [],
+      "failed": 36,
+      "failures": [
+        {
+          "command": "aggregate",
+          "continued": true,
+          "history": "aggregate-random_size_fraction",
+          "obligations": [
+            "aggregate.read",
+            "sample.fraction",
+            "wire.body",
+            "wire.frame"
+          ],
+          "profile": "standalone",
+          "step": 2,
+          "type": "violation"
+        },
+        {
+          "command": "aggregate",
+          "continued": true,
+          "history": "aggregate-percentile_group",
+          "obligations": [
+            "acc.median",
+            "acc.percentile",
+            "aggregate.read",
+            "cursor.end",
+            "cursor.reply",
+            "expr.path",
+            "quantile.maximum",
+            "query.sort",
+            "stage.group",
+            "stage.sort",
+            "wire.body",
+            "wire.frame"
+          ],
+          "profile": "standalone",
+          "step": 2,
+          "type": "violation"
+        },
+        {
+          "command": "aggregate",
+          "continued": true,
+          "history": "aggregate-percentile_group_zero",
+          "obligations": [
+            "acc.median",
+            "acc.percentile",
+            "aggregate.read",
+            "cursor.end",
+            "cursor.reply",
+            "expr.path",
+            "quantile.maximum",
+            "query.sort",
+            "stage.group",
+            "stage.sort",
+            "wire.body",
+            "wire.frame"
+          ],
+          "profile": "standalone",
+          "step": 2,
+          "type": "violation"
+        },
+        {
+          "command": "aggregate",
+          "continued": true,
+          "history": "aggregate-percentile_edges_negative",
+          "obligations": [
+            "acc.percentile",
+            "aggregate.read",
+            "cursor.end",
+            "cursor.reply",
+            "expr.path",
+            "quantile.maximum",
+            "stage.group",
+            "wire.body",
+            "wire.frame"
+          ],
+          "profile": "standalone",
+          "step": 2,
+          "type": "violation"
+        },
+        {
+          "command": "aggregate",
+          "continued": true,
+          "history": "aggregate-percentile_edges_zero",
+          "obligations": [
+            "acc.percentile",
+            "aggregate.read",
+            "cursor.end",
+            "cursor.reply",
+            "expr.path",
+            "quantile.maximum",
+            "stage.group",
+            "wire.body",
+            "wire.frame"
+          ],
+          "profile": "standalone",
+          "step": 2,
+          "type": "violation"
+        },
+        {
+          "command": "aggregate",
+          "continued": true,
+          "history": "aggregate-dense_occupied",
+          "obligations": [
+            "aggregate.read",
+            "cursor.end",
+            "cursor.reply",
+            "gaps.full",
+            "gaps.occupied",
+            "query.sort",
+            "stage.densify",
+            "stage.sort",
+            "wire.body",
+            "wire.frame"
+          ],
+          "profile": "standalone",
+          "step": 2,
+          "type": "violation"
+        },
+        {
+          "command": "aggregate",
+          "continued": true,
+          "history": "aggregate-dense_first",
+          "obligations": [
+            "aggregate.read",
+            "cursor.end",
+            "cursor.reply",
+            "gaps.full",
+            "gaps.occupied",
+            "stage.densify",
+            "wire.body",
+            "wire.frame"
+          ],
+          "profile": "standalone",
+          "step": 2,
+          "type": "violation"
+        },
+        {
+          "command": "aggregate",
+          "continued": true,
+          "history": "aggregate-dense_date_occupied",
+          "obligations": [
+            "aggregate.read",
+            "cursor.end",
+            "cursor.reply",
+            "gaps.dates",
+            "gaps.full",
+            "gaps.occupied",
+            "stage.densify",
+            "wire.body",
+            "wire.frame"
+          ],
+          "profile": "standalone",
+          "step": 2,
+          "type": "violation"
+        },
+        {
+          "command": "aggregate",
+          "continued": true,
+          "history": "aggregate-window_forceClassicEngine",
+          "obligations": [
+            "aggregate.read",
+            "cursor.end",
+            "cursor.reply",
+            "expr.path",
+            "query.sort",
+            "stage.setwindowfields",
+            "stage.sort",
+            "window.documents",
+            "window.empty",
+            "window.classic_zero",
+            "window.stddevpop",
+            "wire.body",
+            "wire.frame"
+          ],
+          "profile": "standalone",
+          "step": 5,
+          "type": "violation"
+        },
+        {
+          "command": "aggregate",
+          "continued": true,
+          "history": "aggregate-dateAdd_pre_epoch",
+          "obligations": [
+            "aggregate.read",
+            "calendar.input",
+            "cursor.end",
+            "cursor.reply",
+            "date.amount",
+            "date.clamp",
+            "date.pre_epoch",
+            "expr.dateadd",
+            "expr.path",
+            "query.sort",
+            "stage.computed",
+            "stage.project",
+            "stage.sort",
+            "wire.body",
+            "wire.frame"
+          ],
+          "profile": "standalone",
+          "step": 2,
+          "type": "violation"
+        },
+        {
+          "command": "aggregate",
+          "continued": true,
+          "history": "aggregate-dateAdd_pre_epoch",
+          "obligations": [
+            "aggregate.read",
+            "calendar.input",
+            "cursor.end",
+            "cursor.reply",
+            "date.amount",
+            "date.clamp",
+            "date.pre_epoch",
+            "expr.dateadd",
+            "expr.path",
+            "query.sort",
+            "stage.computed",
+            "stage.project",
+            "stage.sort",
+            "wire.body",
+            "wire.frame"
+          ],
+          "profile": "standalone",
+          "step": 3,
+          "type": "violation"
+        },
+        {
+          "command": "aggregate",
+          "continued": true,
+          "history": "aggregate-dateAdd_pre_epoch_zero",
+          "obligations": [
+            "aggregate.read",
+            "calendar.input",
+            "cursor.end",
+            "cursor.reply",
+            "date.amount",
+            "date.pre_epoch",
+            "expr.dateadd",
+            "expr.path",
+            "query.sort",
+            "stage.computed",
+            "stage.project",
+            "stage.sort",
+            "wire.body",
+            "wire.frame"
+          ],
+          "profile": "standalone",
+          "step": 2,
+          "type": "violation"
+        },
+        {
+          "command": "aggregate",
+          "continued": true,
+          "history": "aggregate-dateSubtract_pre_epoch",
+          "obligations": [
+            "aggregate.read",
+            "calendar.input",
+            "cursor.end",
+            "cursor.reply",
+            "date.amount",
+            "date.clamp",
+            "date.pre_epoch",
+            "expr.datesubtract",
+            "expr.path",
+            "query.sort",
+            "stage.computed",
+            "stage.project",
+            "stage.sort",
+            "wire.body",
+            "wire.frame"
+          ],
+          "profile": "standalone",
+          "step": 2,
+          "type": "violation"
+        },
+        {
+          "command": "aggregate",
+          "continued": true,
+          "history": "aggregate-dateSubtract_pre_epoch",
+          "obligations": [
+            "aggregate.read",
+            "calendar.input",
+            "cursor.end",
+            "cursor.reply",
+            "date.amount",
+            "date.clamp",
+            "date.pre_epoch",
+            "expr.datesubtract",
+            "expr.path",
+            "query.sort",
+            "stage.computed",
+            "stage.project",
+            "stage.sort",
+            "wire.body",
+            "wire.frame"
+          ],
+          "profile": "standalone",
+          "step": 3,
+          "type": "violation"
+        },
+        {
+          "command": "aggregate",
+          "continued": true,
+          "history": "aggregate-dateSubtract_pre_epoch_zero",
+          "obligations": [
+            "aggregate.read",
+            "calendar.input",
+            "cursor.end",
+            "cursor.reply",
+            "date.amount",
+            "date.pre_epoch",
+            "expr.datesubtract",
+            "expr.path",
+            "query.sort",
+            "stage.computed",
+            "stage.project",
+            "stage.sort",
+            "wire.body",
+            "wire.frame"
+          ],
+          "profile": "standalone",
+          "step": 2,
+          "type": "violation"
+        },
+        {
+          "command": "aggregate",
+          "continued": true,
+          "history": "aggregate-id_math_add",
+          "obligations": [
+            "aggregate.read",
+            "calendar.objectid",
+            "calendar.unsigned",
+            "cursor.end",
+            "cursor.reply",
+            "date.amount",
+            "date.clamp",
+            "expr.dateadd",
+            "expr.path",
+            "query.sort",
+            "stage.computed",
+            "stage.project",
+            "stage.sort",
+            "wire.body",
+            "wire.frame"
+          ],
+          "profile": "standalone",
+          "step": 2,
+          "type": "violation"
+        },
+        {
+          "command": "aggregate",
+          "continued": true,
+          "history": "aggregate-id_math_subtract",
+          "obligations": [
+            "aggregate.read",
+            "calendar.objectid",
+            "calendar.unsigned",
+            "cursor.end",
+            "cursor.reply",
+            "date.amount",
+            "date.clamp",
+            "expr.datesubtract",
+            "expr.path",
+            "query.sort",
+            "stage.computed",
+            "stage.project",
+            "stage.sort",
+            "wire.body",
+            "wire.frame"
+          ],
+          "profile": "standalone",
+          "step": 2,
+          "type": "violation"
+        },
+        {
+          "command": "aggregate",
+          "continued": true,
+          "history": "aggregate-id_math_count",
+          "obligations": [
+            "aggregate.read",
+            "calendar.input",
+            "calendar.objectid",
+            "calendar.unsigned",
+            "cursor.end",
+            "cursor.reply",
+            "date.week",
+            "expr.datediff",
+            "expr.path",
+            "query.sort",
+            "stage.computed",
+            "stage.project",
+            "stage.sort",
+            "wire.body",
+            "wire.frame"
+          ],
+          "profile": "standalone",
+          "step": 2,
+          "type": "violation"
+        },
+        {
+          "command": "aggregate",
+          "continued": true,
+          "history": "aggregate-id_math_truncate",
+          "obligations": [
+            "aggregate.read",
+            "calendar.objectid",
+            "calendar.unsigned",
+            "cursor.end",
+            "cursor.reply",
+            "date.size",
+            "date.week",
+            "expr.datetrunc",
+            "expr.path",
+            "query.sort",
+            "stage.computed",
+            "stage.project",
+            "stage.sort",
+            "wire.body",
+            "wire.frame"
+          ],
+          "profile": "standalone",
+          "step": 2,
+          "type": "violation"
+        },
+        {
+          "command": "aggregate",
+          "continued": true,
+          "history": "aggregate-civil_id_parts",
+          "obligations": [
+            "aggregate.read",
+            "calendar.objectid",
+            "calendar.unsigned",
+            "cursor.end",
+            "cursor.reply",
+            "expr.datetoparts",
+            "expr.path",
+            "query.sort",
+            "stage.computed",
+            "stage.project",
+            "stage.sort",
+            "wire.body",
+            "wire.frame"
+          ],
+          "profile": "standalone",
+          "step": 2,
+          "type": "violation"
+        },
+        {
+          "command": "aggregate",
+          "continued": true,
+          "history": "aggregate-civil_id_format",
+          "obligations": [
+            "aggregate.read",
+            "calendar.objectid",
+            "calendar.unsigned",
+            "cursor.end",
+            "cursor.reply",
+            "expr.datetostring",
+            "expr.path",
+            "query.sort",
+            "stage.computed",
+            "stage.project",
+            "stage.sort",
+            "wire.body",
+            "wire.frame"
+          ],
+          "profile": "standalone",
+          "step": 2,
+          "type": "violation"
+        },
+        {
+          "command": "aggregate",
+          "continued": true,
+          "history": "aggregate-oid_boundary_convert",
+          "obligations": [
+            "aggregate.read",
+            "calendar.objectid",
+            "calendar.unsigned",
+            "convert.numeric_id",
+            "cursor.end",
+            "cursor.reply",
+            "expr.convert",
+            "expr.path",
+            "expr.todate",
+            "query.sort",
+            "stage.computed",
+            "stage.project",
+            "stage.sort",
+            "wire.body",
+            "wire.frame"
+          ],
+          "profile": "standalone",
+          "step": 2,
+          "type": "violation"
+        },
+        {
+          "command": "aggregate",
+          "continued": true,
+          "history": "aggregate-oid_boundary_parts",
+          "obligations": [
+            "aggregate.read",
+            "calendar.objectid",
+            "calendar.unsigned",
+            "cursor.end",
+            "cursor.reply",
+            "expr.dayofmonth",
+            "expr.dayofweek",
+            "expr.dayofyear",
+            "expr.hour",
+            "expr.isodayofweek",
+            "expr.isoweek",
+            "expr.isoweekyear",
+            "expr.millisecond",
+            "expr.minute",
+            "expr.month",
+            "expr.path",
+            "expr.second",
+            "expr.week",
+            "expr.year",
+            "query.sort",
+            "stage.computed",
+            "stage.project",
+            "stage.sort",
+            "wire.body",
+            "wire.frame"
+          ],
+          "profile": "standalone",
+          "step": 2,
+          "type": "violation"
+        },
+        {
+          "command": "aggregate",
+          "continued": true,
+          "history": "aggregate-oid_last_convert",
+          "obligations": [
+            "aggregate.read",
+            "calendar.objectid",
+            "calendar.unsigned",
+            "convert.numeric_id",
+            "cursor.end",
+            "cursor.reply",
+            "expr.convert",
+            "expr.path",
+            "expr.todate",
+            "query.sort",
+            "stage.computed",
+            "stage.project",
+            "stage.sort",
+            "wire.body",
+            "wire.frame"
+          ],
+          "profile": "standalone",
+          "step": 2,
+          "type": "violation"
+        },
+        {
+          "command": "aggregate",
+          "continued": true,
+          "history": "aggregate-oid_last_parts",
+          "obligations": [
+            "aggregate.read",
+            "calendar.objectid",
+            "calendar.unsigned",
+            "cursor.end",
+            "cursor.reply",
+            "expr.dayofmonth",
+            "expr.dayofweek",
+            "expr.dayofyear",
+            "expr.hour",
+            "expr.isodayofweek",
+            "expr.isoweek",
+            "expr.isoweekyear",
+            "expr.millisecond",
+            "expr.minute",
+            "expr.month",
+            "expr.path",
+            "expr.second",
+            "expr.week",
+            "expr.year",
+            "query.sort",
+            "stage.computed",
+            "stage.project",
+            "stage.sort",
+            "wire.body",
+            "wire.frame"
+          ],
+          "profile": "standalone",
+          "step": 2,
+          "type": "violation"
+        },
+        {
+          "command": "aggregate",
+          "history": "driver-quantile_acc",
+          "obligations": [
+            "client.aggregate",
+            "client.agg_disk",
+            "client.agg_batches",
+            "client.monitor",
+            "client.quantile_maximum",
+            "client.api_omitted"
+          ],
+          "profile": "standalone",
+          "step": 2,
+          "type": "violation"
+        },
+        {
+          "command": "aggregate",
+          "history": "driver-dense_occupied",
+          "obligations": [
+            "client.aggregate",
+            "client.agg_disk",
+            "client.agg_batches",
+            "client.monitor",
+            "client.occupied",
+            "client.api_omitted"
+          ],
+          "profile": "standalone",
+          "step": 2,
+          "type": "violation"
+        },
+        {
+          "command": "aggregate",
+          "history": "driver-pre_epoch",
+          "obligations": [
+            "client.aggregate",
+            "client.agg_disk",
+            "client.agg_batches",
+            "client.monitor",
+            "client.pre_epoch",
+            "client.api_omitted"
+          ],
+          "profile": "standalone",
+          "step": 2,
+          "type": "violation"
+        },
+        {
+          "command": "aggregate",
+          "history": "driver-oid_epoch",
+          "obligations": [
+            "client.aggregate",
+            "client.agg_disk",
+            "client.agg_batches",
+            "client.monitor",
+            "client.oid_unsigned",
+            "client.api_omitted"
+          ],
+          "profile": "standalone",
+          "step": 2,
+          "type": "violation"
+        },
+        {
+          "command": "replSetGetStatus",
+          "history": "voter_sync_primary",
+          "obligations": [
+            "wire.frame",
+            "wire.body",
+            "voter.status",
+            "voter.sync_status"
+          ],
+          "profile": "voters",
+          "step": 12,
+          "type": "adapter-or-transport"
+        },
+        {
+          "command": "clearJumboFlag",
+          "continued": true,
+          "history": "place_chunks_hashed",
+          "obligations": [
+            "wire.body",
+            "wire.frame",
+            "chunk.clear_hashed"
+          ],
+          "profile": "router",
+          "step": 8,
+          "type": "violation"
+        },
+        {
+          "command": "logRotate",
+          "continued": true,
+          "history": "log-rename",
+          "obligations": [
+            "wire.frame",
+            "wire.body",
+            "log.rename",
+            "log.comment"
+          ],
+          "profile": "log-rename",
+          "step": 3,
+          "type": "violation"
+        },
+        {
+          "command": "logRotate",
+          "continued": true,
+          "history": "log-rename-both",
+          "obligations": [
+            "wire.frame",
+            "wire.body",
+            "log.rename",
+            "log.comment"
+          ],
+          "profile": "log-rename",
+          "step": 1,
+          "type": "violation"
+        },
+        {
+          "command": "logRotate",
+          "continued": true,
+          "history": "log-reopen",
+          "obligations": [
+            "wire.frame",
+            "wire.body",
+            "log.reopen",
+            "log.comment"
+          ],
+          "profile": "log-reopen",
+          "step": 1,
+          "type": "violation"
+        },
+        {
+          "command": "logRotate",
+          "continued": true,
+          "history": "log-reopen-both",
+          "obligations": [
+            "wire.frame",
+            "wire.body",
+            "log.reopen",
+            "log.comment"
+          ],
+          "profile": "log-reopen",
+          "step": 1,
+          "type": "violation"
+        },
+        {
+          "command": "removeShard",
+          "continued": true,
+          "history": "owners_drain_paused",
+          "obligations": [
+            "wire.body",
+            "wire.frame",
+            "owners.wait_balancer"
+          ],
+          "profile": "two-shards",
+          "step": 6,
+          "type": "violation"
+        },
+        {
+          "command": "movePrimary",
+          "continued": true,
+          "history": "strict_primary",
+          "obligations": [
+            "wire.frame",
+            "wire.body",
+            "api.strict",
+            "api.primary"
+          ],
+          "profile": "two-shards",
+          "step": 3,
+          "type": "violation"
+        },
+        {
+          "command": "find",
+          "continued": true,
+          "history": "strict_primary",
+          "obligations": [
+            "wire.body",
+            "wire.frame",
+            "owners.primary",
+            "api.unchanged"
+          ],
+          "profile": "two-shards",
+          "step": 4,
+          "type": "violation"
+        },
+        {
+          "command": "serverStatus",
+          "history": "transactions-transfer_east_commit_restart",
+          "obligations": [
+            "wire.body",
+            "wire.frame",
+            "route.recovered_count"
+          ],
+          "profile": "two-shards",
+          "step": 38,
+          "type": "violation"
+        }
+      ],
+      "mandatoryReviews": [],
+      "offlineTests": 2177,
+      "passed": 4896,
+      "probes": {
+        "publishedChecks": {
+          "checked": 316,
+          "matched": 34
+        },
+        "publishedExamples": {
+          "checked": 10,
+          "matched": 10
+        },
+        "sourceReviews": {
+          "checked": 0,
+          "matched": 0
+        }
+      },
+      "programs": 4386,
+      "publishedChecks": [
+        {
+          "against": "catalog.wildcard_effect",
+          "history": "index_removal_star",
+          "matched": false,
+          "rule": "catalog.drop_star_array",
+          "step": 5
+        },
+        {
+          "against": "catalog.wildcard_effect",
+          "history": "index_removal_star",
+          "matched": false,
+          "rule": "catalog.drop_star_array",
+          "step": 6
+        },
+        {
+          "against": "catalog.wildcard_effect",
+          "history": "index_removal_last",
+          "matched": true,
+          "rule": "catalog.drop_star_array",
+          "step": 5
+        },
+        {
+          "against": "catalog.wildcard_effect",
+          "history": "index_removal_last",
+          "matched": true,
+          "rule": "catalog.drop_star_array",
+          "step": 6
+        },
+        {
+          "against": "fulltext.match_or",
+          "history": "text_agg_or",
+          "matched": false,
+          "rule": "fulltext.aggregation_or",
+          "step": 3
+        },
+        {
+          "against": "fulltext.match_or",
+          "history": "text_agg_or_disjoint",
+          "matched": false,
+          "rule": "fulltext.aggregation_or",
+          "step": 3
+        },
+        {
+          "against": "geo.point_box",
+          "history": "geo_mixed_box",
+          "matched": false,
+          "rule": "geo.exclude_box",
+          "step": 2
+        },
+        {
+          "against": "geo.point_center",
+          "history": "geo_mixed_center",
+          "matched": false,
+          "rule": "geo.exclude_center",
+          "step": 2
+        },
+        {
+          "against": "geo.point_polygon",
+          "history": "geo_mixed_polygon",
+          "matched": false,
+          "rule": "geo.exclude_polygon",
+          "step": 2
+        },
+        {
+          "against": "cache.version_tag",
+          "history": "indexes_cache_populated",
+          "matched": false,
+          "rule": "cache.version",
+          "step": 4
+        },
+        {
+          "against": "cache.version_tag",
+          "history": "indexes_cache_populated",
+          "matched": false,
+          "rule": "cache.version",
+          "step": 6
+        },
+        {
+          "against": "cache.version_tag",
+          "history": "indexes_cache_populated",
+          "matched": false,
+          "rule": "cache.version",
+          "step": 10
+        },
+        {
+          "against": "cache.version_tag",
+          "history": "indexes_cache_populated",
+          "matched": false,
+          "rule": "cache.version",
+          "step": 12
+        },
+        {
+          "against": "cache.version_tag",
+          "history": "indexes_cache_populated",
+          "matched": false,
+          "rule": "cache.version",
+          "step": 17
+        },
+        {
+          "against": "cache.version_tag",
+          "history": "indexes_cache_populated",
+          "matched": false,
+          "rule": "cache.version",
+          "step": 19
+        },
+        {
+          "against": "view.closed",
+          "history": "views_unbounded",
+          "matched": false,
+          "rule": "view.single_accept",
+          "step": 3
+        },
+        {
+          "against": "view.natural_rows",
+          "history": "views_natural",
+          "matched": false,
+          "rule": "view.natural",
+          "step": 3
+        },
+        {
+          "against": "capped.scan",
+          "history": "capped_scan",
+          "matched": false,
+          "rule": "capped.exempt",
+          "step": 7
+        },
+        {
+          "against": "sample.empty",
+          "history": "aggregate-random_size_zero",
+          "matched": false,
+          "rule": "sample.zero",
+          "step": 2
+        },
+        {
+          "against": "object.absent_input",
+          "history": "aggregate-nullable_objects",
+          "matched": false,
+          "rule": "object.missing_input",
+          "step": 2
+        },
+        {
+          "against": "object.absent_input",
+          "history": "aggregate-missing_object",
+          "matched": false,
+          "rule": "object.missing_input",
+          "step": 2
+        },
+        {
+          "against": "object.absent_input",
+          "history": "aggregate-nested_missing_object",
+          "matched": false,
+          "rule": "object.missing_input",
+          "step": 2
+        },
+        {
+          "against": "object.scalar_input",
+          "history": "aggregate-scalar_input",
+          "matched": false,
+          "rule": "object.read_type",
+          "step": 2
+        },
+        {
+          "against": "object.scalar_input",
+          "history": "aggregate-invalid_object_fields",
+          "matched": false,
+          "rule": "object.read_type",
+          "step": 2
+        },
+        {
+          "against": "numeric.endpoints",
+          "history": "aggregate-invalid_arithmetic",
+          "matched": false,
+          "rule": "numeric.precision",
+          "step": 4
+        },
+        {
+          "against": "numeric.endpoints",
+          "history": "aggregate-invalid_arithmetic",
+          "matched": false,
+          "rule": "numeric.precision",
+          "step": 5
+        },
+        {
+          "against": "numeric.endpoints",
+          "history": "aggregate-round_place_min",
+          "matched": false,
+          "rule": "numeric.precision",
+          "step": 2
+        },
+        {
+          "against": "numeric.endpoints",
+          "history": "aggregate-round_place_max",
+          "matched": false,
+          "rule": "numeric.precision",
+          "step": 2
+        },
+        {
+          "against": "numeric.endpoints",
+          "history": "aggregate-round_place_endpoints",
+          "matched": false,
+          "rule": "numeric.precision",
+          "step": 2
+        },
+        {
+          "against": "numeric.endpoints",
+          "history": "aggregate-trunc_place_min",
+          "matched": false,
+          "rule": "numeric.precision",
+          "step": 2
+        },
+        {
+          "against": "numeric.endpoints",
+          "history": "aggregate-trunc_place_max",
+          "matched": false,
+          "rule": "numeric.precision",
+          "step": 2
+        },
+        {
+          "against": "numeric.endpoints",
+          "history": "aggregate-trunc_place_endpoints",
+          "matched": false,
+          "rule": "numeric.precision",
+          "step": 2
+        },
+        {
+          "against": "gaps.incoming",
+          "history": "aggregate-fill_order",
+          "matched": false,
+          "rule": "gaps.carry_order",
+          "step": 3
+        },
+        {
+          "against": "gaps.incoming",
+          "history": "aggregate-fill_input_forward",
+          "matched": false,
+          "rule": "gaps.carry_order",
+          "step": 2
+        },
+        {
+          "against": "gaps.incoming",
+          "history": "aggregate-fill_input_reverse",
+          "matched": false,
+          "rule": "gaps.carry_order",
+          "step": 2
+        },
+        {
+          "against": "gaps.no_instruction",
+          "history": "aggregate-fill_target",
+          "matched": false,
+          "rule": "gaps.empty_target",
+          "step": 4
+        },
+        {
+          "against": "gaps.no_instruction",
+          "history": "aggregate-fill_mixed_target",
+          "matched": false,
+          "rule": "gaps.empty_target",
+          "step": 2
+        },
+        {
+          "against": "window.covariancepop",
+          "history": "aggregate-one_covariance",
+          "matched": false,
+          "rule": "window.covariance_single",
+          "step": 2
+        },
+        {
+          "against": "window.removable_zero",
+          "history": "aggregate-window_std_single",
+          "matched": false,
+          "rule": "window.single_deviation",
+          "step": 2
+        },
+        {
+          "against": "window.removable_zero",
+          "history": "aggregate-window_trySbeEngine",
+          "matched": false,
+          "rule": "window.single_deviation",
+          "step": 5
+        },
+        {
+          "against": "convert.binary_relabel",
+          "history": "aggregate-uuid_from_binary",
+          "matched": false,
+          "rule": "convert.binary_identity",
+          "step": 2
+        },
+        {
+          "against": "convert.binary_relabel",
+          "history": "aggregate-uuid_from_binary_implicit",
+          "matched": false,
+          "rule": "convert.binary_identity",
+          "step": 2
+        },
+        {
+          "against": "convert.binary_relabel",
+          "history": "aggregate-binary_from_uuid",
+          "matched": false,
+          "rule": "convert.binary_identity",
+          "step": 2
+        },
+        {
+          "against": "convert.binary_relabel",
+          "history": "aggregate-binary_from_uuid_implicit",
+          "matched": false,
+          "rule": "convert.binary_identity",
+          "step": 2
+        },
+        {
+          "against": "convert.uuid_default",
+          "history": "aggregate-uuid_null",
+          "matched": false,
+          "rule": "convert.uuid_nonstring",
+          "step": 2
+        },
+        {
+          "against": "convert.double_bounds",
+          "history": "aggregate-int_positive_double",
+          "matched": false,
+          "rule": "convert.double_edge",
+          "step": 2
+        },
+        {
+          "against": "convert.double_bounds",
+          "history": "aggregate-int_negative_double",
+          "matched": false,
+          "rule": "convert.double_edge",
+          "step": 2
+        },
+        {
+          "against": "convert.double_bounds",
+          "history": "aggregate-int_guarded",
+          "matched": false,
+          "rule": "convert.double_edge",
+          "step": 2
+        },
+        {
+          "against": "convert.double_bounds",
+          "history": "aggregate-int_neighbors",
+          "matched": false,
+          "rule": "convert.double_edge",
+          "step": 2
+        },
+        {
+          "against": "text.string_find",
+          "history": "aggregate-regex_replace",
+          "matched": false,
+          "rule": "text.replace_pattern",
+          "step": 2
+        },
+        {
+          "against": "text.string_find",
+          "history": "aggregate-regex_replace_field",
+          "matched": false,
+          "rule": "text.replace_pattern",
+          "step": 2
+        },
+        {
+          "against": "text.trim_unit",
+          "history": "aggregate-units_trim_4097",
+          "matched": false,
+          "rule": "text.trim_characters",
+          "step": 2
+        },
+        {
+          "against": "text.trim_unit",
+          "history": "aggregate-trim_units",
+          "matched": false,
+          "rule": "text.trim_characters",
+          "step": 2
+        },
+        {
+          "against": "text.trim_unit",
+          "history": "aggregate-units_ltrim_4097",
+          "matched": false,
+          "rule": "text.trim_characters",
+          "step": 2
+        },
+        {
+          "against": "text.trim_unit",
+          "history": "aggregate-units_ltrim_4098",
+          "matched": false,
+          "rule": "text.trim_characters",
+          "step": 2
+        },
+        {
+          "against": "text.trim_unit",
+          "history": "aggregate-units_rtrim_4097",
+          "matched": false,
+          "rule": "text.trim_characters",
+          "step": 2
+        },
+        {
+          "against": "text.trim_unit",
+          "history": "aggregate-units_rtrim_4098",
+          "matched": false,
+          "rule": "text.trim_characters",
+          "step": 2
+        },
+        {
+          "against": "text.split_nullable",
+          "history": "aggregate-bad_split_2",
+          "matched": false,
+          "rule": "text.split_null",
+          "step": 2
+        },
+        {
+          "against": "text.split_nullable",
+          "history": "aggregate-bad_split_3",
+          "matched": false,
+          "rule": "text.split_null",
+          "step": 2
+        },
+        {
+          "against": "text.invalid_start",
+          "history": "aggregate-ascii_negative_start",
+          "matched": false,
+          "rule": "text.legacy_start",
+          "step": 2
+        },
+        {
+          "against": "text.substring_coercion",
+          "history": "aggregate-invalid_substrBytes",
+          "matched": false,
+          "rule": "text.substring_type",
+          "step": 2
+        },
+        {
+          "against": "text.substring_coercion",
+          "history": "aggregate-coerce_substrBytes",
+          "matched": false,
+          "rule": "text.substring_type",
+          "step": 2
+        },
+        {
+          "against": "text.substring_coercion",
+          "history": "aggregate-invalid_substrCP",
+          "matched": false,
+          "rule": "text.substring_type",
+          "step": 2
+        },
+        {
+          "against": "text.substring_coercion",
+          "history": "aggregate-coerce_substrCP",
+          "matched": false,
+          "rule": "text.substring_type",
+          "step": 2
+        },
+        {
+          "against": "text.negative_error",
+          "history": "aggregate-negative_byte_start",
+          "matched": false,
+          "rule": "text.negative_example",
+          "step": 2
+        },
+        {
+          "against": "selection.absent",
+          "history": "aggregate-empty_array_first",
+          "matched": false,
+          "rule": "selection.empty",
+          "step": 2
+        },
+        {
+          "against": "selection.absent",
+          "history": "aggregate-empty_array_last",
+          "matched": false,
+          "rule": "selection.empty",
+          "step": 2
+        },
+        {
+          "against": "merge.inert",
+          "history": "output_merge_keepExisting_discard",
+          "matched": false,
+          "rule": "merge.inert_accept",
+          "step": 3
+        },
+        {
+          "against": "api.missing",
+          "history": "stable-options",
+          "matched": false,
+          "rule": "api.required",
+          "step": 6
+        },
+        {
+          "against": "api.missing",
+          "history": "stable-options",
+          "matched": false,
+          "rule": "api.required",
+          "step": 7
+        },
+        {
+          "against": "api.missing",
+          "history": "stable-options",
+          "matched": false,
+          "rule": "api.required",
+          "step": 8
+        },
+        {
+          "against": "api.missing",
+          "history": "stable-options",
+          "matched": false,
+          "rule": "api.required",
+          "step": 9
+        },
+        {
+          "against": "diagnostic.host_reply",
+          "history": "diagnostic_host_scope",
+          "matched": false,
+          "rule": "diagnostic.host_scope",
+          "step": 1
+        },
+        {
+          "against": "explain.writing",
+          "history": "explain_pipeline_output_executionStats",
+          "matched": false,
+          "rule": "explain.output",
+          "step": 2
+        },
+        {
+          "against": "explain.writing",
+          "history": "explain_existing_output_executionStats",
+          "matched": false,
+          "rule": "explain.output",
+          "step": 3
+        },
+        {
+          "against": "explain.writing",
+          "history": "explain_pipeline_output_allPlansExecution",
+          "matched": false,
+          "rule": "explain.output",
+          "step": 2
+        },
+        {
+          "against": "explain.writing",
+          "history": "explain_existing_output_allPlansExecution",
+          "matched": false,
+          "rule": "explain.output",
+          "step": 3
+        },
+        {
+          "against": "explain.writing",
+          "history": "explain_pipeline_output_default",
+          "matched": false,
+          "rule": "explain.output",
+          "step": 2
+        },
+        {
+          "against": "explain.writing",
+          "history": "explain_existing_output_default",
+          "matched": false,
+          "rule": "explain.output",
+          "step": 3
+        },
+        {
+          "against": "metadata.index_effect",
+          "history": "metadata_sparse",
+          "matched": false,
+          "rule": "metadata.sparse",
+          "step": 2
+        },
+        {
+          "against": "metadata.index_effect",
+          "history": "metadata_sparse",
+          "matched": false,
+          "rule": "metadata.sparse",
+          "step": 3
+        },
+        {
+          "against": "profile.note_change",
+          "history": "profile_controls",
+          "matched": false,
+          "rule": "profile.note",
+          "step": 1
+        },
+        {
+          "against": "profile.no_change",
+          "history": "profile_invalid",
+          "matched": false,
+          "rule": "profile.level",
+          "step": 6
+        },
+        {
+          "against": "profile.note_change",
+          "history": "profile_inspection",
+          "matched": false,
+          "rule": "profile.note",
+          "step": 2
+        },
+        {
+          "against": "profile.no_change",
+          "history": "profile_inspection",
+          "matched": false,
+          "rule": "profile.level",
+          "step": 4
+        },
+        {
+          "against": "profile.note_change",
+          "history": "profile_included",
+          "matched": false,
+          "rule": "profile.note",
+          "step": 1
+        },
+        {
+          "against": "profile.note_change",
+          "history": "profile_excluded",
+          "matched": false,
+          "rule": "profile.note",
+          "step": 1
+        },
+        {
+          "against": "profile.note_change",
+          "history": "profile_unsampled",
+          "matched": false,
+          "rule": "profile.note",
+          "step": 4
+        },
+        {
+          "against": "profile.note_change",
+          "history": "profile_all",
+          "matched": false,
+          "rule": "profile.note",
+          "step": 1
+        },
+        {
+          "against": "script.scalar_weight",
+          "history": "script_dynamic",
+          "matched": false,
+          "rule": "script.scalar_init",
+          "step": 2
+        },
+        {
+          "against": "script.scalar_weight",
+          "history": "script_dynamic",
+          "matched": false,
+          "rule": "script.scalar_init",
+          "step": 3
+        },
+        {
+          "against": "cluster.local_set",
+          "history": "cluster_standalone_defaultMaxTimeMS",
+          "matched": false,
+          "rule": "cluster.standalone",
+          "step": 2
+        },
+        {
+          "against": "cluster.local_set",
+          "history": "cluster_standalone_defaultMaxTimeMS",
+          "matched": false,
+          "rule": "cluster.standalone",
+          "step": 4
+        },
+        {
+          "against": "cluster.local_set",
+          "history": "cluster_standalone_changeStreamOptions",
+          "matched": false,
+          "rule": "cluster.standalone",
+          "step": 2
+        },
+        {
+          "against": "cluster.local_set",
+          "history": "cluster_standalone_changeStreamOptions",
+          "matched": false,
+          "rule": "cluster.standalone",
+          "step": 4
+        },
+        {
+          "against": "backup.all_filtered",
+          "history": "locks_all",
+          "matched": false,
+          "rule": "backup.all",
+          "step": 2
+        },
+        {
+          "against": "backup.all_filtered",
+          "history": "locks_all",
+          "matched": false,
+          "rule": "backup.all",
+          "step": 3
+        },
+        {
+          "against": "maint.continuous",
+          "history": "indexes_maintenance_same_options",
+          "matched": false,
+          "rule": "maint.same",
+          "step": 5
+        },
+        {
+          "against": "clustered.physical",
+          "history": "clustered_products",
+          "matched": false,
+          "rule": "clustered.count",
+          "step": 12
+        },
+        {
+          "against": "clustered.physical",
+          "history": "clustered_products",
+          "matched": false,
+          "rule": "clustered.count",
+          "step": 15
+        },
+        {
+          "against": "clustered.physical",
+          "history": "clustered_empty_build",
+          "matched": false,
+          "rule": "clustered.count",
+          "step": 6
+        },
+        {
+          "against": "clustered.physical",
+          "history": "clustered_empty_build",
+          "matched": false,
+          "rule": "clustered.count",
+          "step": 9
+        },
+        {
+          "against": "locks.queues",
+          "history": "wc_pair_locks",
+          "matched": true,
+          "rule": "locks.report",
+          "step": 3
+        },
+        {
+          "against": "capacity.depth_storage",
+          "history": "capacity_depth_object",
+          "matched": false,
+          "rule": "capacity.depth_root",
+          "step": 5
+        },
+        {
+          "against": "capacity.depth_storage",
+          "history": "capacity_depth_object",
+          "matched": false,
+          "rule": "capacity.depth_root",
+          "step": 6
+        },
+        {
+          "against": "capacity.depth_storage",
+          "history": "capacity_depth_array",
+          "matched": false,
+          "rule": "capacity.depth_root",
+          "step": 5
+        },
+        {
+          "against": "capacity.depth_storage",
+          "history": "capacity_depth_array",
+          "matched": false,
+          "rule": "capacity.depth_root",
+          "step": 6
+        },
+        {
+          "against": "capacity.depth_storage",
+          "history": "capacity_depth_object_over",
+          "matched": false,
+          "rule": "capacity.depth_excess",
+          "step": 5
+        },
+        {
+          "against": "capacity.depth_storage",
+          "history": "capacity_depth_object_over",
+          "matched": false,
+          "rule": "capacity.depth_excess",
+          "step": 6
+        },
+        {
+          "against": "capacity.depth_storage",
+          "history": "capacity_depth_array_over",
+          "matched": false,
+          "rule": "capacity.depth_excess",
+          "step": 5
+        },
+        {
+          "against": "capacity.depth_storage",
+          "history": "capacity_depth_array_over",
+          "matched": false,
+          "rule": "capacity.depth_excess",
+          "step": 6
+        },
+        {
+          "against": "capacity.depth_storage",
+          "history": "capacity_depth_insert_object",
+          "matched": false,
+          "rule": "capacity.depth_excess",
+          "step": 1
+        },
+        {
+          "against": "capacity.depth_storage",
+          "history": "capacity_depth_insert_object",
+          "matched": false,
+          "rule": "capacity.depth_excess",
+          "step": 2
+        },
+        {
+          "against": "capacity.depth_storage",
+          "history": "capacity_depth_insert_array",
+          "matched": false,
+          "rule": "capacity.depth_excess",
+          "step": 1
+        },
+        {
+          "against": "capacity.depth_storage",
+          "history": "capacity_depth_insert_array",
+          "matched": false,
+          "rule": "capacity.depth_excess",
+          "step": 2
+        },
+        {
+          "against": "capacity.depth_storage",
+          "history": "capacity_depth_insert_object_empty",
+          "matched": false,
+          "rule": "capacity.depth_root",
+          "step": 1
+        },
+        {
+          "against": "capacity.depth_storage",
+          "history": "capacity_depth_insert_object_empty",
+          "matched": false,
+          "rule": "capacity.depth_root",
+          "step": 2
+        },
+        {
+          "against": "capacity.depth_storage",
+          "history": "capacity_depth_insert_array_empty",
+          "matched": false,
+          "rule": "capacity.depth_root",
+          "step": 1
+        },
+        {
+          "against": "capacity.depth_storage",
+          "history": "capacity_depth_insert_array_empty",
+          "matched": false,
+          "rule": "capacity.depth_root",
+          "step": 2
+        },
+        {
+          "against": "capacity.depth_storage",
+          "history": "capacity_depth_replacement",
+          "matched": false,
+          "rule": "capacity.depth_excess",
+          "step": 4
+        },
+        {
+          "against": "capacity.depth_storage",
+          "history": "capacity_depth_replacement",
+          "matched": false,
+          "rule": "capacity.depth_excess",
+          "step": 5
+        },
+        {
+          "against": "capacity.depth_storage",
+          "history": "capacity_depth_pipeline",
+          "matched": false,
+          "rule": "capacity.depth_excess",
+          "step": 4
+        },
+        {
+          "against": "capacity.depth_storage",
+          "history": "capacity_depth_pipeline",
+          "matched": false,
+          "rule": "capacity.depth_excess",
+          "step": 5
+        },
+        {
+          "against": "locks.queues",
+          "history": "internal_diagnostics",
+          "matched": true,
+          "rule": "locks.report",
+          "step": 1
+        },
+        {
+          "against": "locks.queues",
+          "history": "locks_internal_info",
+          "matched": false,
+          "rule": "locks.report",
+          "step": 2
+        },
+        {
+          "against": "locks.queues",
+          "history": "locks_internal_info",
+          "matched": true,
+          "rule": "locks.report",
+          "step": 4
+        },
+        {
+          "against": "inspect.standalone",
+          "history": "index_inspect_background",
+          "matched": false,
+          "rule": "inspect.background",
+          "step": 5
+        },
+        {
+          "against": "client.profile_result",
+          "history": "driver-profile_controls",
+          "matched": false,
+          "rule": "client.profiling",
+          "step": 1
+        },
+        {
+          "against": "client.id_dotted",
+          "history": "driver-stored_insertOne_6",
+          "matched": false,
+          "rule": "client.id_restriction",
+          "step": 1
+        },
+        {
+          "against": "client.id_dotted",
+          "history": "driver-stored_insertOne_6",
+          "matched": false,
+          "rule": "client.id_restriction",
+          "step": 2
+        },
+        {
+          "against": "client.removable_zero",
+          "history": "driver-bounded_deviation",
+          "matched": false,
+          "rule": "client.single_deviation",
+          "step": 2
+        },
+        {
+          "against": "clustered.physical",
+          "history": "clustered_products_recovered",
+          "matched": false,
+          "rule": "clustered.count",
+          "step": 12
+        },
+        {
+          "against": "clustered.physical",
+          "history": "clustered_products_recovered",
+          "matched": false,
+          "rule": "clustered.count",
+          "step": 15
+        },
+        {
+          "against": "txn.catalog_attribution",
+          "history": "txn-catalog-explicit_commit",
+          "matched": false,
+          "rule": "txn.catalog_automatic",
+          "step": 3
+        },
+        {
+          "against": "txn.catalog_attribution",
+          "history": "txn-catalog-repeat_commit",
+          "matched": false,
+          "rule": "txn.catalog_automatic",
+          "step": 3
+        },
+        {
+          "against": "txn.catalog_attribution",
+          "history": "txn-catalog-repeat_commit",
+          "matched": true,
+          "rule": "txn.catalog_automatic",
+          "step": 4
+        },
+        {
+          "against": "txn.catalog_attribution",
+          "history": "txn-catalog-repeat_commit",
+          "matched": false,
+          "rule": "txn.catalog_automatic",
+          "step": 5
+        },
+        {
+          "against": "txn.catalog_exists",
+          "history": "txn-catalog-existing_collection_commit",
+          "matched": false,
+          "rule": "txn.catalog_recreate",
+          "step": 4
+        },
+        {
+          "against": "txn.catalog_exists",
+          "history": "txn-catalog-existing_rollback_commit",
+          "matched": false,
+          "rule": "txn.catalog_recreate",
+          "step": 6
+        },
+        {
+          "against": "txn.catalog_attribution",
+          "history": "txn-catalog-explicit_abort",
+          "matched": false,
+          "rule": "txn.catalog_automatic",
+          "step": 3
+        },
+        {
+          "against": "txn.catalog_attribution",
+          "history": "txn-catalog-repeat_abort",
+          "matched": false,
+          "rule": "txn.catalog_automatic",
+          "step": 3
+        },
+        {
+          "against": "txn.catalog_attribution",
+          "history": "txn-catalog-repeat_abort",
+          "matched": true,
+          "rule": "txn.catalog_automatic",
+          "step": 4
+        },
+        {
+          "against": "txn.catalog_attribution",
+          "history": "txn-catalog-repeat_abort",
+          "matched": false,
+          "rule": "txn.catalog_automatic",
+          "step": 5
+        },
+        {
+          "against": "txn.catalog_exists",
+          "history": "txn-catalog-existing_collection_abort",
+          "matched": false,
+          "rule": "txn.catalog_recreate",
+          "step": 4
+        },
+        {
+          "against": "txn.catalog_exists",
+          "history": "txn-catalog-existing_rollback_abort",
+          "matched": false,
+          "rule": "txn.catalog_recreate",
+          "step": 6
+        },
+        {
+          "against": "sampler.off_rate",
+          "history": "sampler_ignore",
+          "matched": false,
+          "rule": "sampler.ignored",
+          "step": 3
+        },
+        {
+          "against": "defaults.effective",
+          "history": "defaults_initial",
+          "matched": false,
+          "rule": "defaults.omission",
+          "step": 1
+        },
+        {
+          "against": "defaults.effective",
+          "history": "defaults_initial",
+          "matched": false,
+          "rule": "defaults.omission",
+          "step": 2
+        },
+        {
+          "against": "defaults.effective",
+          "history": "defaults_initial",
+          "matched": false,
+          "rule": "defaults.omission",
+          "step": 3
+        },
+        {
+          "against": "qe.delete_raw",
+          "history": "qe_crud_multi_delete",
+          "matched": false,
+          "rule": "qe.delete_unsupported",
+          "step": 9
+        },
+        {
+          "against": "replay.reserved",
+          "history": "replay_typed_prepare",
+          "matched": false,
+          "rule": "replay.typed",
+          "step": 2
+        },
+        {
+          "against": "replay.reserved",
+          "history": "replay_typed_partialTxn",
+          "matched": false,
+          "rule": "replay.typed",
+          "step": 2
+        },
+        {
+          "against": "replay.reserved",
+          "history": "replay_typed_count",
+          "matched": false,
+          "rule": "replay.typed",
+          "step": 2
+        },
+        {
+          "against": "defaults.effective",
+          "history": "wc_pair_defaults_wc",
+          "matched": false,
+          "rule": "defaults.omission",
+          "step": 3
+        },
+        {
+          "against": "session.missing_uid",
+          "history": "sessions-uuid_patterns",
+          "matched": false,
+          "rule": "session.pattern",
+          "step": 8
+        },
+        {
+          "against": "session.missing_uid",
+          "history": "sessions-uuid_patterns",
+          "matched": false,
+          "rule": "session.pattern",
+          "step": 9
+        },
+        {
+          "against": "session.missing_uid",
+          "history": "sessions-uuid_patterns",
+          "matched": false,
+          "rule": "session.pattern",
+          "step": 11
+        },
+        {
+          "against": "defaults.effective",
+          "history": "defaults_changes",
+          "matched": false,
+          "rule": "defaults.omission",
+          "step": 17
+        },
+        {
+          "against": "defaults.effective",
+          "history": "defaults_operation",
+          "matched": false,
+          "rule": "defaults.omission",
+          "step": 2
+        },
+        {
+          "against": "block.mismatch",
+          "history": "block_reason",
+          "matched": false,
+          "rule": "block.release",
+          "step": 2
+        },
+        {
+          "against": "block.mismatch",
+          "history": "block_reason",
+          "matched": false,
+          "rule": "block.release",
+          "step": 5
+        },
+        {
+          "against": "block.mismatch",
+          "history": "block_conflict",
+          "matched": false,
+          "rule": "block.release",
+          "step": 3
+        },
+        {
+          "against": "cluster.one_effect",
+          "history": "cluster_rejections",
+          "matched": false,
+          "rule": "cluster.single",
+          "step": 7
+        },
+        {
+          "against": "cluster.one_effect",
+          "history": "cluster_rejections",
+          "matched": false,
+          "rule": "cluster.single",
+          "step": 8
+        },
+        {
+          "against": "cluster.one_effect",
+          "history": "cluster_pair_reverse",
+          "matched": false,
+          "rule": "cluster.single",
+          "step": 3
+        },
+        {
+          "against": "cluster.one_effect",
+          "history": "cluster_pair_reverse",
+          "matched": false,
+          "rule": "cluster.single",
+          "step": 4
+        },
+        {
+          "against": "read_limit.unreached",
+          "history": "sessions-snapshot_read_limit_explicit_find",
+          "matched": false,
+          "rule": "read_limit.wait",
+          "step": 6
+        },
+        {
+          "against": "read_limit.unreached",
+          "history": "sessions-snapshot_read_limit_default_find",
+          "matched": false,
+          "rule": "read_limit.wait",
+          "step": 6
+        },
+        {
+          "against": "read_limit.unreached",
+          "history": "sessions-snapshot_read_limit_explicit_aggregate",
+          "matched": false,
+          "rule": "read_limit.wait",
+          "step": 6
+        },
+        {
+          "against": "read_limit.unreached",
+          "history": "sessions-snapshot_read_limit_default_aggregate",
+          "matched": false,
+          "rule": "read_limit.wait",
+          "step": 6
+        },
+        {
+          "against": "read_limit.unreached",
+          "history": "sessions-snapshot_read_limit_explicit_distinct",
+          "matched": false,
+          "rule": "read_limit.wait",
+          "step": 6
+        },
+        {
+          "against": "read_limit.unreached",
+          "history": "sessions-snapshot_read_limit_default_distinct",
+          "matched": false,
+          "rule": "read_limit.wait",
+          "step": 6
+        },
+        {
+          "against": "read_limit.unreached",
+          "history": "sessions-snapshot_read_limit_override_find",
+          "matched": false,
+          "rule": "read_limit.wait",
+          "step": 6
+        },
+        {
+          "against": "read_limit.identity",
+          "history": "timer_default_find",
+          "matched": false,
+          "rule": "read_limit.default",
+          "step": 9
+        },
+        {
+          "against": "read_limit.identity",
+          "history": "timer_default_aggregate",
+          "matched": false,
+          "rule": "read_limit.default",
+          "step": 9
+        },
+        {
+          "against": "read_limit.identity",
+          "history": "timer_default_distinct",
+          "matched": false,
+          "rule": "read_limit.default",
+          "step": 9
+        },
+        {
+          "against": "read_limit.identity",
+          "history": "timer_default_count",
+          "matched": false,
+          "rule": "read_limit.default",
+          "step": 9
+        },
+        {
+          "against": "session.context_data",
+          "history": "sessions-context_users",
+          "matched": false,
+          "rule": "session.named_survival",
+          "step": 7
+        },
+        {
+          "against": "session.context_data",
+          "history": "sessions-context_users",
+          "matched": false,
+          "rule": "session.named_survival",
+          "step": 8
+        },
+        {
+          "against": "session.context_data",
+          "history": "sessions-context_roles",
+          "matched": false,
+          "rule": "session.named_survival",
+          "step": 7
+        },
+        {
+          "against": "session.context_data",
+          "history": "sessions-context_roles",
+          "matched": false,
+          "rule": "session.named_survival",
+          "step": 8
+        },
+        {
+          "against": "phases.noop",
+          "history": "phases_unsharded_start",
+          "matched": false,
+          "rule": "phases.scope",
+          "step": 2
+        },
+        {
+          "against": "phases.noop",
+          "history": "phases_unsharded_prepare",
+          "matched": false,
+          "rule": "phases.scope",
+          "step": 2
+        },
+        {
+          "against": "phases.noop",
+          "history": "phases_unsharded_complete",
+          "matched": false,
+          "rule": "phases.scope",
+          "step": 2
+        },
+        {
+          "against": "client.session_selector",
+          "history": "driver-session-uuid",
+          "matched": false,
+          "rule": "client.session_pattern",
+          "step": 1
+        },
+        {
+          "against": "oplog.reopen",
+          "history": "oplog_restart",
+          "matched": false,
+          "rule": "oplog.persist",
+          "step": 4
+        },
+        {
+          "against": "oplog.reopen",
+          "history": "oplog_flush_restart",
+          "matched": true,
+          "rule": "oplog.persist",
+          "step": 5
+        },
+        {
+          "against": "client.owner_closed",
+          "history": "driver-owner-users-allowed",
+          "matched": false,
+          "rule": "client.pattern_survives",
+          "step": 28
+        },
+        {
+          "against": "client.owner_closed",
+          "history": "driver-owner-users-different-db",
+          "matched": false,
+          "rule": "client.pattern_survives",
+          "step": 28
+        },
+        {
+          "against": "client.owner_closed",
+          "history": "driver-owner-users-different-db",
+          "matched": false,
+          "rule": "client.pattern_survives",
+          "step": 30
+        },
+        {
+          "against": "client.owner_closed",
+          "history": "driver-owner-roles-allowed",
+          "matched": false,
+          "rule": "client.pattern_survives",
+          "step": 28
+        },
+        {
+          "against": "client.owner_closed",
+          "history": "driver-owner-roles-different-db",
+          "matched": false,
+          "rule": "client.pattern_survives",
+          "step": 28
+        },
+        {
+          "against": "client.owner_closed",
+          "history": "driver-owner-roles-different-db",
+          "matched": false,
+          "rule": "client.pattern_survives",
+          "step": 30
+        },
+        {
+          "against": "client.block_mismatch",
+          "history": "driver-block-conflict",
+          "matched": false,
+          "rule": "client.block_release",
+          "step": 22
+        },
+        {
+          "against": "sampler.spelling",
+          "history": "sampler_workload",
+          "matched": false,
+          "rule": "sampler.ns_example",
+          "step": 15
+        },
+        {
+          "against": "route.addresses",
+          "history": "route_identity",
+          "matched": false,
+          "rule": "route.map",
+          "step": 4
+        },
+        {
+          "against": "placement.prerequisite",
+          "history": "place_no_zones",
+          "matched": false,
+          "rule": "placement.rollback",
+          "step": 3
+        },
+        {
+          "against": "placement.prerequisite",
+          "history": "place_no_zones",
+          "matched": false,
+          "rule": "placement.rollback",
+          "step": 5
+        },
+        {
+          "against": "placement.prerequisite",
+          "history": "place_zone_range",
+          "matched": false,
+          "rule": "placement.rollback",
+          "step": 3
+        },
+        {
+          "against": "placement.status",
+          "history": "place_sizing",
+          "matched": false,
+          "rule": "placement.compliant",
+          "step": 4
+        },
+        {
+          "against": "placement.status",
+          "history": "place_sizing",
+          "matched": false,
+          "rule": "placement.compliant",
+          "step": 6
+        },
+        {
+          "against": "placement.status",
+          "history": "place_sizing",
+          "matched": false,
+          "rule": "placement.compliant",
+          "step": 8
+        },
+        {
+          "against": "placement.status",
+          "history": "place_sizing",
+          "matched": false,
+          "rule": "placement.compliant",
+          "step": 10
+        },
+        {
+          "against": "placement.status",
+          "history": "place_sizing",
+          "matched": false,
+          "rule": "placement.compliant",
+          "step": 12
+        },
+        {
+          "against": "placement.status",
+          "history": "place_balance_flag",
+          "matched": false,
+          "rule": "placement.compliant",
+          "step": 5
+        },
+        {
+          "against": "placement.status",
+          "history": "place_balance_flag",
+          "matched": false,
+          "rule": "placement.compliant",
+          "step": 7
+        },
+        {
+          "against": "cluster_catalog.configured",
+          "history": "place_catalog_balance",
+          "matched": false,
+          "rule": "cluster_catalog.balance",
+          "step": 5
+        },
+        {
+          "against": "cluster_catalog.configured",
+          "history": "place_catalog_balance",
+          "matched": false,
+          "rule": "cluster_catalog.balance",
+          "step": 8
+        },
+        {
+          "against": "placement.status",
+          "history": "wc_pair_place_wc_balance",
+          "matched": false,
+          "rule": "placement.compliant",
+          "step": 6
+        },
+        {
+          "against": "placement.status",
+          "history": "wc_pair_place_wc_balance",
+          "matched": false,
+          "rule": "placement.compliant",
+          "step": 10
+        },
+        {
+          "against": "placement.status",
+          "history": "wc_pair_place_wc_balance",
+          "matched": false,
+          "rule": "placement.compliant",
+          "step": 12
+        },
+        {
+          "against": "snapshot.conflicting_ddl",
+          "history": "snapshot_cursor_find_router",
+          "matched": false,
+          "rule": "snapshot.public_history",
+          "step": 11
+        },
+        {
+          "against": "snapshot.conflicting_ddl",
+          "history": "snapshot_cursor_aggregate_router",
+          "matched": false,
+          "rule": "snapshot.public_history",
+          "step": 11
+        },
+        {
+          "against": "shared.direct",
+          "history": "shared_implicit_0",
+          "matched": false,
+          "rule": "shared.creation",
+          "step": 3
+        },
+        {
+          "against": "shared.scalar",
+          "history": "shared_option_scalar",
+          "matched": false,
+          "rule": "shared.strict_audit",
+          "step": 3
+        },
+        {
+          "against": "locks.parity",
+          "history": "internal_router",
+          "matched": false,
+          "rule": "locks.router",
+          "step": 2
+        },
+        {
+          "against": "client.router_addresses",
+          "history": "driver-router-map",
+          "matched": false,
+          "rule": "client.router_map",
+          "step": 1
+        },
+        {
+          "against": "client.range_size",
+          "history": "driver-place_client_sizing",
+          "matched": false,
+          "rule": "client.chunk_size",
+          "step": 4
+        },
+        {
+          "against": "client.range_size",
+          "history": "driver-place_client_sizing",
+          "matched": false,
+          "rule": "client.chunk_size",
+          "step": 6
+        },
+        {
+          "against": "client.range_size",
+          "history": "driver-place_client_sizing",
+          "matched": false,
+          "rule": "client.chunk_size",
+          "step": 8
+        },
+        {
+          "against": "client.range_size",
+          "history": "driver-place_client_sizing",
+          "matched": false,
+          "rule": "client.chunk_size",
+          "step": 10
+        },
+        {
+          "against": "client.range_size",
+          "history": "driver-place_client_sizing",
+          "matched": false,
+          "rule": "client.chunk_size",
+          "step": 12
+        },
+        {
+          "against": "reshape.catalog",
+          "history": "place_reshard_collation",
+          "matched": false,
+          "rule": "reshape.collation",
+          "step": 8
+        },
+        {
+          "against": "reshape.catalog",
+          "history": "place_reshard_collation",
+          "matched": false,
+          "rule": "reshape.collation",
+          "step": 9
+        },
+        {
+          "against": "route.addresses",
+          "history": "place_refine_strict",
+          "matched": false,
+          "rule": "route.map",
+          "step": 7
+        },
+        {
+          "against": "migration.ignored",
+          "history": "place_chunks_migration_chunk_concern",
+          "matched": false,
+          "rule": "migration.throttle",
+          "step": 11
+        },
+        {
+          "against": "rmode.batch",
+          "history": "rmode_missing_update",
+          "matched": false,
+          "rule": "rmode.details",
+          "step": 5
+        },
+        {
+          "against": "shared.commit_position",
+          "history": "route_shared_member_catalog",
+          "matched": false,
+          "rule": "shared.position_present",
+          "step": 7
+        },
+        {
+          "against": "shared.commit_position",
+          "history": "route_shared_member_catalog",
+          "matched": false,
+          "rule": "shared.position_present",
+          "step": 8
+        },
+        {
+          "against": "rmode.batch",
+          "history": "rmode_missing_insert",
+          "matched": false,
+          "rule": "rmode.details",
+          "step": 16
+        },
+        {
+          "against": "placement.status",
+          "history": "dedicated_ranges_shared",
+          "matched": false,
+          "rule": "dedicated.range_size",
+          "step": 50
+        },
+        {
+          "against": "dedicated.addresses",
+          "history": "dedicated_map",
+          "matched": false,
+          "rule": "dedicated.mapping",
+          "step": 4
+        },
+        {
+          "against": "dedicated.index_path",
+          "history": "dedicated_first_createIndexes",
+          "matched": false,
+          "rule": "dedicated.index_first",
+          "step": 7
+        },
+        {
+          "against": "placement.status",
+          "history": "jumbo_threshold",
+          "matched": false,
+          "rule": "jumbo.size",
+          "step": 10
+        },
+        {
+          "against": "placement.status",
+          "history": "jumbo_threshold",
+          "matched": false,
+          "rule": "jumbo.size",
+          "step": 12
+        },
+        {
+          "against": "placement.status",
+          "history": "jumbo_threshold",
+          "matched": false,
+          "rule": "jumbo.size",
+          "step": 14
+        },
+        {
+          "against": "distribution.estimated",
+          "history": "partition_distribution_shared",
+          "matched": false,
+          "rule": "distribution.owners",
+          "step": 24
+        },
+        {
+          "against": "distribution.estimated",
+          "history": "partition_distribution_shared",
+          "matched": false,
+          "rule": "distribution.owners",
+          "step": 28
+        },
+        {
+          "against": "distribution.estimated",
+          "history": "partition_distribution_shared",
+          "matched": false,
+          "rule": "distribution.owners",
+          "step": 32
+        },
+        {
+          "against": "distribution.estimated",
+          "history": "partition_distribution_shared",
+          "matched": false,
+          "rule": "distribution.owners",
+          "step": 36
+        },
+        {
+          "against": "distribution.estimated",
+          "history": "partition_distribution_shared",
+          "matched": false,
+          "rule": "distribution.owners",
+          "step": 40
+        },
+        {
+          "against": "distribution.estimated",
+          "history": "partition_distribution_shared",
+          "matched": false,
+          "rule": "distribution.owners",
+          "step": 44
+        },
+        {
+          "against": "distribution.estimated",
+          "history": "partition_distribution_sole",
+          "matched": false,
+          "rule": "distribution.owners",
+          "step": 8
+        },
+        {
+          "against": "distribution.estimated",
+          "history": "partition_distribution_sole",
+          "matched": false,
+          "rule": "distribution.owners",
+          "step": 13
+        },
+        {
+          "against": "distribution.estimated",
+          "history": "partition_distribution_sole",
+          "matched": true,
+          "rule": "distribution.owners",
+          "step": 16
+        },
+        {
+          "against": "distribution.estimated",
+          "history": "partition_distribution_sole",
+          "matched": false,
+          "rule": "distribution.owners",
+          "step": 19
+        },
+        {
+          "against": "distribution.estimated",
+          "history": "partition_distribution_sole",
+          "matched": false,
+          "rule": "distribution.owners",
+          "step": 22
+        },
+        {
+          "against": "distribution.estimated",
+          "history": "partition_distribution_sole",
+          "matched": true,
+          "rule": "distribution.owners",
+          "step": 25
+        },
+        {
+          "against": "distribution.estimated",
+          "history": "partition_distribution_sole",
+          "matched": false,
+          "rule": "distribution.owners",
+          "step": 28
+        },
+        {
+          "against": "distribution.estimated",
+          "history": "partition_distribution_sole",
+          "matched": false,
+          "rule": "distribution.owners",
+          "step": 32
+        },
+        {
+          "against": "distribution.estimated",
+          "history": "partition_distribution_retained",
+          "matched": false,
+          "rule": "distribution.owners",
+          "step": 8
+        },
+        {
+          "against": "distribution.estimated",
+          "history": "partition_distribution_retained",
+          "matched": false,
+          "rule": "distribution.owners",
+          "step": 16
+        },
+        {
+          "against": "distribution.estimated",
+          "history": "partition_distribution_retained",
+          "matched": false,
+          "rule": "distribution.owners",
+          "step": 20
+        },
+        {
+          "against": "distribution.estimated",
+          "history": "partition_distribution_shared_fixed",
+          "matched": true,
+          "rule": "distribution.owners",
+          "step": 35
+        },
+        {
+          "against": "distribution.estimated",
+          "history": "partition_distribution_shared_fixed",
+          "matched": true,
+          "rule": "distribution.owners",
+          "step": 39
+        },
+        {
+          "against": "distribution.estimated",
+          "history": "partition_distribution_shared_fixed",
+          "matched": true,
+          "rule": "distribution.owners",
+          "step": 43
+        },
+        {
+          "against": "distribution.estimated",
+          "history": "partition_distribution_shared_fixed",
+          "matched": true,
+          "rule": "distribution.owners",
+          "step": 47
+        },
+        {
+          "against": "distribution.estimated",
+          "history": "partition_distribution_shared_fixed",
+          "matched": true,
+          "rule": "distribution.owners",
+          "step": 51
+        },
+        {
+          "against": "distribution.estimated",
+          "history": "partition_distribution_shared_fixed",
+          "matched": true,
+          "rule": "distribution.owners",
+          "step": 55
+        },
+        {
+          "against": "distribution.estimated",
+          "history": "partition_distribution_sole_fixed",
+          "matched": true,
+          "rule": "distribution.owners",
+          "step": 12
+        },
+        {
+          "against": "distribution.estimated",
+          "history": "partition_distribution_sole_fixed",
+          "matched": true,
+          "rule": "distribution.owners",
+          "step": 17
+        },
+        {
+          "against": "distribution.estimated",
+          "history": "partition_distribution_sole_fixed",
+          "matched": true,
+          "rule": "distribution.owners",
+          "step": 20
+        },
+        {
+          "against": "distribution.estimated",
+          "history": "partition_distribution_sole_fixed",
+          "matched": true,
+          "rule": "distribution.owners",
+          "step": 23
+        },
+        {
+          "against": "distribution.estimated",
+          "history": "partition_distribution_sole_fixed",
+          "matched": true,
+          "rule": "distribution.owners",
+          "step": 26
+        },
+        {
+          "against": "distribution.estimated",
+          "history": "partition_distribution_sole_fixed",
+          "matched": true,
+          "rule": "distribution.owners",
+          "step": 29
+        },
+        {
+          "against": "distribution.estimated",
+          "history": "partition_distribution_sole_fixed",
+          "matched": true,
+          "rule": "distribution.owners",
+          "step": 32
+        },
+        {
+          "against": "distribution.estimated",
+          "history": "partition_distribution_sole_fixed",
+          "matched": true,
+          "rule": "distribution.owners",
+          "step": 36
+        },
+        {
+          "against": "distribution.estimated",
+          "history": "partition_distribution_retained_fixed",
+          "matched": true,
+          "rule": "distribution.owners",
+          "step": 12
+        },
+        {
+          "against": "distribution.estimated",
+          "history": "partition_distribution_retained_fixed",
+          "matched": true,
+          "rule": "distribution.owners",
+          "step": 20
+        },
+        {
+          "against": "distribution.estimated",
+          "history": "partition_distribution_retained_fixed",
+          "matched": true,
+          "rule": "distribution.owners",
+          "step": 24
+        },
+        {
+          "against": "manual.transfer",
+          "history": "admission_throttle_1_0",
+          "matched": false,
+          "rule": "manual.throttle",
+          "step": 14
+        },
+        {
+          "against": "manual.transfer",
+          "history": "admission_throttle_1_1",
+          "matched": true,
+          "rule": "manual.throttle",
+          "step": 14
+        },
+        {
+          "against": "manual.transfer",
+          "history": "admission_throttle_1_absent",
+          "matched": false,
+          "rule": "manual.throttle",
+          "step": 14
+        },
+        {
+          "against": "manual.transfer",
+          "history": "admission_throttle_majority_0",
+          "matched": false,
+          "rule": "manual.throttle",
+          "step": 14
+        },
+        {
+          "against": "manual.transfer",
+          "history": "admission_throttle_majority_1",
+          "matched": true,
+          "rule": "manual.throttle",
+          "step": 14
+        },
+        {
+          "against": "manual.transfer",
+          "history": "admission_throttle_majority_absent",
+          "matched": false,
+          "rule": "manual.throttle",
+          "step": 14
+        },
+        {
+          "against": "manual.transfer",
+          "history": "admission_throttle_2_0",
+          "matched": false,
+          "rule": "manual.throttle",
+          "step": 14
+        },
+        {
+          "against": "manual.transfer",
+          "history": "admission_throttle_2_1",
+          "matched": true,
+          "rule": "manual.throttle",
+          "step": 14
+        },
+        {
+          "against": "manual.transfer",
+          "history": "admission_throttle_2_absent",
+          "matched": false,
+          "rule": "manual.throttle",
+          "step": 14
+        },
+        {
+          "against": "catalog.wildcard_effect",
+          "history": "owner_drop_star",
+          "matched": false,
+          "rule": "catalog.drop_star_array",
+          "step": 27
+        },
+        {
+          "against": "catalog.wildcard_effect",
+          "history": "owner_drop_star",
+          "matched": false,
+          "rule": "catalog.drop_star_array",
+          "step": 28
+        },
+        {
+          "against": "catalog.wildcard_effect",
+          "history": "owner_drop_star",
+          "matched": false,
+          "rule": "catalog.drop_star_array",
+          "step": 29
+        },
+        {
+          "against": "catalog.wildcard_effect",
+          "history": "owner_drop_star",
+          "matched": false,
+          "rule": "catalog.drop_star_array",
+          "step": 30
+        },
+        {
+          "against": "catalog.wildcard_effect",
+          "history": "owner_drop_last",
+          "matched": true,
+          "rule": "catalog.drop_star_array",
+          "step": 27
+        },
+        {
+          "against": "catalog.wildcard_effect",
+          "history": "owner_drop_last",
+          "matched": true,
+          "rule": "catalog.drop_star_array",
+          "step": 28
+        },
+        {
+          "against": "catalog.wildcard_effect",
+          "history": "owner_drop_last",
+          "matched": true,
+          "rule": "catalog.drop_star_array",
+          "step": 29
+        },
+        {
+          "against": "catalog.wildcard_effect",
+          "history": "owner_drop_last",
+          "matched": true,
+          "rule": "catalog.drop_star_array",
+          "step": 30
+        },
+        {
+          "against": "owner_index.partial",
+          "history": "partial_index_config_name",
+          "matched": false,
+          "rule": "owner_index.cleanup",
+          "step": 27
+        },
+        {
+          "against": "owner_index.partial",
+          "history": "partial_index_config_key",
+          "matched": false,
+          "rule": "owner_index.cleanup",
+          "step": 27
+        },
+        {
+          "against": "owner_index.partial",
+          "history": "partial_index_config_ttl",
+          "matched": false,
+          "rule": "owner_index.cleanup",
+          "step": 27
+        },
+        {
+          "against": "owner_index.partial",
+          "history": "partial_index_east_name",
+          "matched": false,
+          "rule": "owner_index.cleanup",
+          "step": 27
+        },
+        {
+          "against": "owner_index.partial",
+          "history": "partial_index_east_key",
+          "matched": false,
+          "rule": "owner_index.cleanup",
+          "step": 27
+        },
+        {
+          "against": "owner_index.partial",
+          "history": "partial_index_east_ttl",
+          "matched": false,
+          "rule": "owner_index.cleanup",
+          "step": 27
+        },
+        {
+          "against": "manual.range_split",
+          "history": "range_ack_1_2",
+          "matched": false,
+          "rule": "manual.range_atomic",
+          "step": 15
+        },
+        {
+          "against": "manual.range_split",
+          "history": "range_ack_1_2",
+          "matched": false,
+          "rule": "manual.range_atomic",
+          "step": 16
+        },
+        {
+          "against": "manual.range_split",
+          "history": "range_ack_1_2",
+          "matched": false,
+          "rule": "manual.range_atomic",
+          "step": 17
+        },
+        {
+          "against": "manual.range_split",
+          "history": "range_ack_1_2_aligned",
+          "matched": false,
+          "rule": "manual.range_atomic",
+          "step": 15
+        },
+        {
+          "against": "manual.range_split",
+          "history": "range_ack_1_2_aligned",
+          "matched": false,
+          "rule": "manual.range_atomic",
+          "step": 16
+        },
+        {
+          "against": "manual.range_split",
+          "history": "range_ack_1_2_aligned",
+          "matched": false,
+          "rule": "manual.range_atomic",
+          "step": 17
+        },
+        {
+          "against": "placement.status",
+          "history": "dedicated_ranges_shared_restart",
+          "matched": false,
+          "rule": "dedicated.range_size",
+          "step": 57
+        },
+        {
+          "against": "owner_index.partial",
+          "history": "partial_index_config_restart",
+          "matched": false,
+          "rule": "owner_index.cleanup",
+          "step": 37
+        },
+        {
+          "against": "owner_index.partial",
+          "history": "partial_index_east_restart",
+          "matched": false,
+          "rule": "owner_index.cleanup",
+          "step": 37
+        },
+        {
+          "against": "client.handoff_token",
+          "history": "driver-txn_pair_config_save_lose_send_switch",
+          "matched": false,
+          "rule": "client.handoff_repeat",
+          "step": 32
+        },
+        {
+          "against": "client.handoff_token",
+          "history": "driver-txn_pair_east_save_lose_send_switch",
+          "matched": false,
+          "rule": "client.handoff_repeat",
+          "step": 32
+        },
+        {
+          "against": "statslive.clock",
+          "history": "stats_group_find",
+          "matched": false,
+          "rule": "statslive.timestamp",
+          "step": 6
+        },
+        {
+          "against": "statslive.clock",
+          "history": "stats_group_find",
+          "matched": false,
+          "rule": "statslive.timestamp",
+          "step": 8
+        },
+        {
+          "against": "statslive.clock",
+          "history": "stats_group_find",
+          "matched": false,
+          "rule": "statslive.timestamp",
+          "step": 10
+        },
+        {
+          "against": "statslive.clock",
+          "history": "stats_group_find",
+          "matched": false,
+          "rule": "statslive.timestamp",
+          "step": 11
+        },
+        {
+          "against": "statslive.clock",
+          "history": "stats_group_find",
+          "matched": false,
+          "rule": "statslive.timestamp",
+          "step": 12
+        },
+        {
+          "against": "statslive.clock",
+          "history": "stats_group_aggregate",
+          "matched": false,
+          "rule": "statslive.timestamp",
+          "step": 6
+        },
+        {
+          "against": "statslive.clock",
+          "history": "stats_group_aggregate",
+          "matched": false,
+          "rule": "statslive.timestamp",
+          "step": 8
+        },
+        {
+          "against": "statslive.clock",
+          "history": "stats_group_aggregate",
+          "matched": false,
+          "rule": "statslive.timestamp",
+          "step": 10
+        },
+        {
+          "against": "statslive.clock",
+          "history": "stats_group_aggregate",
+          "matched": false,
+          "rule": "statslive.timestamp",
+          "step": 11
+        },
+        {
+          "against": "statslive.clock",
+          "history": "stats_group_aggregate",
+          "matched": false,
+          "rule": "statslive.timestamp",
+          "step": 12
+        },
+        {
+          "against": "statslive.clock",
+          "history": "stats_cursor_exhaust",
+          "matched": false,
+          "rule": "statslive.timestamp",
+          "step": 9
+        },
+        {
+          "against": "statslive.clock",
+          "history": "stats_cursor_kill",
+          "matched": false,
+          "rule": "statslive.timestamp",
+          "step": 9
+        }
+      ],
+      "publishedExamples": [
+        {
+          "history": "driver-cb_published_bulkWrite-arrayFilters_0",
+          "matched": true,
+          "path": "/tests/0/operations/0/expectResult",
+          "rule": "client.collection_example_choice",
+          "step": 15,
+          "suite": "crud/unified/bulkWrite-arrayFilters.json"
+        },
+        {
+          "history": "driver-cb_published_bulkWrite-arrayFilters_0",
+          "matched": true,
+          "path": "/tests/0/outcome/0",
+          "rule": "client.collection_example_choice",
+          "step": 18,
+          "suite": "crud/unified/bulkWrite-arrayFilters.json"
+        },
+        {
+          "history": "driver-snapshot_program_1",
+          "matched": true,
+          "path": "/tests/1/operations/2/expectResult",
+          "rule": "client.snapshot_example",
+          "step": 9,
+          "suite": "sessions/unified/snapshot-sessions.json"
+        },
+        {
+          "history": "driver-snapshot_program_1",
+          "matched": true,
+          "path": "/tests/1/operations/4/expectResult",
+          "rule": "client.snapshot_example",
+          "step": 12,
+          "suite": "sessions/unified/snapshot-sessions.json"
+        },
+        {
+          "history": "driver-snapshot_program_1",
+          "matched": true,
+          "path": "/tests/1/operations/6/expectResult",
+          "rule": "client.snapshot_example",
+          "step": 15,
+          "suite": "sessions/unified/snapshot-sessions.json"
+        },
+        {
+          "history": "driver-snapshot_program_8",
+          "matched": true,
+          "path": "/tests/8/operations/0/expectResult",
+          "rule": "client.snapshot_example",
+          "step": 4,
+          "suite": "sessions/unified/snapshot-sessions.json"
+        },
+        {
+          "history": "driver-snapshot_program_8",
+          "matched": true,
+          "path": "/tests/8/operations/4/expectResult",
+          "rule": "client.snapshot_example",
+          "step": 11,
+          "suite": "sessions/unified/snapshot-sessions.json"
+        },
+        {
+          "history": "driver-snapshot_program_8",
+          "matched": true,
+          "path": "/tests/8/operations/5/expectResult",
+          "rule": "client.snapshot_example",
+          "step": 13,
+          "suite": "sessions/unified/snapshot-sessions.json"
+        },
+        {
+          "history": "driver-snapshot_program_8",
+          "matched": true,
+          "path": "/tests/8/operations/6/expectResult",
+          "rule": "client.snapshot_example",
+          "step": 15,
+          "suite": "sessions/unified/snapshot-sessions.json"
+        },
+        {
+          "history": "driver-snapshot_program_9",
+          "matched": true,
+          "path": "/tests/9/operations/6/expectResult",
+          "rule": "client.snapshot_example",
+          "step": 15,
+          "suite": "sessions/unified/snapshot-sessions.json"
+        }
+      ],
+      "reportSHA256": "4ba1fce1b327195331e055812c9f0c426ccadf8288d0454f4dc9256da862dd80",
+      "scheduled": 4932,
+      "steps": {
+        "blocked": 0,
+        "failed": 39,
+        "passed": 52777,
+        "total": 52824,
+        "uncheckedAfterFailure": 8,
+        "unconfirmed": 0
+      },
+      "suite": "all",
+      "target": "mongodb",
+      "timeUTC": "2026-12-23T20:00:04.673108+00:00",
+      "verdict": "failed"
+    },
+    {
+      "blocked": [],
+      "failed": 0,
+      "failures": [],
+      "mandatoryReviews": [],
+      "offlineTests": 2177,
+      "passed": 14,
+      "probes": {
+        "publishedChecks": {
+          "checked": 0,
+          "matched": 0
+        },
+        "publishedExamples": {
+          "checked": 0,
+          "matched": 0
+        },
+        "sourceReviews": {
+          "checked": 0,
+          "matched": 0
+        }
+      },
+      "programs": 14,
+      "reportSHA256": "5c7e0b3c6ff4cb2ef5ce2820871164cc970596fe66bbec60bc844b2d43ce7546",
+      "scheduled": 14,
+      "steps": {
+        "blocked": 0,
+        "failed": 0,
+        "passed": 85,
+        "total": 85,
+        "uncheckedAfterFailure": 0,
+        "unconfirmed": 0
+      },
+      "suite": "failpoints",
+      "target": "mongodb",
+      "timeUTC": "2026-12-23T20:00:05.545529+00:00",
+      "verdict": "passed"
+    },
+    {
+      "blocked": [],
+      "failed": 0,
+      "failures": [],
+      "mandatoryReviews": [],
+      "offlineTests": 2177,
+      "passed": 273,
+      "probes": {
+        "publishedChecks": {
+          "checked": 0,
+          "matched": 0
+        },
+        "publishedExamples": {
+          "checked": 0,
+          "matched": 0
+        },
+        "sourceReviews": {
+          "checked": 0,
+          "matched": 0
+        }
+      },
+      "programs": 273,
+      "reportSHA256": "48d1a0c1fb3a24763e3c1d4b6bffacda88b7f885ac52b2dfbe5228be65fadf4d",
+      "scheduled": 273,
+      "steps": {
+        "blocked": 0,
+        "failed": 0,
+        "passed": 2387,
+        "total": 2387,
+        "uncheckedAfterFailure": 0,
+        "unconfirmed": 0
+      },
+      "suite": "server-faults",
+      "target": "mongodb",
+      "timeUTC": "2026-12-23T20:00:02.548450+00:00",
+      "verdict": "passed"
+    },
+    {
+      "blocked": [],
+      "failed": 0,
+      "failures": [],
+      "mandatoryReviews": [],
+      "offlineTests": 2177,
+      "passed": 63,
+      "probes": {
+        "publishedChecks": {
+          "checked": 0,
+          "matched": 0
+        },
+        "publishedExamples": {
+          "checked": 0,
+          "matched": 0
+        },
+        "sourceReviews": {
+          "checked": 0,
+          "matched": 0
+        }
+      },
+      "programs": 63,
+      "reportSHA256": "e4a0333002e5f5fdfa2baa08cce0b4c9cebf881b70d61296fa68ac7251ef1c25",
+      "scheduled": 63,
+      "steps": {
+        "blocked": 0,
+        "failed": 0,
+        "passed": 970,
+        "total": 970,
+        "uncheckedAfterFailure": 0,
+        "unconfirmed": 0
+      },
+      "suite": "router-faults",
+      "target": "mongodb",
+      "timeUTC": "2026-12-23T20:01:09.785977+00:00",
+      "verdict": "passed"
+    },
+    {
+      "blocked": [],
+      "failed": 0,
+      "failures": [],
+      "mandatoryReviews": [],
+      "offlineTests": 2177,
+      "passed": 28,
+      "probes": {
+        "publishedChecks": {
+          "checked": 0,
+          "matched": 0
+        },
+        "publishedExamples": {
+          "checked": 0,
+          "matched": 0
+        },
+        "sourceReviews": {
+          "checked": 0,
+          "matched": 0
+        }
+      },
+      "programs": 28,
+      "reportSHA256": "29f1f55a8564bed87e14672a17219fc904a79fac9bb4dbaca0944c2ccecb8d0a",
+      "scheduled": 28,
+      "steps": {
+        "blocked": 0,
+        "failed": 0,
+        "passed": 387,
+        "total": 387,
+        "uncheckedAfterFailure": 0,
+        "unconfirmed": 0
+      },
+      "suite": "discovery-faults",
+      "target": "mongodb",
+      "timeUTC": "2026-12-23T20:01:14.069662+00:00",
+      "verdict": "passed"
+    },
+    {
+      "blocked": [],
+      "failed": 0,
+      "failures": [],
+      "mandatoryReviews": [],
+      "offlineTests": 2177,
+      "passed": 24,
+      "probes": {
+        "publishedChecks": {
+          "checked": 0,
+          "matched": 0
+        },
+        "publishedExamples": {
+          "checked": 0,
+          "matched": 0
+        },
+        "sourceReviews": {
+          "checked": 0,
+          "matched": 0
+        }
+      },
+      "programs": 19,
+      "reportSHA256": "b2a0d9a19d39b0d0e61f5b4c2a0f4707e9aed6fb587f4da3c124ab4a01f45708",
+      "scheduled": 24,
+      "steps": {
+        "blocked": 0,
+        "failed": 0,
+        "passed": 195,
+        "total": 195,
+        "uncheckedAfterFailure": 0,
+        "unconfirmed": 0
+      },
+      "suite": "pool-faults",
+      "target": "mongodb",
+      "timeUTC": "2026-12-23T20:01:11.416314+00:00",
+      "verdict": "passed"
+    },
+    {
+      "blocked": [],
+      "failed": 0,
+      "failures": [],
+      "mandatoryReviews": [],
+      "offlineTests": 2177,
+      "passed": 37,
+      "probes": {
+        "publishedChecks": {
+          "checked": 0,
+          "matched": 0
+        },
+        "publishedExamples": {
+          "checked": 0,
+          "matched": 0
+        },
+        "sourceReviews": {
+          "checked": 0,
+          "matched": 0
+        }
+      },
+      "programs": 31,
+      "reportSHA256": "0717f7026b43f9383ac3f2c43a439b829016995571f6d444c1ae4f0069445605",
+      "scheduled": 37,
+      "steps": {
+        "blocked": 0,
+        "failed": 0,
+        "passed": 76,
+        "total": 76,
+        "uncheckedAfterFailure": 0,
+        "unconfirmed": 0
+      },
+      "suite": "pool-events",
+      "target": "mongodb",
+      "timeUTC": "2026-12-23T20:01:16.262517+00:00",
+      "verdict": "passed"
+    },
+    {
+      "blocked": [],
+      "failed": 0,
+      "failures": [],
+      "mandatoryReviews": [],
+      "offlineTests": 2177,
+      "passed": 67,
+      "probes": {
+        "publishedChecks": {
+          "checked": 0,
+          "matched": 0
+        },
+        "publishedExamples": {
+          "checked": 0,
+          "matched": 0
+        },
+        "sourceReviews": {
+          "checked": 0,
+          "matched": 0
+        }
+      },
+      "programs": 40,
+      "reportSHA256": "40b134050e017ceb814482e4b344dddd38eb71ca9ff59056a737f2e0b694f4f3",
+      "scheduled": 67,
+      "steps": {
+        "blocked": 0,
+        "failed": 0,
+        "passed": 769,
+        "total": 769,
+        "uncheckedAfterFailure": 0,
+        "unconfirmed": 0
+      },
+      "suite": "driver-helpers",
+      "target": "mongodb",
+      "timeUTC": "2026-12-23T20:01:15.069364+00:00",
+      "verdict": "passed"
+    },
+    {
+      "blocked": [],
+      "failed": 0,
+      "failures": [],
+      "mandatoryReviews": [],
+      "offlineTests": 2177,
+      "passed": 2,
+      "probes": {
+        "publishedChecks": {
+          "checked": 0,
+          "matched": 0
+        },
+        "publishedExamples": {
+          "checked": 0,
+          "matched": 0
+        },
+        "sourceReviews": {
+          "checked": 0,
+          "matched": 0
+        }
+      },
+      "programs": 2,
+      "reportSHA256": "2f80ac69b863534339ef79f4b520df71aeaa3cb1695dbd3da9d23f5ed82318f9",
+      "scheduled": 2,
+      "steps": {
+        "blocked": 0,
+        "failed": 0,
+        "passed": 32,
+        "total": 32,
+        "uncheckedAfterFailure": 0,
+        "unconfirmed": 0
+      },
+      "suite": "primary-catchup",
+      "target": "mongodb",
+      "timeUTC": "2026-12-23T20:01:15.874348+00:00",
+      "verdict": "passed"
+    },
+    {
+      "blocked": [],
+      "failed": 0,
+      "failures": [],
+      "mandatoryReviews": [],
+      "offlineTests": 2177,
+      "passed": 2,
+      "probes": {
+        "publishedChecks": {
+          "checked": 0,
+          "matched": 0
+        },
+        "publishedExamples": {
+          "checked": 0,
+          "matched": 0
+        },
+        "sourceReviews": {
+          "checked": 0,
+          "matched": 0
+        }
+      },
+      "programs": 2,
+      "reportSHA256": "7e899d76bbd892128a51dcbbde96af146a0071283f412e6c93158db39b75c74c",
+      "scheduled": 2,
+      "steps": {
+        "blocked": 0,
+        "failed": 0,
+        "passed": 45,
+        "total": 45,
+        "uncheckedAfterFailure": 0,
+        "unconfirmed": 0
+      },
+      "suite": "record-replication",
+      "target": "mongodb",
+      "timeUTC": "2026-12-23T20:01:16.794476+00:00",
+      "verdict": "passed"
+    },
+    {
+      "blocked": [],
+      "failed": 0,
+      "failures": [],
+      "mandatoryReviews": [],
+      "offlineTests": 2177,
+      "passed": 1,
+      "probes": {
+        "publishedChecks": {
+          "checked": 0,
+          "matched": 0
+        },
+        "publishedExamples": {
+          "checked": 0,
+          "matched": 0
+        },
+        "sourceReviews": {
+          "checked": 0,
+          "matched": 0
+        }
+      },
+      "programs": 1,
+      "reportSHA256": "ff722945cbcfa2b4f4785f90fc3e7b558e832650915ca3e06fb309f277c094d4",
+      "scheduled": 1,
+      "steps": {
+        "blocked": 0,
+        "failed": 0,
+        "passed": 36,
+        "total": 36,
+        "uncheckedAfterFailure": 0,
+        "unconfirmed": 0
+      },
+      "suite": "member-discovery",
+      "target": "mongodb",
+      "timeUTC": "2026-12-23T20:01:18.896744+00:00",
+      "verdict": "passed"
+    },
+    {
+      "blocked": [],
+      "failed": 0,
+      "failures": [],
+      "mandatoryReviews": [],
+      "offlineTests": 2177,
+      "passed": 1,
+      "probes": {
+        "publishedChecks": {
+          "checked": 0,
+          "matched": 0
+        },
+        "publishedExamples": {
+          "checked": 0,
+          "matched": 0
+        },
+        "sourceReviews": {
+          "checked": 0,
+          "matched": 0
+        }
+      },
+      "programs": 1,
+      "reportSHA256": "f9043b8e5f67487d997af2198df0eca3f060402e74e5d6c5f4a3f46110b3fd4e",
+      "scheduled": 1,
+      "steps": {
+        "blocked": 0,
+        "failed": 0,
+        "passed": 16,
+        "total": 16,
+        "uncheckedAfterFailure": 0,
+        "unconfirmed": 0
+      },
+      "suite": "initial-sync",
+      "target": "mongodb",
+      "timeUTC": "2026-12-23T20:03:52.742618+00:00",
+      "verdict": "passed"
+    },
+    {
+      "blocked": [],
+      "failed": 0,
+      "failures": [],
+      "mandatoryReviews": [],
+      "offlineTests": 2177,
+      "passed": 1,
+      "probes": {
+        "publishedChecks": {
+          "checked": 0,
+          "matched": 0
+        },
+        "publishedExamples": {
+          "checked": 0,
+          "matched": 0
+        },
+        "sourceReviews": {
+          "checked": 0,
+          "matched": 0
+        }
+      },
+      "programs": 1,
+      "reportSHA256": "223a0c78d8bac70272a8d1c165e08e849794224b7e39e7b10a027c6a3363433d",
+      "scheduled": 1,
+      "steps": {
+        "blocked": 0,
+        "failed": 0,
+        "passed": 50,
+        "total": 50,
+        "uncheckedAfterFailure": 0,
+        "unconfirmed": 0
+      },
+      "suite": "reshard-recovery",
+      "target": "mongodb",
+      "timeUTC": "2026-12-23T20:03:52.756123+00:00",
+      "verdict": "passed"
+    },
+    {
+      "blocked": [],
+      "failed": 0,
+      "failures": [],
+      "mandatoryReviews": [],
+      "offlineTests": 2177,
+      "passed": 1,
+      "probes": {
+        "publishedChecks": {
+          "checked": 0,
+          "matched": 0
+        },
+        "publishedExamples": {
+          "checked": 0,
+          "matched": 0
+        },
+        "sourceReviews": {
+          "checked": 0,
+          "matched": 0
+        }
+      },
+      "programs": 1,
+      "reportSHA256": "12eced6968a2bea3a16881957032938415ff931503d8a3bc25483aa1f21dff62",
+      "scheduled": 1,
+      "steps": {
+        "blocked": 0,
+        "failed": 0,
+        "passed": 163,
+        "total": 163,
+        "uncheckedAfterFailure": 0,
+        "unconfirmed": 0
+      },
+      "suite": "retry-timeouts",
+      "target": "mongodb",
+      "timeUTC": "2026-12-23T20:03:56.886088+00:00",
+      "verdict": "passed"
+    },
+    {
+      "blocked": [],
+      "failed": 0,
+      "failures": [],
+      "mandatoryReviews": [],
+      "offlineTests": 2177,
+      "passed": 2,
+      "probes": {
+        "publishedChecks": {
+          "checked": 0,
+          "matched": 0
+        },
+        "publishedExamples": {
+          "checked": 0,
+          "matched": 0
+        },
+        "sourceReviews": {
+          "checked": 0,
+          "matched": 0
+        }
+      },
+      "programs": 2,
+      "reportSHA256": "127fd0d9e652cc211881bfd61daa41c19189ae71f2f54dc4c3fb2acb3c0979af",
+      "scheduled": 2,
+      "steps": {
+        "blocked": 0,
+        "failed": 0,
+        "passed": 26,
+        "total": 26,
+        "uncheckedAfterFailure": 0,
+        "unconfirmed": 0
+      },
+      "suite": "preset-resharding",
+      "target": "mongodb",
+      "timeUTC": "2026-12-23T20:03:57.247742+00:00",
+      "verdict": "passed"
+    },
+    {
+      "blocked": [],
+      "failed": 0,
+      "failures": [],
+      "mandatoryReviews": [],
+      "offlineTests": 2177,
+      "passed": 6,
+      "probes": {
+        "publishedChecks": {
+          "checked": 0,
+          "matched": 0
+        },
+        "publishedExamples": {
+          "checked": 0,
+          "matched": 0
+        },
+        "sourceReviews": {
+          "checked": 0,
+          "matched": 0
+        }
+      },
+      "programs": 4,
+      "reportSHA256": "93b765e2720d658e98883e7b12167b8863a928b9a98b436c3bbed70169e37f56",
+      "scheduled": 6,
+      "steps": {
+        "blocked": 0,
+        "failed": 0,
+        "passed": 45,
+        "total": 45,
+        "uncheckedAfterFailure": 0,
+        "unconfirmed": 0
+      },
+      "suite": "balanced-endpoints",
+      "target": "mongodb",
+      "timeUTC": "2026-12-23T20:04:00.048260+00:00",
+      "verdict": "passed"
+    },
+    {
+      "blocked": [],
+      "failed": 0,
+      "failures": [],
+      "mandatoryReviews": [],
+      "offlineTests": 2177,
+      "passed": 8,
+      "probes": {
+        "publishedChecks": {
+          "checked": 0,
+          "matched": 0
+        },
+        "publishedExamples": {
+          "checked": 0,
+          "matched": 0
+        },
+        "sourceReviews": {
+          "checked": 0,
+          "matched": 0
+        }
+      },
+      "programs": 5,
+      "reportSHA256": "ba0948510a35628f7c53141372ef8fb8f7411d6332e3468b7d31431fd6dbe53b",
+      "scheduled": 8,
+      "steps": {
+        "blocked": 0,
+        "failed": 0,
+        "passed": 74,
+        "total": 74,
+        "uncheckedAfterFailure": 0,
+        "unconfirmed": 0
+      },
+      "suite": "balanced-logging",
+      "target": "mongodb",
+      "timeUTC": "2026-12-23T20:10:18.308194+00:00",
+      "verdict": "passed"
+    },
+    {
+      "blocked": [],
+      "failed": 0,
+      "failures": [],
+      "mandatoryReviews": [],
+      "offlineTests": 2177,
+      "passed": 84,
+      "probes": {
+        "publishedChecks": {
+          "checked": 0,
+          "matched": 0
+        },
+        "publishedExamples": {
+          "checked": 0,
+          "matched": 0
+        },
+        "sourceReviews": {
+          "checked": 0,
+          "matched": 0
+        }
+      },
+      "programs": 44,
+      "reportSHA256": "b99d112321b450470f9b1d1c5a02457a3380103230536048146d87ccece4123e",
+      "scheduled": 84,
+      "steps": {
+        "blocked": 0,
+        "failed": 0,
+        "passed": 714,
+        "total": 714,
+        "uncheckedAfterFailure": 0,
+        "unconfirmed": 0
+      },
+      "suite": "key-vault",
+      "target": "mongodb",
+      "timeUTC": "2026-12-23T20:10:16.969252+00:00",
+      "verdict": "passed"
+    },
+    {
+      "blocked": [],
+      "failed": 0,
+      "failures": [],
+      "mandatoryReviews": [],
+      "offlineTests": 2177,
+      "passed": 9,
+      "probes": {
+        "publishedChecks": {
+          "checked": 0,
+          "matched": 0
+        },
+        "publishedExamples": {
+          "checked": 0,
+          "matched": 0
+        },
+        "sourceReviews": {
+          "checked": 0,
+          "matched": 0
+        }
+      },
+      "programs": 9,
+      "reportSHA256": "e8723abff59979f84fa675abc2806ed07a7761267df33f4453d4100f9bfc6c01",
+      "scheduled": 9,
+      "steps": {
+        "blocked": 0,
+        "failed": 0,
+        "passed": 80,
+        "total": 80,
+        "uncheckedAfterFailure": 0,
+        "unconfirmed": 0
+      },
+      "suite": "oidc-protocol",
+      "target": "mongodb",
+      "timeUTC": "2026-12-23T20:10:20.930226+00:00",
+      "verdict": "passed"
+    },
+    {
+      "blocked": [],
+      "failed": 0,
+      "failures": [],
+      "mandatoryReviews": [],
+      "offlineTests": 2177,
+      "passed": 354,
+      "probes": {
+        "publishedChecks": {
+          "checked": 0,
+          "matched": 0
+        },
+        "publishedExamples": {
+          "checked": 0,
+          "matched": 0
+        },
+        "sourceReviews": {
+          "checked": 0,
+          "matched": 0
+        }
+      },
+      "programs": 178,
+      "reportSHA256": "72b1e3d4326e5881600c7608532360e9ec4374eb6a379324987957230f0cfcb2",
+      "scheduled": 354,
+      "steps": {
+        "blocked": 0,
+        "failed": 0,
+        "passed": 5726,
+        "total": 5726,
+        "uncheckedAfterFailure": 0,
+        "unconfirmed": 0
+      },
+      "suite": "queryable",
+      "target": "mongodb",
+      "timeUTC": "2026-12-23T20:10:20.666438+00:00",
+      "verdict": "passed"
+    },
+    {
+      "blocked": [],
+      "failed": 0,
+      "failures": [],
+      "mandatoryReviews": [],
+      "offlineTests": 2177,
+      "passed": 156,
+      "probes": {
+        "publishedChecks": {
+          "checked": 0,
+          "matched": 0
+        },
+        "publishedExamples": {
+          "checked": 0,
+          "matched": 0
+        },
+        "sourceReviews": {
+          "checked": 0,
+          "matched": 0
+        }
+      },
+      "programs": 79,
+      "reportSHA256": "5fc72c9753a883c08b372f1bc4efbc1c2bcc26a0884aaf50ac70dbd52e5405f3",
+      "scheduled": 156,
+      "steps": {
+        "blocked": 0,
+        "failed": 0,
+        "passed": 234,
+        "total": 234,
+        "uncheckedAfterFailure": 0,
+        "unconfirmed": 0
+      },
+      "suite": "authenticated-retries",
+      "target": "mongodb",
+      "timeUTC": "2026-12-23T20:03:58.050595+00:00",
+      "verdict": "passed"
+    },
+    {
+      "blocked": [],
+      "failed": 1,
+      "failures": [
+        {
+          "command": "insert",
+          "history": "auth-monitor-pool-clear-checkout-error",
+          "obligations": [
+            "client.fault_auth_checkout"
+          ],
+          "profile": "auth-standalone",
+          "step": 1,
+          "type": "violation"
+        }
+      ],
+      "mandatoryReviews": [],
+      "offlineTests": 2177,
+      "passed": 6,
+      "probes": {
+        "publishedChecks": {
+          "checked": 0,
+          "matched": 0
+        },
+        "publishedExamples": {
+          "checked": 0,
+          "matched": 0
+        },
+        "sourceReviews": {
+          "checked": 0,
+          "matched": 0
+        }
+      },
+      "programs": 7,
+      "reportSHA256": "090914bec386ed6996fb51708f79501fbd80fec44deef9f94b5692937020e297",
+      "scheduled": 7,
+      "steps": {
+        "blocked": 0,
+        "failed": 1,
+        "passed": 6,
+        "total": 7,
+        "uncheckedAfterFailure": 0,
+        "unconfirmed": 0
+      },
+      "suite": "authentication-monitoring",
+      "target": "mongodb",
+      "timeUTC": "2026-12-23T20:03:59.431338+00:00",
+      "verdict": "failed"
+    },
+    {
+      "blocked": [],
+      "failed": 3,
+      "failures": [
+        {
+          "command": "find",
+          "history": "balanced-cursors-3",
+          "obligations": [
+            "client.fault_lb_cursor",
+            "client.fault_lb_control"
+          ],
+          "profile": "balanced-routers",
+          "step": 1,
+          "type": "violation"
+        },
+        {
+          "command": "find",
+          "history": "balanced-cursors-5",
+          "obligations": [
+            "client.fault_lb_cursor",
+            "client.fault_lb_control"
+          ],
+          "profile": "balanced-routers",
+          "step": 1,
+          "type": "violation"
+        },
+        {
+          "command": "insert",
+          "history": "balanced-sdam-error-handling-2",
+          "obligations": [
+            "client.fault_lb_generation",
+            "client.fault_lb_control"
+          ],
+          "profile": "auth-balanced-routers",
+          "step": 1,
+          "type": "violation"
+        }
+      ],
+      "mandatoryReviews": [],
+      "offlineTests": 2177,
+      "passed": 69,
+      "probes": {
+        "publishedChecks": {
+          "checked": 0,
+          "matched": 0
+        },
+        "publishedExamples": {
+          "checked": 0,
+          "matched": 0
+        },
+        "sourceReviews": {
+          "checked": 0,
+          "matched": 0
+        }
+      },
+      "programs": 38,
+      "reportSHA256": "87551f9a86dc57c55a512bb68dfaab04a892e211948759b3582085ca0fbdfee8",
+      "scheduled": 72,
+      "steps": {
+        "blocked": 0,
+        "failed": 3,
+        "passed": 315,
+        "total": 318,
+        "uncheckedAfterFailure": 0,
+        "unconfirmed": 0
+      },
+      "suite": "balanced-pools",
+      "target": "mongodb",
+      "timeUTC": "2026-12-23T20:04:02.568051+00:00",
+      "verdict": "failed"
+    },
+    {
+      "failed": 0,
+      "failures": [],
+      "mandatoryReviews": [],
+      "passed": 18,
+      "programs": 18,
+      "reportSHA256": "be480a1f548d011f3f90d5310c0e6aaeca6f016c54b3bdafa1e65018a1046d53",
+      "suite": "local",
+      "target": "driver-model",
+      "timeUTC": "2026-12-23T19:59:18.964399+00:00",
+      "verdict": "passed"
+    },
+    {
+      "failed": 0,
+      "failures": [],
+      "mandatoryReviews": [],
+      "passed": 1,
+      "programs": 1,
+      "reportSHA256": "ce212af6e773bfa7d95ae2d070466d7d8b32782305a8249e28af5a3bb724aaeb",
+      "suite": "driver-runtime",
+      "target": "driver-model",
+      "timeUTC": "2026-12-23T19:59:19.227174+00:00",
+      "verdict": "passed"
+    },
+    {
+      "failed": 0,
+      "failures": [],
+      "mandatoryReviews": [],
+      "passed": 9,
+      "programs": 9,
+      "reportSHA256": "d42a63254c968b2476acccac4155d24f516edfaa793e4d8758db0981207e438f",
+      "suite": "log-settings",
+      "target": "driver-model",
+      "timeUTC": "2026-12-23T19:59:19.237583+00:00",
+      "verdict": "passed"
+    },
+    {
+      "failed": 36,
+      "failures": [
+        {
+          "history": "uri_auth_legacy_connection-string_6",
+          "rules": [
+            "client.uri_credential",
+            "client.uri_dispose",
+            "client.uri_exception_canonical",
+            "client.uri_original",
+            "client.uri_parse",
+            "client.uri_properties"
+          ]
+        },
+        {
+          "history": "uri_auth_legacy_connection-string_7",
+          "rules": [
+            "client.uri_credential",
+            "client.uri_dispose",
+            "client.uri_exception_canonical",
+            "client.uri_original",
+            "client.uri_parse",
+            "client.uri_properties"
+          ]
+        },
+        {
+          "history": "uri_auth_legacy_connection-string_8",
+          "rules": [
+            "client.uri_credential",
+            "client.uri_dispose",
+            "client.uri_exception_canonical",
+            "client.uri_original",
+            "client.uri_parse",
+            "client.uri_properties"
+          ]
+        },
+        {
+          "history": "uri_connection_uri_valid-auth_13",
+          "rules": [
+            "client.uri_auth_options",
+            "client.uri_credential",
+            "client.uri_dispose",
+            "client.uri_exception_canonical",
+            "client.uri_hosts",
+            "client.uri_original",
+            "client.uri_parse",
+            "client.uri_properties"
+          ]
+        },
+        {
+          "history": "uri_connection_uri_valid-db-with-dotted-name_0",
+          "rules": [
+            "client.uri_credential",
+            "client.uri_dispose",
+            "client.uri_exception_dotted",
+            "client.uri_hosts",
+            "client.uri_original",
+            "client.uri_parse"
+          ]
+        },
+        {
+          "history": "uri_connection_uri_valid-db-with-dotted-name_1",
+          "rules": [
+            "client.uri_credential",
+            "client.uri_dispose",
+            "client.uri_exception_dotted",
+            "client.uri_hosts",
+            "client.uri_original",
+            "client.uri_parse"
+          ]
+        },
+        {
+          "history": "uri_connection_uri_valid-db-with-dotted-name_2",
+          "rules": [
+            "client.uri_credential",
+            "client.uri_dispose",
+            "client.uri_exception_dotted",
+            "client.uri_hosts",
+            "client.uri_original",
+            "client.uri_parse"
+          ]
+        },
+        {
+          "history": "uri_connection_uri_valid-db-with-dotted-name_3",
+          "rules": [
+            "client.uri_credential",
+            "client.uri_dispose",
+            "client.uri_exception_dotted",
+            "client.uri_hosts",
+            "client.uri_original",
+            "client.uri_parse"
+          ]
+        },
+        {
+          "history": "uri_uri-options_auth-options_0",
+          "rules": [
+            "client.uri_auth_options",
+            "client.uri_dispose",
+            "client.uri_exception_canonical",
+            "client.uri_original",
+            "client.uri_parse",
+            "client.uri_properties"
+          ]
+        },
+        {
+          "history": "uri_uri-options_compression-options_2",
+          "rules": [
+            "client.uri_dispose",
+            "client.uri_exception_eager",
+            "client.uri_original",
+            "client.uri_parse"
+          ]
+        },
+        {
+          "history": "uri_uri-options_compression-options_3",
+          "rules": [
+            "client.uri_dispose",
+            "client.uri_exception_eager",
+            "client.uri_original",
+            "client.uri_parse"
+          ]
+        },
+        {
+          "history": "uri_uri-options_compression-options_4",
+          "rules": [
+            "client.uri_dispose",
+            "client.uri_exception_eager",
+            "client.uri_original",
+            "client.uri_parse"
+          ]
+        },
+        {
+          "history": "uri_uri-options_concern-options_3",
+          "rules": [
+            "client.uri_dispose",
+            "client.uri_exception_eager",
+            "client.uri_original",
+            "client.uri_parse"
+          ]
+        },
+        {
+          "history": "uri_uri-options_concern-options_4",
+          "rules": [
+            "client.uri_dispose",
+            "client.uri_exception_eager",
+            "client.uri_original",
+            "client.uri_parse"
+          ]
+        },
+        {
+          "history": "uri_uri-options_concern-options_5",
+          "rules": [
+            "client.uri_dispose",
+            "client.uri_exception_eager",
+            "client.uri_original",
+            "client.uri_parse"
+          ]
+        },
+        {
+          "history": "uri_uri-options_connection-options_1",
+          "rules": [
+            "client.uri_dispose",
+            "client.uri_exception_eager",
+            "client.uri_original",
+            "client.uri_parse"
+          ]
+        },
+        {
+          "history": "uri_uri-options_connection-options_10",
+          "rules": [
+            "client.uri_dispose",
+            "client.uri_exception_eager",
+            "client.uri_original",
+            "client.uri_parse"
+          ]
+        },
+        {
+          "history": "uri_uri-options_connection-options_11",
+          "rules": [
+            "client.uri_dispose",
+            "client.uri_exception_negative",
+            "client.uri_original",
+            "client.uri_parse"
+          ]
+        },
+        {
+          "history": "uri_uri-options_connection-options_16",
+          "rules": [
+            "client.uri_dispose",
+            "client.uri_exception_eager",
+            "client.uri_original",
+            "client.uri_parse"
+          ]
+        },
+        {
+          "history": "uri_uri-options_connection-options_2",
+          "rules": [
+            "client.uri_dispose",
+            "client.uri_exception_negative",
+            "client.uri_original",
+            "client.uri_parse"
+          ]
+        },
+        {
+          "history": "uri_uri-options_connection-options_3",
+          "rules": [
+            "client.uri_dispose",
+            "client.uri_exception_eager",
+            "client.uri_original",
+            "client.uri_parse"
+          ]
+        },
+        {
+          "history": "uri_uri-options_connection-options_4",
+          "rules": [
+            "client.uri_dispose",
+            "client.uri_exception_eager",
+            "client.uri_original",
+            "client.uri_parse"
+          ]
+        },
+        {
+          "history": "uri_uri-options_connection-options_5",
+          "rules": [
+            "client.uri_dispose",
+            "client.uri_exception_eager",
+            "client.uri_original",
+            "client.uri_parse"
+          ]
+        },
+        {
+          "history": "uri_uri-options_connection-options_6",
+          "rules": [
+            "client.uri_dispose",
+            "client.uri_exception_negative",
+            "client.uri_original",
+            "client.uri_parse"
+          ]
+        },
+        {
+          "history": "uri_uri-options_connection-options_7",
+          "rules": [
+            "client.uri_dispose",
+            "client.uri_exception_eager",
+            "client.uri_original",
+            "client.uri_parse"
+          ]
+        },
+        {
+          "history": "uri_uri-options_connection-options_8",
+          "rules": [
+            "client.uri_dispose",
+            "client.uri_exception_eager",
+            "client.uri_original",
+            "client.uri_parse"
+          ]
+        },
+        {
+          "history": "uri_uri-options_connection-options_9",
+          "rules": [
+            "client.uri_dispose",
+            "client.uri_exception_negative",
+            "client.uri_original",
+            "client.uri_parse"
+          ]
+        },
+        {
+          "history": "uri_uri-options_read-preference-options_3",
+          "rules": [
+            "client.uri_dispose",
+            "client.uri_exception_eager",
+            "client.uri_original",
+            "client.uri_parse"
+          ]
+        },
+        {
+          "history": "uri_uri-options_read-preference-options_4",
+          "rules": [
+            "client.uri_dispose",
+            "client.uri_exception_eager",
+            "client.uri_original",
+            "client.uri_parse"
+          ]
+        },
+        {
+          "history": "uri_uri-options_sdam-options_3",
+          "rules": [
+            "client.uri_dispose",
+            "client.uri_exception_eager",
+            "client.uri_original",
+            "client.uri_parse"
+          ]
+        },
+        {
+          "history": "uri_uri-options_single-threaded-options_1",
+          "rules": [
+            "client.uri_dispose",
+            "client.uri_exception_eager",
+            "client.uri_original",
+            "client.uri_parse"
+          ]
+        },
+        {
+          "history": "uri_uri-options_srv-options_3",
+          "rules": [
+            "client.uri_dispose",
+            "client.uri_exception_eager",
+            "client.uri_original",
+            "client.uri_parse"
+          ]
+        },
+        {
+          "history": "uri_uri-options_srv-options_4",
+          "rules": [
+            "client.uri_dispose",
+            "client.uri_exception_eager",
+            "client.uri_original",
+            "client.uri_parse"
+          ]
+        },
+        {
+          "history": "uri_uri-options_tls-options_2",
+          "rules": [
+            "client.uri_dispose",
+            "client.uri_exception_eager",
+            "client.uri_original",
+            "client.uri_parse"
+          ]
+        },
+        {
+          "history": "uri_uri-options_tls-options_5",
+          "rules": [
+            "client.uri_dispose",
+            "client.uri_exception_eager",
+            "client.uri_original",
+            "client.uri_parse"
+          ]
+        },
+        {
+          "history": "uri_uri-options_tls-options_7",
+          "rules": [
+            "client.uri_dispose",
+            "client.uri_exception_eager",
+            "client.uri_original",
+            "client.uri_parse"
+          ]
+        }
+      ],
+      "mandatoryReviews": [],
+      "passed": 277,
+      "programs": 313,
+      "reportSHA256": "42e108273b0039b6484ca2f591efc20d4ae4d163a3fad21244e5d42bbe9ceedc",
+      "suite": "uri-parser",
+      "target": "driver-model",
+      "timeUTC": "2026-12-23T19:59:19.354232+00:00",
+      "verdict": "failed"
+    },
+    {
+      "failed": 0,
+      "failures": [],
+      "mandatoryReviews": [],
+      "passed": 60,
+      "programs": 60,
+      "reportSHA256": "34ba075f87643c2f6dbe9b0e58f46865dd5ced58b2994642d0d33eb3c7b0d484",
+      "suite": "uri-release",
+      "target": "driver-model",
+      "timeUTC": "2026-12-23T19:59:22.353758+00:00",
+      "verdict": "passed"
+    },
+    {
+      "failed": 0,
+      "failures": [],
+      "mandatoryReviews": [],
+      "passed": 88,
+      "programs": 88,
+      "reportSHA256": "dd9bbd6b6225cec3c15cf335b71a43083cce85afe913b1649fb9212319d3e81b",
+      "suite": "uri-settings",
+      "target": "driver-model",
+      "timeUTC": "2026-12-23T19:59:22.930687+00:00",
+      "verdict": "passed"
+    },
+    {
+      "failed": 1,
+      "failures": [
+        {
+          "history": "socket_deadline_ms",
+          "rules": [
+            "client.socket_accept_ms",
+            "client.socket_address",
+            "client.socket_close",
+            "client.socket_listen"
+          ]
+        }
+      ],
+      "mandatoryReviews": [],
+      "passed": 9,
+      "programs": 10,
+      "reportSHA256": "60b61c751a95669dcda5fe21c530994b9918c0edb0d7c9818bad49924472db1d",
+      "suite": "socket-calls",
+      "target": "driver-model",
+      "timeUTC": "2026-12-23T19:59:23.865289+00:00",
+      "verdict": "failed"
+    },
+    {
+      "failed": 0,
+      "failures": [],
+      "mandatoryReviews": [],
+      "passed": 8,
+      "programs": 8,
+      "reportSHA256": "892272cd779d9ac0eb310b2b7c844d00acd4bc25d00b91a6a3809014b5e55a3c",
+      "suite": "tls-streams",
+      "target": "driver-model",
+      "timeUTC": "2026-12-23T19:59:25.161338+00:00",
+      "verdict": "passed"
+    },
+    {
+      "failed": 0,
+      "failures": [],
+      "mandatoryReviews": [],
+      "passed": 6,
+      "programs": 6,
+      "reportSHA256": "57462584f7636260d150f04907baa7cb40e08424eb0d1971382fb8dca56d6f44",
+      "suite": "bson-time",
+      "target": "driver-model",
+      "timeUTC": "2026-12-23T19:59:26.174648+00:00",
+      "verdict": "passed"
+    },
+    {
+      "failed": 0,
+      "failures": [],
+      "mandatoryReviews": [],
+      "passed": 17,
+      "programs": 17,
+      "reportSHA256": "7a569393e1b11eeefac470a01e5046341cf995587c48fc3886b23c2519623a8c",
+      "suite": "library",
+      "target": "driver-model",
+      "timeUTC": "2026-12-23T19:59:26.209603+00:00",
+      "verdict": "passed"
+    },
+    {
+      "failed": 3,
+      "failures": [
+        {
+          "history": "ordered_at_100000",
+          "rules": [
+            "client.split_count",
+            "client.split_errors",
+            "client.split_events",
+            "client.split_stop"
+          ]
+        },
+        {
+          "history": "ordered_first",
+          "rules": [
+            "client.split_count",
+            "client.split_errors",
+            "client.split_events",
+            "client.split_stop"
+          ]
+        },
+        {
+          "history": "ordered_middle",
+          "rules": [
+            "client.split_count",
+            "client.split_errors",
+            "client.split_events",
+            "client.split_stop"
+          ]
+        }
+      ],
+      "mandatoryReviews": [],
+      "passed": 12,
+      "programs": 15,
+      "reportSHA256": "851601d6ac5d382ff99930f2660fb049d96835ecb39c488692b49fa3fe000bff",
+      "suite": "insert_many",
+      "target": "driver-model",
+      "timeUTC": "2026-12-23T19:59:26.908593+00:00",
+      "verdict": "failed"
+    },
+    {
+      "failed": 1,
+      "failures": [
+        {
+          "history": "exhaust_find_flag",
+          "rules": [
+            "client.exhaust_flag"
+          ]
+        }
+      ],
+      "mandatoryReviews": [],
+      "passed": 9,
+      "programs": 10,
+      "reportSHA256": "bdc81698938f015b6dfd045608c3ef3087fc15332bc15eb538b6eaeb3fd35dfd",
+      "suite": "exhaust",
+      "target": "driver-model",
+      "timeUTC": "2026-12-23T19:59:32.118204+00:00",
+      "verdict": "failed"
+    },
+    {
+      "failed": 0,
+      "failures": [],
+      "mandatoryReviews": [],
+      "passed": 10,
+      "programs": 10,
+      "reportSHA256": "ed5d74822354dda2b0152d574dbe6e0ffc832c81b980a1423bef9a732735556b",
+      "suite": "api",
+      "target": "driver-model",
+      "timeUTC": "2026-12-23T19:59:32.653848+00:00",
+      "verdict": "passed"
+    },
+    {
+      "failed": 3,
+      "failures": [
+        {
+          "history": "metadata_late_name",
+          "rules": [
+            "client.metadata_late"
+          ]
+        },
+        {
+          "history": "metadata_tuple",
+          "rules": [
+            "client.metadata_tuple"
+          ]
+        },
+        {
+          "history": "metadata_version_slot",
+          "rules": [
+            "client.metadata_alignment"
+          ]
+        }
+      ],
+      "mandatoryReviews": [],
+      "passed": 8,
+      "programs": 11,
+      "reportSHA256": "6582346e84e29565ae1524c2e82d8dd2d3856f59dad7e298f395b541d633a61e",
+      "suite": "metadata",
+      "target": "driver-model",
+      "timeUTC": "2026-12-23T19:59:32.857533+00:00",
+      "verdict": "failed"
+    },
+    {
+      "failed": 0,
+      "failures": [],
+      "mandatoryReviews": [],
+      "passed": 9,
+      "programs": 9,
+      "reportSHA256": "f054d298536098b95180a7dfd9ff930158357a38a0fbdd37d96678d27a44cc29",
+      "suite": "visibility",
+      "target": "driver-model",
+      "timeUTC": "2026-12-23T19:59:33.083582+00:00",
+      "verdict": "passed"
+    },
+    {
+      "failed": 0,
+      "failures": [],
+      "mandatoryReviews": [],
+      "passed": 14,
+      "programs": 14,
+      "reportSHA256": "83d328489452871172daa4f24c48eda04e553e184db86b7a6fa6829ec9802ce7",
+      "suite": "log-redaction",
+      "target": "driver-model",
+      "timeUTC": "2026-12-23T19:59:33.267495+00:00",
+      "verdict": "passed"
+    },
+    {
+      "failed": 0,
+      "failures": [],
+      "mandatoryReviews": [],
+      "passed": 4,
+      "programs": 4,
+      "reportSHA256": "a6530139ae1245b57db2bfd9822fce2c7988fb8d674c5efe9fe97568cab7ab3e",
+      "suite": "selection-outage",
+      "target": "driver-model",
+      "timeUTC": "2026-12-23T19:59:33.550505+00:00",
+      "verdict": "passed"
+    },
+    {
+      "failed": 0,
+      "failures": [],
+      "mandatoryReviews": [],
+      "passed": 3,
+      "programs": 3,
+      "reportSHA256": "15f53c08e98023aa1925efaa4aa48752bc0f3ad0a5aa7cd1f306c1011643740f",
+      "suite": "heartbeat-outage",
+      "target": "driver-model",
+      "timeUTC": "2026-12-23T19:59:41.620861+00:00",
+      "verdict": "passed"
+    },
+    {
+      "failed": 0,
+      "failures": [],
+      "mandatoryReviews": [],
+      "passed": 1,
+      "programs": 1,
+      "reportSHA256": "cb2d5e17fef703ada7ae880d418e395d35c0a201f18e396d98da2f6645e050e4",
+      "suite": "concern-events",
+      "target": "driver-model",
+      "timeUTC": "2026-12-23T19:59:41.688068+00:00",
+      "verdict": "passed"
+    },
+    {
+      "failed": 0,
+      "failures": [],
+      "mandatoryReviews": [],
+      "passed": 5,
+      "programs": 5,
+      "reportSHA256": "2e89bf7c0931c3d660feca5101ba9647ecd12592fc3f6c7a17d8bf867e6826ae",
+      "suite": "implicit-reads",
+      "target": "driver-model",
+      "timeUTC": "2026-12-23T19:59:42.209002+00:00",
+      "verdict": "passed"
+    },
+    {
+      "failed": 0,
+      "failures": [],
+      "mandatoryReviews": [],
+      "passed": 2,
+      "programs": 2,
+      "reportSHA256": "1d764822eda9c81fd3baca5b9145b3382ff36da42b19432aabff2d7554e5f02b",
+      "suite": "count",
+      "target": "driver-model",
+      "timeUTC": "2026-12-23T19:59:43.807616+00:00",
+      "verdict": "passed"
+    },
+    {
+      "failed": 0,
+      "failures": [],
+      "mandatoryReviews": [],
+      "passed": 3,
+      "programs": 3,
+      "reportSHA256": "58922d55959250ca5824cfed2fa54dd03c08ae080000c62ab9b8b2a16de42145",
+      "suite": "bulk-errors",
+      "target": "driver-model",
+      "timeUTC": "2026-12-23T19:59:43.845906+00:00",
+      "verdict": "passed"
+    },
+    {
+      "failed": 0,
+      "failures": [],
+      "mandatoryReviews": [],
+      "passed": 4,
+      "programs": 4,
+      "reportSHA256": "908c217c1c58167a9569d1e569bd5a9de9573ce1b993ebff34fd1aa1f20840f9",
+      "suite": "write-errors",
+      "target": "driver-model",
+      "timeUTC": "2026-12-23T19:59:43.903190+00:00",
+      "verdict": "passed"
+    },
+    {
+      "failed": 1,
+      "failures": [
+        {
+          "history": "peer_error_api_1",
+          "rules": [
+            "client.legacy_write_error"
+          ]
+        }
+      ],
+      "mandatoryReviews": [],
+      "passed": 2,
+      "programs": 3,
+      "reportSHA256": "ee16645f944f8da0616b39364b09445f13ed23538d30052921c9eae6ebb001f8",
+      "suite": "error-api",
+      "target": "driver-model",
+      "timeUTC": "2026-12-23T19:59:43.978924+00:00",
+      "verdict": "failed"
+    },
+    {
+      "failed": 1,
+      "failures": [
+        {
+          "history": "peer_grid_remove_3",
+          "rules": [
+            "client.grid_multiple_ids"
+          ]
+        }
+      ],
+      "mandatoryReviews": [],
+      "passed": 2,
+      "programs": 3,
+      "reportSHA256": "f1aa42ad2c7421d478b3adff4394206c49c60849282a1b8865b6293cb53a818e",
+      "suite": "grid-removal",
+      "target": "driver-model",
+      "timeUTC": "2026-12-23T19:59:44.036607+00:00",
+      "verdict": "failed"
+    },
+    {
+      "failed": 2,
+      "failures": [
+        {
+          "history": "peer_grid_status_close",
+          "rules": [
+            "client.grid_status_close"
+          ]
+        },
+        {
+          "history": "peer_grid_status_flush",
+          "rules": [
+            "client.grid_status_flush"
+          ]
+        }
+      ],
+      "mandatoryReviews": [],
+      "passed": 2,
+      "programs": 4,
+      "reportSHA256": "89e8fb0c01a2d14d6adfb49b950f01bef434cc928c08026f3e2ea73bb87e561d",
+      "suite": "grid-status",
+      "target": "driver-model",
+      "timeUTC": "2026-12-23T19:59:44.596067+00:00",
+      "verdict": "failed"
+    },
+    {
+      "failed": 3,
+      "failures": [
+        {
+          "history": "peer_grid_write_257_255",
+          "rules": [
+            "client.grid_short_write"
+          ]
+        },
+        {
+          "history": "peer_grid_write_513_1",
+          "rules": [
+            "client.grid_short_write"
+          ]
+        },
+        {
+          "history": "peer_grid_write_5_2",
+          "rules": [
+            "client.grid_short_write"
+          ]
+        }
+      ],
+      "mandatoryReviews": [],
+      "passed": 4,
+      "programs": 7,
+      "reportSHA256": "d680c6244f60458a89a99324f1c625c5a944199d3f2078f730cc655d87744dd3",
+      "suite": "grid-write",
+      "target": "driver-model",
+      "timeUTC": "2026-12-23T19:59:44.674504+00:00",
+      "verdict": "failed"
+    },
+    {
+      "failed": 3,
+      "failures": [
+        {
+          "history": "peer_grid_reject_0",
+          "rules": [
+            "client.grid_peer_write"
+          ]
+        },
+        {
+          "history": "peer_grid_reject_1",
+          "rules": [
+            "client.grid_peer_write"
+          ]
+        },
+        {
+          "history": "peer_grid_reject_3",
+          "rules": [
+            "client.grid_peer_write"
+          ]
+        }
+      ],
+      "mandatoryReviews": [],
+      "passed": 4,
+      "programs": 7,
+      "reportSHA256": "60e49795817927e11296e274e00f35123eb5b6f4376d59803b46f3f26079c151",
+      "suite": "grid-reject",
+      "target": "driver-model",
+      "timeUTC": "2026-12-23T19:59:44.805222+00:00",
+      "verdict": "failed"
+    },
+    {
+      "failed": 0,
+      "failures": [],
+      "mandatoryReviews": [],
+      "passed": 26,
+      "programs": 26,
+      "reportSHA256": "46ae72d7f2a5d6cab48933a15950dc5c1ba3d14f9327b4858f104143a17a3c89",
+      "suite": "silent-hints",
+      "target": "driver-model",
+      "timeUTC": "2026-12-23T19:59:44.942727+00:00",
+      "verdict": "passed"
+    },
+    {
+      "failed": 0,
+      "failures": [],
+      "mandatoryReviews": [],
+      "passed": 9,
+      "programs": 9,
+      "reportSHA256": "3b65a6bd4eb2eebbafe119535515eaa6b504042a9ef6a1d23b3bd194ab9cb8e3",
+      "suite": "commit",
+      "target": "driver-model",
+      "timeUTC": "2026-12-23T19:59:45.420715+00:00",
+      "verdict": "passed"
+    }
+  ],
+  "uniqueHistories": 5876
+}

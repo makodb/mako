@@ -106,6 +106,13 @@ has separate raw BSON, C driver and published shell method histories.
 Keep option semantics and operating conditions open even where every
 documented request field has an input.
 
+Use the [command availability table](../../spec/mongodb/8.0/coverage.md#command-availability)
+to distinguish general editions from feature requirements. Inspect the
+profile and endpoint for each required outcome. The [routed audit](../../spec/mongodb/8.0/validation/README.md#routed-write-concerns)
+records the write concern cases and two interruptions during replica
+synchronization and router recovery. Their focused repeats succeeded.
+Keep failed observations in the original audit.
+
 The [source decisions](../../spec/mongodb/8.0/reviews.json) address
 the 117 original questions. Keep the public checks alongside the
 release checks. The [prerequisite contracts](../../spec/mongodb/8.0/prerequisites.md)
@@ -124,7 +131,7 @@ checks select 633 and isolated checks select the other 134. Two
 deprecated hints remain in the headers without symbols. Track
 argument forms and results separately from those counts.
 
-On contract `0b32f3e8cd7559d5`, all 910 ordinary 8.0 candidates and 148 conditional
+On contract `e5ef601d0b53859a`, all 910 ordinary 8.0 candidates and 148 conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server

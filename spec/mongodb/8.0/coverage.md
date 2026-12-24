@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `0b32f3e8cd7559d5`. Regenerate with `coverage --matrix`.
+Snapshot `e5ef601d0b53859a`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -36,7 +36,35 @@ The command list and IDL differ on Stable API membership for `bulkWrite`.
 
 Strict v1 requests require success for 26/26 commands listed in the manual and 1/1 additional release commands. For 128/131 commands outside that set, a strict request requires APIStrictError (323). Each check uses the canonical command name. An unstable option on a listed command gives no command exclusion credit. See `strictAPI` in the command details for counts and example steps.
 
-The pinned manual marks 3 commands as Atlas only, 5 as internal and 9 as deprecated. These notices can overlap removal and coverage status. Each notice links to its source. An unlabeled row still needs a scope review.
+The pinned manual marks 3 commands as Atlas only, 5 as internal and 9 as deprecated. These notices can overlap removal and coverage status. Each notice links to its source.
+
+## Command availability
+
+The inventory classifies each page once, giving removal and specific prerequisites priority over general environment lists. Use `coverage --command NAME` for the cited fragments and the required raw outcomes in each tested profile. A listed edition does not establish permission, topology, feature configuration or success.
+
+| Scope used for the reference checks | Pages |
+|---|---|
+| Enterprise auditing | 3 |
+| config server transition | 2 |
+| removed | 3 |
+| search service | 3 |
+| self-managed | 150 |
+
+The following notices describe Atlas availability in the pinned pages, including retained historical pages. They give no credit for an Atlas execution. The three search commands use a private service peer. The auditing commands have rejection cases in Community and separate positive prerequisite programs.
+
+| Atlas notice | Pages |
+|---|---|
+| Atlas only | 3 |
+| all tiers | 59 |
+| limited | 1 |
+| limited on M0 and Flex | 6 |
+| listed | 21 |
+| unspecified | 8 |
+| unsupported | 27 |
+| unsupported on M0 and Flex | 35 |
+| unsupported on M10+ | 1 |
+
+The manual cites a missing `.txt` fragment for `abortMoveCollection`, `abortUnshardCollection`, `moveCollection`. Retain each original include alongside the reviewed `.rst` source.
 
 ## Deployment profiles
 

@@ -283,8 +283,26 @@ def markdown(report):
     labels = Counter(label.split()[0] for row in rows.values() for label in row["notices"])
     yield (f"The pinned manual marks {labels['Atlas']} commands as Atlas only, "
            f"{labels['internal']} as internal and {labels['deprecated']} as deprecated. "
-           "These notices can overlap removal and coverage status. Each notice links to its source. "
-           "An unlabeled row still needs a scope review.")
+           "These notices can overlap removal and coverage status. Each notice links to its source.")
+    yield ""
+    deployment = report["inventory"]["deployments"]
+    yield "## Command availability"
+    yield ""
+    yield ("The inventory classifies each page once, giving removal and specific prerequisites priority "
+           "over general environment lists. Use `coverage --command NAME` for the cited fragments and "
+           "the required raw outcomes in each tested profile. A listed edition does not establish "
+           "permission, topology, feature configuration or success.")
+    yield ""
+    yield from table(["Scope used for the reference checks", "Pages"], deployment["scopes"].items())
+    yield ("The following notices describe Atlas availability in the pinned pages, including retained "
+           "historical pages. They give no credit for an Atlas execution. The three search commands "
+           "use a private service peer. The auditing commands have rejection cases in Community and "
+           "separate positive prerequisite programs.")
+    yield ""
+    yield from table(["Atlas notice", "Pages"], deployment["atlasNotices"].items())
+    yield ("The manual cites a missing `.txt` fragment for "
+           + ", ".join(f"`{name}`" for name in deployment["reviewedSuffixes"])
+           + ". Retain each original include alongside the reviewed `.rst` source.")
     yield ""
     yield "## Deployment profiles"
     yield ""

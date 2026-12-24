@@ -114,6 +114,18 @@ revision to review it.
   location of the notice and any referenced include. The matrix links
   to the notice independently of the command's witness status. An
   environment list that mentions Atlas does not establish exclusivity.
+  The [command availability table](coverage.md#command-availability)
+  separates general listings, tier restrictions, removals and special
+  requirements. Inspect `deployments` with `coverage --command NAME`
+  for the literal includes, resolved lines and `outcomesByProfile`.
+  Those counts describe required outcomes. For observed verdicts see
+  the [reference audits](validation/README.md). The three auditing
+  pages use a general list that includes Community. The auditing
+  feature page specifies Enterprise. The two config server transitions
+  specify a router, the admin database and a minimum feature compatibility
+  version of 8.0. For `abortMoveCollection`, `abortUnshardCollection`
+  and `moveCollection` the reviewed restriction uses the matching
+  `.rst` file because the literal `.txt` include is absent.
 - The [MongoDB 8.0.38 release](https://github.com/mongodb/mongo/tree/11d6674e73e4b36060314e68d7a12656d6a12aab)
   supplements the manual with declarative interface definitions and
   published tests. The release must match the reference binary version.
@@ -1104,8 +1116,9 @@ The [operator notices](coverage.md#operator-notices-and-uncited-pages)
 retain every uncited page and selected scope and deprecation statements.
 The search page describes an Atlas Search index. Other search pages
 explicitly restrict use to Atlas. Keep those statements distinct. The
-aggregation command index and the Atlas logging procedure stay visible
-without adding operator declarations or executable cases.
+aggregation command index supplies the collection and view examples
+in `summary.commands` and `client.summary`. The Atlas logging procedure
+describes a user interface setting and has no executable operator.
 The inventory covers `reference/operator/`, `reference/expression/`
 and `reference/mql/window-functions/`. For example, the [expression](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/expression/sum.txt)
 and [window function](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/mql/window-functions/sum.txt)

@@ -125,6 +125,34 @@ peer cases. Of 314 separate public checks, 33 matched. All ten
 specific published examples matched. The later metadata, handshake
 and named write concern cases require their own revision.
 
+## Routed write concerns
+
+The [routed audit](routed.json) covers 5,876 distinct programs at
+commit `8357d4b5647cc1c44245260a85622656e38943b5`, contract
+`0f432487997ea599`. All 23 MongoDB selections passed the same 2,177
+offline tests. The other 30 selections exercise the C driver separately.
+
+| Selection | Passed / scheduled | Passed / planned steps | Failed steps | Unchecked subsequent steps |
+|---|---:|---:|---:|---:|
+| MongoDB default | 4,896 / 4,932 | 52,777 / 52,824 | 39 | 8 |
+| Other 22 MongoDB suites | 1,208 / 1,212 | 12,431 / 12,435 | 4 | 0 |
+| 30 private C selections | 626 / 680 | Per program | Unmeasured | Unmeasured |
+
+Two interruptions occurred in addition to the 37 default discrepancies
+from the recovery audit. The secondary's sync source did not converge
+within the deadline at step 12 of `voter_sync_primary`. The next status
+check did not run. The new router's successful single-shard commit count
+increased at step 38 of `transactions-transfer_east_commit_restart`.
+Seven later checks did not run. Separate repetitions on this revision
+passed all 21 and 63 steps respectively, including setup. The table
+retains the original failures and the eight missed checks. None of the
+routed write concern cases failed.
+
+The other MongoDB failures concern authentication monitoring and three
+pool observations on load-balanced services. Of the private C programs,
+36 URI, one socket and 17 peer cases failed. Of 316 independent public
+checks, 34 matched. All ten specific published examples matched.
+
 ## Reproduce the current result
 
 Run the [independent selections](../completion.md#iteration) on one

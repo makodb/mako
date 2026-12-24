@@ -162,6 +162,7 @@ def options(plans, only=None):
                 nonstandard.add(name)
         if only is None or name == only:
             commands[name] = {"removed": command["removed"], "notices": command.get("notices", {}),
+                              "deployments": command["deployments"],
                               **({"firstArgument": command["firstArgument"]} if "firstArgument" in command else {}),
                               **({"writeConcern": command["writeConcern"]} if not command["removed"] else {}),
                               **({"concernDefaults": command["concernDefaults"]} if not command["removed"] else {}),

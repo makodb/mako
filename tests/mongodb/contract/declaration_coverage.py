@@ -7,6 +7,7 @@ from mongo80.terms import Bag, Bind, Contains, Elements, IfPresent, IndexSpecs, 
 from mongo80.terms import IndexFindings, Kind, LongFrequencies, Number
 import command_arguments
 import default_tables
+import deployment_scope
 import manual_results
 import matrix
 import release_idl
@@ -303,6 +304,7 @@ def crosswalk(plans, entries, *, handles, include_generic=True):
             stable.append(name)
         if len(requests[name]) != entry["rawOperations"]:
             raise ValueError(f"wrong wire selection for {name}")
+        entry["deployments"] = deployment_scope.bind(name, entry["deployments"], requests[name], matrix.outcome)
         if first := command_arguments.inspect(record, entry, requests[name], audit, arguments):
             entry["firstArgument"] = first
             entry["strictAPI"] = strict_api(record, api, requests[name], strict)
