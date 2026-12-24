@@ -122,6 +122,32 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "client.find_strict_document": {
+      "kind": "driver",
+      "reason": "Apply the document-only prediction independently to the C simple command. Check the null in the started event and the matching TypeMismatch codes in the reply and the driver error.",
+      "related": [
+        "client.find_documents",
+        "declaration.find_manual",
+        "declaration.find_legacy_strict"
+      ]
+    },
+    "declaration.common_read": {
+      "kind": "release",
+      "reason": "The non-strict common request object omits these fields or gives them an unrestricted BSON type. Check the ordinary ordered read independently of the typed generic rejection, without assuming any reply metadata.",
+      "related": [
+        "declaration.common_fields",
+        "shared.envelope",
+        "shared.oplog"
+      ]
+    },
+    "declaration.find_manual": {
+      "kind": "requirement",
+      "reason": "The manual lists document options on find. A null value is outside that BSON type. Keep a separate TypeMismatch prediction alongside the command declaration's omission description.",
+      "related": [
+        "declaration.find_omission",
+        "declaration.find_document"
+      ]
+    },
     "declaration.find_legacy_strict": {
       "kind": "release",
       "reason": "The find request specifies a custom document serializer that ignores null at $queryOptions. Use its command-specific behavior for the primary predicate. Check the generic object requirement and TypeMismatch independently on the same response.",

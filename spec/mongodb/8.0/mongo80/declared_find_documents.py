@@ -1,6 +1,9 @@
 """Release find fields which omit an empty document or explicit null."""
 
-from .operator_trials import WIRE, failure
+from dataclasses import replace
+
+from .client import ComparedCall
+from .operator_trials import WIRE, failure, server_failure
 from .option_pairs import monitored
 from .placement import cursor
 from .terms import Bag, History, SourceReview, Step, fail, ok
@@ -12,6 +15,8 @@ RULE = "declaration.find_document"
 ABSENT = "declaration.find_omission"
 OPTIONS = "$queryOptions"
 STRICT = "declaration.find_legacy_strict"
+MANUAL = "declaration.find_manual"
+DRIVER = "client.find_strict_document"
 ROWS = [{"_id": 1, "k": "foo"}, {"_id": 2, "k": "FOO"}]
 TYPED = {
     "filter": ({"_id": 2}, ROWS[1:]),
@@ -45,15 +50,25 @@ def history(path, *, driver):
     steps.append(Step((*WIRE, RULE), bad, failure(None), invalid_type=None if path == OPTIONS else path))
     for request in (base, {**base, path: {}}, {**base, path: None}):
         review = None
-        if path == OPTIONS and OPTIONS in request and request[OPTIONS] is None:
-            review = SourceReview(STRICT, fail(14))
+        if path in request and request[path] is None:
+            review = SourceReview(STRICT if path == OPTIONS else MANUAL, fail(14))
         steps.append(Step((*WIRE, ABSENT), request, same, review=review))
     if path in TYPED:
         value, rows = TYPED[path]
         steps.append(Step((*WIRE, RULE), {**base, path: value}, cursor(rows, ns)))
     steps.append(Step((*WIRE, RULE), {"find": "docs", "sort": {"_id": 1}, "$db": db}, cursor(ROWS, ns)))
     plan = History(label, tuple(steps))
-    return monitored(plan, "client.find_documents") if driver else plan
+    if not driver:
+        return plan
+    client = monitored(plan, "client.find_documents")
+    calls = list(client.steps)
+    for i, step in enumerate(plan.steps):
+        if step.review:
+            call = calls[i]
+            event, = call.expect.fields["events"]
+            strict = server_failure(failure(14), event)
+            calls[i] = ComparedCall.alongside(call, DRIVER, strict)
+    return replace(client, steps=tuple(calls))
 
 
 def histories(*, driver):

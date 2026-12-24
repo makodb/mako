@@ -12,6 +12,25 @@ from test_option_evidence import book, option, sites
 
 
 class FindDocumentFields(unittest.TestCase):
+    def test_strict_predictions_are_independent_of_the_omission_result(self):
+        from mongo80.terms import Violation, check
+        for raw, driver in zip(docs.histories(driver=False), docs.histories(driver=True), strict=True):
+            server = raw.steps[4]
+            client = driver.steps[4]
+            self.assertEqual(client.review.rule, docs.DRIVER)
+            self.assertEqual(server.review.rule, docs.STRICT if raw.name.endswith("queryOptions") else docs.MANUAL)
+            event, = client.expect.fields["events"]
+            reply = {"ok": 0, "code": 14, "errmsg": "expected object"}
+            error = {"domain": "server", "code": 14, "message": "wrong field type"}
+            result = {"success": False, "reply": reply, "events": [event], "error": error}
+            check(server.review.expect, reply, {})
+            check(client.review.expect, result, {})
+            for changed in ({"events": []}, {"error": {**error, "code": 2}}, {"reply": {**reply, "code": 2}}):
+                with self.assertRaises(Violation):
+                    check(client.review.expect, {**result, **changed}, {})
+            with self.assertRaises(Violation):
+                check(server.expect, reply, {})
+
     def test_only_the_declared_serializer_ignores_null(self):
         types = {r["symbol"]: r for r in sources.rows("declarations") if "command" not in r}
         form = idl_inputs.Form

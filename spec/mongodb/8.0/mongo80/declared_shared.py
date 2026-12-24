@@ -3,7 +3,7 @@
 from dataclasses import replace
 
 from .declared_catalog import rejected
-from .terms import require, same_pattern
+from .terms import SourceReview, require, same_pattern
 
 
 METADATA = "declaration.common_fields"
@@ -20,6 +20,13 @@ def before(plan, rule, *paths, command=None):
             continue
         if all(path.split(".")[0].removesuffix("[]") in step.request for path in paths):
             errors = tuple(replace(rejected(step, path, rule), on_member=step.on_member) for path in paths)
+            if rule == METADATA:
+                # The non-strict common argument object does not impose
+                # the generic shape on these fields. Test exact rows only.
+                from .request_metadata import reading
+                _, expected = reading(step.request["$db"])
+                probe = SourceReview("declaration.common_read", expected)
+                errors = tuple(replace(bad, review=probe) for bad in errors)
             return replace(plan, steps=(*plan.steps[:index], *errors, *plan.steps[index:]))
     raise ValueError(f"no typed control for {plan.name} {paths}")
 

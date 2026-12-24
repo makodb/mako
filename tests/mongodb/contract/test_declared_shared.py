@@ -11,6 +11,16 @@ import run
 
 
 class SharedArgumentFields(unittest.TestCase):
+    def test_only_the_seven_common_reads_have_the_alternate_row_check(self):
+        cases = [s for module in (shared_arguments, request_metadata)
+                 for p in module.histories() for s in p.steps if types.METADATA in s.rules]
+        self.assertEqual(len(cases), 7)
+        for step in cases:
+            self.assertEqual(step.review.rule, "declaration.common_read")
+            _, expected = request_metadata.reading(step.request["$db"])
+            self.assertEqual(step.review.expect, expected)
+            self.assertIn("cursor", step.expect.absent)
+
     def test_fifteen_singular_substitutions_on_the_original_endpoint(self):
         counts = {types.METADATA: 0, types.VERSION: 0, types.PARTICIPANT: 0}
         paths = [*types.READS, "$oplogQueryData", "databaseVersion", "shardVersion", placement_versions.REQUEST,

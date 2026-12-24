@@ -10910,6 +10910,15 @@ published checks differed again. Of 748 release input paths, 703
 have a planned outside-domain rejection. The other 45 include
 42 custom parsers, two ignored fields and one competing declaration.
 
+**Independent document and metadata predictions**
+(`8ed36d743b745569`, 11,409 histories, 4,204 rules, 2,154 documents).
+All 2,874 offline tests passed. On MongoDB 8.0.38 the three affected
+suites matched 313 of 332 primary assertions and 19 of 25 independent
+predictions. All 14 null find arguments returned TypeMismatch on both
+paths. Five reads with disputed metadata returned the expected ordered
+rows. Preserve all 19 primary discrepancies and the six independent
+misses in the affected selections. No steps went unchecked.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

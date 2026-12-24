@@ -9776,6 +9776,12 @@ primary predicate and independently check the generic TypeMismatch
 prediction on the same raw response. The exception is limited to
 the exact standalone request and its two predicates.
 
+For the six manual fields check TypeMismatch independently on
+the raw response as well. On all seven C calls check the started
+event and both server and driver error codes. An independent
+match always has its own verdict. A failed primary assertion
+remains failed.
+
 #### Private exchange and forwarded fields
 
 The [exchange fixture](mongo80/exchange.py) uses a direct
@@ -9834,6 +9840,13 @@ and the generic binary contrast. Other representations remain
 custom. Verify the catalog values, stale version controls and
 router state on the original schedules. Only the inserted
 rejection steps have independent tails in this group.
+
+On the seven metadata reads, the
+[common request parser](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/common_request_args.idl#L45-L116)
+has either an unrestricted field or no entry in its non-strict
+object. Check an ordinary success with the complete ordered batch
+independently on each response. The typed generic rejection is
+still the primary predicate.
 
 #### Certificate command fields
 

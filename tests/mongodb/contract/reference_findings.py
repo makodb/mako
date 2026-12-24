@@ -98,6 +98,8 @@ TOPICS = (
     ("Preferred bucket membership alone", "bucket.members client.bucket_members"),
     ("Integer-scaled preferred buckets", "bucket.scaled client.bucket_scaled"),
     ("R80 nominal neighbors", "bucket.neighbors client.bucket_neighbors"),
+    ("Explicit null on a find document field", "declaration.find_omission client.find_documents"),
+    ("Common metadata and generic argument types", "declaration.common_fields"),
     ("Zero divisors", "modulus.zero"),
     ("Percentiles at nonpositive maxima", "quantile.maximum client.quantile_maximum"),
     ("Existing first row in a densified partition", "gaps.occupied client.occupied"),
