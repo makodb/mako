@@ -122,6 +122,13 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "convert.listed_formats": {
+      "kind": "release",
+      "reason": "The 8.0 manual lists five format names. The 8.0.38 release cases additionally give exact output for auto on subtype 0 and 4. Keep rejection under the exhaustive-list reading as a separate check.",
+      "related": [
+        "convert.auto"
+      ]
+    },
     "bits.decoded": {
       "kind": "interpretation",
       "reason": "The manual numbers bits by the lowest addressable BinData byte. The release example supplies a subtype 2 mask containing its four-byte length. Use the byte sequence written after the tag. The public binary accessor instead returns a span that skips the length. Check this reading on the same fields and masks.",
@@ -677,7 +684,7 @@
     },
     "convert.binary_identity": {
       "kind": "release",
-      "reason": "The 8.0 release tests show both generic and UUID target subtypes on identical bytes. Retain the manual 8.0 identity claim separately on every subtype change.",
+      "reason": "The 8.0 release tests show generic, UUID and user-defined target subtypes on identical bytes. Retain the manual 8.0 identity claim separately on every subtype change.",
       "related": [
         "convert.binary_relabel"
       ]

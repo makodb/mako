@@ -5551,23 +5551,48 @@ conversions and unlisted text grammars remain open.
 [Binary rules](mongo80/binary_conversion.py) use generic subtype 0 by
 default and subtype 4 for standard UUIDs. Compare the sixteen payload
 bytes in [standard order](https://specifications.readthedocs.io/en/latest/bson-binary-uuid/uuid/).
-Check UTF-8, hex, canonical base64 and base64url with full three-byte
-groups. Check only numeric hex output digits where letter case would be
-unspecified. With `$toString`, generic bytes produce base64 and UUIDs
-produce hyphenated hexadecimal text. For 16-byte binary input the
-[release assertions](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/expressions/convert_bindata.js#L121-L152)
-use the requested subtype even on conversion between generic bytes
-and UUIDs. Check the resulting subtype and every byte with and without
-a format. Independently test the 8.0 manual's subtype-preservation
-claim on each changed subtype.
+Use the [release vectors](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/expressions/convert_bindata.js#L44-L119)
+to distinguish standard padded base64 from unpadded base64url. For
+the [URL alphabet](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/util/base64_test.cpp#L54-L90)
+check the empty string, all three lengths modulo three and both
+substitutions. Reject plus, slash and lengths congruent to one modulo
+four. Decode mixed-case hex pairs and emit two uppercase digits per
+byte. Preserve embedded zeros in UTF-8. An incomplete UTF-8 sequence
+in binary invokes `onError` or fails with code 241. No replacement
+character is inserted.
+
+With `$toString` or explicit `format: "auto"`, generic bytes produce
+base64 and UUIDs produce hyphenated hexadecimal text. The
+[manual](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/convert/)
+lists five format names. Score rejection under an exhaustive reading
+separately on each `auto` request. Explicit base64 on a UUID returns
+the encoded bytes. Omitting the format from a full binary-to-string
+conversion fails with [code 4341115](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/pipeline/expression_convert_test.cpp#L969-L991).
+
+For 16-byte binary input the [release assertions](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/expressions/convert_bindata.js#L121-L166)
+use the requested subtype. Check 0 and 4 in both directions with
+and without a format, plus 4 to 255 and 255 to 0 without a format.
+Score the manual's 8.0 subtype-preservation claim independently on
+each changed subtype.
+
+For conversion from base64 to binary use these
+[target restrictions](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/expressions/convert_bindata_restricted_subtypes.js#L14-L291).
+All denials have a successful control and a readback of the input.
+
+| Target or input | Required result |
+| --- | --- |
+| String subtype, fractional double, integer outside 0 to 255 | 4341108, 4341106, 4341107 respectively |
+| Subtypes 2 and 6 | 13016800 and 13016801 respectively |
+| Subtype 7 from a constant, field, constant sum or field sum | 12910300 |
+| Subtypes 3 and 5 | Preserve exactly 16 bytes with the requested tag. Reject other lengths with 13016802. |
 
 The [UUID shorthand](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/toUUID/)
 calls non-string inputs errors and defines an equivalent conversion.
 The conversion applies its default null handling before ordinary type
-checking. Require null on explicit null and test the general non-string
-error claim separately on that input. Missing fields, legacy
-UUID layouts, arbitrary binary subtypes, malformed UTF-8 and URL-safe
-padding conventions remain open.
+checking. Require a present null for both explicit null and a missing
+field. Test the general non-string error claim separately on explicit
+null. Leave UUID byte-order transformations, padded base64url input,
+noncanonical trailing bits and unlisted subtype pairs outside this domain.
 
 ### Calendar fields and logical time
 

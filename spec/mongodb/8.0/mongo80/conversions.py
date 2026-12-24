@@ -188,8 +188,7 @@ def calculate(op, arg, evaluate, rules):
     n = evaluate(arg["input"])
     if n is MISSING or n is None:
         if op == "$toUUID":
-            require(n is None, "explicit null UUID probe only")
-            rules.add("convert.uuid_null")
+            rules.add("convert.uuid_null" if n is None else "convert.uuid_missing")
         else:
             rules.add("convert.null")
         return evaluate(arg.get("onNull"))
@@ -211,4 +210,6 @@ def calculate(op, arg, evaluate, rules):
             rules.add("convert.fallback")
             return evaluate(arg["onError"])
         code = 241 if target == "int" and type(n) is float and not (-2**31 <= n <= 2**31 - 1) else None
+        if type(error) is binary.InvalidFormat and error.rule == "convert.utf8_error":
+            code = 241
         raise ExpressionFailure("convert.error", code) from error

@@ -10012,6 +10012,18 @@ independent comparisons disagreed as before. The operator suite
 passed 8,602/8,608. All six differences remain on the date parsing
 cases. Its four independent checks disagreed. All steps were checked.
 
+**Binary conversion formats and target validation**
+
+At `3d911dae31db1cdd`, two hash seeds reproduced 9,496
+histories with 3,839 rules and 2,119 sources. All 2,567 offline
+tests passed. MongoDB 8.0.38 passed 170/170 [binary steps](interface.md#binary-conversions).
+Nine independent checks disagreed, including the exhaustive format
+list and preservation of user-defined subtypes. The operator suite
+passed 8,754/8,760 steps. All 19 new raw and C pairs passed their
+control, rejection and readback obligations. The six existing date
+parsing differences and four independent disagreements remain.
+Both reports accounted for every scheduled step.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

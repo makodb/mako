@@ -1271,6 +1271,11 @@ Use `--suite hashed-keys` for [published BSON key vectors](interface.md#publishe
 `--suite ranges` for split and merge boundaries and `--suite search-service`
 for forwarding definitions to a scripted management peer.
 
+Use `--suite binary` for [binary conversion](interface.md#binary-conversions)
+with generic, UUID and user-defined bytes. Use `--suite operator-constraints`
+for paired raw and C checks on malformed text, fixed sizes, restricted
+subtypes, and target documents computed from fields.
+
 For scalar BSON numbers, run the [arithmetic](interface.md#numeric-expressions)
 selection with `--suite numeric` and the [comparison](interface.md#numeric-comparisons)
 selection with `--suite numeric-order`. The second suite keeps

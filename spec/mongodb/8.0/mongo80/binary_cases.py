@@ -41,7 +41,83 @@ def null_probe():
     return replace(step_list, steps=(setup, judged, read))
 
 
+def target(subtype):
+    return {"type": "binData", "subtype": subtype}
+
+
+def boundaries():
+    sample = bytes.fromhex("867DEE52C331484E92D1C56479B8E67E")
+    url = ["", "YQ", "YWE", "YWFh", "YWFhYQ", "-w", "-_8", "foo-_bar", "hn3uUsMxSE6S0cVkebjmfg"]
+    data = [b"", b"a", b"aa", b"aaa", b"aaaa", b"\xfb", b"\xfb\xff", b"~\x8a>\xfd\xb6\xab", sample]
+    yield "url_decode", docs(*url), packets("base64url")
+    yield "url_encode", docs(*(Binary(b) for b in data)), text("base64url")
+    yield "hex_letters", docs("aABbCCdd", "867DEE52C331484E92D1C56479B8E67E"), packets("hex")
+    yield "hex_upper", docs(Binary(b"\xaa\xbb\xcc\xdd"), Binary(sample)), text("hex")
+    yield "utf8_guard", docs(Binary(b"\xe2\x82"), Binary(b"\xe2\x82\xac")), project(
+        out=conversion("string", format="utf8", onError="invalid"))
+    yield "uuid_absent", [{"_id": 1}], project(
+        short={"$toUUID": "$v"}, full=conversion(UUID, format="uuid"),
+        explicit=conversion(UUID, format="uuid", onNull="absent"))
+    yield "uuid_base64", docs(Binary(sample, 4)), text("base64")
+    yield "fixed_size", docs("AAAAAAAAAAAAAAAAAAAAAA==", "hn3uUsMxSE6S0cVkebjmfg=="), project(
+        legacy=conversion(target(3), format="base64"), digest=conversion(target(5), format="base64"))
+    for subtype in (0, 4):
+        yield f"auto_{subtype}", docs(Binary(sample, subtype)), project(out=conversion("string", format="auto"))
+    for source, dest in ((4, 255), (255, 0)):
+        yield f"user_{source}_{dest}", docs(Binary(sample, source)), project(out=conversion(target(dest)))
+
+
+def invalid_targets():
+    generic = target(0)
+    for subtype in (2, 6, 7):
+        yield f"restricted_{subtype}", generic, target(subtype), "convert.restricted"
+    yield "field", "$generic", "$column", "convert.restricted"
+    yield "constant", target({"$add": [2, -2]}), target({"$add": [6, 1]}), "convert.restricted"
+    yield "computed", target({"$add": ["$a", "$c"]}), target({"$add": ["$a", "$b"]}), "convert.restricted"
+    yield "low", generic, target(-1), "convert.subtype_range"
+    yield "high", generic, target(900), "convert.subtype_range"
+    yield "fraction", generic, target(1.5), "convert.subtype_integer"
+    yield "text", generic, target("0"), "convert.subtype_number"
+
+
+def denials():
+    def b64(dest, path="$s"):
+        return conversion(dest, path, format="base64")
+
+    for name, control, invalid, rule in invalid_targets():
+        yield name, b64(control), b64(invalid), rule
+    for subtype in (3, 5):
+        for size in (4, 6):
+            dest = target(subtype)
+            bad = b64(dest, "$short" if size == 4 else "$s")
+            yield f"size_{subtype}_{size}", b64(dest, "$zero"), bad, "convert.fixed_size"
+    yield "format", b64("string", "$v"), conversion("string"), "convert.missing_format"
+    yield "utf8", conversion("string", "$euro", format="utf8"), conversion("string", format="utf8"), "convert.utf8_error"
+    for key in ("length", "plus", "slash"):
+        yield ("url_" + key, conversion("binData", "$url", format="base64url"),
+               conversion("binData", "$" + key, format="base64url"), "convert.url_invalid")
+
+
+def trials(*, driver):
+    from .operator_trials import Subject, calculated
+    row = {"_id": 1, "s": "abcdefgh", "short": "AAAAAA==", "zero": "AAAAAAAAAAAAAAAAAAAAAA==",
+           "generic": target(0), "column": target(7), "a": 2, "b": 5, "c": -2,
+           "v": Binary(b"\xe2\x82"), "euro": Binary(b"\xe2\x82\xac"), "length": "BadLength",
+           "url": "foo-_bar", "plus": "Has+plus", "slash": "Has/Solidus"}
+    for key, control, invalid, rule in denials():
+        subject = Subject("expression", "$convert", "binary_" + key)
+        yield calculated(subject, [row], project(result=control), project(result=invalid), rule, driver=driver)
+
+
 def histories():
+    for label, rows, stages in boundaries():
+        history = run(label, rows, [stages])
+        if label.startswith("auto_"):
+            yield published(history, "convert.listed_formats", fail())
+        elif label.startswith("user_"):
+            yield published(history, "convert.binary_identity", [{"_id": 1, "out": rows[0]["v"]}])
+        else:
+            yield history
     yield run("uuid", identifiers(), [uuids()])
     yield run("uuid_text", docs(Binary(bytes.fromhex(STANDARD.replace("-", "")), 4)),
               [text("uuid"), project(short={"$toString": "$v"})])
@@ -83,6 +159,12 @@ def histories():
 
 
 def clients():
+    for label, rows, stages in boundaries():
+        c = Client("binary_" + label)
+        c.insert(rows, many=True)
+        c.aggregate(stages)
+        c.find({}, sort={"_id": 1})
+        yield c.finish()
     c = Client("uuid_conversion")
     c.insert(identifiers(), many=True)
     c.aggregate(uuids(), batchSize=2)
