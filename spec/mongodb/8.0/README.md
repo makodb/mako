@@ -1087,6 +1087,14 @@ restart steps, specialized exchanges and controls that require write
 errors. An explicit command rejection may also be an operator test.
 The two positions can occur in either order. A control can recur.
 The totals count distinct paths in each category, which may overlap.
+For each path the first passing `example` identifies one witness
+when available. All attempts without credit are retained under
+`uncredited`, including when another value at the same path passed.
+For a pair, `step` is the expected rejection, `control` the expected
+success, and `positions` lists which of them did not earn credit.
+Use the suite report to tell a failed command from a missing verdict.
+The positions count attempts. A single failed request can belong
+to more than one pair.
 
 Use `--suite catalog-option-types` for [collection and database options](interface.md#collection-and-database-option-types).
 It covers creation, filtered discovery, same-database renames

@@ -10362,6 +10362,15 @@ All 2,682 offline tests passed. The complete bucket suite matched
 438/462 steps. All 20 earlier exact differences and 32 failed
 independent comparisons remain. Every final read passed.
 
+**Option attempts without credit**
+
+Keep every uncredited option witness even if a different contrast
+at the same path passes. A pair distinguishes the expected rejection
+position, the positive control and the positions without credit.
+The structural manifest and contract digest stay unchanged. All 35
+focused option tests passed, including a second type rejection at
+the same field and isolated failures on either side of a pair.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

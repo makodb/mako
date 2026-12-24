@@ -62,11 +62,32 @@ class OptionEvidenceTests(unittest.TestCase):
             example = index["options"][0]["typePair"]["example"]
             self.assertFalse(example["verified"])
             self.assertEqual((example["control"], example["step"]), (1, 2))
+            self.assertEqual(index["options"][0]["typePair"]["uncredited"],
+                             [{**example, "positions": list(missed)}])
         index = options.collect(book(), sites(good, bad, good, missed=(1,)))
         witness = index["options"][0]["typePair"]
         self.assertEqual((witness["planned"], witness["passed"]), (2, 1))
         self.assertEqual(witness["example"]["control"], 3)
+        missed, = witness["uncredited"]
+        self.assertEqual((missed["step"], missed["control"], missed["positions"]), (2, 1, [1]))
+        self.assertFalse(missed["verified"])
+        self.assertEqual(index["options"][0]["accepted"]["uncredited"][0]["positions"], [1])
+        self.assertNotIn("uncredited", index["options"][0]["invalidType"])
         self.assertEqual(index["totals"]["invalidType"], {"planned": 1, "passed": 1})
+
+    def test_later_valid_type_must_not_hide_an_accepted_invalid_value(self):
+        bad = operation("x", expect=fail(14), invalid_type="n")
+        good = operation(1)
+        other = replace(bad, request={**bad.request, "n": False})
+        data = options.collect(book(), sites(bad, good, other, missed=(1,)))
+        row, = data["options"]
+        self.assertEqual(data["totals"]["typePair"], {"planned": 1, "passed": 1})
+        for key in ("invalidType", "typePair"):
+            self.assertEqual(row[key]["passed"], 1)
+            self.assertEqual(row[key]["example"]["step"], 3)
+            self.assertEqual(row[key]["uncredited"][0]["positions"], [1])
+        structural = options.planned(book(), [History("test", (bad, good, other))])
+        self.assertNotIn("uncredited", structural["options"][0]["typePair"])
 
     def test_ill_typed_and_malformed_published_cells_are_rejected(self):
         bad = operation("x", expect=fail(14), invalid_type="n")

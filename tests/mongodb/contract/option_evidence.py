@@ -151,5 +151,12 @@ def record(row, role, site, control=None):
         matched = site["verified"] and (control is None or control["verified"])
         entry["passed"] = entry.get("passed", 0) + int(matched)
         example["verified"] = matched
+        if not matched:
+            # A later success at this path cannot erase a different failed
+            # command, failed control or position with no individual verdict.
+            missed = [] if site["verified"] else [site["step"]]
+            if control is not None and not control["verified"]:
+                missed.append(control["step"])
+            entry.setdefault("uncredited", []).append({**example, "positions": sorted(missed)})
     if "example" not in entry or example.get("verified") and not entry["example"]["verified"]:
         entry["example"] = example
