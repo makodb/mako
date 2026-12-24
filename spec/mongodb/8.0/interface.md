@@ -1752,6 +1752,30 @@ Tests do not cover rebalancing after a topology change. Changes of an
 existing field's type, unique shard key refinement and concurrent
 index builds remain outside this model.
 
+### Unrestricted BSON options
+
+For manual options of type any or BSON type there is no single
+invalid BSON type to reject. Count the literal types separately
+for each option on accepted command envelopes and clean exits.
+The [additional histories](mongo80/bson_option_values.py) expand
+18 fields that previously had only one type. The combined
+inventory covers at least two types for each of the 56 fields.
+This is a property of the planned inputs. The audit records how
+many different types have passing observations. Types can occur
+in different histories and do not establish that a comment was
+logged, inherited by a cursor or returned to a user.
+
+Check stored settings with an embedded document and a mixed array.
+Verify the complete nested value on creation and in the query
+settings inventory. For the plan cache, check that clearing plans
+leaves an index filter present and that clearing the filter removes
+it. Observe both capped destinations, inline reduction, public
+metadata, configuration commitment, connection removal, backup
+lock depth and command events. The binary comment on an empty
+user listing is a public command argument. It cannot request
+credentials. For the held insert, live index build and clean
+shutdown, use the existing private schedules with new comments.
+
 ### Dynamic option values
 
 The [two placeholder names](mongo80/dynamic_option_pairs.py)

@@ -10,7 +10,7 @@ import contract_export
 import matrix
 from mongo80 import fields, legacy_hello, operator_trials, prepared, search_option_pairs, search_service, shard_analysis
 from mongo80 import certificates, dynamic_option_pairs, voters
-from mongo80.terms import Contains, Number, OneOf, ProcessExit, Step, same_pattern
+from mongo80.terms import Binary, Contains, Number, OneOf, ProcessExit, Step, same_pattern
 
 
 def same(left, right):
@@ -118,6 +118,19 @@ def planned(manual, plans):
     return collect(manual, sites, audited=False)
 
 
+def positive(row, role, site, request):
+    record(row, role, site)
+    if row["type"].lower() not in ("any", "bson type"):
+        return
+    value, = fields.values(request, row["path"])
+    # Request values here are literals. Keep widths and Boolean distinct
+    # and fail on an unreviewed symbolic input instead of guessing a type.
+    names = {dict: "object", str: "string", list: "array", int: "int32", Binary: "binData"}
+    if type(value) not in names or type(value) is int and not -(1 << 31) <= value < (1 << 31):
+        raise ValueError("unclassified unrestricted BSON value")
+    record(row.setdefault("bsonTypes", {}), names[type(value)], site)
+
+
 def collect(manual, sites, *, audited=True):
     """Credit a matched pair only if both steps passed every scheduled copy."""
     records = {}
@@ -159,9 +172,9 @@ def collect(manual, sites, *, audited=True):
                 elif any(result is not True for result in types):
                     raise ValueError(f"unmarked invalid option for {command}.{path}")
                 elif kind == "ok":
-                    record(paths[path], "accepted", site)
+                    positive(paths[path], "accepted", site, step.request)
                 elif kind == "exit" and command == "shutdown" and step.expect.status == 0:
-                    record(paths[path], "cleanExit", site)
+                    positive(paths[path], "cleanExit", site, step.request)
                 elif kind == "error":
                     record(paths[path], "typedOnError", site)
             tests.append((step, site, present))
@@ -182,8 +195,16 @@ def collect(manual, sites, *, audited=True):
     for status in (("planned", "passed") if audited else ("planned",)):
         totals.setdefault("paired", {})[status] = sum(
             any(row.get(role, {}).get(status) for role in ("typePair", "valuePair")) for row in rows)
-    return {"cells": sum(len(row["cells"]) for row in rows), "distinct": len(rows),
-            "totals": totals, "options": rows}
+    result = {"cells": sum(len(row["cells"]) for row in rows), "distinct": len(rows),
+              "totals": totals, "options": rows}
+    unrestricted = [r for r in rows if r["type"].lower() in ("any", "bson type")]
+    if unrestricted:
+        counts = {"paths": len(unrestricted)}
+        for status in (("planned", "passed") if audited else ("planned",)):
+            counts[status] = sum(sum(v[status] > 0 for v in r.get("bsonTypes", {}).values()) >= 2
+                                 for r in unrestricted)
+        result["unrestricted"] = counts
+    return result
 
 
 def record(row, role, site, control=None):

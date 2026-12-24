@@ -444,6 +444,11 @@ def markdown(report):
            f"{checks['valuePair']['planned']} change a value within the documented form. "
            f"Both comparisons occur for {overlap} paths. "
            "A pair is a request contrast. The cause of a failure needs independent evidence.")
+    if "unrestricted" in options:
+        kinds = options["unrestricted"]
+        yield ""
+        yield (f"{kinds['planned']} of {kinds['paths']} unrestricted fields supply at least two BSON types "
+               "on expected success or clean exit. These are separate from type rejections.")
     if "cleanExit" in checks:
         yield ""
         yield (f"{checks['cleanExit']['planned']} shutdown options use a clean exit as the positive outcome. "

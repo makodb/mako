@@ -10610,6 +10610,18 @@ need an Enterprise deployment. The remaining 56 unrestricted
 paths do not have a documented wrong BSON type. Keep all original
 manual interpretations and test results independently queryable.
 
+**Unrestricted BSON comments**
+(`a595e3ebfbde7b3f`, 10,629 histories, 4,086 rules, 2,150 documents).
+Both hash seeds agreed. All 2,777 offline tests and 132 focused
+MongoDB steps across 23 histories passed. Each of 18 additional
+comment fields has a second literal type across the frozen plans.
+All 56 unrestricted option paths now have two or more planned types.
+The audit separates the types that received passing observations,
+including clean shutdown, and keeps failed attempts. The new cases
+inspect whole settings documents on creation and readback, both
+capped destinations, index filters and the backup lock lifecycle.
+Literal type coverage alone cannot prove an effect on diagnostics.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

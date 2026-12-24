@@ -1083,6 +1083,7 @@ results under `commandEvidence.optionEvidence`.
 | `forwardedPair` | Only that inner field differs from a valid request with a scripted success. Both exchange checks must pass. |
 | `cleanExit` | For shutdown the stream must close and the private process must exit with status zero. |
 | `exitPair` | Only the malformed shutdown option changes. Require a command error and a separate clean exit. |
+| `bsonTypes` | For an unrestricted field, count the supplied literal types on success or clean exit. Two types may come from different histories. |
 
 A pair requires two supplied values in the same history and deployment.
 Check exact BSON order, integer widths, double bits, document sequence
@@ -1107,6 +1108,10 @@ success, and `positions` lists which of them did not earn credit.
 Use the suite report to tell a failed command from a missing verdict.
 The positions count attempts. A single failed request can belong
 to more than one pair.
+
+Use `--suite bson-option-values` for [additional comment types](interface.md#unrestricted-bson-options).
+The coverage and audit outputs count accepted literal types on each
+unrestricted field across all selected histories.
 
 Use `--suite dynamic-option-values` for the [dynamic parameter name and inline filter](interface.md#dynamic-option-values)
 with wire and C command controls.

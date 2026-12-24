@@ -134,6 +134,29 @@ def totals(rows, status):
     return result
 
 
+def audit_types(row, names, suites, missed):
+    positive = row.get("cleanExit", row.get("accepted"))
+    shapes = row.get("bsonTypes", {})
+    require(type(shapes) is dict and set(shapes) <= {"object", "array", "string", "int32", "binData"}
+            and bool(positive) == bool(shapes), "missing or unknown BSON type")
+    if not positive:
+        return
+    seen = set()
+    for name, entry in shapes.items():
+        audit_entry({"command": row["command"], name: entry}, name, names, suites, missed)
+        # Uncredited examples must already be included among the misses.
+        example = [entry["example"]] if entry["passed"] else []
+        for site in [*example, *entry.get("uncredited", [])]:
+            key = site["history"], site["step"]
+            require(key not in seen, "one option site reported under different BSON types")
+            seen.add(key)
+    for status in ("planned", "passed"):
+        require(sum(v[status] for v in shapes.values()) == positive[status], "BSON counts disagree")
+    lost = [v for item in shapes.values() for v in item.get("uncredited", [])]
+    require(sorted(json.dumps(v, sort_keys=True) for v in lost) ==
+            sorted(json.dumps(v, sort_keys=True) for v in positive.get("uncredited", [])), "BSON misses disagree")
+
+
 def reconcile(data, manual, names, failures):
     evidence = data["optionEvidence"]
     rows = evidence["options"]
@@ -148,7 +171,10 @@ def reconcile(data, manual, names, failures):
     for row in rows:
         expected = manual[row["command"], row["path"]]
         require({k: row[k] for k in expected} == expected, "option cell or type mismatch")
-        require(set(row) <= {"command", "path", "type", "cells", *ROLES, *FORWARDED, *EXIT}, "unknown option role")
+        require(set(row) <= {"command", "path", "type", "cells", "bsonTypes", *ROLES, *FORWARDED, *EXIT},
+                "unknown option role")
+        shapes = "unrestricted" in evidence and row["type"].lower() in ("any", "bson type")
+        require(shapes or "bsonTypes" not in row, "BSON types outside unrestricted path")
         for role in (*ROLES, *FORWARDED, *EXIT):
             if role in row:
                 audit_entry(row, role, names, data["suites"], missed)
@@ -159,6 +185,8 @@ def reconcile(data, manual, names, failures):
                 require(positive in row and other in row, "pair without both roles")
                 if row[role]["passed"]:
                     require(row[positive]["passed"] and row[other]["passed"], "pair without passing roles")
+        if shapes:
+            audit_types(row, names, data["suites"], missed)
         n = len(row["cells"])
         counts["total"] += n
         if "accepted" in row:
@@ -174,6 +202,14 @@ def reconcile(data, manual, names, failures):
     expected = {k: {s: values[k] for s, values in predicted.items()} for k in (*ROLES, "paired", *extra)}
     require(json.dumps(expected, sort_keys=True) == json.dumps(evidence["totals"], sort_keys=True),
             "option role totals disagree")
+    if "unrestricted" in evidence:
+        any_type = [r for r in rows if r["type"].lower() in ("any", "bson type")]
+        expected = {"paths": len(any_type)}
+        for status in ("planned", "passed"):
+            expected[status] = sum(sum(e[status] > 0 for e in r.get("bsonTypes", {}).values()) >= 2
+                                   for r in any_type)
+        require(json.dumps(expected, sort_keys=True) == json.dumps(evidence["unrestricted"], sort_keys=True),
+                "unrestricted totals disagree")
     return evidence
 
 
@@ -186,6 +222,8 @@ def inspect(report, revision):
     failed = [f for s in report["suites"] if s["target"] == "mongodb" for f in s["failures"]]
     manual = cells(inventory, refinements(files["mongo80/fields.py"]))
     result = reconcile(report["commandEvidence"], manual, names, failed)
+    if "mongo80/bson_option_values.py" in files:
+        require("unrestricted" in result, "missing unrestricted BSON evidence")
     origin = json.loads(files["origins.json"])["manual"]
     source = "https://github.com/{repository}/blob/{revision}/{root}/".format(**origin)
     return {"revision": commit, "contract": report["specSHA256"], "manual": source, **result}
@@ -234,6 +272,21 @@ def markdown(result):
              f"| **All** | {len(rows)} | {summary(rows)} |"]
     for cmd, group in grouped.items():
         lines.append(f"| `{cmd}` | {len(group)} | {summary(group)} |")
+    if "unrestricted" in result:
+        counts = result["unrestricted"]
+        lines.extend(["", "## Unrestricted comment types", "",
+                      f"Of {counts['paths']} unrestricted paths, {counts['planned']} have at least two scheduled "
+                      f"BSON types and {counts['passed']} have at least two with passing evidence.",
+                      "Count the supplied literal type on an accepted envelope or a clean shutdown.",
+                      "The types can occur in different histories. This does not establish an effect on logging.",
+                      "", "| Option | Passing BSON types | Scheduled without a pass |", "| --- | --- | --- |"])
+        for row in rows:
+            if row["type"].lower() not in ("any", "bson type"):
+                continue
+            types = row.get("bsonTypes", {})
+            good = ", ".join(sorted(k for k, e in types.items() if e["passed"]))
+            other = ", ".join(sorted(k for k, e in types.items() if not e["passed"]))
+            lines.append(f"| {link(row)} | {good or '—'} | {other or '—'} |")
     exits = [r for r in rows if "cleanExit" in r]
     if exits:
         lines.extend(["", "## Clean process exits", "",
