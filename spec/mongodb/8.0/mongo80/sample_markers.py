@@ -225,11 +225,17 @@ def malformed(op, flag):
 
 def insert_forward():
     # Insert shares the base declaration but has no query phase.
+    from .option_pairs import malformed
     m = Sampling("forwarded_insert").m
     m.steps.append(internal_client())
     m.issue({"insert": m.collection, "documents": DOCS})
     step = m.steps.pop()
     request = {**step.request, QUERY: {"x": 99}, COLLATION: CLIENT_COLLATION, "writeConcern": {}}
+    for field in (QUERY, COLLATION):
+        m.steps.append(Step(("wire.frame", "wire.body", "sampler.original_type"),
+                            malformed(request, field, 1), fail(14), on_member=True))
+    m.steps.append(Step(("wire.frame", "wire.body", "find.read"),
+                        {"find": m.collection, "$db": m.database}, cursor([], m.database + "." + m.collection)))
     m.steps.append(replace(step, rules=(*step.rules, "sampler.insert_original"), request=request, on_member=True))
     m.issue({"find": m.collection, "sort": {"_id": 1}})
     return replace(m.finish(), profile=replica.ROUTER)

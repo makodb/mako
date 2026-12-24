@@ -10956,6 +10956,13 @@ Five focused MongoDB selections matched 1,661 of 1,671 primary steps and
 four of ten independent checks. Four known read discrepancies and six
 delete-limit effects remained. No steps were skipped.
 
+**Nested forwarded fields on the private member**
+(`0367533f47b35200`, 11,467 histories, 4,213 rules, 2,154 documents).
+Check the same request with a malformed and typed value on each of
+25 runtime constant paths and two original insert fields. Query the
+router before each typed write. All 2,889 offline tests passed and both
+MongoDB suites matched all 439 steps.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

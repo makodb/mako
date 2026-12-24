@@ -2,7 +2,7 @@
 
 import unittest
 
-from mongo80 import exchange, forwarded_options as forwarded
+from mongo80 import exchange, forwarded_options as forwarded, legacy_fields
 from mongo80.option_pairs import malformed
 from mongo80.terms import Long, Number, Undefined
 
@@ -30,14 +30,20 @@ class InternalArguments(unittest.TestCase):
             original = (forwarded.settings if settings else forwarded.runtime)(commands[-1].command)
             valid = next(s for s in original.steps if
                          {"forward.variables", "forward.settings"}.intersection(s.rules))
-            errors = [s for s in commands if any(k.startswith("declaration.") for k in s.rules)]
+            errors = [s for s in commands if any(k.startswith("declaration.") for k in s.rules)
+                      or "legacy.constant_type" in s.rules]
             paths = (["querySettings", "querySettings.queryFramework", "querySettings.indexHints"]
                      if settings else ["runtimeConstants"])
             expected = [malformed(valid.request, path) for path in paths]
             if settings:
                 expected.extend(malformed(valid.request, "querySettings.reject", v)
                                 for v in (None, Undefined(), "abc"))
+            else:
+                expected.extend(malformed(valid.request, "runtimeConstants." + k, v)
+                                for k, v in legacy_fields.WRONG.items())
+                self.assertTrue(all(s.expect.fields["code"] == Number(14, True) for s in errors[1:]))
             self.assertEqual([s.request for s in errors], expected)
             self.assertTrue(all(s.on_member for s in errors))
             self.assertFalse(tail.on_member)
-            self.assertEqual([s for s in plan.steps if s not in errors], list(original.steps))
+            self.assertEqual([s for s in plan.steps if s not in errors and
+                              not ("forward.final" in s.rules and s is not tail)], list(original.steps))

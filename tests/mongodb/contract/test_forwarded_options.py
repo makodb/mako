@@ -22,9 +22,16 @@ class ForwardedOptions(unittest.TestCase):
             self.assertFalse(seed.on_member or read.on_member)
             self.assertTrue(greeting.on_member)
             self.assertIn("internalClient", greeting.request)
-            self.assertTrue(all(s.on_member for s in commands))
+            probes = [s for s in commands if not s.on_member]
+            if commands[-1].command in ("update", "delete", "findAndModify"):
+                self.assertEqual(probes, [opts.read(commands[-1].request["$db"], opts.DOCS)])
+                self.assertEqual(commands[-2], probes[0])
+            else:
+                self.assertEqual(probes, [])
             self.assertEqual(read.command, "find")
             for s in commands:
+                if not s.on_member:
+                    continue
                 read_op = s.command in ("find", "aggregate", "distinct")
                 self.assertEqual("readConcern" in s.request, read_op)
                 self.assertEqual("writeConcern" in s.request, not read_op or s.command == "aggregate")

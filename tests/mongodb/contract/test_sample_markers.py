@@ -3,7 +3,7 @@ import unittest
 
 import contract
 from mongo80 import replica, sample_markers as marks
-from mongo80.terms import Millis, Violation, check
+from mongo80.terms import Millis, Number, Violation, check
 
 
 class MarkedSamples(unittest.TestCase):
@@ -60,6 +60,13 @@ class MarkedSamples(unittest.TestCase):
     def test_forwarded_insert_has_no_matching_phase(self):
         plan = marks.insert_forward()
         sent, read = plan.steps[-2:]
+        first, second, before = plan.steps[-5:-2]
+        for field, bad in ((marks.QUERY, first), (marks.COLLATION, second)):
+            self.assertTrue(bad.on_member)
+            self.assertEqual(bad.expect.fields["code"], Number(14, True))
+            self.assertEqual(bad.request, {**sent.request, field: 1})
+        self.assertFalse(before.on_member)
+        self.assertEqual(before.expect.fields["cursor"].fields["firstBatch"], [])
         self.assertTrue(sent.on_member)
         self.assertFalse(read.on_member)
         self.assertEqual(sent.request[marks.COLLATION], marks.CLIENT_COLLATION)

@@ -9880,10 +9880,17 @@ their respective halves.
 The [forwarded commands](mongo80/forwarded_options.py) seed and
 read through the router. Send member requests only on the private
 connection after its handshake. Keep both applicable concern
-documents fixed. Check the runtime constants object on five
-commands and the settings object, index hints, framework and optional reject
+documents fixed. Check the runtime constants object and each of
+its five fields on five commands. For the three modifying commands
+verify the original two rows through the router before the valid
+write. Check the settings object, index hints, framework and optional reject
 flag on three reads. Verify the typed results and router state.
 These checks give no external caller permission to set the fields.
+
+On a private insert replace the original query or collation with
+an integer. Both errors precede the read of an empty collection.
+With both objects present use the unchanged insert and require
+the two exact records through the router.
 
 The [sample marker histories](mongo80/sample_markers.py) use
 one UUID occurrence per type check. Preserve the dispatch predicate,

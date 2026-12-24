@@ -98,11 +98,17 @@ def settings(op, *, db=None):
 def field_types(plan):
     """Preserve the private member socket and both concern documents."""
     from . import declared_booleans, declared_catalog
+    from .option_pairs import malformed
     steps = []
     for step in plan.steps:
         if "forward.variables" in step.rules:
             bad = declared_catalog.rejected(step, "runtimeConstants", "declaration.constants")
             steps.append(replace(bad, on_member=True))
+            for key, value in legacy_fields.WRONG.items():
+                cmd = malformed(step.request, "runtimeConstants." + key, value)
+                steps.append(Step((*WIRE, "legacy.constant_type"), cmd, fail(14), on_member=True))
+            if step.command in ("update", "delete", "findAndModify"):
+                steps.append(read(step.request["$db"], DOCS))
         if "forward.settings" in step.rules:
             rule = "declaration.forward_settings"
             for path in ("querySettings", "querySettings.queryFramework", "querySettings.indexHints"):
