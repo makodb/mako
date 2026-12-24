@@ -285,7 +285,9 @@ The default read and write concern test selects 34 commands, 4 with a read check
 
 First argument checks cover 158 of 158 current commands. The sources are 92 table rows, 38 templates, 3 alternate sources and 25 additional arguments from pages whose tables describe other fields. There are 43,632 requests with the documented form across all wire spellings and 2 deliberately malformed arguments. Direct success is required for 154 commands.
 
-Requests supply 92 of 92 argument rows and 461 of 461 option paths. 553 rows have type checks. 44 pages have no recognized field table. A supplied option may have only rejection cases.
+Requests supply 92 of 92 argument rows and 461 of 461 option rows. 553 rows have type checks. 44 pages have no recognized field table. A supplied option may have only rejection cases.
+
+Of 460 distinct command and option paths, 455 require a successful command envelope and 15 have an explicit type rejection. Same-history [option pairs](README.md#option-pairs) cover 54 paths. Of those, 2 change the type and 52 change a value within the documented form. A pair is a request contrast. The cause of a failure needs independent evidence.
 
 The `analyzeShardKey` shell helper describes `shardKey`, `keyCharacteristics`, `readWriteDistribution`, `sampleRate`, `sampleSize`. The model schedules 10 shell calls. These parameters remain separate from raw command option coverage.
 

@@ -10,6 +10,7 @@ import ledger
 import reply_evidence
 import matrix
 import operator_usage
+import option_evidence
 import sources
 
 
@@ -143,11 +144,11 @@ class Sites:
                 group[role + "Pages"] = sum(role in pages[name].get(label, {}) for name in active)
             group["bothPages"] = sum({"ok", "error"} <= pages[name].get(label, {}).keys() for name in active)
         plans = [p for _, p in self.programs.values()]
-        bindings, conditions = paths(plans, pages, requests, sites)
+        bindings, conditions, options = paths(plans, pages, requests, sites)
         return {"suites": self.suites, "programs": len(plans), "active": len(active),
                 "extraCopies": self.copies.total() - len(plans),
                 "planned": counts, "passed": passed, "paths": bindings, "commands": pages,
-                "replyConditions": conditions,
+                "replyConditions": conditions, "optionEvidence": options,
                 "operators": operator_usage.audit(self.entries()),
                 "functions": self.functions()}
 
@@ -218,4 +219,4 @@ def paths(plans, pages, requests, sites):
                     if path in step.request and syntax.accepts(slot["form"], step.request[path]) is True]
             record(name, "alternateSyntax", path, hits)
     replies, conditions = reply_evidence.collect(types, by_name, manual, sites, pages)
-    return {**totals, **replies}, conditions
+    return {**totals, **replies}, conditions, option_evidence.collect(manual, sites)

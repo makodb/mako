@@ -10248,6 +10248,25 @@ the rounded roots does not explain those differences. The conversion
 regression matched 236/248 steps and 12/18 independent comparisons.
 Both selections have a verdict for every step.
 
+**Option controls by manual path**
+(contract `982fcf8ece0a53e9`, harness `ef4ce663440f40a5`).
+
+The 461 manual option cells denote 460 distinct command paths. The
+two createUser.digestPassword lines refer to one option. Among the
+scheduled paths, 455 have a successful envelope, 308 occur in a
+documented form on a failed command and 15 have an explicit type
+rejection. These sets overlap. Of 54 same-history controlled pairs,
+two change the type and 52 change a value within the documented
+form. The evidence requires the same other inputs, including BSON
+order and widths. It records no pair verdict until both steps have
+passed every scheduled copy. It cannot infer the cause from an
+occurrence on a rejected request.
+
+All 2,647 offline tests passed. The two selections with explicit type
+pairs matched 81/81 profiling steps and 145/145 default-admission
+steps. Nine independent profiling requirements differed. The two
+type-pair paths are profile.filter and getDefaultRWConcern.inMemory.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

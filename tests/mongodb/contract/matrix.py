@@ -428,10 +428,20 @@ def markdown(report):
            f"Direct success is required for {first['positive']} commands.")
     yield ""
     yield (f"Requests supply {counts['witnessedArgument']} of {counts['argument']} argument rows and "
-           f"{counts['witnessedOption']} of {counts['option']} option paths. "
+           f"{counts['witnessedOption']} of {counts['option']} option rows. "
            f"{counts['typeChecked']} rows have type checks. "
            f"{counts['withoutFieldTable']} pages have no recognized field table. "
            "A supplied option may have only rejection cases.")
+    yield ""
+    options = report["optionEvidence"]
+    checks = options["totals"]
+    yield (f"Of {options['distinct']} distinct command and option paths, "
+           f"{checks['accepted']['planned']} require a successful command envelope and "
+           f"{checks['invalidType']['planned']} have an explicit type rejection. "
+           f"Same-history [option pairs](README.md#option-pairs) cover {checks['paired']['planned']} paths. "
+           f"Of those, {checks['typePair']['planned']} change the type and "
+           f"{checks['valuePair']['planned']} change a value within the documented form. "
+           "A pair is a request contrast. The cause of a failure needs independent evidence.")
     yield ""
     for name, row in rows.items():
         if row["helperParameters"]:

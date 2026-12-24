@@ -3585,6 +3585,7 @@ def mandatory_reviews(plans, registry):
 
 def coverage(details=False, command=None):
     import declaration_coverage
+    import option_evidence
     import prerequisites
     import review_ledger
     # Separately selected replica fixtures still observe public commands.
@@ -3595,6 +3596,8 @@ def coverage(details=False, command=None):
     if command is not None or details:
         declarations = declaration_coverage.crosswalk(plans, entries, handles=handles, include_generic=command is None)
     if command is not None:
+        if command in entries:
+            entries[command]["optionEvidence"] = option_evidence.planned(entries, plans)
         return entries
     operators = ledger.operator_sources(rulebook())
     steps = [step for plan in plans for step in plan.steps]
@@ -3642,6 +3645,7 @@ def coverage(details=False, command=None):
     if details:
         result["declarations"] = declarations
         result["matrix"] = matrix.collect(plans, entries, result["driverLocal"])
+        result["optionEvidence"] = option_evidence.planned(entries, plans)
         result["inconsistencies"] = sources.rows("inconsistencies")
         result["operatorUsage"] = operator_usage.collect(plans, operators, registry)
         result["fields"] = entries

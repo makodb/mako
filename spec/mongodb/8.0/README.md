@@ -1059,6 +1059,41 @@ an expression in the declaration and a pipeline stage in the index and
 body. The two rows remain distinct. Hosted query tests require rejection
 on an unconfigured self-managed replica and give no hosted success credit.
 
+### Option pairs
+
+Run `coverage --command profile` or `coverage --command getDefaultRWConcern`
+and inspect `optionEvidence`. The [checker](../../../tests/mongodb/contract/option_evidence.py)
+counts one path per command. It retains both source lines for the
+repeated `createUser.digestPassword` row. The [matrix](coverage.md#command-obligations)
+gives the structural counts. The full MongoDB report adds measured
+results under `commandEvidence.optionEvidence`.
+
+| Evidence | Requirement |
+| --- | --- |
+| `accepted` | The request supplies the option in its documented form and requires a successful command envelope. |
+| `typedOnError` | The supplied value has a documented type and the command must fail. The failure can concern any field. |
+| `invalidType` | The request explicitly marks this path as the single wrong type. The field checker rejects the value and the command must fail. |
+| `typePair` | A positive control and an explicit type rejection differ only at this option. |
+| `valuePair` | Both values satisfy the manual type check. One command must succeed and the other must fail. Only this option differs. |
+
+A pair requires two supplied values in the same history and deployment.
+Check exact BSON order, integer widths, double bits, document sequence
+framing and member selection. At a repeated path require one changed
+array member. Assign a nested difference to the most specific eligible
+option. Exclude dynamic keys, omitted fields, concurrent, polling and
+restart steps, specialized exchanges and controls that require write
+errors. An explicit command rejection may also be an operator test.
+The two positions can occur in either order. A control can recur.
+The totals count distinct paths in each category, which may overlap.
+
+An example identifies the history, profile, rejection step and control
+step for a pair. No request values are copied into this report.
+The offline view lists only planned positions. A live pair receives
+credit only when both positions pass every scheduled copy of the
+history. State can change between two requests. Establishing the
+cause of a rejection, its specific code and postconditions requires
+the corresponding source-backed rule and transition tests.
+
 ### Reading field coverage
 
 The [field ledger](mongo80/fields.py) distinguishes a command's main

@@ -27,6 +27,13 @@ class MatrixTests(unittest.TestCase):
         for suite, plans in contract.local_cases().items():
             sites.local(suite, plans, [p.name for p in plans])
         result = sites.collect()
+        options = result["optionEvidence"]
+        planned = self.report["optionEvidence"]
+        self.assertEqual((options["cells"], options["distinct"]), (461, 460))
+        self.assertEqual((planned["cells"], planned["distinct"]), (461, 460))
+        for key, counts in options["totals"].items():
+            self.assertEqual(counts["planned"], counts["passed"])
+            self.assertEqual({"planned": counts["planned"]}, planned["totals"][key])
         for name, row in self.data["commands"].items():
             page = result["commands"][name]
             self.assertEqual(page.get("planned", {}), row["outcomes"])
