@@ -6905,6 +6905,20 @@ series. Test every interval on the same wire reply and C cursor.
   for text, NaN and negative keys respectively. Pair each failure
   with a valid neighboring aggregate and a read of the original input.
 
+The [release tests for decimal series](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/pipeline/granularity_rounder_preferred_numbers_test.cpp#L60-L75)
+also compare doubles with an absolute tolerance of 0.0001.
+Use separate [member histories](mongo80/bucket_cases.py) for the
+twelve decimal series. Request four and seven buckets after sorting
+by descending identifier. Require each count, every identifier in
+input order and the same BSON value and type on both sides of every
+shared boundary. The bucket documents themselves may arrive in any
+order. Require exact integer endpoints. For a finite double with
+ratio `p/q` and nominal cut `c/1000`, require
+`10 * abs(1000 * p - c * q) < q`. All input keys in this fixture
+are outside the error interval around every cut. Test the strict
+nominal and rounded-root interpretations separately. These additional
+cases give no credit for either exact comparison.
+
 The automatic partition is terminal. Decimal128 preferred edges,
 other extreme exponents, spill and memory limits remain open.
 

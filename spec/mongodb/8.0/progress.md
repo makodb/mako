@@ -10345,6 +10345,23 @@ passed. Across the contract 193 distinct option paths have a planned
 comparison. Of these 168 have a type pair, 53 have a value pair and
 28 have both.
 
+**Preferred boundaries at the release tolerance**
+(`6b02d37ac1b3c575`, 10,192 histories, 3,984 rules and 2,135 source documents).
+
+Check the 12 decimal series with four and seven requested buckets,
+a descending identifier order, an exact member list and count,
+and a common typed value on adjoining boundaries. Require finite
+doubles within 0.0001 of the nominal cut. All earlier histories are
+unchanged. Of 48 additional aggregate calls, 44 matched. Both R80
+cases still differed on wire and C paths. No input lies within
+the error allowance of any modeled cut. These controls distinguish
+a boundary discrepancy from a full partition match without assigning
+credit to a failed exact comparison.
+
+All 2,682 offline tests passed. The complete bucket suite matched
+438/462 steps. All 20 earlier exact differences and 32 failed
+independent comparisons remain. Every final read passed.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

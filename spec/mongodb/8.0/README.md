@@ -1334,7 +1334,9 @@ for forwarding definitions to a scripted management peer.
 Use `--suite buckets` for [interval partitions](interface.md#interval-partitions),
 including uneven cuts, repeated keys, array ordering, typed endpoints
 and input order in automatic bucket accumulators. It also exercises
-all 13 [preferred series](interface.md#preferred-numbers). Run
+all 13 [preferred series](interface.md#preferred-numbers).
+Separate member checks for twelve decimal series apply the release
+double tolerance while requiring identical shared endpoints. Run
 `--suite operator-constraints` for invalid grouping values.
 Use `--suite binary` for [binary conversion](interface.md#binary-conversions)
 with generic, UUID and user-defined bytes. Use `--suite operator-constraints`

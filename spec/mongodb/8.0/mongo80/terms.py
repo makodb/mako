@@ -850,6 +850,55 @@ class SessionRows:
 
 
 @dataclass(frozen=True)
+class PreferredPartition:
+    """Positive nominal cuts in thousandths with an exact ordered identifier list per interval."""
+    cuts: tuple[int, ...]
+    groups: tuple[tuple[int, ...], ...]
+
+    def __post_init__(self):
+        require(type(self.cuts) is tuple and all(type(n) is int and 0 < n <= 10000 for n in self.cuts)
+                and self.cuts == tuple(sorted(set(self.cuts))), "increasing positive nominal cuts")
+        require(type(self.groups) is tuple and len(self.cuts) == len(self.groups) + 1 > 2
+                and all(type(g) is tuple and g and all(type(i) is int for i in g) for g in self.groups),
+                "one nonempty member list per interval")
+        ids = [i for group in self.groups for i in group]
+        require(sorted(ids) == list(range(len(ids))), "each ordinal occurs exactly once")
+
+    @staticmethod
+    def close(value, nominal):
+        # Integer comparisons are exact. For finite doubles the release
+        # tests use an absolute delta of 0.0001. Compare as ratios to keep
+        # rounding in the check itself from shifting the endpoints.
+        if type(value) in (int, Long):
+            return value * 1000 == nominal
+        if type(value) is not float or not isfinite(value):
+            return False
+        n, d = value.as_integer_ratio()
+        return abs(n * 1000 - d * nominal) * 10 < d
+
+    def verify(self, values, path):
+        if type(values) is not list or len(values) != len(self.groups):
+            raise Violation(f"{path} incorrect number of preferred intervals")
+        pending = dict(enumerate(self.groups))
+        limits = {}
+        for i, row in enumerate(values):
+            if (type(row) is not dict or set(row) != {"_id", "members", "count"}
+                    or type(row["_id"]) is not dict or set(row["_id"]) != {"min", "max"}):
+                raise Violation(f"{path}[{i}] expected a preferred interval with count and members")
+            low, high = row["_id"]["min"], row["_id"]["max"]
+            position = next((j for j in pending if self.close(low, self.cuts[j])), None)
+            if position is None or not self.close(high, self.cuts[position + 1]):
+                raise Violation(f"{path}[{i}] incorrect or repeated preferred interval")
+            members = pending.pop(position)
+            if (type(row["count"]) is not int or row["count"] != len(members)
+                    or not same_pattern(row["members"], list(members))):
+                raise Violation(f"{path}[{i}] wrong cardinality or member order")
+            for k, value in ((position, low), (position + 1, high)):
+                if not same_pattern(limits.setdefault(k, value), value):
+                    raise Violation(f"{path}[{i}] nonidentical shared boundary")
+
+
+@dataclass(frozen=True)
 class Bag:
     """Unordered array with multiplicity. Members must be ground patterns."""
     members: list
@@ -1584,6 +1633,8 @@ def _match(pattern, value, env, path):
         if set(keys) != set(by_id):
             raise Violation(f"{path} wrong key selection")
         return _match(pattern.statements, [by_id[key] for key in keys], env, path)
+    elif type(pattern) is PreferredPartition:
+        return pattern.verify(value, path)
     elif type(pattern) is Bag and type(value) is list:
         remaining = list(value)
         for member in pattern.members:

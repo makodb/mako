@@ -255,6 +255,14 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
         return index == len(plan.steps) - 1 and sync_observation(plan, index)
     step = plan.steps[index - 1]
     base = plan.name.removeprefix("aggregate-").removeprefix("driver-")
+    if base.startswith("bucket_precision_"):
+        from mongo80 import bucket_cases
+        client = type(plan) is ClientHistory
+        candidates = bucket_cases.precision_histories(driver=client)
+        if client:
+            candidates = stable_client.ordinary(candidates)
+        return (step.command == "aggregate"
+                and any(p.name == plan.name and same_pattern(p, plan) for p in candidates))
     if base.startswith(("preferred_", "renard_", "powers_")):
         from mongo80 import bucket_cases
         # Only these complete, read-only partitions have an independent

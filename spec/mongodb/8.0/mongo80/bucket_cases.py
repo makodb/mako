@@ -1,5 +1,6 @@
 """Partition endpoint, cardinality, accumulator and failure witnesses."""
 
+from dataclasses import replace
 from math import inf, nan
 
 from .aggregate_cases import compare_aggregate, compared_projection, published, run
@@ -7,7 +8,7 @@ from .buckets import PREFERRED, partition
 from .client import Client
 from .decimal128 import parse
 from .granularity import BINARY, GEOMETRIC, SERIES, parts
-from .terms import Bag, Long, same_pattern
+from .terms import Bag, Long, Number, OneOf, PreferredPartition, require, same_pattern
 
 
 def samples():
@@ -45,12 +46,14 @@ def artwork():
             for i, (price, y) in enumerate(zip(prices, years, strict=True), 1)]
 
 
+# These interior values separate nominal series without tying a cut
+# to the binary encoding of a decimal value.
+INTERIOR = (1.376, 0.247, 0.291, 0.997, 4.18, 2.627, 1.787, 1.239, 9.191, 9.196, 7.875, 8.29)
+
+
 def preferred_sets():
     for name in (*SERIES, BINARY):
-        # Use interior values to distinguish the nominal series without
-        # tying a cut to the binary approximation of a decimal number.
-        keys = (1.376, 0.247, 0.291, 0.997, 4.18, 2.627, 1.787, 1.239, 9.191, 9.196, 7.875, 8.29)
-        yield "preferred_" + name.replace("-", "_"), records(*keys), [
+        yield "preferred_" + name.replace("-", "_"), records(*INTERIOR), [
             [auto(4, granularity=name)], [auto(7, granularity=name)]]
     for label, n, data in (("first", 2, (24, 15, 30, 50, 1)),
                            ("remaining", 5, (24, 15, 30, 9, 3, 7, 101)),
@@ -71,6 +74,66 @@ def preferred_sets():
         yield "powers_" + label, records(key), [[auto(1, granularity=BINARY)]]
     yield "preferred_order", records(9, 0, 3, 5, 2, 1, 6, 4, 8), [
         [{"$sort": {"_id": -1}}, auto(3, granularity="1-2-5", output={"ids": {"$push": "$_id"}})]]
+
+
+def cut(bound):
+    # The first alternative is always the unscaled nominal value.
+    if type(bound) is OneOf:
+        bound = bound.choices[0]
+    require(type(bound) is Number, "nominal decimal boundary")
+    n = round(1000 * bound.value)
+    require(n / 1000 == bound.value, "exact thousandth for this bounded test")
+    return n
+
+
+def precision(rows, answer):
+    """The extra member-order cases have no keys within the error allowance."""
+    require(type(answer) is Bag and len(answer.members) > 1, "multiple preferred intervals")
+    cuts = []
+    groups = []
+    for spec in answer.members:
+        low, high = (cut(spec["_id"][k]) for k in ("min", "max"))
+        require(not cuts or cuts[-1] == low, "shared nominal boundary")
+        if not cuts:
+            cuts.append(low)
+        cuts.append(high)
+        require(spec["count"] == len(spec["members"]), "complete bucket members")
+        groups.append(tuple(spec["members"]))
+    require(all(not PreferredPartition.close(row["v"], n) for row in rows for n in cuts),
+            "no member near a boundary")
+    return PreferredPartition(tuple(cuts), tuple(groups))
+
+
+def precision_histories(*, driver):
+    """Additional controls with a unique input order and the published double tolerance."""
+    for name in SERIES:
+        label = "bucket_precision_" + name.replace("-", "_")
+        rows = records(*INTERIOR)
+        output = {"members": {"$push": "$_id"}, "count": {"$sum": 1}}
+        paths = [[{"$sort": {"_id": -1}}, auto(n, granularity=name, output=output)] for n in (4, 7)]
+        if driver:
+            c = Client(label)
+            c.insert(rows, many=True)
+            for stages in paths:
+                c.aggregate(stages)
+                call = c.calls[-1]
+                old = call.expect.fields
+                expect = replace(call.expect, fields={**old, "rows": precision(rows, old["rows"])})
+                c.calls[-1] = replace(call, rules=(*call.rules, "client.bucket_precision"), expect=expect)
+            c.find({}, sort={"_id": 1})
+            yield c.finish()
+        else:
+            history = run(label, rows, paths)
+            steps = list(history.steps)
+            for i in range(1, 1 + len(paths)):
+                step = steps[i]
+                old = step.expect.fields["cursor"]
+                batch = precision(rows, old.fields["firstBatch"])
+                cursor = replace(old, fields={**old.fields, "firstBatch": batch})
+                expect = replace(step.expect, fields={**step.expect.fields, "cursor": cursor})
+                rules = tuple("bucket.precision" if key == "bucket.series" else key for key in step.rules)
+                steps[i] = replace(step, rules=rules, expect=expect)
+            yield replace(history, steps=tuple(steps))
 
 
 def by_formula(rows, stages):
@@ -147,6 +210,7 @@ def array_comparison(*, driver):
 
 
 def histories():
+    yield from precision_histories(driver=False)
     yield array_comparison(driver=False)
     for name, rows, pipelines in automatic_sets():
         history = run(name, rows, pipelines)
@@ -189,6 +253,7 @@ def histories():
 
 
 def clients():
+    yield from precision_histories(driver=True)
     yield array_comparison(driver=True)
     for name, rows, pipelines in automatic_sets():
         c = Client(name)
