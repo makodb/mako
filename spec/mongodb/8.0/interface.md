@@ -9927,6 +9927,19 @@ The common request declaration leaves some entries untyped. Use
 the more specific generic argument declaration to predict rejection.
 Preserve the separate audit metadata predictions.
 
+For configuration and topology clocks send the wrong type on
+the internal connection, then echo the timestamps learned from
+its greeting. Compare malformed client metadata, audit roles, user,
+help and default time flags with the corresponding valid values.
+Check the original documents on the ordinary router connection.
+
+Vary only the targeted preference field before a valid count and
+ordered read. Check mode, tags, maximum staleness, hedging and
+pretargeting separately. Compare a binary concern level and an
+unknown provenance with a client-supplied majority concern.
+For Stable API parameters use a valid ping after each malformed
+parameter and finish with all parameters omitted.
+
 For shard versions the declaration names an object and gives
 the BSON parser control over input. Check the version documents
 and the generic binary contrast. Other representations remain

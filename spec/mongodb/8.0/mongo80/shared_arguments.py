@@ -130,6 +130,26 @@ def malformed():
         yield read("bad_" + name, value, 14)
 
 
+def comparisons():
+    from .option_pairs import malformed as substitute
+
+    # Use only observed configuration and topology times in the valid request.
+    clocks = out_of_band()
+    intro, echo, public = clocks.steps
+    bad = [Step((*WIRE, "shared.shape"), substitute(echo.request, key, 1), fail(14), on_member=True)
+           for key in (CONFIG, TOPOLOGY)]
+    yield replace(clocks, name="shared_clock_controls", steps=(intro, *bad, echo, public))
+
+    typed = dict(options())
+    for label, key, wrong, code in (("client", "$client", 1, 14), ("audit_empty", AUDIT + "." + ROLES, 1, 14),
+                                    ("audit_user", AUDIT + "." + USER, 1, 2), ("ordinary", "help", {}, 14),
+                                    ("origin", "usesDefaultMaxTimeMS", [], 14)):
+        plan = read("contrast_" + label, typed[label])
+        initial, hello, control, plain = plan.steps
+        bad = Step((*WIRE, "shared.shape"), substitute(control.request, key, wrong), fail(code), on_member=True)
+        yield replace(plan, steps=(initial, hello, bad, control, plain))
+
+
 def histories():
     from . import declared_shared as types
     yield member_info()
@@ -141,3 +161,4 @@ def histories():
         fields = [key for key in types.READS if key in opts]
         yield types.before(plan, types.METADATA, *fields) if fields else plan
     yield from malformed()
+    yield from comparisons()

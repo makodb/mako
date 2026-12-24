@@ -63,11 +63,18 @@ def read_modes():
         ("pretarg_false", {**nearest, "$_isPretargeted": False}, 72),
         ("pretarg_type", {"mode": "primaryPreferred", "$_isPretargeted": "bad"}, 14),
     ]
+    wrong = {"tags": ("tags", "x"), "secondary": ("mode", "unknown"), "bound": (max_age, "ONE"),
+             "hedged": ("hedge", "bad"), "pretarg": ("$_isPretargeted", "bad")}
     for label, pref, code in cases:
         db = "pref_" + label
         count = {"count": COLL, "query": {"x": {"$gt": 0}}, "$readPreference": pref}
         reply = ok(n=Number(2, True)) if code == 0 else fail(code)
-        steps = [seed(db), wire(db, "shared.preference", count, reply)]
+        steps = [seed(db)]
+        if label in wrong:
+            field, value = wrong[label]
+            bad = {**count, "$readPreference": {**pref, field: value}}
+            steps.append(wire(db, "shared.preference", bad, fail(None)))
+        steps.append(wire(db, "shared.preference", count, reply))
         if code == 0:
             cmd, rows = reading(db)
             steps.append(wire(db, "shared.preference", {**cmd, "$readPreference": pref}, rows))
@@ -148,6 +155,10 @@ def concern(label, fields, *, error=0):
     cmd, rows = reading(db)
     request = {**cmd, "readConcern": fields, "maxTimeMS": 5000}
     steps = [seed(db), status(), wire(db, "shared.concern", request, fail(error) if error else rows)]
+    if label == "supplied":
+        for field, value in (("level", Binary(b"wrong")), ("provenance", "unknown")):
+            bad = {**request, "readConcern": {**fields, field: value}}
+            steps.insert(-1, wire(db, "shared.concern", bad, fail(None if field == "level" else 2)))
     steps.append(wire(db, "shared.concern", cmd, rows))
     return History(db, tuple(steps), "replica")
 

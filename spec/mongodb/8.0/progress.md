@@ -10963,6 +10963,14 @@ Check the same request with a malformed and typed value on each of
 router before each typed write. All 2,889 offline tests passed and both
 MongoDB suites matched all 439 steps.
 
+**Shared request contrasts**
+(`405e7a2c54775a3b`, 11,473 histories, 4,213 rules, 2,154 documents).
+Compare one field at a time on 17 generic paths across the Stable API,
+read preference, read concern and private metadata controls. All 2,892
+offline tests passed. The three MongoDB selections matched 365 of 370
+primary steps and five of fifteen independent checks. The five known
+metadata discrepancies remained. No step lacked a verdict.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

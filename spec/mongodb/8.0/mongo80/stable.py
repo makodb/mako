@@ -134,9 +134,11 @@ def histories(catalog):
 
 def parameter_types():
     m = Model("stable-types", "stable_types")
-    for params in ({"apiVersion": 1.0}, {**V1, "apiStrict": "true"}, {**V1, "apiDeprecationErrors": "false"}):
-        body = {"ping": 1, **params, "$db": m.database}
-        m.steps.append(Step(("wire.frame", "wire.body", "api.types"), body, fail(14)))
+    for field, wrong, valid in (("apiVersion", 1.0, "1"), ("apiStrict", "true", True),
+                                ("apiDeprecationErrors", "false", False)):
+        for value, expected in ((wrong, fail(14)), (valid, ok())):
+            body = {"ping": 1, **V1, field: value, "$db": m.database}
+            m.steps.append(Step(("wire.frame", "wire.body", "api.types"), body, expected))
     m.issue({"ping": 1})
     yield m.finish()
 
