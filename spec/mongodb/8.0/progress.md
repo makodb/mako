@@ -10735,6 +10735,17 @@ passing comparison. The evidence preserves 12 paths with no
 matching predicted type rejection and one with mixed results.
 All 6,303 executable published assertions have a verdict.
 
+**Transaction type predictions**
+(`027a4479ba66325a`, 11,264 histories, 4,146 rules, 2,152 documents).
+After registering the focused command-line selection, 2,829
+offline tests passed. MongoDB matched 92/104 steps. All eight
+malformed starts, all four malformed recovery token rejections
+and the intervening empty reads passed. All four well-typed
+finish retries returned NoSuchTransaction (251). Eight later
+positions remained unchecked. Review implicit abort semantics
+against the driver specification and release tests before
+claiming an outcome for invalid recovery tokens.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

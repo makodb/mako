@@ -215,7 +215,7 @@ def command_line():
                                           "migration-fields",
                                           "retry-receipts",
                                           "prepared",
-                                          "child-sessions",
+                                          "child-sessions", "declaration-transactions",
                                           "exchange",
                                           "cursor-metrics",
                                           "index-replies",

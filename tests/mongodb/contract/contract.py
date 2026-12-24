@@ -100,7 +100,7 @@ from mongo80 import applier_tasks
 from mongo80 import migration_fields
 from mongo80 import retry_receipts
 from mongo80 import prepared
-from mongo80 import child_sessions
+from mongo80 import child_sessions, declared_transactions
 from mongo80 import exchange
 from mongo80 import cursor_metrics
 from mongo80 import index_replies
@@ -1162,7 +1162,8 @@ def validate(plans, rules, layer="wire"):
         elif layer == "wire" and (plan.name.startswith(("session_select_", "child_")) or
                                   any(key.startswith("child.") for s in plan.steps for key in s.rules)):
             from contract_export import canonical, term
-            expected = next((p for p in child_sessions.histories() if p.name == plan.name), None)
+            source = declared_transactions if plan.name.startswith(declared_transactions.PREFIX) else child_sessions
+            expected = next((p for p in source.histories() if p.name == plan.name), None)
             if expected is None or canonical(term(plan)) != canonical(term(expected)):
                 raise ValueError(f"invalid child session in {plan.name}")
         elif plan.name.startswith(("driver-txn_router_", "driver-txn_paired_router_", "transactions-route_")) or any(
@@ -2742,6 +2743,8 @@ def _suites():
     plans.extend(backup_wire)
     child_sessions_wire = list(child_sessions.histories())
     plans.extend(child_sessions_wire)
+    transaction_types = list(declared_transactions.histories())
+    plans.extend(transaction_types)
     exchange_wire = list(exchange.histories())
     plans.extend(exchange_wire)
     cursor_metrics_wire = list(cursor_metrics.histories())
@@ -3481,6 +3484,7 @@ def _suites():
             retry_receipts.SUITE: retry_receipts_wire,
             prepared.SUITE: prepared_wire,
             child_sessions.SUITE: child_sessions_wire,
+            declared_transactions.SUITE: transaction_types,
             exchange.SUITE: exchange_wire,
             cursor_metrics.SUITE: cursor_metrics_wire,
             index_replies.SUITE: index_replies_wire,

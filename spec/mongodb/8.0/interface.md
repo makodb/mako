@@ -9751,6 +9751,23 @@ put a requested collation in `opts` of
 `mongoc_collection_read_command_with_opts`. Require the same document
 on the started command and its absence for an inherited comparison.
 
+#### Transaction field types
+
+Use the [raw router histories](mongo80/declared_transactions.py)
+to control transaction metadata a driver normally creates itself.
+Bind a new parent session, create an empty collection and replace
+one session or start field with the wrong BSON type. Use an actual
+child form for a child number or UUID. Require a command error,
+an empty read outside the transaction, then a typed insert and
+commit with exactly one visible record.
+
+For each of commit and abort, make the replacement in the recovery
+token or its shard identifier after a valid transactional write.
+Require an error and no visible write before sending the complete
+token back to the original router. Check the final state and end
+the parent. Compare the entire schedule offline so another shard,
+a changed session or a missing state check cannot be substituted.
+
 #### Shared read field types
 
 The [metadata histories](mongo80/declared_metadata.py) change one
