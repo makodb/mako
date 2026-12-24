@@ -104,6 +104,7 @@ from mongo80 import child_sessions, declared_transactions
 from mongo80 import exchange
 from mongo80 import cursor_metrics
 from mongo80 import index_replies
+from mongo80 import renard_cases
 from mongo80 import request_metadata
 from mongo80 import hello_fields
 from mongo80 import legacy_fields
@@ -244,6 +245,7 @@ OBSERVER_SUITES = (auth_retries.SUITE, auth_monitor.SUITE, lb_programs.SUITE)
 # Each family contributes to the raw aggregate suite, the monitored
 # client suite and a focused suite containing both sets of histories.
 AGGREGATE_FAMILIES = {
+    "renard-tables": renard_cases,
     "hashed-keys": hashed_cases,
     "fusion": fusion_cases,
     "angles": angle_cases,

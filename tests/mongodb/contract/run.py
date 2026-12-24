@@ -290,6 +290,19 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
     if {declared_shared.METADATA, declared_shared.VERSION, declared_shared.PARTICIPANT}.intersection(step.rules):
         return declared_shared.independent(plan, index)
     base = plan.name.removeprefix("aggregate-").removeprefix("driver-")
+    if base.startswith("r80_table_"):
+        from mongo80 import renard_cases
+        driver = type(plan) is ClientHistory
+        groups = ((label, keys) for label, keys in renard_cases.candidates()
+                  if base == renard_cases.PREFIX + label)
+        if index == 1 or step.command != "aggregate":
+            return False
+        for label, keys in groups:
+            candidate = renard_cases.trial(label, keys, driver=driver)
+            if driver:
+                candidate, = stable_client.ordinary([candidate])
+            return same_pattern(plan, candidate)
+        return False
     if base.startswith(("bucket_precision_", "bucket_members_", "bucket_scaled_", "bucket_neighbors_")):
         from mongo80 import bucket_cases
         client = type(plan) is ClientHistory

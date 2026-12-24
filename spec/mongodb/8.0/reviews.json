@@ -122,6 +122,22 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "bucket.r80_revision": {
+      "kind": "release",
+      "reason": "The two published revisions differ in one member of the additional R80 column. The manual specifies a limit of 10.3 and leaves the interior coefficients unspecified. Compare both fixed tables on the same responses.",
+      "related": [
+        "bucket.r80_archive",
+        "bucket.additions_neighbors"
+      ]
+    },
+    "client.bucket_r80_revision": {
+      "kind": "driver",
+      "reason": "The two published revisions differ in one member of the additional R80 column. The manual specifies a limit of 10.3 and leaves the interior coefficients unspecified. Compare both fixed tables on the same responses.",
+      "related": [
+        "client.bucket_r80_archive",
+        "bucket.r80_revision"
+      ]
+    },
     "qe.payload_equality": {
       "kind": "release",
       "reason": "Both equality test tables forbid five additional types beyond the manual configuration exclusions. Check independently whether the restriction also applies at creation. Preserve the primary schema prediction.",

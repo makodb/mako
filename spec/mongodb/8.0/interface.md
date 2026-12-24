@@ -7392,6 +7392,42 @@ On the C path require the same monitored command. Preserve the
 full-series result on every request and the separate rounded-root
 checks. No disagreement authorizes accepting either result at will.
 
+#### Dated R80 tables
+
+The 8.0 manual [links to preferred numbers](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bucketAuto/#granularity)
+and gives the R80 limit as 10.3. Follow its Renard reference and
+retain two dated interpretations of the additional column. The
+[August 2024 revision](https://en.wikipedia.org/w/index.php?title=Renard_series&oldid=1240794561)
+gives 5.75 at the 31st position. The
+[December 2026 revision](https://en.wikipedia.org/w/index.php?title=Renard_series&oldid=1390497805)
+gives 5.80. The other 39 additions and all 40 R40 values agree.
+The manual does not choose a revision. The earlier table is a
+historical interpretation of an external reference. It does not
+establish the current ISO standard or its use in MongoDB.
+
+In the [dated controls](mongo80/renard_cases.py), use the table from
+2024 as the primary interpretation on a separate schedule. Score
+the later revision independently wherever the result differs.
+Retain the full-series and later additions checks above unchanged.
+At integer scale 1,000, test all 80 full-series midpoints, all
+40 R40 keys and each of the 41 distinct additions at offsets
+minus one, zero and one. For each key, require strict lower and
+upper neighbors, exactly one member with the selected identifier
+and unit count. Read the complete source after each group.
+
+The [table verifier](../../../tests/mongodb/contract/renard_tables.py)
+checks both revision identifiers and all 160 entries. It checks a
+digest of each ordered additions column in integer hundredths.
+To repeat this optional check with network access, run
+
+```sh
+PYTHONPATH=spec/mongodb/8.0 python3 -B tests/mongodb/contract/renard_tables.py
+```
+
+The verifier uses the Python trust store. Where Python has its
+own certificate bundle, `SSL_CERT_FILE` can select the system CA
+file for this command.
+
 #### Integer coefficients and binary scaling
 
 For each of the other eleven nominal decimal series compare a

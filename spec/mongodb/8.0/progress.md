@@ -11217,6 +11217,17 @@ separate catalog result. No encrypted values were processed.
 The omitted-field selection repeats 64/68 primary and 4/12
 independent matches. All 2,940 offline tests passed.
 
+**Two dated R80 additions columns**
+(`01a26a4979f47d83`, 11,821 histories, 4,284 rules, 2,161 documents).
+Check the mathematical reference at two fixed revisions. Both
+R40 columns and 39 of 40 additions coincide. The 31st addition
+changed from 5.75 to 5.80. MongoDB 8.0.38 passed all 510 steps
+under the August 2024 interpretation. All 32 positions where the
+December 2026 column changes an endpoint failed its independent
+comparison. The complete verifier matched both columns from each
+revision. Retain all earlier full-series and additions results.
+All 2,943 offline tests passed.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
