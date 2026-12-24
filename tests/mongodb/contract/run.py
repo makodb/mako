@@ -1345,6 +1345,12 @@ def mongo_workers(limit=Path("/sys/fs/cgroup/pids.max")):
     return min(6, max(0, (quota - 96) // 424 - 1))
 
 
+def private_session_group(profile, group):
+    return (profile == "replica" and len(group) == 2 and group[0].name == replica.BOOTSTRAP
+            and any(step.command in ("killAllSessions", "killAllSessionsByPattern")
+                    for step in group[1].steps))
+
+
 def evaluate_groups(target, binary, groups, adapter):
     """Overlap isolated deployments while preserving each group's schedule."""
     moves, controls, timers, private, voting = [], [], [], [], []
@@ -1360,7 +1366,8 @@ def evaluate_groups(target, binary, groups, adapter):
                 moves.append(i)
             else:
                 controls.append(i)
-        elif alone or profile in (replica.AUTH_REPLICA, replica.AUTH_SINGLE):
+        elif (alone or profile in (replica.AUTH_REPLICA, replica.AUTH_SINGLE)
+              or (target == "mongodb" and private_session_group(profile, group))):
             private.append(i)
         elif profile == replica.VOTERS:
             voting.append(i)

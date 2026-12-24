@@ -10708,6 +10708,16 @@ including compression, topology version, timeouts and client flags.
 Check a valid follow-up greeting and retain the connection ID on
 the wire. The 2,822 offline tests passed.
 
+**Independent session deployments**
+(`8829484ab78e31de`, same specification). Schedule only the
+already isolated session kill groups in the bounded MongoDB pool.
+On this host with the same 2,048-task limit, the reference part of
+`declaration-sessions` took 21.376 s after the change and 63.939 s
+before. The same 63 distinct history hashes, 33 deployments in order,
+95/95 histories, 591/591 steps and passing rule counts matched.
+Compilation and offline tests took another 118.151 s in the second
+run (2,823 tests). No deployment was merged or dropped.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
