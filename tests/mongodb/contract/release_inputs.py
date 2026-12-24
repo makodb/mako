@@ -98,6 +98,9 @@ class RequestAudit:
                           and f["type"] in forms.PARSERS})
         if parsers:
             result["parsers"] = parsers
+        callbacks = {f["validator"]["callback"] for f in variants if "callback" in f.get("validator", {})}
+        if modeled := callbacks.intersection(forms.CALLBACKS):
+            result["callbacks"] = sorted(modeled)
         if rejected:
             result["rejectionSites"] = rejected
         if disagreements:

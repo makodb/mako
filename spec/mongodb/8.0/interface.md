@@ -9272,6 +9272,25 @@ event, reply, error domain and the code of each separate failure.
 
 ### Cursor and capped collection option types
 
+A [standalone cursor](mongo80/cursor_collection.py) over ten rows
+starts with the first two in ascending identifier order. Keep the
+identifier, database and session unchanged. Change only the collection
+in [getMore](https://www.mongodb.com/docs/v8.0/reference/command/getMore/).
+The [published wrong-namespace case](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/noPassthrough/query/getmore_invalid_namespace.js#L13-L47)
+requires error 13 for a different ordinary name. A separate
+[empty-name case](https://www.mongodb.com/docs/v8.0/reference/limits/#restriction-on-collection-names)
+requires a command error with a positive code. Neither reply may
+carry a cursor. Retry with the original collection. Require the
+remaining eight rows in order and a zero int64 cursor id. Repeat
+both cases with monitored C database commands.
+
+The [input check](mongo80/idl_callbacks.py) distinguishes an empty
+or NUL-containing string from a simple name, the two documented
+command suffixes for listCollections and bulkWrite, or a suffix
+extracted from a bound namespace in the same database. A different
+ordinary name satisfies this shape check. Its mismatch with the
+open cursor is a separate state constraint.
+
 The [capped controls](mongo80/capped_option_pairs.py) cover the
 13 option paths of four commands. Require rejection of generic
 binary in place of each of the nine constrained paths. Comments

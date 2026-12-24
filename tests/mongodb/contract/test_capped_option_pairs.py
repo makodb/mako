@@ -90,7 +90,7 @@ class CappedOptionTests(unittest.TestCase):
         with patch.object(driver, "_live_calls", side_effect=lambda binary, uri, plan, send: send):
             for plan in self.calls[:5]:
                 bindings = {}
-                send = driver.live_capped_cursor(None, 22051, plan, bindings)
+                send = driver.live_cursor_command(None, 22051, plan, bindings)
                 self.assertEqual(bsoncodec.decode(send(4)), plan.steps[4].request)
                 self.assertRaises(Violation, send, 6)
                 self.assertRaises(Violation, send, 10)
@@ -103,8 +103,8 @@ class CappedOptionTests(unittest.TestCase):
                     self.assertEqual(value, handle)
                 self.assertEqual(bsoncodec.decode(send(10))["command"]["cursors"], [handle])
                 for changed in (replace(plan, profile="replica"), replace(plan, steps=plan.steps[:-1]), self.calls[5]):
-                    self.assertRaisesRegex(ValueError, "registered capped cursor",
-                                           driver.live_capped_cursor, None, 22051, changed, {})
+                    self.assertRaisesRegex(ValueError, "registered cursor command",
+                                           driver.live_cursor_command, None, 22051, changed, {})
 
     def test_cannot_resume_after_a_failed_cursor_open(self):
         for plan in (self.plans[0], self.calls[0]):

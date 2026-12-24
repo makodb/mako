@@ -11094,6 +11094,17 @@ run checked 630/818 primary steps successfully and 204/244
 separate predicates, with no missing results. All 2,912 offline
 tests passed.
 
+**Cursor collection identity and an unchanged continuation**
+(`a71d3703f3e532c5`, 11,487 histories, 4,232 rules, 2,155 documents).
+All 1,252 previously unmodeled getMore collection occurrences
+now have a name or bound-namespace check. A separate state rule
+requires error 13 on a wrong ordinary collection. Test an empty
+name on its own. The same id on the original collection must return
+the eight unseen rows and close. Defer C encoding until find binds
+the id. All 16 new and 372 existing capped-option steps matched on
+MongoDB 8.0.38 and all 2,916 offline tests passed. The source audit
+retains 842 values requiring other parser or validator checks.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

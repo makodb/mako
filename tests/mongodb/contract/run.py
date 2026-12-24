@@ -602,7 +602,7 @@ def execute(target, plans, deployment, report, adapter):
                                                   or plan.name in driver.ADMIN_CONFIGS
                                                   or plan.name.startswith(driver.IDENTITY_PREFIX)
                                                   or plan.name.startswith(driver.SESSION_PREFIX)
-                                                  or plan.name.startswith(driver.CAPPED_CURSORS)
+                                                  or plan.name.startswith(driver.BOUND_CURSORS)
                                                   or plan.name.startswith("driver-constraint_pipeline_changeStream")):
                 native = adapter.driver if isinstance(adapter, Adapters) else adapter
                 search = plan.profile == search_service.PROFILE
@@ -614,8 +614,8 @@ def execute(target, plans, deployment, report, adapter):
                     open_calls = driver.live_identity
                 elif plan.name.startswith(driver.SESSION_PREFIX):
                     open_calls = driver.live_session_selector
-                elif plan.name.startswith(driver.CAPPED_CURSORS):
-                    open_calls = driver.live_capped_cursor
+                elif plan.name.startswith(driver.BOUND_CURSORS):
+                    open_calls = driver.live_cursor_command
                 else:
                     open_calls = driver.live_watch_constraint
                 with open_calls(native, deployment.port, plan, env) as advance:

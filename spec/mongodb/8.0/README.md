@@ -1304,8 +1304,11 @@ subtypes, enum values and literal bounds. Symbolic inputs use the
 declared environment and earlier bindings only. An unknown shape fails
 the audit. Struct checks here concern the outer object. A match on a
 shared path may satisfy any listed definition. It does not establish
-consistency across a whole variant. Ignored fields, custom callbacks
-and the IDL `any` type have separate counts.
+consistency across a whole variant. Each `callbacks` entry identifies
+a [named constraint](mongo80/idl_callbacks.py) with its own pinned
+evidence. An unmodeled value or callback remains `custom`, as does
+an unmodeled serializer for a field declared `any`. The `ignored`
+count includes values explicitly set aside by a declaration.
 
 An outside value needs a required command error or a reviewed
 alternative. `rejectionSites` records the request and occurrence

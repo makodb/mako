@@ -161,6 +161,7 @@ from mongo80 import identity_option_pairs, index_option_pairs, map_option_pairs,
 from mongo80 import declared_find_documents
 from mongo80 import declared_boolean_writes, declared_routing_booleans
 from mongo80 import declared_administration, declared_booleans, declared_queries, declared_writes
+from mongo80 import cursor_collection
 from mongo80 import declared_hello, declared_metadata
 from mongo80 import declared_privileges, declared_sessions
 from mongo80 import declared_catalog, declared_changes, declared_encryption, declared_identity
@@ -224,6 +225,7 @@ OPTION_TYPES = {"read_type_": option_pairs, "write_type_": write_option_pairs,
                 declared_writes.PREFIX: declared_writes,
                 declared_administration.PREFIX: declared_administration,
                 declared_queries.PREFIX: declared_queries,
+                cursor_collection.PREFIX: cursor_collection,
                 declared_booleans.PREFIX: declared_booleans,
                 declared_boolean_writes.PREFIX: declared_boolean_writes,
                 declared_routing_booleans.PREFIX: declared_routing_booleans,
@@ -473,8 +475,10 @@ def validate_offline(data, manifest, commands, bounds, reviews, serializers):
 
 
 def rulebook(docs=None, driver=None, *, prerequisites=False):
+    from mongo80.idl_callbacks import CALLBACKS
     from mongo80.idl_shapes import PARSERS
-    serializers = tuple(dict.fromkeys(c for shape in PARSERS.values() for c in shape.evidence))
+    shapes = (*PARSERS.values(), *CALLBACKS.values())
+    serializers = tuple(dict.fromkeys(c for shape in shapes for c in shape.evidence))
     data = (sources.SPEC / ("prerequisites.json" if prerequisites else "rules.json")).read_bytes()
     reviews = tuple(ledger.fields.ROW_REVIEWS.items())
     if docs is not None or driver is not None:

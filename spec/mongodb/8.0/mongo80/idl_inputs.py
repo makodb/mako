@@ -4,6 +4,7 @@ from enum import IntEnum
 import math
 
 from . import terms as t
+from .idl_callbacks import CALLBACKS
 from .idl_shapes import PARSERS
 
 
@@ -125,7 +126,12 @@ def domain(field, value, types, scope):
         return result
     for name, arg in field.get("validator", {}).items():
         if name == "callback":
-            result = Form.CUSTOM
+            constraint = CALLBACKS.get(arg)
+            checked = constraint.check(value, scope) if constraint else None
+            if checked is False:
+                return Form.OUTSIDE
+            if checked is None:
+                result = Form.CUSTOM
             continue
         if type(value) not in (int, float, t.Long):
             return Form.UNRESOLVED
