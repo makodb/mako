@@ -13,9 +13,11 @@ def index(cases):
         if (case.source not in ("generic", "command", "manual") or case.status not in ("conditional", "forbidden")
                 or not (case.rule and case.limit and case.condition and case.commands and case.paths)):
             raise ValueError("invalid reply scope")
-        if case.required_at is not None and (case.status != "conditional" or case.source != "generic"
+        if case.required_at is not None and (case.source == "manual"
+                or case.source == "generic" and case.status != "conditional"
                 or type(case.required_at) is not tuple or len(case.required_at) != 2
-                or not all(type(value) is str and value for value in case.required_at)):
+                or not all(type(value) is str and value for value in case.required_at)
+                or case.source == "command" and case.commands != (case.required_at[0],)):
             raise ValueError("invalid required reply witness")
         owners = ("*",) if case.source == "generic" else case.commands
         for owner in owners:
@@ -47,8 +49,7 @@ def bind(entries, requests, generic, mention, *, complete):
             return
         positive = None
         if case and case.required_at:
-            # A new positive site for a generic field does not remove the
-            # conditional checks at its other commands.
+            # A positive site leaves other conditional or omission checks in force.
             owner, rule = case.required_at
             if status != "required":
                 raise ValueError(f"missing required reply {key}")

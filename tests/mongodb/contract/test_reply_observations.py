@@ -129,7 +129,10 @@ class OptionalReplies(unittest.TestCase):
         for field in ("condition", "limit", "rule", "status", "source"):
             with self.assertRaisesRegex(ValueError, "invalid reply"):
                 reply_coverage.index([replace(case, **{field: ""})])
-        mixed, = (r for r in reply_scope.CASES if r.required_at is not None)
+        mixed, = (r for r in reply_scope.CASES if r.required_at is not None and r.source == "generic")
+        local = next(r for r in reply_scope.CASES if r.paths == ("cwwc",))
+        with self.assertRaisesRegex(ValueError, "invalid required"):
+            reply_coverage.index([replace(local, required_at=("find", "admit.hello"))])
         for override in ({"source": "manual"}, {"status": "forbidden"}, {"required_at": "ab"},
                          {"required_at": ("aggregate", "")}, {"required_at": ("aggregate",)}):
             with self.assertRaisesRegex(ValueError, "invalid required"):

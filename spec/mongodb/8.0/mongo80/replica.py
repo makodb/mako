@@ -17,7 +17,8 @@ ROUTERS_INIT = ROUTERS + "-init"
 SHARDS = "two-shards"
 SHARDS_INIT = SHARDS + "-init"
 SHARD_ROUTERS = "two-shard-routers"
-MULTI_SHARD = {SHARDS, SHARD_ROUTERS}
+CANDIDATE = "shard-candidate"
+MULTI_SHARD = {SHARDS, SHARD_ROUTERS, CANDIDATE}
 PRESET = "preset-router"
 BALANCED = "balanced-routers"
 AUTH_BALANCED = "auth-balanced-routers"
@@ -35,6 +36,7 @@ VAULT_FAULTS = "key-vault-write-concern"
 VAULT_PROFILES = (VAULT, VAULT_FAULTS)
 QUERYABLE = "queryable-encryption"
 SETUPS = {"replica": BOOTSTRAP, SECURE: SECURE_INIT, ROUTER: ROUTER_INIT, SHARDS: SHARDS_INIT, STORE: STORE_INIT,
+          CANDIDATE: CANDIDATE + "-init",
           AUTH_REPLICA: AUTH_REPLICA + "-init",
           **{profile: profile + "-init" for profile in VAULT_PROFILES},
           QUERYABLE: QUERYABLE + "-init",

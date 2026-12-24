@@ -24,6 +24,7 @@ from mongo80 import auth_monitor, auth_retries, external_pipes, member_discovery
 from mongo80 import balanced, balanced_logs, key_vault, lb_programs, oidc, queryable
 from mongo80 import write_path_cases
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
+from mongo80 import shard_admission
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
 from mongo80 import driver_helpers, index_cleanup, retention, transfer_handoff, transfer_restart
 from mongo80 import api_exclusions, cursor_outage_client, forced_stepdown, initial_sync, oplog
@@ -533,6 +534,12 @@ def execute(target, plans, deployment, report, adapter):
                             if "log.activity" in step.rules:
                                 sockets.close()
                                 connections.clear()
+                        if type(step) is shard_admission.ChangeRole:
+                            if inflight or pending or plan.profile != replica.CANDIDATE:
+                                raise ValueError("invalid prospective shard restart")
+                            sockets.close()
+                            connections.clear()
+                            deployment.change_candidate(step.to_shard)
                         if type(step) in (outage.StopData, outage.RestoreData):
                             if inflight or pending or plan.profile != replica.SHARDS:
                                 raise ValueError("invalid private member transition")
@@ -924,6 +931,15 @@ def deployment_groups(plans):
             for plan in private:
                 yield profile, [setup, plan]
             continue
+        if profile == replica.CANDIDATE:
+            setup, *cases = group
+            if setup != shard_admission.bootstrap() or any(p not in shard_admission.histories()[1:] for p in cases):
+                raise ValueError("shard candidate bootstrap missing or unregistered program")
+            if not cases:
+                yield profile, [setup]
+            for plan in cases:
+                yield profile, [setup, plan]
+            continue
         if profile == replica.SHARD_ROUTERS:
             if group[0] != transfer_handoff.bootstrap() or any(p not in contract.handoff_cases() for p in group[1:]):
                 raise ValueError("two-shard handoff bootstrap missing or unregistered program")
@@ -1149,9 +1165,14 @@ def run(args):
     if args.suite in (*contract.PRIVATE_SUITES, *contract.OBSERVER_SUITES) and args.target != "mongodb":
         raise ValueError(f"{args.suite} requires a private MongoDB replica fixture")
     excluded = []
+    if args.target != "mongodb":
+        excluded = [p.name for p in plans if p.profile == replica.CANDIDATE]
+        plans = [p for p in plans if p.profile != replica.CANDIDATE]
+        if excluded and not plans:
+            raise ValueError("shard admission requires the private MongoDB role-change fixture")
     if args.target == "memory":
-        excluded = [p.name for p in plans if p.profile == replica.VOTERS
-                    or any(getattr(s, "reopen_before", False) or type(s) is outage.RestoreData for s in p.steps)]
+        excluded.extend(p.name for p in plans if p.profile == replica.VOTERS
+                        or any(getattr(s, "reopen_before", False) or type(s) is outage.RestoreData for s in p.steps))
         plans = [p for p in plans if p.name not in excluded]
         if not plans or excluded and all(p.name in replica.SETUPS.values() for p in plans):
             raise ValueError("recovery and three-voter histories require a persistent target")

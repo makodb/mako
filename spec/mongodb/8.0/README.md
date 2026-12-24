@@ -378,6 +378,13 @@ creation. Only the checkout case requires an exact order of events.
 All seven use the public Python observer. The C runner exclusions
 remain attached to their source rows.
 
+### Shard admission
+
+Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run mongodb --offline --suite shard-admission`
+for [default write concern on an incoming replica](interface.md#default-write-concern-at-shard-admission).
+Each case starts with a fresh private cluster. Only the unregistered
+candidate changes process roles. This fixture requires MongoDB.
+
 ### Shard transactions
 
 Use `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run mongodb --offline --suite transaction-lookup`

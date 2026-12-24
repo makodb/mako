@@ -195,6 +195,8 @@ class Deployment:
             raise StartupError("owned process did not start") from error
 
     def _start_shards(self, replica_port):
+        if self.profile == replica.CANDIDATE and self.target != "mongodb":
+            raise ValueError("shard admission requires an isolated MongoDB role change")
         config_dir, shard_dir = self.data / "config", self.data / "shard"
         config_dir.mkdir(exist_ok=True)
         shard_dir.mkdir(exist_ok=True)
@@ -209,10 +211,33 @@ class Deployment:
         # Keep every lifetime of the data member below the router in the
         # shutdown stack, even when only that member is replaced.
         self.shard_stack = self.stack.enter_context(ExitStack())
+        options = {}
+        if self.profile == replica.CANDIDATE:
+            self.candidate_in_shard_mode = False
+            options["unconverted"] = True
         self.shard = self.shard_stack.enter_context(server(
-            self.target, self.binary, shard_dir, self.profile, port, peer_port=self.port, data_member=True))
+            self.target, self.binary, shard_dir, self.profile, port, peer_port=self.port, data_member=True, **options))
         if self.data_port != port:
             raise RuntimeError("unexpected data member endpoint")
+
+    def change_candidate(self, to_shard):
+        """Reopen the same unregistered replica at the same address with its new role."""
+        if (self.target != "mongodb" or self.profile != replica.CANDIDATE or type(to_shard) is not bool
+                or self.candidate_in_shard_mode == to_shard):
+            raise ValueError("invalid shard candidate transition")
+        previous, port = self.shard, self.data_port
+        self.shard_stack.close()
+        if previous.proc.returncode != 0:
+            raise StartupError("candidate failed to shut down cleanly")
+        try:
+            self.shard = self.shard_stack.enter_context(server(
+                self.target, self.binary, self.data / "shard", self.profile, port,
+                peer_port=self.port, data_member=True, unconverted=not to_shard))
+        except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as error:
+            raise StartupError("candidate failed to restart in the requested role") from error
+        if self.data_port != port:
+            raise StartupError("candidate address changed during role conversion")
+        self.candidate_in_shard_mode = to_shard
 
     def _config_program(self, replica_port):
         return self.binary
@@ -456,8 +481,11 @@ def mongos(binary, data, member, *, controls=False, proxy=None, transport_dir=No
 
 @contextmanager
 def server(target, binary, data, profile, replica_port=None, *, peer_port=None, data_member=False,
-           oplog_mb=replica.OPLOG_MB, search_port=None):
+           oplog_mb=replica.OPLOG_MB, search_port=None, unconverted=False):
     """Each target gets an empty temporary directory, never the user's data."""
+    if type(unconverted) is not bool or unconverted and (
+            target != "mongodb" or profile != replica.CANDIDATE or not data_member):
+        raise ValueError("a regular candidate must be a private data replica")
     if ((oplog_mb is not None and type(oplog_mb) is not int)
             or (oplog_mb != replica.OPLOG_MB and (profile != "replica" or not replica_port
                                                   or oplog_mb not in (None, 1024)))):
@@ -499,7 +527,8 @@ def server(target, binary, data, profile, replica_port=None, *, peer_port=None, 
                 args.extend(["--setParameter", "enableTestCommands=1"])
             args.extend(transport.arguments(data, member_key=target == "mongodb"))
         elif data_member:
-            args.append("--shardsvr")
+            if not unconverted:
+                args.append("--shardsvr")
             if target != "mongodb":
                 args.extend(["--makoConfig", f"{replica.SET_NAME}/localhost:{peer_port}"])
         elif profile in server_routers.ROUTED:

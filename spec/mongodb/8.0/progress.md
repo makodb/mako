@@ -9227,6 +9227,20 @@ The region and proximity suites passed all 215 release steps.
 The three existing manual predictions excluding GeoJSON points
 from planar queries failed independently and remain visible.
 
+**Shard admission and write concern**
+(`30fb0adbcd115ad5`, 6,252 histories, 3,475 rules, 1,999 documents).
+Convert a primary to a shard candidate. Check the two pre-admission
+hello fields and both defaults. Retry after correcting the cluster or
+the candidate. The five conflicts include identical acknowledgments
+with different journaling requirements.
+
+Both manifest seeds agreed. All 2,344 offline tests passed.
+MongoDB 8.0.38 passed all 248 steps twice. Routed transactions
+passed all 572 steps. Conditional replies passed all 386 release
+steps and three of nine separate manual checks. Ownership passed
+231 of 232 steps. The existing stopped-balancer disagreement
+remains at step six of `owners_drain_paused`.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

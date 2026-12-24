@@ -1705,6 +1705,7 @@
 {"source": "release/jstests/sharding/commands_that_write_accept_wc_shards.js", "lines": 567}
 {"source": "release/jstests/sharding/compound_hashed_shard_key_presplitting.js", "lines": 320}
 {"source": "release/jstests/sharding/compound_hashed_shard_key_sharding_cmds.js", "lines": 177}
+{"source": "release/jstests/sharding/cwwc_conflict_add_shard.js", "lines": 145}
 {"source": "release/jstests/sharding/database_versioning_all_commands.js", "lines": 976}
 {"source": "release/jstests/sharding/db_and_coll_timestamps_test.js", "lines": 108}
 {"source": "release/jstests/sharding/direct_shard_connection_write_after_restart.js", "lines": 100}

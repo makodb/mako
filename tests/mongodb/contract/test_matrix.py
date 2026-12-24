@@ -31,7 +31,7 @@ class MatrixTests(unittest.TestCase):
             self.assertEqual(page.get("planned", {}), row["outcomes"])
             self.assertEqual(page.get("passed", {}), row["outcomes"])
             self.assertEqual(page.get("requiredEvents", {}).get("passed", 0), sum(row["events"].values()))
-        for family, count, planned in (("releaseInputs", 688, 674), ("releaseReplies", 512, 398),
+        for family, count, planned in (("releaseInputs", 688, 674), ("releaseReplies", 512, 400),
                                        ("manualOptions", 461, 456), ("manualResults", 145, 143)):
             totals = result["paths"][family]
             self.assertEqual((totals["total"], totals["passedPositive"]), (count, planned))
@@ -58,7 +58,7 @@ class MatrixTests(unittest.TestCase):
     def test_reply_scopes_identify_witnesses_without_promoting_absences(self):
         release = self.report["declarations"]
         self.assertEqual(release["replyScope"], {
-            "paths": {"conditional": 26, "mixed": 1, "excluded": 64, "forbidden": 29}, "rules": 19,
+            "paths": {"conditional": 25, "mixed": 3, "excluded": 64, "forbidden": 28}, "rules": 20,
             "conditionalChecks": {"command": 110, "generic": 5, "manual": 16}})
         fields = self.report["fields"]
         find = {r["path"]: r for r in fields["find"]["release"]["replies"]}
@@ -70,6 +70,10 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(set(generic["additionalParticipants"]["scope"]["witnesses"]), {"insert", "find"})
         positive = generic["additionalParticipants"]["scope"]["requiredAt"]
         self.assertEqual((positive["command"], positive["rule"]), ("aggregate", "enlist.internal"))
+        hello = {r["path"]: r for r in fields["hello"]["release"]["replies"]}
+        for key in ("cwwc", "isImplicitDefaultMajorityWC"):
+            self.assertEqual(hello[key]["scope"]["requiredAt"]["rule"], "admit.hello")
+            self.assertIn("hello", hello[key]["scope"]["witnesses"])
         checks = next(r for r in fields["lockInfo"]["fields"] if r["path"] == "convertMode")["replyBindings"]
         self.assertEqual([r["scope"]["rule"] for r in checks], ["locks.queues", "locks.queues"])
 

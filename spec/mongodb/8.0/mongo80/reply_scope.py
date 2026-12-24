@@ -25,8 +25,9 @@ def optional(commands, paths, rule, condition, limit, source="command", *, requi
                 source, required_at)
 
 
-def omitted(commands, paths, rule, condition, limit, source="command"):
-    return Case(tuple(commands.split()), tuple(paths.split()), "forbidden", rule, condition, limit, source)
+def omitted(commands, paths, rule, condition, limit, source="command", *, required_at=None):
+    return Case(tuple(commands.split()), tuple(paths.split()), "forbidden", rule, condition, limit, source,
+                required_at)
 
 
 def scopes():
@@ -44,10 +45,12 @@ def scopes():
                    "The negotiated helloOk field on an initialized connection has a separate contract.")
     yield optional("hello", "isImplicitDefaultMajorityWC", "shared.server_role",
                    "Both one-voter shard members have an implicit majority default. Check true if advertised.",
-                   "A regular replica set cannot establish the shard-only field.")
+                   "A one-voter candidate entering shard mode has a separate required check.",
+                   required_at=("hello", "admit.hello"))
     yield omitted("hello", "cwwc", "members.greeting",
                   "A regular replica set member excludes this shard-only write concern field.",
-                  "No positive check of a shard advertising an explicit cluster-wide write concern.")
+                  "Require the persisted explicit concern on a converted shard before registration.",
+                  required_at=("hello", "admit.hello"))
     yield optional("analyzeShardKey",
                    "readDistribution.numSingleShardReads readDistribution.numMultiShardReads "
                    "readDistribution.numScatterGatherReads writeDistribution.numSingleShardWrites "

@@ -98,6 +98,45 @@ also checks that transition in this specific version. This diagnostic
 does not define a public catalog format. The membership checks alone
 give no credit for data placement, migration or fault tolerance.
 
+### Default write concern at shard admission
+
+The [admission cases](mongo80/shard_admission.py) use a fresh cluster
+and an independent, empty replica set for each attempt. Both sets have
+one voter. Configure the candidate in ordinary replica mode, then
+restart the same member with `--shardsvr` using its original directory
+and address. Wait for its primary. On each side read the default
+write concern and distinguish a global setting from the implicit
+majority default.
+
+The [release schedule](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/sharding/cwwc_conflict_add_shard.js)
+distinguishes these initial conditions.
+
+| Candidate | Cluster | First add | Change before retry |
+|---|---|---|---|
+| Implicit | Implicit | Pass | None |
+| Implicit | Explicit 1 | Pass | None |
+| Explicit 1 | Explicit 1 | Pass | None |
+| Explicit majority | Explicit majority | Pass | None |
+| Explicit 1 | Implicit | Error | Set cluster to 1 |
+| Explicit 1 | Explicit majority | Error | Make either side agree |
+| Majority without journaling | Majority with journaling | Error | Make either side agree |
+
+Run the last two rows twice. After a rejection verify that the
+cluster still lists only the config shard and that the candidate
+has no shard identity. Preserve both defaults. For a correction
+on the candidate, reopen it as an ordinary replica, set the
+matching concern and restart again in shard mode. Retry the same
+address and name. After success verify both entries, the candidate
+identity and the cluster default.
+
+The release declares two optional shard-only fields. The admission
+profile makes a narrower prediction on a primary before registration.
+An ordinary replica must omit both fields. After conversion require
+`isImplicitDefaultMajorityWC: true`. Require `cwwc` with the persisted
+explicit concern if one was set and omit it otherwise. Keep the
+other internal shard greetings conditional and ordinary member
+omissions mandatory.
+
 ### Database placement on two shards
 
 Let P be a partial function from application database names to

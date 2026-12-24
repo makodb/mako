@@ -85,7 +85,7 @@ from mongo80 import snapshot_cursors
 from mongo80 import analysis_workload
 from mongo80 import database_sizes
 from mongo80 import shared_arguments
-from mongo80 import participant_lookup, participant_options
+from mongo80 import participant_lookup, participant_options, shard_admission
 from mongo80 import placement_versions
 from mongo80 import split_aggregates
 from mongo80 import bucket_rewrites
@@ -590,6 +590,7 @@ def read_admission_cases():
 @cache
 def cluster_maintenance():
     return (routing_admin.registration(), routing_admin.dedicated(), owners.bootstrap(),
+            *shard_admission.histories()[1:],
             migration_fields.destination(), api_exclusions.cluster(), result_cases.occupied(),
             command_aliases.remove(),
             owners.drain(), owners.drain(paused=True), *dedicated.histories(), *dedicated.recovery(),
@@ -1448,7 +1449,11 @@ def validate(plans, rules, layer="wire"):
             from mongo80.terms import same_pattern
             if layer != "wire" or not any(same_pattern(plan, p) for p in resharding_fields.controlled()):
                 raise ValueError("invalid preset resharding schedule")
-        if plan.profile == replica.SHARDS:
+        if plan.profile == replica.CANDIDATE or any(isinstance(s, shard_admission.ChangeRole) for s in plan.steps):
+            from mongo80.terms import same_pattern
+            if layer != "wire" or not any(same_pattern(plan, p) for p in shard_admission.histories()):
+                raise ValueError("invalid prospective shard schedule")
+        elif plan.profile == replica.SHARDS:
             from mongo80.terms import same_pattern
             if not any(p.name == plan.name and same_pattern(p, plan) for p in paired_schedules(layer)):
                 raise ValueError("invalid two-shard schedule")
@@ -1655,6 +1660,9 @@ def validate(plans, rules, layer="wire"):
                         if plan not in (maintenance.background(), maintenance.background(reopen=True),
                                         maintenance.unchanged_options()):
                             raise ValueError(f"invalid background compaction transition in {plan.name}")
+                    elif type(step) is shard_admission.ChangeRole:
+                        if not wait or plan.profile != replica.CANDIDATE or step.command != "hello":
+                            raise ValueError("invalid candidate primary wait")
                     elif plan.profile == replica.SHARDS and plan.name != replica.SHARDS_INIT:
                         if not wait or not (({"owners.complete", "owners.after_balance"}.intersection(step.rules)
                                              and step.pending == owners.ongoing())
@@ -2310,6 +2318,8 @@ def _suites():
     plans.extend(jumbo_wire)
     two_routers = transfer_handoff.bootstrap()
     plans.append(two_routers)
+    prospective = shard_admission.histories()
+    plans.extend(prospective)
     shard_txn_wire = shard_transactions.histories()
     plans.extend(shard_txn_wire)
     shard_counters = shard_statistics.histories()
@@ -3056,6 +3066,7 @@ def _suites():
             shard_transactions.SUITE: [owners.bootstrap(), *shard_txn_wire, *shard_txn_clients],
             shard_statistics.SUITE: [owners.bootstrap(), *shard_counters],
             participant_lookup.SUITE: [owners.bootstrap(), *enlisted, *enlisted_clients],
+            shard_admission.SUITE: prospective,
             transfer_loss.SUITE: [owners.bootstrap(), *interrupted_transfers],
             transfer_handoff.SUITE: [two_routers, *handoff_clients],
             "transfer-clients": [owners.bootstrap(), *shard_txn_clients, *interrupted_transfers,
