@@ -184,6 +184,14 @@ traces 113 failed steps and 54 failed programs. The assertion lookup
 identifies nine differences in four published cases and keeps
 2,400 gated assertions separate from executable controls.
 
+The [option audit](../../spec/mongodb/8.0/validation/README.md#isolated-option-controls)
+at `88f61e67f` accounts for 95,147 MongoDB steps and 683 private
+C programs. The [index](../../spec/mongodb/8.0/validation/option-findings.md)
+tracks 141 failed steps and 54 failed programs. The
+[option table](../../spec/mongodb/8.0/validation/option-coverage.md)
+distinguishes 455 positive paths from 193 with a passing isolated
+contrast. Mixed outcomes remain visible for every path.
+
 The [reply conditions](../../spec/mongodb/8.0/README.md#reply-conditions)
 link optional fields and omissions to specific rules. Reconcile the
 confirmed field observations in each new audit. For a missing field

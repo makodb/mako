@@ -20,14 +20,16 @@ which need an environment unavailable to the current audit. They have
 their own canonical export, evidence, rejected examples and digest.
 They contribute no live verdict or ordinary history coverage.
 
-The [replication and assertion audit](validation/README.md#replication-and-published-driver-assertions)
-records 92,630/92,743 MongoDB steps and 629/683 private C programs
-passing at `9784f12b3`. The [comparison index](validation/replication-findings.md)
-links 39 failure topics and 112 independent public rules to the
-frozen clauses. The [assertion lookup](validation/README.md#reading-published-assertion-evidence)
-locates the nine differing C driver assertions and the prerequisites
-for 2,400 gated sites. Compare the digest before applying a verdict
-to a later history.
+The [option audit](validation/README.md#isolated-option-controls)
+at `88f61e67f` records 95,006/95,147 MongoDB steps and 629/683
+private C programs passing. The [comparison index](validation/option-findings.md)
+links 41 failure topics and 116 independent public rules to
+the frozen clauses. The [option table](validation/option-coverage.md)
+counts distinct paths and shows missed pairs. The
+[assertion lookup](validation/README.md#reading-published-assertion-evidence)
+identifies the nine differing C driver assertions and the prerequisites
+for 2,400 gated sites. Check the digest before applying a verdict to a
+later history.
 
 Use `--suite default-propagation` for [replica set defaults](interface.md#global-concern-defaults)
 across elections and restarts. Use `--module test_default_propagation`

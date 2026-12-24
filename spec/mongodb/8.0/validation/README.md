@@ -592,6 +592,118 @@ python3 tests/mongodb/contract/assertion_evidence.py "$file" \
   --revision 9784f12b3 --upstream 'load_balancers/cursors.json#3'
 ```
 
+## Isolated option controls
+
+The [combined audit](option-controls.json) covers source revision
+`88f61e67feee15703125ec51b6c8dcdeed9ec04d` and contract
+`6b02d37ac1b3c575`. The 57 selections used MongoDB 8.0.38 and
+libmongoc 2.6.1. All 27 MongoDB selections passed 2,683 offline tests
+each. Across all selections there were 10,192 distinct histories.
+The [later focused checks](../progress.md) have separate digests.
+
+| Selection | Histories or programs passed | MongoDB steps passed |
+|---|---:|---:|
+| Main | 9,209 / 9,327 | 81,951 / 82,088 |
+| 26 supplemental | 1,236 / 1,240 | 13,055 / 13,059 |
+| 30 private C | 629 / 683 | — |
+
+Every one of the 95,147 MongoDB steps has a verdict. The
+[comparison index](option-findings.md) groups 141 failed steps
+and 54 failed private programs under 41 topics. Of the 113 failed
+MongoDB steps in the [preceding audit](#replication-and-published-driver-assertions),
+111 failed again. Both first-attempt compaction checks passed here.
+The 30 additional failed positions are as follows.
+
+* Twenty exact preferred-number interval checks and four R80 checks
+  at the published test tolerance disagreed with the predicates.
+* Six positions came from one binary delete limit on each path.
+  Instead of rejecting that request, MongoDB reported success and
+  the next read found one of the two rows. The typed control then
+  removed zero rows where the contract required one. Each position
+  counts separately. The final read matched.
+
+The private C program results account for 4,549 calls, of which
+4,404 matched, 44 failed, ten were interrupted by a peer failure
+and 91 were blocked by a missing URI. Of 6,303 modeled published
+assertions, 6,294 matched. Nine differed in four cases. A further
+2,400 sites are gated and two explicitly ignore the outcome.
+All ten literal example checks passed. Of 615 independent public
+checks, 107 matched. The 32 additional public predictions about
+array sort order and preferred numbers all differed. The primary
+predicate and the independent prediction each retain a verdict.
+
+All 3,984 rules were scheduled. Of these, 3,708 passed at every
+position and 135 at some positions. The 141 without a passing
+witness consist of 99 independent predictions, 27 deployment rules
+and 15 private C rules. The number of such rules and the number of
+failed steps happen to coincide. A rule can occur on many steps.
+
+### Option evidence and mixed outcomes
+
+The [option table](option-coverage.md) groups 461 field-table cells
+by 460 distinct command paths. Two cells describe the same
+`createUser.digestPassword` field. Of the 460 paths, 455 have
+a passing positive request. The two Enterprise audit options and
+three clean-exit shutdown options have no successful command reply.
+
+For 193 paths there is a same-history success and rejection differing
+only at the named option. The two requests must have the same
+framing and endpoint. There are 168 paths with a type contrast and
+53 with a value contrast, including 28 with both. Each of the 193
+has at least one passing pair. These are raw command witnesses.
+A successful envelope by itself does not establish an option's
+effect. The other 267 paths include unconstrained comments, dynamic
+selectors and options still needing controls.
+
+* `delete.deletes[].limit` has a passing fractional rejection and the
+  failed binary attempt described above. The lookup identifies both
+  missed positions of that binary pair.
+* `logRotate.comment` has four credited and four uncredited positive
+  attempts. Required records were absent on the four failed checks.
+* The independent type-rejection inventory has 178 of 179 paths with
+  a passing witness. The longer timeout spelling in `fsync` has no
+  passing mistyped request. The failure to observe a reply during a
+  prepared write is counted separately.
+* Three failed value pairs at `aggregate.pipeline` exercised different
+  `$dateFromString` expressions. Passing other pipeline pairs does not
+  clear those failures.
+
+### Interrupted resharding and repeat
+
+The [first audit](option-interrupted.json) records 81,936 passed
+steps, 139 failed and 13 unchecked in the main selection. A commit
+returned code 339 at step 9 of `place_refine_replacement_interval`.
+That prevented the original reply and later identity checks from
+being examined, including the positive `forceRedistribution` witness.
+The missing positions disqualify this audit from a complete index.
+
+The main selection was repeated in full on the same tree. All 56
+other selection records are identical. The commit and all subsequent
+checks passed this time. The single-shard commit counter in
+`transactions-lookup_existing` also passed on repeat, and two of the
+independent lock-report checks changed to matches. Retain both
+results. A later [timestamp-based check](../interface.md#redistribution-and-key-removal)
+is a separate experiment.
+
+Reproduce the indexes from the repository root and inspect a mixed
+option result and a published assertion with
+
+```sh
+file=spec/mongodb/8.0/validation/option-controls.json
+python3 tests/mongodb/contract/reference_findings.py --revision 88f61e67f "$file"
+python3 tests/mongodb/contract/option_report.py --revision 88f61e67f "$file"
+python3 tests/mongodb/contract/option_report.py --revision 88f61e67f "$file" \
+  --option 'delete.deletes[].limit'
+python3 tests/mongodb/contract/assertion_evidence.py "$file" \
+  --revision 88f61e67f --upstream 'load_balancers/cursors.json#3'
+```
+
+The option lookup reads the archived manifest, inventory and type
+refinements as data. It checks examples, every recorded uncredited
+position, paired controls and totals against the audit. The original
+runner and frozen suite are needed to regenerate the complete set of
+successful attempts.
+
 ## Reading command evidence
 
 New reports include `commandEvidence`. Compare `planned` with

@@ -10469,6 +10469,18 @@ window on a primary with a prepared write. Both succeeded after each
 transaction decision. Preserve the two deadline failures separately
 from the twelve type differences. No later observations were skipped.
 
+**Isolated option evidence**
+([combined audit](validation/README.md#isolated-option-controls)
+of `88f61e67f`, contract `6b02d37ac1b3c575`).
+All 57 selections reconciled. The main selection repeated in full
+after a failed commit left 13 steps unchecked. Preserve the
+[initial audit](validation/option-interrupted.json) alongside the
+[repeat](validation/option-controls.json). There were 95,006 passing
+MongoDB steps and 141 failed, 629 passing private C programs and
+54 failed. All 460 option lookups and 406 comparison links checked.
+There is a passing control and rejection for 193 option paths.
+A passing pair does not remove other missed attempts.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

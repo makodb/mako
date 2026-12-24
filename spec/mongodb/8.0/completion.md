@@ -60,6 +60,15 @@ independent checks. All 6,303 modeled published assertions have a
 verdict, with nine differences in four cases. Another 2,400 sites
 are gated and two explicitly ignore the outcome.
 
+The [option audit](validation/README.md#isolated-option-controls)
+at `88f61e67f` accounts for 10,192 histories and 3,984 rules.
+All 95,147 MongoDB steps received verdicts. The
+[index](validation/option-findings.md) records 141 failed steps,
+54 failed private programs and 508 failed independent checks.
+Of 460 distinct option paths, 455 have a passing positive request
+and 193 have a [passing contrast](validation/option-coverage.md).
+The first attempt with 13 unchecked steps is archived separately.
+
 ## Evidence and decisions
 
 Use the pinned 8.0 manual, driver specifications and public C driver
