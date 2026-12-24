@@ -236,6 +236,7 @@ def exchange(connection, number, step, env, *, workload=None, moving=None, check
         if workload.command != expected or workload.pending or not workload.expect or not step.pending:
             raise ValueError("expected the checked sampler workload immediately before the wait")
     started = time.monotonic() if step.pending else None
+    previous_counter = None
     polls = 0
     window = 120 if slow else 30
     interval = 0.5 if slow else 0.2 if workload is not None else 0.05
@@ -266,6 +267,13 @@ def exchange(connection, number, step, env, *, workload=None, moving=None, check
                 check(step.pending, value, dict(env))
             except Violation:
                 raise error from None
+            if "force.return" in step.rules:
+                # Only fully checked phase replies get here. Repetition is
+                # normal but a process cannot go backwards in topologyVersion.
+                counter = value["topologyVersion"]["counter"]
+                if previous_counter is not None and counter < previous_counter:
+                    raise Violation("topologyVersion counter regressed during step-up")
+                previous_counter = counter
             if "dedicated.cleanup" in step.rules and value.get("state") == "pendingDataCleanup":
                 # See manual/reference/parameters.txt:4557-4568 and
                 # core/sharding-balancer-administration.txt:211-231. The

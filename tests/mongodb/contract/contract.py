@@ -119,7 +119,7 @@ from mongo80 import auth_monitor, auth_retries, balanced, balanced_logs, key_vau
 from mongo80 import oidc, queryable
 from mongo80 import record_replication
 from mongo80 import initial_sync, member_discovery, replica_options
-from mongo80 import reshard_recovery, retry_timeouts, sync_chaining
+from mongo80 import forced_stepdown, reshard_recovery, retry_timeouts, sync_chaining
 from mongo80 import index_progress
 from mongo80 import admission, concern_options, concern_rejections, operational_options, oplog_replay
 from mongo80 import named_concerns, routed_concerns
@@ -1519,6 +1519,11 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError("invalid private resharding schedule")
         accounts = set()
         logins = {}
+        if layer == "wire" and (plan.name.startswith("stream_forced_")
+                                or any(rule.startswith("force.") for step in plan.steps for rule in step.rules)):
+            from mongo80.terms import same_pattern
+            if not any(same_pattern(plan, sample) for sample in forced_stepdown.histories()):
+                raise ValueError("invalid forced stepdown schedule")
         bound = {"member": Kind.STRING} if plan.profile in replica.SETUPS else {}
         if type(plan) is descriptions.View:
             bound[descriptions.ADDRESS.name] = descriptions.ADDRESS.kind
@@ -1674,6 +1679,9 @@ def validate(plans, rules, layer="wire"):
                     elif observed_queries.WAITS.intersection(step.rules) or marked:
                         if not wait or not (marked or plan.profile == replica.SAMPLING) or not step.pending:
                             raise ValueError(f"invalid sampler wait in {plan.name}")
+                    elif "force.return" in step.rules:
+                        if not wait or not same_pattern(step, tuple(forced_stepdown.elect())[1]):
+                            raise ValueError("invalid forced election wait")
                     elif "session.sync" in step.rules:
                         if not wait or plan.profile != replica.STORE or step.pending != session_store.batch([]):
                             raise ValueError(f"invalid session synchronization wait in {plan.name}")
@@ -2110,6 +2118,7 @@ def _suites():
     global_defaults = list(defaults.histories())
     rs.extend(global_defaults)
     members = list(topology.histories())
+    forced = forced_stepdown.histories()
     rs.extend(members)
     log_admin = list(oplog.histories())
     rs.extend(log_admin)
@@ -2182,6 +2191,7 @@ def _suites():
     plans.extend(store_wire)
     voter_wire = voters.wire()
     plans.extend(voter_wire)
+    plans.extend(forced)
     replica_options_wire = [replica_options.exercise(), replica_options.quorum(), replica_options.compact()]
     plans.extend(replica_options_wire)
     building = live_quorum.histories()
@@ -3159,6 +3169,7 @@ def _suites():
             "read-limits": deadlines + limit_clients,
             "defaults": global_defaults + default_clients,
             "topology": members + topology_clients,
+            forced_stepdown.SUITE: forced,
             "oplog": log_admin + log_clients + log_restarts,
             "roles": roles + role_clients + [role_restart],
             "users": users + user_clients + [user_restart],

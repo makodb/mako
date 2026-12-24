@@ -8900,6 +8900,23 @@ covers all 53 selections on `098a56b71`. Every scheduled server step
 had a verdict. The failed pool counter and successful focused repeat
 are recorded separately.
 
+**Forced stepdown and cursor continuity** (`e9ea0c1ac88c770c`,
+5,899 histories, 3,298 rules and 1,905 documents). Bind the member,
+socket, process and election across a forced stepdown with implicit
+or explicit zero catch-up. On the secondary, check errors including
+the topology version and verify the prefix with a secondary read.
+Exercise the same stream before its first getMore and between two
+getMore requests. Check an early unfreeze, the release topology
+sequence, a greater election ID and the complete data after return.
+
+Both seeds agreed and 2,221 offline tests passed. MongoDB 8.0.38
+passed all 66 steps across three fresh sets with setup, 1,337/1,337
+stream steps and 71/71 topology steps. The separate chaining replay
+passed 90/91 steps. This time both status locations indicated no
+source at the disabled request's final check. The earlier run saw
+the requested secondary. Neither is the required primary. A single
+sample cannot establish the eventual source.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

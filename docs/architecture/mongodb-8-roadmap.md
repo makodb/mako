@@ -121,6 +121,9 @@ separate the local override from a request with chaining disabled.
 Require agreement between the member row and the top-level status
 for each observed source. Track the disabled request separately from
 ordinary source selection and disconnected-member behavior.
+Keep the [forced stepdown schedules](../../spec/mongodb/8.0/interface.md#forced-stepdown-on-a-single-member)
+isolated. Distinguish an idle change stream, an in-flight request and
+a client that has already reconnected.
 
 The [source decisions](../../spec/mongodb/8.0/reviews.json) address
 the 117 original questions. Keep the public checks alongside the
@@ -146,7 +149,7 @@ checks select 633 and isolated checks select the other 134. Two
 deprecated hints remain in the headers without symbols. Track
 argument forms and results separately from those counts.
 
-On contract `ccc3a2d93ed37a4e`, all 910 ordinary 8.0 candidates and 148 conditional
+On contract `e9ea0c1ac88c770c`, all 910 ordinary 8.0 candidates and 148 conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server

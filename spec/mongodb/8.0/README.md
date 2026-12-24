@@ -1566,6 +1566,11 @@ The verdict includes all setup attempts and steps in its totals and
 records repeated setup histories as `additionalReplicaBootstraps`. The
 coverage inventory counts each generated history once.
 
+Use `--suite forced-stepdown` for the [one-voter election checks](interface.md#forced-stepdown-on-a-single-member).
+Each history runs on its own set. The default selection includes all
+three histories. A successful run requires an early unfreeze, a new
+election on the same connection and exact state after the transition.
+
 The [session-store suite](mongo80/session_store.py) runs the synchronization
 and restart histories on a private replica with
 `logicalSessionRefreshMillis=1000`. Each starts after a dedicated

@@ -362,6 +362,15 @@ class WriteNumber:
 
 
 @dataclass(frozen=True)
+class LaterElection:
+    """Compare election identifiers as twelve unsigned bytes in network order."""
+    previous: Ref
+
+    def __post_init__(self):
+        require(type(self.previous) is Ref and self.previous.kind is Kind.OBJECT_ID, "election identifier")
+
+
+@dataclass(frozen=True)
 class DifferentFrom:
     """Same type as a particular handle, with a different value in that namespace."""
     previous: Ref
@@ -1124,6 +1133,10 @@ def _match(pattern, value, env, path):
         if not Kind.COUNTER.accepts(baseline) or type(pattern.amount) is not int or pattern.amount < 0:
             raise Violation(f"{path} invalid counter increment")
         if Kind.COUNTER.accepts(value) and value == baseline + pattern.amount:
+            return
+    if type(pattern) is LaterElection:
+        previous = resolve(pattern.previous, env)
+        if Kind.OBJECT_ID.accepts(previous) and Kind.OBJECT_ID.accepts(value) and previous.data < value.data:
             return
     if type(pattern) is DifferentFrom:
         _match(pattern.previous.kind, value, env, path)

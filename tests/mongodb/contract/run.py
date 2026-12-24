@@ -24,7 +24,7 @@ from mongo80 import balanced, balanced_logs, key_vault, lb_programs, oidc, query
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
 from mongo80 import driver_helpers, index_cleanup, retention, transfer_handoff, transfer_restart
-from mongo80 import api_exclusions, cursor_outage_client, initial_sync, oplog
+from mongo80 import api_exclusions, cursor_outage_client, forced_stepdown, initial_sync, oplog
 from mongo80 import named_concerns, reshard_recovery, retry_timeouts, routed_concerns, shard_transactions, voters
 from mongo80.client import ComparedCall, PublishedCall
 from mongo80.terms import InterruptCommit, ProcessExit, Step, Violation, check, fail, same_pattern
@@ -319,6 +319,13 @@ def connection_key(port, step):
     return port
 
 
+def verify_unfreeze(sent):
+    # The server starts its timer on receipt. Require the unfreeze reply
+    # within the smaller window starting before we sent the stepdown.
+    if sent is None or not 0 <= time.monotonic() - sent < forced_stepdown.SECONDS:
+        raise Violation("cannot establish early unfreeze during the forced stepdown")
+
+
 def execute(target, plans, deployment, report, adapter):
     passed = Counter(report.get("passingWitnesses", {}))
     failures = report["failures"]
@@ -450,6 +457,7 @@ def execute(target, plans, deployment, report, adapter):
                     responses = wire.ResponseStream()
                     pending = []
                     interruption = None
+                    stepdown_sent = None
                     early = {i - s.start_before: (i, s) for i, s in enumerate(plan.steps, 1) if s.start_before}
                     inflight = {}
                     probes = None
@@ -590,6 +598,10 @@ def execute(target, plans, deployment, report, adapter):
                         else:
                             try:
                                 paths = reply_observations.selected(step)
+                                if "force.down" in step.rules:
+                                    stepdown_sent = time.monotonic()
+                                elif "force.release" in step.rules:
+                                    verify_unfreeze(stepdown_sent)
                                 if paths:
                                     def checked(value):
                                         presence.extend(reply_observations.sample(paths, value))
@@ -606,6 +618,9 @@ def execute(target, plans, deployment, report, adapter):
                                 continue
                         if multi:
                             deployment.verify_window(step)
+                        if "force.release" in step.rules:
+                            verify_unfreeze(stepdown_sent)
+                            stepdown_sent = None
                         if logging:
                             try:
                                 rotation.verify(step, before, log_target.capture(deployment))

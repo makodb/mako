@@ -1955,7 +1955,56 @@ cannot exceed the last committed operation timestamp. Reject an attempt
 to sync from self, a maintenance toggle on the primary and an unforced
 step-down without an electable replacement. Check writability and member
 state after each refusal. The [three-member profile](#three-voting-members)
-exercises a successful handoff. Forced step-down remains open.
+exercises a successful handoff.
+
+### Forced stepdown on a single member
+
+Give each [schedule](mongo80/forced_stepdown.py) one fresh voting
+member. Seed a collection using majority writes and retain the same
+client connection. A positive [freeze](https://www.mongodb.com/docs/v8.0/reference/command/replSetFreeze/)
+on the primary must fail with NotSecondary (95). Bind its process ID,
+connection ID, election ID and int64 topology counter with `hello`.
+
+[Force a stepdown](https://www.mongodb.com/docs/v8.0/reference/command/replSetStepDown/)
+for 120 seconds. Exercise both explicit zero catch-up and the implicit
+zero for force. Require a [successful ping](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/replsets/no_disconnect_on_stepdown.js#L31-L39).
+The same member must advertise a secondary with no primary address
+or election identifier. Its local status and sole self entry must agree.
+In separate schedules check the following effects.
+
+* A write fails with NotWritablePrimary (10107) and a default read
+  fails with NotPrimaryNoSecondaryOk (13435). Require the current
+  [topology version on both errors](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/replsets/notprimary_errors_return_topology_version.js#L16-L22).
+  A secondary read returns the exact seed and first insert.
+* Open a collection stream before stepdown. Issue its first `getMore`
+  on the secondary. Repeat with stepdown between two `getMore` calls.
+  The [stream test](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/replsets/change_stream_stepdown.js#L38-L79)
+  uses a larger replica set. Here the demoted member is the only copy.
+  Require the surviving cursor, the queued insert and its document.
+
+Set the freeze period to zero. Measure from before sending stepdown
+through the unfreeze acknowledgment. Fail if 120 seconds have elapsed.
+This makes the observation independent of natural timeout. In the
+[release election sequence](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/replsets/awaitable_hello_stepdown_stepup.js#L26-L92),
+counter offsets are relative to the first primary response.
+
+| Counter offset | Writable | Secondary | Primary address |
+|---:|---|---|---|
+| 0 | Yes | No | Self |
+| 2 | No | Yes | Absent |
+| 3 or 4 | No | Yes | Self |
+| 5 | Yes | No | Self |
+
+Offset 1 precedes stepdown completion and has no scheduled sample.
+Poll after unfreezing. Allow skipped or repeated intermediate phases.
+Reject a counter regression or a changed process or connection.
+Require the final writable state with a strictly greater election ID
+in unsigned byte order. Recheck status. Write a new document and on
+each open stream observe its insert, an empty batch and successful
+closure. Read back the entire sorted collection in every schedule.
+No rejected write may appear. This covers an idle stream at stepdown.
+An operation already waiting for events needs its own interruption
+schedule.
 
 ### Oplog notes and limits
 
