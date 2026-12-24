@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 
 from .client import Call, ClientHistory
 from .model import Model
-from .terms import Bind, Contains, IfPresent, Kind, Number, OneOf, Ref, Step, require
+from .terms import Bind, Contains, IfPresent, Kind, Number, OneOf, Ref, Step, require, same_pattern
 
 
 SUITE = "operator-constraints"
@@ -21,7 +21,9 @@ class Subject:
 
     @property
     def name(self):
-        return PREFIX + "_".join((self.role, self.operator[1:], self.condition))
+        paths = {"$": "positional", "$[]": "all", "$[<identifier>]": "filtered"}
+        token = paths.get(self.operator, self.operator[1:])
+        return PREFIX + "_".join((self.role, token, self.condition))
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -56,7 +58,7 @@ def population(target, rows, *, driver):
 
 def reject(m, target, command, rules, code):
     """Require the positive result, one distinct rejection and an independent readback."""
-    require(m.name == target.name and len(m.steps) == 2 and command != m.steps[1].request,
+    require(m.name == target.name and len(m.steps) == 2 and not same_pattern(command, m.steps[1].request),
             "distinct commands after population")
     control = m.steps[1].expect
     require(isinstance(control, Contains) and control.fields["ok"] == Number(1), "successful operator control")
@@ -108,8 +110,14 @@ def monitored(plan):
         absent = tuple(k for k in ("readConcern", "$readPreference", "writeConcern") if k not in cmd)
         started = {"name": step.command, "database": db, "command": Contains(cmd, absent)}
         fields = {"events": [started], "success": True, "reply": step.expect}
-        args = (("client.monitor", CLIENT), step.command, req)
-        if type(step) is Rejection:
+        rule = "client.constraint_item" if step.command == "update" else CLIENT
+        args = (("client.monitor", rule), step.command, req)
+        if type(step) is Rejection and "writeErrors" in step.expect.fields:
+            # The simple command API reports envelope success. Its reply
+            # retains the failed item and the zero write counts.
+            require(step.command == "update" and step.expect.fields["ok"] == Number(1), "item failure envelope")
+            calls.append(RejectedCall(*args, Contains(fields, ("error",)), subject=step.subject))
+        elif type(step) is Rejection:
             code = step.expect.fields["code"]
             reply = step.expect
             if type(code) is not int:
@@ -128,11 +136,12 @@ def monitored(plan):
 
 
 def programs(*, driver):
-    from . import expression_constraints, expression_domains, group_constraints, window_constraints
+    from . import expression_constraints, expression_domains, group_constraints, update_constraints, window_constraints
     yield from window_constraints.cases(driver=driver)
     yield from group_constraints.cases(driver=driver)
     yield from expression_constraints.cases(driver=driver)
     yield from expression_domains.cases(driver=driver)
+    yield from update_constraints.cases(driver=driver)
 
 
 def histories():

@@ -5789,6 +5789,26 @@ describes a pipeline stage under an expression directive. Keep the
 stage success and the standalone expression rejection separate. The
 former cannot supply a successful expression control.
 
+The [update cases](mongo80/update_constraints.py) cover all 22 roles.
+Apply one valid modifier to a populated collection, then send a
+separate one-statement update that must fail. For an [item error](https://www.mongodb.com/docs/v8.0/reference/command/update/)
+require `ok:1`, zero matched and modified counts, one
+`writeErrors` member with index zero, a nonempty message and the
+specified code. No upsert, write concern error or top-level failure
+is permitted. Check the control's post-update state again. For an
+insert-only control this includes the document that was just upserted.
+The [raw C command](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-rpc.c#L173-L186)
+must return true with that same BSON envelope and no call error.
+
+Distinguish invalid arithmetic operands from nonnumeric targets.
+Check path conflicts, an immutable identifier, record and array types,
+missing positional matches and modifier arguments. Preserve the type
+of `true` in a pop request even though its positive control uses
+integer one. For [push](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/update/push_node_test.cpp#L63-L79)
+and [addToSet](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/update/addtoset_node_test.cpp#L64-L84)
+an invalid integer in `$each` gives different error codes. Check each
+one in the proper modifier context.
+
 ### Window functions
 
 [`$setWindowFields`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/setWindowFields/)

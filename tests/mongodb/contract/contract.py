@@ -951,7 +951,8 @@ def validate(plans, rules, layer="wire"):
         names.add(plan.name)
         if (plan.name.removeprefix("driver-").startswith(operator_trials.PREFIX)
                 or any(isinstance(s, (operator_trials.Rejection, operator_trials.RejectedCall))
-                       or any(k.startswith("limits.") or k == operator_trials.CLIENT for k in s.rules)
+                       or any(k.startswith("limits.") or k in (operator_trials.CLIENT, "client.constraint_item")
+                              for k in s.rules)
                        for s in plan.steps)):
             from mongo80.terms import same_pattern
             if not same_pattern(plan, constraint_plans(layer).get(plan.name)):

@@ -49,7 +49,39 @@ class ConstraintTests(unittest.TestCase):
                          ["expression $vectorSearch"])
         shared = ("and", "avg", "literal", "max", "min", "or", "stdDevPop", "stdDevSamp", "sum", "toHashedIndexKey")
         self.assertEqual(summary["documentGrammarOnly"], ["expression $" + name for name in shared])
+        self.assertEqual(summary["roles"]["update"], {"cases": 60, "itemErrors": 60, "passedRaw": 60,
+                                                      "passedC": 60, "passedBoth": 60, "forms": 22, "complete": 22})
         self.assertEqual(summary["incomplete"], [])
+
+    def test_item_rejection_and_successful_command_are_both_required(self):
+        raw, peer = self.pair("update_each_addToSet")
+        step = peer.steps[2]
+        event = {"name": "update", "database": "contract", "command": step.request["command"]}
+        error = {"index": 0, "code": 14, "errmsg": "array required"}
+        reply = {"ok": 1.0, "n": 0, "nModified": 0, "writeErrors": [error]}
+        good = {"events": [event], "success": True, "reply": reply}
+        check(raw.steps[2].expect, reply, {})
+        check(step.expect, good, {})
+        for patch in ({"ok": 0}, {"code": 14}, {"writeConcernError": {}}, {"n": 1}, {"nModified": 1},
+                      {"upserted": []}, {"writeErrors": []}, {"writeErrors": [error, error]},
+                      *({"writeErrors": [{**error, k: v}]} for k, v in
+                        (("code", 2), ("index", 1), ("index", False), ("errmsg", "")))):
+            incoming = {**reply, **patch}
+            self.assertRaises(Violation, check, raw.steps[2].expect, incoming, {})
+            self.assertRaises(Violation, check, step.expect, {**good, "reply": incoming}, {})
+        for patch in ({"success": False}, {"error": error}, {"events": []}):
+            self.assertRaises(Violation, check, step.expect, {**good, **patch}, {})
+
+    def test_pop_preserves_input_type_and_state_after_control(self):
+        raw, _ = self.pair("update_pop_boolean")
+        allowed, rejected = [s.request["updates"][0]["u"]["$pop"]["items"] for s in raw.steps[1:3]]
+        self.assertIs(type(allowed), int)
+        self.assertIs(rejected, True)
+        original = raw.steps[0].request["documents"][0]
+        batch = raw.steps[-1].expect.fields["cursor"].fields["firstBatch"]
+        check(batch, [{**original, "items": [2, 3]}], {})
+        self.assertRaises(Violation, check, batch, [original], {})
+        self.assertRaises(Violation, check, batch, [{**original, "items": [2]}], {})
 
     def test_independent_read_does_not_mask_a_disputed_timezone(self):
         utc = self.pair("expression_dateFromString_zone")

@@ -9466,6 +9466,19 @@ The `-05` and `Europe/Amsterdam` forms failed as required, with
 ConversionFailure for the named region. Keep the four discrepant
 observations visible. No later success cancels them.
 
+**Update modifier rejection and command success**
+(`c3d983aee16a3c27`, 7,605 histories, 3,595 rules, 2,053 documents).
+All 2,410 offline tests passed. All 60 update pairs covering all
+22 update roles passed on MongoDB 8.0.38 and libmongoc 2.6.1.
+Each successful command envelope contained one indexed item error,
+zero counts and no top-level failure. The raw C database call
+returned true with the same constraints on the BSON result. Each
+final read retained the valid control's changes. Tests distinguish
+pop with a Boolean from pop with integer one and verify both
+operators that accept `$each`. The full operator selection passed
+4,564 of 4,568 steps. The four duplicate-timezone discrepancies
+remained, with no blocked or unchecked steps.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
