@@ -9423,6 +9423,17 @@ errors carried the same codes as the corresponding command replies,
 including the cases with multiple permitted release codes. Contextual
 syntax occurrences are counted separately from these complete pairs.
 
+**Group accumulator constraints**
+(`7969aa86b259be9f`, 6,975 histories, 3,565 rules, 2,022 documents).
+All 2,401 offline tests and all 2,048 steps in the operator selection
+passed on MongoDB 8.0.38 and libmongoc 2.6.1. The 125 group pairs
+cover all 23 accumulators. The 131 window pairs remain complete.
+Group checks include raw arrays versus array expressions, distinct
+initialization and accumulation failures, invalid sort and count
+fields, the signed int64 ceiling for N and invalid quantile arguments.
+With no prescribed numeric code the public rule still requires the
+driver and command reply to agree within the observation.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

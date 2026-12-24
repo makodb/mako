@@ -41,7 +41,36 @@ class ConstraintTests(unittest.TestCase):
         self.assertEqual(summary["roles"]["window"], {"cases": 131, "commandErrors": 131, "passedRaw": 131,
                                                        "passedC": 131, "passedBoth": 131, "forms": 32, "complete": 32})
         self.assertFalse(any(s.startswith("window ") for s in summary["withoutPair"]))
+        self.assertEqual(summary["roles"]["group"], {"cases": 125, "commandErrors": 125, "passedRaw": 125,
+                                                      "passedC": 125, "passedBoth": 125, "forms": 23, "complete": 23})
         self.assertEqual(summary["incomplete"], [])
+
+    def test_group_arity_and_count_failures_are_separate(self):
+        array, _ = self.pair("group_push_array_value")
+        expected = array.steps[1].request["pipeline"][1]["$group"]["result"]
+        rejected = array.steps[2].request["pipeline"][1]["$group"]["result"]
+        self.assertEqual(expected["$push"]["$literal"], rejected["$push"])
+        self.assertEqual(rejected["$push"], [4, 5, 6])
+        for name in ("minN", "maxN", "firstN", "lastN", "bottomN", "topN"):
+            for label, code in (("string", 5787902), ("fraction", 5787903), ("zero", 5787908), ("negative", 5787908)):
+                program, _ = self.pair(f"group_{name}_{label}")
+                reply = {"ok": 0.0, "code": code, "errmsg": "count rejected"}
+                check(program.steps[2].expect, reply, {})
+                check(program.steps[2].expect, {**reply, "code": 7548606}, {})
+                for wrong in {5787902, 5787903, 5787908, 5787906, 8155708} - {code}:
+                    self.assertRaises(Violation, check, program.steps[2].expect, {**reply, "code": wrong}, {})
+
+    def test_unspecified_error_still_requires_the_same_code(self):
+        _, program = self.pair("group_count_fields")
+        step = program.steps[2]
+        event = {"name": "aggregate", "database": "contract", "command": step.request["command"]}
+        reply = {"ok": 0, "code": 55, "errmsg": "rejected"}
+        error = {"domain": "server", "code": 55, "message": "rejected"}
+        result = {"events": [event], "success": False, "error": error, "reply": reply}
+        check(step.expect, result, {})
+        for incoming, returned in ((1, 2), (0, 0), (-1, -1), (True, True), (55, 55.0)):
+            bad = {**result, "reply": {**reply, "code": incoming}, "error": {**error, "code": returned}}
+            self.assertRaises(Violation, check, step.expect, bad, {})
 
     def test_driver_needs_both_reply_and_matching_server_error(self):
         _, peer = self.pair("window_firstN_fraction")

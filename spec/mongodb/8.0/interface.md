@@ -5723,6 +5723,21 @@ separate frame or ordering constraints. The [selection tests](https://github.com
 distinguish inner and outer ordering and give different admissible
 codes for missing, fractional, nonconstant and nonpositive counts.
 
+The [group cases](mongo80/group_constraints.py) cover the 23
+accumulators separately from their expression and window uses.
+The [group grammar tests](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/pipeline/document_source_group_test.cpp#L1071-L1089)
+distinguish a bare list of arguments from a single expression that
+returns an array. For example, a literal-array push succeeds and the
+same bare array fails. Require `$count` to take an empty document.
+Check each ordered selection for missing and extra arguments, invalid
+inner sorts and count constraints. The [release error list](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/libs/sbe_assert_error_override.js#L160-L162)
+admits a shared alternate for three count failures. Those alternatives
+do not apply to missing fields. Check initialization and accumulation
+array errors separately and retain invalid quantile method and
+probability checks. When the sources prescribe only rejection, require
+a positive integer code and compare it within that C call. Do not
+infer a literal code from the validation run.
+
 ### Window functions
 
 [`$setWindowFields`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/setWindowFields/)

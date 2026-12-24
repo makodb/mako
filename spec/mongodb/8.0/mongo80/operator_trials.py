@@ -73,9 +73,15 @@ def monitored(plan):
         args = (("client.monitor", CLIENT), step.command, req)
         if type(step) is Rejection:
             code = step.expect.fields["code"]
-            binding = "constraintCode"
-            reply = replace(step.expect, fields={**step.expect.fields, "code": Bind(binding, code)})
-            error = Contains({"domain": "server", "code": Ref(binding), "message": Kind.NONEMPTY})
+            reply = step.expect
+            if type(code) is not int:
+                # A literal code is checked on both values directly. For
+                # alternatives or an unspecified positive number require
+                # equality to the particular code from this same reply.
+                binding = "constraintCode"
+                reply = replace(reply, fields={**reply.fields, "code": Bind(binding, code)})
+                code = Ref(binding)
+            error = Contains({"domain": "server", "code": code, "message": Kind.NONEMPTY})
             fields.update(success=False, reply=reply, error=error)
             calls.append(RejectedCall(*args, Contains(fields), subject=step.subject))
         else:
@@ -84,8 +90,9 @@ def monitored(plan):
 
 
 def programs(*, driver):
-    from . import window_constraints
+    from . import group_constraints, window_constraints
     yield from window_constraints.cases(driver=driver)
+    yield from group_constraints.cases(driver=driver)
 
 
 def histories():
