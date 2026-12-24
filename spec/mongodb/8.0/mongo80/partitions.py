@@ -64,9 +64,10 @@ def catalog(m, intervals, *, initial=False, identity="partitionId"):
                     [{"min": {"_id": lo}, "max": {"_id": hi}, "shard": intervals.shards[i]}])
 
 
-def resident(m, intervals):
+def resident(m, intervals, *, field=None):
     for shard in (routing.SHARD, owners.SHARD):
-        docs = [d for key, d in sorted(m.state.data.items()) if intervals.owner(key) == shard]
+        docs = [d for key, d in sorted(m.state.data.items())
+                if intervals.owner(key if field is None else d[field]) == shard]
         request = {"find": m.collection, "sort": {"_id": 1}, "$db": m.database}
         args = ((*routing.WIRE, "partition.resident"), request,
                 placement.cursor(docs, m.database + "." + m.collection))

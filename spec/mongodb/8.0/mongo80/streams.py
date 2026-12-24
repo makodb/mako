@@ -116,8 +116,8 @@ class Stream:
         self.tokens = {}
         self.serial = 0
         self.clock = None
-        require(type(seed) is bool and (seed or not capture and scope == "collection"),
-                "only a collection watch can start on an uncreated namespace")
+        require(type(seed) is bool and (seed or not capture and scope in ("collection", "database")),
+                "a watch without a seed must have a user database and explicit setup")
         if capture:
             self.model.issue({"create": self.collection, "changeStreamPreAndPostImages": {"enabled": True}})
         if seed:

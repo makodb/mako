@@ -199,7 +199,7 @@ def command_line():
                                           "bucket-rewrites",
                                           "supplied-upserts",
                                           "version-phases",
-                                          "shard-streams", "routed-stream-restart",
+                                          "shard-streams", "routed-stream-restart", "stream-sharding",
                                           "external-pipes",
                                           "resharding-fields",
                                           "shard-fields",

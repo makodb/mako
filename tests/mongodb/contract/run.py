@@ -1016,9 +1016,20 @@ def deployment_groups(plans):
                 yield profile, [setup, plan]
             continue
         if profile == replica.SHARD_ROUTERS:
-            if group[0] != transfer_handoff.bootstrap() or any(p not in contract.handoff_cases() for p in group[1:]):
-                raise ValueError("two-shard handoff bootstrap missing or unregistered program")
-            yield profile, group
+            if not same_pattern(group[0], transfer_handoff.bootstrap()):
+                raise ValueError("two-shard handoff bootstrap missing")
+            clients, watches = [group[0]], []
+            for plan in group[1:]:
+                if same_pattern(plan, contract.router_watches().get(plan.name)):
+                    watches.append(plan)
+                elif plan in contract.handoff_cases():
+                    clients.append(plan)
+                else:
+                    raise ValueError("two-shard handoff unregistered program")
+            if not watches or len(clients) > 1:
+                yield profile, clients
+            for plan in watches:
+                yield profile, [group[0], plan]
             continue
         if profile == replica.ROUTERS:
             if group[0] != routed_txn.bootstrap():

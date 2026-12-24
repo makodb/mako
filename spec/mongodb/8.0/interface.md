@@ -3095,8 +3095,9 @@ collection UUID from listCollections and check the
 [event fields](https://www.mongodb.com/docs/v8.0/reference/change-events/shardCollection/)
 against the command and the post-command catalog. The uniqueness option
 is false by default. A range key has no hashed zone pre-splitting.
-This schedule uses a single config shard. Fan-out across multiple shards,
-ordering during migration and resume through another router remain open.
+This expanded-event schedule uses a single config shard. The [routed
+key cases](mongo80/stream_sharding.py) exercise ordinary events on two
+shards and a second router. Concurrent writes during migration remain open.
 
 For a [database or deployment watch](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/change-streams/change-streams.md#L629-L667)
 use the collectionless aggregate argument 1. The deployment watch
@@ -3164,6 +3165,45 @@ In that case accept either zero or the original id and correlate it
 with the next read of the old id. Zero requires error 43. The original
 id requires the empty closing batch. No further event is legal.
 In both cases repeat the old request and require error 43.
+
+### Change streams across a shard key transition
+
+Use the [collection and database cases](mongo80/stream_sharding.py)
+to watch a collection before it has a shard key. Give its documents
+an indexed field `x`. A second collection has the same identifiers but
+uses `y`. Match the watched collection by `ns.coll` in the pipeline,
+including on resume. Keep the balancer stopped. Observe only committed
+writes in a known order. A sibling event must never stand in for a
+watched event or appear in the final empty batch.
+
+The [first event](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/sharding/change_streams_unsharded_becomes_sharded.js#L32-L87)
+has only `_id` in its document key. Shard both collections without
+closing the cursor. Split each at ten. Subsequent keys contain exactly
+`x` and `_id`, including after the upper range moves to the other
+owner. Their field order is unspecified. Resume after the first token
+or at its timestamp. Only the
+timestamp includes that event. On replay keep the original key shape,
+opaque token and cluster time. Read both collections in order through
+the router. Check each member separately against the half-open ranges
+of the corresponding field.
+
+For [updates across both owners](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/sharding/change_streams/resume_change_stream.js#L47-L85)
+move a populated range before opening the watch. Update one row on each
+owner. Close the watch, then insert on both sides, including the exact
+boundary. Replay from the first update. Require the same original
+positions and the two new inserts. Compare the updated fields of a
+delta or the entire replacement. Neither may change the routing key.
+
+On [two routers](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/sharding/change_streams/resume_change_stream_from_stale_mongos.js#L23-L80)
+use a fresh cluster for each case. Either read through the second router
+before sharding or leave it unused for this namespace. This controls
+prior access without assuming that metadata remains cached. Capture an
+event token from the new owner on the first router, write two further
+inserts and close the first cursor without reading them. Open a new
+cursor through the second router with that token. Both inserts must
+arrive once in order. Close this new cursor on the same router.
+
+### Cross-database change events
 
 A [cross-database rename](mongo80/cross_rename.py) on a replica set
 has a different event sequence. Open separate expanded watches on

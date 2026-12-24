@@ -166,7 +166,7 @@ from mongo80 import defaults, interrupt, locks, plan_cache, query_settings, role
 from mongo80 import causal, causal_client, causal_programs, snapshot, snapshot_client, stable_client
 from mongo80 import snapshot_errors, snapshot_programs
 from mongo80 import stream_catalog, stream_client, streams, watch_failures, watch_programs, watch_scope
-from mongo80 import cross_rename, routed_restart, stream_restart
+from mongo80 import cross_rename, routed_restart, stream_restart, stream_sharding
 from mongo80 import watch_catalog, watch_changes, watch_resume
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import concerns, replica, retry, retry_client, session_access, session_client, sessions
@@ -547,6 +547,11 @@ def handoff_cases():
 
 
 @cache
+def router_watches():
+    return {p.name: p for p in stream_sharding.switches()}
+
+
+@cache
 def rejected_grid_uploads():
     return (*grid_rejection.histories(), *grid_rejection.abort_histories())
 
@@ -631,7 +636,7 @@ def paired_schedules(layer):
                 *partition_cleanup.histories(),
                 *migration_fields.paired(),
                 *command_aliases.paired(),
-                *shard_streams.paired(), *routed_restart.paired(),
+                *shard_streams.paired(), *routed_restart.paired(), *stream_sharding.paired(),
                 shared_arguments.member_info(),
                 version_phases.sequence(),
                 applier_tasks.moving(), applier_tasks.movement(),
@@ -1060,7 +1065,10 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError(f"invalid transaction preparation in {plan.name}")
         paired = plan.profile == replica.ROUTERS
         if handoff:
-            if plan not in (handoff_cases() if layer == "client" else (transfer_handoff.bootstrap(),)):
+            from mongo80.terms import same_pattern
+            allowed = (plan in handoff_cases() if layer == "client" else
+                       same_pattern(plan, transfer_handoff.bootstrap()) or same_pattern(plan, router_watches().get(plan.name)))
+            if not allowed:
                 raise ValueError(f"invalid transfer handoff in {plan.name}")
         elif paired or plan.name == replica.ROUTERS_INIT or any(
                 isinstance(s, routed_txn.SecondRouter) or "route.second" in s.rules or "routerFault" in s.request
@@ -1332,6 +1340,12 @@ def validate(plans, rules, layer="wire"):
             from mongo80.terms import same_pattern
             if layer != "client" or not same_pattern(plan, maintenance.retrying()):
                 raise ValueError("invalid background compaction application")
+        if plan.name.startswith(stream_sharding.PREFIX) or any(
+                rule.startswith("shardwatch.") for s in plan.steps for rule in s.rules):
+            from mongo80.terms import same_pattern
+            expected = next((p for p in stream_sharding.histories() if p.name == plan.name), None)
+            if layer != "wire" or not same_pattern(plan, expected):
+                raise ValueError(f"invalid sharding watch in {plan.name}")
         if plan.name.startswith(routed_restart.PREFIX) or any(
                 rule.startswith("rwatch.") for s in plan.steps for rule in s.rules):
             from mongo80.terms import same_pattern
@@ -1750,7 +1764,8 @@ def validate(plans, rules, layer="wire"):
                                                 s for i in (0, 1) for s in partition_pause.observed(i) if s.pending)
                                             or step == jumbo.observe(True, wait=True)
                                             or "stream.await" in step.rules
-                                            and (plan.name.startswith(routed_restart.PREFIX) or plan in shard_streams.paired())
+                                            and (plan.name.startswith((routed_restart.PREFIX, stream_sharding.PREFIX))
+                                                 or plan in shard_streams.paired())
                                             and step.command == "getMore" and step.pending == streams.empty_batch(step.request)
                                             or "transfer.active" in step.rules
                                             or type(step) is outage.RestoreData and "outage.restore" in step.rules
@@ -2529,6 +2544,8 @@ def _suites():
     routed_restarts = list(routed_restart.histories())
     plans.extend(routed_restarts)
     routed.extend(h for h in routed_restarts if h.profile == replica.ROUTER)
+    sharding_watches = list(stream_sharding.histories())
+    plans.extend(sharding_watches)
     external_pipes_wire = list(external_pipes.histories())
     plans.extend(external_pipes_wire)
     resharding_fields_wire = list(resharding_fields.histories())
@@ -3240,6 +3257,7 @@ def _suites():
             version_phases.SUITE: version_phases_wire,
             shard_streams.SUITE: shard_streams_wire,
             routed_restart.SUITE: routed_restarts,
+            stream_sharding.SUITE: sharding_watches,
             external_pipes.SUITE: external_pipes_wire,
             resharding_fields.SUITE: resharding_fields_wire,
             shard_fields.SUITE: shard_fields_wire,

@@ -9671,6 +9671,20 @@ and 210 histories have new digests for the corrected authorities.
 No request, expected value or rule obligation changed. Run the complete
 reference selection on this freeze.
 
+**Change streams before and after sharding**
+(`22d47e5838ad38cc`, 8,192 histories, 3,692 rules, 2,091 documents).
+All 2,448 offline tests pass. The [ten new watches](interface.md#change-streams-across-a-shard-key-transition)
+pass all 571 steps on Community 8.0.38. Observe the change in document
+key on an open collection or database cursor, then replay from a
+pre-sharding token or timestamp. Check updates on both owners, boundary
+inserts and the contents of both collections on each member. With two
+routers require only the two unread events on the replacement cursor,
+with and without an earlier read there. Prior access makes no assertion
+about cache residency. Concurrent writes during the migration itself
+remain outside these histories. In separate clusters the two-router
+transaction suite passes all 250 steps and still disagrees with its
+two independent published checks. Both focused audits reconcile.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
