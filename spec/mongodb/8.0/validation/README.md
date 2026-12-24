@@ -416,6 +416,56 @@ explains. Request `w: 1` on both decisions to check lock acquisition
 before releasing it. Keep the independent timeout test. An abort
 performed after the observation period cannot satisfy that test.
 
+## Private calls and server verdicts
+
+The [audit with call counts](driver-calls.json) covers all 8,698
+histories at commit `74d9a0ca7dd73197599ecc98f99bedc280aa6a4c`,
+contract `1793430b3e5cb7b1`. All 26 MongoDB selections passed the
+2,481 offline tests. The 30 private C selections used the same
+contract and adapter. The guarded call continuations, positional
+updates and string boundaries were added after this run.
+
+| Selection | Passed / scheduled | Passed / planned MongoDB steps | Failed steps | Unchecked steps |
+|---|---:|---:|---:|---:|
+| Community 8.0.38 default | 7,736 / 7,817 | 74,382 / 74,468 | 86 | 0 |
+| Other 25 Community selections | 1,221 / 1,225 | 12,698 / 12,702 | 4 | 0 |
+| 30 private libmongoc 2.6.1 selections | 626 / 680 | See call counts below | — | — |
+
+Every MongoDB step received a verdict, with 87,080 passes and 90
+failures. Of the 13 additional failed steps since the operator audit,
+eight involve parsing dates. The Sunday week fields and a three-digit
+year each disagreed on raw and C paths. Four steps accepted a string for
+an integer backup parameter and one missed a required timeout with a prepared
+transaction. The monitoring and pool failures recurred. The disabled
+chaining check passed on this run. Public requirements independently
+matched 53/407 checks. All ten exact published examples matched.
+
+| Rule layer | All uses passed | Some uses passed | No use passed |
+|---|---:|---:|---:|
+| Wire | 25 | 2 | 0 |
+| Server | 2,427 | 79 | 96 |
+| Client | 1,050 | 29 | 32 |
+| **Total** | **3,502** | **110** | **128** |
+
+Every rule was scheduled. The 128 without a passing use comprise
+90 independent public rules, 23 deployment rules and 15 private
+C rules. Of 875 paired operator constraints, 872 passed on both
+paths. The two time zone cases and the three-digit year failed on
+each path. Positive evidence covers 456/461 manual options.
+
+Of 4,537 private C calls, 4,325 matched and 44 failed. A further
+113 followed a failed observation and were unchecked. Ten failed
+peer conversations left 55 calls without an individual verdict.
+Inspect `suites[].calls` and `suites[].failures` to distinguish an
+incorrect call from an unexpected request or a missing connection
+at the peer. Only successful complete programs earn rule credit.
+
+A [later check](../progress.md#5-release-audit) at `1d773d4fd`
+on the same contract verified 22 more calls after
+specific postconditions. The 91 remaining calls required URI handles
+that had not been constructed. All 54 program failures remained.
+Keep these results separate when reproducing the archive.
+
 ## Reading command evidence
 
 New reports include `commandEvidence`. Compare `planned` with

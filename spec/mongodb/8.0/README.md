@@ -20,9 +20,9 @@ which need an environment unavailable to the current audit. They have
 their own canonical export, evidence, rejected examples and digest.
 They contribute no live verdict or ordinary history coverage.
 
-The [operator audit](validation/README.md#operator-constraints-and-conditional-replies)
-records 81,015/81,092 MongoDB steps and 626/680 private C programs
-passing at `26542939a`. Compare the recorded digest before applying a
+The [audit with private call counts](validation/README.md#private-calls-and-server-verdicts)
+records 87,080/87,170 MongoDB steps and 626/680 private C programs
+passing at `74d9a0ca7`. Compare the recorded digest before applying a
 verdict to a later history. The report lists failures and independent
 public checks separately.
 

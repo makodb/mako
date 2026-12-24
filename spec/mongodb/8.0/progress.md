@@ -9841,6 +9841,17 @@ Separating the positions and allowing only a complete, independent
 read of the original rows on the fixed client schedules left no
 blocked or unchecked steps.
 
+**Reference run with private call attribution**
+
+The [audit](validation/README.md#private-calls-and-server-verdicts)
+is frozen at `74d9a0ca7` (`1793430b3e5cb7b1`). All 56 selections
+are accounted for. Of 87,170 MongoDB steps, 87,080 passed. There
+were no blocked, unchecked or unconfirmed steps. The 54 failed
+private programs include 44 individual call discrepancies and
+ten peer failures. The call accounting in that archive precedes
+the controlled post-failure checks in `1d773d4fd`. The positional
+and string extensions have separate focused results above.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

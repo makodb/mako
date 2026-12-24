@@ -36,6 +36,14 @@ checked. There were 77 failed steps, 54 failed private C programs and
 Of 849 paired operator constraints, 847 passed on both the raw and
 C paths. Two `$dateFromString` cases disagreed on both paths.
 
+The [call audit](validation/README.md#private-calls-and-server-verdicts)
+at `74d9a0ca7` gives a verdict for every MongoDB step. Of 87,170
+steps, 90 failed. All 3,740 rules were scheduled. Of the 4,537 private
+C calls, 44 failed individually. Ten additional programs failed
+their peer requirements. The separate check at `1d773d4fd` leaves
+91 calls blocked by missing inputs and 55 without an individual
+verdict in the ten peer failures. See the report for the frozen counts.
+
 ## Evidence and decisions
 
 Use the pinned 8.0 manual, driver specifications and public C driver

@@ -165,6 +165,12 @@ reconciles the 56 selections at `26542939a`. Of 849 paired constraints,
 `$dateFromString` disagreements and the expression use of
 `$vectorSearch` visible when extending the catalogue.
 
+The [call audit](../../spec/mongodb/8.0/validation/README.md#private-calls-and-server-verdicts)
+reconciles 87,170 MongoDB steps and 4,537 private libmongoc calls
+at `74d9a0ca7`. Keep the 90 failed steps, 54 failed programs and
+354 failed independent public checks distinct. Reproduce the call
+continuations from `1d773d4fd` before using those counts.
+
 The [reply conditions](../../spec/mongodb/8.0/README.md#reply-conditions)
 link optional fields and omissions to specific rules. Reconcile the
 confirmed field observations in each new audit. For a missing field
