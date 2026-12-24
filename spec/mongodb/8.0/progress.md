@@ -10768,6 +10768,15 @@ on the same parent committed with the higher number. The surviving
 branch passed offline checks only. The first run remains at
 `857c5b5f6b`.
 
+**Administrative selector types**
+(`81f154d367eac22b`, 11,302 histories, 4,158 rules, 2,154 documents).
+MongoDB matched 112/112 steps across 21 histories. The raw and
+C commands cover parameter filtering, unchanged 8.0 version,
+strict metadata errors, limits and settings inventory. The
+initial offline run flagged six new optional reply positions.
+After verifying and registering exactly those positions, 2,838
+offline tests passed. All six dataSize replies included estimate.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

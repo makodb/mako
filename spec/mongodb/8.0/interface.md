@@ -9751,6 +9751,26 @@ put a requested collation in `opts` of
 `mongoc_collection_read_command_with_opts`. Require the same document
 on the started command and its absence for an inherited comparison.
 
+#### Administrative field types
+
+The [administrative controls](mongo80/declared_administration.py)
+compare typed and malformed requests on the wire and through
+the C database command.
+
+* Check parameter details, startup and runtime selection and
+  visibility of named cluster parameters for diagnostics.
+* Confirm only the already active 8.0 version on a private
+  standalone. Check the version before, between and after the
+  malformed and typed commands.
+* Compare a malformed API version with a valid strict report
+  containing a text index error and a clean non-strict report.
+* Apply object and byte limits to three BSON records from the
+  local and admin databases. Include the first record that
+  exceeds a strict limit. Verify the full range and sorted data.
+* Reject a malformed settings object. Require empty inventory,
+  apply the typed setting, bind its hash and verify the inventory,
+  removal and reads on a private replica.
+
 #### Bulk and legacy write types
 
 The [write controls](mongo80/declared_writes.py) use two documents,

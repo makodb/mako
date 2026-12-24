@@ -111,7 +111,7 @@ class MatrixTests(unittest.TestCase):
         release = self.report["declarations"]
         self.assertEqual(release["replyScope"], {
             "paths": {"conditional": 25, "mixed": 4, "excluded": 64, "forbidden": 27}, "rules": 21,
-            "conditionalChecks": {"command": 114, "generic": 5, "manual": 16}})
+            "conditionalChecks": {"command": 120, "generic": 5, "manual": 16}})
         fields = self.report["fields"]
         find = {r["path"]: r for r in fields["find"]["release"]["replies"]}
         self.assertEqual(find["cursors"]["scope"]["rule"], "cursor.ordinary")

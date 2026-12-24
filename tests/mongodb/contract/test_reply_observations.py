@@ -52,7 +52,12 @@ class OptionalReplies(unittest.TestCase):
         plans = suites["reply-conditions"] + suites["member-discovery"]
         self.assertEqual({p.name for p in plans}, set(expected))
         self.assertTrue(all(expected[p.name] is p for p in plans))
-        self.assertEqual(sum(len(observations.selected(s)) for p in plans for s in p.steps), 135)
+        self.assertEqual(sum(len(observations.selected(s)) for p in plans for s in p.steps), 141)
+        for label in ("maxSize", "maxObjects"):
+            sizes = expected["typed_admin_" + label]
+            self.assertEqual([(i, observations.selected(s)) for i, s in enumerate(sizes.steps, 1)
+                              if observations.selected(s)],
+                             [(i, ("estimate",)) for i in (3, 5, 6)])
 
     def test_probe_disconnections_remain_steps_without_optional_reply_credit(self):
         rows = [(plan.name, i, step) for plan in fail_points.histories()

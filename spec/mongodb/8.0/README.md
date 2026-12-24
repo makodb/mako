@@ -38,6 +38,8 @@ for offline checks of the same revision boundaries. The
 checks two-router refresh, config and data shard addressing and
 the raw and C driver rejection cases.
 
+Use `--suite declaration-administration` for [parameter selectors and administration types](interface.md#administrative-field-types).
+
 Use `--suite declaration-writes` for [bulk arrays and legacy write fields](interface.md#bulk-and-legacy-write-types).
 
 Use `--suite declaration-transactions` for [transaction start and recovery token types](interface.md#transaction-field-types).
