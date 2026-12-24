@@ -1280,7 +1280,9 @@ for forwarding definitions to a scripted management peer.
 
 Use `--suite buckets` for [interval partitions](interface.md#interval-partitions),
 including uneven cuts, repeated keys, array ordering, typed endpoints
-and input order in automatic bucket accumulators.
+and input order in automatic bucket accumulators. It also exercises
+all 13 [preferred series](interface.md#preferred-numbers). Run
+`--suite operator-constraints` for invalid grouping values.
 Use `--suite binary` for [binary conversion](interface.md#binary-conversions)
 with generic, UUID and user-defined bytes. Use `--suite operator-constraints`
 for paired raw and C checks on malformed text, fixed sizes, restricted

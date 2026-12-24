@@ -34,7 +34,7 @@ class BucketTests(unittest.TestCase):
                              (cases.fixed([0, 20]), "unmatched"), (cases.auto(0), "positive")):
             with self.assertRaisesRegex(InvalidBucket, reason):
                 pipeline(cases.samples(), [spec], set())
-        for spec in (cases.auto(2, granularity="R20"), cases.auto(Long(1))):
+        for spec in (cases.auto(2, granularity="unknown"), cases.auto(Long(2**31))):
             with self.assertRaises(Unsupported):
                 pipeline(cases.samples(), [spec], set())
 

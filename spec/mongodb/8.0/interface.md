@@ -6855,13 +6855,49 @@ toward the width and contribute no value to `$push`. Use an
 explicit sort for the ordered variant. Check price endpoints as
 exact Decimal128 values.
 
-For the manual's zero through 99 example use the published series
-edges and calculate membership and counts. Match the output as an
-unordered collection of intervals. The automatic partition is
-terminal. General granularity rounding, spill and resource limits
-remain open.
+For the manual's zero through 99 example calculate all four sets of
+preferred edges, memberships and counts. Match the output as an
+unordered collection of intervals.
 The driver histories use both accepted pipeline containers and
 continue an explicitly sorted fixed partition across cursor batches.
+
+#### Preferred numbers
+
+With `granularity`, use the [series model](mongo80/granularity.py).
+The [manual](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bucketAuto/#granularity)
+names the preferred series and gives their scaling. Interpret them
+as nominal [Renard values](https://en.wikipedia.org/wiki/Renard_series#R10,_R20,_R40,_and_R80_series)
+and [E values](https://en.wikipedia.org/wiki/E_series_of_preferred_numbers#E192_subsets).
+Use integer hundredths over one decade. For E48, E96 and E192
+compare exact integer powers to round the roots to three digits,
+with the E192 nominal exception at 9.20. Use every second or fourth
+member for the coarser series. The 1-2-5 sequence repeats by decades.
+
+* Take the strict predecessor of the least positive first key.
+  At each provisional maximum take the strict successor, wrapping
+  into the next decade when necessary. Absorb every remaining key
+  strictly below it. Start the next interval at that shared edge.
+  The [release membership cases](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/pipeline/document_source_bucket_auto_test.cpp#L750-L832)
+  include an interval that absorbs all remaining input.
+* Keep zero as the initial minimum. After a group of only zeros
+  use the predecessor of the next positive key, or zero on
+  exhaustion. Positive infinity remains infinite in the decimal
+  series. Verify [one, many and all infinite keys](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/pipeline/document_source_bucket_auto_test.cpp#L834-L919).
+* For the decimal series restrict finite positive grouping keys to
+  binary64 or integer values from 10⁻⁵ to 10⁸. Accept the nominal
+  result rounded once or the [scaled binary product](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/pipeline/granularity_rounder_preferred_numbers_test.cpp#L105-L120).
+  Use the release's single [R80 near-zero example](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/sources/bucketauto/granularity_near_zero.js#L6-L19)
+  separately. It also exercises an int64 count in the int32 range.
+* For powers of two calculate adjacent binary exponents from the
+  exact ratio. Check the [BSON width transitions](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/pipeline/granularity_rounder_powers_of_two_test.cpp#L62-L135)
+  at 2³¹ and 2⁶³. Overflow to [positive infinity](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/sources/bucketauto/bucket_auto_pow2_inf.js#L8-L25)
+  in the grouping expression fails with 11785400.
+* Check [40258, 40259 and 40260](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/pipeline/document_source_bucket_auto_test.cpp#L922-L958)
+  for text, NaN and negative keys respectively. Pair each failure
+  with a valid neighboring aggregate and a read of the original input.
+
+The automatic partition is terminal. Decimal128 preferred edges,
+other extreme exponents, spill and memory limits remain open.
 
 ### Array expansion and facets
 

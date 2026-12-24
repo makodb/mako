@@ -10215,6 +10215,23 @@ manual's reference to sorting, ranking arrays by their minimum
 elements, differed twice. Two independent scripting comparisons
 also differed. All four histories retained their final read checks.
 
+**Preferred series and automatic boundaries**
+(`50716d7e110ee209`, 9,778 histories, 3,944 rules and 2,132 documents).
+
+Calculate all 13 series. Check the nominal preferred values, wrapping
+across decades, absorption below a new boundary, zeros, infinities,
+binary width changes, int64 counts and one published subnormal case.
+The four manual examples now use the same computation as new inputs.
+
+All 2,640 offline tests passed. MongoDB matched 346/366 bucket steps.
+Ten requests each differed on the wire and C paths, involving R40,
+R80, E6, E12, E24 and E192. The two alternate array probes also
+differed. Every step was checked. All four new error pairs passed
+on both paths with exact command codes. The operator selection
+matched 9,346/9,352 steps. Six prior date steps and four independent
+comparisons differed there. The release tests for preferred numbers
+describe adjacent members but do not enumerate every nominal value.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

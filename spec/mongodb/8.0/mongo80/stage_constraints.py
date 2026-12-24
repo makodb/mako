@@ -193,6 +193,9 @@ def zero_skip(*, driver):
 
 
 def cases(*, driver):
+    from .bucket_cases import preferred_trials
+
+    yield from preferred_trials(driver=driver)
     for family in (transformation, ordering, buckets, grouped):
         for name, label, valid, invalid, rule, code in family():
             rows, prefix = [ROW], []

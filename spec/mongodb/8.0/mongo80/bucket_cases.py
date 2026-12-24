@@ -1,9 +1,12 @@
 """Partition endpoint, cardinality, accumulator and failure witnesses."""
 
+from math import inf, nan
+
 from .aggregate_cases import compared_projection, published, run
 from .buckets import PREFERRED, partition
 from .client import Client
 from .decimal128 import parse
+from .granularity import BINARY, SERIES
 from .terms import Bag, Long
 
 
@@ -42,7 +45,50 @@ def artwork():
             for i, (price, y) in enumerate(zip(prices, years, strict=True), 1)]
 
 
+def preferred_sets():
+    for name in (*SERIES, BINARY):
+        # Use interior values to distinguish the nominal series without
+        # tying a cut to the binary approximation of a decimal number.
+        keys = (1.376, 0.247, 0.291, 0.997, 4.18, 2.627, 1.787, 1.239, 9.191, 9.196, 7.875, 8.29)
+        yield "preferred_" + name.replace("-", "_"), records(*keys), [
+            [auto(4, granularity=name)], [auto(7, granularity=name)]]
+    for label, n, data in (("first", 2, (24, 15, 30, 50, 1)),
+                           ("remaining", 5, (24, 15, 30, 9, 3, 7, 101)),
+                           ("absorb", 2, (0, 5, 10, 15, 30)),
+                           ("all", 2, (0, 5, 10, 14, 15)),
+                           ("equal", 2, (0, 5, 10, 16, 30)),
+                           ("zero", 2, (0, 0, 0, 0)),
+                           ("zeros", 2, (0, 0, 0, 1)),
+                           ("infinity", 2, (inf, inf, inf, inf)),
+                           ("most_infinite", 2, (1, inf, inf, inf)),
+                           ("one_infinite", 2, (1, 1, 1, inf))):
+        yield "renard_" + label, records(*data), [[auto(n, granularity="R5")]]
+    yield "renard_tiny", records(2.0**-1074), [[auto(Long(8), granularity="R80")]]
+    yield "preferred_binary_edges", records(0, 0, 1, 1, 2, 4, 8, 16), [
+        [auto(Long(4), granularity=BINARY)], [auto(6, granularity=BINARY)]]
+    for label, key in (("int", 2**30), ("long", Long(2**31)),
+                       ("carry", Long(2**62 + 1)), ("double", 2.0**63)):
+        yield "powers_" + label, records(key), [[auto(1, granularity=BINARY)]]
+    yield "preferred_order", records(9, 0, 3, 5, 2, 1, 6, 4, 8), [
+        [{"$sort": {"_id": -1}}, auto(3, granularity="1-2-5", output={"ids": {"$push": "$_id"}})]]
+
+
+def preferred_trials(*, driver):
+    from .operator_trials import Subject, calculated
+
+    for label, bad, rule in (("text", "text", "numeric"), ("negative", -1, "negative"), ("nan", nan, "nan")):
+        rows = [{"_id": i, "valid": v, "v": v if i != 1 else bad} for i, v in enumerate((0, 2, 1, 1))]
+        target = Subject("pipeline", "$bucketAuto", "series_" + label)
+        yield calculated(target, rows, [auto(2, "$valid", granularity="R5")], [auto(2, granularity="R5")],
+                         "bucket." + rule, driver=driver)
+    target = Subject("pipeline", "$bucketAuto", "series_infinite")
+    control = auto(2, {"$add": [1.0, 1.0]}, granularity=BINARY)
+    invalid = auto(2, {"$add": [1e308, 1e308]}, granularity=BINARY)
+    yield calculated(target, records(1), [control], [invalid], "bucket.binary_infinite", driver=driver)
+
+
 def automatic_sets():
+    yield from preferred_sets()
     yield "auto_width", records(2, 4, 1, 7, 0, 5, 3, 6), [
         [auto(3)], [auto(3, {"$add": ["$v", 1]})], [auto(5)], [auto(6)]]
     yield "auto_remainder", records(*reversed(range(7))), [[auto(3)], [auto(5)], [auto(2)]]

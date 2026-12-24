@@ -69,8 +69,8 @@ class ConstraintTests(unittest.TestCase):
         self.assertEqual(summary["roles"]["projection"], {"cases": 12, "commandErrors": 12, "passedRaw": 12,
                                                            "passedC": 12, "passedBoth": 12, "forms": 3, "complete": 3})
         self.assertEqual(summary["rootPlacement"], ["$eq", "$exists", "$gt", "$gte", "$lt", "$lte", "$ne", "$not"])
-        self.assertEqual(summary["roles"]["pipeline"], {"cases": 203, "commandErrors": 202, "itemErrors": 1,
-                                                       "passedRaw": 203, "passedC": 203, "passedBoth": 203,
+        self.assertEqual(summary["roles"]["pipeline"], {"cases": 207, "commandErrors": 206, "itemErrors": 1,
+                                                       "passedRaw": 207, "passedC": 207, "passedBoth": 207,
                                                        "forms": 47, "complete": 47})
         self.assertEqual(summary["withoutPair"], ["expression $vectorSearch"])
         self.assertEqual(summary["incomplete"], [])

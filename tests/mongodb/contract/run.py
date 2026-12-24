@@ -254,6 +254,16 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
         # read. Its socket and member identity belong to the primary.
         return index == len(plan.steps) - 1 and sync_observation(plan, index)
     step = plan.steps[index - 1]
+    base = plan.name.removeprefix("aggregate-").removeprefix("driver-")
+    if base.startswith(("preferred_", "renard_", "powers_")):
+        from mongo80 import bucket_cases
+        # Only these complete, read-only partitions have an independent
+        # suffix of aggregates and a source read. Rebuild the frozen plan.
+        client = type(plan) is ClientHistory
+        if step.command != "aggregate" or base not in {n for n, _, _ in bucket_cases.preferred_sets()}:
+            return False
+        candidates = stable_client.ordinary(bucket_cases.clients()) if client else bucket_cases.histories()
+        return any(p.name == plan.name and same_pattern(p, plan) for p in candidates)
     if plan.name in ("aggregate-auto_array_order", "driver-auto_array_order"):
         from mongo80 import bucket_cases
         original = bucket_cases.array_comparison(driver=type(plan) is ClientHistory)
