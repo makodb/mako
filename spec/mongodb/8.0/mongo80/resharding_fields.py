@@ -3,6 +3,8 @@
 from dataclasses import replace
 
 from . import placement, redistribution as reshape, refinement, replica, routing, sessions, shard_fields as guard
+from .declared_catalog import rejected
+from .histories import read_all
 from .routing import SHARD, WIRE, admin
 from .terms import Binary, Bind, BsonLimit, Kind, OrderedDocument, Ref, Step, fail, ok, require, same_pattern
 
@@ -60,6 +62,27 @@ def clone_ready(ns):
                 pending=placement.cursor([], table))
 
 
+TYPES = {
+    "interval": ("collectionUUID", "reshardingUUID", "shardDistribution", "shardDistribution[].min",
+                 "shardDistribution[].max", "shardDistribution[].shard"),
+    "zone": ("zones[].zone", "zones[].min", "zones[].max"),
+    "preset": ("_presetReshardedChunks", "_presetReshardedChunks[].min", "_presetReshardedChunks[].max",
+               "_presetReshardedChunks[].recipientShardId"),
+}
+
+
+def check_before_replacement(p, mode, control):
+    # No background dispatch or commit is permitted for a malformed
+    # declaration. Check the original key, collection and data each time.
+    for path in TYPES.get(mode, ()):
+        step = rejected(control, path, "declaration.reshard_" + mode)
+        p.m.steps.append(step)
+        guard.inspect(p)
+        p.indexes()
+        p.distribution()
+        read_all(p.m)
+
+
 def submit(mode):
     interval = mode in ("interval", "clone")
     require(interval or mode in ("implicit", "zone", "preset"), "one recipient map")
@@ -79,13 +102,14 @@ def submit(mode):
     if interval:
         body["reshardingUUID"] = CLONE_ID if mode == "clone" else sessions.UNUSED
     command = {**body, "collectionUUID": guard.CURRENT}
+    result = admin("layout.control" if mode == "preset" else "layout.replace", command, ok())
+    check_before_replacement(p, mode, result)
     start = len(steps)
     steps.append(reshape.observe(p.ns, reshape.NEW))
     p.insert((4, 15))
     if mode == "clone":
         steps.append(clone_ready(p.ns))
     steps.append(admin("reshape.commit", {"commitReshardCollection": p.ns}, ok()))
-    result = admin("layout.control" if mode == "preset" else "layout.replace", command, ok())
     steps.append(replace(result, start_before=len(steps) - start))
     reshape.publish(p, reshape.NEW)
     guard.list_id(p, p.c, Bind(NEXT.name, NEXT.kind, fresh=True))

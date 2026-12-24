@@ -10803,6 +10803,14 @@ the typed namespace as a positive. The UUID, ordered key, indexes,
 records and single-shard hashed layout checks passed. The offline
 suite passed 2,849 tests.
 
+**Resharding declaration types**
+(`250e4a573a622e83`, 11,323 histories, 4,172 rules, 2,154 documents).
+All 378 ordinary and 50 preset steps matched MongoDB across 30
+and two histories respectively. The 13 added type checks cover
+six distribution fields, three zone fields and four preset fields.
+Keep the preset controls on the isolated test-command profile.
+The offline suite passed 2,851 tests.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

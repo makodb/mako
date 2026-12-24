@@ -9751,6 +9751,23 @@ put a requested collation in `opts` of
 `mongoc_collection_read_command_with_opts`. Require the same document
 on the started command and its absence for an inherited comparison.
 
+#### Resharding field types
+
+The [layout histories](mongo80/resharding_fields.py) check thirteen
+fields before starting a replacement. Use the same complete
+request for all controls of a layout. For an interval, check
+the collection and operation identifiers, range array, boundaries
+and destination shard. For a registered zone, check its name
+and boundaries. On the dedicated test-command profile check the
+preset array, recipient identifier and both boundaries.
+
+After every malformed request verify the old collection and
+key in the routing catalog, the UUID in listCollections, the index
+set, ownership and all records. Only the typed command may overlap
+the observation, intervening write and commit. Check the new UUID,
+ordered shard key, chunk map and applicable zone afterward. Keep
+the repeated operation identifier separate from the collection UUID.
+
 #### Placement field types
 
 The [placement histories](mongo80/declared_placement.py) bind the
