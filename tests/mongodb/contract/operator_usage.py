@@ -259,15 +259,20 @@ def constraint_evidence(samples, forms):
     """Credit the named operand only after its full control, rejection and readback."""
     pairs = defaultdict(dict)
     for name, records in samples.items():
+        before = [item.command for _, item, _ in records[:-3]]
+        watch = [item.command for _, item, _ in records[:-2]] == ["insert", "aggregate", "killCursors"]
         if ([row[0] for row in records] != list(range(1, len(records) + 1))
-                or [item.command for _, item, _ in records[:-3]] not in (["insert"], ["insert", "createIndexes"])):
+                or not watch and before not in (["insert"], ["insert", "createIndexes"])):
             raise ValueError("operator constraint needs consecutive setup, control, rejection and readback")
-        (_, control, _), (_, failed, _) = records[-3:-1]
+        control = records[1 if watch else -3][1]
+        failed = records[-2][1]
         client = type(failed) is operator_trials.RejectedCall
         if not client and type(failed) is not operator_trials.Rejection:
             raise ValueError("missing operator rejection")
         target = failed.subject
         key = target.role, target.operator
+        if watch != (key in (("pipeline", "$changeStream"), ("pipeline", "$changeStreamSplitLargeEvent"))):
+            raise ValueError("stream constraint requires closing the live control")
         if name != ("driver-" if client else "") + target.name or key not in forms:
             raise ValueError("unknown operator constraint")
         for item in (control, failed):

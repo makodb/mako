@@ -5868,6 +5868,21 @@ on each path. On the router require an empty distribution for the
 fresh unsharded namespace. Empty controls apply to those selectors
 only. Other sessions, settings or operations may exist.
 
+The [change stream cases](mongo80/stream_constraints.py) open a
+collection watch with a zero initial batch on a replica set. Bind the
+live 64-bit handle, opaque post-batch token and operation timestamp
+separately. On the C path encode one call at a time after its required
+handles have been checked. Close that handle before the rejection and require it in
+the killed list alone. A missing or failed close prevents credit.
+For a non-document argument the [command tests](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/change_streams/change_stream.js#L20-L30)
+allow 6188500 or 50808. The [parser test](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/pipeline/document_source_change_stream_test.cpp#L463-L484)
+names only the latter. Neither alternative applies to an unknown field.
+Use the same token for both resume options when checking their
+[mutual exclusion](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/pipeline/document_source_change_stream_test.cpp#L519-L599).
+Check each one against the bound operation time as well. For the
+[split stage](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/change_streams/split_large_event.js#L9-L48)
+distinguish use outside a stream from repetition and nonfinal placement.
+
 ### Window functions
 
 [`$setWindowFields`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/setWindowFields/)

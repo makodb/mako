@@ -1,9 +1,12 @@
 from dataclasses import replace
 import unittest
+from unittest.mock import patch
 
+import bsoncodec
 import contract
+import driver
 from mongo80 import operator_trials as trials
-from mongo80.terms import Long, Millis, Unsupported, Violation, check
+from mongo80.terms import Long, Millis, Timestamp, Unsupported, Violation, check, resolve
 import operator_usage
 import run
 
@@ -30,7 +33,10 @@ class ConstraintTests(unittest.TestCase):
             peer = self.driver[key]
             self.assertEqual(raw.profile, peer.profile)
             self.assertEqual([s.command for s in raw.steps], [s.command for s in peer.steps])
-            self.assertIn([s.command for s in raw.steps[:-3]], [["insert"], ["insert", "createIndexes"]])
+            if raw.steps[-3].command == "killCursors":
+                self.assertEqual([s.command for s in raw.steps[:-2]], ["insert", "aggregate", "killCursors"])
+            else:
+                self.assertIn([s.command for s in raw.steps[:-3]], [["insert"], ["insert", "createIndexes"]])
             self.assertEqual(raw.steps[-2].subject, peer.steps[-2].subject)
             self.assertEqual(raw.steps[-2].subject.name, key)
             first_raw, first_peer = raw.steps[0].request, peer.steps[0].request
@@ -59,8 +65,8 @@ class ConstraintTests(unittest.TestCase):
         self.assertEqual(summary["roles"]["projection"], {"cases": 12, "commandErrors": 12, "passedRaw": 12,
                                                            "passedC": 12, "passedBoth": 12, "forms": 3, "complete": 3})
         self.assertEqual(summary["rootPlacement"], ["$eq", "$exists", "$gt", "$gte", "$lt", "$lte", "$ne", "$not"])
-        self.assertEqual(summary["roles"]["pipeline"], {"cases": 142, "commandErrors": 142, "passedRaw": 142,
-                                                         "passedC": 142, "passedBoth": 142, "forms": 40, "complete": 40})
+        self.assertEqual(summary["roles"]["pipeline"], {"cases": 159, "commandErrors": 159, "passedRaw": 159,
+                                                         "passedC": 159, "passedBoth": 159, "forms": 42, "complete": 42})
         self.assertEqual(summary["incomplete"], [])
 
     def test_standalone_statistics_have_no_shard_and_a_bson_clock(self):
@@ -92,6 +98,89 @@ class ConstraintTests(unittest.TestCase):
         check(batch, [row], {})
         for wrong in ([], [row, row], [{**row, "active": False}], [{**row, "command": {"comment": other}}]):
             self.assertRaises(Violation, check, batch, wrong, {})
+
+    def test_live_watch_encodes_each_call_after_binding_and_refuses_a_substitute_plan(self):
+        _, plan = self.pair("pipeline_changeStream_resumeAfter_startAtOperationTime")
+        env = {}
+        with patch.object(driver, "_live_calls", side_effect=lambda binary, uri, p, send: send):
+            send = driver.live_watch_constraint(None, 22051, plan, env)
+            self.assertEqual(bsoncodec.decode(send(1)), plan.steps[1].request)
+            self.assertRaises(Violation, send, 2)
+            self.assertRaises(Violation, send, 3)
+            cmd = plan.steps[1].request["command"]
+            token, time, handle = {"t": 2}, Timestamp(9 << 32), Long(792)
+            batch = {"id": handle, "ns": "contract." + cmd["aggregate"], "firstBatch": [],
+                     "postBatchResumeToken": token}
+            opening = {"ok": 1, "cursor": batch, "operationTime": time}
+            check(plan.steps[1].expect.fields["reply"], opening, env)
+            self.assertEqual(bsoncodec.decode(send(2))["command"]["cursors"], [handle])
+            args = bsoncodec.decode(send(3))["command"]["pipeline"][0]["$changeStream"]
+            self.assertEqual(args, {"resumeAfter": token, "startAtOperationTime": time})
+            env["streamID"] = Long(0)
+            self.assertRaises(Violation, send, 2)
+            for changed in (replace(plan, profile="standalone"), replace(plan, steps=plan.steps[:-1])):
+                with self.assertRaisesRegex(ValueError, "registered change stream"):
+                    driver.live_watch_constraint(None, 22051, changed, {})
+
+    def test_watch_literal_errors_are_scoped_to_the_command_argument(self):
+        for condition in ("integer", "string", "array", "boolean", "unknown"):
+            raw, peer = self.pair("pipeline_changeStream_" + condition)
+            expected = (40415,) if condition == "unknown" else (6188500, 50808)
+            for code in (40415, 6188500, 50808, 14, 1):
+                response = {"ok": 0, "code": code, "errmsg": "argument"}
+                pattern = raw.steps[-2].expect
+                driver_pattern = peer.steps[-2].expect.fields["reply"]
+                for matcher in (pattern, driver_pattern):
+                    if code in expected:
+                        check(matcher, response, {})
+                    else:
+                        self.assertRaises(Violation, check, matcher, response, {})
+
+    def test_stream_uses_its_live_handle_and_own_token(self):
+        raw, client = self.pair("pipeline_changeStream_startAfter_startAtOperationTime")
+        mark, time, handle = {"v": "opaque"}, Timestamp(1 << 32), Long(2**48)
+        for plan in (raw, client):
+            def request(index, env):
+                body = resolve(plan.steps[index].request, env)
+                return body["command"] if plan is client else body
+
+            def reply(index):
+                pattern = plan.steps[index].expect
+                return pattern.fields["reply"] if plan is client else pattern
+
+            control = request(1, {})
+            batch = {"ns": "contract." + control["aggregate"], "firstBatch": [], "id": handle,
+                     "postBatchResumeToken": mark}
+            result = {"ok": 1.0, "operationTime": time, "cursor": batch}
+            env = {}
+            check(reply(1), result, env)
+            self.assertEqual(request(2, env)["cursors"], [handle])
+            killed = {"ok": 1, "cursorsKilled": [handle], "cursorsAlive": [],
+                      "cursorsNotFound": [], "cursorsUnknown": []}
+            check(reply(2), killed, env)
+            for wrong in ({"cursorsKilled": []}, {"cursorsKilled": [Long(4)]}, {"cursorsAlive": [handle]}):
+                self.assertRaises(Violation, check, reply(2), {**killed, **wrong}, env)
+            options = request(3, env)["pipeline"][0]["$changeStream"]
+            self.assertEqual(options, {"startAfter": mark, "startAtOperationTime": time})
+            for bad in ({"id": Long(0)}, {"id": 1}, {"postBatchResumeToken": {}}, {"firstBatch": [{}]}):
+                bindings = {}
+                self.assertRaises(Violation, check, reply(1), {**result, "cursor": {**batch, **bad}}, bindings)
+                self.assertEqual(bindings, {})
+            self.assertFalse(run.independent_tail(plan, 3))
+            self.assertTrue(run.independent_tail(plan, 4))
+            stats = operator_usage.audit(entries([raw, client], (plan.name, 3)))["constraints"]
+            self.assertEqual(stats["withoutPass"], ["pipeline $changeStream"])
+
+    def test_split_requires_watch_cleanup_and_placement_code(self):
+        for condition, code in (("last", 7182802), ("ordinary", 20), ("repeated", 7182802)):
+            raw, peer = self.pair("pipeline_changeStreamSplitLargeEvent_" + condition)
+            self.assertEqual(raw.steps[-2].expect.fields["code"], code)
+            self.assertEqual(peer.steps[-2].expect.fields["error"].fields["code"], code)
+            for plan in (raw, peer):
+                truncated = replace(plan, steps=(*plan.steps[:2], *plan.steps[3:]))
+                pair = [truncated, raw if plan is peer else peer]
+                with self.assertRaisesRegex(ValueError, "closing the live control"):
+                    operator_usage.audit(entries(pair))
 
     def test_primary_preferred_is_emitted_only_for_a_direct_member(self):
         for case in ("listSessions_user", "currentOp_position", "shardedDataDistribution_database"):

@@ -455,6 +455,19 @@ def execute(target, plans, deployment, report, adapter):
                     report["recoveryCounts"].append(counts)
                 passed.update(step.rules)
                 report["passedSteps"] += 1
+            elif type(plan) is ClientHistory and plan.name.startswith("driver-constraint_pipeline_changeStream"):
+                native = adapter.driver if isinstance(adapter, Adapters) else adapter
+                with driver.live_watch_constraint(native, deployment.port, plan, env) as advance:
+                    for index, step in enumerate(plan.steps, 1):
+                        actual = advance()
+                        try:
+                            check_public_result(plan, index, step, actual, env, report, passed)
+                        except Violation as error:
+                            if not independent_tail(plan, index):
+                                raise
+                            record_failure(target, failures, plan, index, step, error, continued=True)
+                            continue
+                        report["passedSteps"] += 1
             elif type(plan) is queryable.Program:
                 native = adapter.driver if isinstance(adapter, Adapters) else adapter
                 with driver.live_encryption(native, deployment.port, plan, env) as advance:

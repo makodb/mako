@@ -858,11 +858,25 @@ def live_cursor(binary, port, plan):
     return _live_calls(binary, uri, plan, requests.__getitem__)
 
 
+def live_watch_constraint(binary, port, plan, bindings):
+    """Delay each C call until the preceding reply has passed and bound its handles."""
+    from mongo80 import operator_trials, stable_client, stream_constraints
+    from mongo80.terms import same_pattern
+    watches = (operator_trials.monitored(p) for p in stream_constraints.cases(driver=True))
+    if not any(same_pattern(plan, p) for p in stable_client.ordinary(watches)):
+        raise ValueError("a registered change stream constraint is required")
+    return _bound_calls(binary, port, plan, bindings)
+
+
 def live_encryption(binary, port, plan, bindings):
     """Resolve only values already bound by a successful call in this history."""
-    from mongo80.terms import resolve
     if type(plan) is not queryable.Program:
         raise ValueError("a registered QE program is required")
+    return _bound_calls(binary, port, plan, bindings)
+
+
+def _bound_calls(binary, port, plan, bindings):
+    from mongo80.terms import resolve
     uri = connection_string(port, plan, None)
 
     def request(index):

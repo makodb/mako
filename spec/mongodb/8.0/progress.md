@@ -9512,6 +9512,30 @@ passed 6,354 of 6,360 steps, with just the known timezone and skip
 differences. This includes 244 new steps for commands and topology
 initialization. No step was left unchecked.
 
+**Complete run through the query and projection cases**
+(`cf76ea4dc01be20e` at `992b22cc8`). All 7,759 histories and
+3,608 rules had scheduled sites in 56 selections. MongoDB 8.0.38
+passed 78,691 of 78,770 steps with no blocked, unchecked or unconfirmed
+step. Private libmongoc programs passed 626 of 680. The independent
+public checks matched 53 of 398 and all ten published examples matched.
+Of the rules, 3,383 passed everywhere, 107 in part and 118 nowhere.
+Relative to `7969aa86b259be9f`, four new duplicate-timezone mismatches
+and two first-attempt C autoCompact failures appeared. The disabled
+chaining check passed this time. One more independent lock queue check
+matched. Retain the earlier contrary observations.
+
+**Stream controls and cursor cleanup**
+(`3bf708ee57d50e27`, 8,077 histories, 3,650 rules, 2,078 documents).
+All 2,422 offline tests passed. The first run exposed a C harness
+that encoded the close before the control returned. The corrected
+runner validates and binds each reply before encoding a dependent
+call. The command tests authorize either 6188500 or 50808 for a
+non-document argument. The parser unit test alone was too narrow.
+All 17 paired stream cases then passed on raw BSON and libmongoc.
+All 170 additional steps ran, including the handle checks and final
+reads. The operator suite passed 6,524 of 6,530 steps. The timezone
+and skip discrepancies remain.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
