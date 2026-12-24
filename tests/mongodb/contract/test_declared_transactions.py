@@ -14,7 +14,7 @@ import release_inputs
 class TransactionDeclarations(unittest.TestCase):
     def test_single_start_field_and_original_commit(self):
         plans = list(cases.histories())
-        self.assertEqual(len(plans), len(cases.START) + 4 * len(cases.TOKEN))
+        self.assertEqual(len(plans), len(cases.START) + 6 * len(cases.TOKEN))
         for path, plan in zip(cases.START, plans[:8], strict=True):
             start, _, bad, empty, valid, finish, read, end = plan.steps
             self.assertTrue(same_pattern(start, child.start()) and same_pattern(end, child.end()))
@@ -84,6 +84,26 @@ class TransactionDeclarations(unittest.TestCase):
             with self.assertRaises(ValueError):
                 observations.summarize(bad, sites)
         self.assertEqual(observations.summarize(rows[:1], sites[:1])["decisions"], {})
+
+    def test_typed_replay_distinguishes_a_parse_error_from_a_second_abort(self):
+        from option_evidence import only_change
+        for path in cases.TOKEN:
+            for action in ("commit", "abort"):
+                plan = cases.after_finish(path, action)
+                _, _, insert, finish, first, bad, second, again, last, _ = plan.steps
+                self.assertTrue(only_change(bad.request, finish.request, path))
+                self.assertEqual(finish.request["recoveryToken"], insert.expect.fields["recoveryToken"])
+                self.assertTrue(same_pattern(finish.request, again.request))
+                for read in (first, second, last):
+                    self.assertTrue(same_pattern(read, child.read(plan.name, action == "commit")))
+                mismatch = {"ok": 0, "code": 14, "errmsg": "type"}
+                missing = {"ok": 0, "code": 251, "errmsg": "finished"}
+                check(bad.expect, mismatch, {})
+                with self.assertRaises(Violation):
+                    check(bad.expect, missing, {})
+                check(again.expect, {"ok": 1} if action == "commit" else missing, {})
+                with self.assertRaises(Violation):
+                    check(again.expect, mismatch, {})
 
     def test_reject_unrelated_member_or_missing_postcondition(self):
         plan = cases.history(cases.TOKEN[0], "commit")

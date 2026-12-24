@@ -10184,6 +10184,23 @@ visibility again when reading a validation report. Keep the
 initial unconditional prediction at revision `857c5b5f6b`
 as a separate result.
 
+Use [finished transactions](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/txns/finished_transaction_error_handling.js#L55-L128)
+to check the difference between decoding an argument and looking
+up the prior decision. A successful initial commit makes one write
+visible and a successful abort leaves no write. Substitute generic
+binary for the token or its shard identifier. In the [prepared
+case](mongo80/prepared.py), commit using the saved timestamp and
+replace it with the integer five on replay. The [request declarations](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/commands/txn_cmds.idl#L115-L144)
+predict TypeMismatch if parsing precedes decision lookup. Test
+that ordering explicitly. The source examples cover the type
+and the decision separately.
+
+Replay the valid decision again, omitting the timestamp on the
+prepared path. Require success for commit and NoSuchTransaction
+for abort. Repeat the outside read after every decision request.
+These contrasts span a state transition. They give no assurance
+that a still-active transaction survives a malformed request.
+
 #### Shared read field types
 
 The [metadata histories](mongo80/declared_metadata.py) change one

@@ -36,6 +36,19 @@ class PreparedTransactions(unittest.TestCase):
         with self.assertRaises(Violation):
             check(again.expect, {"ok": 1, "prepareTimestamp": Timestamp(36)}, env)
 
+    def test_finished_timestamp_type_is_independent_of_write_visibility(self):
+        plan = prep.committed()
+        commit, first, bad, second, retry, last, _ = plan.steps[-7:]
+        self.assertEqual(commit.request["commitTimestamp"], prep.TS)
+        self.assertEqual(bad.request, {**commit.request, "commitTimestamp": 5})
+        self.assertNotIn("commitTimestamp", retry.request)
+        for read in (first, second, last):
+            self.assertEqual(read.expect.fields["cursor"].fields["firstBatch"], [prep.DOC])
+        check(bad.expect, {"ok": 0, "code": 14, "errmsg": "type"}, {})
+        for wrong in ({"ok": 1}, {"ok": 0, "code": 72, "errmsg": "options"}):
+            with self.assertRaises(Violation):
+                check(bad.expect, wrong, {})
+
     def test_kill_cannot_replace_the_timestamp_or_the_session(self):
         for action in "kill", "pattern", "all":
             plan = prep.case(action)

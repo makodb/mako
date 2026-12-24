@@ -95,11 +95,22 @@ def invalid(label, prepared, value):
     return schedule(db, (*steps, read(db, False), end()))
 
 
+def committed():
+    db = "prepared_finished_timestamp"
+    command = {"commitTransaction": 1, **FIELDS, "commitTimestamp": TS}
+    commit = admin("prepared.commit", command, ok())
+    bad = admin("prepared.finished_type", {**command, "commitTimestamp": 5}, fail(14))
+    retry = admin("prepared.commit", {"commitTransaction": 1, **FIELDS}, ok())
+    visible = read(db, True)
+    return schedule(db, (*begin(db), setup(), commit, visible, bad, visible, retry, visible, end()))
+
+
 def histories():
     for action in ("commit", "abort", "repeat", "frozen", "kill", "all", "pattern"):
         yield case(action)
     yield invalid("missing", True, None)
     yield invalid("timestamp", False, Timestamp(3 << 32 | 3))
+    yield committed()
     for prepared in False, True:
         yield invalid("number", prepared, 5)
         yield invalid("zero", prepared, Timestamp(0))

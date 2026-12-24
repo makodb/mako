@@ -11026,6 +11026,16 @@ All 2,901 offline tests and 607 MongoDB steps matched in
 declaration-queries, declaration-placement, resharding-fields
 and preset-resharding.
 
+**Transaction field types after a known decision**
+(`099c17f91cb6323a`, 11,482 histories, 4,216 rules, 2,154 documents).
+After a successful finish or prepared commit require TypeMismatch
+on a malformed replay. Send the ordinary decision again. Commit
+must succeed and a second abort report NoSuchTransaction. Check
+the stored rows after every attempt. Keep the earlier conditional
+outcomes for still active transactions separate.
+All 2,903 offline tests and 444 MongoDB steps passed across
+prepared and declaration-transactions.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

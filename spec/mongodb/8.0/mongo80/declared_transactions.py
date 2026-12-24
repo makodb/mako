@@ -5,7 +5,7 @@ from dataclasses import replace
 from . import child_sessions as child
 from .declared_catalog import rejected
 from .operator_trials import WIRE, failure
-from .terms import Contains, Long, Number, OneOf, ok, require
+from .terms import Contains, Long, Number, OneOf, fail, ok, require
 
 
 SUITE = "declaration-transactions"
@@ -74,6 +74,19 @@ def history(path, action, *, probe=False):
     return replace(base, steps=(start, create, bad, empty, insert, finish, read, end))
 
 
+def after_finish(path, action):
+    """Check parsing after the first result and its state are already known."""
+    require(path in TOKEN and action in ("commit", "abort"), "terminal token check")
+    label = "typed_finished_" + path.replace(".", "_")
+    base = child.transaction(label, {}, action)
+    start, create, insert, finish, read, end = base.steps
+    bad = rejected(finish, path, "declaration.finished_token")
+    bad = replace(bad, expect=fail(14))
+    again = replace(finish, rules=(*WIRE, "declaration.repeat_decision"),
+                    expect=ok() if action == "commit" else fail(251))
+    return replace(base, steps=(start, create, insert, finish, read, bad, read, again, read, end))
+
+
 def histories():
     for path in START:
         yield history(path, "commit")
@@ -81,3 +94,4 @@ def histories():
         for action in ("commit", "abort"):
             yield history(path, action)
             yield history(path, action, probe=True)
+            yield after_finish(path, action)
