@@ -9999,6 +9999,19 @@ with 3,817 rules and 2,116 documents. All 2,554 offline tests passed.
 The collation suite passed 342/342 MongoDB steps, including the
 266 added raw and C positions.
 
+**Aggregation comparison context**
+
+At `b64f7b853e725e0d`, two hash seeds reproduced 9,434
+histories with 3,824 rules and 2,117 documents. All 2,562
+offline tests passed. The [collation suite](interface.md#collated-projections)
+passed 398/398 MongoDB steps. The 56 new raw and C positions cover
+collection defaults and overrides, equality, numeric ordering,
+literal strings, array membership, set operations, scoped variables
+and conditionals. The string suite passed 138/138. Its eight
+independent comparisons disagreed as before. The operator suite
+passed 8,602/8,608. All six differences remain on the date parsing
+cases. Its four independent checks disagreed. All steps were checked.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

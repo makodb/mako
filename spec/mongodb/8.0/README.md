@@ -37,7 +37,9 @@ the raw and C driver rejection cases.
 Use `--suite collation` for [string comparison](interface.md#collation),
 including the raw and C `distinct` cases. The
 `test_collated_sets` module checks the allowed representative of
-each class before and after index construction.
+each class before and after index construction. Use
+`test_collated_projections` for [aggregation comparisons](interface.md#collated-projections),
+set operations and nested expressions.
 
 Use `--suite array-updates` for [nested updates](interface.md#updates-through-arrays).
 It checks raw writes, the C collection APIs, conflict errors, images and

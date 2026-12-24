@@ -1,5 +1,6 @@
 """Ordered array expressions. Lexical bindings stay local to one element."""
 
+from . import collated_values
 from .expressions import ExpressionFailure, MISSING, truth, user_name, value
 from .predicate import equals
 from .query import fields, simple
@@ -45,9 +46,14 @@ INPUT_FIELDS = {
 }
 
 
-def array_value(name, arg, row, rules, scope):
+def array_value(name, arg, row, rules, scope, *, mode=None):
     def evaluate(expr, local=None):
-        return value(expr, row, rules, scope if local is None else {**scope, **local})
+        return value(expr, row, rules, scope if local is None else {**scope, **local}, mode=mode)
+
+    def matches(needle, element):
+        if mode:
+            return collated_values.matches(needle, element, mode, rules)
+        return equals(needle, element)
 
     if name in INPUT_FIELDS:
         fields(arg, *INPUT_FIELDS[name])
@@ -132,11 +138,11 @@ def array_value(name, arg, row, rules, scope):
             items = items.members
         if type(items) is not list:
             raise ExpressionFailure("array.membership")
-        return any(equals(needle, item) for item in items)
-    return indexed(name, arg, evaluate)
+        return any(matches(needle, item) for item in items)
+    return indexed(name, arg, evaluate, matches)
 
 
-def indexed(name, arg, evaluate):
+def indexed(name, arg, evaluate, matches=equals):
     arities = {"$arrayElemAt": (2,), "$slice": (2, 3), "$indexOfArray": (2, 3, 4)}
     require(name in arities and len(arg) in arities[name], f"unknown expression or arity for {name}")
     items = as_array(evaluate(arg[0]))
@@ -161,4 +167,4 @@ def indexed(name, arg, evaluate):
     stop = offset(evaluate(arg[3])) if len(arg) == 4 else len(items)
     if min(start, stop) < 0:
         raise ExpressionFailure("array.index_bounds")
-    return next((i for i in range(start, min(stop, len(items))) if equals(needle, items[i])), -1)
+    return next((i for i in range(start, min(stop, len(items))) if matches(needle, items[i])), -1)

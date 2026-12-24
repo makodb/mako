@@ -4,7 +4,7 @@ from copy import deepcopy
 
 from . import buckets, collation, fulltext, gaps, geo_near, graph, joins, redaction, sampling, text_transform, windows
 from .accumulators import group
-from . import fusion
+from . import collated_values, fusion, project_paths
 from .expressions import MISSING, bindings, path, selector
 from .query import fields, nat, order, simple
 from .reshape import transform
@@ -112,11 +112,18 @@ def pipeline(rows, stages, rules, let=None, mode=None, *, scope=None, ordered=Fa
     scope = {} if scope is None else scope
     if let is not None:
         rules.add("aggregate.let")
-        scope = bindings(let, None, rules, {})
+        effective = mode if mode and mode["locale"] != "simple" else None
+        if effective:
+            require(collated_values.supported(let), "collated let expressions")
+        scope = bindings(let, None, rules, {}, mode=effective)
     for position, stage in enumerate(stages):
         require(type(stage) is dict and len(stage) == 1, "one stage per document")
         name, arg = next(iter(stage.items()))
-        if mode:
+        projected = mode and name == "$project" and not text_transform.literal_projection(arg)
+        if projected:
+            require(position + 1 == len(stages) and collated_values.supported(arg),
+                    "terminal collated projection")
+        elif mode:
             require(name in ("$match", "$sort", "$count") and not (type(arg) is dict and "$expr" in arg)
                     or name == "$project" and text_transform.literal_projection(arg),
                     "collated pipeline profile")
@@ -134,6 +141,8 @@ def pipeline(rows, stages, rules, let=None, mode=None, *, scope=None, ordered=Fa
         elif name == "$sort":
             rows = order(rows, arg, rules, mode, allow_unique=True)
             ordered = True
+        elif projected and mode["locale"] != "simple":
+            rows = project_paths.render(rows, arg, rules, scope, name, mode=mode)
         elif name in ("$project", "$unset", "$set", "$addFields", "$replaceWith", "$replaceRoot"):
             rows = transform(rows, name, arg, rules, scope)
         elif name == "$unwind":

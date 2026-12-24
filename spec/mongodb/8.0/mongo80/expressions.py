@@ -5,7 +5,7 @@ from enum import Enum
 from . import bitwise, numeric, object_expressions as objects, reductions, selections, set_expressions as sets
 from . import calendar, conversions, date_forms, date_math, patterns, text_transform, text_units
 from .paths import extract
-from . import angles, hash_values, quantiles
+from . import angles, collated_values, hash_values, quantiles
 from .query import fields, simple
 from .bson_types import comparison_key
 from .terms import Bag, BsonLimit, Decimal128, Kind, Long, Millis, Regex, Undefined, require
@@ -37,11 +37,11 @@ def user_name(name):
     return name
 
 
-def bindings(spec, row, rules, scope):
+def bindings(spec, row, rules, scope, *, mode=None):
     require(type(spec) is dict, "variable document")
     result = dict(scope)
     for name, expr in spec.items():
-        result[user_name(name)] = value(expr, row, rules, scope)
+        result[user_name(name)] = value(expr, row, rules, scope, mode=mode)
     return result
 
 
@@ -68,12 +68,12 @@ def selector(rules, rule, scope=None):
     return compile_expression
 
 
-def value(expr, row, rules, scope=None):
+def value(expr, row, rules, scope=None, *, mode=None):
     if scope is None:
         scope = {}
 
     def evaluate(expression):
-        return value(expression, row, rules, scope)
+        return value(expression, row, rules, scope, mode=mode)
 
     if type(expr) is str and expr.startswith("$$"):
         rules.add("expr.variables")
@@ -100,10 +100,22 @@ def value(expr, row, rules, scope=None):
         return {simple(k): item for k, e in expr.items() if (item := evaluate(e)) is not MISSING}
     require(len(expr) == 1, "one expression per operator document")
     name, arg = next(iter(expr.items()))
-    if name in ("$eq", "$ne", "$lt", "$lte", "$gt", "$gte", "$cmp"):
+    if mode:
+        require(name in collated_values.ALLOWED, "unmodeled operator in collated evaluation")
+        if name in collated_values.TEXT:
+            rules.add("collation.literal_text")
+        if name in collated_values.SCOPE:
+            rules.add("collation.nested")
+    if name in collated_values.COMPARE:
         require(type(arg) is list and len(arg) == 2, "two comparison arguments")
         rules.add("expr.compare")
-        return compare(name, *map(evaluate, arg))
+        left, right = map(evaluate, arg)
+        if mode:
+            require(all(v is MISSING or v is None or type(v) in (bool, int, str) for v in (left, right)),
+                    "scalar collated comparison")
+            if type(left) is str and type(right) is str:
+                left, right = collated_values.pair(name, left, right, mode, rules)
+        return compare(name, left, right)
     rules.add("expr." + name[1:].lower())
     if name == "$function":
         from .scripting import function
@@ -145,6 +157,8 @@ def value(expr, row, rules, scope=None):
     if name in sets.SETS or name in sets.LOGIC:
         require(type(arg) is list, "array of set or boolean expressions")
         operands = [evaluate(part) for part in arg]
+        if mode and name in sets.SETS:
+            return collated_values.combine(name, operands, mode, rules)
         return sets.combine(name, operands) if name in sets.SETS else sets.logical(name, operands)
     if name == "$literal":
         return arg
@@ -153,7 +167,8 @@ def value(expr, row, rules, scope=None):
         return Kind.UNIT_DOUBLE
     if name == "$let":
         fields(arg, ["vars", "in"])
-        return value(arg["in"], row, rules, bindings(arg["vars"], row, rules, scope))
+        nested = bindings(arg["vars"], row, rules, scope, mode=mode)
+        return value(arg["in"], row, rules, nested, mode=mode)
     if name == "$ifNull":
         require(type(arg) is list and len(arg) >= 2, "a fallback is required")
         for candidate in arg[:-1]:
@@ -176,4 +191,4 @@ def value(expr, row, rules, scope=None):
                 return evaluate(branch["then"])
         return evaluate(arg["default"])
     from .array_expressions import array_value
-    return array_value(name, arg, row, rules, scope)
+    return array_value(name, arg, row, rules, scope, mode=mode)

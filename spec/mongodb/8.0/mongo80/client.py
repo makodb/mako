@@ -254,7 +254,10 @@ class Client:
         if "comment" in opts:
             rules.append("client.comment")
         absent = ("batchSize",) + (() if "allowDiskUse" in opts else ("allowDiskUse",))
-        mode = collation.operation(opts, None, set())
+        if self.catalog.default_collation and "collation" not in opts:
+            absent = (*absent, "collation")
+            rules.append("client.collated_default")
+        mode = collation.operation(opts, self.catalog.default_collation, set())
         rows = aggregation.pipeline(list(self.data.values()), stages, set(), opts.get("let"), mode,
                                     sources=sources, indexes=self.catalog.indexes)
         commands = [command]

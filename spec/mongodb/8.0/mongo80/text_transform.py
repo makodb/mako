@@ -127,7 +127,8 @@ def calculate(op, arg, evaluate, rules):
         if not right:
             raise ExpressionFailure("text.split_empty", 40087)
         return left.split(right)
-    require(all(type(x) is str and x.isascii() and (not x or x.isalpha()) for x in args),
-            "ASCII word comparison")
+    require(all(type(x) is str and x.isascii() for x in args)
+            and (all(not x or x.isalpha() for x in args) or all(x.isdigit() for x in args)),
+            "ASCII words or decimal digit strings")
     a, b = left.upper(), right.upper()
     return (a > b) - (a < b)

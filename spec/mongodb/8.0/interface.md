@@ -8569,8 +8569,7 @@ Require a unique final sort field. For English words use the ASCII
 letters alone. Primary and secondary strength without case level
 ignore case. Tertiary strength or a requested case level preserves
 it. Other locales, normalization, general ICU ordering, numeric
-substrings, date comparisons and collated expression evaluation
-remain open.
+substrings and collated date comparisons remain open.
 
 For [distinct values](https://www.mongodb.com/docs/v8.0/reference/command/distinct/),
 let *C* be the explicit comparison, or the collection default,
@@ -8589,6 +8588,37 @@ and French accent and case differences. For the [C driver](https://github.com/mo
 put a requested collation in `opts` of
 `mongoc_collection_read_command_with_opts`. Require the same document
 on the started command and its absence for an inherited comparison.
+
+#### Collated projections
+
+A [terminal projection](mongo80/collated_projections.py) carries the
+effective comparison through evaluated branches, local bindings and
+array iteration. Resolve operands in the current row and lexical
+scope. For English and French words check equality and inequality,
+plus relational results on equivalent keys. The projection does not
+derive ICU ordering for unequal words. For short canonical unsigned
+digit strings in the numeric profile, compare integer magnitudes
+when `numericOrdering` is true and binary strings when false.
+
+Apply the same equivalence to [membership and the array search](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/expressions/collation_expressions.js#L51-L66).
+Search the original array in order, applying the start and exclusive
+end before selecting the first match. The byte and code point
+substring operators and `$split` still require literal text. For
+ASCII digit strings `$strcasecmp` retains lexical ordering.
+
+For [set expressions](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/expressions/collation_expressions.js#L67-L103),
+compute equality, subset, difference, intersection and union on
+comparison keys. Require one actual input value per output class.
+The comparison does not choose between two eligible spellings.
+This covers arrays of scalar words, integers and null only.
+
+[Local expressions](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/expressions/collation_expressions.js#L108-L260)
+keep the same comparison in `$cond`, `$switch`, `$let`, `$filter`,
+`$map`, `$reduce` and `$zip`. Preserve selected input strings and
+the order of filtered or mapped values. Require the same projected
+rows from the C aggregate cursor. For a collection default, check
+that the started command omits the collation. A later explicit
+simple comparison must take effect for that operation only.
 
 Observe operation placement in [the driver contract](https://specifications.readthedocs.io/en/latest/collation/collation/).
 Require a comparison document on the corresponding individual statement

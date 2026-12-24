@@ -99,14 +99,14 @@ def compile_spec(spec, rules, operation):
     return root, include
 
 
-def render(rows, spec, rules, scope, operation):
+def render(rows, spec, rules, scope, operation, *, mode=None):
     require(type(spec) is dict and spec, "nonempty field selection")
     tree, include = compile_spec(spec, rules, operation)
 
     def apply(node, current, source):
         if type(node) is Leaf:
             if node.retain is None:
-                return value(node.expr, source, rules, scope)
+                return value(node.expr, source, rules, scope, mode=mode)
             return current if node.retain else MISSING
         if type(current) is list:
             return [out for item in current if (out := apply(node, item, source)) is not MISSING]
