@@ -166,7 +166,7 @@ from mongo80 import defaults, interrupt, locks, plan_cache, query_settings, role
 from mongo80 import causal, causal_client, causal_programs, snapshot, snapshot_client, stable_client
 from mongo80 import snapshot_errors, snapshot_programs
 from mongo80 import stream_catalog, stream_client, streams, watch_failures, watch_programs, watch_scope
-from mongo80 import stream_restart
+from mongo80 import cross_rename, stream_restart
 from mongo80 import watch_catalog, watch_changes, watch_resume
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import concerns, replica, retry, retry_client, session_access, session_client, sessions
@@ -2147,6 +2147,8 @@ def _suites():
     events.extend(expiration)
     restarts = list(stream_restart.histories())
     events.extend(restarts)
+    cross_db = list(cross_rename.histories())
+    events.extend(cross_db)
     rs = [replica.bootstrap(), *(p for p in session_wire if p.profile == "replica"),
           *txn, *retry_wire, *snapshot_wire, *causal_wire, *events]
     quorum_wire = list(index_quorum.histories())
@@ -3278,6 +3280,7 @@ def _suites():
             "causal-programs": causal_examples,
             "streams": events + event_clients,
             "stream-restart": restarts,
+            "cross-rename": cross_db,
             "watch-programs": published_streams,
             "split-events": split_wire + split_clients,
             "image-expiry": expiration,

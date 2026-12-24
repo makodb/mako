@@ -9367,6 +9367,16 @@ failed with code 43 and resumeAfter failed. StartAfter saw the
 new document whether the name was recreated before or after the
 watch. A second drop yielded a distinct terminal event.
 
+**Expanded change streams across two databases**
+(`2f53e3144f4be66e`, 6,453 histories, 3,533 rules, 2,012 documents).
+The six cross-database cases and replica setup passed 170/170 on
+Community 8.0.38. The containing suite passed 1,736/1,736 and all
+2,383 offline checks passed. Source and target database watches
+distinguished a source drop from a temporary create, index builds,
+document copies and rename. Collection watches closed after the
+respective terminal events. A rejected replacement preserved both
+identities, both indexes and both streams.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

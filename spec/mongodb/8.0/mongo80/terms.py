@@ -166,6 +166,7 @@ class Kind(Enum):
     WALL_TIME = "BSON datetime"
     TOKEN = "nonempty resume token document"
     LIVE_CURSOR = "nonzero int64"
+    RENAME_TEMP = "temporary collection name used by cross-database rename"
     OBJECT_ID = "ObjectId"
     UUID = "16-byte BSON UUID"
     UUID4 = "BSON UUID version 4"
@@ -199,6 +200,9 @@ class Kind(Enum):
             return type(value) is Millis and type(value.value) is int and -(2**63) <= value.value < 2**63
         if self is Kind.TOKEN:
             return type(value) is dict and bool(value)
+        if self is Kind.RENAME_TEMP:
+            return (type(value) is str and value.startswith("tmp") and value[8:] == ".renameCollection"
+                    and value[3:8].isascii() and value[3:8].isalnum())
         if self is Kind.LOGICAL_TIME:
             return type(value) is Timestamp and value.value > 0
         if self is Kind.BINARY:

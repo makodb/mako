@@ -3062,6 +3062,35 @@ insert and any activity on the renamed collection. When a second
 precedes the restart, require that drop and a distinct terminal token
 before advancing to the third generation.
 
+A [cross-database rename](mongo80/cross_rename.py) on a replica set
+has a different event sequence. Open separate expanded watches on
+both sides at the same scope after the setup writes. Use an unused
+destination name, replace a populated destination, or request the
+rename without replacement permission. In the last case require both
+catalog entries, UUIDs, contents and indexes to survive. A majority
+insert on each name must be the next event on that side.
+
+For a successful [copy and drop](https://www.mongodb.com/docs/v8.0/reference/command/renameCollection/)
+require the source to disappear. Inspect the final namespace, its
+three documents and its indexes. The new UUID must differ from the
+source and any old target. Follow the release's
+[expanded event order](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/change_streams/ddl_rename_cross_db.js).
+
+| Watch | Required observations, in order |
+|---|---|
+| Source database | Drop with the original identity, then live and empty |
+| Source collection | Drop, then invalidate and close |
+| Destination database | Temporary creation, both index builds, three inserts, rename, insert on the final name |
+| Destination collection | Rename into the watched name, then invalidate and close |
+
+Bind one temporary collection named `tmp`, five ASCII letters or digits
+and the suffix `.renameCollection`. Require the same name through
+the final rename. Its expanded description must name the target
+and identify the removed UUID only when replacing a collection.
+Keep the rename event's own UUID conditional as in the C driver
+catalog watch. Check the final UUID on the temporary creation,
+index builds, inserted documents and subsequent marker.
+
 On an [expanded database watch](mongo80/stream_expanded.py), bind
 the named collection's immutable UUID from a full listCollections
 entry. Require this UUID on create, createIndexes, modify, dropIndexes

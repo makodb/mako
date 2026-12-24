@@ -270,6 +270,7 @@
 {"source": "manual/includes/change-stream/ns.db.rst", "lines": 4}
 {"source": "manual/includes/change-stream/ns.rst", "lines": 4}
 {"source": "manual/includes/change-stream/nsType.rst", "lines": 14}
+{"source": "manual/includes/change-stream/od-dropTarget.rst", "lines": 7}
 {"source": "manual/includes/change-stream/od-idIndex.rst", "lines": 6}
 {"source": "manual/includes/change-stream/od-index.rst", "lines": 6}
 {"source": "manual/includes/change-stream/od-presplitHashedZones.rst", "lines": 8}
