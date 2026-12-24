@@ -269,6 +269,81 @@ time functions also have passing sites. The two declaration-only
 cursor hint functions have no call credit. These results establish
 specific examples and leave other input and state combinations open.
 
+## Rule and operator evidence
+
+The [rule audit](rule-evidence.json) covers all 6,381 histories at
+commit `aa7bca89cd5d92c8e799374924459eb331769074`, contract
+`07fe066705a093af`. Each of the 24 Community 8.0.38 selections passed
+the same 2,362 offline tests. The five-voter commit transition,
+explicit rotation diagnostics and additional stored GridFS cases
+came later.
+
+| Selection | Passed / scheduled | Passed / planned steps | Failed steps | Unchecked subsequent steps |
+|---|---:|---:|---:|---:|
+| MongoDB default | 5,400 / 5,465 | 58,377 / 58,447 | 70 | 0 |
+| Other 23 MongoDB suites | 1,215 / 1,220 | 12,570 / 12,575 | 5 | 0 |
+| 30 private C selections | 626 / 680 | Per program | Unmeasured | Unmeasured |
+
+All 71,022 MongoDB steps have a verdict. The default run retained
+the write count, numerical, date, logging and sharding disagreements.
+Other failures comprise one authentication monitoring case, three
+load-balanced pool cases and a replication observation. Step 29 of
+`voter_chaining_disabled` reported no source with chaining off. The
+later primary-source recheck passed. That recovery leaves the earlier
+failure in place. Public requirements matched 38/339 independent
+checks. All ten separately checked published examples matched.
+
+All 3,492 rules were scheduled. A passing position credits every
+obligation checked there. A failing position withholds its entire
+credit. A rule without a pass needs review, even when another rule
+on the same step might explain the failure.
+
+| Rule layer | All uses passed | Some uses passed | No use passed |
+|---|---:|---:|---:|
+| Wire | 21 | 2 | 0 |
+| Server | 2,223 | 76 | 87 |
+| Client | 1,028 | 26 | 29 |
+| **Total** | **3,272** | **104** | **116** |
+
+The 116 rules without a pass fall into three disjoint groups at
+this checkpoint. See the [counting method](#reading-rule-and-operator-evidence)
+and the `ruleEvidence.gaps` entries for missing positions.
+
+* **84 independent public requirements** never matched. The paired
+  release conditions have their own verdicts. Another eight public
+  rules matched at least once. None matched at every scheduled use.
+* **17 deployment rules** concern strict primary movement and its
+  effects, hashed range cleanup, paused shard removal, authenticated
+  checkout, null array modification counts, fractional sampling,
+  log comments, unsigned identifiers, dates before 1970, directed
+  rounding of infinities, occupied densification boundaries, upper
+  percentiles and the classic window engine.
+* **15 private libmongoc rules** concern URI parsing, the socket
+  deadline, command splitting, exhaust, metadata, legacy write
+  errors and GridFS. They occur in 31 of 54 failed programs. The other 23
+  programs involve rules with passing evidence elsewhere. The
+  [decision ledger](../reviews.json) links the paired predictions
+  where the pinned driver provides a separate answer.
+
+The public command inventory counts 5,136 programs in 14 selections
+after excluding 797 extra copies. Of 34,521 raw positions, 34,467
+passed. All 158 active commands have passing rejection cases and 154
+have passing success cases. Positive witnesses cover 455/461 manual
+options, 90/92 arguments, 102/104 syntax paths, all five alternate
+forms, 674/688 declared inputs, 143/145 manual results and 400/512
+declared replies. The default log comment is still the only planned
+manual option without a passing positive case in this snapshot.
+
+All 320 operator roles have a passing required C event. Of these,
+319 also have a passing raw success. The remaining role is
+`$vectorSearch` as an expression, with two passing rejections and
+two C events on those paths. The pipeline stage has separate positive
+evidence. This distinction gives no credit for managed search
+ranking. The 39 entries in `operators.formsWithGaps` identify any
+missing occurrence or incomplete role, including roles with other
+passing positions. All 767 callable C entry points have passing
+evidence, including 633 in deployment cases and 134 local-only.
+
 ## Reading command evidence
 
 New reports include `commandEvidence`. Compare `planned` with

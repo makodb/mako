@@ -21,6 +21,14 @@ Of 461 manual options, 455 have passing positive cases. Four attempts
 to log a rotation comment fail the required file check. Two audit
 options require Enterprise and three shutdown options use clean exits.
 
+The [rule audit](validation/README.md#rule-and-operator-evidence)
+reconciles 71,022 MongoDB steps at `aa7bca89c`. Of 3,492 scheduled
+rules, 3,272 passed everywhere, 104 passed in part and 116 had no
+passing evidence. The latter include 84 independent public checks,
+17 deployment rules and 15 private libmongoc rules. All 320 operator
+roles have a passing C event. The separate expression use of
+`$vectorSearch` has rejection evidence only.
+
 ## Evidence and decisions
 
 Use the pinned 8.0 manual, driver specifications and public C driver

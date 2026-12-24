@@ -9343,6 +9343,20 @@ The controls passed 440/440 stream and 537/537 file steps. The
 private peer passed both pinned results and failed both public
 requirements. All 2,377 offline checks passed.
 
+**Full rule and operator audit.** The
+[report](validation/README.md#rule-and-operator-evidence) for
+`aa7bca89c` (`07fe066705a093af`) reconciles 54 selections and
+6,381 histories. MongoDB passed 70,947/71,022 steps with no
+unexamined tails. One of the 75 failures was the disabled-chaining
+observation. A later primary-source check passed. The private driver
+passed 626/680 programs, independent public checks 38/339 and
+published examples 10/10. All 3,492 scheduled rules have a recorded
+outcome. Of these, 3,376 have at least one passing use. All 320
+operator roles have passing C evidence and 319 have passing raw
+successes. The expression use of `$vectorSearch` is rejection only.
+The report predates the five-voter commit transition, diagnostic
+logging and additional GridFS histories above.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
