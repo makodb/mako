@@ -1,10 +1,13 @@
+from dataclasses import replace
+from math import inf, isnan
 import unittest
 
 import contract
-from mongo80 import conversion_cases as cases
-from mongo80.decimal128 import parse
+import run
+from mongo80 import conversion_cases as cases, operator_trials, stable_client
+from mongo80.decimal128 import NAN, SIGN, parse
 from mongo80.expressions import ExpressionFailure, value
-from mongo80.terms import Binary, Long, Millis, ObjectId, Unsupported, Violation, check
+from mongo80.terms import Binary, Decimal128, Long, Millis, ObjectId, Unsupported, Violation, check
 
 
 def cast(x, target, **opts):
@@ -12,6 +15,90 @@ def cast(x, target, **opts):
 
 
 class ConversionTests(unittest.TestCase):
+    def test_nonfinite_types_preserve_identity_and_signed_infinity(self):
+        for tag, n in cases.nonfinite_values():
+            kind = "double" if type(n) is float else "decimal"
+            negative = tag.endswith("_minus") or tag == "minus"
+            label = "NaN" if "nan" in tag else "-Infinity" if negative else "Infinity"
+            self.assertIs(cast(n, "bool"), True)
+            check(n, cast(n, kind), {})
+            self.assertEqual(cast(n, "string"), label)
+            if "nan" in tag:
+                self.assertTrue(isnan(cast(n, 1)))
+                self.assertEqual(cast(n, 19).bits, NAN | (SIGN if tag == "decimal_neg_nan" else 0))
+            else:
+                check(-inf if negative else inf, cast(n, 1), {})
+                check(parse(label), cast(n, 19), {})
+                with self.assertRaises(Violation):
+                    check(cast(n, 19), cast(n, 1), {})
+
+    def test_nonfinite_text_is_distinct_from_bson_parsing_and_ordinary_strings(self):
+        for row in cases.floating_text():
+            token = row["v"]
+            decimal = cast(token, "decimal", onError="wrong")
+            binary = cast(token, "double", onError="wrong")
+            self.assertIs(type(decimal), Decimal128)
+            self.assertIs(type(binary), float)
+            self.assertIs(cast(token, "bool"), True)
+            self.assertEqual(cast(token, "string"), token)
+            if "nan" in token.lower():
+                self.assertTrue(isnan(binary))
+                self.assertEqual(decimal.bits, NAN | (SIGN if token.startswith("-") else 0))
+            else:
+                self.assertEqual(binary, -inf if token.startswith("-") else inf)
+                self.assertEqual(decimal, parse(token))
+        self.assertEqual(parse("-NaN").bits, NAN)
+        for invalid in (" nan", "+-INF", "Infinity ", "nan(7)", "snan", "nAn\0"):
+            for kind in ("double", "decimal"):
+                with self.assertRaises(Unsupported):
+                    cast(invalid, kind, onError="invalid")
+
+    def test_nonfinite_integer_and_date_failures_keep_null_paths_distinct(self):
+        for kind in ("int", "long", "date"):
+            expr = cases.conversion(kind, onError="invalid", onNull="absent")
+            for _, n in cases.nonfinite_values():
+                rules = set()
+                self.assertEqual(value(expr, {"v": n}, rules), "invalid")
+                self.assertTrue({"convert.nonfinite_error", "convert.fallback"} <= rules)
+                with self.assertRaises(ExpressionFailure) as caught:
+                    cast(n, kind, onNull="absent")
+                self.assertEqual(caught.exception.code, 241)
+            for row in ({"v": None}, {}):
+                self.assertEqual(value(expr, row, set()), "absent")
+
+    def test_each_nonfinite_rejection_preserves_a_valid_control_and_final_read(self):
+        raw = list(cases.nonfinite_trials(driver=False))
+        clients = [operator_trials.monitored(h) for h in cases.nonfinite_trials(driver=True)]
+        self.assertEqual(len(raw), 42)
+        for plan, client in zip(raw, clients, strict=True):
+            insert, control, error, read = plan.steps
+            self.assertEqual([s.command for s in plan.steps], ["insert", "aggregate", "aggregate", "find"])
+            self.assertIn("cursor", control.expect.fields)
+            self.assertIn("convert.nonfinite_error", error.rules)
+            self.assertEqual(error.expect.fields["code"], 241)
+            self.assertEqual(client.steps[2].subject, error.subject)
+            self.assertEqual(client.steps[2].expect.fields["error"].fields["code"], 241)
+            self.assertEqual(read.expect.fields["cursor"].fields["firstBatch"], insert.request["documents"])
+            for wrong in ({"ok": 0, "code": 14, "errmsg": "wrong"}, {"ok": 1, "code": 241, "errmsg": "wrong"}):
+                with self.assertRaises(Violation):
+                    check(error.expect, wrong, {})
+
+    def test_spelling_comparison_cannot_hide_primary_failure_or_mutate_later_read(self):
+        raw = cases.words_comparison(driver=False)
+        client = next(stable_client.ordinary([cases.words_comparison(driver=True)]))
+        for plan in (raw, client):
+            self.assertEqual([i for i in range(1, 4) if run.independent_tail(plan, i)], [2])
+            bad = replace(plan, steps=plan.steps[:-1] + plan.steps[:1])
+            self.assertFalse(run.independent_tail(bad, 2))
+        cursor = raw.steps[1].expect.fields["cursor"]
+        predicted = cursor.fields["firstBatch"]
+        other = raw.steps[1].review.expect.fields["cursor"].fields["firstBatch"]
+        self.assertTrue(all(r["binary"] == r["decimal"] == "outside" for r in other))
+        self.assertTrue(all(type(r["binary"]) is float and type(r["decimal"]) is Decimal128 for r in predicted))
+        self.assertEqual(client.steps[1].review.expect.fields["rows"], other)
+        self.assertEqual(raw.steps[1].review.rule, "convert.numeric_spelling")
+        self.assertEqual(client.steps[1].review.rule, "client.numeric_spelling")
+
     def test_int32_range_precedes_double_truncation_and_follows_decimal_truncation(self):
         for n in (-2**31, 2**31 - 1):
             outside = n + (0.5 if n > 0 else -0.5)

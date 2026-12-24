@@ -253,6 +253,12 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
         # read. Its socket and member identity belong to the primary.
         return index == len(plan.steps) - 1 and sync_observation(plan, index)
     step = plan.steps[index - 1]
+    if plan.name in ("aggregate-numeric_spelling", "driver-numeric_spelling"):
+        from mongo80 import conversion_cases
+        original = conversion_cases.words_comparison(driver=type(plan) is ClientHistory)
+        if type(plan) is ClientHistory:
+            original = next(stable_client.ordinary([original]))
+        return index == 2 and step.command == "aggregate" and same_pattern(plan, original)
     if plan.name in ("aggregate-replacement_unicode", "driver-replacement_unicode"):
         from mongo80 import text_transform_cases as cases
         original = (next(stable_client.ordinary([cases.boundary_client()]))

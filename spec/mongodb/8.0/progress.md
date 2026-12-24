@@ -10092,6 +10092,24 @@ requirement from the manual failed on that listing. The jumbo regression
 suite passed 297/297 primary steps, with three independent differences.
 No MongoDB step or private C call lacked a verdict.
 
+**Infinity and NaN in aggregation conversions**
+
+Two builds of `334a4ec9a11d0275` recovered 9,603 histories and 3,891
+rules from 2,122 source documents. All 2,599 offline tests passed.
+The 42 new raw and C pairs cover three rejected targets, two expression
+forms and seven floating point values, with a valid control and final
+readback per program. Every new step passed. Reconciliation confirmed
+9,090/9,096 steps in the operator selection. The six failures concern
+three earlier date string conditions. The suite contains 1,118 paired
+conditions. None of its four independent public checks matched.
+
+All 176 conversion steps passed. The two new fallback predictions for
+a narrow reading of base-ten inputs disagreed with release spellings
+in both the C cursor and raw projection. No independent comparison
+matched in six attempts. The string regression run passed 142/144
+steps and both byte-boundary predictions matched among ten independent
+checks. No step in any of the three selections lacked a verdict.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

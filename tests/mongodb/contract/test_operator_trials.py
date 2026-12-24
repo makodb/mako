@@ -44,7 +44,8 @@ class ConstraintTests(unittest.TestCase):
             first_raw, first_peer = raw.steps[0].request, peer.steps[0].request
             self.assertNotEqual((first_raw["$db"], first_raw["insert"]),
                                 (first_peer["database"], first_peer["command"]["insert"]))
-            self.assertEqual(raw.steps[0].request["documents"], peer.steps[0].request["command"]["documents"])
+            self.assertEqual(bsoncodec.encode({"rows": raw.steps[0].request["documents"]}),
+                             bsoncodec.encode({"rows": peer.steps[0].request["command"]["documents"]}))
             self.assertEqual(raw.steps[-1].command, "find")
             self.assertEqual(peer.steps[-1].command, "find")
         selected = list(self.bson.values()) + list(self.driver.values())
@@ -54,8 +55,8 @@ class ConstraintTests(unittest.TestCase):
         self.assertFalse(any(s.startswith("window ") for s in summary["withoutPair"]))
         self.assertEqual(summary["roles"]["group"], {"cases": 125, "commandErrors": 125, "passedRaw": 125,
                                                       "passedC": 125, "passedBoth": 125, "forms": 23, "complete": 23})
-        self.assertEqual(summary["roles"]["expression"], {"cases": 362, "commandErrors": 362, "passedRaw": 362,
-                                                          "passedC": 362, "passedBoth": 362, "forms": 153, "complete": 153})
+        self.assertEqual(summary["roles"]["expression"], {"cases": 404, "commandErrors": 404, "passedRaw": 404,
+                                                          "passedC": 404, "passedBoth": 404, "forms": 153, "complete": 153})
         self.assertEqual([s for s in summary["withoutPair"] if s.startswith("expression ")],
                          ["expression $vectorSearch"])
         shared = ("and", "avg", "literal", "max", "min", "or", "stdDevPop", "stdDevSamp", "sum", "toHashedIndexKey")

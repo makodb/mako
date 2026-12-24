@@ -122,6 +122,21 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "convert.numeric_spelling": {
+      "kind": "release",
+      "reason": "The release exercises signed, case-insensitive nonfinite spellings for numeric conversions. The manual requires base-ten numeric text. Keep the independent fallback prediction for both floating point targets.",
+      "related": [
+        "convert.nonfinite_text"
+      ]
+    },
+    "client.numeric_spelling": {
+      "kind": "release",
+      "reason": "Compare the returned C cursor rows with the narrower documented grammar separately from the release spellings. Require the same aggregate command.",
+      "related": [
+        "client.nonfinite_text",
+        "convert.numeric_spelling"
+      ]
+    },
     "drain.retained": {
       "kind": "release",
       "reason": "The manual keeps the donor draining whenever balancing is off. The 8.0.38 test explicitly stops the balancer, force-migrates the last jumbo chunk and waits for removal. Check the contrary membership prediction independently on the final listing before restarting balancing.",

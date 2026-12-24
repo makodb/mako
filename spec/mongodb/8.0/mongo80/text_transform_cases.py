@@ -1,11 +1,10 @@
 """Literal transformations in projections, writes and client cursors."""
 
-from dataclasses import replace
 from itertools import product
 
-from .aggregate_cases import published, run
+from .aggregate_cases import compared_projection, published, run
 from .array_cases import project
-from .client import Client, ComparedCall
+from .client import Client
 from .collation_cases import base, french
 from .histories import read_all
 from .model import Model
@@ -103,15 +102,8 @@ def boundary_raw():
 
 def boundary_client():
     rows, pipeline, by_byte = boundaries()
-    c = Client("replacement_unicode")
-    c.insert(rows, many=True)
-    c.aggregate(pipeline)
-    call = c.calls[-1]
-    anchored = replace(call, rules=(*call.rules, "client.replace_unicode"))
-    alternate = replace(call.expect, fields={**call.expect.fields, "rows": by_byte})
-    c.calls[-1] = ComparedCall.alongside(anchored, "client.replace_octets", alternate)
-    c.find({}, sort={"_id": 1})
-    return c.finish()
+    return compared_projection("replacement_unicode", rows, pipeline, by_byte,
+                               "client.replace_unicode", "client.replace_octets")
 
 
 def histories():

@@ -1,6 +1,6 @@
 """Source-directed conversions. An unmodeled case must bypass onError."""
 
-from math import isfinite
+from math import isfinite, isnan
 
 from . import binary_conversion as binary, calendar, decimal128
 from .query import fields
@@ -117,9 +117,51 @@ def as_string(n):
     return str(n)
 
 
+def nonfinite(n):
+    return (type(n) is float and not isfinite(n)
+            or type(n) is Decimal128 and ((n.bits >> 122) & 31) >= 30)
+
+
+def special(n, target, rules):
+    if target in ("int", "long", "date"):
+        rules.add("convert.nonfinite_error")
+        raise InvalidConversion()
+    if target == "bool":
+        rules.add("convert.nonfinite_truth")
+        return True
+    if type(n) is Decimal128:
+        label = decimal128.render(n)
+    elif isnan(n):
+        label = "NaN"
+    else:
+        label = "-Infinity" if n < 0 else "Infinity"
+    if target == "string":
+        rules.add("convert.nonfinite_string")
+        return label
+    require(target in ("double", "decimal"), "floating point conversion of a nonfinite number")
+    rules.add("convert.nonfinite_float")
+    if target == "decimal":
+        return n if type(n) is Decimal128 else decimal128.parse(label)
+    return n if type(n) is float else float(label)
+
+
+def special_text(text, target, rules):
+    # Only match complete, signed ASCII tokens. This profile concerns
+    # expression parsing. It does not change the driver's BSON text parser.
+    rules.add("convert.nonfinite_text")
+    if target == "double":
+        return float(text)
+    if text.lower() == "-nan":
+        return Decimal128(decimal128.SIGN | decimal128.NAN)
+    return decimal128.parse(text)
+
+
 def cast(n, target, rules):
-    if type(n) is float:
-        require(isfinite(n), "finite double")
+    if nonfinite(n):
+        return special(n, target, rules)
+    if (type(n) is str and n.isascii() and target in ("double", "decimal")
+            and (n[1:] if n[:1] in ("+", "-") else n).lower() in ("inf", "infinity", "nan")):
+        return special_text(n, target, rules)
     if target == "bool":
         if type(n) is Decimal128:
             return decimal128.finite(n)[1] != 0
@@ -209,7 +251,8 @@ def calculate(op, arg, evaluate, rules):
         if "onError" in arg:
             rules.add("convert.fallback")
             return evaluate(arg["onError"])
-        code = 241 if target == "int" and type(n) is float and not (-2**31 <= n <= 2**31 - 1) else None
+        outside_int = target == "int" and type(n) is float and not (-2**31 <= n <= 2**31 - 1)
+        code = 241 if outside_int or nonfinite(n) else None
         if type(error) is binary.InvalidFormat and error.rule == "convert.utf8_error":
             code = 241
         raise ExpressionFailure("convert.error", code) from error

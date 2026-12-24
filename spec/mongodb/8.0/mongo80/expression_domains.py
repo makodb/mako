@@ -3,6 +3,7 @@
 from .angles import OPS as ANGLES
 from .array_cases import project
 from .binary_cases import trials as binary_trials
+from .conversion_cases import nonfinite_trials
 from .calendar import DATES, ISO, TIME
 from .expression_constraints import ARGS, ROW
 from .operator_trials import WIRE, Subject, aggregate, calculated, population, reject
@@ -237,6 +238,7 @@ def metadata(*, driver):
 
 def cases(*, driver):
     yield from binary_trials(driver=driver)
+    yield from nonfinite_trials(driver=driver)
     row = {**ROW, "stamp": Timestamp(2 << 32 | 3)}
     for family in (numbers, arrays, text, dates, conversions):
         for name, label, valid, invalid, rule in family():

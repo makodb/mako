@@ -16,6 +16,22 @@ def run(name, documents, pipelines):
     return m.finish()
 
 
+def compared_projection(name, rows, pipeline, alternate, anchor, comparison):
+    """Run a collection projection with a second prediction on the same C result."""
+    from .client import Client, ComparedCall
+
+    c = Client(name)
+    c.insert(rows, many=True)
+    c.aggregate(pipeline)
+    call = c.calls[-1]
+    require(not same_pattern(call.expect.fields["rows"], alternate), "distinct projected rows")
+    anchored = replace(call, rules=(*call.rules, anchor))
+    other = replace(call.expect, fields={**call.expect.fields, "rows": alternate})
+    c.calls[-1] = ComparedCall.alongside(anchored, comparison, other)
+    c.find({}, sort={"_id": 1})
+    return c.finish()
+
+
 def published(history, rule, comparison, index=1):
     """Score an independent published reply on the same aggregate and preserve the readback."""
     attempt = history.steps[index]

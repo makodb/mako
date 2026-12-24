@@ -5685,8 +5685,36 @@ For decimal output preserve input precision and isolate the manual's
 Numeric zeros become false. Strings, including empty strings and
 `"false"`, and empty arrays or documents become true. ObjectId text
 uses exactly 24 hexadecimal digits. Date-to-number conversion uses
-milliseconds. More general floating-point rounding, nonfinite number
-conversions and unlisted text grammars remain open.
+milliseconds. More general floating-point rounding and unlisted text
+grammars remain open.
+
+#### Infinity and NaN
+
+Use positive and negative infinity, quiet NaN and both decimal NaN
+signs. The [8.0.38 conversion tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/pipeline/expression_convert_test.cpp#L1085-L1156)
+require true for all these numbers. Check the following results
+with both shorthand and explicit converters.
+
+| Target | Result |
+| --- | --- |
+| Double, Decimal128 | Preserve the sign of infinity. Preserve a decimal NaN's bits on identity. Converting either decimal NaN to double requires a double NaN. |
+| String | Return exactly `Infinity`, `-Infinity` or `NaN`. |
+| Int, long, date | Report ConversionFailure (241) or evaluate the specified `onError`. Only null and missing operands use `onNull`. |
+
+Exercise both integer widths and dates on one input per failed
+command. The successful control has the same source type. Require
+the failed command's code again on the C error, then read the
+original documents.
+
+For the two floating point targets the [release examples](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/pipeline/expression_convert_test.cpp#L2754-L2802)
+accept whole ASCII `inf`, `infinity` and `nan` tokens, including
+mixed case and an optional leading sign. A [negative NaN token](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/pipeline/expression_convert_test.cpp#L3027-L3061)
+sets the sign on the decimal result. Keep the BSON text parser's
+own contract separate. The manuals for [double](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/toDouble/)
+and [decimal](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/toDecimal/)
+require base-ten input. Score the narrower interpretation on the same
+two projections by predicting the explicit error fallback for every
+token. Check the stored input on both paths.
 
 ### Binary conversions
 
