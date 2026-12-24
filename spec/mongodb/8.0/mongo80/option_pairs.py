@@ -1,10 +1,12 @@
 """Single-option controls using isolated collections on the wire and C paths."""
 
+from copy import deepcopy
 from dataclasses import replace
 
+from . import fields
 from .client import Call, ClientHistory
 from .model import Model
-from .operator_trials import WIRE, failure, server_failure
+from .operator_trials import WIRE, failure, server_failure, simple_command
 from .terms import Binary, Contains, Long, Number, Step, ok, require
 
 
@@ -68,6 +70,22 @@ def control(command, path, value, collection, destination):
     return Step((*WIRE, "option." + command.lower()), {**body, "$db": "contract"}, reply)
 
 
+def malformed(request, path):
+    """Change one leaf, even for an operation or namespace in an array."""
+    copy = deepcopy(request)
+    row = copy
+    for key in path.split(".")[:-1]:
+        row = row[key[:-2]][0] if key.endswith("[]") else row[key]
+    key = path.split(".")[-1]
+    require(key in row and len(fields.values(request, path)) == 1, "exactly one option")
+    row[key] = Binary(b"wrong")
+    return copy
+
+
+def rejection(rules, request, path, rule):
+    return Step((*rules, rule), malformed(request, path), failure(None), invalid_type=path)
+
+
 def history(command, path, value, *, driver):
     name = "read_type_" + command + "_" + path
     collection = ("c_" if driver else "w_") + name
@@ -81,8 +99,7 @@ def history(command, path, value, *, driver):
         m.steps.append(replace(valid, rules=(*WIRE, "option.comment"),
                                request={**valid.request, path: {"source": 1, "tags": ["x", False]}}))
     else:
-        malformed = {**valid.request, path: Binary(b"wrong")}
-        m.steps.append(Step((*valid.rules, "option.type"), malformed, failure(None), invalid_type=path))
+        m.steps.append(rejection(valid.rules, valid.request, path, "option.type"))
     if destination:
         read = Step((*WIRE, "option.output"), {"find": destination, "$db": "contract"}, cursor(destination, []))
         m.steps.append(read)
@@ -93,21 +110,18 @@ def history(command, path, value, *, driver):
     return m.finish()
 
 
-def monitored(plan):
+def monitored(plan, rule="client.option_pair"):
     """Each reply is checked with the same predicate used on the wire."""
     calls = []
     for step in plan.steps:
-        command = dict(step.request)
-        db = command.pop("$db")
-        request = {"api": "mongoc_database_command_simple", "database": db, "command": command}
-        absent = tuple(k for k in ("readConcern", "$readPreference", "writeConcern") if k not in command)
-        event = {"name": step.command, "database": db, "command": Contains(command, absent)}
-        if step.invalid_type:
+        request, event = simple_command(step, plan.profile)
+        extra = ("client.option_direct",) if plan.profile == "replica" else ()
+        if step.expect.fields["ok"] == Number(0):
             result = server_failure(step.expect, event)
         else:
             result = Contains({"events": [event], "success": True, "reply": step.expect}, ("error",))
-        calls.append(Call(("client.monitor", "client.option_pair"), step.command, request, result))
-    return ClientHistory("driver-" + plan.name, tuple(calls))
+        calls.append(Call(("client.monitor", rule, *extra), step.command, request, result))
+    return ClientHistory("driver-" + plan.name, tuple(calls), profile=plan.profile)
 
 
 def histories(*, driver):

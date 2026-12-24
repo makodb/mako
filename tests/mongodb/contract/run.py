@@ -264,15 +264,16 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
             return False
         candidates = stable_client.ordinary(bucket_cases.clients()) if client else bucket_cases.histories()
         return any(p.name == plan.name and same_pattern(p, plan) for p in candidates)
-    if plan.name.startswith(("read_type_", "driver-read_type_", "write_type_", "driver-write_type_")):
-        from mongo80 import option_pairs, write_option_pairs
+    for prefix, cases in contract.OPTION_TYPES.items():
+        if not plan.name.removeprefix("driver-").startswith(prefix):
+            continue
         # The fixed control and readbacks use no reply-derived inputs.
         driver = type(plan) is ClientHistory
-        cases = write_option_pairs if plan.name.removeprefix("driver-").startswith("write_type_") else option_pairs
         candidates = cases.histories(driver=driver)
         if driver:
             candidates = stable_client.ordinary(candidates)
-        return index > 1 and any(p.name == plan.name and same_pattern(p, plan) for p in candidates)
+        return (index > 1 and (cases is not contract.write_boundaries or cases.independent(plan, index))
+                and any(p.name == plan.name and same_pattern(p, plan) for p in candidates))
     if plan.name in ("aggregate-auto_array_order", "driver-auto_array_order"):
         from mongo80 import bucket_cases
         original = bucket_cases.array_comparison(driver=type(plan) is ClientHistory)

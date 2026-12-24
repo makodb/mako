@@ -156,7 +156,7 @@ from mongo80.atomic_client import histories as atomic_client_histories
 from mongo80 import api_continuations, api_exclusions, read_admission, result_cases
 from mongo80 import applied_defaults, default_admission, default_propagation
 from mongo80.stable import histories as stable_histories
-from mongo80 import option_pairs, write_option_pairs
+from mongo80 import index_option_pairs, option_pairs, write_boundaries, write_option_pairs
 from mongo80 import capped, configured, database_hash, diagnostics, explain, logging, metadata, profiling, range_size
 from mongo80 import backup_barriers, command_directory
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
@@ -187,6 +187,8 @@ VOTER_CONTROLS = (primary_catchup, record_replication, member_discovery, initial
                   retry_timeouts, sync_chaining, await_commit, partition_source, routed_isolation)
 PRIVATE_SUITES = (*(m.SUITE for m in VOTER_CONTROLS), resharding_fields.CONTROL,
                   balanced.SUITE, balanced_logs.SUITE, key_vault.SUITE, oidc.SUITE, queryable.SUITE)
+OPTION_TYPES = {"read_type_": option_pairs, "write_type_": write_option_pairs,
+                "write_boundary_": write_boundaries, "index_type_": index_option_pairs}
 OBSERVER_SUITES = (auth_retries.SUITE, auth_monitor.SUITE, lb_programs.SUITE)
 
 
@@ -2364,10 +2366,9 @@ def _suites():
     runtime = [*settings.histories(), *logging.histories(), configured.selections(), configured.startup(False)]
     profiler = list(profiling.histories())
     runtime.extend(profiler)
-    read_options = list(option_pairs.histories(driver=False))
-    runtime.extend(read_options)
-    write_options = list(write_option_pairs.histories(driver=False))
-    runtime.extend(write_options)
+    option_suites = {m.SUITE: list(m.histories(driver=False)) for m in OPTION_TYPES.values()}
+    for group in option_suites.values():
+        runtime.extend(group)
     resets = [*settings.recovery(), configured.startup(True)]
     find_wire = list(find_cases.histories())
     projections = list(projection_cases.histories())
@@ -3079,10 +3080,10 @@ def _suites():
     clients.extend(diag_clients)
     profile_clients = list(stable_client.ordinary(profiling.clients()))
     clients.extend(profile_clients)
-    read_option_clients = list(stable_client.ordinary(option_pairs.histories(driver=True)))
-    clients.extend(read_option_clients)
-    write_option_clients = list(stable_client.ordinary(write_option_pairs.histories(driver=True)))
-    clients.extend(write_option_clients)
+    for module in OPTION_TYPES.values():
+        option_calls = list(stable_client.ordinary(module.histories(driver=True)))
+        clients.extend(option_calls)
+        option_suites[module.SUITE].extend(option_calls)
     tail_clients = list(stable_client.ordinary(tail_client.histories()))
     clients.extend(tail_clients)
     cursor_reply = cursor_client.replies()
@@ -3515,8 +3516,7 @@ def _suites():
             "image-expiry": expiration,
             "diagnostics": diagnostic + diag_clients,
             "profiling": profiler + profile_clients,
-            option_pairs.SUITE: read_options + read_option_clients,
-            write_option_pairs.SUITE: write_options + write_option_clients,
+            **option_suites,
             "explain": explained + plan_clients,
             "metadata": [*meta, routed_metadata, *meta_clients],
             "capped": capped_wire + tail_clients + [capped_reopen],

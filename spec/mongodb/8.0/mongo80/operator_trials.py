@@ -127,23 +127,27 @@ def server_failure(reply, started):
     return Contains({"events": [started], "success": False, "reply": reply, "error": error})
 
 
+def simple_command(step, profile):
+    cmd = dict(step.request)
+    db = cmd.pop("$db")
+    req = {"api": "mongoc_database_command_simple", "database": db, "command": cmd}
+    # The raw database API does not use write mode for an insert.
+    # Direct replica connections apply the Single topology OP_MSG rule.
+    emitted = cmd
+    if profile == "replica":
+        require("$readPreference" not in cmd, "default primary preference")
+        emitted = {**cmd, "$readPreference": {"mode": "primaryPreferred"}}
+    absent = tuple(k for k in ("readConcern", "$readPreference", "writeConcern") if k not in emitted)
+    started = {"name": step.command, "database": db, "command": Contains(emitted, absent)}
+    return req, started
+
+
 def monitored(plan):
     """Keep the driver and BSON failure predicates on the same command result."""
     calls = []
     for step in plan.steps:
-        cmd = dict(step.request)
-        db = cmd.pop("$db")
-        req = {"api": "mongoc_database_command_simple", "database": db, "command": cmd}
-        # The raw database API does not use write mode for an insert.
-        # Direct replica connections apply the Single topology OP_MSG rule.
-        emitted = cmd
-        extra = ()
-        if plan.profile == "replica":
-            require("$readPreference" not in cmd, "default primary preference")
-            emitted = {**cmd, "$readPreference": {"mode": "primaryPreferred"}}
-            extra = (DIRECT,)
-        absent = tuple(k for k in ("readConcern", "$readPreference", "writeConcern") if k not in emitted)
-        started = {"name": step.command, "database": db, "command": Contains(emitted, absent)}
+        req, started = simple_command(step, plan.profile)
+        extra = (DIRECT,) if plan.profile == "replica" else ()
         fields = {"events": [started], "success": True, "reply": step.expect}
         rule = CLIENT_RULES.get(step.command, CLIENT)
         if step.command == "findAndModify" or "limits.filter_command" in step.rules:

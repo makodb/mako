@@ -84,6 +84,9 @@ def specification(files, report):
 # A position without a recognized rule stays visible in its own group.
 TOPICS = (
     ("Null array updates", "path.already_null"),
+    ("Binary delete limit and subsequent state", "option.limit_binary"),
+    ("Bulk write with an empty encryption schema", "option.bulk_schema"),
+    ("Bulk write schema on a standalone", "option.bulk_unsupported"),
     ("Fractional sample size", "sample.fraction"),
     ("Rounding the smallest int32", "places.negative"),
     ("Decimal infinity and directed rounding", "directed.infinite"),
@@ -147,6 +150,14 @@ CLIENT_CASES = (
 def classify(history, obligations, rules):
     require(obligations and set(obligations) <= rules.keys(), "unknown position rule")
     context = set()
+    if "option.write_state" in obligations or "client.option_pair" in obligations:
+        # Include the fixed readbacks that check state after the command.
+        contexts = {"write_type_delete_deletes_limit": "option.limit_binary",
+                    "write_type_bulkWrite_nsInfo_encryptionInformation": "option.bulk_schema",
+                    "write_boundary_standalone": "option.bulk_unsupported"}
+        name = history.removeprefix("driver-")
+        if name in contexts and contexts[name] in rules:
+            context.add(contexts[name])
     if history.startswith("driver-"):
         for pattern, generic, related in CLIENT_CASES:
             if generic in obligations and re.fullmatch(pattern, history[7:]):

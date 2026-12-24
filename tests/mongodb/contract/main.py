@@ -120,7 +120,7 @@ def command_line():
                                           "api-exclusions", "reply-fields", "reply-conditions",
                                           "read-admission", "applied-concerns",
                                           "topology", "forced-stepdown", "oplog", "sessions", "session-access",
-                                          "write-block", "profiling", "read-option-types", "write-option-types",
+                                          "write-block", "profiling", *(m.SUITE for m in contract.OPTION_TYPES.values()),
                                           "builtin-roles", "cursor-roles",
                                           "qualified-roles", "router-user-cache",
                                           "cluster-parameters", "read-limits", "router", "placement", "ranges",

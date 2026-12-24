@@ -1,12 +1,10 @@
 """Single-field write controls, with readbacks on both sides of a successful mutation."""
 
-from copy import deepcopy
-
-from . import bulk, fields
+from . import bulk
 from .model import Model
-from .operator_trials import WIRE, failure
-from .option_pairs import cursor, monitored
-from .terms import Binary, Contains, Long, Number, Step, ok, require
+from .operator_trials import WIRE
+from .option_pairs import cursor, monitored, rejection
+from .terms import Contains, Long, Number, Step, ok, require
 
 
 SUITE = "write-option-types"
@@ -108,18 +106,6 @@ def command(name, path, collection, *, extra=False):
     return request
 
 
-def malformed(request, path):
-    """Change one leaf, even for an operation or namespace in an array."""
-    copy = deepcopy(request)
-    row = copy
-    for key in path.split(".")[:-1]:
-        row = row[key[:-2]][0] if key.endswith("[]") else row[key]
-    key = path.split(".")[-1]
-    require(key in row and len(fields.values(request, path)) == 1, "exactly one write option")
-    row[key] = Binary(b"wrong")
-    return copy
-
-
 def bulk_reply(kind, errors_only):
     counters = {k: 0 for k in bulk.COUNTS}
     result = {"ok": Number(1), "idx": 0, "n": 1}
@@ -170,17 +156,22 @@ def observe(collection, rows):
 def history(name, path, *, driver):
     label = "write_type_" + name + "_" + path.replace("[]", "").replace(".", "_")
     collection = ("c_" if driver else "w_") + label
-    m = Model(label, collection)
+    # The schema argument requires a data-bearing replica set.
+    profile = "replica" if path == "nsInfo[].encryptionInformation" else "standalone"
+    m = Model(label, collection, profile=profile)
     m.issue({"insert": collection, "documents": ROWS, "ordered": True})
     rows = list(ROWS)
     valid = command(name, path, collection)
     rules = (*WIRE, "option." + name.lower())
+    if path == "deletes[].limit":
+        rules += ("option.limit_binary",)
+    if path == "nsInfo[].encryptionInformation":
+        rules += ("option.bulk_schema",)
     if path == "comment":
         other = command(name, path, collection, extra=True)
         m.steps.append(Step((*rules, "option.write_comment"), other, success(name, path, rows, extra=True)))
     else:
-        m.steps.append(Step((*rules, "option.write_type"), malformed(valid, path), failure(None),
-                            invalid_type=path))
+        m.steps.append(rejection(rules, valid, path, "option.write_type"))
     m.steps.append(observe(collection, rows))
     m.steps.append(Step(rules, valid, success(name, path, rows)))
     m.steps.append(observe(collection, rows))

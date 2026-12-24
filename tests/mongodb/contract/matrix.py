@@ -435,12 +435,14 @@ def markdown(report):
     yield ""
     options = report["optionEvidence"]
     checks = options["totals"]
+    overlap = checks["typePair"]["planned"] + checks["valuePair"]["planned"] - checks["paired"]["planned"]
     yield (f"Of {options['distinct']} distinct command and option paths, "
            f"{checks['accepted']['planned']} require a successful command envelope and "
            f"{checks['invalidType']['planned']} have an explicit type rejection. "
            f"Same-history [option pairs](README.md#option-pairs) cover {checks['paired']['planned']} paths. "
            f"Of those, {checks['typePair']['planned']} change the type and "
            f"{checks['valuePair']['planned']} change a value within the documented form. "
+           f"Both comparisons occur for {overlap} paths. "
            "A pair is a request contrast. The cause of a failure needs independent evidence.")
     yield ""
     for name, row in rows.items():

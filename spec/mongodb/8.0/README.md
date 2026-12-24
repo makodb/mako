@@ -1088,12 +1088,17 @@ errors. An explicit command rejection may also be an operator test.
 The two positions can occur in either order. A control can recur.
 The totals count distinct paths in each category, which may overlap.
 
+Use `--suite index-option-types` to check [all index option rows](interface.md#index-command-option-types)
+in `createIndexes`, `listIndexes` and `dropIndexes` and inspect
+the stored definitions after each request.
+
 Run `--suite read-option-types` to exercise [all read option rows](interface.md#read-command-option-types)
 in `find`, `aggregate`, `count` and `distinct` on the wire and with
 monitored C database commands. Use `--suite write-option-types`
 for [all write option rows](interface.md#write-command-option-types)
 in `insert`, `update`, `delete`, `findAndModify` and `bulkWrite`.
-Each write attempt has its own readback.
+Each write attempt has its own readback. Run `--suite write-option-boundaries`
+for [the numeric delete limits, document sequences and encryption topology controls](interface.md#write-parser-and-topology-boundaries).
 
 An example identifies the history, profile, rejection step and control
 step for a pair. No request values are copied into this report.

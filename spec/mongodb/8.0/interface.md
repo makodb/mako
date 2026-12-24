@@ -8715,6 +8715,35 @@ Even an explicit local level must appear. The [command assembler](https://github
 skips the field on getMore. A malformed level on find fails locally
 before the driver sends an operation.
 
+### Index command option types
+
+The [index histories](mongo80/index_option_pairs.py) isolate the 26
+typed rows of [createIndexes](https://www.mongodb.com/docs/v8.0/reference/command/createIndexes/),
+[dropIndexes](https://www.mongodb.com/docs/v8.0/reference/command/dropIndexes/)
+and [listIndexes](https://www.mongodb.com/docs/v8.0/reference/command/listIndexes/).
+They also check a string and a document for each of the three comment
+rows. Both successful builds or removals with comments name distinct
+indexes. Each history uses one collection. Use a replica set for a
+majority commit quorum. Use a standalone for the other options.
+
+For a type rejection replace precisely one slot with BSON binary,
+including when that slot is the index array itself. Require command
+failure, then list every index. A failed build must leave only the
+identifier index. A failed drop must leave the named index in place.
+Check the counts from the successful control. Inspect the resulting
+complete set of definitions in an exhausted cursor with the expected
+namespace. Verify the version and key order as well as the options,
+including expanded collation defaults, text weights and language,
+the normalized text key, geo levels and coordinate bounds.
+
+The [release declarations](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/create_indexes.idl#L73-L183)
+include numeric and boolean conversions. The binary cases test a
+disjoint input type. They make no assumption about all possible
+numeric coercions. The [listing declaration](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/list_indexes.idl#L41-L169)
+and [text index examples](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/index/fts/fts_index.js#L151-L168)
+supply the stored form. Check every command and reply again through
+the simple C database API on a different collection.
+
 ### Write command option types
 
 The [single-option writes](mongo80/write_option_pairs.py) cover all
@@ -8749,6 +8778,42 @@ index zero and an affected count of one. The `errorsOnly` control
 requires an empty batch. Run the same five steps on a separate
 collection with the monitored simple C database command. Check the
 outgoing field and bind the C error code to the server reply.
+
+### Write parser and topology boundaries
+
+The [release delete tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/ops/write_ops_parsers_test.cpp#L461-L497)
+require `FailedToParse` (9) for the numeric values −1, 2 and 0.5.
+Send each in the body and in a kind-1 document sequence. Also use
+the body with the monitored C command. Verify both rows survive each
+failure. For the same selector, a valid one deletes the unique match
+and a valid zero deletes both matches. Require the affected count and
+the exact final rows. Only 0.5 violates the BSON integer type in this
+group. The two integers test the value domain.
+
+The [manual](https://www.mongodb.com/docs/v8.0/reference/command/delete/)
+requires an integer zero or one. The [declaration](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/ops/write_ops.idl#L45-L53)
+delegates parsing. The numeric examples leave the code for a binary
+input unspecified. Keep the separate binary rejection prediction and
+all its readbacks, regardless of the numeric results.
+
+The [8.0 topology limits](https://www.mongodb.com/docs/v8.0/core/queryable-encryption/reference/limitations/)
+exclude standalone servers from Queryable Encryption. Run the
+positive namespace metadata control on a replica set. Separately
+test rejection of the identical typed request on a standalone.
+This rejection is inferred from the restriction. No specific error
+code is required. Also exercise a [declared schema](mongo80/write_boundaries.py)
+on a replica set with both state collections, the support index and
+one declared field. Compare binary with complete namespace metadata
+on the same plain insert. Verify the application rows and both empty
+state collections. The test performs no encryption or key lookup.
+
+For the C [simple database command](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-database.c#L181-L207),
+pass no read preference. A direct connection to a replica member
+uses the [Single topology rule](https://specifications.readthedocs.io/en/latest/server-selection/server-selection/)
+for OP_MSG. Require the driver to add
+`$readPreference: {mode: "primaryPreferred"}` on the started event.
+This generic command path also applies to inserts and index builds.
+On a standalone require omission.
 
 ### Read command option types
 

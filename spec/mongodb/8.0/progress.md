@@ -10310,6 +10310,27 @@ control with an empty field list (6371602 on the wire), and both final
 reads showed the insert was absent. Keep these controls distinct from
 the driver programs with actual encrypted fields.
 
+**Delete limits, direct connections and index option types**
+(`703f666b15435d10`, 10,092 histories, 3,975 rules and 2,135 sources).
+
+The release parser tests require error 9 for −1, 2 and 0.5.
+All numeric tests, controls and readbacks passed on the wire and in
+the C driver. The topology restriction explains why the earlier
+positive bulk schema control did not establish acceptance. On a
+replica set both namespace metadata controls passed. The standalone
+rejection also passed. The earlier run at `111529736209b1bd` had
+17 unchecked calls after omitting primaryPreferred from the direct
+replica event. Apply the Single topology rule to simple commands.
+All 17 calls now have verdicts. The earlier 400 read steps passed.
+
+All 2,671 offline tests passed. The live selections matched all
+128 boundary steps, 678/684 write option steps and all 294 index
+steps. Both binary delete limits still succeeded. The same three
+checks failed on each path. Index coverage includes all 29 option
+rows and verifies the catalog after each command. The operator suite
+passed 9,346/9,352 steps. Three prior date cases differed on both
+paths and four independent checks differed. No step was unchecked.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
