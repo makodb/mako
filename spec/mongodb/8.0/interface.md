@@ -2576,7 +2576,47 @@ two update values across the restart. Check the inherited and explicit
 write concerns with actual inserts. Change both settings, reject an
 attempt to clear the write default, then repeat the flush, restart
 and readback with the second revision. No startup fault is injected.
-Read isolation during replication lag remains open.
+
+#### Read isolation during replication lag
+
+The [three-voter schedules](mongo80/read_isolation.py) run on private
+replica sets. Require the seed on every voter using majority reads
+bounded below by its write time `S`. Stop both secondary replication
+producers and verify both pauses before writing a second row at `T`
+with a primary acknowledgment. Resume both producers before writing
+the third row at `U` with three acknowledgments. Bind all operation
+times from insert replies and require `S < T < U`.
+
+* During the pause local reads see the second row only on the primary.
+  The [snapshot tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/replsets/read_concern_snapshot_uses_committed.js#L31-L80)
+  run find and aggregate on all three members. Untimed snapshots and
+  snapshots at or after `S` return exactly the seed. Each server-selected
+  time lies in `[S, T)`. Pinning to `T` or placing the lower bound at
+  `T` fails with MaxTimeMSExpired (50). After a majority read at or
+  after `U` succeeds on a member, recheck the three historical prefixes
+  and the full data at a newly selected time on that member.
+* With a [global majority default](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/noPassthrough/cwrwc_default_with_after_cluster_time.js#L24-L89),
+  find, aggregate, count and distinct report only the committed seed
+  until replication resumes. An explicit local read on the primary
+  can see the second row. With `afterClusterTime: T`, explicit majority
+  and a missing level both require expiry. Check the same rule with
+  the insert's session identifier. Repeat the bounded reads after
+  replication and require the final state. A rejected request cannot
+  return partial results. These deadlines bound the requests without
+  asserting an exact wall-clock duration.
+* For a successful find with a time but no level, check one increment
+  of [readConcernCounters.nonTransactionOps.noneInfo.CWRC](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/noPassthrough/cwrwc_default_with_after_cluster_time.js#L91-L163).
+  With a majority default the increment belongs to majority. With
+  an available default the inherited level becomes local.
+* In a separate deployment pause only one secondary. Confirm a
+  [revision change](https://www.mongodb.com/docs/v8.0/reference/command/setDefaultRWConcern/#replica-sets)
+  on the two active members. Read the old read and write defaults,
+  revision time and modification date on the paused voter, alternating
+  cache, disk and cache. Only after release may that voter converge.
+  Verify the new revision via both paths on every member.
+
+These schedules cover a stable primary. Routed lag and concurrent
+elections require separate deployment controls.
 
 #### Routing and rejection
 

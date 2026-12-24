@@ -360,6 +360,17 @@ class EarlierTime:
 
 
 @dataclass(frozen=True)
+class SnapshotWindow:
+    """A committed read includes the seed and excludes a later primary-only write."""
+    seed: Ref
+    uncommitted: Ref
+
+    def __post_init__(self):
+        require(all(type(t) is Ref and t.kind in (None, Kind.LOGICAL_TIME) for t in (self.seed, self.uncommitted))
+                and self.seed.name != self.uncommitted.name, "two distinct time handles")
+
+
+@dataclass(frozen=True)
 class AppliedDelay:
     """Difference in whole seconds fields of two BSON replication timestamps."""
     earlier: Ref
@@ -1191,6 +1202,10 @@ def _match(pattern, value, env, path):
                 and value == f'requested member "{target}" is more than 10 seconds behind us'):
             return
         raise Violation(f"{path} expected the lag warning for the requested member")
+    if type(pattern) is SnapshotWindow:
+        check(TimeFloor(pattern.seed), value, env, path)
+        check(EarlierTime(pattern.uncommitted), value, env, path)
+        return
     if type(pattern) is EarlierTime:
         upper = resolve(pattern.upper, env)
         if Kind.LOGICAL_TIME.accepts(upper) and Kind.LOGICAL_TIME.accepts(value) and value.value < upper.value:

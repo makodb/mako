@@ -36,7 +36,8 @@ def catchup_selection(group):
 
 
 def chaining_selection(group):
-    if not any(p.name in (sync_chaining.NAME, sync_chaining.DISABLED, sync_chaining.LAGGED)
+    from mongo80 import read_isolation
+    if not any(p.name in (sync_chaining.NAME, sync_chaining.DISABLED, sync_chaining.LAGGED, *read_isolation.NAMES)
                or any(isinstance(s, sync_chaining.Controlled) for s in p.steps) for p in group):
         return False
     if not any(same_pattern(list(group), [voters.bootstrap(), plan]) for plan in sync_chaining.histories()):

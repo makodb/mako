@@ -10024,6 +10024,17 @@ control, rejection and readback obligations. The six existing date
 parsing differences and four independent disagreements remain.
 Both reports accounted for every scheduled step.
 
+**Read isolation during pauses in replication**
+
+At `ca152bf73c75ee7f`, two hash seeds reproduced 9,499
+histories with 3,855 rules and 2,122 documents. All 2,573 offline
+tests passed. All 144 new [read isolation steps](interface.md#read-isolation-during-replication-lag)
+passed, including 21 required deadline errors. The combined
+`sync-chaining` run passed 286/287 steps. The disabled request
+was followed by a status with no source, then the receiver
+converged to the primary after another write. Retain the first
+failure. There were no blocked or unchecked steps.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

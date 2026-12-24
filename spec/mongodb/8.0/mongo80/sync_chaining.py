@@ -203,4 +203,5 @@ def lagged():
 
 
 def histories():
-    return [history(), disabled(), lagged()]
+    from . import read_isolation
+    return [history(), disabled(), lagged(), *read_isolation.histories()]
