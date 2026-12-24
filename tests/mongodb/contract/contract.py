@@ -407,6 +407,9 @@ def validate_rules(data, commands, files, reviews, *, limits=None, docs=None, dr
         if not controls and required[rule["layer"]] not in domains:
             raise ValueError(f"missing authority for {key}")
         for citation in rule["evidence"]:
+            if (citation.startswith("manual/reference/operator/aggregation/changeStreamSplitLargeEvent.txt#")
+                    and rule["commands"] and not {"aggregate", "getMore", "killCursors"}.intersection(rule["commands"])):
+                raise ValueError(f"change stream stage cited outside a watch in {key}")
             check_evidence(citation, files, docs, driver, limits)
         rules[key] = rule
     return rules

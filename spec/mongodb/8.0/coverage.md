@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `71ffd0a7ed8d8cf1`. Regenerate with `coverage --matrix`.
+Snapshot `88f0a31e722a8311`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.

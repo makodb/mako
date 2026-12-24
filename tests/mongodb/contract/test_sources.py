@@ -11,6 +11,22 @@ import sources
 
 
 class SourceTests(unittest.TestCase):
+    def test_chunk_splits_and_change_stream_fragments_have_distinct_sources(self):
+        rules = contract.rulebook()
+        stage = "manual/reference/operator/aggregation/changeStreamSplitLargeEvent.txt#"
+        command = "manual/reference/command/split.txt#"
+        for key in ("chunk.empty_bounds", "chunk.hash_median", "chunk.partition", "rmode.split",
+                    "client.partition", "partition.map", "enlist.cut"):
+            self.assertTrue(any(s.startswith(command) for s in rules[key]["evidence"]), key)
+        self.assertTrue(all(s.startswith("manual/reference/command/moveRange.txt#")
+                            for s in rules["migration.range"]["evidence"]))
+        self.assertTrue(any(s.startswith(stage) for s in rules["split.placement"]["evidence"]))
+        for key in ("chunk.median", "partition.map", "migration.range", "client.partition"):
+            rule = rules[key]
+            bad = {**rule, "evidence": [*rule["evidence"], stage + "L21-L24"]}
+            with self.assertRaisesRegex(ValueError, "change stream stage"):
+                contract.validate_rules(json.dumps([bad]), sources.rows("commands"), sources.manifest(), [])
+
     def test_release_evidence_is_declarative_or_test_only_and_version_pinned(self):
         sha = sources.digest(b"evidence")
         revision = sources.ORIGINS["release"]["revision"]

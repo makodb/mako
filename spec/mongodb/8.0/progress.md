@@ -9660,6 +9660,17 @@ fails its step and permits further observations. The recovery token
 comes from the join and the final reads require no later counters.
 An invalid baseline still prevents dependent checks.
 
+**Chunk and change stream sources**
+(`88f0a31e722a8311`, 8,182 histories, 3,682 rules, 2,088 documents).
+Seven chunk placement rules used the aggregation stage page in place of
+the [split command](https://www.mongodb.com/docs/v8.0/reference/command/split/).
+Correct those references and remove the unrelated stage citation from
+the range selector rule. Reject this substitution even if the referenced
+lines exist. All 20 source tests pass. The two seeded manifests agree
+and 210 histories have new digests for the corrected authorities.
+No request, expected value or rule obligation changed. Run the complete
+reference selection on this freeze.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
