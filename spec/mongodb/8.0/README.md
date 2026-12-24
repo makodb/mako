@@ -1434,6 +1434,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite pin
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite causal
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite causal-programs --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite streams
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run mongodb --suite stream-restart --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite watch-programs --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite split-events
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite diagnostics

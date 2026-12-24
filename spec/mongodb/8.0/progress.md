@@ -9357,6 +9357,16 @@ successes. The expression use of `$vectorSearch` is rejection only.
 The report predates the five-voter commit transition, diagnostic
 logging and additional GridFS histories above.
 
+**Resuming an invalidated collection watch**
+(`74736f6bf1f65244`, 6,447 histories, 3,525 rules, 2,011 documents).
+All 2,380 offline checks passed. MongoDB 8.0.38 passed 237/237
+focused steps and 1,570/1,570 in the containing stream suite.
+An insert-only filter hid the catalog events and still returned
+a closed empty batch with a usable final token. The old cursor
+failed with code 43 and resumeAfter failed. StartAfter saw the
+new document whether the name was recreated before or after the
+watch. A second drop yielded a distinct terminal event.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

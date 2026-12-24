@@ -3044,6 +3044,24 @@ then [invalidation](https://www.mongodb.com/docs/v8.0/reference/change-events/in
 Require closure. A drop's invalidate token fails with resumeAfter.
 With startAfter on a new stream, see the recreated collection.
 
+The [restart cases](mongo80/stream_restart.py) watch the original
+collection name across a rename, collection drop or database drop.
+Require one old insert, the catalog change and a final invalidate
+event. With a following insert-only match, both catalog events are
+hidden. Require the [last empty batch](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/change_streams/start_after_invalidation_exception.js)
+to close the cursor and yield an opaque resume position. Intermediate
+empty batches must retain the old live id. Continuing that id after
+the terminal batch must fail with code 43.
+
+Check `resumeAfter` rejection and [startAfter](https://www.mongodb.com/docs/v8.0/changeStreams/#startafter-for-change-streams)
+success with the same pipeline and token. Recreate the watched name
+before or after the new watch. Reuse the document key with distinct
+data. Require the first new insert exactly once, excluding the old
+insert and any activity on the renamed collection. When a second
+[create and drop](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/noPassthrough/change_stream_sharded_startafter_invalidate.js)
+precedes the restart, require that drop and a distinct terminal token
+before advancing to the third generation.
+
 On an [expanded database watch](mongo80/stream_expanded.py), bind
 the named collection's immutable UUID from a full listCollections
 entry. Require this UUID on create, createIndexes, modify, dropIndexes
