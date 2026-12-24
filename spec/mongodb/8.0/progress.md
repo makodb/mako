@@ -10118,7 +10118,7 @@ call and ten calls interrupted by a rejected exchange in five private
 selections. All 221 calls have a disposition. Of the 55 calls without
 a verdict in the earlier audit, 45 matched their exact expectations.
 The remaining ten receive no passing credit. The GridFS removal
-records both the malformed reply body from the client and a rejected
+records both the malformed request body from the client and a rejected
 reconnect at one call position. Both surrounding calls passed.
 In total 35/46 private programs passed. All 176 MongoDB conversion
 steps passed with six independent public differences.
@@ -10128,6 +10128,22 @@ against the frozen programs. It checks the rejected exchange against
 the active call even after sorting report fields for storage. Changing
 the call position, completed prefix or claimed verdict fails the
 offline checks.
+
+**Qualified role references**
+
+Two builds of `8e684655320c551d` agreed on 9,605 histories with 3,906
+rules and 2,122 documents. The first selection exposed a missing CLI
+registration. After registering it all 2,611 offline tests passed.
+Independent audit confirmed 176/176 steps with qualified roles and
+307/307 steps in the cursor regression suite. No step lacked a verdict.
+
+The same role name in two databases provided different rows. The
+user kept access while at least one grant path survived. Removing
+one role and clearing a database both removed cross-database references.
+Recreating the role alone left those references absent. The final cache
+flush preserved the current permissions. On every one of 16 connection
+checks in this run and 13 in the cursor suite the expanded role set
+matched. The separate direct-assignment predictions all failed.
 
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands

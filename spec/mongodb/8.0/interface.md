@@ -2777,8 +2777,41 @@ count of user roles removed. A C client exercises an inheritance graph.
 A durable history flushes the catalog and reopens the store before
 reading it again. The [built-in role profile](#local-built-in-roles)
 covers selected privilege definitions, live permission checks and
-membership changes. Cross-database role inheritance and cache
-propagation between processes remain open.
+membership changes.
+
+**Roles inherited across databases**
+
+The [qualified graph](mongo80/qualified_roles.py) identifies a role by
+the pair of database and name. The two application databases each have
+a role called `view` that permits reading only their own `reports`
+collection. Under the [inheritance rules](https://www.mongodb.com/docs/v8.0/reference/command/grantRolesToRole/)
+the admin database can combine them and inherit from that combination
+again. A role on either application database cannot include a role on
+the other one. Reject creation, grant and replacement across that
+boundary and reject an edge that closes a cycle in admin. Compare all
+parents, reachable roles, direct grants and effective grants after
+each attempt.
+
+For a role, start with its immediate parents and repeatedly add their
+parents. For a user start with the directly assigned roles. Include a
+grant once if any role on a remaining path contributes it. Deleting
+one path can leave the grant intact. Dropping a role removes references
+from both accounts and roles. Clearing a database removes references to
+every role defined there, preserving any namesake on another database.
+See the [release cleanup tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/auth/role_management_commands_lib.js#L302-L441).
+Recreating the same name leaves those references absent until a new grant.
+
+Use the same graph edits and targeted account reads on the wire and
+through the C driver. Keep the user UUID constant, omit credentials
+and compare the exact direct and inherited sets. On a private primary
+keep the administrator, reader and writer connected separately. A
+single writer inserts a different marker in each collection. At every
+snapshot the original reader must see each permitted marker and get
+Unauthorized on each inaccessible collection. Compare current roles
+and direct assignments [separately](#permission-changes-between-cursor-batches).
+An [explicit cache flush](https://www.mongodb.com/docs/v8.0/reference/command/invalidateUserCache/)
+must preserve the resulting state. Propagation across processes
+remains open.
 
 The [resource cases](mongo80/role_resources.py) exercise registration
 of read-only grants with no user assignment. On the private server
