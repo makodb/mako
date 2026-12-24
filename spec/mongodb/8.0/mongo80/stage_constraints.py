@@ -6,7 +6,7 @@ from .geo_cases import index
 from .geo_near_cases import plane
 from .operator_trials import Rejection, Subject, aggregate, calculated_failure, failure, population, reject
 from .output import Output
-from .terms import Long, fail, require
+from .terms import Long, SourceReview, fail, require
 
 
 ROW = {"_id": 1, "v": 2, "x": [2, 3], "obj": {"_id": 1, "a": 4}}
@@ -48,9 +48,10 @@ def ordering():
     for label, value in (("scalar", 1), ("empty", {}), ("text", {"v": "up"}), ("zero", {"v": 0})):
         yield "$sort", label, {"v": 1}, value, "limits.stage_sort", None
     yield "$limit", "zero", 1, 0, "limits.stage_limit", 15958
-    yield "$skip", "zero", 1, 0, "limits.stage_limit", None
-    for name in ("$skip", "$limit"):
-        for label, value in (("negative", -1), ("fraction", 1.25), ("text", "1")):
+    for name, code in (("$skip", 5107200), ("$limit", 5107201)):
+        yield name, "negative", 1, -1, "limits.stage_range", code
+        yield name, "overflow", Long(2**63 - 1), float(2**64), "limits.stage_range", code
+        for label, value in (("fraction", 1.25), ("text", "1")):
             yield name, label, 1, value, "limits.stage_limit", None
     yield "$match", "scalar", {"v": 2}, 2, "limits.stage_match", None
 
@@ -172,6 +173,25 @@ def writes(*, driver):
         yield replace(o.finish(), name=target.name)
 
 
+def zero_skip(*, driver):
+    # The manual says positive. The release requires the complete stream.
+    for label, zero in (("zero", 0), ("zero_long", Long(0))):
+        target = Subject("pipeline", "$skip", label)
+        rows = [ROW, {**ROW, "_id": 2}]
+        if type(zero) is Long:
+            rows = [{"_id": i, "x": 4, "y": i} for i in range(20)]
+        m = population(target, rows, driver=driver)
+        stages = [{"$sort": {"_id": 1}}, {"$skip": zero}]
+        if type(zero) is Long:
+            stages.append({"$limit": Long(2**63 - 1)})
+        m.issue({"aggregate": m.collection, "pipeline": stages, "cursor": {}})
+        control = m.steps[-1]
+        m.steps[-1] = replace(control, review=SourceReview("limits.positive_skip", failure(None)))
+        invalid = [stages[0], {"$skip": -1}, *stages[2:]]
+        cmd = {**control.request, "pipeline": invalid}
+        yield reject(m, target, cmd, ("limits.stage_range",), 5107200)
+
+
 def cases(*, driver):
     for family in (transformation, ordering, buckets, grouped):
         for name, label, valid, invalid, rule, code in family():
@@ -183,6 +203,7 @@ def cases(*, driver):
             yield aggregate(target, rows, [*prefix, {name: valid}], [*prefix, {name: invalid}], rule, code,
                             driver=driver)
     yield document_source(driver=driver)
+    yield from zero_skip(driver=driver)
     yield from recursive(driver=driver)
     yield from proximity(driver=driver)
     yield from writes(driver=driver)

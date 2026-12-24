@@ -9547,6 +9547,20 @@ union. All 280 added steps passed. The operator suite passed 6,804
 of 6,810 steps with only the six previous differences and no blocked
 or unchecked steps. The default feature gate remains separate.
 
+**Zero skip and signed count boundaries**
+(`4c3de755b6926d52`, 8,139 histories, 3,662 rules, 2,082 documents).
+All 2,426 offline tests passed. The [release command test](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/aggregation/sources/match/skip_with_limit.js#L130-L146)
+requires success with zero skip and rejection with zero limit. Keep
+the [manual](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/skip/)
+rejection as an independent check on each zero control. MongoDB
+8.0.38 and libmongoc 2.6.1 preserved all ordered rows for int32 zero
+and for int64 zero followed by the largest allowed limit. All four
+manual rejection checks failed. Separate negative and out-of-range
+commands returned the required stage-specific errors. Of 6,834
+required steps, 6,830 passed. The four duplicate-timezone differences
+remain and all 190 required pipeline pairs passed. No failed public
+check receives credit for a successful release check.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -266,6 +266,20 @@
       "related": [
         "split.copied"
       ]
+    },
+    "limits.positive_skip": {
+      "kind": "release",
+      "reason": "The 8.0.38 command test requires all twenty rows after a zero skip. Keep the positive count restriction in the manual as an independent rejection on the same command.",
+      "related": [
+        "limits.zero_skip"
+      ]
+    },
+    "client.positive_skip": {
+      "kind": "release",
+      "reason": "The 8.0.38 command test requires all twenty rows after a zero skip. Keep the positive count restriction in the manual as an independent rejection on the same command.",
+      "related": [
+        "client.constraint_zero"
+      ]
     }
   },
   "decisions": {

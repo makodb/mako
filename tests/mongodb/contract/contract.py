@@ -147,7 +147,7 @@ from mongo80 import fusion_cases
 from mongo80 import angle_cases
 from mongo80 import sampling_cases
 from mongo80 import redaction_cases
-from mongo80.client import PublishedCall, histories as client_histories
+from mongo80.client import ComparedCall, PublishedCall, histories as client_histories
 from mongo80.catalog_cases import histories as catalog_histories
 from mongo80.bulk import histories as bulk_histories
 from mongo80.bulk_client import histories as bulk_client_histories
@@ -913,6 +913,18 @@ def vault_programs():
 
 def voter_cases(model):
     return model.histories() if model in (sync_chaining, partition_source) else [model.history()]
+
+
+def independent_review(step):
+    """No published comparison can read values from another command."""
+    terms = list(handles(step.review.expect))
+    if not terms:
+        return True
+    # A simple-command failure compares the two codes in one C result.
+    # check_public_result supplies an empty environment and discards it.
+    return (type(step) is ComparedCall and step.review.rule == "client.positive_skip"
+            and "client.constraint_zero" in step.rules
+            and terms == [Bind("constraintCode", Kind.POSITIVE), Ref("constraintCode")])
 
 
 @cache
@@ -1764,7 +1776,7 @@ def validate(plans, rules, layer="wire"):
             if not step.rules:
                 raise ValueError(f"step lacks evidence in {plan.name}")
             review = getattr(step, "review", None)
-            if review and (review.rule in step.rules or list(handles(review.expect))):
+            if review and (review.rule in step.rules or not independent_review(step)):
                 raise ValueError(f"source review must be separate and ground in {plan.name}")
             for key in (*step.rules, *((review.rule,) if review else ())):
                 rule = rules[key]

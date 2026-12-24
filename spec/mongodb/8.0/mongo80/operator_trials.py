@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, replace
 
-from .client import Call, ClientHistory
+from .client import Call, ClientHistory, ComparedCall
 from .model import Model
 from .terms import Bind, Contains, IfPresent, Kind, Number, OneOf, Ref, Step, require, same_pattern
 
@@ -108,6 +108,17 @@ def calculated_failure(m, target, rule):
     return reject(m, target, step.request, step.rules, codes)
 
 
+def server_failure(reply, started):
+    """Bind a nonliteral code to this reply and compare the C error in the same call."""
+    code = reply.fields["code"]
+    if type(code) is not int:
+        binding = "constraintCode"
+        reply = replace(reply, fields={**reply.fields, "code": Bind(binding, code)})
+        code = Ref(binding)
+    error = Contains({"domain": "server", "code": code, "message": Kind.NONEMPTY})
+    return Contains({"events": [started], "success": False, "reply": reply, "error": error})
+
+
 def monitored(plan):
     """Keep the driver and BSON failure predicates on the same command result."""
     calls = []
@@ -134,20 +145,15 @@ def monitored(plan):
             require(step.command == "update" and step.expect.fields["ok"] == Number(1), "item failure envelope")
             calls.append(RejectedCall(*args, Contains(fields, ("error",)), subject=step.subject))
         elif type(step) is Rejection:
-            code = step.expect.fields["code"]
-            reply = step.expect
-            if type(code) is not int:
-                # A literal code is checked on both values directly. For
-                # alternatives or an unspecified positive number require
-                # equality to the particular code from this same reply.
-                binding = "constraintCode"
-                reply = replace(reply, fields={**reply.fields, "code": Bind(binding, code)})
-                code = Ref(binding)
-            error = Contains({"domain": "server", "code": code, "message": Kind.NONEMPTY})
-            fields.update(success=False, reply=reply, error=error)
-            calls.append(RejectedCall(*args, Contains(fields), subject=step.subject))
+            calls.append(RejectedCall(*args, server_failure(step.expect, started), subject=step.subject))
         else:
-            calls.append(Call(*args, Contains(fields, ("error",))))
+            call = Call(*args, Contains(fields, ("error",)))
+            if step.review:
+                require(step.review.rule == "limits.positive_skip" and "limits.zero_skip" in step.rules,
+                        "known zero skip comparison")
+                call = replace(call, rules=(*call.rules, "client.constraint_zero"))
+                call = ComparedCall.alongside(call, "client.positive_skip", server_failure(step.review.expect, started))
+            calls.append(call)
     return ClientHistory("driver-" + plan.name, tuple(calls), profile=plan.profile)
 
 

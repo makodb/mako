@@ -181,7 +181,12 @@ def pipeline(rows, stages, rules, let=None, mode=None, *, scope=None, ordered=Fa
             ordered = True
         elif name in ("$skip", "$limit"):
             require(ordered or len(rows) <= 1, "unordered window")
-            require(nat(arg) > 0, "window needs a positive count")
+            valid = type(arg) is int and 0 <= arg < 2**31 or type(arg) is Long and 0 <= arg < 2**63
+            require(valid and (name == "$skip" or arg > 0), "signed count in the stage domain")
+            if arg == 0:
+                rules.add("limits.zero_skip")
+            if type(arg) is Long and arg > 0:
+                rules.add("limits.stage_range")
             rows = rows[arg:] if name == "$skip" else rows[:arg]
         else:
             require(False, f"unmodeled pipeline stage {name}")

@@ -66,8 +66,8 @@ class ConstraintTests(unittest.TestCase):
         self.assertEqual(summary["roles"]["projection"], {"cases": 12, "commandErrors": 12, "passedRaw": 12,
                                                            "passedC": 12, "passedBoth": 12, "forms": 3, "complete": 3})
         self.assertEqual(summary["rootPlacement"], ["$eq", "$exists", "$gt", "$gte", "$lt", "$lte", "$ne", "$not"])
-        self.assertEqual(summary["roles"]["pipeline"], {"cases": 187, "commandErrors": 187, "passedRaw": 187,
-                                                         "passedC": 187, "passedBoth": 187, "forms": 43, "complete": 43})
+        self.assertEqual(summary["roles"]["pipeline"], {"cases": 190, "commandErrors": 190, "passedRaw": 190,
+                                                         "passedC": 190, "passedBoth": 190, "forms": 43, "complete": 43})
         self.assertEqual(summary["incomplete"], [])
 
     def test_standalone_statistics_have_no_shard_and_a_bson_clock(self):
@@ -182,6 +182,50 @@ class ConstraintTests(unittest.TestCase):
                 pair = [truncated, raw if plan is peer else peer]
                 with self.assertRaisesRegex(ValueError, "closing the live control"):
                     operator_usage.audit(entries(pair))
+
+    def test_zero_skip_is_a_release_success_with_a_separate_public_rejection(self):
+        for label, count in (("zero", 2), ("zero_long", 20)):
+            raw, client = self.pair("pipeline_skip_" + label)
+            op, call = raw.steps[1], client.steps[1]
+            rows = raw.steps[0].request["documents"]
+            self.assertEqual(len(rows), count)
+            self.assertEqual(op.review.rule, "limits.positive_skip")
+            self.assertEqual(call.review.rule, "client.positive_skip")
+            self.assertTrue(contract.independent_review(call))
+            self.assertEqual(raw.steps[2].expect.fields["code"], 5107200)
+            self.assertIs(type(op.request["pipeline"][1]["$skip"]), Long if count == 20 else int)
+            batch = op.expect.fields["cursor"].fields["firstBatch"]
+            check(batch, rows, {})
+            self.assertRaises(Violation, check, batch, rows[1:], {})
+            self.assertRaises(Violation, check, batch, rows[::-1], {})
+            reply = {"ok": 0, "code": 22, "errmsg": "failed"}
+            check(op.review.expect, reply, {})
+            self.assertRaises(Violation, check, op.expect, reply, {})
+            error = {"domain": "server", "code": 22, "message": "failed"}
+            event = {"name": "aggregate", "database": "contract", "command": call.request["command"]}
+            actual = {"success": False, "events": [event], "reply": reply, "error": error}
+            check(call.review.expect, actual, {})
+            self.assertRaises(Violation, check, call.expect, actual, {})
+            bad = {**actual, "error": {**error, "code": 23}}
+            self.assertRaises(Violation, check, call.review.expect, bad, {})
+            wrong = replace(call, review=replace(call.review, rule="client.maintenance"))
+            self.assertFalse(contract.independent_review(wrong))
+
+    def test_signed_count_boundaries(self):
+        from mongo80.aggregation import pipeline
+        rows = [{"_id": 1}, {"_id": 2}]
+        for name, code, wanted in (("skip", 5107200, []), ("limit", 5107201, rows)):
+            raw, peer = self.pair(f"pipeline_{name}_overflow")
+            maximum = raw.steps[1].request["pipeline"][-1]["$" + name]
+            self.assertIs(type(maximum), Long)
+            self.assertEqual(maximum, 2**63 - 1)
+            self.assertEqual(pipeline(rows, [{"$" + name: maximum}], set(), ordered=True), wanted)
+            self.assertEqual(raw.steps[-2].expect.fields["code"], code)
+            self.assertEqual(peer.steps[-2].expect.fields["error"].fields["code"], code)
+            for invalid in (float(2**64), -1, Long(-1), True, 1.2, 2**31):
+                self.assertRaises(Unsupported, pipeline, rows, [{"$" + name: invalid}], set(), ordered=True)
+        self.assertRaises(Unsupported, Long, 2**63)
+        self.assertRaises(Unsupported, pipeline, rows, [{"$limit": Long(0)}], set(), ordered=True)
 
     def test_fusion_needs_enabled_flags_and_a_ranked_control(self):
         raw, peer = self.pair("pipeline_rankFusion_unionWith_lookup")

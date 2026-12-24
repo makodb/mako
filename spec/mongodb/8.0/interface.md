@@ -5834,7 +5834,24 @@ the distinct [bucket boundary](https://github.com/mongodb/mongo/blob/r8.0.38/src
 and [automatic count](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/pipeline/document_source_bucket_auto_test.cpp#L567-L646)
 codes. Check a dollar-prefixed field name, an embedded null byte and
 a dotted name as separate count specifications. For limit and skip
-use two ordered rows so the count-one controls return a document.
+use ordered rows so the counts have a deterministic effect.
+
+For [skip](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/skip/)
+and [limit](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/limit/)
+keep the signed 64-bit bound distinct from each lower bound. A limit of
+zero must fail. The [8.0.38 command test](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/aggregation/sources/match/skip_with_limit.js#L130-L146)
+requires a zero skip to preserve every row and distinguishes negative
+or oversized counts by stage. The [overflow test](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/aggregation/bugs/skip_limit_overflow.js#L92-L106)
+combines a zero skip with the maximum limit.
+
+The manual says that skip must be positive. Score this rejection
+independently on the zero control with both BSON integer widths.
+The C comparison uses a temporary binding to require equality of
+the server error code and the reply code. It reads no prior handle
+and cannot supply any value to another call. Under the release rule,
+require the complete ordered batch. Then submit a negative skip and
+check its command error. A passing release pair gives no credit to a
+failed manual comparison.
 
 Use a database aggregate for `$documents`, a self-reference for the
 recursive lookup and inline documents for ordinary lookup and union.
