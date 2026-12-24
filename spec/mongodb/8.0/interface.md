@@ -9817,6 +9817,24 @@ Require an empty collection after each failed update or bulkWrite.
 Then check the supplied document, matched pipeline update and
 subsequent no-op with the same framing.
 
+#### Shared request fields
+
+For each [private metadata contrast](mongo80/declared_shared.py)
+replace one leaf with BSON binary. Keep the connection, namespace,
+concern and session fixed. Check seven metadata fields on a primary
+or shard, two version objects on both find and bulkWrite, the
+routing cache selector and three transaction participant fields.
+The common request declaration leaves some entries untyped. Use
+the more specific generic argument declaration to predict rejection.
+Preserve the separate audit metadata predictions.
+
+For shard versions the declaration names an object and gives
+the BSON parser control over input. Check the version documents
+and the generic binary contrast. Other representations remain
+custom. Verify the catalog values, stale version controls and
+router state on the original schedules. Only the inserted
+rejection steps have independent tails in this group.
+
 #### Certificate command fields
 
 The driver authentication specification provides the alternate

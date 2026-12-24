@@ -73,6 +73,13 @@ def matches(expr, value, types, scope):
             return Form.UNRESOLVED
         return Form.CHECKED if value in decl["values"] else Form.OUTSIDE
     if "any" in decl["bson"]:
+        if expr == "shard_version":
+            # The release names an object. Keep older representations
+            # custom. The generic binary case is a distinct BSON type.
+            if key == "object":
+                return Form.CHECKED
+            if key == "bindata":
+                return Form.OUTSIDE
         if expr == "object_owned_nonempty_serialize":
             # The find declaration accepts a document and ignores a
             # null. Its serializer also omits an empty object.

@@ -140,13 +140,16 @@ def read_only():
 
 
 def histories():
+    from . import declared_shared as types
     yield read_only()
     for count in (0, 1):
         for commit in (False, True):
-            yield attempt(count, commit)
+            plan = attempt(count, commit)
+            yield types.before(plan, types.PARTICIPANT, COUNTER, command="insert") if count and commit else plan
     yield resume_cursor()
     for coordinator in (False, True):
-        yield participant(coordinator)
+        plan = participant(coordinator)
+        yield types.before(plan, types.PARTICIPANT, CONTINUE, "coordinator") if coordinator else plan
     yield rejected("no_auto", {CONTINUE: True})
     yield rejected("false", {CONTINUE: False, "autocommit": False})
     yield rejected("both", {"startTransaction": True, CONTINUE: True, "autocommit": False})

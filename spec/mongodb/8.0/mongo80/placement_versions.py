@@ -108,7 +108,9 @@ def cache():
 
 
 def histories():
-    yield cache()
+    from . import declared_shared as types
+    yield types.before(cache(), types.VERSION, REQUEST)
     for sharded in (False, True):
-        yield versioned(sharded)
-        yield versioned(sharded, write=True)
+        key = "shardVersion" if sharded else "databaseVersion"
+        yield types.before(versioned(sharded), types.VERSION, key, command="find")
+        yield types.before(versioned(sharded, write=True), types.VERSION, "nsInfo[]." + key, command="bulkWrite")

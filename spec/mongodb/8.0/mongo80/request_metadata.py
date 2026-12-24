@@ -163,13 +163,14 @@ def key(profile):
 
 
 def histories():
+    from . import declared_shared as types
     yield from read_modes()
     for profile in ("replica", replica.ROUTER):
         yield clocks(profile)
         yield key(profile)
     yield await_data()
     yield replication("set")
-    yield replication("oplog")
+    yield types.before(replication("oplog"), types.METADATA, "$oplogQueryData")
     yield concern("after", {"level": "majority", "afterOpTime": OP_TIME})
     yield concern("supplied", {"level": "majority", "provenance": "clientSupplied"})
     yield concern("bad_source", {"level": "local", "provenance": "unknown"}, error=2)

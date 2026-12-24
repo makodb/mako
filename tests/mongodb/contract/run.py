@@ -260,6 +260,9 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
     step = plan.steps[index - 1]
     if "reshape.commit" in step.rules:
         return bool(step.request and plan.steps[index].request) and resharding_fields.issued(plan, index)
+    from mongo80 import declared_shared
+    if {declared_shared.METADATA, declared_shared.VERSION, declared_shared.PARTICIPANT}.intersection(step.rules):
+        return declared_shared.independent(plan, index)
     base = plan.name.removeprefix("aggregate-").removeprefix("driver-")
     if base.startswith(("bucket_precision_", "bucket_members_", "bucket_scaled_", "bucket_neighbors_")):
         from mongo80 import bucket_cases

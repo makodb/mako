@@ -44,6 +44,8 @@ Use `--suite declaration-find-documents` and `--also-suite scan-resume` for [fin
 
 Use `--suite exchange` and `--suite forwarded-options` for [private exchange and forwarded fields](interface.md#private-exchange-and-forwarded-fields).
 
+Run `--suite shared-arguments --also-suite request-metadata --also-suite placement-versions --also-suite participant-options` for [shared request fields](interface.md#shared-request-fields).
+
 Use `--suite x509` for [certificate login and its two declared string fields](interface.md#certificate-command-fields).
 
 Use `--suite declaration-boolean-routing` for [optional Boolean fields on sharding and migration commands](interface.md#optional-boolean-examples).

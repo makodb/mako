@@ -131,10 +131,13 @@ def malformed():
 
 
 def histories():
+    from . import declared_shared as types
     yield member_info()
     yield out_of_band()
     for allowed in (False, True):
         yield creation(allowed)
     for name, opts in options():
-        yield read(name, opts)
+        plan = read(name, opts)
+        fields = [key for key in types.READS if key in opts]
+        yield types.before(plan, types.METADATA, *fields) if fields else plan
     yield from malformed()

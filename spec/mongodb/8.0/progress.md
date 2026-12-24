@@ -10900,6 +10900,16 @@ matched. Preserve the release description and manual input shapes,
 including both checks on this disputed case. Omission, empty
 documents and all following controls matched.
 
+**Shared arguments and version envelopes**
+(`987c7dfa2f277035`, 11,409 histories, 4,201 rules, 2,154 documents).
+All 2,872 offline tests and 191/191 placement and participant steps
+passed. The metadata and shared argument suites matched 231/236
+steps. MongoDB returned cursors for binary values at five typed
+fields. The original controls still ran. Four earlier independent
+published checks differed again. Of 748 release input paths, 703
+have a planned outside-domain rejection. The other 45 include
+42 custom parsers, two ignored fields and one competing declaration.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
