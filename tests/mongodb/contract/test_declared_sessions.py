@@ -49,7 +49,17 @@ class SessionDeclarations(unittest.TestCase):
                 self.assertTrue("lsid" in value or value == {"uid": s.UNUSED_UID})
             if field.split(".")[-1] in s.CHILD and command != "refreshSessions":
                 self.assertEqual(control.expect.fields["code"], 72)
-                self.assertEqual(plan.steps[-1].command, "endSessions")
+                parent, after = plan.steps[7:9]
+                self.assertEqual(parent.command, command)
+                self.assertEqual(parent.expect.fields["ok"], Number(1))
+                self.assertTrue(same_pattern(plan.steps[6], after))
+                child = value.get("lsid", value)
+                owner, = parent.request[command]
+                self.assertEqual(owner.get("lsid", owner), {k: child[k] for k in ("id", "uid")})
+                if command == "endSessions":
+                    self.assertEqual(plan.steps[-1], after)
+                else:
+                    self.assertEqual(plan.steps[-1].command, "endSessions")
             else:
                 self.assertEqual(control.expect.fields["ok"], Number(1))
             self.assertFalse(run.independent_tail(plan, 3))

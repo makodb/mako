@@ -89,7 +89,14 @@ def history(command, field, *, driver):
     rule = "declaration.session_child" if child else "declaration.session_parent"
     m.steps.append(Step((*WIRE, rule), control, result))
     m.issue(query)
-    if command == "endSessions" and not denied:
+    if denied:
+        # An optional transaction number on a child cannot name a
+        # parent by itself. Remove the entire child identity.
+        parent = selector(command, "lsid" if command == PATTERNS else "id", owner)
+        body = {command: [parent], "$db": "admin"}
+        m.steps.append(Step((*WIRE, "declaration.session_parent"), body, ok()))
+        m.issue(query)
+    if command == "endSessions":
         session.active.remove(owner)
     else:
         session.manage("endSessions", owner)

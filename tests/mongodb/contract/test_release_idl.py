@@ -170,7 +170,13 @@ class Declarations(unittest.TestCase):
                     if name == "shutdown":
                         self.assertEqual(item["rule"], "stop.options")
                     if item["path"] == "temp":
-                        self.assertIn(item["example"]["history"], {"decl_reject_temp_false", "decl_reject_temp_true"})
+                        from mongo80 import catalog_declarations
+                        witness = item["example"]
+                        plan, = (h for h in catalog_declarations.histories() if h.name == witness["history"])
+                        step = plan.steps[witness["step"] - 1]
+                        self.assertIs(type(step.request["temp"]), bool)
+                        self.assertIn(item["rule"], step.rules)
+                        self.assertEqual(step.expect.fields["ok"], Number(0))
                 if name == "reshardCollection":
                     self.assertEqual(bool(item.get("testCommandsOnly")), item["path"].startswith("_preset"))
 

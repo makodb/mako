@@ -97,10 +97,14 @@ def reserved(flag):
     m = start("typed_" + flag)
     value = {"prepare": False, "partialTxn": False, "count": Long(1)}[flag]
     rejection = Contains({"ok": Number(0), "code": Kind.INTEGER, "errmsg": Kind.NONEMPTY})
-    plan = replay(m, "reserved", [update(m, 1, 55)], rejection, [FIRST], **{flag: value})
-    before, step, read = plan.steps
+    m.issue({"find": m.collection, "filter": {}, "sort": {"_id": 1}})
+    operations = [update(m, 1, 55)]
+    plan = replay(m, "omitted", operations, applied(1), [{"_id": 1, "value": 55}])
+    seed, before, ordinary, after = plan.steps
+    bad = admin("replay.types", {APPLY: operations, flag: "malformed"}, rejection)
+    step = admin("replay.reserved", {APPLY: operations, flag: value}, rejection)
     strict = replace(step, review=SourceReview("replay.typed", applied(1)))
-    return replace(plan, steps=(before, strict, read))
+    return replace(plan, steps=(seed, bad, before, strict, before, ordinary, after))
 
 
 TXN_ERRORS = {"partialTxn": 31056, "count": 31240, "prepare": 51145,

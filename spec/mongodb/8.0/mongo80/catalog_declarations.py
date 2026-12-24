@@ -53,6 +53,10 @@ def reject(label, code=None, **fields):
     c = Catalog("reject_" + label)
     c.add("invalid", {"create": NAME, **fields}, fail(code) if code else INVALID)
     c.metadata(exists=False)
+    if label == "temp":
+        for flag in (False, True):
+            c.add("invalid", {"create": NAME, "temp": flag}, INVALID)
+            c.metadata(exists=False)
     if label == "scalar":
         c.create("primary", idIndex=PRIMARY)
     elif label == "flags":

@@ -10274,8 +10274,10 @@ On the wire open a sorted cursor under the new session and fetch
 one row. After the rejected command require the same session and
 cursor to return all remaining rows. Submit the typed selector.
 Refresh accepts the child forms. End, kill and pattern selectors
-reject the child with code 72. Compare all rows and end the parent
-unless the valid command ended it already.
+reject the child with code 72. Compare all rows, drop the child
+identifier and its optional transaction number together, and send
+the same command with just the original parent id and owner. Check
+the rows again and end the parent unless the command already did so.
 
 For the C path bind the session UUID from a checked startSession
 reply and resolve it on the same client. Check the monitored fields,
@@ -11547,6 +11549,9 @@ After rejecting a scalar primary index or a nonnumeric flags value,
 correct just that field. Check the primary index again. With no
 pending drops compare the list with the flag disabled to requests
 using invalid values and otherwise identical options.
+For the internal temporary marker, reject a string and both
+Boolean values on the same name. Check the empty catalog each
+time and require creation with the identifier index after omission.
 On this release a collection outside `local` cannot opt out of the
 primary index. Follow the
 [standalone example](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/index/index9.js#L10-L26)
@@ -12350,6 +12355,11 @@ history targets one dedicated collection and ends with a sorted read.
 * Reject obsolete preconditions even when empty, a version 3 diff,
   and malformed transaction envelope types. Transactional replay
   and the access grant for supplying UUIDs remain separate questions.
+* Compare a malformed string with a false flag or a 64-bit count of
+  one on the identical update. The [transaction restrictions](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/replsets/transaction_ops_disallowed_in_applyOps.js#L83-L105)
+  predict rejection even with the correct type. Retain the independent
+  ordinary batch interpretation. Verify the original row after each
+  rejection, omit the field and require one successful update.
 
 ## Candidate shard key measurements
 

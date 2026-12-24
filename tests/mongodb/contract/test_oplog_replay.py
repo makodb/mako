@@ -52,7 +52,12 @@ class OplogReplay(unittest.TestCase):
                 check(step.expect, {"ok": 0, "code": 2, "errmsg": "other error"}, {})
             self.assertEqual(read.expect.fields["cursor"].fields["firstBatch"], [replay.FIRST])
         for flag in ("prepare", "partialTxn", "count"):
-            step, read = replay.reserved(flag).steps[-2:]
+            _, bad, before, step, read, ordinary, after = replay.reserved(flag).steps
+            self.assertEqual(bad.request, {**step.request, flag: "malformed"})
+            self.assertEqual(before, read)
+            self.assertEqual(ordinary.request, {k: v for k, v in step.request.items() if k != flag})
+            check(ordinary.expect, {"ok": 1, "applied": 1, "results": [True]}, {})
+            self.assertEqual(after.expect.fields["cursor"].fields["firstBatch"], [{"_id": 1, "value": 55}])
             self.assertIs(type(step.request[flag]), replay.Long if flag == "count" else bool)
             self.assertEqual(read.expect.fields["cursor"].fields["firstBatch"], [replay.FIRST])
             ok = {"ok": 1, "applied": 1, "results": [True]}

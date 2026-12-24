@@ -15,6 +15,16 @@ class CatalogDeclarations(unittest.TestCase):
             self.assertEqual(absent.expect.fields["cursor"].fields["firstBatch"], [])
             self.assertEqual(control.request, {**bad.request, path: value})
 
+    def test_direct_temp_rejects_both_boolean_values_before_omission(self):
+        plan = d.reject("temp", 14, temp="invalid")
+        bad, _, disabled, _, enabled, _, create, _ = plan.steps
+        for request, value in zip((bad, disabled, enabled), ("invalid", False, True), strict=True):
+            self.assertEqual(request.request, {**create.request, "temp": value})
+            with self.assertRaises(Violation):
+                check(request.expect, {"ok": 1}, {})
+        for absence in plan.steps[1:6:2]:
+            self.assertEqual(absence.expect.fields["cursor"].fields["firstBatch"], [])
+
     def test_deprecated_flag_is_not_a_catalog_setting(self):
         create, catalog, _ = d.no_flags().steps
         self.assertEqual(create.request["flags"], 0)

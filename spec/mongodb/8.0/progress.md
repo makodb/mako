@@ -11046,6 +11046,17 @@ passed. Code 186 differed from the type prediction of 14. This run
 left six later checks without a verdict. The next greeting run
 retains the type rule alongside the metadata mutation prediction.
 
+**Restricted arguments and parent selectors**
+(`5a622e80968b9ceb`, 11,483 histories, 4,219 rules, 2,154 documents).
+Keep the write, selector owner or collection name fixed through
+malformed values, correctly typed rejections and omission. Check
+both temporary flags. For a child with a transaction number,
+remove the entire child identity before selecting the parent.
+Verify the example's actual BSON type in the offline gate.
+All 2,905 offline tests and 837 primary MongoDB steps passed across
+catalog-declarations, oplog-replay and declaration-sessions. All
+three independent ordinary replay predictions differed.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
