@@ -1464,8 +1464,16 @@ def verify_runtime(adapter):
 
 
 def run(args):
+    code = evaluate(args)
+    if code:
+        raise SystemExit(code)
+
+
+def evaluate(args, checked=None):
     version = contract.contract_id()
     harness = contract.harness_id()
+    if checked is not None and checked != (version, harness):
+        raise RuntimeError("specification or harness changed between MongoDB suites")
     plans = selected(args.suite, args.case)
     if args.suite in (*contract.PRIVATE_SUITES, *contract.OBSERVER_SUITES) and args.target != "mongodb":
         raise ValueError(f"{args.suite} requires a private MongoDB replica fixture")
@@ -1585,6 +1593,5 @@ def run(args):
         print(f"Unresolved source rule {rule} matched {n}/{len(checks)} checks. No clean verdict.")
     record(report)
     if report["failures"]:
-        raise SystemExit(1)
-    if report["verdict"] in ("source-review", "public-difference"):
-        raise SystemExit(3)
+        return 1
+    return 3 if report["verdict"] in ("source-review", "public-difference") else 0

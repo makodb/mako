@@ -1,7 +1,9 @@
 """Single entry point for MongoDB interface specification maintenance."""
 
 import argparse
+from concurrent.futures import ProcessPoolExecutor
 import json
+import multiprocessing
 import sys
 import time
 import unittest
@@ -82,7 +84,7 @@ def command_line():
     for action in (checks, run, boundaries):
         action.add_argument("--check-jobs", type=int, choices=range(1, 9), default=offline_checks.DEFAULT_JOBS,
                             help="workers for offline tests, use 1 for serial diagnostics")
-    run.add_argument("--suite", choices=["wire", "catalog", "bulk", "bulk-options", "aggregate", "client", "diagnostics",
+    primary = run.add_argument("--suite", choices=["wire", "catalog", "bulk", "bulk-options", "aggregate", "client", "diagnostics",
                                           "command-directory", "explain",
                                           "storage", "stable", "metadata", "capped", "tail", "reads", "cursors",
                                           "cursor-replies", "collation", "numeric-collation", "linguistic-collation",
@@ -264,9 +266,39 @@ def command_line():
                                           "image-expiry", "projection", "date-updates", "write-paths",
                                           "bitwise", "settings", "fast", "all"],
                      default="all")
+    run.add_argument("--also-suite", choices=primary.choices, action="append", default=[],
+                     help="another complete MongoDB suite after the same offline checks, repeatable")
     run.add_argument("--case", help="run one named history")
     run.add_argument("--offline", action="store_true")
     return parser
+
+
+def selections(args):
+    names = [args.suite, *args.also_suite]
+    if args.also_suite and (args.case is not None or args.target != "mongodb"):
+        raise ValueError("--also-suite requires complete MongoDB suites")
+    if len(set(names)) != len(names):
+        raise ValueError("duplicate MongoDB suite")
+    return names
+
+
+def run_selections(args, names, checked):
+    """Reuse only the frozen compilation and offline checks, never a live target or a report."""
+    import run
+    status = 0
+    for name in names:
+        current = argparse.Namespace(**{**vars(args), "suite": name, "also_suite": []})
+        # A fresh process per suite inherits the checked plan cache. A worker
+        # exception interrupts the batch. Only recorded verdicts may continue.
+        print(f"Running MongoDB suite {name}", flush=True)
+        with ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("fork")) as worker:
+            code = worker.submit(run.evaluate, current, checked).result()
+        if code not in (0, 1, 3):
+            raise RuntimeError("missing MongoDB suite verdict")
+        if code == 1 or not status:
+            status = code
+    if status:
+        raise SystemExit(status)
 
 
 def main():
@@ -328,10 +360,13 @@ def main():
         import driver_model
         driver_model.run(args)
     elif args.action in ("run", "commit-boundaries"):
+        names = selections(args) if args.action == "run" else []
         before = contract.contract_id(), contract.harness_id()
         args.offline_checks = check(args.check_jobs)
         if before != (contract.contract_id(), contract.harness_id()):
             raise RuntimeError("specification or harness changed during the offline check")
+        if len(names) > 1:
+            return run_selections(args, names, before)
         if args.action == "commit-boundaries":
             import commit_boundaries as runner
         else:

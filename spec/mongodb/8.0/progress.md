@@ -10862,6 +10862,17 @@ documents across four write forms and three optional shard key
 flags. Keep bulk write effects separate from the sampled query
 witnesses. The offline suite passed 2,862 tests.
 
+**Shared offline checks for complete MongoDB suites**
+(`f1aa42e8c9501926`, 11,395 histories, 4,188 rules, 2,154 documents).
+With `--also-suite`, verify the same digests at every fresh worker
+and record separate deployments and verdicts. All 2,865 offline
+tests passed. Exchange, forwarded options and certificate login
+matched 268/268 MongoDB steps in 46 histories, with three audited
+reports. The combined invocation took 139.655 s including 123.051 s
+of preparation and offline tests. Recent separate runs spent a
+combined 403.539 s in those phases on their respective snapshots.
+This comparison sums the repeated work across invocations.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

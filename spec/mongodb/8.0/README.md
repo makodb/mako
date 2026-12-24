@@ -1786,6 +1786,17 @@ counts, workers and test seconds. `preparationSeconds` separately
 measures plan compilation and test discovery. Neither interval
 includes a deployment.
 
+For several complete MongoDB suites on one revision use
+`run mongodb --offline --suite exchange --also-suite forwarded-options`.
+Repeat `--also-suite` for each further selection. This invocation
+checks the immutable plans and offline tests once, verifies the
+specification and harness digests in each new worker and runs
+the selections in order. Each suite starts its own deployments
+and writes its own report. Count shared preparation time once.
+Any comparison failure gives exit status 1, otherwise a pending
+review or public difference gives 3. A broken run or a changed
+file stops the batch. Single-case runs keep their own offline gate.
+
 During plan generation and digest calculation, Python defers cyclic
 garbage collection for the bounded trees and restores the prior
 setting even on an exception. Each short-lived worker
