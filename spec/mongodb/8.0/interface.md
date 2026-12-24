@@ -8523,6 +8523,30 @@ its command event and a successful reply. These cases leave a live
 load balancer, service identifiers, generation changes and connection
 pinning open.
 
+### Load balanced C cursors
+
+The [cursor windows](mongo80/balanced_cursors.py) use a single
+libmongoc client at a listener backed by two routers. On a healthy
+connection, bind the service ObjectId, server identifier and server
+connection identifier in the explicit greeting callbacks. Check the
+connection identifier against the greeting reply. Require the same
+identifiers on every later command pair in the window. The
+[pinning requirements](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/load-balancers/load-balancers.md#L154-L178)
+apply to a live cursor. Reuse on a healthy single C client after it
+closes is a separate property of these examples.
+
+Use ordered documents and batches of two. For one, three and five rows,
+read until next returns false. Require a zero server cursor on the
+partial final batch. For early destruction stop after one or two of
+three rows, or three of five. Bind the live cursor in the find reply.
+Require each getter, getMore and killCursors request to agree. The
+continuations keep the find operation identifier. Getters, buffered
+rows and drained destruction have no callbacks. For a
+[live id at destruction](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-cursor.c#L608-L623),
+check both callbacks including the killed id and the three empty
+result arrays. Read every original row afterwards. These controls give
+no evidence of the pool count during a failing getMore.
+
 ### Initial monitor recovery
 
 The [recovery model](mongo80/monitor_recovery.py) creates an empty

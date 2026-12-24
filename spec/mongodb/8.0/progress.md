@@ -11276,6 +11276,15 @@ readback matched, across 431 of 451 passing steps. Neither the manual
 nor the release examples directly states this boundary. All 2,954
 offline tests passed.
 
+**Load balanced cursor lifetimes through public C callbacks**
+(`22e5ccccf887323f`, 11,969 histories, 4,303 rules, 2,162 documents).
+Six separate C programs test a cursor's connection, logical server,
+service, operation id and handle. They cover one to three batches,
+buffered reads and early destruction with and without unread rows.
+All 332 steps passed, including the four published logging programs
+and private router initialization. All 2,957 offline tests passed.
+No connection pool count is inferred from C command callbacks.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

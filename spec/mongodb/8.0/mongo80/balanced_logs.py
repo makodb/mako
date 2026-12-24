@@ -1,8 +1,8 @@
-"""The four load-balanced C driver topology and logging programs."""
+"""Published C driver monitoring programs and separate balanced cursor controls."""
 
 from dataclasses import replace
 
-from . import command_logs as log, replica, selection_logs as select
+from . import balanced_cursors, command_logs as log, replica, selection_logs as select
 from . import topology_events as events, topology_logs as journal
 from .terms import Bind, HexObjectId, Kind, Ref, require
 
@@ -83,5 +83,9 @@ def service():
     return replace(plan, name="driver-balanced-log-service", profile=PROFILE, steps=tuple(calls))
 
 
-def histories():
+def published():
     return [lifecycle(), lifecycle(logs=True), service(), selection()]
+
+
+def histories():
+    return [*published(), *balanced_cursors.histories()]

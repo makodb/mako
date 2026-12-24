@@ -2256,6 +2256,12 @@ insert and failed find, compare the service id in each structured
 message with the hexadecimal form of the ObjectId in the public C
 command callbacks. Verify the insert with a separate readback.
 
+That selection also runs six [C cursor controls](mongo80/balanced_cursors.py).
+Compare a complete first batch, one or two continuations and three
+points of early destruction. The [identity checks](interface.md#load-balanced-c-cursors)
+apply to the service, the server connection and the cursor.
+Pool checkout assertions stay on the separate observer.
+
 ## Explicit encryption
 
 Use MongoDB Community with the [public C driver](https://www.mongodb.com/docs/languages/c/c-driver/current/security/in-use-encryption/)
@@ -2378,6 +2384,17 @@ error and no value or database command. Automatic error text remains
 a source obligation. Schema-specific wrong-type cases without an
 explicit counterpart have no such link. All automatic cases remain
 gated in the published assertion counts.
+
+Five bounded schemas supply a type through explicit minimum and
+maximum values. Insert one valid value and check a rejected bound
+of another BSON type at the same numeric position. A correctly
+typed retry must find the original row. The additional WrongType
+example also checks rejection on encrypt, an int64 trim factor
+in the field map, the int32 C setter and a sorted read. All six
+programs use the local key fixture with automatic analysis disabled.
+Four wrong-type examples for unbounded double and Decimal128 retain
+only their source assertions. Explicit options in those examples
+have no typed endpoint to identify the expected BSON type.
 
 Each live application receives only values already checked and bound
 by an earlier public API call in the same process. Both bound operands

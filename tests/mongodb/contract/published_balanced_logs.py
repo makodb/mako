@@ -76,7 +76,7 @@ def log_steps(plan):
 
 
 def audit(i, data):
-    plan = model.histories()[i]
+    plan = model.published()[i]
     pool.exact({k: v for k, v in data.items() if k not in ("description", "tests")}, controls(i))
     pool.exact(len(data["tests"]), 2 if i == 2 else 1)
     test = data["tests"][0]
@@ -135,7 +135,7 @@ def extract(root):
 
 def linked(row):
     i = FILES[row["suite"]]
-    plan = model.histories()[i]
+    plan = model.published()[i]
     if (not selected(row) or row.get("gate") != "conditional" or row.get("history") != plan.name or
             row.get("checked") != [*CHECKS, LABELS[i]] or row.get("topologies") != ["load-balanced"]
             or row.get("ordinary") != []):

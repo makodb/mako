@@ -19,7 +19,7 @@ class BalancedLogTests(unittest.TestCase):
                 if audit.selected(r)]
         self.assertEqual(len(rows), 4)
         self.assertEqual(sum(len(e["sites"]) for _, e in rows), 32)
-        self.assertCountEqual([r["history"] for r, _ in rows], [p.name for p in model.histories()])
+        self.assertCountEqual([r["history"] for r, _ in rows], [p.name for p in model.published()])
         for row, entry in rows:
             self.assertTrue(all(s["status"] == "modeled" for s in entry["sites"]))
             obligations.check_case(row, entry)
