@@ -1561,6 +1561,7 @@
 {"source": "release/jstests/core/query/all/all2.js", "lines": 83}
 {"source": "release/jstests/core/query/array/array_comparison_correctness.js", "lines": 126}
 {"source": "release/jstests/core/query/array/array_index_and_nonIndex_consistent.js", "lines": 112}
+{"source": "release/jstests/core/query/bittest.js", "lines": 224}
 {"source": "release/jstests/core/query/collection_uuid_find.js", "lines": 86}
 {"source": "release/jstests/core/query/dotted_path_in_null.js", "lines": 19}
 {"source": "release/jstests/core/query/double_decimal_compare.js", "lines": 34}

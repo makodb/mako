@@ -63,8 +63,8 @@ class ConstraintTests(unittest.TestCase):
         self.assertEqual(summary["roles"]["update"], {"cases": 106, "itemErrors": 81, "commandErrors": 25,
                                                       "passedRaw": 106, "passedC": 106, "passedBoth": 106,
                                                       "forms": 22, "complete": 22})
-        self.assertEqual(summary["roles"]["query"], {"cases": 65, "commandErrors": 65, "passedRaw": 65,
-                                                      "passedC": 65, "passedBoth": 65, "forms": 39, "complete": 39})
+        self.assertEqual(summary["roles"]["query"], {"cases": 137, "commandErrors": 137, "passedRaw": 137,
+                                                      "passedC": 137, "passedBoth": 137, "forms": 39, "complete": 39})
         self.assertEqual(summary["roles"]["projection"], {"cases": 12, "commandErrors": 12, "passedRaw": 12,
                                                            "passedC": 12, "passedBoth": 12, "forms": 3, "complete": 3})
         self.assertEqual(summary["rootPlacement"], ["$eq", "$exists", "$gt", "$gte", "$lt", "$lte", "$ne", "$not"])

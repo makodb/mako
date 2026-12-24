@@ -1,6 +1,7 @@
 """Bit positions for matching and width-preserving integral aggregation."""
 
-from .terms import Binary, Long, require
+from . import numeric_order
+from .terms import Binary, Decimal128, Long, require
 
 
 TESTS = {"$bitsAllClear": (all, False), "$bitsAllSet": (all, True),
@@ -8,9 +9,28 @@ TESTS = {"$bitsAllClear": (all, False), "$bitsAllSet": (all, True),
 OPERATIONS = {"$bitAnd", "$bitOr", "$bitXor", "$bitNot"}
 
 
-def unsigned(data):
-    require(data.subtype == 0 and type(data.data) is bytes, "generic binary")
-    return int.from_bytes(data.data, "little", signed=False)
+def unsigned(data, rules):
+    require(type(data.data) is bytes and type(data.subtype) is int and (
+            data.subtype in (0, 1, 2) or data.subtype in (3, 4) and len(data.data) == 16),
+            "ordinary binary content or a UUID")
+    rules.add("bits.binary")
+    if data.subtype:
+        rules.add("bits.subtype")
+    payload = int.from_bytes(data.data, "little", signed=False)
+    if data.subtype == 2:
+        rules.add("bits.legacy")
+        return (payload << 32) | len(data.data)
+    return payload
+
+
+def integral(value):
+    """An exact signed integer, never an approximate conversion via binary64."""
+    if type(value) not in numeric_order.TYPES:
+        return None
+    valid, exact = numeric_order.key(value)
+    if valid and -(2**63) <= exact < 2**63 and exact == int(exact):
+        return int(exact)
+    return None
 
 
 def invalid(selector):
@@ -20,53 +40,66 @@ def invalid(selector):
     if type(spec) is not dict or len(spec) != 1 or next(iter(spec)) not in TESTS:
         return False
     operand = next(iter(spec.values()))
-    if type(operand) in (int, Long):
-        return operand < 0
-    return (type(operand) is list and all(type(i) is int for i in operand)
-            and any(i < 0 for i in operand))
-
-
-def positions(arg, rules):
-    if type(arg) is list:
-        require(arg and all(type(i) is int and 0 <= i <= 1023 for i in arg),
-                "nonempty bounded nonnegative positions")
-        rules.add("bits.positions")
-        return frozenset(arg)
-    if type(arg) is Binary:
-        mask = unsigned(arg)
-        rules.add("bits.binary")
-    else:
-        require(type(arg) in (int, Long) and 0 <= arg < (2**31 if type(arg) is int else 2**63),
-                "nonnegative signed numeric mask")
-        mask = arg
-        rules.add("bits.mask")
-    require(0 < mask.bit_length() <= 1024, "nonempty bounded mask")
-    return frozenset(i for i in range(mask.bit_length()) if mask & (1 << i))
+    if type(operand) is list:
+        return any(n is None or not 0 <= n < 2**31 for n in map(integral, operand))
+    if type(operand) is Binary:
+        return False
+    number = integral(operand)
+    return number is None or number < 0
 
 
 def test(name, arg, rules):
     fold, target = TESTS[name]
-    requested = positions(arg, rules)
     rules.add("query." + name[1:].lower())
+    if type(arg) is list:
+        if any(type(index) is Decimal128 for index in arg):
+            rules.add("bits.decimal")
+        requested = frozenset(map(integral, arg))
+        require(all(i is not None and 0 <= i < 2**31 for i in requested), "nonnegative int32 positions")
+        rules.add("bits.positions")
+        high = any(i >= 64 for i in requested)
+
+        def evaluate(n):
+            # Large sparse positions never allocate a mask of the same size.
+            return fold(bool((n >> i) & 1) == target for i in requested)
+    else:
+        if type(arg) is Binary:
+            requested = unsigned(arg, rules)
+        else:
+            if type(arg) is Decimal128:
+                rules.add("bits.decimal")
+            requested = integral(arg)
+            require(requested is not None and requested >= 0, "nonnegative signed numeric mask")
+            rules.add("bits.mask")
+        high = requested.bit_length() > 64
+
+        def evaluate(n):
+            # A packed mask never expands into a list of individual set bits.
+            matching = (n if target else ~n) & requested
+            return matching == requested if fold is all else bool(matching)
+
+    if not requested:
+        rules.add("bits.empty")
+    if high:
+        rules.add("bits.extend")
 
     def matches(value):
         if type(value) is Binary:
-            rules.add("bits.binary")
-            n = unsigned(value)
-        elif type(value) in (int, Long, float):
-            if type(value) is float:
-                rules.add("bits.numeric")
-                if not value.is_integer() or not -(2**63) <= value < 2**63:
-                    return False
-            n = int(value)
-        else:
-            require(type(value) is not list, "array traversal outside this profile")
-            return False
-        if max(requested) >= 64:
-            rules.add("bits.extend")
-        return fold(bool((n >> bit) & 1) == target for bit in requested)
+            return evaluate(unsigned(value, rules))
+        if type(value) is float:
+            rules.add("bits.numeric")
+        if type(value) is Decimal128:
+            rules.add("bits.decimal")
+        number = integral(value)
+        return number is not None and evaluate(number)
 
-    return lambda values: any(matches(value) for value in values)
+    def predicate(values):
+        from .predicate import members
+        if any(type(v) is list for v in values):
+            rules.add("bits.array")
+        return any(matches(value) for value in members(values))
+
+    return predicate
 
 
 def calculate(name, arg, evaluate, rules):

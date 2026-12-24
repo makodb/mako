@@ -5192,16 +5192,40 @@ projects fields. Zero find limit means unbounded. Aggregation uses
 left-to-right composition of the modeled stages. Distinct uses an
 unordered set and count uses cardinality after the requested window.
 
-The [bit-test predicates](mongo80/bitwise.py) interpret an integer mask,
-little-endian generic binary mask or explicit position list as a finite
-set of bit positions. Use a nonempty set with positions 0 through 1023.
-Apply universal or existential quantification over the requested bit
-value. Signed integers and exactly integral, in-range doubles use sign
-extension. Binary values use zero extension. Missing, nonnumeric
-nonbinary scalars, fractional doubles and out-of-range doubles miss.
-Reject a negative integer mask or position. The [cases](mongo80/bit_cases.py)
-include selectors on writes, negative inputs and binary values extending
-beyond 64 bits. Arrays, empty masks, other subtypes and Decimal128 are open.
+The [bit-test predicates](mongo80/bitwise.py) use a finite set of bit
+positions. Take the set bits of a nonnegative signed int64 mask or of a
+little-endian binary mask. For a position array take each distinct
+number directly, starting at zero. Use the [release parser bounds](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/matcher/expression_parser_leaf_test.cpp#L1274-L1388)
+for a nonnegative int32 position, including the maximum. Check numeric
+integrality exactly, including for a double or Decimal128. Reject a
+wrong type, fractional value, nonfinite value or number outside the
+corresponding range. A boolean is a separate type.
+
+For a [numeric field](https://www.mongodb.com/docs/v8.0/reference/operator/query/bitsAllSet/)
+require exact representation by a signed int64. A value that fails
+this requirement cannot match. No rounding through binary64 is
+permitted. Sign extend numeric fields. Zero extend binary fields.
+Test payload bits starting at the low bit of the first byte, including
+for binary subtypes 1 to 4. The subtype tag itself contributes no
+bits. For subtype 2 the [release example](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/query/bittest.js#L199-L220)
+uses a byte string beginning with the four-byte length of the payload.
+For a payload of length L and unsigned value N, the [BSON writer](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libbson/src/bson/bson.c#L746-L768)
+gives the bit string with value L + 2³²N after the tag. Use that
+reading for both fields and masks. The [binary accessor](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libbson/src/bson/bson-iter.c#L897-L914)
+skips the inner length. Also predict the complete selection using N
+alone on the same replies. With a single payload byte `80` in hex,
+the two readings select positions {0, 39} and {7} respectively.
+
+On each eligible value require every selected bit or at least one
+selected bit to have the requested state. On an [empty set](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/matcher/expression_leaf_test.cpp#L1647-L1680)
+the universal tests pass and the existential tests fail. An absent
+field or empty array supplies no eligible value. Test the immediate
+array members separately. One element must satisfy a whole mask.
+For example, `[1, 2]` misses a request for both low bits to be set.
+Separate conditions may select different elements unless grouped
+inside `$elemMatch`. The [cases](mongo80/bit_cases.py) include
+selectors on writes, sparse positions beyond 1023 and repeated
+queries with different mask encodings.
 
 Bitwise aggregation uses signed integers only. Preserve width, promoting
 mixed widths to int64. Complement one operand. Fold AND from int32

@@ -1,9 +1,10 @@
 """Query predicates, field placement, projection syntax and indexed search."""
 
 from . import fulltext_cases as fulltext, geo_cases as geo, geo_near_cases as distance
+from .decimal128 import parse
 from .operator_trials import Subject, population, reject
 from .scripting import EXPRESSION
-from .terms import Regex
+from .terms import Long, Regex
 
 
 ROW = {"_id": 1, "v": 6, "s": "abc", "x": [1, 2, 3], "y": [1, 2], "games": [{"p": 1}, {"p": 4}]}
@@ -26,7 +27,13 @@ def field_tests():
         yield "$type", label, {"v": {"$type": "int"}}, {"v": {"$type": value}}, "limits.query_type", None
     for name in ("$bitsAllClear", "$bitsAllSet", "$bitsAnyClear", "$bitsAnySet"):
         mask = 1 if name.endswith("Clear") else 2
-        for label, bad in (("mask", -1), ("position", [-1, 2])):
+        for label, bad in (
+                ("mask", -1), ("position", [-1, 2]), ("fraction", 2.5), ("mask_boolean", True), ("null", None),
+                ("object", {"value": 2}), ("string", "2"), ("nan", float("nan")), ("infinite", float("inf")),
+                ("large", float(2**63)), ("decimal_fraction", parse("2.5")), ("decimal_large", parse("1e100")),
+                ("mixed", [1, "1"]), ("flag", [False]), ("nested", [[1]]), ("empty_object", [{}]),
+                ("fractional_position", [0, 2.5]), ("large_position", [Long(2**63 - 1)]),
+                ("position_nan", [float("nan")]), ("position_huge", [1e100])):
             yield name, label, {"v": {name: mask}}, {"v": {name: bad}}, "bits.reject", None
 
 

@@ -9901,6 +9901,29 @@ The new monitored command `revokePrivilegesFromRole` extends
 Regenerating the per-history digests includes that scope change
 even in histories whose requests have not changed.
 
+**Bit masks and legacy binary**
+
+At `3d1e7e1885dbf4ca` the decoded interpretation passed 400/480
+bitwise steps. The first binary mismatch in each of eight histories
+left 72 later steps unchecked. The public bit-test example begins
+the old binary data with its length. The libbson writer includes
+these four bytes and its accessor skips them. Specify both readings
+of the bit string and test the same fields, masks and identifiers.
+
+At `9ab2974bea31d30c` all 2,528 offline tests passed and two
+hash seeds reproduced the same manifest. There are 9,404 histories,
+3,797 rules and 2,112 documents. The bitwise suite passed all
+544 steps. The independent decoded prediction passed 40/120
+comparisons, exactly where both predictions agreed. The remaining
+80 disagreed. All steps now have verdicts.
+
+The suite covers zero and empty masks, terminal array members,
+mixed element tests, Decimal128 boundaries, sparse positions
+through the signed int32 maximum, integers and binary subtypes
+zero to four. The 72 added raw and C rejection pairs passed.
+The operator suite passed 8,602/8,608 steps. It retained all six
+date mismatches and four failed independent public checks.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

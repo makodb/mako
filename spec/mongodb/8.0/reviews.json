@@ -122,6 +122,24 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "bits.decoded": {
+      "kind": "interpretation",
+      "reason": "The manual numbers bits by the lowest addressable BinData byte. The release example supplies a subtype 2 mask containing its four-byte length. Use the byte sequence written after the tag. The public binary accessor instead returns a span that skips the length. Check this reading on the same fields and masks.",
+      "related": [
+        "bits.legacy",
+        "bits.binary",
+        "wire.binary_layout"
+      ]
+    },
+    "client.bits_decoded": {
+      "kind": "interpretation",
+      "reason": "A C caller reading subtype 2 data sees just its payload. The BSON writer and the release query example include a second length in the bytes after the subtype. Test the resulting two ordered selections against the same find and monitor event.",
+      "related": [
+        "client.bits_legacy",
+        "client.binary_layout",
+        "bits.decoded"
+      ]
+    },
     "client.cursor_role_direct": {
       "kind": "interpretation",
       "reason": "connectionStatus refers both to granted roles and to current roles. The release example requires each assigned role to be present. Use the expanded role graph from usersInfo and the inheritance rules for the complete role set. Preserve direct assignments as a separate prediction on the same connection when they differ.",
