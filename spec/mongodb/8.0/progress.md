@@ -10622,6 +10622,15 @@ inspect whole settings documents on creation and readback, both
 capped destinations, index filters and the backup lock lifecycle.
 Literal type coverage alone cannot prove an effect on diagnostics.
 
+**Numeric collation on strings and arrays**
+(`751faaae099e3429`, 10,649 histories, 4,092 rules, 2,151 documents).
+The pinned sort test and manual define unsigned runs, a 254-digit boundary,
+separator behavior and array extrema independent of the matched member.
+The model retains original spelling and distinguishes lexical controls.
+The 2,782 offline tests passed. MongoDB 8.0.38 matched all 752 steps
+of 52 collation histories including 20 new raw and C programs with
+354 steps. This focused result leaves the broader reference audit separate.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

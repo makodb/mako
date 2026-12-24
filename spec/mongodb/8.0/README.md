@@ -38,6 +38,9 @@ for offline checks of the same revision boundaries. The
 checks two-router refresh, config and data shard addressing and
 the raw and C driver rejection cases.
 
+Use `--suite numeric-collation` for [digit runs and multikey ordering](interface.md#numeric-string-ordering)
+on the wire and via the C collection APIs.
+
 Use `--suite collation` for [string comparison](interface.md#collation),
 including the raw and C `distinct` cases. The
 `test_collated_sets` module checks the allowed representative of

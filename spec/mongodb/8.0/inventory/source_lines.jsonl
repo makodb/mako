@@ -1596,6 +1596,7 @@
 {"source": "release/jstests/core/query/query_settings/query_settings_index_application_aggregate.js", "lines": 361}
 {"source": "release/jstests/core/query/query_settings/query_settings_index_application_distinct.js", "lines": 139}
 {"source": "release/jstests/core/query/query_settings/query_settings_index_application_find.js", "lines": 75}
+{"source": "release/jstests/core/query/sort/sort1.js", "lines": 61}
 {"source": "release/jstests/core/query/sort/sort_array.js", "lines": 307}
 {"source": "release/jstests/core/query/sort/sort_dotted_paths.js", "lines": 281}
 {"source": "release/jstests/core/query/sort/sort_dotted_paths_numeric.js", "lines": 62}

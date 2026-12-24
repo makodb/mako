@@ -57,7 +57,9 @@ def order(rows, spec, rules, mode=None, *, allow_unique=False):
     require(allow_unique or next(reversed(spec)) == "_id", "unique _id suffix required")
     rules.add("query.sort")
     require(all(type(k) is str for k in spec), "sort paths")
-    if any("." in key or any(type(row.get(key)) is list for row in rows) for key in spec):
+    numeric = mode and "numericOrdering" in mode
+    if any("." in key or (not numeric or key == "_id") and any(type(row.get(key)) is list for row in rows)
+           for key in spec):
         require(not mode or mode["locale"] == "simple", "simple path sort")
         paths = [[simple(part) for part in name.split(".")] for name in spec]
         directions = list(spec.values())
@@ -68,9 +70,16 @@ def order(rows, spec, rules, mode=None, *, allow_unique=False):
     for key, direction in reversed(spec.items()):
         simple(key)
         require(type(direction) is int and direction in (-1, 1), "unsupported direction")
-        if mode and "numericOrdering" in mode and key != "_id":
-            rules.add("collation.numeric")
-            ranked = [(row, (collation.sort_key(row.get(key), mode), *suffix)) for row, suffix in ranked]
+        if numeric and key != "_id":
+            from . import numeric_strings
+            inputs = [row.get(key) for row, _ in ranked]
+            if all(type(x) is str and 0 < len(x) < 10 and x.isascii() and x.isdigit()
+                   and (x == "0" or x[0] != "0") for x in inputs):
+                rules.add("collation.numeric")
+                keys = [collation.sort_key(value, mode) for value in inputs]
+            else:
+                keys = numeric_strings.extrema(inputs, direction == 1, mode["numericOrdering"], rules)
+            ranked = [(row, (value, *suffix)) for value, (row, suffix) in zip(keys, ranked, strict=True)]
         else:
             if any(type(row.get(key)) not in (int, Long) for row in rows):
                 require(not mode or mode["locale"] == "simple", "simple scalar sort")

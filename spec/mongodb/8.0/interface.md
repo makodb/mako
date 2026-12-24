@@ -9724,13 +9724,13 @@ ASCII letters and precomposed e-acute. Strength one removes case and
 accent distinctions. Strength two retains accents. Strength three
 retains both. Case level restores case distinctions at the first two
 strengths. The [examples](mongo80/collation_cases.py) include the
-manual's restaurant query and a nonmatching control. Numeric ordering
-uses short unsigned decimal strings without leading zeros for `en_US`.
+manual's restaurant query and a nonmatching control. For `en_US` use
+the [digit-run rules](#numeric-string-ordering) for selection and sorting.
 Require a unique final sort field. For English words use the ASCII
 letters alone. Primary and secondary strength without case level
 ignore case. Tertiary strength or a requested case level preserves
-it. Other locales, normalization, general ICU ordering, numeric
-substrings and collated date comparisons remain open.
+it. Other locales, normalization, general ICU ordering and
+collated date comparisons remain open.
 
 For [distinct values](https://www.mongodb.com/docs/v8.0/reference/command/distinct/),
 let *C* be the explicit comparison, or the collection default,
@@ -9749,6 +9749,37 @@ and French accent and case differences. For the [C driver](https://github.com/mo
 put a requested collation in `opts` of
 `mongoc_collection_read_command_with_opts`. Require the same document
 on the started command and its absence for an inherited comparison.
+
+#### Numeric string ordering
+
+The [numeric key model](mongo80/numeric_strings.py) and
+[histories](mongo80/collation_runs.py) cover the
+[manual restrictions](https://www.mongodb.com/docs/v8.0/reference/collation/#numericordering)
+and the release [scalar and array examples](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/query/sort/sort1.js#L38-L61).
+Use an explicit US English comparison. With numeric ordering enabled,
+read each contiguous decimal run left to right. Split after each
+254 digits and compare the resulting unsigned magnitudes in sequence.
+A short run can contain leading zeros. In this domain a long run
+must start with a nonzero digit. The supported decimal blocks are
+ASCII, Arabic-Indic and fullwidth. Preserve the original spelling.
+
+Compare strings with the same intervening literals, or the manual's
+mixture of unsigned runs, hyphen-prefixed strings and period-separated
+runs. The hyphen sorts before a leading digit. The shorter of two
+equal prefixes sorts first. A sign, period or exponent letter does
+not become part of a numeric value. For example, `2.2` precedes
+`2.10` and `-2.1` precedes `-10`. For the disabled control limit
+comparison to ASCII forms in the fixture and use lexical ordering.
+Check explicit binary, string and document substitutes for the Boolean
+flag as separate command errors.
+
+Match equality or a strict upper bound on a single field. At least one
+member must match in a nonempty flat string array. Count each matching
+row once. Sort ascending by the smallest element of the full array
+and descending by the largest. All elements remain eligible after
+filtering. Resolve ties by the ascending integer identifier. Compare
+find and aggregation cursors in both directions, C count operations,
+started commands and original rows after the reads.
 
 #### Collated projections
 

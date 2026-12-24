@@ -1,5 +1,6 @@
 """Finite string equivalence classes and numeric ordering from the 8.0 manual."""
 
+from . import numeric_strings
 from .predicate import equals, predicate
 from .terms import OneOf, require
 
@@ -72,6 +73,8 @@ def representatives(items, mode, rules):
 def matcher(selector, rules, mode, *, expression=None):
     if not mode or mode["locale"] == "simple":
         return predicate(selector, rules, expression=expression)
+    if selector and "numericOrdering" in mode:
+        return numeric_strings.matcher(selector, mode["numericOrdering"], rules)
     require(type(selector) is dict and all(type(field) is str and field and not field.startswith("$")
             and "." not in field and type(arg) in (str, int) for field, arg in selector.items()),
             "direct equality on scalar fields")
