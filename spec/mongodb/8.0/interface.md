@@ -8747,6 +8747,49 @@ Even an explicit local level must appear. The [command assembler](https://github
 skips the field on getMore. A malformed level on find fails locally
 before the driver sends an operation.
 
+### Cursor and capped collection option types
+
+The [capped controls](mongo80/capped_option_pairs.py) cover the
+13 option paths of four commands. Require rejection of generic
+binary in place of each of the nine constrained paths. Comments
+have positive witnesses. Repeat through the monitored simple
+database API, binding each error code to the corresponding C
+error and the live cursor identifier to its uses.
+
+* Insert identifiers 4, 1 and 7 in that order. Open a tailable
+  cursor with `awaitData`, read two rows and retain its nonzero
+  identifier. Reject a malformed collection, batch size or
+  timeout on [getMore](https://www.mongodb.com/docs/v8.0/reference/command/getMore/),
+  or a malformed [killCursors](https://www.mongodb.com/docs/v8.0/reference/command/killCursors/)
+  array. Also reject a one-element array containing a BSON int32
+  where the [release declaration](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/query/kill_cursors.idl#L39-L45)
+  specifies int64. The same handle must yield identifier 7, then
+  an empty batch and then identifier 2 after insertion. Require
+  exactly this cursor in the killed list, the other three lists
+  empty and code 43 on subsequent continuation. A new sorted read
+  must return all four records. These histories use a positive
+  batch size. The [IDL lower bound of zero](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/query/getmore_command.idl#L56-L63)
+  alone does not specify the behavior of a zero-sized continuation.
+* Use an ordinary collection with three rows and a secondary
+  index. After rejected size, concern or destination options
+  require the same rows, indexes and uncapped status. A rejected
+  [clone](https://www.mongodb.com/docs/v8.0/reference/command/cloneCollectionAsCapped/)
+  must leave its destination absent. After the typed clone,
+  insert different rows into the two collections. Require the
+  destination to have the byte limit, only the original rows and
+  its own later row, and just the primary index. Require the
+  ordinary source to retain both indexes and only its own writes.
+* On [conversion](https://www.mongodb.com/docs/v8.0/reference/command/convertToCapped/)
+  test [missing and overflowing sizes](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/ddl/convert_to_capped.js#L25-L38)
+  separately. Require codes 72 and 2, respectively. After a valid
+  conversion check the capped flag, byte limit, retained rows,
+  one later write and removal of the secondary index.
+* For a [time series and its buckets](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/ddl/clone_collection_as_capped.js#L21-L43)
+  require clone errors 166 and 20, respectively. On conversion
+  require one of [the two published codes](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/ddl/convert_to_capped.js#L40-L53)
+  for the logical series, and 26 for a missing collection.
+  Recheck the public time field and the absence of each new name.
+
 ### Plan cache and query settings option types
 
 The [shape controls](mongo80/shape_option_pairs.py) cover 24 listed

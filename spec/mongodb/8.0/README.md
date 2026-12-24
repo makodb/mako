@@ -1096,6 +1096,10 @@ Use the suite report to tell a failed command from a missing verdict.
 The positions count attempts. A single failed request can belong
 to more than one pair.
 
+Use `--suite capped-option-types` for [cursor and capped collection options](interface.md#cursor-and-capped-collection-option-types).
+These cases keep the handle live across a rejected request and
+check catalog state before and after cloning or conversion.
+
 Use `--suite shape-option-types` for [plan-cache and query settings options](interface.md#plan-cache-and-query-settings-option-types).
 The checks compare unaffected filters, settings inventory, application
 to later queries and cleanup.

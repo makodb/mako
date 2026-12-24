@@ -156,7 +156,7 @@ from mongo80.atomic_client import histories as atomic_client_histories
 from mongo80 import api_continuations, api_exclusions, read_admission, result_cases
 from mongo80 import applied_defaults, default_admission, default_propagation
 from mongo80.stable import histories as stable_histories
-from mongo80 import catalog_option_pairs, identity_option_pairs, index_option_pairs, option_pairs
+from mongo80 import capped_option_pairs, catalog_option_pairs, identity_option_pairs, index_option_pairs, option_pairs
 from mongo80 import shape_option_pairs, write_boundaries, write_option_pairs
 from mongo80 import capped, configured, database_hash, diagnostics, explain, logging, metadata, profiling, range_size
 from mongo80 import backup_barriers, command_directory
@@ -191,7 +191,7 @@ PRIVATE_SUITES = (*(m.SUITE for m in VOTER_CONTROLS), resharding_fields.CONTROL,
 OPTION_TYPES = {"read_type_": option_pairs, "write_type_": write_option_pairs,
                 "write_boundary_": write_boundaries, "index_type_": index_option_pairs,
                 "catalog_type_": catalog_option_pairs, "identity_type_": identity_option_pairs,
-                "shape_type_": shape_option_pairs}
+                "shape_type_": shape_option_pairs, "capped_type_": capped_option_pairs}
 OBSERVER_SUITES = (auth_retries.SUITE, auth_monitor.SUITE, lb_programs.SUITE)
 
 

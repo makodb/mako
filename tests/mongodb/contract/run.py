@@ -569,10 +569,16 @@ def execute(target, plans, deployment, report, adapter):
                         check_public_result(plan, index, step, advance(), env, report, passed)
                         report["passedSteps"] += 1
             elif type(plan) is ClientHistory and (plan.profile == search_service.PROFILE
+                                                  or plan.name.startswith(driver.CAPPED_CURSORS)
                                                   or plan.name.startswith("driver-constraint_pipeline_changeStream")):
                 native = adapter.driver if isinstance(adapter, Adapters) else adapter
                 search = plan.profile == search_service.PROFILE
-                open_calls = driver.live_search_constraint if search else driver.live_watch_constraint
+                if search:
+                    open_calls = driver.live_search_constraint
+                elif plan.name.startswith(driver.CAPPED_CURSORS):
+                    open_calls = driver.live_capped_cursor
+                else:
+                    open_calls = driver.live_watch_constraint
                 with open_calls(native, deployment.port, plan, env) as advance:
                     for index, step in enumerate(plan.steps, 1):
                         with deployment.search.constraint(step, env) if search else nullcontext():

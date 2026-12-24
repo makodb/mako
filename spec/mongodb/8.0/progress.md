@@ -10412,6 +10412,19 @@ setting at a new threshold and remove by shape before a final read.
 A blocked read in the same C history as a malformed setting has a
 separate binding for its reply code.
 
+**Cursor and capped collection option controls**
+(`872d1ac8fd1f0e98`, 10,420 histories, 4,007 rules, 2,142 documents).
+All 2,703 offline tests and all 372 MongoDB steps passed in 26
+histories. The first runner attempted to encode a reference to a
+cursor before its opening reply and left 65 C calls unchecked.
+The same frozen contract now encodes these five programs one call
+at a time on a single client, with a registered cursor schedule
+and a checked 64-bit binding. All nine isolated type pairs and
+two value pairs passed. Rejected continuations and kills preserved
+the unread row, an empty batch and a later insert. Conversion and
+copy checks include index survival, separate insertions and the
+release size and time-series errors.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

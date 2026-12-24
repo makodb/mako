@@ -908,6 +908,19 @@ def live_search_constraint(binary, port, plan, bindings):
     return _bound_calls(binary, port, plan, bindings)
 
 
+CAPPED_CURSORS = ("driver-capped_type_getMore_", "driver-capped_type_killCursors_")
+
+
+def live_capped_cursor(binary, port, plan, bindings):
+    """Use the live ID from the first batch, on the same client as the opening call."""
+    from mongo80 import capped_option_pairs, stable_client
+    from mongo80.terms import same_pattern
+    candidates = stable_client.ordinary(capped_option_pairs.histories(driver=True))
+    if not plan.name.startswith(CAPPED_CURSORS) or not any(same_pattern(plan, p) for p in candidates):
+        raise ValueError("a registered capped cursor history is required")
+    return _bound_calls(binary, port, plan, bindings)
+
+
 def live_watch_constraint(binary, port, plan, bindings):
     """Delay each C call until the preceding reply has passed and bound its handles."""
     from mongo80 import operator_trials, stable_client, stream_constraints
