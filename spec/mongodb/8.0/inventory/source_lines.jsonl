@@ -2031,6 +2031,7 @@
 {"source": "release/src/mongo/db/pipeline/window_function/window_function_covariance_test.cpp", "lines": 404}
 {"source": "release/src/mongo/db/pipeline/window_function/window_function_std_dev_test.cpp", "lines": 259}
 {"source": "release/src/mongo/db/pipeline/window_function/window_function_sum_test.cpp", "lines": 134}
+{"source": "release/src/mongo/db/query/collation/collator_factory_icu_test.cpp", "lines": 1169}
 {"source": "release/src/mongo/db/query/count_command.idl", "lines": 134}
 {"source": "release/src/mongo/db/query/cursor_response.idl", "lines": 286}
 {"source": "release/src/mongo/db/query/cursor_response_test.cpp", "lines": 897}

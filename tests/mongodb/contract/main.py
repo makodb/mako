@@ -85,7 +85,7 @@ def command_line():
     run.add_argument("--suite", choices=["wire", "catalog", "bulk", "bulk-options", "aggregate", "client", "diagnostics",
                                           "command-directory", "explain",
                                           "storage", "stable", "metadata", "capped", "tail", "reads", "cursors",
-                                          "cursor-replies", "collation", "numeric-collation",
+                                          "cursor-replies", "collation", "numeric-collation", "linguistic-collation",
                                           "bulk-handles", "collection-bulk", "bulk-api",
                                           "published-bulk", "published-examples", "published-reads", "stored-keys",
                                           "identifier-fields", "published-updates",

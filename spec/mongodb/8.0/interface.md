@@ -9729,8 +9729,9 @@ the [digit-run rules](#numeric-string-ordering) for selection and sorting.
 Require a unique final sort field. For English words use the ASCII
 letters alone. Primary and secondary strength without case level
 ignore case. Tertiary strength or a requested case level preserves
-it. Other locales, normalization, general ICU ordering and
-collated date comparisons remain open.
+it. The following profiles add finite linguistic comparisons.
+General ICU ordering and normalization, additional locales and collated
+date comparisons remain open.
 
 For [distinct values](https://www.mongodb.com/docs/v8.0/reference/command/distinct/),
 let *C* be the explicit comparison, or the collection default,
@@ -9749,6 +9750,36 @@ and French accent and case differences. For the [C driver](https://github.com/mo
 put a requested collation in `opts` of
 `mongoc_collection_read_command_with_opts`. Require the same document
 on the started command and its absence for an inherited comparison.
+
+#### Linguistic comparisons
+
+The [finite keys](mongo80/linguistic.py) use the
+[manual fields](https://www.mongodb.com/docs/v8.0/reference/collation/#collation-document)
+and [release factory tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/query/collation/collator_factory_icu_test.cpp#L840-L1140).
+Apply the selected key to equality, a strict upper bound and sorting.
+Break equal keys by increasing integer identifier in either direction.
+The [paired histories](mongo80/linguistic_cases.py) check the original
+strings, counts and filtered and unfiltered order in find and aggregation.
+They repeat each comparison through C collection APIs with monitored
+commands and a final read without collation.
+
+* For US English `a`, `A`, `á` and `Á`, strength one omits accents.
+  At strengths two and three unaccented letters precede accented letters.
+  Compare case at strength three or with `caseLevel` enabled. Within the
+  remaining ties, upper case precedes lower for `caseFirst: "upper"`.
+  The modes `lower` and `off` put the lower case first in this alphabet.
+* With normalization on at strength three, a single composed acute a
+  and the corresponding letter plus U+0301 compare equal. Keep both
+  spellings in the results.
+* For two lowercase a characters at strength two, compare acute marks
+  from left to right. With `backwards` enabled start on the right.
+* Compare `ab` separately to `a b` and `a-b`. At strengths one and
+  three, shifted handling ignores the space. It also ignores the hyphen
+  for `maxVariable: "punct"`. Each significant separator precedes the
+  following b. Test non-ignorable handling and strengths four and five
+  with both variable categories.
+* For `de` order `of` before `öf`. For `de@collation=phonebook` the order
+  reverses. The selected German domain contains only this pair.
 
 #### Numeric string ordering
 

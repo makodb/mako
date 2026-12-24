@@ -1,9 +1,8 @@
 """Numeric collation with separators, long runs, non-ASCII digits and multikey sorting."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
-from .client import Client
-from .histories import read_all
+from . import collated_reads
 from .model import Model
 from .operator_trials import WIRE, failure
 from .option_pairs import monitored
@@ -53,36 +52,11 @@ def samples():
 
 
 def wire(case):
-    name = NAME + case.name
-    m = Model(name, "items", "read_" + name)
-    m.issue({"insert": m.collection, "documents": case.rows()})
-    for selector, mode in case.selections():
-        for direction in (1, -1):
-            sort = {"label": direction, "_id": 1}
-            m.issue({"find": m.collection, "filter": selector, "sort": sort, "collation": mode})
-            m.issue({"aggregate": m.collection, "pipeline": [{"$match": selector}, {"$sort": sort}],
-                     "cursor": {}, "collation": mode})
-        if selector:
-            m.issue({"count": m.collection, "query": selector, "collation": mode})
-    read_all(m)
-    return m.finish()
+    return collated_reads.wire(case, NAME + case.name)
 
 
 def client(case):
-    c = Client(NAME + case.name)
-    c.insert(case.rows(), many=True)
-    for selector, mode in case.selections():
-        for direction in (1, -1):
-            sort = {"label": direction, "_id": 1}
-            c.find(selector, sort=sort, collation=mode)
-            c.aggregate([{"$match": selector}, {"$sort": sort}], collation=mode, wrapped=direction == -1)
-        if selector:
-            c.count(selector, collation=mode)
-    c.find({}, sort={"_id": 1})
-    for i, call in enumerate(c.calls):
-        if "client.collated_read" in call.rules:
-            c.calls[i] = replace(call, rules=(*call.rules, "client.numeric_strings"))
-    return c.finish()
+    return collated_reads.client(case, NAME + case.name, "client.numeric_strings")
 
 
 def rejected(driver):

@@ -1,6 +1,6 @@
 """Finite, deterministic sublanguage for selection, ordering and projection."""
 
-from . import collation, sort_keys
+from . import collation, linguistic, sort_keys
 from .bson_types import comparison_key
 from .predicate import members, path_values, predicate
 from .terms import Long, require
@@ -80,6 +80,9 @@ def order(rows, spec, rules, mode=None, *, allow_unique=False):
             else:
                 keys = numeric_strings.extrema(inputs, direction == 1, mode["numericOrdering"], rules)
             ranked = [(row, (value, *suffix)) for value, (row, suffix) in zip(keys, ranked, strict=True)]
+        elif linguistic.enabled(mode) and key != "_id":
+            rank = linguistic.comparison(mode, rules)
+            ranked = [(row, (rank(row.get(key)), *suffix)) for row, suffix in ranked]
         else:
             if any(type(row.get(key)) not in (int, Long) for row in rows):
                 require(not mode or mode["locale"] == "simple", "simple scalar sort")

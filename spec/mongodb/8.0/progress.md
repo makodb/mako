@@ -10631,6 +10631,15 @@ The 2,782 offline tests passed. MongoDB 8.0.38 matched all 752 steps
 of 52 collation histories including 20 new raw and C programs with
 354 steps. This focused result leaves the broader reference audit separate.
 
+**Case, accents and locale-specific order**
+(`3cadbd222aa7fab1`, 10,677 histories, 4,099 rules, 2,152 documents).
+The release factory tests and manual define a finite US English and
+German domain. The 28 new histories compare 51 profiles through raw
+queries and C collection operations. They check original spellings,
+directed sorting, equality, upper bounds and counts. All 2,788 offline
+tests and 2,236 live steps across 80 collation histories passed. Other
+alphabets and general ICU behavior remain open.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
