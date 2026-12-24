@@ -704,6 +704,93 @@ position, paired controls and totals against the audit. The original
 runner and frozen suite are needed to regenerate the complete set of
 successful attempts.
 
+## Typed option evidence
+
+The [combined audit](typed-options.json) uses specification commit
+`b66d66a984801ebcaba0a0b4777ec003e839d7cf`, digest
+`204855ce7ea05765`, MongoDB 8.0.38 and libmongoc 2.6.1.
+The 57 selections cover 10,610 distinct histories. Each of the
+27 MongoDB selections passed 2,774 offline tests. This revision
+precedes the [later focused checks](../progress.md).
+
+| Selection | Histories or programs passed | MongoDB steps passed |
+|---|---:|---:|
+| Main | 9,669 / 9,815 | 86,582 / 86,917 |
+| 26 supplemental | 1,235 / 1,240 | 13,054 / 13,059 |
+| 30 private C | 629 / 683 | — |
+
+All 99,976 MongoDB steps have verdicts. The
+[comparison index](typed-findings.md) groups 340 failed steps
+and 54 failed private programs into 50 topics. All 141 MongoDB
+positions that failed in the [previous audit](#isolated-option-controls)
+failed again, using the tuple of suite, history, step and command.
+The 199 additional positions break down as follows.
+
+| Additional positions | Count | Observation |
+|---|---:|---|
+| Preferred numbers | 164 | 160 R80 neighbors and four scaled checks |
+| Diagnostics | 10 | Binary values in dbHash and validate |
+| Locking and operation inventory | 8 | Binary fsync and currentOp fields |
+| Reconfiguration | 8 | Accepted binary force, changed version and stale control |
+| Stepdown | 6 | Accepted binary force, changed member state and rejected control |
+| Log rotation | 1 | Accepted a binary comment |
+| Backup | 1 | Missed the prepared transaction deadline |
+| Delayed insert | 1 | 79,793,168 ns elapsed against an 80 ms minimum |
+
+Separate the cost of a state change from the initial mismatch.
+For example, accepting the malformed reconfiguration changes the
+observed version. The typed control then fails with code 103.
+A binary stepdown leaves the member in state 2 and the immediate
+control fails with code 10107. The audit retains each later check.
+The delayed insert returned the expected error, but missed the
+duration requirement. This single timing observation does not
+establish a general rule for delay accuracy.
+
+All 4,083 rules were scheduled. Of these, 3,776 passed at every
+position and 155 at some positions. The 152 without a passing
+witness comprise 104 independent predictions, 33 deployment rules
+and 15 private C rules. Of 641 independent comparisons, 116 matched.
+In 18 cases the public predicate matched while the primary step
+failed. All ten literal examples passed.
+
+The private C suites matched 4,404 of 4,549 calls. Another 44 failed
+directly, ten were interrupted by peer failures and 91 required a
+missing URI. The modeled published assertions retained 6,294 matches
+and nine differences in four cases. There are 2,400 gated and two
+explicitly ignored assertions. All 279 explicit and 16 server controls
+for conditional cases passed separately. Eighty conditional cases
+still lack those controls.
+
+### Comparing field types
+
+The [option table](typed-coverage.md) accounts for 461 manual
+cells across 460 distinct paths. There are 455 accepted paths,
+three clean process exits and two Enterprise audit paths without
+a positive result. The passing comparisons on a single history
+grew from 193 paths to 373. Of these, 370 have a type contrast,
+79 a value contrast and 76 both. The 16 service forwarding pairs
+and two shutdown pairs are separate.
+
+Twelve paths have no matching rejection among the 384 with a
+malformed type. They are the two currentOp switches, the dbHash
+collection list, four validate switches, the fsync lock and timeout,
+the logRotate comment and the force flags on reconfiguration and
+stepdown. The stepdown flag also has a passing value pair. A
+thirteenth path, `delete.deletes[].limit`, has four matching
+rejections and one failure. Retain that distinction when reviewing
+a path with at least one successful pair.
+
+Reproduce the evidence from the repository root with
+
+```sh
+file=spec/mongodb/8.0/validation/typed-options.json
+python3 tests/mongodb/contract/reference_findings.py --revision b66d66a984 "$file"
+python3 tests/mongodb/contract/option_report.py --revision b66d66a984 "$file"
+python3 tests/mongodb/contract/option_report.py --revision b66d66a984 "$file" \
+  --option 'replSetStepDown.force'
+python3 tests/mongodb/contract/assertion_evidence.py "$file" --revision b66d66a984
+```
+
 ## Reading command evidence
 
 New reports include `commandEvidence`. Compare `planned` with

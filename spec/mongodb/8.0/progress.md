@@ -10725,6 +10725,16 @@ The 2,826 offline tests and 76/76 MongoDB steps passed in
 retain the capped cursor across a malformed getMore and check
 typed operation keys, read concern switches and a router hedge.
 
+**Reconciled typed option audit**
+([evidence](validation/README.md#typed-option-evidence), revision
+`b66d66a984`, 10,610 histories, 4,083 rules, 2,150 documents).
+All 99,976 MongoDB steps have a verdict. There are 340 mismatches,
+54 failed private C programs and 525 differing independent
+predictions. Of 460 manual option paths, 373 have an isolated
+passing comparison. The evidence preserves 12 paths with no
+matching predicted type rejection and one with mixed results.
+All 6,303 executable published assertions have a verdict.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

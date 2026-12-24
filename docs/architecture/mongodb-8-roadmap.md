@@ -192,6 +192,14 @@ tracks 141 failed steps and 54 failed programs. The
 distinguishes 455 positive paths from 193 with a passing isolated
 contrast. Mixed outcomes remain visible for every path.
 
+The [typed option audit](../../spec/mongodb/8.0/validation/README.md#typed-option-evidence)
+at `b66d66a984` gives all 99,976 MongoDB steps a verdict.
+The [index](../../spec/mongodb/8.0/validation/typed-findings.md)
+groups 340 failed steps and 54 failed private C programs. The
+[option table](../../spec/mongodb/8.0/validation/typed-coverage.md)
+identifies 373 paths with a passing isolated comparison. Review
+the twelve unmatched type predictions and mixed results separately.
+
 The [reply conditions](../../spec/mongodb/8.0/README.md#reply-conditions)
 link optional fields and omissions to specific rules. Reconcile the
 confirmed field observations in each new audit. For a missing field

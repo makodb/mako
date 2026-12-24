@@ -69,6 +69,15 @@ Of 460 distinct option paths, 455 have a passing positive request
 and 193 have a [passing contrast](validation/option-coverage.md).
 The first attempt with 13 unchecked steps is archived separately.
 
+The [typed option audit](validation/README.md#typed-option-evidence)
+at `b66d66a984` covers 10,610 histories and 4,083 rules. All
+99,976 MongoDB steps received verdicts. The [index](validation/typed-findings.md)
+groups 340 failed steps and 54 failed private programs into 50 topics.
+Of 641 independent comparisons, 116 passed. The
+[option table](validation/typed-coverage.md) identifies 373 paths
+with a passing isolated comparison and twelve paths still missing
+a predicted type rejection. Later focused checks have separate digests.
+
 ## Evidence and decisions
 
 Use the pinned 8.0 manual, driver specifications and public C driver
