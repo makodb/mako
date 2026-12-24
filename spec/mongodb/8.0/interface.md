@@ -9751,6 +9751,27 @@ put a requested collation in `opts` of
 `mongoc_collection_read_command_with_opts`. Require the same document
 on the started command and its absence for an inherited comparison.
 
+#### Shared read field types
+
+The [metadata histories](mongo80/declared_metadata.py) change one
+BSON type per command. On the raw connection keep the clock from
+a majority write. Check rejection at each of five cluster time
+positions, then require a plain read and a causal read with the
+original clock and operation time. Compare the complete row sequence
+and both time lower bounds. Check BSON types only for the signature.
+
+On a capped collection observe the member term and committed optime.
+Reject a malformed term on either the initial find or the first
+getMore. Require the same valid cursor sequence as the typed case,
+including its empty awaitData batch. On a router reject a nonboolean
+hedge switch before a filtered count and an unrestricted read.
+
+Use both the raw and C commands for an operation UUID and the two
+explicit false read concern switches on a private member. Check
+the error, the typed read and the ordinary read in that order.
+Use raw commands for the clock, term and routing cases where
+driver metadata or cursor management could change the request.
+
 #### Typed greeting options
 
 The [greeting controls](mongo80/declared_hello.py) issue a typed

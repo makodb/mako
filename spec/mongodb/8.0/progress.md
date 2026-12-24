@@ -10718,6 +10718,13 @@ before. The same 63 distinct history hashes, 33 deployments in order,
 Compilation and offline tests took another 118.151 s in the second
 run (2,823 tests). No deployment was merged or dropped.
 
+**Read metadata and cursor terms**
+(`0cb7a588e9281eaf`, 11,252 histories, 4,144 rules, 2,152 documents).
+The 2,826 offline tests and 76/76 MongoDB steps passed in
+16 histories. Reuse the exact observed clock in a causal read,
+retain the capped cursor across a malformed getMore and check
+typed operation keys, read concern switches and a router hedge.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

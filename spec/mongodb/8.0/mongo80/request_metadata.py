@@ -74,8 +74,8 @@ def read_modes():
         yield History(db, tuple(steps), replica.ROUTER)
 
 
-def clocks(profile):
-    db = "shared_clock_" + profile
+def clocks(profile, *, db=None):
+    db = db or "shared_clock_" + profile
     signature = {"keyId": Bind("key", Kind.INT64), "hash": Bind("hash", Kind.BINARY)}
     saved = {"clusterTime": Bind("ct", Kind.LOGICAL_TIME), "signature": signature}
     stamp = Ref("ct", Kind.LOGICAL_TIME)
@@ -100,8 +100,7 @@ def status():
                     optimes=Contains({"lastCommittedOpTime": optime})))
 
 
-def await_data():
-    db = "shared_term"
+def await_data(*, db="shared_term"):
     ns = db + "." + COLL
     create = {"create": COLL, "capped": True, "size": 8192}
     find = {"find": COLL, "tailable": True, "awaitData": True, "batchSize": 2, "term": TERM}

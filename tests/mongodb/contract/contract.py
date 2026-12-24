@@ -158,7 +158,7 @@ from mongo80 import applied_defaults, default_admission, default_propagation
 from mongo80.stable import histories as stable_histories
 from mongo80 import capped_option_pairs, catalog_option_pairs, diagnostic_option_pairs
 from mongo80 import identity_option_pairs, index_option_pairs, map_option_pairs, option_pairs
-from mongo80 import declared_hello
+from mongo80 import declared_hello, declared_metadata
 from mongo80 import declared_privileges, declared_sessions
 from mongo80 import declared_catalog, declared_changes, declared_encryption, declared_identity
 from mongo80 import collation_catalog, collation_runs, linguistic_cases
@@ -215,7 +215,8 @@ OPTION_TYPES = {"read_type_": option_pairs, "write_type_": write_option_pairs,
                 declared_encryption.PREFIX: declared_encryption,
                 declared_privileges.PREFIX: declared_privileges,
                 declared_sessions.PREFIX: declared_sessions,
-                declared_hello.PREFIX: declared_hello}
+                declared_hello.PREFIX: declared_hello,
+                declared_metadata.PREFIX: declared_metadata}
 OBSERVER_SUITES = (auth_retries.SUITE, auth_monitor.SUITE, lb_programs.SUITE)
 
 
