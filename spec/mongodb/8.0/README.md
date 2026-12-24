@@ -1088,8 +1088,9 @@ A pair requires two supplied values in the same history and deployment.
 Check exact BSON order, integer widths, double bits, document sequence
 framing and member selection. At a repeated path require one changed
 array member. Assign a nested difference to the most specific eligible
-option. Exclude dynamic keys, omitted fields, concurrent, polling and
-restart steps and controls that require write errors. A synchronous
+option. The two dynamic forms have [specific value controls](interface.md#dynamic-option-values).
+Other dynamic keys, omitted fields, concurrent, polling and restart
+steps and controls that require write errors are excluded. A synchronous
 change to a live index build may pair with another on the same primary.
 No worker, client switch or voter transition participates in that pair.
 Shutdown exit pairs have their own totals outside ordinary command
@@ -1106,6 +1107,18 @@ success, and `positions` lists which of them did not earn credit.
 Use the suite report to tell a failed command from a missing verdict.
 The positions count attempts. A single failed request can belong
 to more than one pair.
+
+Use `--suite dynamic-option-values` for the [dynamic parameter name and inline filter](interface.md#dynamic-option-values)
+with wire and C command controls.
+
+Use `--suite rotation-option-types` to check [string options on rotation](interface.md#log-and-certificate-rotation-options)
+on private file and TLS deployments.
+
+Use `--suite account-option-types` for [account option types](interface.md#account-option-types)
+on disposable standalone databases with redacted C events.
+
+Use `--suite sampling-option-types` for [sampling and compaction](interface.md#sampling-and-compaction-options)
+with catalog observations on an isolated member and sampling through a router.
 
 Use `--suite operation-option-types` for [live operation options](interface.md#live-operation-controls)
 on the private primary, three voters and disposable standalones.

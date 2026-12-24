@@ -9,8 +9,8 @@ from collections import defaultdict
 import contract_export
 import matrix
 from mongo80 import fields, legacy_hello, operator_trials, prepared, search_option_pairs, search_service, shard_analysis
-from mongo80 import voters
-from mongo80.terms import Contains, Number, ProcessExit, Step
+from mongo80 import certificates, dynamic_option_pairs, voters
+from mongo80.terms import Contains, Number, OneOf, ProcessExit, Step, same_pattern
 
 
 def same(left, right):
@@ -61,13 +61,20 @@ def pairs(tests):
                 continue
         elif type(step) not in (Step, operator_trials.Rejection):
             continue
-        if (step.reopen_before or step.start_before or step.pending is not None
-                or type(step.expect) not in (Contains, ProcessExit)):
+        if step.reopen_before or step.start_before or step.pending is not None:
+            continue
+        if type(step.expect) is OneOf:
+            # The manual permits a Boolean status. Both alternatives
+            # require success and explicitly exclude write errors.
+            if (step.command != certificates.COMMAND or "cert.message" not in step.rules
+                    or not same_pattern(step.expect, certificates.status(True))):
+                continue
+        elif type(step.expect) not in (Contains, ProcessExit):
             continue
         kind = matrix.outcome(step.expect)
         if kind not in ("ok", "error", "exit"):
             continue
-        if kind == "ok":
+        if kind == "ok" and type(step.expect) is Contains:
             reply = step.expect.fields
             if ("writeErrors" in reply or "writeConcernError" in reply or
                     reply.get("nErrors", 0) not in (0, Number(0), Number(0, True))):
@@ -83,7 +90,8 @@ def pairs(tests):
                 for path in sorted(present & supplied, key=lambda p: (-p.count("."), p)):
                     if bad.invalid_type is not None and bad.invalid_type != path:
                         continue
-                    if only_change(good.request, bad.request, path):
+                    if (only_change(good.request, bad.request, path)
+                            or path.startswith("<") and dynamic_option_pairs.pair(path, good, bad)):
                         role = "typePair" if bad.invalid_type else "valuePair"
                         if type(good.expect) is ProcessExit:
                             if good.command != "shutdown" or not bad.invalid_type or good.expect.status != 0:

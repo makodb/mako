@@ -46,7 +46,7 @@ def verify(step, before, after):
     active = after.files.get(ACTIVE)
     if original is None or active is None:
         raise Violation("server log must exist under the configured name")
-    if {"log.activity", "log.sequence"}.intersection(step.rules):
+    if {"log.activity", "log.sequence", "option.rotation_files"}.intersection(step.rules):
         if (active.identity != original.identity
                 or ("log.activity" in step.rules and len(active.content) <= len(original.content))
                 or not active.content.startswith(original.content)):

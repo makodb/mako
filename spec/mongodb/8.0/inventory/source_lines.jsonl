@@ -1838,6 +1838,7 @@
 {"source": "release/jstests/sharding/query/agg_percentile.js", "lines": 111}
 {"source": "release/jstests/sharding/query/aggregation_currentop.js", "lines": 963}
 {"source": "release/jstests/sharding/query/aggregation_internal_parameters.js", "lines": 132}
+{"source": "release/jstests/sharding/read_pref_cmd.js", "lines": 672}
 {"source": "release/jstests/sharding/read_pref_with_hedging_mode.js", "lines": 51}
 {"source": "release/jstests/sharding/read_write_concern_defaults_application.js", "lines": 1161}
 {"source": "release/jstests/sharding/read_write_concern_defaults_commands_api.js", "lines": 378}

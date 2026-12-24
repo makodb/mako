@@ -158,6 +158,8 @@ from mongo80 import applied_defaults, default_admission, default_propagation
 from mongo80.stable import histories as stable_histories
 from mongo80 import capped_option_pairs, catalog_option_pairs, diagnostic_option_pairs
 from mongo80 import identity_option_pairs, index_option_pairs, map_option_pairs, option_pairs
+from mongo80 import dynamic_option_pairs
+from mongo80 import account_option_pairs, rotation_option_pairs, sampling_option_pairs
 from mongo80 import admin_option_pairs, operation_option_pairs, registration_option_pairs
 from mongo80 import move_option_pairs, range_option_pairs, route_option_pairs, shape_option_pairs
 from mongo80 import recipient_option_pairs, write_boundaries, write_option_pairs
@@ -199,7 +201,9 @@ OPTION_TYPES = {"read_type_": option_pairs, "write_type_": write_option_pairs,
                 "route_type_": route_option_pairs, "range_type_": range_option_pairs,
                 "move_type_": move_option_pairs, "recipient_type_": recipient_option_pairs,
                 "registration_type_": registration_option_pairs, search_option_pairs.PREFIX: search_option_pairs,
-                admin_option_pairs.PREFIX: admin_option_pairs, operation_option_pairs.PREFIX: operation_option_pairs}
+                admin_option_pairs.PREFIX: admin_option_pairs, operation_option_pairs.PREFIX: operation_option_pairs,
+                sampling_option_pairs.PREFIX: sampling_option_pairs, account_option_pairs.PREFIX: account_option_pairs,
+                rotation_option_pairs.PREFIX: rotation_option_pairs, dynamic_option_pairs.PREFIX: dynamic_option_pairs}
 OBSERVER_SUITES = (auth_retries.SUITE, auth_monitor.SUITE, lb_programs.SUITE)
 
 
@@ -1544,8 +1548,10 @@ def validate(plans, rules, layer="wire"):
             if not any(same_pattern(plan, approved) for approved in allowed):
                 raise ValueError("unexpected private shutdown")
         if plan.profile == replica.CERTS or any(s.command == certificates.COMMAND for s in plan.steps):
-            if plan not in ((*certificates.histories(), operational_options.reload())
-                            if layer == "wire" else (certificates.permissions(),)):
+            from mongo80.terms import same_pattern
+            allowed = ((*certificates.histories(), operational_options.reload(), rotation_option_pairs.reload())
+                       if layer == "wire" else (certificates.permissions(),))
+            if not any(same_pattern(plan, expected) for expected in allowed):
                 raise ValueError("unexpected private certificate operation")
         restricted = (restricted_admin.APPLY, restricted_admin.CLEANUP)
         if any(s.command in restricted or
@@ -1567,7 +1573,8 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError("unexpected audit precondition")
         if plan.profile in rotation.MODES or any(s.command == "logRotate" for s in plan.steps):
             from mongo80.terms import same_pattern
-            allowed = ((*rotation.histories(), *rotation.diagnostics(), operational_options.rotate()) if layer == "wire" else
+            allowed = ((*rotation.histories(), *rotation.diagnostics(), operational_options.rotate(),
+                        rotation_option_pairs.logging()) if layer == "wire" else
                        tuple(stable_client.ordinary([rotation.client()])))
             if not any(p.name == plan.name and same_pattern(plan, p) for p in allowed):
                 raise ValueError("unexpected private log rotation")
@@ -1814,8 +1821,9 @@ def validate(plans, rules, layer="wire"):
                             or setup.get("mechanisms") != [secure.SHA256]):
                         raise ValueError("secure credentials must use a fresh disposable input")
                     accounts.add((step.request["database"], setup["createUser"]))
-                if ("pwd" in setup and type(setup["pwd"]) is not FreshPassword
-                        or setup.get("showCredentials", False) is not False):
+                if (("pwd" in setup and type(setup["pwd"]) is not FreshPassword
+                     or setup.get("showCredentials", False) is not False)
+                        and not account_option_pairs.reviewed(plan, layer, step.command)):
                     raise ValueError(f"invalid public account metadata request in {plan.name}")
             if layer == "wire":
                 replica_restart = step.reopen_before and plan.profile in replica.REOPEN

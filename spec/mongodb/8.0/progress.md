@@ -10594,6 +10594,22 @@ by zero freeze. A bootstrap hello now waits for election readiness
 before teardown without earning additional step credit. The
 initial teardown timeouts did not recur.
 
+**Completing the typed manual option inventory**
+(`204855ce7ea05765`, 10,610 histories, 4,083 rules, 2,150 documents).
+Two hash seeds agreed and 2,774 offline tests passed for the
+full-run snapshot. The focused sampling and compaction cases
+matched 130 of 130 steps, account options 34 of 34, dynamic
+selectors 12 of 12 and file rotation 13 of 14. A binary comment
+on logRotate succeeds despite the command page's string type.
+The generic comment field permits arbitrary BSON. Certificate
+rotation checked the original and replacement leaves separately.
+The scope has 382 ordinary type pairs, 16 forwarded controls,
+two process exit pairs and two dynamic value comparisons.
+These are planned counts. Two typed setAuditConfig paths still
+need an Enterprise deployment. The remaining 56 unrestricted
+paths do not have a documented wrong BSON type. Keep all original
+manual interpretations and test results independently queryable.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

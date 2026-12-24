@@ -1752,6 +1752,88 @@ Tests do not cover rebalancing after a topology change. Changes of an
 existing field's type, unique shard key refinement and concurrent
 index builds remain outside this model.
 
+### Dynamic option values
+
+The [two placeholder names](mongo80/dynamic_option_pairs.py)
+describe BSON structure. Both sides of each pair supply the manual
+type. Neither earns a type rejection. The ordinary single-field
+comparison excludes dynamic keys. These two value comparisons also
+require the exact registered requests, predicates and rules.
+
+* For `getParameter` the string is a field name. Compare a known
+  name with an unknown name using the same integer marker. The
+  latter must fail with InvalidOptions and the missing-option
+  message from the pinned release test. Require the same value
+  when reading the known name with a different marker.
+* For `currentOp` the query fields together describe the document.
+  Filter an unused namespace by equality and by a singleton
+  membership list. Both result lists must be empty. A scalar
+  operand in the membership test must fail without an operation list.
+
+Repeat each request using the simple C database command. Check
+the monitored fields and the client and server codes on failure.
+
+### Log and certificate rotation options
+
+The [rotation cases](mongo80/rotation_option_pairs.py) use the
+wire protocol and observe the same private deployment throughout.
+For the server log, the command page specifies a string comment.
+The generic comment declaration accepts arbitrary BSON. Keep the
+command-specific requirement explicit. A documented string must
+reach the diagnostic log after the private file is reopened. A
+binary value must produce a command error under this interpretation.
+Check that the active file retains its identity and existing bytes
+and that the archive is unchanged. These tests enable logging for
+all commands. Ordinary logging has a separate observation.
+
+For certificate rotation send a binary message before installing
+any replacement. Require a command error and the original peer on
+the held connection and on a fresh handshake. Install the test
+replacement for the valid string command. Check the new log message,
+the old leaf on the held socket and the new leaf on a fresh socket.
+The two allowed success encodings both exclude write errors. Only
+that exact status predicate can serve as this control.
+
+### Account option types
+
+The [three account cases](mongo80/account_option_pairs.py) use
+isolated loopback standalones and no login attempts. Require a
+command error with a positive code, a message and no user list for
+one fixed binary value in place of a string password or a Boolean
+projection switch. Only the complete registered requests, predicates
+and sequence may use the binary marker. No literal password is a
+permitted input. Valid passwords exist only at the adapter boundary.
+
+After a failed create, check the empty listing. After a failed
+update, check public metadata including the same account UUID.
+Follow each with the typed command and verify the resulting public
+metadata. Command monitoring must redact the entire body of both
+accepted and rejected create and update requests. The separate
+projection case uses an empty database with no account creation,
+a local selector and an explicit false control. It never requests
+credential output for a user.
+
+### Sampling and compaction options
+
+The [catalog options](mongo80/sampling_option_pairs.py) check a
+single binary value in place of each of three declared types.
+Use both direct requests and the monitored C database command.
+
+On an isolated primary and through a router, enable sampling at
+0.5 requests per second. Reject the binary mode, binary rate,
+unknown mode, zero and 50.5. A change to five must still report
+the initial rate as the old configuration. Check the upper bound
+of 50 followed by a change to off. This measures configuration
+state. The number of queries sampled is outside these checks.
+
+On an empty encrypted catalog, bind the collection and queue
+UUIDs separately. Reject a binary value in place of the complete
+token document. Require the original identities, unchanged
+schema and empty state collections before the valid command.
+The valid request uses the existing inert binary
+fixture. Check all six zero counters and require no temporary
+queue. No account, key service or encrypted records are required.
+
 ### Live operation controls
 
 The [operation cases](mongo80/operation_option_pairs.py) tie each

@@ -116,6 +116,7 @@ TOPICS = (
     ("Prepared transaction and backup deadline", "backup.wait"),
     ("Hashed key selection", "chunk.clear_hashed"),
     ("Rotation comment in the log", "log.comment"),
+    ("Binary rotation comment", "option.rotation_comment"),
     ("Draining a shard with the balancer paused", "owners.wait_balancer"),
     ("Router recovery counters", "route.recovered_count"),
     ("First attempt to change background compaction", "maint.stop maint.restart maint.immediate_stop"),
@@ -155,6 +156,19 @@ CLIENT_CASES = (
 )
 
 
+# The same status and configuration predicates appear in unrelated
+# operations. Attribute a subsequent read or attempted change only to
+# its own registered force history, on the wire or through the C driver.
+FORCE_TOPICS = {
+    "admin_type_config_force": ("Reconfiguration with binary force",
+                                "option.admin_type topology.config topology.committed "
+                                "topology.reconfigure client.admin_option"),
+    "operation_type_stepdown_force": ("Stepdown with binary force",
+                                      "option.operation_type option.member_state "
+                                      "option.step_down client.step_option"),
+}
+
+
 def classify(history, obligations, rules):
     require(obligations and set(obligations) <= rules.keys(), "unknown position rule")
     context = set()
@@ -172,7 +186,8 @@ def classify(history, obligations, rules):
                 require(related in rules, "unknown contextual rule")
                 context.add(related)
     matches = []
-    for title, fields in TOPICS:
+    specific = FORCE_TOPICS.get(history.removeprefix("driver-"))
+    for title, fields in ((*TOPICS, specific) if specific else TOPICS):
         associated = sorted(set(fields.split()).intersection(set(obligations) | context))
         if associated:
             matches.append((title, associated))

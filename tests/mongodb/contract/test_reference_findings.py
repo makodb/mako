@@ -118,6 +118,19 @@ class Findings(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "compaction attempt"):
                 findings.position(selection, {**failure, **edits}, rules)
 
+    def test_force_topics_require_the_registered_history_and_related_rules(self):
+        for name, (title, fields) in findings.FORCE_TOPICS.items():
+            for field in fields.split():
+                rules = {field: {}, "wire.frame": {}}
+                for prefix in ("", "driver-"):
+                    result = findings.classify(prefix + name, [field, "wire.frame"], rules)
+                    self.assertEqual(result, (title, [field]))
+                for history, key in (("elsewhere", field), (name, "wire.frame")):
+                    self.assertEqual(findings.classify(history, [key], rules)[0], "Needs classification")
+        key = "option.rotation_comment"
+        self.assertEqual(findings.classify("rotation_type_log", [key], {key: {}})[0],
+                         "Binary rotation comment")
+
     def test_unclassified_failure_and_a_later_private_mismatch(self):
         extra = self.local["failures"][0]
         extra["postFailure"] = {"mismatch": {**extra["callMismatch"], "step": 3}}
