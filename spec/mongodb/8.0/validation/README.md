@@ -215,6 +215,46 @@ These were all 27 estimates in `dataSize`, ten type fields under
 no presence evidence. No type check on a missing field establishes
 its returned representation.
 
+## Reading command evidence
+
+New reports include `commandEvidence`. Compare `planned` with
+`passed` on the same revision. This section uses the public command
+inventory from `coverage --matrix`. It includes the default selection
+and the private deployment programs listed in `suites`. Fault injectors,
+setup-only commands, the legacy greeting, shell helpers and synthetic
+C peers do not add public OP_MSG evidence. Repeated setup programs
+in the schedule count as extra copies. Count a position once, and
+only if it passed in every scheduled copy for that selection. A failed
+comparison, blocked program, unconfirmed silent write or unchecked
+tail earns no credit. An independent successful follow-up may count.
+
+For each command, `profiles` counts passed outcomes and `example`
+locates one confirmed position per outcome by history and one-based
+step. Use that position in the frozen contract to inspect its rules.
+An `ok` is a command envelope. It can contain item or write concern
+errors. An `error` is a required command rejection. A mixed alternative,
+silent write or clean exit cannot establish either. A required command
+event counts only when the enclosing C call passed. An optional event
+earns no credit for presence.
+
+In `paths`, a positive input witness requires a successful envelope
+with the path supplied. Manual cells marked as intentional type
+mismatches are excluded. A positive reply witness requires the
+field on every allowed branch of a successful reply. `missedPositive`
+means that no scheduled positive position passed. `passedOtherOnly`
+means a different check passed and no positive was planned.
+`noSite` can include descendants of an excluded parent. See the
+[reply conditions](../mongo80/reply_scope.py) for details. Input
+presence alone cannot establish the effect of an option.
+
+The `functions` section separates deployment calls, getters checked
+inside callbacks, local-only declarations and libbson time helpers.
+A deployment position earns credit for its explicit API and required
+getters. A local program gives credit to its APIs only after the whole
+program passes. The `uncredited` lists name declarations without any
+passing witness in that category. Incidental calls in the adapter
+are excluded. A passing witness covers its stated behavior only.
+
 ## Reproduce the current result
 
 Run the [independent selections](../completion.md#iteration) on one

@@ -5,6 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
+import command_evidence
 import reference_report as audit
 from mongo80.terms import History, SourceReview, Step, fail, ok
 
@@ -44,6 +45,44 @@ class ReferenceReport(unittest.TestCase):
             changed["failures"][0].update(edit)
             with self.subTest(edit=edit), self.assertRaises(ValueError):
                 audit.server_summary([self.plan], changed, {})
+
+    def test_audited_positions_include_no_diagnostics_or_shortcuts(self):
+        sites = command_evidence.Sites({"all": [self.plan]})
+        with self.assertRaises(ValueError):
+            list(sites.entries())
+        audit.audit_one(self.key, [self.plan], self.report, self.rules, self.report["historySHA256"], sites)
+        self.assertEqual([ok for _, ok, _ in sites.entries()], [True, False, False])
+        sites.record("all", self.plan, 3, {1})
+        self.assertEqual([ok for _, ok, _ in sites.entries()], [False, False, False])
+        sites.record("all", self.plan, 3, set())
+        self.assertEqual([ok for _, ok, _ in sites.entries()], [False, False, False])
+        self.assertNotIn("diagnostic", json.dumps([s for _, _, s in sites.entries()]))
+        with self.assertRaises(ValueError):
+            sites.record("all", self.plan, 2, {3})
+        with self.assertRaises(ValueError):
+            sites.record("all", replace(self.plan, steps=(self.step,)), 1, set())
+        with self.assertRaises(ValueError):
+            command_evidence.Sites({"all": [self.plan], "extra": [self.plan]})
+
+    def test_unconfirmed_writes_and_blocked_copies_earn_nothing(self):
+        silent = replace(self.step, expect=None, flags=2)
+        plan = replace(self.plan, steps=(silent, self.step, self.step))
+        for blocked in (False, True):
+            sites = command_evidence.Sites({"all": [plan]})
+            report = {**self.report, "passedSteps": 0, "passingWitnesses": {}}
+            if blocked:
+                report.update(blocked=["case"], failures=[{"type": "startup", "profile": "standalone", "step": 0,
+                                                          "history": "case", "command": None, "obligations": []}])
+            audit.server_summary([plan], report, {}, sites)
+            self.assertEqual([ok for _, ok, _ in sites.entries()], [False] * 3)
+
+    def test_a_failed_positive_is_not_replaced_by_a_passing_rejection(self):
+        classify = command_evidence.classify
+        self.assertEqual(classify([(True, False), (False, True)]), "missedPositive")
+        self.assertEqual(classify([(True, False), (True, True)]), "passedPositive")
+        self.assertEqual(classify([(False, False)]), "missedOtherOnly")
+        self.assertEqual(classify([(False, True)]), "passedOtherOnly")
+        self.assertEqual(classify([]), "noSite")
 
     def test_unacknowledged_step_and_startup_blocks(self):
         silent = replace(self.step, expect=None, flags=2)

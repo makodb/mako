@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import re
 
+import command_evidence
 import contract
 import contract_export
 import driver_model
@@ -88,7 +89,7 @@ def check_probes(observed, expected, label):
     return {"checked": len(expected), "matched": sum(r["matched"] for r in observed)}
 
 
-def server_summary(plans, report, registry):
+def server_summary(plans, report, registry, sites=None):
     tasks = [p for _, group in run.deployments(plans) for p in group]
     total = sum(len(p.steps) for p in tasks)
     require(not report["inapplicable"] and report["histories"] == len(tasks) and report["steps"] == total
@@ -166,6 +167,8 @@ def server_summary(plans, report, registry):
         if blocked[p.name]:
             blocked[p.name] -= 1
             unstarted += len(p.steps)
+            if sites is not None:
+                sites.record(report["suite"], p, 0, set())
             continue
         skipped = continued.pop(p.name, set())
         if failures[p.name]:
@@ -183,6 +186,8 @@ def server_summary(plans, report, registry):
             clean += int(not skipped)
         rejected += len(skipped)
         passed += limit - len(skipped)
+        if sites is not None:
+            sites.record(report["suite"], p, limit, skipped)
         for i, step in enumerate(p.steps[:limit], 1):
             if i not in skipped:
                 witnesses.update(step.rules)
@@ -222,14 +227,14 @@ def server_summary(plans, report, registry):
 
 
 
-def audit_one(key, plans, report, registry, hashes):
+def audit_one(key, plans, report, registry, hashes, sites=None):
     target, suite = key
     require(report["suite"] == suite and report["target"] == target, "wrong evidence source")
     require(report["historySHA256"] == {p.name: hashes[p.name] for p in plans}, "stale selection")
     reviews = contract.mandatory_reviews(plans, registry)
     require(report["mandatoryReviews"] == reviews, "inconsistent outstanding requirements")
     if target == "mongodb":
-        result = server_summary(plans, report, registry)
+        result = server_summary(plans, report, registry, sites)
         require(report["offlineChecks"]["tests"] > 0, "missing offline checks")
         if any("api" in p.steps[0].request for p in plans):
             runtime, = contract.local_cases()[contract.driver_runtime.SUITE]
@@ -254,6 +259,8 @@ def audit_one(key, plans, report, registry, hashes):
     else:
         require(target == "driver-model" and "driverSHA256" in report, "wrong driver target")
         result = driver_summary(plans, report)
+        if sites is not None:
+            sites.local(suite, plans, report["cases"])
         open_issue = bool(reviews)
         different = False
     verdict = ("failed" if report["failures"] else "source-review" if open_issue else
@@ -263,14 +270,14 @@ def audit_one(key, plans, report, registry, hashes):
             "mandatoryReviews": sorted(reviews), **result}
 
 
-def summarize(groups, reports, version, harness, registry, hashes, binaries):
+def summarize(groups, reports, version, harness, registry, hashes, binaries, sites=None):
     require(set(groups) == set(reports), "incomplete reference evidence")
     results, scheduled_names, identities = [], Counter(), {}
     for key, plans in groups.items():
         digest, report = reports[key]
         require(report["specSHA256"] == version and report["harnessSHA256"] == harness, "mixed revisions")
         require(SHA.fullmatch(digest), "invalid report digest")
-        result = audit_one(key, plans, report, registry, hashes)
+        result = audit_one(key, plans, report, registry, hashes, sites)
         for name, value in report.items():
             if name.endswith("SHA256") and name not in ("specSHA256", "harnessSHA256", "historySHA256"):
                 require(SHA.fullmatch(value) and identities.setdefault(name, value) == value, "mixed executable identity")
@@ -285,6 +292,7 @@ def summarize(groups, reports, version, harness, registry, hashes, binaries):
         scheduled_names.update(p.name for p in plans)
     require(set(scheduled_names) == set(hashes), "incomplete history manifest")
     return {"format": "mongodb-reference-audit-v1", "server": sources.ORIGINS["release"]["version"],
+            **({"commandEvidence": sites.collect()} if sites is not None else {}),
             "libmongoc": sources.C_DRIVER["version"], "specSHA256": version, "harnessSHA256": harness,
             "manifestSHA256": sources.digest(contract_export.manifest(hashes).encode("ascii")),
             "executables": identities, "uniqueHistories": len(scheduled_names),
@@ -298,6 +306,8 @@ def publish(root=None):
     groups = scheduled()
     reports = select(root or sources.CACHE / "reports", groups, hashes, version, harness)
     binaries = {k: targets.binary_id(targets.mongodb_binary(True, k)) for k in ("mongod", "mongos")}
-    result = summarize(groups, reports, version, harness, contract.rulebook(), hashes, binaries)
+    suites = {suite: contract.compile_plans(suite) for suite in ("all", *contract.PRIVATE_SUITES)}
+    sites = command_evidence.Sites(suites, contract.LOCAL_SUITES)
+    result = summarize(groups, reports, version, harness, contract.rulebook(), hashes, binaries, sites)
     require((version, harness) == (contract.contract_id(), contract.harness_id()), "changed during audit")
     return result

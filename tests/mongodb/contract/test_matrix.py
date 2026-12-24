@@ -1,6 +1,7 @@
 from collections import Counter
 import unittest
 
+import command_evidence
 import contract
 import deployment_scope
 import matrix
@@ -12,6 +13,32 @@ class MatrixTests(unittest.TestCase):
     def setUpClass(cls):
         cls.report = contract.coverage(details=True)
         cls.data = cls.report["matrix"]
+
+    def test_command_evidence_reconciles_with_the_planned_matrix(self):
+        # Exercise the structural upper bound without using a target report.
+        suites = {suite: contract.compile_plans(suite) for suite in ("all", *contract.PRIVATE_SUITES)}
+        sites = command_evidence.Sites(suites, contract.LOCAL_SUITES)
+        for suite, plans in suites.items():
+            for plan in plans:
+                sites.record(suite, plan, len(plan.steps), set())
+        with self.assertRaises(ValueError):
+            sites.functions()
+        for suite, plans in contract.local_cases().items():
+            sites.local(suite, plans, [p.name for p in plans])
+        result = sites.collect()
+        for name, row in self.data["commands"].items():
+            page = result["commands"][name]
+            self.assertEqual(page.get("planned", {}), row["outcomes"])
+            self.assertEqual(page.get("passed", {}), row["outcomes"])
+            self.assertEqual(page.get("requiredEvents", {}).get("passed", 0), sum(row["events"].values()))
+        for family, count, planned in (("releaseInputs", 688, 674), ("releaseReplies", 512, 398),
+                                       ("manualOptions", 461, 444), ("manualResults", 145, 143)):
+            totals = result["paths"][family]
+            self.assertEqual((totals["total"], totals["passedPositive"]), (count, planned))
+        self.assertEqual(result["functions"]["callable"]["uncredited"], [])
+        self.assertEqual(result["functions"]["public"], len(self.data["publicFunctions"]))
+        self.assertGreater(result["planned"]["optionalEvents"], 0)
+        self.assertNotIn("optionalEvents", result["passed"])
 
     def test_totals_reconcile_with_command_selection(self):
         report = self.report

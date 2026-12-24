@@ -9102,6 +9102,15 @@ Catalog passed 1,339 of 1,344 steps, with the same five raw failures
 and two of 18 independent public requirements matched. Index options,
 index conditions and date updates passed all 268 steps.
 
+**Evidence by command and C declaration.** Reconcile the public
+inventory with the approved positions in each audited selection.
+Require all scheduled copies of a position to pass. Preserve separate
+outcome, profile, argument, result, event and public declaration
+counts. The structural test recovers the planned command matrix and
+keeps optional events, failed comparisons and unchecked steps out of
+confirmed counts. All 39 focused tests passed. A published report
+for the updated harness must still supply the live counts.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
