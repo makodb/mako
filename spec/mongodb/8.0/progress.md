@@ -10794,6 +10794,15 @@ and 83/83 MongoDB steps passed. Read the declared feed through
 getMore after rejection and check change stream visibility
 on the selected shard against data on both owners.
 
+**Raw placement declarations**
+(`dff9cf7fd4947d6f`, 11,323 histories, 4,169 rules, 2,154 documents).
+MongoDB matched 71/71 steps over five histories. An alias argument
+was skipped by the table walk. Use the literal first entry of a
+registered alias, mark malformed input explicitly and retain only
+the typed namespace as a positive. The UUID, ordered key, indexes,
+records and single-shard hashed layout checks passed. The offline
+suite passed 2,849 tests.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

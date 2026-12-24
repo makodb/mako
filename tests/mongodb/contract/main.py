@@ -209,7 +209,7 @@ def command_line():
                                           "shard-streams", "routed-stream-restart", "stream-sharding",
                                           "external-pipes",
                                           "resharding-fields",
-                                          "shard-fields",
+                                          "shard-fields", "declaration-placement",
                                           "aliases",
                                           "applier-tasks",
                                           "migration-fields",

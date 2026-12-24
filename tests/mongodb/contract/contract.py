@@ -94,7 +94,7 @@ from mongo80 import version_phases
 from mongo80 import shard_streams
 from mongo80 import external_pipes
 from mongo80 import resharding_fields
-from mongo80 import shard_fields
+from mongo80 import declared_placement, shard_fields
 from mongo80 import command_aliases
 from mongo80 import applier_tasks
 from mongo80 import migration_fields
@@ -1131,7 +1131,8 @@ def validate(plans, rules, layer="wire"):
                 type(s) is command_aliases.Alias or next(iter(s.request), None) in command_aliases.NAMES
                 for s in plan.steps)):
             from contract_export import canonical, term
-            expected = next((p for p in command_aliases.histories() if p.name == plan.name), None)
+            expected = next((p for p in (*command_aliases.histories(), declared_placement.alias())
+                             if p.name == plan.name), None)
             if expected is None or canonical(term(plan)) != canonical(term(expected)):
                 raise ValueError(f"invalid command alias in {plan.name}")
         if plan.name.startswith("prepared_") or any(
@@ -2753,6 +2754,8 @@ def _suites():
     plans.extend(resharding_fields_wire)
     shard_fields_wire = list(shard_fields.histories())
     plans.extend(shard_fields_wire)
+    placement_types = list(declared_placement.histories())
+    plans.extend(placement_types)
     command_aliases_wire = list(command_aliases.histories())
     plans.extend(command_aliases_wire)
     applier_tasks_wire = list(applier_tasks.histories())
@@ -3504,6 +3507,7 @@ def _suites():
             external_pipes.SUITE: external_pipes_wire,
             resharding_fields.SUITE: resharding_fields_wire,
             shard_fields.SUITE: shard_fields_wire,
+            declared_placement.SUITE: placement_types,
             command_aliases.SUITE: command_aliases_wire,
             applier_tasks.SUITE: applier_tasks_wire,
             migration_fields.SUITE: migration_fields_wire,

@@ -2,7 +2,7 @@
 
 from collections import Counter, defaultdict
 
-from mongo80 import fields, legacy_hello, prepared, shard_analysis, syntax
+from mongo80 import command_aliases, fields, legacy_hello, prepared, shard_analysis, syntax
 from mongo80.terms import Contains, Number
 import sources
 
@@ -150,7 +150,14 @@ def options(plans, only=None):
                 if role in ("argument", "option"):
                     checks = []
                     for index, step in enumerate(requests[name]):
-                        found = [fields.compatible(label, v) for v in fields.values(step.request, path)]
+                        key = path
+                        if role == "argument" and type(step) is command_aliases.Alias:
+                            # The manual names the command. Its wire argument is
+                            # the first value even if the spelling is an alias.
+                            key = next(iter(step.request))
+                            if command_aliases.NAMES.get(key) != path:
+                                raise ValueError(f"unexpected argument spelling {key} for {path}")
+                        found = [fields.compatible(label, v) for v in fields.values(step.request, key)]
                         if step.invalid_type == path:
                             if found != [False]:
                                 raise ValueError(f"{name}.{path} requires one known type mismatch")

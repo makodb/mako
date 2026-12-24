@@ -9751,6 +9751,22 @@ put a requested collation in `opts` of
 `mongoc_collection_read_command_with_opts`. Require the same document
 on the started command and its absence for an inherited comparison.
 
+#### Placement field types
+
+The [placement histories](mongo80/declared_placement.py) bind the
+collection UUID before sharding or refining. After a malformed
+command compare the original catalog identity, indexes, data and
+distribution. Require the expected ordered key and UUID after
+the typed command. For an unsharded collection require absence
+from the sharded distribution before the successful transition.
+
+Exercise the literal lowercase command alias with both malformed
+and valid namespaces. Also compare binary and numeric values for
+the deprecated initial count on an empty hashed collection. Require
+the automatic single chunk on the sole shard even when the numeric
+value is four. Compare the map before inserting and reading back
+the two documents.
+
 #### Query source and target types
 
 The [query declaration histories](mongo80/declared_queries.py)
