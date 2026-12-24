@@ -11895,6 +11895,26 @@ choice of query plan open.
 
 ### Queryable Encryption declaration and access boundaries
 
+The [type matrix](mongo80/schema_types.py) checks each of the
+[21 public BSON names](https://www.mongodb.com/docs/v8.0/reference/bson-types/)
+in two modes, as a single query document and as the sole entry in
+an array. Check the name independently of eligibility for the mode.
+The query selector group `number`, a quoted type code, an empty
+name and a case change are outside the named BSON types.
+
+| Configuration | Prediction from the [8.0 table](https://www.mongodb.com/docs/v8.0/core/queryable-encryption/reference/supported-operations/) |
+| --- | --- |
+| Equality | Allow all except array, object, decimal and double. |
+| Range | Allow date, decimal, double, int and long. Supply like-typed bounds and precision for decimal and double. |
+
+Start with no owner. For a rejected declaration, require no owner
+or state collections and change just the BSON name to a supported
+one. On success check the catalog UUID, field, synthetic key id,
+state names and query configuration. The reply may use either
+declared query representation. Repeat with monitored C database
+commands. These are empty catalog tests. They make no claim about
+the processing of encrypted values.
+
 These [schedules](mongo80/encrypted_metadata.py) use synthetic metadata
 and an ordinary collection. They contain no keys, encrypted data or
 external service. Under [create](https://www.mongodb.com/docs/v8.0/reference/command/create/),

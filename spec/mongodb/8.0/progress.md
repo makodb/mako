@@ -11139,6 +11139,18 @@ that a complete pair with one empty string may name an absent role
 matched. Keep these separate from the nonempty-name interpretation.
 All 2,925 offline tests passed.
 
+**BSON names and index eligibility in the empty schema catalog**
+(`dc53570a7544fd02`, 11,723 histories, 4,250 rules, 2,158 documents).
+Add 200 histories for the 21 literal names, four invalid spellings,
+two query modes, both encodings of queries and both interfaces.
+All 2,927 offline tests passed. MongoDB 8.0.38 matched 1,012/1,052
+steps including setup. Equality creation returned error 6338405
+on the wire for minKey, maxKey, null, undefined and
+javascriptWithScope. Both paths and both query spellings produced
+20 failed creates and 20 corresponding empty catalog replies.
+Every range case matched. Keep the table prediction. No field
+values were processed. The parser audit retains 250 occurrences.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

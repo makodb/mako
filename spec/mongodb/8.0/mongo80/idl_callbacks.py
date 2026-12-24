@@ -8,7 +8,7 @@ Unmodeled forms yield None and retain their separate audit count.
 from dataclasses import dataclass
 from typing import Callable
 
-from . import terms as t
+from . import bson_types, terms as t
 
 
 @dataclass(frozen=True)
@@ -57,11 +57,24 @@ def engine_defaults(value, scope, field):
     return None
 
 
+def bson_name(value, scope, field):
+    if type(value) is str:
+        return value in bson_types.CODES.values()
+    return None
+
+
+BSON_NAME = "isValidBSONTypeName"
 VIEW_ON = "create_command_validation::validateViewOnNotEmpty"
 TIME_META = "validateTimeAndMetaField"
 STORAGE = "collection_options_validation::validateStorageEngineOptions"
 GET_MORE = "query_request_helper::validateGetMoreCollectionName"
 CALLBACKS = {
+    BSON_NAME: Constraint(bson_name, "One of the 21 named BSON types", (
+        "release/src/mongo/crypto/encryption_fields.idl#L118-L136",
+        "manual/reference/bson-types.txt#L26-L34",
+        "manual/includes/fact-bson-types.rst#L1-L112",
+        "manual/core/queryable-encryption/qe-create-encryption-schema.txt#L68-L72",
+    )),
     VIEW_ON: Constraint(view_source, "Nonempty source collection or view name", (
         "release/src/mongo/db/commands/create.idl#L125-L132",
         "release/src/mongo/db/coll_mod.idl#L141-L148",
