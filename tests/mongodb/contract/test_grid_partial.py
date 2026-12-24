@@ -86,3 +86,54 @@ class PartialTransferTests(unittest.TestCase):
         for invalid in (replace(plan, steps=steps), model.CASES[0].compile()[0]):
             with self.assertRaisesRegex(ValueError, "invalid GridFS partial transfer"):
                 contract.validate([invalid], contract.rulebook(), "client")
+
+
+class BlockDownloadTests(unittest.TestCase):
+    def test_exact_lost_interval_and_fresh_handle(self):
+        plans = contract.compile_plans("grid-blocks")
+        self.assertEqual(len(plans), 2 * len(model.BLOCKS))
+        for plan in plans:
+            self.assertEqual(len(list(driver.inputs(plan))), len(plan.steps))
+            i, = [i for i, s in enumerate(plan.steps) if "writeOffset" in s.request]
+            step = plan.steps[i]
+            offset, take = step.request["writeOffset"], step.request["writeCount"]
+            expected = step.expect.fields
+            public = step.review.expect.fields
+            self.assertEqual(step.review.rule, "client.grid_entire_download")
+            self.assertEqual([e["name"] for e in expected["events"]], ["find", "find"])
+            full = b"".join(s.expect.fields["data"].data for s in plan.steps[i + 1:]
+                            if s.request["api"] == "mongoc_stream_read")
+            check(public["data"], Binary(full), {})
+            self.assertEqual(public["count"], Long(len(full)))
+            self.assertEqual(expected["offset"], Long(offset))
+            self.assertEqual(expected["offered"], Long(min(256, len(full) - offset)))
+            self.assertEqual(expected["shortWrite"], bool(take))
+            self.assertTrue(expected["success"])
+            for field in ("ioError", "closed", "destroyed"):
+                self.assertFalse(expected[field])
+                with self.assertRaises(Violation):
+                    check(step.review.expect, {**public, field: True}, {})
+            if take:
+                lost = full[:offset + take] + full[offset + 256:]
+                self.assertEqual(expected["count"], Long(len(lost)))
+                check(expected["data"], Binary(lost), {})
+                with self.assertRaises(Violation):
+                    check(step.review.expect, {**public, "data": Binary(lost)}, {})
+                with self.assertRaises(Violation):
+                    check(expected["data"], Binary(full), {})
+            else:
+                check(step.review.expect, expected, {})
+
+    def test_must_use_bounded_unchanged_callback(self):
+        for args in ((5, 1, 0, 5), (257, 127, 256, 1), (777, 97, -256, 1), (513, 128, 1, 1),
+                     (513, 128, 256, False), (1026, 1, 0, 1), (513, 0, 0, 1)):
+            with self.assertRaises(Unsupported):
+                model.live_block(*args)
+        plan = next(p for p in model.block_histories() if p.name.endswith("_256_1"))
+        i, = [i for i, s in enumerate(plan.steps) if "writeOffset" in s.request]
+        step = plan.steps[i]
+        for change in ({"writeCount": True}, {"writeOffset": 256.0}, {"destinationLimit": 256}):
+            bad = replace(step, request={**step.request, **change})
+            changed = replace(plan, steps=(*plan.steps[:i], bad, *plan.steps[i + 1:]))
+            with self.assertRaisesRegex(ValueError, "invalid GridFS partial transfer"):
+                contract.validate([changed], contract.rulebook(), "client")

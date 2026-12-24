@@ -9,7 +9,7 @@
 typedef struct {
     mongoc_stream_t stream;
     uint8_t bytes[2048];
-    size_t used, limit, first;
+    size_t used, limit, offset, offered, accepted_before, take;
     const uint8_t *source;
     bool closed, destroyed, error, shortened;
 } transfer_t;
@@ -50,9 +50,13 @@ static ssize_t BSON_CALL accept_bytes(mongoc_stream_t *stream, mongoc_iovec_t *i
     if (t->source || n != 1 || !iov[0].iov_len) exit(2);
     if (t->closed || t->destroyed || t->used == t->limit) return fail_io(t);
     size_t count = iov[0].iov_len;
-    if (!t->used && t->first && t->first < count) {
-        t->shortened = true;
-        count = t->first;
+    if (!t->offered && t->used == t->offset) {
+        t->accepted_before = t->used;
+        t->offered = count;
+        if (t->take && t->take < count) {
+            t->shortened = true;
+            count = t->take;
+        }
     }
     if (count > t->limit - t->used) return fail_io(t);
     memcpy(t->bytes + t->used, iov[0].iov_base, count);
@@ -71,7 +75,25 @@ bool invoke_partial(grid_state_t *grid, const bson_t *req, bson_t *out, bson_err
     if (!bson_iter_init_find(&key, req, "id") || !BSON_ITER_HOLDS_OID(&key)) exit(2);
     const bson_value_t *id = bson_iter_value(&key);
     bool ok;
-    if (bson_iter_init_find(&it, req, "sourcePrefix")) {
+    if (bson_has_field(req, "writeOffset") || bson_has_field(req, "writeCount")) {
+        if (strcmp(api, "mongoc_gridfs_bucket_download_to_stream") ||
+            bson_has_field(req, "firstWrite") || bson_has_field(req, "destinationLimit") ||
+            bson_has_field(req, "sourcePrefix") || !bson_iter_init_find(&it, req, "writeOffset") ||
+            !BSON_ITER_HOLDS_INT32(&it)) exit(2);
+        int32_t offset = bson_iter_int32(&it);
+        if (offset < 0 || offset % 256 || (size_t)offset >= sizeof t.bytes ||
+            !bson_iter_init_find(&it, req, "writeCount") || !BSON_ITER_HOLDS_INT32(&it)) exit(2);
+        int32_t count = bson_iter_int32(&it);
+        if (count < 0 || count >= 256) exit(2);
+        t.offset = (size_t)offset;
+        t.take = (size_t)count;
+        t.limit = sizeof t.bytes;
+        ok = mongoc_gridfs_bucket_download_to_stream(grid->bucket, id, &t.stream, err);
+        if (t.offered) {
+            BSON_APPEND_INT64(out, "offered", (int64_t)t.offered);
+            BSON_APPEND_INT64(out, "offset", (int64_t)t.accepted_before);
+        }
+    } else if (bson_iter_init_find(&it, req, "sourcePrefix")) {
         if (strcmp(api, "mongoc_gridfs_bucket_upload_from_stream_with_id") ||
             !BSON_ITER_HOLDS_BINARY(&it) || bson_has_field(req, "firstWrite") ||
             bson_has_field(req, "destinationLimit")) exit(2);
@@ -94,7 +116,7 @@ bool invoke_partial(grid_state_t *grid, const bson_t *req, bson_t *out, bson_err
         int32_t count = bson_iter_int32(&it);
         if (short_write) {
             if (count < 0 || count >= 256) exit(2);
-            t.first = (size_t)count;
+            t.take = (size_t)count;
             t.limit = sizeof t.bytes;
         } else {
             if (count <= 0 || count % 256 || (size_t)count > sizeof t.bytes) exit(2);

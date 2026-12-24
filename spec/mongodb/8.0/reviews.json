@@ -231,6 +231,13 @@
       "related": [
         "quantile.empty_window"
       ]
+    },
+    "client.grid_entire_download": {
+      "kind": "driver",
+      "reason": "The public download helper promises the full contents on success. The pinned copy loop tests for a negative result only and moves to the next block on a positive short write. Check both contracts on the same destination and read the stored file again.",
+      "related": [
+        "client.grid_copy_blocks"
+      ]
     }
   },
   "decisions": {

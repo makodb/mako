@@ -892,6 +892,9 @@ Use `driver-model --offline --suite grid-write` for one full transfer
 and three positive short writes. Use `run memory --suite grid-partial`
 for [source and destination errors](interface.md#partial-transfers-on-caller-streams)
 after a prefix. The adapter uses bounded memory for these caller streams.
+Use `run mongodb --suite grid-blocks --offline` to check
+[short writes at different offsets](interface.md#successful-short-writes-on-a-stored-file)
+against real stored data, including an independent full read.
 Use `run memory --suite grid-rejection` to [reject inserts with a validator](interface.md#rejected-gridfs-inserts)
 and verify surviving chunks. Use `driver-model --offline --suite grid-reject`
 for the copy loop's error handling on a private peer.
@@ -1271,6 +1274,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite gri
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite grid-edits --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite grid-streams --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite grid-partial --offline
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run mongodb --suite grid-blocks --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite grid-rejection --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite grid-ids --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite grid-retries --offline

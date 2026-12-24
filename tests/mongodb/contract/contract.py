@@ -1370,8 +1370,11 @@ def validate(plans, rules, layer="wire"):
             if plan not in rejected_grid_uploads():
                 raise ValueError(f"invalid GridFS server rejection in {plan.name}")
         elif layer == "client" and (plan.name.startswith(grid_partial.PREFIX) or any(
-                {"sourcePrefix", "destinationLimit", "firstWrite"}.intersection(s.request) for s in plan.steps)):
-            if plan not in grid_partial.histories():
+                {"sourcePrefix", "destinationLimit", "firstWrite", "writeOffset", "writeCount"}.intersection(
+                    s.request) for s in plan.steps)):
+            from mongo80.terms import same_pattern
+            valid = (*grid_partial.histories(), *grid_partial.block_histories())
+            if not any(p.name == plan.name and same_pattern(plan, p) for p in valid):
                 raise ValueError(f"invalid GridFS partial transfer in {plan.name}")
         elif layer == "client" and not legacy and (plan.name.startswith("driver-grid_copy_") or any(
                 s.request["api"] in grid_copy.APIS or s.request["api"].startswith("mongoc_stream_file_")
@@ -2631,6 +2634,8 @@ def _suites():
     file_clients.extend(file_streams)
     partial_transfers = list(grid_partial.histories())
     file_clients.extend(partial_transfers)
+    block_transfers = list(grid_partial.block_histories())
+    file_clients.extend(block_transfers)
     rejected_uploads = list(grid_rejection.histories())
     file_clients.extend(rejected_uploads)
     clients.extend(file_clients)
@@ -3058,6 +3063,7 @@ def _suites():
             grid_edits.SUITE: file_edits,
             grid_streams.SUITE: file_streams,
             grid_partial.SUITE: partial_transfers,
+            "grid-blocks": block_transfers,
             grid_rejection.SUITE: rejected_uploads,
             "grid-retries": retry_downloads,
             "grid-ids": file_ids,

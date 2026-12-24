@@ -8138,6 +8138,28 @@ checks only for a negative count. With first acceptance `k`, a separate
 starting at offset 256. Check bytes and counts for lengths 5, 257 and
 513. A successful API status alone supplies no evidence of a full copy.
 
+#### Successful short writes on a stored file
+
+The `grid-blocks` cases pair every bounded short write with a full
+destination on a fresh bucket. Vary file length from 5 through 1,025
+bytes and storage chunk size from 97 through 511. Exercise a short
+first, interior or final write. Let `D` be the input, `p` the accepted
+length before that write, and `k` its positive return value. All
+subsequent calls can accept everything. Capture the actual offset and
+offered length inside the callback. A missing call cannot pass.
+
+* Under the public requirement, a successful call delivers all of
+  `D` in order and leaves the destination open and caller-owned.
+* In 2.6.1 the [reader](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-gridfs-bucket-file.c#L372-L419)
+  fills a requested block across storage chunks. The copy loop offers
+  `min(256, len(D) − p)` bytes. If the destination accepts fewer, the
+  next read starts at `p + 256` or EOF. Require exactly
+  `D[:p+k] + D[p+256:]` on this release. For full writes require `D`.
+* Check both predicates against the same callback observations. Verify
+  two monitored finds, file metadata and the complete contents of a
+  separate read. This distinguishes a missing interval at the caller
+  from a change to stored data.
+
 ### Rejected GridFS inserts
 
 The [upload failure model](mongo80/grid_rejection.py) distinguishes a

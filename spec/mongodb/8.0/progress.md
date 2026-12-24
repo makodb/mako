@@ -9308,6 +9308,17 @@ reports reconciled independently. Settings passed 178/178 with
 eight separate public disagreements. Command logging gives evidence
 for the option under the explicit settings only.
 
+**Positive short writes on stored files**
+(`3948dbff157bddcf`, 6,410 histories, 3,509 rules, 2,008 documents).
+All 2,373 offline tests passed. On Community 8.0.38 and libmongoc
+2.6.1 the 20 block-copy histories passed 340/340 release steps.
+All ten full destinations satisfied the public contract. Each of
+the ten partial destinations missed exactly the remainder of one
+read despite a successful return. Every fresh read recovered the
+complete stored bytes. The existing I/O error suite passed 211/211.
+The private peer still passed 4/7 with the same three public
+failures. These losses occur at the caller's stream.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

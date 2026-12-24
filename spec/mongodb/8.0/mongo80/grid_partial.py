@@ -1,9 +1,9 @@
 """GridFS I/O failures after data transfer, with caller-supplied streams."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from . import estimated, grid_removal, grid_retries, stable_client
-from .client import Call, ClientHistory, event
+from .client import Call, ClientHistory, ComparedCall, event
 from .grid_client import Bucket, chunk_delete, exact, issue
 from .gridfs import File, oid
 from .terms import Binary, Contains, Long, require
@@ -115,3 +115,39 @@ class Case:
 
 CASES = (Case(513, 0), Case(5, 2), Case(257, 255), Case(513, 1))
 CASES += tuple(Case(c.length, c.first, release=True) for c in CASES if c.first)
+
+
+# (file bytes, chunk size, accepted prefix before the selected write,
+#  bytes accepted from that write). A zero count is the full-write control.
+BLOCKS = ((5, 128, 0, 2), (255, 127, 0, 254), (256, 256, 0, 1),
+          (257, 128, 0, 255), (513, 128, 0, 1), (513, 128, 256, 1),
+          (777, 97, 256, 129), (777, 97, 512, 255), (777, 97, 768, 1),
+          (1025, 511, 768, 127))
+
+
+def live_block(length, chunk, offset, take):
+    """Two obligations on a single download, then a separate read of the stored file."""
+    require(all(type(n) is int for n in (length, chunk, offset, take))
+            and 0 < length <= 1025 and 0 < chunk <= 512 and 0 <= offset < length
+            and offset % 256 == 0 and 0 <= take < min(256, length - offset), "bounded block")
+    owner = Bucket(f"grid_partial_blocks_{length}_{chunk}_{offset}_{take}")
+    file = replace(sample(length), size=chunk)
+    owner.upload(file)
+    end = min(offset + 256, length)
+    accepted = file.data if not take else file.data[:offset + take] + file.data[end:]
+    result = seen(accepted, short=bool(take))
+    owner.call("gridfs_bucket_download_to_stream", "copy_blocks", queries(owner, file),
+               id=file.id, writeOffset=offset, writeCount=take,
+               result={**result, "offered": Long(end - offset), "offset": Long(offset)})
+    call = owner.calls[-1]
+    public = Contains({"success": True, **seen(file.data, short=bool(take))}, ("error",))
+    owner.calls[-1] = ComparedCall.alongside(call, "client.grid_entire_download", public)
+    owner.inspect(file)
+    owner.download(file)
+    return owner.finish()
+
+
+def block_histories():
+    return tuple(stable_client.ordinary(
+        live_block(length, chunk, offset, take)
+        for length, chunk, offset, partial in BLOCKS for take in (0, partial)))
