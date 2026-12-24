@@ -200,6 +200,13 @@ groups 340 failed steps and 54 failed private C programs. The
 identifies 373 paths with a passing isolated comparison. Review
 the twelve unmatched type predictions and mixed results separately.
 
+The [release field audit](../../spec/mongodb/8.0/validation/README.md#release-field-declarations)
+at `6611347cfb` records 108,417 passing MongoDB steps out of 108,775.
+The [index](../../spec/mongodb/8.0/validation/declared-findings.md)
+also accounts for 54 failed private C programs and 662 independent
+comparisons. Keep the conflicting declarations for explicit null and
+binary metadata available for independent review.
+
 The [reply conditions](../../spec/mongodb/8.0/README.md#reply-conditions)
 link optional fields and omissions to specific rules. Reconcile the
 confirmed field observations in each new audit. For a missing field

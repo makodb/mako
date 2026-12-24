@@ -10999,6 +10999,14 @@ All 2,899 offline tests and 689 primary MongoDB steps passed across
 version-phases, shard-fields and encrypted-catalog. All three competing
 shard-only predictions differed on the ordinary replica set.
 
+**Release field audit**
+(`de8f0e5a9f38c0b7`, 11,409 histories, 4,204 rules, 2,154 documents).
+[Audit and reproduction](validation/README.md#release-field-declarations)
+for `6611347cfb`. All 108,775 MongoDB steps received verdicts and
+108,417 passed. Private C programs matched 629 of 683. The 19 new
+failed positions passed the independent check on the same response.
+Retain the earlier timing result even though the delay passed here.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

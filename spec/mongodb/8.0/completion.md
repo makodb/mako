@@ -78,6 +78,14 @@ Of 641 independent comparisons, 116 passed. The
 with a passing isolated comparison and twelve paths still missing
 a predicted type rejection. Later focused checks have separate digests.
 
+The [release field audit](validation/README.md#release-field-declarations)
+at `6611347cfb` covers 11,409 histories and 4,204 rules. All
+108,775 MongoDB steps received verdicts. The [index](validation/declared-findings.md)
+groups 358 failed steps and 54 failed private programs into 51 topics.
+Of 662 independent comparisons, 134 passed. Fourteen explicit nulls
+and five binary metadata requests passed the independent prediction
+while failing the primary one. Later release input controls are separate.
+
 ## Evidence and decisions
 
 Use the pinned 8.0 manual, driver specifications and public C driver

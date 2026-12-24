@@ -791,6 +791,66 @@ python3 tests/mongodb/contract/option_report.py --revision b66d66a984 "$file" \
 python3 tests/mongodb/contract/assertion_evidence.py "$file" --revision b66d66a984
 ```
 
+## Release field declarations
+
+The [combined audit](declared-options.json) uses specification commit
+`6611347cfb031c4d05de047ba05cf58596073e17`, digest
+`de8f0e5a9f38c0b7`, MongoDB 8.0.38 and libmongoc 2.6.1.
+The 57 selections cover 11,409 distinct histories. All 27 MongoDB
+selections passed 2,876 offline tests. The [subsequent input
+controls](../progress.md) have separate digests.
+
+| Selection | Histories or programs passed | MongoDB steps passed |
+|---|---:|---:|
+| Main | 10,495 / 10,660 | 95,338 / 95,692 |
+| 26 supplemental | 1,236 / 1,240 | 13,079 / 13,083 |
+| 30 private C | 629 / 683 | — |
+
+Every MongoDB step received a verdict. The [comparison index](declared-findings.md)
+groups 358 failed steps and 54 private program failures into 51 topics.
+Using suite, history, position and command, 339 failed steps recur
+from the [typed option audit](#typed-option-evidence). The delayed
+insert met its minimum in this run. Retain the earlier short interval
+in the evidence.
+
+All 19 additional failures concern the interpretation of a field.
+The records below pair each primary prediction with the independent
+check on the same response.
+
+| Requests | Count | Primary prediction | Independent result |
+|---|---:|---|---|
+| Explicit null in six find document options, raw and C | 12 | Same result as omission | TypeMismatch as required by the manual type check |
+| Null legacy query options, raw and C | 2 | Same result as omission | TypeMismatch under the generic declaration |
+| Binary metadata on find | 5 | Rejection under the typed argument declaration | All three rows under the common request grammar |
+
+The [source clauses](declared-findings.md#independent-public-requirements)
+keep both interpretations visible. Among 662 comparisons, 97 passed
+both predicates, 504 passed only the primary, 37 passed only the
+independent check and 24 passed neither. All ten literal examples
+passed. All 4,204 rules were scheduled. Of these, 3,895 passed at
+every position and 157 at some positions. The 152 without a passing
+witness comprise 104 independent predictions, 33 deployment rules
+and 15 private C rules.
+
+The [manual option report](declared-coverage.md) shows 455 accepted
+paths and 373 with passing single-field contrasts. The release
+declarations cover additional request fields. This audit predates
+their separate pair report. The 4,549 private calls include 4,404
+matches, 44 failures, ten peer interruptions and 91 calls blocked by
+missing URI handles. Of 6,303 executable published assertion sites,
+6,294 passed. There are 2,400 gated sites and two explicit ignores.
+Separate controls passed for 279 explicit operations and 16 server
+cases, leaving 80 conditional cases without a separate witness.
+
+Reproduce the reports with
+
+```sh
+file=spec/mongodb/8.0/validation/declared-options.json
+python3 tests/mongodb/contract/reference_findings.py --revision 6611347cfb "$file"
+python3 tests/mongodb/contract/option_report.py --revision 6611347cfb "$file"
+python3 tests/mongodb/contract/assertion_evidence.py --revision 6611347cfb "$file"
+```
+
 ## Reading command evidence
 
 New reports include `commandEvidence`. Compare `planned` with
