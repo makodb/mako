@@ -19,22 +19,30 @@ E24 = (100, 110, 120, 130, 150, 160, 180, 200, 220, 240, 270, 300,
        330, 360, 390, 430, 470, 510, 560, 620, 680, 750, 820, 910)
 
 
-def e192(i):
-    """Nearest integer to 100 * 10**(i/192), with the nominal exception at 9.20."""
-    if i == 185:
-        return 920
-    low, high = 100, 1000
-    target = 200**192 * 10**i
+def root(i, n, digits):
+    """Hundredths of 10**(i/n), computed by comparing integer powers at half steps."""
+    unit = 10**(digits - 1)
+    low, high = unit, unit * 10
+    target = (2 * unit)**n * 10**i
     while low < high:
         mid = (low + high) // 2
-        if (2 * mid + 1)**192 < target:
+        if (2 * mid + 1)**n < target:
             low = mid + 1
         else:
             high = mid
-    return low
+    return low * (100 // unit)
 
 
-E192 = tuple(e192(i) for i in range(192))
+def roots(n, digits):
+    return tuple(root(i, n, digits) for i in range(n))
+
+
+# Compare the manual's root formula with nominal members supplied by
+# the series names. The formula predicts 9.19 for E192 member 185.
+GEOMETRIC = {**{"R" + str(n): roots(n, 2 if n == 5 else 3) for n in (5, 10, 20, 40, 80)},
+             **{"E" + str(n): roots(n, 2 if n <= 24 else 3) for n in (6, 12, 24, 48, 96, 192)},
+             "1-2-5": roots(3, 1)}
+E192 = (*GEOMETRIC["E192"][:185], 920, *GEOMETRIC["E192"][186:])
 SERIES = {**{"R" + str(n): RENARD[::80 // n] for n in (5, 10, 20, 40, 80)},
           **{"E" + str(n): E24[::24 // n] for n in (6, 12, 24)},
           **{"E" + str(n): E192[::192 // n] for n in (48, 96, 192)},
@@ -56,7 +64,7 @@ def power(key, up):
     return 2.0**exponent
 
 
-def nominal(key, name, up):
+def nominal(key, name, up, series=SERIES):
     """Choose the adjacent nominal decimal boundary across a decade."""
     require(1e-5 <= key <= 1e8, "bounded decades for a preferred number")
     degree = 0
@@ -65,7 +73,7 @@ def nominal(key, name, up):
         degree += 1
     while key < 10**degree:
         degree -= 1
-    values = SERIES[name]
+    values = series[name]
     for coefficient in (values if up else reversed(values)):
         edge = scale(coefficient, degree)
         if (edge > key if up else edge < key):
@@ -77,14 +85,14 @@ def scale(coefficient, degree):
     return coefficient * 10**(degree - 2) if degree >= 2 else coefficient / 10**(2 - degree)
 
 
-def neighbor(key, name, up):
+def neighbor(key, name, up, series=SERIES):
     """Return the numerical boundary and the exact permitted wire encodings."""
     if key == 0 or key == inf:
         return key, Number(key)
     if name == BINARY:
         edge = power(key, up)
         return edge, edge
-    coefficient, degree = nominal(key, name, up)
+    coefficient, degree = nominal(key, name, up, series)
     edge = scale(coefficient, degree)
     # Allow either rounding after decimal scaling or scaling an already
     # rounded double, as in the release's preferred-number test vectors.
@@ -93,7 +101,7 @@ def neighbor(key, name, up):
     return edge, choices[0] if edge == product else OneOf(choices)
 
 
-def parts(keyed, n, name, rules):
+def parts(keyed, n, name, rules, *, series=SERIES):
     require(type(name) is str and (name in SERIES or name == BINARY), "known preferred series")
     for key, _ in keyed:
         if type(key) is str:
@@ -120,7 +128,7 @@ def parts(keyed, n, name, rules):
     ranked = sorted(range(len(keyed)), key=lambda i: keyed[i][0])
     keys = [keyed[i][0] for i in ranked]
     width = max(1, (2 * len(keys) + n) // (2 * n))
-    lower = neighbor(keys[0], name, False)[1]
+    lower = neighbor(keys[0], name, False, series)[1]
     result = []
     start = 0
     while start < len(keys):
@@ -130,9 +138,9 @@ def parts(keyed, n, name, rules):
             rules.add("bucket.zero")
             while end < len(keys) and keys[end] == 0:
                 end += 1
-            upper = neighbor(keys[end], name, False)[1] if end < len(keys) else Number(0)
+            upper = neighbor(keys[end], name, False, series)[1] if end < len(keys) else Number(0)
         else:
-            limit, upper = neighbor(provisional, name, True)
+            limit, upper = neighbor(provisional, name, True, series)
             while end < len(keys) and (keys[end] < limit or keys[end] == provisional):
                 rules.add("bucket.absorb")
                 end += 1

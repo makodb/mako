@@ -18,18 +18,26 @@ def run(name, documents, pipelines):
 
 def compared_projection(name, rows, pipeline, alternate, anchor, comparison):
     """Run a collection projection with a second prediction on the same C result."""
-    from .client import Client, ComparedCall
+    from .client import Client
 
     c = Client(name)
     c.insert(rows, many=True)
     c.aggregate(pipeline)
+    compare_aggregate(c, alternate, anchor, comparison)
+    c.find({}, sort={"_id": 1})
+    return c.finish()
+
+
+def compare_aggregate(c, alternate, anchor, comparison):
+    """Bind one independent row prediction to the latest aggregation."""
+    from .client import ComparedCall
+
     call = c.calls[-1]
+    require(call.command == "aggregate", "last C call is an aggregate")
     require(not same_pattern(call.expect.fields["rows"], alternate), "distinct projected rows")
     anchored = replace(call, rules=(*call.rules, anchor))
     other = replace(call.expect, fields={**call.expect.fields, "rows": alternate})
     c.calls[-1] = ComparedCall.alongside(anchored, comparison, other)
-    c.find({}, sort={"_id": 1})
-    return c.finish()
 
 
 def published(history, rule, comparison, index=1):

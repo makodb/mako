@@ -146,6 +146,22 @@
         "owners.wait_balancer"
       ]
     },
+    "bucket.root_series": {
+      "kind": "interpretation",
+      "reason": "The manual names standard series and describes their construction from rounded roots. The preferred-number tests require successive boundaries but do not enumerate them. Test the rounded-root construction separately wherever it changes the complete prediction.",
+      "related": [
+        "bucket.series",
+        "bucket.absorb"
+      ]
+    },
+    "client.bucket_root_series": {
+      "kind": "interpretation",
+      "reason": "Use the same monitored pipeline, stored inputs and C cursor to distinguish the nominal preferred values from the manual root formula.",
+      "related": [
+        "client.bucket_series",
+        "bucket.root_series"
+      ]
+    },
     "bucket.element": {
       "kind": "interpretation",
       "reason": "The manual refers to sort for array keys. Ascending field order selects the minimum element, while canonical expression comparison uses whole arrays. Compare both readings using distinct minima, equal bucket sizes and whole boundaries.",

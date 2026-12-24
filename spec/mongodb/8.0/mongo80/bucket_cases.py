@@ -2,12 +2,12 @@
 
 from math import inf, nan
 
-from .aggregate_cases import compared_projection, published, run
+from .aggregate_cases import compare_aggregate, compared_projection, published, run
 from .buckets import PREFERRED, partition
 from .client import Client
 from .decimal128 import parse
-from .granularity import BINARY, SERIES
-from .terms import Bag, Long
+from .granularity import BINARY, GEOMETRIC, SERIES, parts
+from .terms import Bag, Long, same_pattern
 
 
 def samples():
@@ -73,6 +73,25 @@ def preferred_sets():
         [{"$sort": {"_id": -1}}, auto(3, granularity="1-2-5", output={"ids": {"$push": "$_id"}})]]
 
 
+def by_formula(rows, stages):
+    """Only score a second reading for distinct predictions on whole results."""
+    if len(stages) != 1 or "$bucketAuto" not in stages[0]:
+        return None
+    spec = stages[0]["$bucketAuto"]
+    name = spec.get("granularity")
+    if (name not in SERIES or SERIES[name] == GEOMETRIC[name] or spec["groupBy"] != "$v"
+            or "output" in spec):
+        return None
+
+    def result(series):
+        groups = parts([(r["v"], r) for r in rows], spec["buckets"], name, set(), series=series)
+        answers = [{"_id": bounds, "count": len(members)} for bounds, members in groups]
+        return answers if len(answers) <= 1 else Bag(answers)
+
+    formula = result(GEOMETRIC)
+    return None if same_pattern(formula, result(SERIES)) else formula
+
+
 def preferred_trials(*, driver):
     from .operator_trials import Subject, calculated
 
@@ -130,7 +149,12 @@ def array_comparison(*, driver):
 def histories():
     yield array_comparison(driver=False)
     for name, rows, pipelines in automatic_sets():
-        yield run(name, rows, pipelines)
+        history = run(name, rows, pipelines)
+        for i, stages in enumerate(pipelines, 1):
+            alternate = by_formula(rows, stages)
+            if alternate is not None:
+                history = published(history, "bucket.root_series", alternate, index=i)
+        yield history
     yield run("fixed_buckets", samples(), [
         [fixed([-2, 0, 5, 10, 20, 21, 50])],
         [fixed([-2, Long(0), 5.0, 10, 21])],
@@ -171,6 +195,9 @@ def clients():
         c.insert(rows, many=True)
         for stages in pipelines:
             c.aggregate(stages)
+            alternate = by_formula(rows, stages)
+            if alternate is not None:
+                compare_aggregate(c, alternate, "client.bucket_series", "client.bucket_root_series")
         c.find({}, sort={"_id": 1})
         yield c.finish()
     c = Client("buckets")

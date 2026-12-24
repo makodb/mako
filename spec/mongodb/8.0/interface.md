@@ -6871,7 +6871,16 @@ and [E values](https://en.wikipedia.org/wiki/E_series_of_preferred_numbers#E192_
 Use integer hundredths over one decade. For E48, E96 and E192
 compare exact integer powers to round the roots to three digits,
 with the E192 nominal exception at 9.20. Use every second or fourth
-member for the coarser series. The 1-2-5 sequence repeats by decades.
+member for the coarser E series. The 1-2-5 sequence repeats by decades.
+
+For a second reading derive the preferred members directly from
+`10^(i/n)` for each series of size `n`. Round to two significant
+digits for R5, E6, E12 and E24, and three for R10 through R80
+and E48 through E192. These precisions are an interpretation of
+the examples and series designations. Keep both predictions when
+the membership, counts or boundaries differ. For example, member
+185 of E192 is 9.19 under the formula and 9.20 in the nominal
+series. Test every interval on the same wire reply and C cursor.
 
 * Take the strict predecessor of the least positive first key.
   At each provisional maximum take the strict successor, wrapping

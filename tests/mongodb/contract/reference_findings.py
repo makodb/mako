@@ -88,6 +88,7 @@ TOPICS = (
     ("Rounding the smallest int32", "places.negative"),
     ("Decimal infinity and directed rounding", "directed.infinite"),
     ("Discarded Decimal128 digits in numeric text", "convert.round_decimal client.round_decimal"),
+    ("Preferred bucket boundaries", "bucket.series client.bucket_series"),
     ("Zero divisors", "modulus.zero"),
     ("Percentiles at nonpositive maxima", "quantile.maximum client.quantile_maximum"),
     ("Existing first row in a densified partition", "gaps.occupied client.occupied"),

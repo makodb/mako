@@ -10232,6 +10232,22 @@ matched 9,346/9,352 steps. Six prior date steps and four independent
 comparisons differed there. The release tests for preferred numbers
 describe adjacent members but do not enumerate every nominal value.
 
+**Independent preferred series formulas**
+(`982fcf8ece0a53e9`, 9,778 histories, 3,947 rules and 2,132 documents).
+
+Calculate rounded geometric progressions using only integer powers.
+Check this reading on the same response whenever the intervals or
+counts differ from the nominal series prediction. The two readings
+produce distinct predictions on 15 pipelines on both the wire and C
+paths. Both compare all endpoints and counts.
+
+All 2,641 offline tests passed. MongoDB again matched 346/366 bucket
+steps. None of the 30 geometric comparisons or two separate array
+comparisons matched the whole cursor. Changing the nominal series to
+the rounded roots does not explain those differences. The conversion
+regression matched 236/248 steps and 12/18 independent comparisons.
+Both selections have a verdict for every step.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

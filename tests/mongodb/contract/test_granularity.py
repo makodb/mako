@@ -35,6 +35,30 @@ class PreferredTests(unittest.TestCase):
         self.assertEqual(preferred.nominal(9.191, "E192", True), (920, 0))
         self.assertEqual(preferred.nominal(0.01, "1-2-5", False), (500, -3))
 
+    def test_nominal_and_rounded_roots_are_distinct_only_when_the_reply_changes(self):
+        self.assertEqual(preferred.GEOMETRIC["E192"][185], 919)
+        self.assertEqual(preferred.GEOMETRIC["E6"], (100, 150, 220, 320, 460, 680))
+        for name in ("R5", "1-2-5", "E48", "E96"):
+            self.assertEqual(preferred.GEOMETRIC[name], preferred.SERIES[name])
+        for name in ("R10", "R20", "R40", "R80", "E6", "E12", "E24", "E192"):
+            self.assertNotEqual(preferred.GEOMETRIC[name], preferred.SERIES[name])
+        raw = {p.name.removeprefix("aggregate-"): p for p in cases.histories()}
+        probes = 0
+        for plan in stable_client.ordinary(cases.clients()):
+            if not plan.name.startswith("driver-preferred_"):
+                continue
+            wire = raw[plan.name.removeprefix("driver-")]
+            for a, b in zip(wire.steps, plan.steps, strict=True):
+                self.assertEqual(a.review is None, getattr(b, "review", None) is None)
+                if a.review:
+                    probes += 1
+                    self.assertEqual(a.review.rule, "bucket.root_series")
+                    self.assertEqual(b.review.rule, "client.bucket_root_series")
+                    alternate = a.review.expect.fields["cursor"].fields["firstBatch"]
+                    self.assertEqual(b.review.expect.fields["rows"], alternate)
+                    self.assertNotEqual(a.expect.fields["cursor"].fields["firstBatch"], alternate)
+        self.assertEqual(probes, 15)
+
     def test_rounded_edges_consume_all_smaller_values_but_exclude_equal(self):
         check(intervals((24, 15, 30, 50, 1)), counts((0.63, 25, 3), (25, 63, 2)), {})
         check(intervals((24, 15, 30, 9, 3, 7, 101), 5),
