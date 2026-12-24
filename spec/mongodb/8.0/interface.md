@@ -9393,6 +9393,24 @@ including the account UUID where one already exists. The C path
 observes redacted createUser and updateUser command bodies. This
 test uses only public metadata on an isolated database.
 
+In the [inheritance controls](mongo80/role_graph.py), give each
+of three roles its own collection privilege. The second inherits
+the first, and the third inherits the second. After each attempt
+read the direct edges, transitive closure and privileges of all
+three roles. Check self-reference at creation, replacement and
+grant, two longer cycles, absent parents or subjects, empty
+incremental edits, regrant and revocation of an unheld privilege.
+Remove a real edge and restore it with a qualified name. Require
+the graph to change and then return to the initial state.
+
+The [role-specific examples](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/auth/role_management_commands_edge_cases.js#L208-L227)
+require success when revoking a nonexistent or unheld role.
+Test both qualified cases, then a mixed array. The example leaves
+open whether a complete pair of strings with one empty component
+can denote a missing role. Keep the nonempty-name prediction.
+Independently check for successful revocation of an absent edge
+on those two inputs only. Require unchanged state either way.
+
 The [identity histories](mongo80/identity_option_pairs.py) exercise
 the eight user and eight role commands in the [release declarations](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/commands/user_management_commands.idl#L101-L410).
 The manual lists 71 option cells and 70 distinct paths. It lists

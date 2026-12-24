@@ -11129,6 +11129,16 @@ Require a one-field correction and exact catalog readback on both
 paths. All 108 focused MongoDB 8.0.38 steps and all 2,923 offline
 tests passed.
 
+**Qualified role edits and a missing inheritance edge**
+(`92841e723ca209d3`, 11,523 histories, 4,246 rules, 2,156 documents).
+After each qualified edit inspect direct and transitive roles
+and privileges. All 128 steps matched, including cycles, empty
+edits, unheld privileges and a restored edge. The role-member suite
+remains at 286/290 primary steps. All four independent predictions
+that a complete pair with one empty string may name an absent role
+matched. Keep these separate from the nonempty-name interpretation.
+All 2,925 offline tests passed.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

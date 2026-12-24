@@ -100,6 +100,7 @@ TOPICS = (
     ("R80 nominal neighbors", "bucket.neighbors client.bucket_neighbors"),
     ("Explicit null on a find document field", "declaration.find_omission client.find_documents"),
     ("Common metadata and generic argument types", "declaration.common_fields"),
+    ("Empty role or database in a role revocation", "declaration.role_member client.role_members"),
     ("Type and immutability on a repeated greeting", "greeting.repeat_type"),
     ("Zero divisors", "modulus.zero"),
     ("Percentiles at nonpositive maxima", "quantile.maximum client.quantile_maximum"),

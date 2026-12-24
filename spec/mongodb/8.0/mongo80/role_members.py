@@ -2,9 +2,10 @@
 
 from dataclasses import replace
 
-from . import identity_option_pairs as identity
+from . import identity_option_pairs as identity, stable_client
+from .client import ComparedCall
 from .option_pairs import monitored
-from .terms import History, require
+from .terms import Contains, History, SourceReview, ok, require
 
 
 SUITE = "role-members"
@@ -30,6 +31,11 @@ def history(command, *, driver):
     for roles in malformed_members(db):
         req = {**valid.request, "roles": roles}
         bad = replace(failure, rules=(*identity.WIRE, "declaration.role_member"), request=req, invalid_type=None)
+        if (command == "revokeRolesFromRole" and len(roles) == 1 and type(roles[0]) is dict
+                and set(roles[0]) == {"role", "db"} and "" in roles[0].values()):
+            # A different interpretation resolves a complete pair of
+            # strings as a role first, then discards an absent edge.
+            bad = replace(bad, review=SourceReview("role.missing_edge", ok()))
         setup.extend((bad, before))
     control = replace(valid, request={**valid.request, "roles": [qualified]},
                       rules=(*valid.rules, "declaration.role_qualified"))
@@ -42,7 +48,19 @@ def independent(plan, index):
     return index > len(plan.steps) - count
 
 
+def calls(plan):
+    client = monitored(plan, "client.role_members")
+    steps = list(client.steps)
+    for i, step in enumerate(plan.steps):
+        if step.review:
+            call = steps[i]
+            events = stable_client.annotate(call, None).expect.fields["events"]
+            result = Contains({"events": events, "success": True, "reply": step.review.expect}, ("error",))
+            steps[i] = ComparedCall.alongside(call, "client.role_missing_edge", result)
+    return replace(client, steps=tuple(steps))
+
+
 def histories(*, driver):
     for command in COMMANDS:
         plan = history(command, driver=driver)
-        yield monitored(plan, "client.role_members") if driver else plan
+        yield calls(plan) if driver else plan

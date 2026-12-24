@@ -161,7 +161,7 @@ from mongo80 import identity_option_pairs, index_option_pairs, map_option_pairs,
 from mongo80 import declared_find_documents
 from mongo80 import declared_boolean_writes, declared_routing_booleans
 from mongo80 import declared_administration, declared_booleans, declared_queries, declared_writes
-from mongo80 import catalog_names, cursor_collection, role_members
+from mongo80 import catalog_names, cursor_collection, role_graph, role_members
 from mongo80 import declared_hello, declared_metadata
 from mongo80 import declared_privileges, declared_sessions
 from mongo80 import declared_catalog, declared_changes, declared_encryption, declared_identity
@@ -227,6 +227,7 @@ OPTION_TYPES = {"read_type_": option_pairs, "write_type_": write_option_pairs,
                 declared_queries.PREFIX: declared_queries,
                 cursor_collection.PREFIX: cursor_collection,
                 role_members.PREFIX: role_members,
+                role_graph.PREFIX: role_graph,
                 catalog_names.PREFIX: catalog_names,
                 declared_booleans.PREFIX: declared_booleans,
                 declared_boolean_writes.PREFIX: declared_boolean_writes,

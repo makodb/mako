@@ -122,6 +122,22 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "role.missing_edge": {
+      "kind": "release",
+      "reason": "The release test specifies success when the inherited role is absent. Test whether a complete pair of strings with one empty component can identify a missing role before applying the user command's nonempty-name restriction.",
+      "related": [
+        "declaration.role_member",
+        "role.noop"
+      ]
+    },
+    "client.role_missing_edge": {
+      "kind": "driver",
+      "reason": "The database command API exposes the server result. When scoring the missing-edge interpretation, require a monitored success and no driver error.",
+      "related": [
+        "client.role_members",
+        "role.missing_edge"
+      ]
+    },
     "bucket.integer_scale": {
       "kind": "release",
       "reason": "The manual describes multiplication by powers of ten. Treat the normalized table as integers with a shared scale. Compare the resulting exact binary products separately from the published tolerance.",
