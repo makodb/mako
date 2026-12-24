@@ -5,6 +5,7 @@ import command_evidence
 import contract
 import deployment_scope
 import matrix
+import reply_evidence
 from mongo80.terms import Contains, OneOf, fail, ok
 
 
@@ -36,6 +37,28 @@ class MatrixTests(unittest.TestCase):
             totals = result["paths"][family]
             self.assertEqual((totals["total"], totals["passedPositive"]), (count, planned))
         self.assertEqual(result["functions"]["callable"]["uncredited"], [])
+        self.assertEqual(result["paths"]["releaseReplies"], {
+            "total": 512, "plannedPositive": 401, "passedPositive": 401, "excludedByParent": 64,
+            "passedConditional": 22, "passedOmission": 25})
+        self.assertEqual(result["paths"]["genericReplies"], {
+            "total": 19, "plannedPositive": 16, "passedPositive": 16, "passedConditional": 1,
+            "passedOmission": 2})
+        self.assertEqual(result["paths"]["genericInputs"], {
+            "total": 60, "plannedPositive": 60, "passedPositive": 60})
+        self.assertEqual(result["paths"]["manualResults"]["passedConditional"], 2)
+        conditions = result["replyConditions"]
+        self.assertEqual(len(conditions), 56)
+        self.assertEqual(sum(len(r.get("excludedChildren", ())) for r in conditions), 64)
+        self.assertEqual(sum("requiredAt" in r for r in conditions), 4)
+        parent, = [r for r in conditions if r["command"] == "find" and r["path"] == "cursors"]
+        self.assertEqual((parent["status"], parent["rule"]), ("forbidden", "cursor.ordinary"))
+        self.assertIn("cursors[].cursor.id", parent["excludedChildren"])
+        self.assertFalse(any(r["command"] == "find" and r["path"] == "cursors[].cursor.id" for r in conditions))
+        for row in conditions:
+            for hit in row["positions"].values():
+                self.assertGreater(hit["passed"], 0)
+                self.assertEqual(hit["passed"], hit["planned"])
+                self.assertIn("history", hit["example"])
         self.assertEqual(result["functions"]["public"], len(self.data["publicFunctions"]))
         self.assertGreater(result["planned"]["optionalEvents"], 0)
         self.assertNotIn("optionalEvents", result["passed"])
@@ -47,6 +70,20 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(sum(row["passedOK"] for row in roles.values()), 319)
         self.assertEqual(sum(row["passedC"] for row in roles.values()), 320)
         self.assertEqual(list(operators["formsWithGaps"]), ["expression $vectorSearch"])
+
+    def test_conditional_credit_stays_with_its_named_rule_and_command(self):
+        from mongo80.terms import Step
+        ordinary = Step(("cursor.ordinary",), {"find": "t"}, Contains(ok().fields, ("cursors",)))
+        unrelated = Step(("other",), {"find": "t"}, ordinary.expect)
+        hello = Step(("reply",), {"hello": 1}, ok(readOnly=True))
+        site = {"suite": "all", "history": "test", "step": 1, "profile": "standalone", "verified": True}
+        requests = {"find": [(ordinary, dict(site, verified=False)), (unrelated, site)], "hello": [(hello, site)]}
+        self.assertEqual(reply_evidence.positions(requests, "find", "cursors", "forbidden", rule="cursor.ordinary"),
+                         {"planned": 1, "passed": 0})
+        with self.assertRaises(ValueError):
+            reply_evidence.positions(requests, "find", "cursors[].cursor.id", "forbidden")
+        with self.assertRaises(ValueError):
+            reply_evidence.positions(requests, "*", "readOnly", "required", generic=True)
 
     def test_totals_reconcile_with_command_selection(self):
         report = self.report

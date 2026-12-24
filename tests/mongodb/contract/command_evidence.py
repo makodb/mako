@@ -7,7 +7,7 @@ from mongo80.terms import IfPresent
 import c_headers
 import declaration_coverage as declarations
 import ledger
-import manual_results
+import reply_evidence
 import matrix
 import operator_usage
 import sources
@@ -98,6 +98,7 @@ class Sites:
         commands = {row["command"]: row for row in sources.rows("commands")}
         pages = {name: {"scope": page["deployments"]["scope"]} for name, page in commands.items()}
         requests = defaultdict(list)
+        sites = defaultdict(list)
         counts = Counter()
         passed = Counter()
         for step, verified, site in self.entries():
@@ -127,6 +128,7 @@ class Sites:
             counts["raw"] += 1
             passed["raw"] += int(verified)
             requests[name].append((step, kind, verified))
+            sites[name].append((step, {**site, "verified": verified}))
             page = pages[name]
             page.setdefault("planned", Counter())[kind] += 1
             if verified:
@@ -141,10 +143,11 @@ class Sites:
                 group[role + "Pages"] = sum(role in pages[name].get(label, {}) for name in active)
             group["bothPages"] = sum({"ok", "error"} <= pages[name].get(label, {}).keys() for name in active)
         plans = [p for _, p in self.programs.values()]
-        bindings = paths(plans, pages, requests)
+        bindings, conditions = paths(plans, pages, requests, sites)
         return {"suites": self.suites, "programs": len(plans), "active": len(active),
                 "extraCopies": self.copies.total() - len(plans),
                 "planned": counts, "passed": passed, "paths": bindings, "commands": pages,
+                "replyConditions": conditions,
                 "operators": operator_usage.audit(self.entries()),
                 "functions": self.functions()}
 
@@ -161,7 +164,7 @@ def classify(hits):
     return "missedOtherOnly" if hits else "noSite"
 
 
-def paths(plans, pages, requests):
+def paths(plans, pages, requests, sites):
     """Count declared request paths, manual cells and required response fields."""
     records = list(sources.rows("declarations"))
     types = {row["symbol"]: row for row in records if "command" not in row}
@@ -177,19 +180,15 @@ def paths(plans, pages, requests):
         totals[family][status] += 1
         if status.endswith("Positive"):
             totals[family]["plannedPositive"] += 1
-        if status.startswith("missed") or (status == "passedOtherOnly" and
-                                          family not in ("releaseReplies", "manualResults")):
+        if (status.startswith("missed") or status == "passedOtherOnly") and command != "*":
             missed = pages[command].setdefault(status, {})
             missed.setdefault(family, []).append(path)
 
-    def replies(command, family, path):
-        segments = tuple(path.replace("[]", ".[]").split("."))
-        hits = []
-        for step, outcome, verified in requests[command]:
-            requirement = declarations.mention(step.expect, segments)
-            if requirement is not None:
-                hits.append((outcome == "ok" and requirement == declarations.PRESENT, verified))
-        record(command, family, path, hits)
+    generic = declarations.field_paths(types["GenericArguments"], types)
+    for path in sorted({p for p, _ in generic}):
+        hits = [(outcome == "ok", verified) for group in requests.values() for step, outcome, verified in group
+                if declarations.present(step.request, path)]
+        record("*", "genericInputs", path, hits)
 
     for name, row in by_name.items():
         if manual[name]["rawOperations"] != len(requests[name]):
@@ -198,13 +197,7 @@ def paths(plans, pages, requests):
             hits = [(outcome == "ok", verified) for step, outcome, verified in requests[name]
                     if declarations.present(step.request, path)]
             record(name, "releaseInputs", path, hits)
-        if reply := row.get("reply"):
-            for path in sorted({p for p, _ in declarations.field_paths(types[reply], types)}):
-                replies(name, "releaseReplies", path)
         for item in manual[name]["fields"]:
-            if item["role"] == "result":
-                for command, path in manual_results.targets(name, item):
-                    replies(command, "manualResults", path)
             if item["role"] not in ("argument", "option"):
                 continue
             path = item["path"]
@@ -224,4 +217,5 @@ def paths(plans, pages, requests):
                     for step, outcome, verified in requests[name]
                     if path in step.request and syntax.accepts(slot["form"], step.request[path]) is True]
             record(name, "alternateSyntax", path, hits)
-    return dict(totals)
+    replies, conditions = reply_evidence.collect(types, by_name, manual, sites, pages)
+    return {**totals, **replies}, conditions

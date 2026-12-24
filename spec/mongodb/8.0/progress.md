@@ -9614,6 +9614,23 @@ from the 272 programs linked to published unified tests. All 164
 ordinary maintenance steps also passed. The independent public
 check on unchanged settings still differed.
 
+**Reply evidence and the full operator run**
+At `aebc55b6d` the 56 selections covered 8,161 histories. Of 80,504
+MongoDB steps, 80,381 passed, 91 failed and 32 remained unchecked.
+The local session controls reused a UUID after refresh. Twelve failures
+there left 24 later steps unchecked. An unexpected single-shard counter
+increment after the multi-owner lookup left eight more. The replication
+check with chaining disabled again reported no source. Private
+libmongoc passed 626/680 programs, independent public requirements
+matched 52/402 checks and all ten literal examples matched.
+
+The report now distinguishes all 64 children of forbidden parents
+from untested reply paths. The offline matrix verifies that only the
+named predicate earns conditional or omission credit. It covers
+command, generic and manual replies, including the four fields
+required under a different condition. No child inherits a pass.
+All 2,439 offline tests and 237 stream restart steps passed.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

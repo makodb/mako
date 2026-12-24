@@ -372,9 +372,31 @@ mismatches are excluded. A positive reply witness requires the
 field on every allowed branch of a successful reply. `missedPositive`
 means that no scheduled positive position passed. `passedOtherOnly`
 means a different check passed and no positive was planned.
-`noSite` can include descendants of an excluded parent. See the
-[reply conditions](../mongo80/reply_scope.py) for details. Input
-presence alone cannot establish the effect of an option.
+Older snapshots include descendants of an excluded parent under
+`noSite`. Input presence alone cannot establish the effect of an option.
+
+Reports with `commandEvidence.replyConditions` distinguish an omitted
+parent from an untested path. The `paths` summaries cover
+command-specific, generic and manual replies. Each path contributes
+to one of the following groups.
+
+* Positive paths require the field on every allowed success branch.
+* `passedConditional` requires a passed optional-field predicate at a
+  named site on every listed command. See `optionalReplies` in the
+  suite results for observed parent and field counts. A passed
+  predicate alone gives no credit for observing the field.
+* `passedOmission` requires a passed absence check on every listed
+  command. The corresponding missed counts identify a missing pass.
+* `excludedByParent` has no child predicate. Read `excludedChildren`
+  beside the named parent to see which paths are excluded. Only
+  the parent can receive omission credit.
+
+For each [reviewed condition](../mongo80/reply_scope.py), compare
+`planned` and `passed` in `positions` for the named rule. A
+separate `requiredAt` identifies a path that is mandatory elsewhere.
+Its positive position cannot satisfy the optional or omission check.
+Shared reply declarations use `*` for the command. In particular
+`hello.readOnly` cannot satisfy a transaction participant check.
 
 The `functions` section separates deployment calls, getters checked
 inside callbacks, local-only declarations and libbson time helpers.
