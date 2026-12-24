@@ -11183,6 +11183,17 @@ MongoDB 8.0.38 selections. All six independent split envelope and
 six range atomicity predictions still disagreed. The input audit
 leaves 73 occurrences requiring a model.
 
+**Session identity and command staleness**
+(`e3867e6deb963199`, 11,749 histories, 4,268 rules, 2,160 documents).
+Require a complete parent identity inside lsid and check field
+types separately. Verify the original cursor or client read after
+each missing id and repeat with the full pair. Check router seconds
+in two modes and two integer widths. All 657 session steps and
+160/161 metadata steps passed on MongoDB 8.0.38. The single earlier
+conflict on $oplogQueryData passed the independent member read.
+All 2,936 offline tests passed. The input audit now leaves 24
+unmodeled occurrences.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

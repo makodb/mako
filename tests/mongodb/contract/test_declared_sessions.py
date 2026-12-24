@@ -16,7 +16,7 @@ class SessionDeclarations(unittest.TestCase):
     def test_scope_and_cursor_survival(self):
         subjects = list(s.fields())
         self.assertEqual(len(set(subjects)), 31)
-        plans = list(s.histories(driver=False))
+        plans = list(s.typed(driver=False))
         totals, _ = ledger.options(plans)
         self.assertEqual(totals["syntaxPathsWithRejection"], 19)
         for (command, field), plan in zip(subjects, plans, strict=True):
@@ -41,7 +41,7 @@ class SessionDeclarations(unittest.TestCase):
                     check(rows["nextBatch"], [], {})
 
     def test_valid_parent_and_child_responses_are_distinct(self):
-        for (command, field), plan in zip(s.fields(), s.histories(driver=False), strict=True):
+        for (command, field), plan in zip(s.fields(), s.typed(driver=False), strict=True):
             control = plan.steps[5]
             value, = control.request[command]
             self.assertTrue(value)
@@ -66,7 +66,7 @@ class SessionDeclarations(unittest.TestCase):
 
     def test_incremental_driver_gets_owner_from_the_current_session(self):
         actual = Binary(bytes(range(16)), 4)
-        clients = stable_client.ordinary(s.histories(driver=True))
+        clients = stable_client.ordinary(s.typed(driver=True))
         for (command, field), plan in zip(s.fields(), clients, strict=True):
             first, _, bad, read, valid, after = plan.steps[:6]
             env = {}

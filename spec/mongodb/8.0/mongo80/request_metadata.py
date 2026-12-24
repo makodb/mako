@@ -81,6 +81,23 @@ def read_modes():
         yield History(db, tuple(steps), replica.ROUTER)
 
 
+def wire_staleness():
+    """Vary only seconds. A router with one primary can satisfy either mode."""
+    for mode in ("secondaryPreferred", "nearest"):
+        for width in (int, Long):
+            db = "pref_seconds_" + mode + "_" + width.__name__
+            steps = [seed(db)]
+            cmd, rows = reading(db)
+            for seconds in (-1, 1, 89, 0, 90, 91, 2**31 - 1):
+                pref = {"mode": mode, "maxStalenessSeconds": width(seconds)}
+                count = {"count": COLL, "query": {"x": {"$gt": 0}}, "$readPreference": pref}
+                expected = fail(None) if seconds < 0 else fail(160) if 0 < seconds < 90 else ok(n=Number(2, True))
+                steps.append(wire(db, "shared.seconds", count, expected))
+                if seconds == 0 or seconds >= 90:
+                    steps.append(wire(db, "shared.seconds", {**cmd, "$readPreference": pref}, rows))
+            yield History(db, tuple(steps), replica.ROUTER)
+
+
 def clocks(profile, *, db=None):
     db = db or "shared_clock_" + profile
     signature = {"keyId": Bind("key", Kind.INT64), "hash": Bind("hash", Kind.BINARY)}
@@ -176,6 +193,7 @@ def key(profile):
 def histories():
     from . import declared_shared as types
     yield from read_modes()
+    yield from wire_staleness()
     for profile in ("replica", replica.ROUTER):
         yield clocks(profile)
         yield key(profile)

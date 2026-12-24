@@ -23,7 +23,10 @@ class MongoCapacity(unittest.TestCase):
         groups = list(run.deployments(run.selected(declared_sessions.SUITE, None)))
         isolated = [g for g in groups if run.private_session_group(*g)]
         ordinary, = [g for g in groups if not run.private_session_group(*g)]
-        self.assertEqual(len(isolated), 32)
+        self.assertEqual(len(isolated), 36)
+        incomplete = {prefix + declared_sessions.PREFIX + declared_sessions.PATTERNS + "_lsid_" + label
+                      for prefix in ("", "driver-") for label in ("empty", "owner_only")}
+        self.assertTrue(incomplete <= {group[-1].name for _, group in isolated})
         for profile, group in isolated:
             self.assertEqual(profile, "replica")
             self.assertEqual(len(group), 2)

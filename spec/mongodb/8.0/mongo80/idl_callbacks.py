@@ -98,12 +98,43 @@ def key_pattern(value, scope, field):
 
 SHARD = "ShardId::validate"
 KEY = "validateShardKeyPattern"
+def parent_selector(value, scope, field):
+    # The outer check covers membership. The declared fields themselves
+    # check UUID subtypes and owner values. Keep these verdicts distinct.
+    if type(value) is dict:
+        return set(value) == {"id", "uid"}
+    return None
+
+
+def staleness(value, scope, field):
+    if type(value) in (int, t.Long):
+        if value == 0 or 90 <= value <= 2**31 - 1:
+            return True
+        if value < 90 or value == 2**63 - 1:
+            return False
+    return None
+
+
+PARENT = "kill_sessions::validateLsid"
+STALENESS = "validateMaxStalenessSecondsExternal"
 BSON_NAME = "isValidBSONTypeName"
 VIEW_ON = "create_command_validation::validateViewOnNotEmpty"
 TIME_META = "validateTimeAndMetaField"
 STORAGE = "collection_options_validation::validateStorageEngineOptions"
 GET_MORE = "query_request_helper::validateGetMoreCollectionName"
 CALLBACKS = {
+    PARENT: Constraint(parent_selector, "Full parent pattern with id and uid and no internal fields", (
+        "release/src/mongo/db/session/kill_sessions.idl#L94-L105",
+        "release/src/mongo/db/session/logical_session_id.idl#L70-L88",
+        "release/jstests/sharding/internal_txns/kill_sessions.js#L87-L104",
+        "manual/reference/command/killAllSessionsByPattern.txt#L53-L76",
+    )),
+    STALENESS: Constraint(staleness, "Wire seconds, zero or at least 90 in the signed int32 interval", (
+        "release/src/mongo/client/read_preference.idl#L80-L85",
+        "release/src/mongo/client/read_preference_test.cpp#L80-L88",
+        "release/src/mongo/client/read_preference_test.cpp#L251-L277",
+        "drivers/server-selection/server-selection.md#L297-L299",
+    )),
     SHARD: Constraint(shard_id, "Nonempty shard identifier, independent of membership", (
         "release/src/mongo/db/shard_id_test.cpp#L45-L59",
         "release/src/mongo/s/request_types/move_primary.idl#L43-L47",

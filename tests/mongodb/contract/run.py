@@ -276,6 +276,9 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
         # read. Its socket and member identity belong to the primary.
         return index == len(plan.steps) - 1 and sync_observation(plan, index)
     step = plan.steps[index - 1]
+    if "shared.seconds" in step.rules:
+        from mongo80 import request_metadata
+        return index > 1 and any(same_pattern(plan, p) for p in request_metadata.wire_staleness())
     if plan.name == "greeting_typed_repeats":
         # The first hello binds the connection. All subsequent commands
         # have their complete input and create no new bindings.

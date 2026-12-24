@@ -65,8 +65,12 @@ def wrong(command, field, control):
     return Step((*WIRE, "declaration.session_type"), bad, failure(None), invalid_type=path if syntax else None)
 
 
-def history(command, field, *, driver):
+def history(command, field, *, driver, missing=None):
     label = PREFIX + command + "_" + (field.replace("[].", "_").replace(".", "_") or "array")
+    if missing is not None:
+        require((command, field) == (PATTERNS, "lsid") and missing in ("empty", "owner_only"),
+                "bounded missing parent identity")
+        label += "_" + missing
     session = sessions.Sessions(("c_" if driver else "w_") + label)
     m, owner = session.model, session.start()
     rows = seed()
@@ -78,7 +82,12 @@ def history(command, field, *, driver):
         session.issue(setup, owner)
         cursor = session.issue({**query, "batchSize": 1}, owner)
     control = {command: [selector(command, field, owner)], "$db": "admin"}
-    m.steps.append(wrong(command, field, control))
+    if missing is None:
+        m.steps.append(wrong(command, field, control))
+    else:
+        incomplete = {} if missing == "empty" else {"uid": sessions.ANONYMOUS}
+        request = {**control, command: [{"lsid": incomplete}]}
+        m.steps.append(Step((*WIRE, "declaration.parent_id"), request, failure(40414)))
     if driver:
         m.issue(query)
     else:
@@ -109,7 +118,14 @@ def independent(plan, index):
     return index >= minimum
 
 
-def histories(*, driver):
+def typed(*, driver):
     for command, field in fields():
         plan = history(command, field, driver=driver)
+        yield monitored(plan, "client.declared_sessions") if driver else plan
+
+
+def histories(*, driver):
+    yield from typed(driver=driver)
+    for missing in ("empty", "owner_only"):
+        plan = history(PATTERNS, "lsid", driver=driver, missing=missing)
         yield monitored(plan, "client.declared_sessions") if driver else plan

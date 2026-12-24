@@ -10099,6 +10099,17 @@ unknown provenance with a client-supplied majority concern.
 For Stable API parameters use a valid ping after each malformed
 parameter and finish with all parameters omitted.
 
+For [command staleness](mongo80/request_metadata.py), hold the mode
+and query fixed on a private router. Compare int32 with int64 seconds.
+The [release parser tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/client/read_preference_test.cpp#L251-L277)
+reject a negative value, the maximum int64 and a positive value
+below the minimum. They accept zero and the minimum. Use 90 seconds
+for that minimum. The local check covers integers up to the largest
+int32 and the specific int64 rejection. It leaves intervening
+larger values open. Check the mode separately. Even an in-range
+positive limit is invalid with primary. The driver URI convention
+that minus one means omission applies before issuing the command.
+
 For shard versions the declaration names an object and gives
 the BSON parser control over input. Check the version documents
 and the generic binary contrast. Other representations remain
@@ -10407,6 +10418,14 @@ command array or one member at a time. Check UUID, owner, child
 transaction, user and role fields against the release declarations.
 Keep the owner-only pattern restricted to a synthetic unused identifier.
 Include the parent identifier in every user or role context pattern.
+
+The outer pattern check requires exactly the two parent keys
+`id` and `uid` under `lsid`. The nested checks handle the types
+of these keys independently. An empty document or an owner alone
+inside `lsid` lacks the required id. Require code 40414, check
+continuation and submit the complete pair. The separate top-level
+owner pattern is a valid form. Keep the manual comparison for the
+UUID-only form and the explicit child selector controls.
 
 On the wire open a sorted cursor under the new session and fetch
 one row. After the rejected command require the same session and
