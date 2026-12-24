@@ -1172,6 +1172,16 @@ selection with `--suite numeric` and the [comparison](interface.md#numeric-compa
 selection with `--suite numeric-order`. The second suite keeps
 numeric equivalence separate from stored representation, exercises
 both natural scans and hinted indexes, and checks real C cursors.
+The [reductions](interface.md#numeric-reductions) selection runs with
+`--suite reductions`. It pairs mixed numeric groups, array folds and
+sliding windows with C driver cursor and input readback checks.
+For the disputed removable sum width, the command and C cursor each
+score two complete row predictions on the same decoded response.
+The independent public comparison earns no primary witness credit.
+The fixed readback also runs after a failed comparison. The C maintenance
+batch likewise retains later stop and catalog checks after an unsuccessful
+restart. These exceptions require exact agreement with the scheduled
+program. They do not permit continuation after transport or parsing errors.
 
 Choose **one target** per invocation. Each run compiles expectations
 before it opens a connection. The controller starts a fresh loopback-only

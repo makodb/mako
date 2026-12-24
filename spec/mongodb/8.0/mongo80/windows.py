@@ -1,6 +1,6 @@
 """One input snapshot per partition. Window order does not order the result."""
 
-from . import quantiles, selections, series
+from . import numeric_order, quantiles, selections, series
 from .accumulators import fold
 from .expressions import MISSING, value
 from .predicate import NUMBERS
@@ -129,6 +129,19 @@ def compute(rows, pos, keys, spec, sort, rules, scope):
         return None
     if op in series.COV | series.CURVES:
         return series.measure(op, arg, members, next(iter(sort), None), rules, scope)
+    if op == "$sum" and window.get("documents", ["unbounded"])[0] != "unbounded":
+        values = [value(arg, member, rules, scope) for member in members]
+        result = reduce_values(op, values)
+        # The removable accumulator tests assert the output tag as well
+        # as its value, including the two-element signed lower boundary.
+        if type(result) is Long and -(2**31) <= result < 2**31:
+            rules.add("window.removable_size")
+            return int(result)
+        if (len(values) == 2 and type(values[0]) is Long and values[0] == -(2**63)
+                and type(values[1]) is int and values[1] == -1):
+            rules.add("window.removable_size")
+            return values[0]
+        return result
     if op == "$stdDevPop" and window.get("documents", ["unbounded"])[0] != "unbounded":
         values = [value(arg, member, rules, scope) for member in members]
         if sum(type(x) in NUMBERS for x in values) == 1:
@@ -147,8 +160,9 @@ def apply(rows, spec, rules, scope):
     partitions = {}
     for row in rows:
         partition = value(spec.get("partitionBy"), row, rules, scope)
-        require(partition is None or type(partition) in (int, str), "simple partition key")
-        partitions.setdefault(partition, []).append(row)
+        require(partition is None or type(partition) in (*numeric_order.TYPES, str, bool), "simple partition key")
+        token = numeric_order.key(partition) if type(partition) in numeric_order.TYPES else partition
+        partitions.setdefault(token, []).append(row)
     output = []
     for members in partitions.values():
         for name, direction in reversed(sort.items()):

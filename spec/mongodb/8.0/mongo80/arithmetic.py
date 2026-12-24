@@ -150,3 +150,32 @@ def calculate(name, args, rules):
     for value in args[1:]:
         result = combine(name, result, value, rules)
     return result
+
+
+def decimal_fold(numbers, *, average):
+    """Accumulate exact bounded decimal subtotals, then round the quotient once."""
+    require(numbers and any(type(x) is Decimal128 for x in numbers), "decimal reduction")
+    parts = []
+    for x in numbers:
+        # The double component must be exactly representable. Keep this
+        # independent of the 15-digit constructor for arithmetic expressions.
+        d = Decimal.from_float(x) if type(x) is float else decimal(x)
+        require(d.is_finite(), "finite decimal subtotal")
+        if not d.is_zero():
+            parts.append(bid.finite(encode(d)))
+    if not parts:
+        return bid.parse("0")
+    exponent = min(e for _, _, e in parts)
+    require(all(e - exponent <= bid.DIGITS for _, _, e in parts), "bounded decimal exponent span")
+    scaled = [(-c if sign else c) * 10**(e - exponent) for sign, c, e in parts]
+    # Every partial sum must fit, except an unambiguous signed overflow.
+    coefficient = sum(scaled)
+    ctx = context()
+    if sum(abs(x) for x in scaled) >= 10**bid.DIGITS:
+        require(not average and abs(coefficient) >= 10**bid.DIGITS and exponent == bid.MAX_EXPONENT
+                and abs(coefficient) == sum(abs(x) for x in scaled), "unambiguous decimal overflow")
+        return bid.parse("-Infinity" if coefficient < 0 else "Infinity")
+    total = Decimal((int(coefficient < 0), tuple(map(int, str(abs(coefficient)))), exponent))
+    if average:
+        total = ctx.divide(total, Decimal(len(numbers)))
+    return encode(total)

@@ -203,6 +203,20 @@
       "related": [
         "qe.delete_raw"
       ]
+    },
+    "client.promoted_size": {
+      "kind": "release",
+      "reason": "The removable sum test checks the width after adding and removing each input. Score the public promotion rule independently for small long values and the signed lower boundary.",
+      "related": [
+        "client.removable_size"
+      ]
+    },
+    "window.promoted_size": {
+      "kind": "release",
+      "reason": "The removable sum test checks the width after adding and removing each input. Score the public promotion rule independently for small long values and the signed lower boundary.",
+      "related": [
+        "window.removable_size"
+      ]
     }
   },
   "decisions": {

@@ -8981,6 +8981,38 @@ and arithmetic passed 178, 11, 108 and 143 steps respectively. All
 eight independent precision endpoint checks still differ from the
 manual.
 
+**Numeric groups, removable sums and independent checks**
+(`8bde2ad6bc85cadc`, 5,957 histories, 3,327 rules and 1,934 documents).
+Check ten groups of mixed BSON values, ordered identifiers, window
+partitions, arrays, sums, averages, extrema and overflow. Compare
+Decimal128 accumulator values and types and require the original
+encoding on input readback. Run the same bounded frame after different
+prefixes on the default plan and both explicitly verified engines.
+Check the C cursor including getMore.
+
+Both hash seeds agreed and 2,252 offline tests passed. MongoDB 8.0.38
+passed 164/173 steps in 40/49 reduction histories. Eight failures
+involve the frame with minimum long and minus one after a decimal
+has left the window. The release test predicts a long in the short
+integer sequence. That sequence and the prior double control passed.
+Extending its type prediction to the prior decimal case failed with
+a double under both engines and in raw and C results. Four of 21
+independent public comparisons matched, all in that isolated decimal
+case. The combined sequence also checks the earlier narrowing of
+small longs. The ninth failure remains the classic singleton deviation.
+Keep the disputed predictions and the four later rows visible.
+
+All 81 window, 386 conditional reply, 99 failpoint and 153 maintenance
+steps passed, with 3/12 additional public predictions matched. Each
+failed reduction retained its independent input readback. The driver
+can also verify the remaining decoded controls and reads after a failed
+automatic compaction restart. The classifier now separates failpoint
+connection probes from commands eligible for optional BSON fields.
+This fixes the audit error on two expected disconnects at `f67e4b93f`.
+That earlier run passed 53,051/53,092 default steps, with 38 failures
+and three unchecked after a C restart. It is diagnostic only. The
+report correction needs a fresh single-revision audit.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

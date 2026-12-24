@@ -1,6 +1,6 @@
 """Finite numeric reductions and ordered group folds."""
 
-from . import quantiles, selections
+from . import numeric_order, quantiles, selections
 from .expressions import MISSING, value
 from .object_expressions import merge
 from .query import fields, nat, simple
@@ -64,8 +64,10 @@ def group(rows, spec, ordered, rules, scope):
         if type(key) is dict:
             require(len(key) == 1 and type(next(iter(key.values()))) in (int, str), "one scalar key field")
             token = tuple(key.items())
+        elif type(key) in numeric_order.TYPES:
+            token = ("number", numeric_order.key(key))
         else:
-            require(key is None or type(key) in (int, str), "present scalar key")
+            require(key is None or type(key) in (bool, str), "present scalar key")
             token = key
         buckets.setdefault(token, (key, []))[1].append(row)
     output = []

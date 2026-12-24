@@ -38,7 +38,9 @@ class ReductionTests(unittest.TestCase):
         check(reduce_values("$sum", [2**31 - 1, 1]), Long(2**31), {})
         with self.assertRaises(Unsupported):
             reduce_values("$max", [Long(1), 1])
-        for op in ("$sum", "$avg", "$stdDevPop", "$stdDevSamp"):
+        check(reduce_values("$sum", [parse("7.5"), 2]), parse("9.5"), {})
+        check(reduce_values("$avg", [parse("7.5"), 2]), parse("4.75"), {})
+        for op in ("$stdDevPop", "$stdDevSamp"):
             with self.assertRaises(Unsupported):
                 reduce_values(op, [parse("7.5"), 2])
 

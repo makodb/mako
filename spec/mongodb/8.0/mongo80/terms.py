@@ -75,6 +75,15 @@ class Decimal128:
 
 
 @dataclass(frozen=True)
+class DecimalResult:
+    """A Decimal128 reduction whose value is specified independently of its quantum."""
+    expected: Decimal128
+
+    def __post_init__(self):
+        require(type(self.expected) is Decimal128, "decimal result value")
+
+
+@dataclass(frozen=True)
 class RepeatedText:
     """Exact large ASCII string, expanded only for BSON transport."""
     char: str
@@ -1484,6 +1493,10 @@ def _match(pattern, value, env, path):
         if remaining:
             raise Violation(f"{path} extra members {remaining!r}")
         return
+    elif type(pattern) is DecimalResult:
+        from .numeric_order import key
+        if type(value) is Decimal128 and key(value) == key(pattern.expected):
+            return
     elif type(pattern) is float and type(value) is float and isnan(pattern) and isnan(value):
         return
     elif type(pattern) is type(value) and pattern == value:
@@ -1501,6 +1514,8 @@ def same_pattern(left, right):
         return same_pattern(tuple(left.items()), tuple(right.items()))
     if type(left) in (tuple, list):
         return len(left) == len(right) and all(same_pattern(a, b) for a, b in zip(left, right))
+    if type(left) is float and isnan(left) and isnan(right):
+        return True
     return left == right
 
 

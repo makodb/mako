@@ -27,8 +27,8 @@ from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_di
 from mongo80 import driver_helpers, index_cleanup, retention, transfer_handoff, transfer_restart
 from mongo80 import api_exclusions, cursor_outage_client, forced_stepdown, initial_sync, oplog
 from mongo80 import named_concerns, reshard_recovery, retry_timeouts, routed_concerns, shard_transactions
-from mongo80 import sync_chaining, voters
-from mongo80.client import ComparedCall, PublishedCall
+from mongo80 import maintenance, numeric_fold_cases, stable_client, sync_chaining, voters
+from mongo80.client import ClientHistory, ComparedCall, PublishedCall
 from mongo80.terms import InterruptCommit, ProcessExit, Step, Violation, check, fail, same_pattern
 from sources import CACHE, C_DRIVER
 import targets
@@ -224,6 +224,23 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
         # read. Its socket and member identity belong to the primary.
         return index == len(plan.steps) - 1 and sync_observation(plan, index)
     step = plan.steps[index - 1]
+    if type(plan) is ClientHistory:
+        # The adapter has already completed and decoded the full batch.
+        # None of these requests consumes an earlier callback or result.
+        if plan.name == "driver-maintenance_auto":
+            return (index in (7, 8, 9) and step.command == "autoCompact"
+                    and any(same_pattern(p, plan) for p in stable_client.ordinary(maintenance.clients())
+                            if p.name == plan.name))
+        return (type(step) is ComparedCall and step.review.rule == "client.promoted_size"
+                and index == len(plan.steps) - 1
+                and any(same_pattern(p, plan) for p in stable_client.ordinary(numeric_fold_cases.clients())
+                        if p.name == plan.name))
+    if getattr(step, "review", None) and step.review.rule == "window.promoted_size":
+        # Check the public prediction on the same response, then read
+        # the literal input namespace on a fresh request.
+        source = numeric_fold_cases.controls if len(plan.steps) == 6 else numeric_fold_cases.histories
+        return (index == len(plan.steps) - 1
+                and any(same_pattern(p, plan) for p in source() if p.name == plan.name))
     if type(step) is fail_points.Probe and step.elapsed:
         # The timed reply was checked before a separate clock failure.
         return (plan.name == "failpoint_delay" and not step.dropped
@@ -463,7 +480,17 @@ def execute(target, plans, deployment, report, adapter):
                 for index, (step, actual) in enumerate(zip(plan.steps, observations, strict=True), 1):
                     if logging:
                         rotation.verify(step, before, log_target.capture(deployment))
-                    check_public_result(plan, index, step, actual, env, report, passed)
+                    try:
+                        check_public_result(plan, index, step, actual, env, report, passed)
+                    except Violation as error:
+                        if type(plan) is not ClientHistory or not independent_tail(plan, index):
+                            raise
+                        if type(step) is ComparedCall:
+                            report["sourceReviews"].append({"history": plan.name, "step": index,
+                                                            "rule": step.review.rule,
+                                                            "matched": wire.comparison(step.review, actual)})
+                        record_failure(target, failures, plan, index, step, error, continued=True)
+                        continue
                     report["passedSteps"] += 1
             else:
                 with ExitStack() as sockets:
@@ -629,6 +656,12 @@ def execute(target, plans, deployment, report, adapter):
                                 if (logging or pending or inflight
                                         or not independent_tail(plan, index, sync_timeout=timeout, chaining=chaining)):
                                     raise
+                                if step.review:
+                                    if type(error) is not wire.ReplyMismatch or type(error.comparison) is not bool:
+                                        raise
+                                    report["sourceReviews"].append({"history": plan.name, "step": index,
+                                                                    "rule": step.review.rule,
+                                                                    "matched": error.comparison})
                                 record_failure(target, failures, plan, index, step, error, continued=True)
                                 continue
                         if multi:

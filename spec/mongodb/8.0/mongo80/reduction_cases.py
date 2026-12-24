@@ -2,12 +2,13 @@
 
 from dataclasses import replace
 
+from . import numeric_fold_cases
 from .aggregate_cases import published, run
 from .array_cases import project
 from .client import Client, ComparedCall
 from .conversion_cases import docs
-from .terms import Contains, Elements, Kind, Long, Millis, Number, ObjectId, Step, Timestamp, WindowExecution, ok
-from .window_cases import ordered, stage
+from .terms import Contains, Long, Millis, ObjectId, Timestamp, ok
+from .window_cases import ENGINES, controlled, ordered, stage
 
 
 def totals():
@@ -84,32 +85,23 @@ def manual_rows():
 
 
 def engine_controls():
-    key = "internalQueryFrameworkControl"
-    wire = ("wire.frame", "wire.body")
-    for control in ("forceClassicEngine", "trySbeEngine"):
+    for control in ENGINES:
         h = run("window_" + control, groups(), [sliding()])
         insert, query, read = h.steps
-        set_mode = Step((*wire, "window.engine"), {"setParameter": 1, key: control, "$db": "admin"}, ok())
-        verify = Step((*wire, "window.engine"), {"getParameter": 1, key: 1, "$db": "admin"}, ok(**{key: control}))
-        body = dict(query.request)
-        db = body.pop("$db")
         if control == "forceClassicEngine":
-            exported = Contains({"$_internalSetWindowFields": Contains({"output": Contains(
-                {"adjacent": Kind.DOCUMENT, "prior": Kind.DOCUMENT})}), "nReturned": Number(len(groups()), True)})
-            plan = ok(stages=Elements(Kind.DOCUMENT, 1, some=exported))
-            classic = ok(cursor=Contains({"id": Long(0), "ns": db + "." + body["aggregate"],
-                                          "firstBatch": manual_rows()}))
+            ns = query.request["$db"] + "." + query.request["aggregate"]
+            classic = ok(cursor=Contains({"id": Long(0), "ns": ns, "firstBatch": manual_rows()}))
             rules = tuple("window.classic_zero" if rule == "window.removable_zero" else rule for rule in query.rules)
             query = replace(query, rules=rules, expect=classic)
+            h = replace(h, steps=(insert, query, read))
         else:
-            plan = ok(executionStats=Contains({"nReturned": Number(len(groups()), True),
-                                               "executionStages": WindowExecution(len(groups()))}))
-            query = published(h, "window.single_deviation", manual_rows()).steps[1]
-        explain = Step((*wire, "window.engine_plan"), {"explain": body, "verbosity": "executionStats", "$db": db}, plan)
-        yield replace(h, steps=(insert, set_mode, verify, explain, query, read))
+            h = published(h, "window.single_deviation", manual_rows())
+        yield controlled(h, control)
 
 
 def histories():
+    yield from numeric_fold_cases.histories()
+    yield from numeric_fold_cases.controls()
     yield run("array_totals", totals(), [sums()])
     yield run("array_extremes", extremes(), [edges()])
     yield run("list_missing", [{"_id": 1, "x": 4, "y": -2}, {"_id": 2, "x": None}, {"_id": 3, "y": 2}], [
@@ -130,6 +122,7 @@ def histories():
 
 
 def clients():
+    yield from numeric_fold_cases.clients()
     for name, data, stages in (("array_totals", totals(), [sums()]), ("extremes", extremes(), [edges()]),
                                 ("array_std", deviations(), [arrays()]), ("group_std", groups(), [grouped(), window()])):
         c = Client(name)

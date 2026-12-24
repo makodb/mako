@@ -184,10 +184,13 @@ def server_summary(plans, report, registry):
         rejected += len(skipped)
         passed += limit - len(skipped)
         for i, step in enumerate(p.steps[:limit], 1):
-            if i in skipped:
+            if i not in skipped:
+                witnesses.update(step.rules)
+                observed.append((p.name, i, step))
+            elif not getattr(step, "review", None):
                 continue
-            witnesses.update(step.rules)
-            observed.append((p.name, i, step))
+            # A fully decoded failed comparison may carry a separate
+            # public check. Neither outcome earns a primary witness.
             if type(step) is PublishedCall:
                 expected["publishedExamples"].append(run.example_site(p, i, step))
             review = getattr(step, "review", None)

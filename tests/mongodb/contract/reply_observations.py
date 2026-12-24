@@ -2,7 +2,7 @@
 
 from collections import Counter, defaultdict
 
-from mongo80 import legacy_hello, reply_scope, shard_analysis
+from mongo80 import fail_points, legacy_hello, reply_scope, shard_analysis
 from mongo80.terms import Step
 import matrix
 
@@ -24,7 +24,9 @@ CANDIDATES = candidates()
 
 def selected(step):
     """Only primary predicates. No client, secondary interpretation or pending observations."""
-    if (not isinstance(step, Step) or type(step) in (legacy_hello.Greeting, shard_analysis.Analyze)
+    # Probes run on the independent failpoint connection lanes. A
+    # disconnection predicate there has no BSON envelope to classify.
+    if (not isinstance(step, Step) or type(step) in (legacy_hello.Greeting, shard_analysis.Analyze, fail_points.Probe)
             or step.command not in CANDIDATES or "api" in step.request):
         return ()
     from declaration_coverage import mention

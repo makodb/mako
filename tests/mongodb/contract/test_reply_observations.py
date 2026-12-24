@@ -13,7 +13,7 @@ import reply_coverage
 import reply_observations as observations
 import run
 import wire
-from mongo80 import exchange, internal_info, reply_scope
+from mongo80 import exchange, fail_points, internal_info, reply_scope
 from mongo80.terms import History, IfPresent, Kind, SourceReview, Step, fail, ok
 
 
@@ -53,6 +53,26 @@ class OptionalReplies(unittest.TestCase):
         self.assertEqual({p.name for p in plans}, set(expected))
         self.assertTrue(all(expected[p.name] is p for p in plans))
         self.assertEqual(sum(len(observations.selected(s)) for p in plans for s in p.steps), 131)
+
+    def test_probe_disconnections_remain_steps_without_optional_reply_credit(self):
+        rows = [(plan.name, i, step) for plan in fail_points.histories()
+                for i, step in enumerate(plan.steps, 1) if type(step) is fail_points.Probe]
+        closed = [(name, i, step) for name, i, step in rows if step.dropped]
+        self.assertTrue({"insert", "find"} <= {step.command for _, _, step in closed})
+        self.assertEqual(observations.summarize([], rows), [])
+        name, i, step = closed[0]
+        with self.assertRaisesRegex(ValueError, "unplanned optional reply"):
+            observations.summarize([{**self.site, **observations.site(name, i, step)}], rows)
+        # A normal command with the same malformed envelope is still an error.
+        step = next(s for _, _, s in closed if s.command == "find")
+        with self.assertRaisesRegex(ValueError, "unclassified command"):
+            observations.selected(Step(step.rules, step.request, step.expect))
+
+    def test_all_server_schedules_can_be_classified_before_deployment(self):
+        for suite in reference_report.SERVER:
+            for plan in run.selected(suite, None):
+                for step in plan.steps:
+                    observations.selected(step)
 
     def test_auditor_requires_the_exact_successful_sites(self):
         report = self.execute([{"ok": 1, "note": "private"}, TimeoutError("broken")])

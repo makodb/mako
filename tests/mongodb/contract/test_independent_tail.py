@@ -12,7 +12,8 @@ import failpoint_target
 import reference_report
 import run
 import wire
-from mongo80 import fail_points, owners, rotation, shard_transactions, sync_chaining, voters
+from mongo80 import fail_points, maintenance, numeric_fold_cases, owners, rotation, shard_transactions
+from mongo80 import stable_client, sync_chaining, voters
 from mongo80.terms import Bind, History, Kind, Long, Step, Violation, check, ok
 
 
@@ -31,6 +32,62 @@ class IndependentTail(unittest.TestCase):
                 patch.object(wire, "observe", side_effect=responses) as call:
             run.execute("mongodb", [self.plan], server, report, None)
         return report, call.call_count
+
+    def test_removable_sum_public_verdict_and_readback_survive_a_failed_tag(self):
+        self.plan = next(p for p in numeric_fold_cases.histories() if p.name.endswith("fold_lower"))
+        _, query, read = self.plan.steps
+        rows = query.review.expect.fields["cursor"].fields["firstBatch"]
+        source = read.expect.fields["cursor"].fields["firstBatch"]
+        ns = read.expect.fields["cursor"].fields["ns"]
+        for actual, matched in ((rows, True), ([], False)):
+            report, count = self.execute([{"ok": 1, "n": 3},
+                                          {"ok": 1, "cursor": {"id": Long(0), "ns": ns, "firstBatch": actual}},
+                                          {"ok": 1, "cursor": {"id": Long(0), "ns": ns, "firstBatch": source}}])
+            self.assertEqual(count, 3)
+            self.assertEqual(report["passedSteps"], 2)
+            self.assertEqual(report["passedHistories"], 0)
+            self.assertNotIn("window.removable_size", report["passingWitnesses"])
+            comparison, = report["sourceReviews"]
+            self.assertIs(comparison["matched"], matched)
+            report.update(sourceReviews=[], publishedChecks=[{**comparison, "against": "window.removable_size"}])
+            rules = {"window.promoted_size": {"publishedAgainst": "window.removable_size"}}
+            audit = reference_report.server_summary([self.plan], report, rules)
+            self.assertEqual(audit["steps"]["failed"], 1)
+            self.assertEqual(audit["steps"]["uncheckedAfterFailure"], 0)
+            with self.assertRaisesRegex(ValueError, "publishedChecks"):
+                reference_report.server_summary([self.plan], {**report, "publishedChecks": []}, rules)
+        report, count = self.execute([{"ok": 1, "n": 3}, TimeoutError("dropped")])
+        self.assertEqual(count, 2)
+        self.assertEqual(report["sourceReviews"], [])
+
+    def test_already_decoded_driver_batches_keep_only_independent_checks(self):
+        fold = next(p for p in stable_client.ordinary(numeric_fold_cases.clients()) if p.name.endswith("fold_lower"))
+        control = next(p for p in stable_client.ordinary(maintenance.clients()) if p.name == "driver-maintenance_auto")
+        for plan, failed in ((fold, {2}), (control, {7, 8, 9})):
+            observed = [{} for _ in plan.steps]
+            if plan is fold:
+                observed[1] = {"rows": fold.steps[1].review.expect.fields["rows"]}
+            reports = run.empty_counts()
+            seen = []
+
+            def verify(p, i, step, actual, env, report, passed):
+                seen.append(i)
+                if i in failed:
+                    raise Violation("failed response")
+                passed.update(step.rules)
+
+            server = SimpleNamespace(profile="standalone", port=1)
+            with redirect_stdout(io.StringIO()), patch.object(run.driver, "observe", return_value=observed), \
+                    patch.object(run, "check_public_result", side_effect=verify):
+                run.execute("mongodb", [plan], server, reports, None)
+            self.assertEqual(seen, list(range(1, len(plan.steps) + 1)))
+            self.assertEqual({f["step"] for f in reports["failures"] if f["continued"]}, failed)
+            self.assertEqual(reports["passedSteps"], len(plan.steps) - len(failed))
+            self.assertEqual(reports["passedHistories"], 0)
+            self.assertEqual([r["matched"] for r in reports["sourceReviews"]], [True] if plan is fold else [])
+            self.assertFalse(run.independent_tail(plan, 1))
+            tail = replace(plan.steps[-1], request={"api": "unexpected"})
+            self.assertFalse(run.independent_tail(replace(plan, steps=(*plan.steps[:-1], tail)), min(failed)))
 
     def timed(self, ns, *, wrong_reply=False):
         plan, = [p for p in fail_points.histories() if p.name == "failpoint_delay"]

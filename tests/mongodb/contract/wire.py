@@ -210,6 +210,21 @@ def observe(connection, number, step, env):
 class ReplyMismatch(Violation):
     """One complete reply was decoded but failed its command predicate."""
 
+    def __init__(self, reason, comparison=None):
+        self.comparison = comparison
+        super().__init__(reason)
+
+
+def comparison(review, value):
+    """Keep only a separate verdict, independent of primary predicate bindings."""
+    if review is None:
+        return None
+    try:
+        check(review.expect, value, {})
+    except Violation:
+        return False
+    return True
+
 
 class ChainingMismatch(ReplyMismatch):
     """A complete disabled-request status with mutually consistent source fields."""
@@ -270,9 +285,10 @@ def exchange(connection, number, step, env, *, workload=None, moving=None, check
                         except Violation:
                             continue
                         raise ChainingMismatch(label) from error
+                reason = str(error)
                 if value.get("ok") == 0 and "code" in value:
-                    raise ReplyMismatch(f"{error} (command error {value['code']!r})") from error
-                raise ReplyMismatch(str(error)) from error
+                    reason += f" (command error {value['code']!r})"
+                raise ReplyMismatch(reason, comparison(step.review, value)) from error
             try:
                 check(step.pending, value, dict(env))
             except Violation:
@@ -354,13 +370,7 @@ def exchange(connection, number, step, env, *, workload=None, moving=None, check
                 check(workload.expect, observe(connection, number - 1, workload, env), env, "sampler workload")
     if checked is not None:
         checked(value)
-    if step.review:
-        try:
-            check(step.review.expect, value, {})
-        except Violation:
-            return False
-        return True
-    return None
+    return comparison(step.review, value)
 
 
 def connect(port):

@@ -1,9 +1,10 @@
 """Exact statistics for expression lists, arrays, groups and windows."""
 
-from math import isqrt
+from math import isfinite, isqrt
 
+from . import arithmetic, numeric_order
 from .bson_types import NUMBERS, comparison_key
-from .terms import Decimal128, Long, require
+from .terms import Decimal128, Long, require, same_pattern
 
 
 DEVIATIONS = {"$stdDevPop", "$stdDevSamp"}
@@ -36,18 +37,25 @@ def reduce_values(name, values):
         if not present:
             return None
         pick = (min if name == "$min" else max)(present, key=comparison_key)
-        require(all(type(x) is type(pick) or comparison_key(x) != comparison_key(pick)
-                    for x in present), "no ties between different numeric widths")
+        require(all(comparison_key(x) != comparison_key(pick) or same_pattern(x, pick)
+                    for x in present), "unambiguous extremum representation")
         return pick
-    require(all(type(x) is not Decimal128 for x in values), "decimal reductions require separate precision rules")
-    numbers = [x for x in values if type(x) in NUMBERS]
+    numbers = [x for x in values if type(x) in numeric_order.TYPES]
     if name in DEVIATIONS:
+        require(all(type(x) in NUMBERS for x in numbers), "nondecimal standard deviation")
         return deviation(numbers, name == "$stdDevSamp")
+    require(name in ("$sum", "$avg"), "numeric fold")
+    if any(type(x) is Decimal128 for x in numbers):
+        return arithmetic.decimal_fold(numbers, average=name == "$avg")
     result = total(numbers)
     if name == "$sum":
         return result
-    require(name == "$avg" and abs(result) < 2**52, "bounded average")
-    return result / len(numbers) if numbers else None
+    if not numbers:
+        return None
+    mean = float(result) / len(numbers)
+    if all(type(x) in (int, Long) for x in numbers):
+        require(sum(numbers) / len(numbers) == mean, "unambiguous integral mean")
+    return mean
 
 
 def expression(name, arg, evaluate):
@@ -61,15 +69,25 @@ def expression(name, arg, evaluate):
 
 
 def total(numbers):
-    # Avoid reduction-order ambiguity. No cancellation across an overflow
-    # boundary and no inexact binary addition in the selected histories.
+    # An exact binary subtotal or two like-signed, overflowing doubles.
     if any(type(x) is float for x in numbers):
-        require(all(float(x * 2).is_integer() for x in numbers)
-                and sum(abs(x) for x in numbers) < 2**51, "exact half-integer sums")
-        return float(sum(numbers))
+        if len(numbers) == 2 and all(type(x) is float and isfinite(x) for x in numbers):
+            result = numbers[0] + numbers[1]
+            if not isfinite(result):
+                return result
+        if len(numbers) == 1 and type(numbers[0]) is float:
+            return numbers[0]
+        require(all(isfinite(x) for x in numbers), "finite binary inputs")
+        ratios = [x.as_integer_ratio() for x in numbers]
+        scale = max(d for _, d in ratios)
+        aligned = [n * (scale // d) for n, d in ratios]
+        require(sum(map(abs, aligned)).bit_length() <= 53, "every partial sum exactly representable")
+        return sum(aligned) / scale
     pos = sum(x for x in numbers if x > 0)
     neg = sum(x for x in numbers if x < 0)
-    require(pos < 2**63 and neg >= -(2**63), "int64 overflow")
+    if pos >= 2**63 or neg < -(2**63):
+        require(not pos or not neg, "cancellation after int64 overflow")
+        return float(pos + neg)
     if any(type(x) is Long for x in numbers):
         return Long(pos + neg)
     if pos >= 2**31 or neg < -(2**31):

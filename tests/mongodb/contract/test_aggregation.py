@@ -86,8 +86,9 @@ class AggregationTests(unittest.TestCase):
         for numbers, expected in (([Long(1), 2], Long(3)), ([1, 2], 3), ([Long(2), 0.5], 2.5),
                                   ([-(2**31), -1], Long(-(2**31) - 1)), ([], 0)):
             check(expected, total(numbers), {})
+        check(float(2**63), total([Long(2**63 - 1), 1]), {})
         with self.assertRaises(Unsupported):
-            total([Long(2**63 - 1), 1])
+            total([Long(2**63 - 1), 1, -1])
         rows = [{"_id": 1}, {"_id": 2, "v": "text"}, {"_id": 3, "v": True}]
         result = pipeline(rows, [{"$group": {"_id": None, "mean": {"$avg": "$v"},
                                              "total": {"$sum": "$v"}}}], set())

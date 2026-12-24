@@ -4628,11 +4628,12 @@ frequency ties and pagination of unordered groups from this domain.
 
 For [numeric accumulation](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/sum/),
 consider only numeric operands. Preserve BSON widths and widen int32
-overflow to int64. Mixed double cases use exactly representable sums.
+overflow to int64 and int64 overflow to double. For decimal and double
+operands apply the [numeric reduction bounds](#numeric-reductions).
 With no numeric inputs, sum is zero and average is null. Distinguish an
 empty input stream, where [the count stage](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/count/)
 produces no document, from a group of documents with no numeric inputs.
-Decimal128, cancellation across overflow, non-finite input and capacity
+Cancellation across overflow, general non-finite inputs and capacity
 limits remain open.
 
 Each [reshaping stage](mongo80/reshape.py) reads its entire input row
@@ -5045,9 +5046,34 @@ elements or two or more separately evaluated operands. Keep arrays in
 the latter form intact. Sum, mean and deviation ignore nonnumbers.
 Extrema discard null and missing values, then select in
 [BSON order](https://www.mongodb.com/docs/v8.0/reference/bson-type-comparison-order/).
-Compare arrays of integers lexicographically. Exclude mixed-width
-numeric ties at the selected extremum. With no contributing values
+Compare arrays of integers lexicographically. Require an unambiguous
+representation at each selected extremum. With no contributing values
 the sum is zero and the other results are null.
+
+For a numeric group or window key use the [numeric comparison](#numeric-comparisons)
+equivalence class, including equal numbers at different widths, signed
+zero and NaNs. Preserve separate classes for false and null. The
+[grouping tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/sources/group/numeric_grouping.js#L1-L22)
+constrain membership without selecting the width of every output key.
+For these [histories](mongo80/numeric_fold_cases.py) accept only a key
+representation in that class's input rows. Require the complete ordered
+member list, count and sum. For each window partition require the source
+rows, the same count and sum and the running total in identifier order.
+
+For the sum and mean in an expression, group or bounded window, filter
+the operands first. Use only the current frame when selecting the
+widest type. An integral mean has type double. Exclude integral means
+where converting the sum to double first changes the rounded quotient.
+For binary floating-point inputs bound every aligned partial sum to
+53 bits, with a separate test for overflow to signed infinity.
+For decimal inputs, require exact decimal components and bound every
+partial sum to 34 digits at their common scale. Permit a separate
+like-sign overflow at the maximum decimal exponent. Divide by the count
+of contributing operands in a fresh Decimal128 context with ties to even.
+The [release accumulator assertions](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/pipeline/accumulator_test.cpp#L86-L129)
+check numeric value and type. Check both in decimal sums and means,
+independent of trailing zeros. Require the original Decimal128 bits on
+readback, including through the C driver.
 
 For each of the three roles, compute standard deviation from numeric
 values in one expression, group or window. For `n` observations set
@@ -5063,14 +5089,25 @@ reads a double. Require the double in a separate controlled classic
 case. Keep double precision for the ordinary numeric roots when the
 rational identity holds exactly.
 
-The [controls](mongo80/reduction_cases.py) set and read back the
+For a removable integral sum, independently test the manual's widest
+input rule and the [typed window vectors](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/exec/sbe/expressions/sbe_removable_sum_test.cpp#L115-L160).
+The latter require int32 for small integral results even with a long
+operand. At the [signed lower boundary](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/exec/sbe/expressions/sbe_removable_sum_test.cpp#L235-L270),
+the specific frame containing the minimum long and int32 minus one
+has an expected long equal to the signed minimum. The manual predicts
+a double. Keep the same two predictions when the frame follows an
+expired double or decimal. These extensions test whether the current
+frame suffices to predict the type. A subsequent filter also checks
+the four rows after the boundary independently.
+
+The [controls](mongo80/window_cases.py) set and read back the
 [engine setting](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/query/query_knobs.idl#L45-L58)
 in a fresh process. Explain the same pipeline with execution statistics.
 Require the internal window stage for the forced classic plan, and an
 executed `window` node for the slot-based control. Check the row counts.
 A configuration value alone gives no evidence of plan selection.
-Decimal reductions, inexact roots, nonfinite inputs and general array
-ordering remain open.
+Decimal standard deviations, rounded intermediate decimal subtotals,
+inexact roots, general nonfinite inputs and general array ordering remain open.
 
 ### Medians and percentiles
 

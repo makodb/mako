@@ -1,9 +1,37 @@
 """Independent, bounded partitions and explicit post-window ordering."""
 
+from dataclasses import replace
+
 from .aggregate_cases import published, run
 from .array_cases import project
 from .client import Client
-from .terms import Millis
+from .terms import Contains, Elements, Kind, Millis, Number, Step, WindowExecution, ok, require
+
+
+ENGINES = ("forceClassicEngine", "trySbeEngine")
+
+
+def controlled(history, engine):
+    """Verify both the configured engine and the plan for the exact window under test."""
+    require(engine in ENGINES, "known window engine")
+    insert, query, read = history.steps
+    count = len(insert.request["documents"])
+    body = dict(query.request)
+    db = body.pop("$db")
+    outputs = body["pipeline"][0]["$setWindowFields"]["output"]
+    key = "internalQueryFrameworkControl"
+    wire = ("wire.frame", "wire.body")
+    setting = Step((*wire, "window.engine"), {"setParameter": 1, key: engine, "$db": "admin"}, ok())
+    verify = Step((*wire, "window.engine"), {"getParameter": 1, key: 1, "$db": "admin"}, ok(**{key: engine}))
+    if engine == "forceClassicEngine":
+        names = Contains({k: Kind.DOCUMENT for k in outputs})
+        exported = Contains({"$_internalSetWindowFields": Contains({"output": names}), "nReturned": Number(count, True)})
+        plan = ok(stages=Elements(Kind.DOCUMENT, 1, some=exported))
+    else:
+        plan = ok(executionStats=Contains({"nReturned": Number(count, True),
+                                           "executionStages": WindowExecution(count)}))
+    explain = Step((*wire, "window.engine_plan"), {"explain": body, "verbosity": "executionStats", "$db": db}, plan)
+    return replace(history, steps=(insert, setting, verify, explain, query, read))
 
 
 def samples():
