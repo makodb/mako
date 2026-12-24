@@ -235,12 +235,35 @@ def insert_forward():
     return replace(m.finish(), profile=replica.ROUTER)
 
 
+def contrasts(plan):
+    """Only direct member commands with exactly one sample identifier."""
+    from . import declared_booleans, declared_catalog
+    steps = []
+    for step in plan.steps:
+        if (step.on_member and ((step.command in READS and RULE in step.rules)
+                                or {"sampler.original", "sampler.bulk_original"}.intersection(step.rules))):
+            prefix = {"update": "updates[].", "delete": "deletes[].", "bulkWrite": "ops[]."}.get(step.command, "")
+            bad = declared_catalog.rejected(step, prefix + "sampleId", "declaration.sample_uuid")
+            steps.append(replace(bad, on_member=True))
+            if QUERY in step.request:
+                for field in (QUERY, COLLATION):
+                    bad = declared_catalog.rejected(step, field, "declaration.original_object")
+                    steps.append(replace(bad, on_member=True))
+                if step.command != "delete":
+                    for bad in declared_booleans.errors(step, prefix + ALLOW, rule="declaration.sample_option"):
+                        steps.append(replace(bad, on_member=True))
+        steps.append(step)
+    return replace(plan, steps=tuple(steps))
+
+
 def original_cases():
-    return (bulk_forward(), insert_forward(), *(external(op, flag) for op in WRITES for flag in (QUERY, COLLATION)))
+    return (contrasts(bulk_forward()), insert_forward(),
+            *(external(op, flag) for op in WRITES for flag in (QUERY, COLLATION)))
 
 
 def cases():
-    return (*(marked(op) for op in (*READS, *WRITES)), *(forwarded(op) for op in WRITES))
+    return (*(contrasts(marked(op)) for op in READS), *(marked(op) for op in WRITES),
+            *(contrasts(forwarded(op)) for op in WRITES))
 
 
 def unsupported():

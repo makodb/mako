@@ -9768,6 +9768,15 @@ commands and the settings object, framework and optional reject
 flag on three reads. Verify the typed results and router state.
 These checks give no external caller permission to set the fields.
 
+The [sample marker histories](mongo80/sample_markers.py) use
+one UUID occurrence per type check. Preserve the dispatch predicate,
+original query and collation. Isolate the UUID on four reads and
+four write forms, the two original documents on the writes, and
+the optional shard key update flag on the three update forms.
+Verify the typed result and final router contents. Keep the
+existing sampled query witnesses and the two-item write controls.
+The bulk control checks write effects only.
+
 #### Certificate command fields
 
 The driver authentication specification provides the alternate

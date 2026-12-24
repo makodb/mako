@@ -10854,6 +10854,14 @@ eight exchange shapes, five constant documents and three settings
 fields on three reads. Three new conditional checks belong to
 the two-cursor response. All 2,860 offline tests passed.
 
+**Sample metadata declaration types**
+(`f1aa42e8c9501926`, 11,395 histories, 4,188 rules, 2,154 documents).
+The sample marker suite passed all 340 steps over 36 histories
+including setup. Isolate eight sample UUID paths, the two original
+documents across four write forms and three optional shard key
+flags. Keep bulk write effects separate from the sampled query
+witnesses. The offline suite passed 2,862 tests.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
