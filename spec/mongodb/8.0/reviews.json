@@ -122,6 +122,22 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "path.present_clear": {
+      "kind": "interpretation",
+      "related": [
+        "path.already_null",
+        "path.clear"
+      ],
+      "reason": "The release unset example distinguishes an existing array member from an out-of-bounds path. Its unit test marks a clear as a non-noop. Count addressed writes as a separate inference. Neither example states the count at null."
+    },
+    "client.present_clear": {
+      "kind": "driver",
+      "related": [
+        "client.null_clear",
+        "path.present_clear"
+      ],
+      "reason": "The driver reports modifiedCount from nModified. Keep both readings of the already-null clear, including update_many over different kinds of addressed and missing paths."
+    },
     "bucket.r40_formula": {
       "kind": "release",
       "related": [

@@ -1,7 +1,12 @@
 """Array offset writes, numeric fields, index ambiguity and post-error validation."""
 
+from dataclasses import replace
+
+from . import stable_client, write_paths
 from .catalog_client import CatalogClient, index_name
+from .client import ComparedCall
 from .model import Model
+from .terms import Number, SourceReview, require
 
 
 def primary_conflicts():
@@ -50,6 +55,90 @@ def nulls():
     yield "object", {"0": None}, "a.0", "$set"
 
 
+def mixed_nulls():
+    """Same update for every row. Vary addressing and the number of null slots."""
+    yield "first", "a.0", [[None], [1], [], {"0": None}, {"n": 1}, None]
+    yield "second", "a.1", [[1, None], [2, None], [None], [], [0, 1, 2], {"1": 1}]
+    yield "inside", "a.0.0", [[[None]], [[1]], [[]], [{"0": None}], {"0": [None]}, [None]]
+    yield "member", "a.b.0", [{"b": [None]}, {"b": {"0": None}}, {"b": []}, {"c": [None]}]
+    yield "only", "a.0", [[None], [None, None], [], {}]
+
+
+def present(row, path):
+    """The published unset example checks for a present address before assigning null."""
+    current = row
+    for name in path.split("."):
+        if type(current) is dict and name in current:
+            current = current[name]
+        elif type(current) is list:
+            i = write_paths.offset(name)
+            if i is None or i >= len(current):
+                return False
+            current = current[i]
+        else:
+            return False
+    return True
+
+
+def compare_clear(step, total, *, driver):
+    # Calculate this count independently of BSON equality. On both paths
+    # keep the same match count, absent fields and state observations.
+    if driver:
+        expected = stable_client.annotate(step, None).expect
+        reply = expected.fields["reply"]
+        if reply.fields["modifiedCount"] == total:
+            return step
+        require(reply.fields["modifiedCount"] < total <= reply.fields["matchedCount"], "clear cardinality")
+        other = replace(reply, fields={**reply.fields, "modifiedCount": total})
+        call = replace(step, rules=(*step.rules, "client.null_clear"))
+        return ComparedCall.alongside(call, "client.present_clear",
+                                      replace(expected, fields={**expected.fields, "reply": other}))
+    result = step.expect.fields
+    changed = result["nModified"].value
+    require(("path.already_null" in step.rules) == (changed < total <= result["n"].value)
+            and changed <= total, "unchanged null array members")
+    if changed == total:
+        return step
+    other = replace(step.expect, fields={**result, "nModified": Number(total, True)})
+    return replace(step, review=SourceReview("path.present_clear", other))
+
+
+def clear(target, path, value, *, many=False, driver=False):
+    data = target.data if driver else target.state.data
+    require(many or set(data) == {1}, "single clear needs a single selected document")
+    total = sum(present(row, path) for row in data.values())
+    selector = {} if many else {"_id": 1}
+    op = {"$unset": {path: value}}
+    if driver:
+        target.update(selector, op, many=many)
+        steps = target.calls
+    else:
+        statement = {"q": selector, "u": op}
+        if many:
+            statement["multi"] = True
+        target.issue({"update": target.collection, "updates": [statement]})
+        steps = target.steps
+    steps[-1] = compare_clear(steps[-1], total, driver=driver)
+
+
+def mixed(*, driver):
+    for suffix, path, items in mixed_nulls():
+        name = "write_path_null_many_" + suffix
+        docs = [{"_id": i, "a": value} for i, value in enumerate(items, 1)]
+        if driver:
+            plan = CatalogClient(name)
+            plan.insert(docs, many=True)
+            plan.catalog.exists = True
+            clear(plan, path, 1, many=True, driver=True)
+            plan.find({}, sort={"_id": 1})
+        else:
+            plan = Model(name, "items", "catalog_path_null_many_" + suffix)
+            plan.issue({"insert": plan.collection, "documents": docs})
+            clear(plan, path, 1, many=True)
+            read(plan)
+        yield plan.finish()
+
+
 def seed(name, item):
     m = Model("write_path_" + name, "items", "catalog_path_" + name)
     m.issue({"insert": m.collection, "documents": [{"_id": 1, "a": item}]})
@@ -82,10 +171,13 @@ def conflict_update(m, path):
 
 
 def histories():
+    yield from mixed(driver=False)
     for name, item, path, op in nulls():
         m = seed("null_" + name, item)
-        m.issue({"update": m.collection, "updates": [{"q": {"_id": 1},
-                                                      "u": {op: {path: None if op == "$set" else 1}}}]})
+        if op == "$unset":
+            clear(m, path, 1)
+        else:
+            m.issue({"update": m.collection, "updates": [{"q": {"_id": 1}, "u": {op: {path: None}}}]})
         read(m)
         yield m.finish()
     for name, item, path in ambiguous():
@@ -104,7 +196,10 @@ def histories():
     for name, item, path in changes():
         m = seed("address_" + name, item)
         for operation in ("$set", "$set", "$unset", "$unset"):
-            change(m, operation, path)
+            if operation == "$unset":
+                clear(m, path, 2)
+            else:
+                change(m, operation, path)
             read(m)
         yield m.finish()
     for name, item, path in (("scalar", 1, "a.b"), ("array", [{"b": 1}], "a.b"),
@@ -140,9 +235,13 @@ def setup(name, item):
 
 
 def clients():
+    yield from mixed(driver=True)
     for name, item, path, op in nulls():
         c = setup("null_" + name, item)
-        c.update({"_id": 1}, {op: {path: None if op == "$set" else 1}})
+        if op == "$unset":
+            clear(c, path, 1, driver=True)
+        else:
+            c.update({"_id": 1}, {op: {path: None}})
         c.find({}, sort={"_id": 1})
         yield c.finish()
     for name, item, path in primary_conflicts():
@@ -164,6 +263,9 @@ def clients():
     for name, item, path in changes():
         c = setup("address_" + name, item)
         for operation in ("$set", "$set", "$unset", "$unset"):
-            c.update({"_id": 1}, {operation: {path: 2}})
+            if operation == "$unset":
+                clear(c, path, 2, driver=True)
+            else:
+                c.update({"_id": 1}, {operation: {path: 2}})
             c.find({}, sort={"_id": 1})
         yield c.finish()

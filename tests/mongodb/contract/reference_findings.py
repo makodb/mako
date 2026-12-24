@@ -83,7 +83,7 @@ def specification(files, report):
 # Each title is paired with server or driver rules for the behavior.
 # A position without a recognized rule stays visible in its own group.
 TOPICS = (
-    ("Null array updates", "path.already_null"),
+    ("Null array updates", "path.already_null client.null_clear"),
     ("Binary delete limit and subsequent state", "option.limit_binary"),
     ("Binary diagnostic options", "option.diagnostic_type client.diagnostic_pair"),
     ("Early resharding commit", "reshape.commit"),

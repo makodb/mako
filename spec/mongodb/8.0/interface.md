@@ -5745,6 +5745,18 @@ document field and an assignment of null to the same value. The
 last read uses a literal collection name and no previous result.
 Check it even after a decoded count comparison fails.
 
+The separate address count follows the [release unset examples](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/query/unset/unset2.js#L11-L19)
+and the [unit test for an array clear](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/update/unset_node_test.cpp#L216-L233).
+For one ordinary unset path per statement, count a document once
+if traversal ends at an existing field or in-bounds array member.
+Missing parents and missing members contribute zero. This differs
+from counting changed documents only on an existing null array member.
+Compare the two inferences on the same command result and on the C
+helper reply with its command event. Five multi-update groups include
+mixed objects, arrays, scalar parents and missing addresses. Recheck
+the full documents sorted by identifier in every group. Neither count
+changes the predicted state.
+
 For an [ordinary index](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/index/indexu.js#L13-L89)
 a component can name both an existing offset and a field of an
 immediate document member. Detect the ambiguity even if it is in

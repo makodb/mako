@@ -1603,6 +1603,7 @@
 {"source": "release/jstests/core/query/sort/sort_dotted_paths_numeric.js", "lines": 62}
 {"source": "release/jstests/core/query/sort/sort_dotted_paths_parallel_arrays.js", "lines": 43}
 {"source": "release/jstests/core/query/sort/sort_numeric.js", "lines": 33}
+{"source": "release/jstests/core/query/unset/unset2.js", "lines": 30}
 {"source": "release/jstests/core/queryable_encryption/basic_crud.js", "lines": 156}
 {"source": "release/jstests/core/replicate_record_ids/collmod_removes_replicate_record_ids.js", "lines": 60}
 {"source": "release/jstests/core/replicate_record_ids/replicate_record_ids_collection_creation.js", "lines": 46}

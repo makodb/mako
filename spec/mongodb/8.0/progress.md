@@ -11266,6 +11266,16 @@ the total to 286 local counterparts and 16 server controls. No original
 automatic assertion gains credit. MongoDB 8.0.38 and libmongoc passed
 all 5,970 queryable steps and all 2,952 offline tests passed.
 
+**Two interpretations of clearing an already-null array slot**
+(`27a965c22c6af236`, 11,963 histories, 4,300 rules, 2,162 documents).
+Five mixed batches on both paths complement the ten single-document
+comparisons. All 20 primary changed-document predictions differed from
+the reported modified count. All 20 independent address counts matched
+on the same results, including the original non-count fields. Every
+readback matched, across 431 of 451 passing steps. Neither the manual
+nor the release examples directly states this boundary. All 2,954
+offline tests passed.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

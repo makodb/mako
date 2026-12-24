@@ -86,6 +86,49 @@ class WritePathTest(unittest.TestCase):
                 last = replace(plan.steps[-1], request={**plan.steps[-1].request, "changed": 1})
                 self.assertFalse(run.independent_tail(replace(plan, steps=(*plan.steps[:-1], last)), n))
 
+    def test_two_clear_counts_share_the_same_events_and_matched_count(self):
+        expected = {"first": (6, 2, 3), "second": (6, 2, 4), "inside": (6, 2, 4),
+                    "member": (4, 1, 2), "only": (4, 0, 2)}
+        drivers = {h.name.removeprefix("driver-write_path_"): h.steps
+                   for h in stable_client.ordinary(cases.clients())}
+        for label, (selected, changed, addressed) in expected.items():
+            name = "null_many_" + label
+            _, step, read = self.plans[name]
+            _, call, fetch = drivers[name]
+            self.assertEqual(rows(read), fetch.expect.fields["rows"])
+            self.assertEqual([row["_id"] for row in rows(read)], list(range(1, selected + 1)))
+            self.assertEqual(step.review.rule, "path.present_clear")
+            self.assertEqual(call.review.rule, "client.present_clear")
+            self.assertEqual(call.expect.fields["events"], call.review.expect.fields["events"])
+            self.assertEqual(call.request["api"], "mongoc_collection_update_many")
+            for pred, helper, count in ((step.expect, call.expect, changed),
+                                        (step.review.expect, call.review.expect, addressed)):
+                ok = {"ok": 1, "n": selected, "nModified": count}
+                reply = {"matchedCount": selected, "modifiedCount": count, "upsertedCount": 0}
+                check(pred, ok, {})
+                check(helper.fields["reply"], reply, {})
+                other = addressed if count == changed else changed
+                for change in ({"n": selected + 1}, {"nModified": other}, {"writeErrors": []}):
+                    with self.assertRaises(Violation):
+                        check(pred, {**ok, **change}, {})
+                for change in ({"matchedCount": 0}, {"modifiedCount": other}, {"upsertedId": 1}):
+                    with self.assertRaises(Violation):
+                        check(helper.fields["reply"], {**reply, **change}, {})
+        self.assertEqual([d["a"] for d in rows(self.plans["null_many_first"][-1])],
+                         [[None], [None], [], {}, {"n": 1}, None])
+
+    def test_clear_comparisons_only_at_distinguishable_positions(self):
+        changed = {"null_slot", "null_nested", "address_empty", "address_nested", "address_slot"}
+        mixed = {"null_many_" + label for label, _, _ in cases.mixed_nulls()}
+        for plans in (cases.histories(), cases.clients()):
+            probes = [(p.name.removeprefix("driver-").removeprefix("write_path_"), index)
+                      for p in plans for index, step in enumerate(p.steps, 1) if getattr(step, "review", None)]
+            self.assertCountEqual(probes, [(name, 8 if name.startswith("address") else 2)
+                                           for name in changed | mixed])
+        self.assertTrue(cases.present({"a": [{"0": None}]}, "a.0.0"))
+        self.assertFalse(cases.present({"a": [{"0": None}]}, "a.0.0.b"))
+        self.assertFalse(cases.present({"a": [[]]}, "a.0.0"))
+
     def test_ordered_insert_keeps_just_the_successful_prefix(self):
         for name, _, _ in cases.primary_conflicts():
             plan = self.plans["insert_" + name]
