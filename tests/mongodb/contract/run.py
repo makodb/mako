@@ -3,6 +3,7 @@
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, nullcontext
+from dataclasses import replace
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -25,6 +26,7 @@ import reply_observations
 from mongo80 import auth_monitor, auth_retries, external_pipes, member_discovery, range_cases, search_service
 from mongo80 import balanced, balanced_logs, key_vault, lb_programs, oidc, queryable
 from mongo80 import backup_barriers, command_directory, locks, wire_compression, write_path_cases
+from mongo80 import registration_option_pairs
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
 from mongo80 import await_commit, isolation_client, participant_lookup, partition_source, shard_admission
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
@@ -494,6 +496,22 @@ def verify_unfreeze(sent):
         raise Violation("cannot establish early unfreeze during the forced stepdown")
 
 
+def registration_inputs(plan, deployment):
+    """Supply the owned, already registered replica set only to this exact C schedule."""
+    original = next(stable_client.ordinary(registration_option_pairs.paired(driver=True)))
+    if (not same_pattern(plan, original) or deployment.profile != replica.SHARDS
+            or type(deployment.data_port) is not int or not 0 < deployment.data_port < 65536):
+        raise ValueError("expected the private registered shard")
+    address = member_bindings(deployment)[owners.ADDRESS.name]
+    steps = []
+    for step in plan.steps:
+        if step.command == "addShard":
+            cmd = {**step.request["command"], "addShard": address}
+            step = replace(step, request={**step.request, "command": cmd})
+        steps.append(step)
+    return replace(plan, steps=tuple(steps))
+
+
 def execute(target, plans, deployment, report, adapter):
     passed = Counter(report.get("passingWitnesses", {}))
     failures = report["failures"]
@@ -653,8 +671,10 @@ def execute(target, plans, deployment, report, adapter):
                 if type(plan) is descriptions.View:
                     env[descriptions.ADDRESS.name] = f"127.0.0.1:{port}"
                 native = adapter.driver if isinstance(adapter, Adapters) else adapter
+                batch = (registration_inputs(plan, deployment)
+                         if plan.name == "driver-" + registration_option_pairs.REGISTER else plan)
                 observations = (driver.invoke(native, port, plan, trust=deployment.trust) if secure
-                                else driver.observe(native, port, plan))
+                                else driver.observe(native, port, batch))
                 if type(plan) is server_faults.Native:
                     # The adapter completes the batch before any application assertion can fail.
                     # Reuse this private server only after an acknowledged disable.
@@ -1108,7 +1128,7 @@ def deployment_groups(plans):
                 raise ValueError("missing or out-of-order two-shard bootstrap")
             repeated = [p for p in group[1:] if any(getattr(s, "reopen_before", False) or "jumbo.imbalance" in s.rules
                         or s.command in ("setParameter", "setDefaultRWConcern", "setFeatureCompatibilityVersion", "removeShard",
-                                         "movePrimary", "moveCollection", "moveChunk", "moveRange",
+                                         "movePrimary", "moveCollection", "moveChunk", "moveRange", "addShard",
                                          "transitionToDedicatedConfigServer", "clearJumboFlag")
                         for s in p.steps)]
             ordinary = [p for p in group if p not in repeated]

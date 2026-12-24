@@ -1098,6 +1098,9 @@ Use the suite report to tell a failed command from a missing verdict.
 The positions count attempts. A single failed request can belong
 to more than one pair.
 
+Use `--suite registration-option-types` for [shard and database registration](interface.md#shard-registration-and-catalog-changes),
+zone membership, key refinement and chunk merge controls.
+
 Use `--suite recipient-option-types` for [collection transfer and consolidation](interface.md#explicit-collection-recipients).
 Each positive command has a documented five-minute minimum.
 

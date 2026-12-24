@@ -158,6 +158,7 @@ from mongo80 import applied_defaults, default_admission, default_propagation
 from mongo80.stable import histories as stable_histories
 from mongo80 import capped_option_pairs, catalog_option_pairs, diagnostic_option_pairs
 from mongo80 import identity_option_pairs, index_option_pairs, map_option_pairs, option_pairs
+from mongo80 import registration_option_pairs
 from mongo80 import move_option_pairs, range_option_pairs, route_option_pairs, shape_option_pairs
 from mongo80 import recipient_option_pairs, write_boundaries, write_option_pairs
 from mongo80 import capped, configured, database_hash, diagnostics, explain, logging, metadata, profiling, range_size
@@ -196,7 +197,8 @@ OPTION_TYPES = {"read_type_": option_pairs, "write_type_": write_option_pairs,
                 "shape_type_": shape_option_pairs, "capped_type_": capped_option_pairs,
                 "diagnostic_type_": diagnostic_option_pairs, "map_type_": map_option_pairs,
                 "route_type_": route_option_pairs, "range_type_": range_option_pairs,
-                "move_type_": move_option_pairs, "recipient_type_": recipient_option_pairs}
+                "move_type_": move_option_pairs, "recipient_type_": recipient_option_pairs,
+                "registration_type_": registration_option_pairs}
 OBSERVER_SUITES = (auth_retries.SUITE, auth_monitor.SUITE, lb_programs.SUITE)
 
 
@@ -632,6 +634,7 @@ def read_admission_cases():
 @cache
 def cluster_maintenance():
     return (routing_admin.registration(), routing_admin.dedicated(), owners.bootstrap(),
+            registration_option_pairs.register(),
             *shard_admission.histories()[1:],
             migration_fields.destination(), api_exclusions.cluster(), result_cases.occupied(),
             command_aliases.remove(),
@@ -665,6 +668,7 @@ def paired_schedules(layer):
                 *partition_moves.histories(), partition_moves.recovery(),
                 *move_option_pairs.histories(driver=False),
                 *recipient_option_pairs.histories(driver=False),
+                *registration_option_pairs.paired(driver=False),
                 *partition_distribution.histories(),
                 *partition_drain.histories(), partition_drain.recovery(),
                 *partition_pause.histories(), partition_pause.recovery(),
@@ -688,6 +692,7 @@ def paired_schedules(layer):
     regular = [*owners.clients(), *shard_transactions.clients(), *participant_lookup.clients(),
                *move_option_pairs.histories(driver=True),
                *recipient_option_pairs.histories(driver=True),
+               *registration_option_pairs.paired(driver=True),
                collection_move.client(), *shard_quantiles.clients(),
                *partition_batches.clients(), interval_moves.client(), partition_growth.client(),
                partition_atomic.client(), partition_reduce.client(), owner_indexes.client(), index_removal.client()]
@@ -1630,7 +1635,12 @@ def validate(plans, rules, layer="wire"):
             if layer != "wire" or not same_pattern(plan, read_admission_cases().get(plan.name)):
                 raise ValueError("invalid read concern schedule")
         if any(s.command in ("addShard", "removeShard", "transitionToDedicatedConfigServer") for s in plan.steps):
-            if layer != "wire" or plan not in cluster_maintenance():
+            from mongo80.terms import same_pattern
+            if layer == "client":
+                permitted = (next(stable_client.ordinary(registration_option_pairs.paired(driver=True))),)
+            else:
+                permitted = cluster_maintenance() if layer == "wire" else ()
+            if not any(plan.name == case.name and same_pattern(plan, case) for case in permitted):
                 raise ValueError("invalid private cluster maintenance schedule")
         if plan.profile == replica.SECURE and layer == "wire":
             from mongo80.terms import same_pattern

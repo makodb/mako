@@ -23,10 +23,15 @@ def malformed(control, path):
     require(path in SCOPE[control.command], "one interval or membership option")
     if control.command != "split":
         return rejection(WIRE, control.request, path, "option.range_type")
-    bad = rejection(WIRE, control.request, path, "option.split_type")
+    return selector_failure(control, path)
+
+
+def selector_failure(control, path):
+    family = {"split": "split", "mergeChunks": "merge"}[control.command]
+    bad = rejection(WIRE, control.request, path, f"option.{family}_type")
     complete = Contains({**bad.expect.fields, "codeName": Kind.NONEMPTY})
     reject = Contains({"ok": Number(0), "errmsg": Kind.NONEMPTY, "code": IfPresent(Kind.NONNEGATIVE_INT32)})
-    return replace(bad, expect=reject, review=SourceReview("option.split_envelope", complete))
+    return replace(bad, expect=reject, review=SourceReview(f"option.{family}_envelope", complete))
 
 
 def zone_rows(p):
@@ -136,19 +141,22 @@ def join_chunks(step, ns):
 
 
 def error_call(step, profile):
+    family = {"split": "split", "mergeChunks": "merge"}[step.command]
+    require(step.review.rule == f"option.{family}_envelope", "independent error fields")
+    handle = family + "Reply"
     request, event = simple_command(step, profile)
-    issue = Contains({"domain": "server", "code": CommandErrorCode(Ref("splitReply")), "message": Kind.NONEMPTY})
+    issue = Contains({"domain": "server", "code": CommandErrorCode(Ref(handle)), "message": Kind.NONEMPTY})
     expected = Contains({"events": [event], "success": False,
-                         "reply": Bind("splitReply", step.expect), "error": issue})
-    call = Call(("client.monitor", "client.split_type"), step.command, request, expected)
-    return ComparedCall.alongside(call, "client.split_envelope", Contains({"reply": step.review.expect}))
+                         "reply": Bind(handle, step.expect), "error": issue})
+    call = Call(("client.monitor", f"client.{family}_type"), step.command, request, expected)
+    return ComparedCall.alongside(call, f"client.{family}_envelope", Contains({"reply": step.review.expect}))
 
 
-def client(plan):
+def client(plan, rule="client.range_option"):
     ns = next(s.request["shardCollection"] for s in plan.steps if s.command == "shardCollection")
     steps = [join_chunks(s, ns) if "option.partition" in s.rules else s for s in plan.steps]
     plain = replace(plan, steps=tuple(s for s in steps if not s.review))
-    program = monitored(plain, "client.range_option")
+    program = monitored(plain, rule)
     calls = iter(program.steps)
     full = tuple(error_call(s, plan.profile) if s.review else next(calls) for s in steps)
     return replace(program, steps=full)

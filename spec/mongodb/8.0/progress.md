@@ -10535,6 +10535,22 @@ from the original primary. The other collection stayed on its
 original owner in the move controls. All four positive commands
 satisfied the five-minute minimum by the router clock.
 
+**Registration, placement and merge boundaries**
+(`9859d37438dd585c`, 10,558 histories, 4,059 rules, 2,149 documents).
+All 2,747 offline tests passed. The registration selection passed
+254 MongoDB steps in 18 histories and the range rerun passed
+260 in 20. Check five isolated option types and four distinct
+value contrasts. The exact private replica address was supplied
+only to the frozen registration batch. Two retries of identical
+registration left both stored topology timestamps unchanged.
+Compare the collection key in order, all cuts during a rejected
+merge and the retained membership after removal of a single zone.
+
+The original mixed-type merge request lacked a code on both paths.
+Check the full ErrorReply separately for malformed merge bounds
+and all three split selectors. All eight strict comparisons differed.
+The C error mapping and all later observations passed.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -1752,6 +1752,40 @@ Tests do not cover rebalancing after a topology change. Changes of an
 existing field's type, unique shard key refinement and concurrent
 index builds remain outside this model.
 
+### Shard registration and catalog changes
+
+The [catalog histories](mongo80/registration_option_pairs.py) pair
+each valid change with a single binary type substitution and an
+immediate check of the original state. Require a command failure
+and a nonempty message. Check a positive code and the corresponding
+C error code. For a malformed merge bounds array, use the same
+[independent error checks](#zone-and-chunk-option-types) as for a
+malformed split selector. Verify the C error mapping even if the
+separate full error document check fails.
+
+* Repeat [shard registration](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/sharding/addshard_idempotent.js#L12-L37)
+  with the exact name and address of the existing private replica
+  set. Reject a binary name and the
+  [reserved name](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/sharding/addshard2.js#L95-L103)
+  `config`. Require both identical retries to succeed. Verify
+  two entries in the registration list and the stored catalog,
+  with the data shard timestamp later than the original config
+  shard timestamp and both unchanged across all four requests.
+  The exact C program receives the loopback address from the
+  deployed fixture. Its monitoring predicate retains the symbolic
+  replica set address. No reply determines a destination.
+* Preserve the primary and stored rows of an existing database
+  after a malformed or conflicting primary selection and after a
+  repeated selection of the current primary.
+* Begin with two zone names on one shard. Check both names after
+  rejected removal, the remaining name after successful removal
+  and the empty set after removing the other name.
+* With indexes on both field orders, reject a reversed key
+  prefix. Verify the ordered key and original UUID before and
+  after successful refinement. For three explicit cuts, verify
+  that a rejected merge with a misaligned endpoint leaves all
+  four chunks intact. Only the inner cut disappears on success.
+
 ### Explicit collection recipients
 
 The [recipient histories](mongo80/recipient_option_pairs.py) use

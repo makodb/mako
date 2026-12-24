@@ -122,6 +122,21 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "option.merge_envelope": {
+      "kind": "release",
+      "reason": "Separate the shared ErrorReply fields for a malformed bounds array from command rejection and retention of all three original cuts.",
+      "related": [
+        "option.merge_type"
+      ]
+    },
+    "client.merge_envelope": {
+      "kind": "release",
+      "reason": "The C driver defines a mapping for missing error codes. Compare the full server error fields on the very same C result.",
+      "related": [
+        "client.merge_type",
+        "option.merge_envelope"
+      ]
+    },
     "option.split_envelope": {
       "kind": "release",
       "reason": "Compare the release ErrorReply fields independently of selector rejection. The C decoder explicitly describes command failures without a code.",
