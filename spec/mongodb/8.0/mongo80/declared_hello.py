@@ -15,6 +15,7 @@ INTERNAL = {"internalClient": hello_fields.RANGE}
 CASES = {
     "compression": {"compression": []}, "forShell": {"forShell": True},
     "hangUpOnStepDown": {"hangUpOnStepDown": False}, "helloOk": {"helloOk": True},
+    "hostInfo": {"hostInfo": "localhost"},
     "loadBalanced": {"loadBalanced": False}, "saslSupportedMechs": {"saslSupportedMechs": "test.absent"},
     **{key: TOPOLOGY for key in ("topologyVersion", "topologyVersion.processId",
                                 "topologyVersion.counter", "maxAwaitTimeMS")},

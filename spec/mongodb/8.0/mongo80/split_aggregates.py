@@ -103,7 +103,11 @@ def histories():
     for args in router_options():
         yield routed(*args)
     rule = "declaration.split_flags"
-    yield before_last(forwarded("broadcast", {BROADCAST: True, "stmtId": 3}), rule, BROADCAST)
+    broadcast = forwarded("broadcast", {BROADCAST: True, "stmtId": 3})
+    steps = list(broadcast.steps)
+    invalid = {**steps[-1].request, "stmtId": {}}
+    steps.insert(-1, Step((*WIRE, "split.forwarded"), invalid, fail(14)))
+    yield before_last(History(broadcast.name, tuple(steps), broadcast.profile), rule, BROADCAST)
     yield before_last(forwarded("ordinary", {BROADCAST: False, MERGE: False}), rule, ORIGIN, MERGE)
     yield before_last(forwarded("source", {HYBRID: True}), rule, HYBRID)
     yield forwarded("view", {HYBRID: True}, 166, view=True)

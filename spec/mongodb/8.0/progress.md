@@ -10980,6 +10980,16 @@ All 2,895 offline tests passed. All 1,114 MongoDB steps matched in
 catalog-declarations, collation-catalog, storage-statistics, engine-options
 and shard-analysis-command.
 
+**Query dispatch, scan tokens and external formats**
+(`745b309956cde8c1`, 11,477 histories, 4,213 rules, 2,154 documents).
+Check typed host metadata and statement ids. Retain the complete
+natural scan around bad and valid resume positions. Isolate the nested
+shard selector. Require a command error on an unknown storage or file
+format before supplying the private stream to a valid aggregate.
+All 2,896 offline tests and 556 MongoDB steps passed across
+split-aggregates, scan-resume, declaration-hello, declaration-queries
+and external-pipes.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -9877,6 +9877,12 @@ binary. No rejected request can return either cursor shape.
 Use the ordered key range control to open two cursors and drain
 their respective halves.
 
+For a forwarded [broadcast](mongo80/split_aggregates.py), keep the
+predicate, internal concerns and broadcast flag fixed. Send a
+document in place of the integer statement index and require
+TypeMismatch. Use the integer on the successful request and check
+the source record.
+
 The [forwarded commands](mongo80/forwarded_options.py) seed and
 read through the router. Send member requests only on the private
 connection after its handshake. Keep both applicable concern
@@ -10056,9 +10062,11 @@ analysis covers every record.
 Supply an explicit primary read preference only on the wire.
 
 In compute mode reject a malformed source array, collection name,
-stream list or URL without starting a writer. Then read the fixed
+stream list or URL without starting a writer. Unknown storage or
+file types must return BadValue. Then read the fixed
 local BSON stream through both batches. On a two-shard cluster
-reject a malformed passthrough document. Open a targeted stream,
+reject a malformed passthrough document and a numeric shard name
+in a separate request. Open a targeted stream,
 check only the local events and read back the writes to both shards.
 
 #### Storage field types
@@ -10187,7 +10195,7 @@ driver metadata or cursor management could change the request.
 
 The [greeting controls](mongo80/declared_hello.py) issue a typed
 `hello` first. Reject generic binary at one selected position.
-Check the compressor list, shell and negotiation flags, load balancing,
+Check the compressor list, shell, host, negotiation flags, load balancing,
 an absent test user, a topology version and its two fields, and the
 maximum wait. Also check a non-string compressor entry and an int32
 counter in place of the required int64. Use a foreign process identifier

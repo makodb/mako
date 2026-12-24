@@ -5,15 +5,16 @@ from dataclasses import replace
 from . import analysis_command, external_pipes, legacy_fields as legacy
 from . import replica, routing, shard_analysis, shard_streams
 from .declared_catalog import rejected
-from .option_pairs import monitored
-from .terms import History
+from .option_pairs import malformed, monitored
+from .terms import History, Step, fail
 
 
 SUITE = "declaration-queries"
 PREFIX = "typed_query_"
 EXTERNAL = external_pipes.OPTION
+FORMATS = (EXTERNAL + "[].dataSources[].fileType", EXTERNAL + "[].dataSources[].storageType")
 SOURCES = (EXTERNAL, EXTERNAL + "[].collName", EXTERNAL + "[].dataSources",
-           EXTERNAL + "[].dataSources[].url")
+           EXTERNAL + "[].dataSources[].url", *FORMATS)
 PREF = "$readPreference"
 DISTRIBUTION = "readWriteDistribution"
 OPTIONS = "$queryOptions"
@@ -24,7 +25,11 @@ def feeds():
     for path in SOURCES:
         base = external_pipes.paged()
         control, more = base.steps
-        bad = rejected(control, path, "declaration.source_type")
+        if path in FORMATS:
+            bad = Step(("wire.frame", "wire.body", "pipes.invalid"), malformed(control.request, path, "unknown"),
+                       fail(2))
+        else:
+            bad = rejected(control, path, "declaration.source_type")
         name = PREFIX + path.split(".")[-1].lstrip("$_")
         # Only the valid command can open the private, predeclared feed.
         yield History(name, (bad, control, more), external_pipes.PROFILE)
@@ -34,7 +39,10 @@ def targeted():
     base = shard_streams.isolated("collection", routing.SHARD, suffix="_typed")
     steps = list(base.steps)
     i = next(i for i, step in enumerate(steps) if shard_streams.OPTION in step.request)
-    steps.insert(i, rejected(steps[i], shard_streams.OPTION, "declaration.target_type"))
+    control = steps[i]
+    bad = rejected(control, shard_streams.OPTION, "declaration.target_type")
+    selector = malformed(control.request, shard_streams.OPTION + ".shard", 42)
+    steps[i:i] = [bad, Step((*routing.WIRE, "target.invalid"), selector, fail(14))]
     return replace(base, name=PREFIX + "target", steps=tuple(steps))
 
 

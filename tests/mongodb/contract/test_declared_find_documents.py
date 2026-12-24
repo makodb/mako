@@ -62,6 +62,7 @@ class FindDocumentFields(unittest.TestCase):
     def test_start_at_keeps_saved_position_for_control(self):
         for op in ("find", "aggregate"):
             steps = scan_resume.deleted(op, 0).steps
-            bad, control = steps[-5:-3]
-            self.assertEqual(bad.request, {**control.request, scan_resume.START: "string"})
-            self.assertEqual(bad.expect.fields["code"].value, 14)
+            for field, pair in ((scan_resume.AFTER, steps[-7:-5]), (scan_resume.START, steps[-5:-3])):
+                bad, control = pair
+                self.assertEqual(bad.request, {**control.request, field: "string"})
+                self.assertEqual(bad.expect.fields["code"].value, 14)

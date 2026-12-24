@@ -14,7 +14,7 @@ class DeclaredHello(unittest.TestCase):
     def test_wrong_inputs_never_supply_syntax_credit(self):
         plans = list(hello.histories(driver=False))
         totals, commands = ledger.options(plans)
-        self.assertEqual(len(plans), 13)
+        self.assertEqual(len(plans), 14)
         self.assertEqual(totals["syntaxInvalidOccurrences"], 1)
         inputs = {f["path"]: f for f in commands["hello"]["syntax"]["inputs"]}
         self.assertEqual(inputs["saslSupportedMechs"]["occurrences"], 1)
@@ -53,7 +53,7 @@ class DeclaredHello(unittest.TestCase):
 
     def test_client_calls_omit_internal_handshakes(self):
         plans = list(stable_client.ordinary(hello.histories(driver=True)))
-        self.assertEqual(len(plans), 10)
+        self.assertEqual(len(plans), 11)
         for plan in plans:
             for index, step in enumerate(plan.steps):
                 self.assertNotIn("internalClient", step.request["command"])

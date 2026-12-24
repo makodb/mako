@@ -15,7 +15,10 @@ class QueryDeclarations(unittest.TestCase):
         for plan, path in zip(cases.feeds(), cases.SOURCES, strict=True):
             bad, valid, more = plan.steps
             self.assertIs(type(bad), Step)
-            self.assertEqual(list(release_inputs.occurrences(bad.request, path)), [Binary(b"wrong")])
+            value = "unknown" if path in cases.FORMATS else Binary(b"wrong")
+            self.assertEqual(list(release_inputs.occurrences(bad.request, path)), [value])
+            if path in cases.FORMATS:
+                self.assertEqual(bad.expect.fields["code"], Number(2, True))
             self.assertEqual(bad.expect.fields["ok"], Number(0))
             self.assertTrue(same_pattern((valid, more), external_pipes.paged().steps))
             self.assertFalse(cases.independent(plan, 2))
@@ -31,7 +34,9 @@ class QueryDeclarations(unittest.TestCase):
 
     def test_target_and_private_rows(self):
         plan = cases.targeted()
-        bad, control = [step for step in plan.steps if shard_streams.OPTION in step.request]
+        bad, nested, control = [step for step in plan.steps if shard_streams.OPTION in step.request]
+        self.assertEqual(nested.request, {**control.request, shard_streams.OPTION: {"shard": 42}})
+        self.assertEqual(nested.expect.fields["code"], Number(14, True))
         self.assertEqual(bad.request, {**control.request, shard_streams.OPTION: Binary(b"wrong")})
         self.assertIn("target.watch", control.rules)
         self.assertEqual(sum("target.excluded" in s.rules for s in plan.steps), 2)
