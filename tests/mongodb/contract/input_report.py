@@ -19,6 +19,10 @@ def paired(hit):
     return hit["verified"] and any(c["verified"] for c in hit.get("controls", []))
 
 
+def scheduled(hit):
+    return hit["verified"] and any(c["verified"] and c["complete"] for c in hit.get("scheduledControls", []))
+
+
 def summarize(rows):
     counts = Counter()
     for row in rows:
@@ -31,6 +35,10 @@ def summarize(rows):
             counts["allRejectionsPassed"] += all(site["verified"] for site in hits)
             counts["paired"] += any("controls" in site for site in hits)
             counts["passedPair"] += any(map(paired, hits))
+            if any("scheduledControls" in site for site in hits):
+                counts["scheduled"] += 1
+                counts["passedScheduled"] += any(map(scheduled, hits))
+                counts["additionalScheduled"] += any(map(scheduled, hits)) and not any(map(paired, hits))
         if tags := row.get("examples"):
             counts["positiveTags"] += len(tags)
             counts["passedTags"] += sum(s["verified"] for s in tags.values())
@@ -68,6 +76,23 @@ def validate_site(command, site, names, suites, missed):
         index = control["step"]
         require(type(index) is int and index > 0 and index not in seen, "invalid input control")
         check(control)
+        require(set(control) == {"step", "verified"}, "synchronous control has schedule")
+        seen.add(index)
+    for control in site.get("scheduledControls", []):
+        index, submitted = control["step"], control["submitted"]
+        require(set(control) == {"schedule", "complete", "submitted", "step", "verified"}
+                and type(index) is int and type(submitted) is int and site["step"] < submitted <= index
+                and index not in seen, "invalid scheduled control")
+        if control["schedule"] == "feed":
+            require(site["profile"] == "compute" and command == "aggregate" and submitted == index,
+                    "wrong compute control")
+        else:
+            require(control["schedule"] == "overlap" and submitted < index and (
+                command == "reshardCollection" and site["profile"] in ("router", "preset-router")
+                or command == "moveCollection" and site["profile"] == "two-shards"), "wrong concurrent control")
+        check(control)
+        require(control["complete"] is all(name != site["history"] for name, _ in missed),
+                "scheduled history verdict mismatch")
         seen.add(index)
 
 
@@ -101,6 +126,9 @@ def reconcile(evidence, fields, names, suites, missed):
             identity = site["history"], site["step"], site["occurrence"]
             require(identity not in seen, "repeated release input position")
             seen.add(identity)
+            if "scheduledControls" in site or "controls" in site:
+                require(expected == "rejection" and site in row["rejections"]
+                        and all(site.get(k, True) for k in ("controls", "scheduledControls")), "unexpected control")
             validate_site(key[0], site, names, suites, missed)
     require(evidence["totals"] == summarize(rows), "release input totals disagree")
     return evidence
@@ -139,6 +167,24 @@ def markdown(evidence):
         lines.append(f"| `{command}` | " + " | ".join(cells) + " |")
     if not groups:
         lines.append("| All matched | — | — | — |")
+    if totals.get("scheduled"):
+        lines.extend(["", "### Separately scheduled controls", "",
+                      f"Of {totals['scheduled']} paths with a writer or an overlapping operation, "
+                      f"{totals['passedScheduled']} passed in a complete history. "
+                      f"These cover {totals['additionalScheduled']} paths without a passing synchronous pair above.",
+                      "A feed supplies a private stream only to the valid request. "
+                      "An overlapping command starts on a second connection after the rejection "
+                      "and before the intervening reads or writes. Each changes just the named request field. "
+                      "Credit requires every primary step in the history to pass.", "",
+                      "| Command | Path | Schedule | History | Error | Submit | Reply | All passed |",
+                      "|---|---|---|---|---:|---:|---:|---|"])
+        for row in evidence["paths"]:
+            for hit in row.get("rejections", []):
+                for control in hit.get("scheduledControls", []):
+                    passed = "yes" if control["complete"] else "no"
+                    lines.append(f"| `{row['command']}` | `{row['path']}` | {control['schedule']} | "
+                                 f"`{hit['history']}` | {hit['step']} | {control['submitted']} | "
+                                 f"{control['step']} | {passed} |")
     lines.extend(["", "### Other boundaries", ""])
     for row in evidence["paths"]:
         if row["boundary"] == "rejection":

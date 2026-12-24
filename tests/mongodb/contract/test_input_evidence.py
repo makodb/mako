@@ -63,6 +63,57 @@ class InputEvidence(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing or repeated"):
             verify(data)
 
+    def test_only_the_registered_schedule_has_a_special_control(self):
+        def role(history, bad, good, path, expected):
+            classify = input_evidence.special
+            self.assertEqual(classify(history, bad, good, path), expected)
+            self.assertIsNone(classify(history, good, bad, path))
+            self.assertIsNone(classify(history, bad, good, "other"))
+            self.assertIsNone(classify(replace(history, name="other"), bad, good, path))
+            changes = list(history.steps)
+            changes[good - 1] = replace(changes[good - 1], on_member=True)
+            self.assertIsNone(classify(replace(history, steps=tuple(changes)), bad, good, path))
+
+        reference = input_evidence.special_plans()
+        alias = reference["alias_typed_placement_namespace"]
+        role(alias, 4, 9, "shardcollection", "alias")
+        self.assertIsNone(input_evidence.special(alias, 4, 9, "shardCollection"))
+        feed = reference["typed_query_externalDataSources"]
+        role(feed, 1, 2, "$_externalDataSources", "feed")
+        changed = (feed.steps[0], replace(feed.steps[1], feeds=()), feed.steps[2])
+        self.assertIsNone(input_evidence.special(replace(feed, steps=changed), 1, 2, "$_externalDataSources"))
+        move = reference["move_complete_tasks"]
+        bad, *_, good = [i for i, s in enumerate(move.steps, 1) if s.command == "moveCollection"]
+        role(move, bad, good, "oplogBatchApplierTaskCount", "overlap")
+        changed = list(move.steps)
+        changed[good - 1] = replace(changed[good - 1], start_before=1)
+        self.assertIsNone(input_evidence.special(replace(move, steps=tuple(changed)), bad, good,
+                                                 "oplogBatchApplierTaskCount"))
+
+    def test_an_intervening_failure_withholds_concurrent_credit(self):
+        command = "moveCollection"
+        path = "oplogBatchApplierTaskCount"
+        control = {"schedule": "overlap", "submitted": 2, "step": 6, "verified": True, "complete": False}
+        hit = {**self.site, "command": command, "profile": "two-shards", "scheduledControls": [control]}
+        row = {"command": command, "path": path, "boundary": "rejection", "rejections": [hit]}
+        fields = {(command, path): [{"type": "int"}]}
+        def result(missed):
+            evidence = {"paths": [row], "totals": input_report.summarize([row])}
+            return input_report.reconcile(evidence, fields, {"probe"}, {"all"}, missed)
+        missed = {("probe", 3): ("two-shards", "insert")}
+        counts = result(missed)["totals"]
+        self.assertEqual((counts["paired"], counts["scheduled"], counts["passedScheduled"]), (0, 1, 0))
+        self.assertEqual(counts["additionalScheduled"], 0)
+        control["complete"] = True
+        with self.assertRaisesRegex(ValueError, "history verdict"):
+            result(missed)
+        self.assertEqual(result({})["totals"]["additionalScheduled"], 1)
+        for change in ({"submitted": 1}, {"submitted": 6}, {"step": 1}, {"schedule": "feed"},
+                       {"schedule": "other"}, {"complete": 1}, {"verified": False}):
+            hit["scheduledControls"] = [{**control, **change}]
+            with self.assertRaises(ValueError):
+                result({})
+
     def test_bson_tags_need_distinct_occurrences_and_all_must_be_present(self):
         fields = {("*", "comment"): [{"type": "IDLAnyType"}]}
         types = {t: {**self.site, "step": n} for n, t in enumerate(sorted(input_report.TYPES), 1)}

@@ -9846,6 +9846,21 @@ write errors is ineligible. The verifier records the individual
 positions, including controls that failed. A type contrast alone
 cannot isolate changes to server state between requests.
 
+For the release alias `shardcollection`, require the same literal
+first key in both requests and the complete registered schedule.
+The canonical name alone cannot prove an alias contrast.
+
+Keep separate counts for two other [schedules](../../../tests/mongodb/contract/input_evidence.py).
+The compute control supplies a BSON writer only to the valid form.
+During redistribution, a second socket submits the valid request
+after the rejection and before the intervening observations or
+writes. Record both its submission and reply positions. Reject
+substituted histories, endpoints, feed contents or overlap windows.
+The two requests must agree except for the one supplied field,
+including the order of all keys. Require every primary step of
+the history to pass for credit. Neither schedule adds to the
+synchronous pair count.
+
 #### Find documents and scan positions
 
 The release [find declaration](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/query/find_command.idl#L57-L65)
