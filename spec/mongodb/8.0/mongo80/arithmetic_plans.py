@@ -6,7 +6,7 @@ from . import operator_trials, stable_client
 from .aggregate_cases import run
 from .client import Call, ClientHistory
 from .decimal128 import parse
-from .terms import Contains, Kind, Long, OneOf, Step, ok, require, same_pattern
+from .terms import Contains, Elements, Kind, Long, OneOf, SourceReview, Step, ok, require, same_pattern
 from .window_cases import ENGINES
 
 
@@ -14,6 +14,7 @@ PREFIX = "arithmetic_plan_"
 MODE = "internalQueryFrameworkControl"
 WIRE = ("wire.frame", "wire.body")
 FAMILIES = ("round", "directed", "zero")
+SHAPES = ("key", "scan", "group")
 RULES = {"round": "places.signed_edge", "directed": "directed.edge", "zero": "modulus.edge"}
 
 
@@ -48,33 +49,72 @@ def scenarios(family):
     return rows, stages
 
 
-def plain(family, suffix):
+def projected(family, shape):
+    require(shape in SHAPES, "registered projection")
     rows, pipelines = scenarios(family)
+    if shape == "key":
+        return rows, pipelines
+    rows = [{**row, "selector": row["_id"]} for row in rows]
+    results = []
+    for match, projection in pipelines:
+        stage = {"$match": {"selector": match["$match"]["_id"]}}
+        pipeline = [stage, projection]
+        if shape == "group":
+            # Each selector occurs exactly once. No ordering decision
+            # can affect the first value in this singleton group.
+            group = {"_id": "$_id", **{k: {"$first": "$" + k} for k in projection["$project"]}}
+            pipeline.append({"$group": group})
+        results.append(pipeline)
+    return rows, results
+
+
+def plain(family, suffix, shape="key"):
+    rows, pipelines = projected(family, shape)
     plan = run(PREFIX + family + "_" + suffix, rows, pipelines)
     queries = [replace(s, rules=(*s.rules, RULES[family])) for s in plan.steps[1:-1]]
     return replace(plan, steps=(plan.steps[0], *queries, plan.steps[-1]))
 
 
-def explain(step, engine):
+def keyed_plan():
+    """The release tests allow an IDHACK lookup for a non-simple projection."""
+    absent = ("queryPlan", "slotBasedPlan")
+    key = Contains({"stage": "IDHACK"}, absent)
+    nested = Contains({"stage": Kind.NONEMPTY, "inputStage": key}, absent)
+    return ok(queryPlanner=Contains({"optimizedPipeline": True, "winningPlan": OneOf((key, nested))}))
+
+
+def explain(step, engine, shape="key"):
     """The try setting alone cannot certify a slot-based plan."""
     require(engine in ENGINES and step.command == "aggregate", "controlled projection")
     body = dict(step.request)
     db = body.pop("$db")
+    cmd = {"explain": body, "verbosity": "queryPlanner", "$db": db}
+    rules = (*WIRE, {"key": "arithmetic.plan", "scan": "arithmetic.scan", "group": "arithmetic.group"}[shape])
+    if engine == "forceClassicEngine" and shape == "group":
+        stage = Contains({"$group": Contains({"_id": "$_id"})})
+        return Step(rules, cmd, ok(stages=Elements(Kind.DOCUMENT, 1, some=stage)))
     if engine == "forceClassicEngine":
         winner = Contains({"stage": Kind.NONEMPTY}, ("slotBasedPlan", "queryPlan"))
     else:
-        winner = Contains({"queryPlan": Contains({"stage": Kind.NONEMPTY}),
+        stage = "GROUP" if shape == "group" else Kind.NONEMPTY
+        winner = Contains({"queryPlan": Contains({"stage": stage}),
                            "slotBasedPlan": Contains({"stages": Kind.NONEMPTY})})
     planner = Contains({"optimizedPipeline": True, "winningPlan": winner})
-    cmd = {"explain": body, "verbosity": "queryPlanner", "$db": db}
-    return Step((*WIRE, "arithmetic.plan"), cmd, ok(queryPlanner=planner))
+    review = None
+    if engine == "trySbeEngine" and shape == "key":
+        review = SourceReview("arithmetic.keyed", keyed_plan())
+    return Step(rules, cmd, ok(queryPlanner=planner), review=review)
 
 
-def controlled(family, engine):
-    plan = plain(family, engine.lower())
+def suffix(engine, shape):
+    return engine.lower() if shape == "key" else engine.lower() + "_" + shape
+
+
+def controlled(family, engine, shape="key"):
+    plan = plain(family, suffix(engine, shape), shape)
     set_mode = Step((*WIRE, "arithmetic.mode"), {"setParameter": 1, MODE: engine, "$db": "admin"}, ok())
     confirm = Step((*WIRE, "arithmetic.mode"), {"getParameter": 1, MODE: 1, "$db": "admin"}, ok(**{MODE: engine}))
-    pairs = [s for query in plan.steps[1:-1] for s in (explain(query, engine), query)]
+    pairs = [s for query in plan.steps[1:-1] for s in (explain(query, engine, shape), query)]
     return replace(plan, steps=(plan.steps[0], set_mode, confirm, *pairs, plan.steps[-1]))
 
 
@@ -110,15 +150,17 @@ def independent(plan, index):
         return False
     for family in FAMILIES:
         for engine in ENGINES:
-            if plan.name == "aggregate-" + PREFIX + family + "_" + engine.lower():
-                return same_pattern(plan, controlled(family, engine))
+            for shape in SHAPES:
+                if plan.name == "aggregate-" + PREFIX + family + "_" + suffix(engine, shape):
+                    return same_pattern(plan, controlled(family, engine, shape))
     return False
 
 
 def histories():
-    for engine in ENGINES:
-        for family in FAMILIES:
-            yield controlled(family, engine)
+    for shape in SHAPES:
+        for engine in ENGINES:
+            for family in FAMILIES:
+                yield controlled(family, engine, shape)
 
 
 def clients():

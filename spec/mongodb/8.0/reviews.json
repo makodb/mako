@@ -122,6 +122,15 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "arithmetic.keyed": {
+      "kind": "release",
+      "related": [
+        "arithmetic.plan",
+        "arithmetic.scan",
+        "arithmetic.group"
+      ],
+      "reason": "The permissive setting allows fallback. The 8.0.38 lookup tests select IDHACK for a non-simple projection on an exact key. Check for this stage independently of the slot-based eligibility requirement. Separate scans and singleton groups test the same computations."
+    },
     "date.input_year_equivalent": {
       "kind": "interpretation",
       "related": [

@@ -10,6 +10,7 @@ import run
 class ArithmeticPlans(unittest.TestCase):
     def test_each_expression_is_planned_intact(self):
         for plan in a.histories():
+            group = plan.name.endswith("_group")
             insert, change, confirm, *pairs, readback = plan.steps
             self.assertEqual((insert.command, readback.command), ("insert", "find"))
             engine = change.request[a.MODE]
@@ -20,7 +21,16 @@ class ArithmeticPlans(unittest.TestCase):
             for explain, query in zip(pairs[::2], pairs[1::2], strict=True):
                 db = explain.request["$db"]
                 self.assertEqual({**explain.request["explain"], "$db": db}, query.request)
+                if group and engine == a.ENGINES[0]:
+                    check(explain.expect, {"ok": 1., "stages": [{"$group": {"_id": "$_id"}}]}, {})
+                    with self.assertRaises(Violation):
+                        check(explain.expect, {"ok": 1., "stages": [{"$project": {}}]}, {})
+                    continue
                 planner = explain.expect.fields["queryPlanner"]
+                if group:
+                    with self.assertRaises(Violation):
+                        check(planner, {"optimizedPipeline": True, "winningPlan": slot}, {})
+                    winners[0] = {**slot, "queryPlan": {"stage": "GROUP"}}
                 check(planner, {"optimizedPipeline": True, "winningPlan": winners[0]}, {})
                 for plan_doc in ({"optimizedPipeline": True, "winningPlan": winners[1]},
                                  {"optimizedPipeline": False, "winningPlan": winners[0]},
@@ -28,6 +38,37 @@ class ArithmeticPlans(unittest.TestCase):
                                                                           "slotBasedPlan": {"stages": ""}}}):
                     with self.assertRaises(Violation):
                         check(planner, plan_doc, {})
+
+    def test_key_stage_and_alternate_shapes(self):
+        from mongo80.terms import same_pattern
+        for family in a.FAMILIES:
+            key = a.controlled(family, a.ENGINES[1])
+            scan = a.controlled(family, a.ENGINES[1], "scan")
+            group = a.controlled(family, a.ENGINES[1], "group")
+            for i, step in enumerate(key.steps[3:-1:2]):
+                def reply(stage):
+                    return {"ok": 1., "queryPlanner": {"optimizedPipeline": True, "winningPlan": stage}}
+                lookup = {"stage": "PROJECTION_DEFAULT", "inputStage": {"stage": "IDHACK"}}
+                self.assertEqual(step.review.rule, "arithmetic.keyed")
+                check(step.review.expect, reply(lookup), {})
+                for bad in ({"stage": "COLLSCAN"}, {**lookup, "slotBasedPlan": {}}):
+                    with self.assertRaises(Violation):
+                        check(step.review.expect, reply(bad), {})
+                with self.assertRaises(Violation):
+                    check(step.expect, reply(lookup), {})
+                expected = key.steps[4 + i * 2]
+                for h in (scan, group):
+                    self.assertIsNone(h.steps[3 + i * 2].review)
+                    q = h.steps[4 + i * 2]
+                    self.assertEqual(q.request["pipeline"][0]["$match"].keys(), {"selector"})
+                    self.assertEqual(q.request["pipeline"][1], expected.request["pipeline"][1])
+                    if "modulus.zero" in expected.rules:
+                        self.assertTrue(same_pattern(expected.expect, q.expect))
+                    else:
+                        for p in (q, expected):
+                            self.assertEqual(len(p.expect.fields["cursor"].fields["firstBatch"]), 1)
+                        self.assertTrue(same_pattern(q.expect.fields["cursor"].fields["firstBatch"],
+                                                     expected.expect.fields["cursor"].fields["firstBatch"]))
 
     def test_overflow_in_both_directions(self):
         plan = a.plain("round", "test")

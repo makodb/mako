@@ -6870,6 +6870,20 @@ Run the separate C command checks on the default settings. For each
 zero divisor compare the server reply and driver error using a new
 binding. Verify ordered collection contents after each family.
 
+The [key lookup tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/query/idhack.js#L76-L97)
+distinguish a non-simple projection on a single `_id` from an
+express lookup. Check separately for an `IDHACK` node at the
+root or immediately under a projection on the permissive setting.
+Keep the slot plan requirement for that control. Two further
+shapes use an unindexed equality on a second copy of the key.
+The first applies the same projection. The second adds a
+[group stage](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/noPassthroughWithMongod/group_pushdown.js#L474-L478)
+on the original key. Each group has exactly one row, so its
+first member preserves every projected field. Require a separate
+`$group` stage for the classic case. For the slot-based control
+require `GROUP` in the winning query plan and the slot plan.
+The C controls retain the default keyed lookup.
+
 ### Numeric reductions
 
 The [reduction rules](mongo80/reductions.py) use a single array's

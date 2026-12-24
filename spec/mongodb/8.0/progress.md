@@ -11349,6 +11349,20 @@ suites `date-input` gave 57/63 with six Sunday field differences
 and `date-forms` gave 82/84 with both signed ObjectId checks
 matching. Every step received a verdict.
 
+**Arithmetic on indexed keys, scans and singleton groups**
+(`2c6d8fd2af3561ea`, 12,110 histories, 4,333 rules, 2,169 documents).
+All 2,977 offline tests passed. The extended `arithmetic-plans`
+suite gave 855/1,053 steps. All 75 keyed slot plan checks still
+failed and all 75 independent IDHACK checks matched. Both scans
+and singleton groups established the requested classic and
+slot-based plans on all 300 explanations. All five negative
+int32 rounding differences and all four decimal infinity
+differences recurred in each of the seven selections. The twelve
+decimal zero-divisor code differences recurred on the three keyed
+selections and on the forced classic scan and group. Both
+slot-based shapes passed every remainder check. All collection
+readbacks passed. Every step has a verdict.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
