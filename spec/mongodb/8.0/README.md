@@ -26,6 +26,10 @@ passing at `74d9a0ca7`. Compare the recorded digest before applying a
 verdict to a later history. The report lists failures and independent
 public checks separately.
 
+Use `--suite default-propagation` for [replica set defaults](interface.md#global-concern-defaults)
+across elections and restarts. Use `--module test_default_propagation`
+for offline checks of the same revision boundaries.
+
 Use `--suite array-updates` for [nested updates](interface.md#updates-through-arrays).
 It checks raw writes, the C collection APIs, conflict errors, images and
 readback. Use `--module test_filtered_arrays` for a focused offline check.

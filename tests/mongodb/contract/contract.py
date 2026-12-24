@@ -154,7 +154,7 @@ from mongo80.bulk_client import histories as bulk_client_histories
 from mongo80.aggregate_cases import histories as aggregate_histories
 from mongo80.atomic_client import histories as atomic_client_histories
 from mongo80 import api_continuations, api_exclusions, read_admission, result_cases
-from mongo80 import applied_defaults
+from mongo80 import applied_defaults, default_propagation
 from mongo80.stable import histories as stable_histories
 from mongo80 import capped, configured, database_hash, diagnostics, explain, logging, metadata, profiling, range_size
 from mongo80 import backup_barriers, command_directory
@@ -595,7 +595,7 @@ def router_recoveries():
 @cache
 def replica_restarts():
     return (query_settings.recovery(), oplog.recovery(), oplog.recovery(flush=True), *oplog.orderly(),
-            cluster_parameters.recovery(), session_store.synced(True), owners.recovery(),
+            cluster_parameters.recovery(), default_propagation.recovery(), session_store.synced(True), owners.recovery(),
             *dedicated_load.recovery(), *dedicated_ranges.recovery(), *dedicated_auto.recovery(),
             *dedicated.recovery(), dedicated_writes.recovery(), *jumbo.recovery(),
             *shard_transactions.recovery(), *interrupted_commits(),
@@ -1583,7 +1583,7 @@ def validate(plans, rules, layer="wire"):
             if not any(p.name == plan.name and same_pattern(p, plan) for p in schedules):
                 raise ValueError("invalid private node administration schedule")
         if plan.profile == replica.VOTERS:
-            allowed = (*voters.wire(), *live_quorum.histories(), index_progress.history(),
+            allowed = (*voters.wire(), default_propagation.propagation(), *live_quorum.histories(), index_progress.history(),
                        replica_options.exercise(), replica_options.quorum(),
                        *(p for m in VOTER_CONTROLS for p in voter_cases(m))) if layer == "wire" else (
                 *stable_client.ordinary([voters.client()]), *pooled_clients(replica.VOTERS))
@@ -1828,7 +1828,7 @@ def validate(plans, rules, layer="wire"):
                             raise ValueError(f"invalid TTL removal wait in {plan.name}")
                     elif plan.profile == replica.VOTERS:
                         if not wait or not {"voter.visible", "voter.successor", "voter.rejoin",
-                                            "voter.maintenance_state", "voter.sync_status",
+                                            "voter.maintenance_state", "voter.sync_status", default_propagation.WAIT,
                                             "quorum.observe", "catchup.metrics", "sync.complete",
                                             "recover.local", "region.advertise", "chain.source",
                                             "chain.advertise", "await.advanced", "split.health"}.intersection(step.rules):
@@ -2295,6 +2295,8 @@ def _suites():
     rs.append(create_quorum)
     global_defaults = list(defaults.histories())
     rs.extend(global_defaults)
+    default_restart = default_propagation.recovery()
+    rs.append(default_restart)
     members = list(topology.histories())
     forced = forced_stepdown.histories()
     rs.extend(members)
@@ -2369,7 +2371,8 @@ def _suites():
     access_setup = [replica.secure_bootstrap()]
     plans.extend(access_setup)
     plans.extend(store_wire)
-    voter_wire = voters.wire()
+    propagated = default_propagation.propagation()
+    voter_wire = [*voters.wire(), propagated]
     plans.extend(voter_wire)
     plans.extend(forced)
     replica_options_wire = [replica_options.exercise(), replica_options.quorum(), replica_options.compact()]
@@ -3408,6 +3411,7 @@ def _suites():
             "cluster-parameters": [*parameter_local, *parameters, parameter_restart, *parameter_clients],
             "read-limits": deadlines + limit_clients,
             "defaults": global_defaults + default_clients,
+            default_propagation.SUITE: [default_restart, propagated],
             "topology": members + topology_clients,
             forced_stepdown.SUITE: forced,
             "oplog": log_admin + log_clients + log_restarts,

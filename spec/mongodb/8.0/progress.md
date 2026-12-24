@@ -9936,6 +9936,26 @@ alongside the step, 350 had only the primary step pass, four matched only
 the independent clause and four matched neither. Eight index tests
 passed on the host and in the container.
 
+**Replicated settings and persistence**
+
+Added a controlled election and a separate two-restart experiment
+for [global defaults](interface.md#global-concern-defaults).
+Only the complete preceding revision may appear in a follower wait.
+A separate read after convergence cannot fall back. The original
+primary and the other secondary must both reject later changes.
+A flush precedes each restart. Omitted and explicit concerns have
+different effects on acknowledged inserts after recovery.
+
+The first offline run caught missing command-line registration and
+a mismatch in the expected voter selection. Fixed both before any
+live verdict. Two hash seeds reproduced `cca3d0dd80588021`, with
+9,406 histories, 3,803 rules and 2,115 source documents. All 2,542
+offline checks passed. The propagation suite passed 97/97 steps,
+the earlier defaults suite 72/72, and the overlapping voter suite
+291/291. The manual omission prediction failed on all six initial
+three-member reads and on the five single-member checks. The voter
+suite repeats those same six comparisons.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

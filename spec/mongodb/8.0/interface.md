@@ -2549,7 +2549,35 @@ provenance, then verify the successful insertion by reading the data.
 The C simple command returns settings on `admin`. The
 [direct OP_MSG connection](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-selection/server-selection.md#L794-L810)
 to a replica member uses `primaryPreferred` for these generic calls.
-Multi-member propagation, read isolation and restarts remain open.
+
+The [replication model](mongo80/default_propagation.py) binds the
+logical timestamp and modification date at each successful setter.
+The next timestamp must increase. Use equality to identify the
+modification date of a revision. Neither date is a recency test.
+Local refresh dates belong to individual members and may differ.
+
+On [three data-bearing voters](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/replsets/read_write_concern_defaults_propagation.js#L6-L19),
+change both defaults twice, with an explicit majority acknowledgment
+for the setter. A majority does not imply all three copies are current.
+For each secondary, permit a complete previous revision while waiting
+for the new one. Check the values, sources, cache marker, timestamp and
+modification date together. Reject mixtures and command errors immediately.
+Use the [two-minute test window](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/libs/read_write_concern_defaults_propagation_common.js#L81-L125)
+per observation. This bounds only the experiment. Read through the cache first on one secondary and through
+disk first on the other. Reject secondary setters. Repeat all six reads
+without a stale alternative. Step down the primary under the controlled
+[election schedule](mongo80/voters.py), check the same revision on
+all members, then publish a third revision from the new primary.
+
+For [startup](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/noPassthrough/read_write_concern_defaults_startup.js#L12-L36),
+flush a single primary before stopping it. Re-elect it on the same
+files. Read the cache before the disk getter, retaining only the
+two update values across the restart. Check the inherited and explicit
+write concerns with actual inserts. Change both settings, reject an
+attempt to clear the write default, then repeat the flush, restart
+and readback with the second revision. No startup fault is injected.
+Read isolation during replication lag and cross-router refresh remain
+separate questions.
 
 ## Role administration
 

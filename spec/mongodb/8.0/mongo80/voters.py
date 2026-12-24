@@ -148,6 +148,22 @@ def abort_idle():
     return History("voter_idle", tuple(steps), replica.VOTERS)
 
 
+def elect_right():
+    """Keep the original slot names and transfer leadership to right."""
+    steps = [
+        MemberStep((*WIRE, "voter.freeze"), {"replSetFreeze": 180, "$db": "admin"}, ok(), via="left"),
+        MemberStep((*WIRE, "voter.step_down"),
+                   {"replSetStepDown": 120, "secondaryCatchUpPeriodSecs": 5, "force": False, "$db": "admin"},
+                   ok()),
+    ]
+    for member in ("right", "primary", "left"):
+        h = hello(member, "right")
+        steps.append(replace(h, rules=(*h.rules, "voter.successor"), pending=ok(isWritablePrimary=False)))
+    steps.extend(status(member, "right") for member in ROLES)
+    steps.append(MemberStep((*WIRE, "voter.release"), {"replSetFreeze": 0, "$db": "admin"}, ok(), via="left"))
+    return steps
+
+
 def handoff():
     # All slot names refer to the original election, including after
     # stepdown. The old primary and left are temporarily ineligible.
@@ -161,18 +177,8 @@ def handoff():
         steps.append(MemberStep((*WIRE, "voter.period"), request, fail(code),
                                 invalid_type="secondaryCatchUpPeriodSecs" if code == 14 else None))
         steps.append(hello("primary"))
-    steps += [
-        MemberStep((*WIRE, "voter.freeze_admin"), {"replSetFreeze": 180, "$db": DB}, fail(), via="left"),
-        MemberStep((*WIRE, "voter.freeze"), {"replSetFreeze": 180, "$db": "admin"}, ok(), via="left"),
-        MemberStep((*WIRE, "voter.step_down"),
-                   {"replSetStepDown": 120, "secondaryCatchUpPeriodSecs": 5, "force": False, "$db": "admin"},
-                   ok()),
-    ]
-    for member in ("right", "primary", "left"):
-        h = hello(member, "right")
-        steps.append(replace(h, rules=(*h.rules, "voter.successor"), pending=ok(isWritablePrimary=False)))
-    steps.extend(status(member, "right") for member in ROLES)
-    steps.append(MemberStep((*WIRE, "voter.release"), {"replSetFreeze": 0, "$db": "admin"}, ok(), via="left"))
+    steps.append(MemberStep((*WIRE, "voter.freeze_admin"), {"replSetFreeze": 180, "$db": DB}, fail(), via="left"))
+    steps.extend(elect_right())
     steps.append(write(second, via="right", collection=coll))
     for member in ("right", "primary", "left"):
         previous = None if member == "right" else first

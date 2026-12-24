@@ -729,7 +729,7 @@
     },
     "defaults.omission": {
       "kind": "release",
-      "reason": "The release checks the effective getter response separately from the persisted defaults. Require implicit local and majority values for this one-voter set. Preserve the omission prediction on the same getter replies.",
+      "reason": "The release checks the effective getter response separately from the persisted defaults. Require implicit local and majority values in these all-data voting sets. Preserve the omission prediction on the same getter replies.",
       "related": [
         "defaults.effective",
         "defaults.initial"

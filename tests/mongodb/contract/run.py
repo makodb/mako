@@ -932,7 +932,7 @@ def deployment_groups(plans):
             if group[0].name != replica.VOTER_INIT:
                 raise ValueError("missing or out-of-order voting group setup")
             first, *cases = group
-            isolated = {"replSetStepDown", "replSetMaintenance", "replSetSyncFrom"}
+            isolated = {"replSetStepDown", "replSetMaintenance", "replSetSyncFrom", "setDefaultRWConcern"}
             shared = [p for p in cases if not any(s.command in isolated or getattr(s, "member_event", "")
                                                    for s in p.steps)]
             if shared or not cases:
