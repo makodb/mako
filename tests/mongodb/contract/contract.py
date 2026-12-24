@@ -158,7 +158,7 @@ from mongo80 import applied_defaults, default_admission, default_propagation
 from mongo80.stable import histories as stable_histories
 from mongo80 import capped_option_pairs, catalog_option_pairs, diagnostic_option_pairs
 from mongo80 import identity_option_pairs, index_option_pairs, map_option_pairs, option_pairs
-from mongo80 import registration_option_pairs
+from mongo80 import admin_option_pairs, registration_option_pairs
 from mongo80 import move_option_pairs, range_option_pairs, route_option_pairs, shape_option_pairs
 from mongo80 import recipient_option_pairs, write_boundaries, write_option_pairs
 from mongo80 import capped, configured, database_hash, diagnostics, explain, logging, metadata, profiling, range_size
@@ -198,7 +198,8 @@ OPTION_TYPES = {"read_type_": option_pairs, "write_type_": write_option_pairs,
                 "diagnostic_type_": diagnostic_option_pairs, "map_type_": map_option_pairs,
                 "route_type_": route_option_pairs, "range_type_": range_option_pairs,
                 "move_type_": move_option_pairs, "recipient_type_": recipient_option_pairs,
-                "registration_type_": registration_option_pairs, search_option_pairs.PREFIX: search_option_pairs}
+                "registration_type_": registration_option_pairs, search_option_pairs.PREFIX: search_option_pairs,
+                admin_option_pairs.PREFIX: admin_option_pairs}
 OBSERVER_SUITES = (auth_retries.SUITE, auth_monitor.SUITE, lb_programs.SUITE)
 
 
@@ -1615,8 +1616,11 @@ def validate(plans, rules, layer="wire"):
         if any(s.command in (node_admin.FCV, node_admin.DROP) for s in plan.steps):
             schedules = ((*node_admin.histories(), *version_phases.histories(), operational_options.maintenance())
                          if layer == "wire" else node_admin.clients())
+            extra = admin_option_pairs.history(admin_option_pairs.connections, driver=layer == "client")
+            if layer == "client":
+                extra, = stable_client.ordinary([extra])
             from mongo80.terms import same_pattern
-            if not any(p.name == plan.name and same_pattern(p, plan) for p in schedules):
+            if not any(p.name == plan.name and same_pattern(p, plan) for p in (*schedules, extra)):
                 raise ValueError("invalid private node administration schedule")
         if plan.profile == replica.VOTERS:
             allowed = (*voters.wire(), default_propagation.propagation(), *live_quorum.histories(), index_progress.history(),

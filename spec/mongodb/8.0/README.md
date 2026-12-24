@@ -1102,6 +1102,9 @@ Use the suite report to tell a failed command from a missing verdict.
 The positions count attempts. A single failed request can belong
 to more than one pair.
 
+Use `--suite admin-option-types` for [administrative options](interface.md#administrative-option-controls)
+on fresh single members, including a real replica configuration change.
+
 Use `--suite search-option-types` to check [local Search fields and forwarding](interface.md#search-option-validation-and-forwarding)
 across create, update and drop on a private scripted service.
 

@@ -916,6 +916,19 @@ def live_search_constraint(binary, port, plan, bindings):
 CAPPED_CURSORS = ("driver-capped_type_getMore_", "driver-capped_type_killCursors_")
 
 
+ADMIN_CONFIGS = ("driver-admin_type_config", "driver-admin_type_config_force")
+
+
+def live_admin_config(binary, port, plan, bindings):
+    """Only the registered one-voter tag changes use a live config version."""
+    from mongo80 import admin_option_pairs as admin, stable_client
+    from mongo80.terms import same_pattern
+    expected = stable_client.ordinary([admin.history(f, driver=True) for f in (admin.config, admin.config_force)])
+    if not any(same_pattern(plan, p) for p in expected):
+        raise ValueError("expected the single-voter configuration control")
+    return _bound_calls(binary, port, plan, bindings)
+
+
 def live_capped_cursor(binary, port, plan, bindings):
     """Use the live ID from the first batch, on the same client as the opening call."""
     from mongo80 import capped_option_pairs, stable_client

@@ -1752,6 +1752,46 @@ Tests do not cover rebalancing after a topology change. Changes of an
 existing field's type, unique shard key refinement and concurrent
 index builds remain outside this model.
 
+### Administrative option controls
+
+The [administrative cases](mongo80/admin_option_pairs.py) check
+fourteen manual paths in eight commands. Require a positive command
+code and a message for a single binary substitution. Repeat the
+control through the C database command and compare the monitored
+arguments. On a directly connected replica member this includes
+the primary-preferred read preference. On a standalone it is absent.
+
+* Look up a private note by its unique message before and after
+  rejecting a malformed payload. After the accepted request require
+  a single no-op entry with the original nested data and timestamps.
+* Seed a 1.5 hour minimum retention period on the disposable replica.
+  Check capacity and retention after each rejected resize, including
+  989 MiB and negative hours. Check 1,024 MiB in bytes and scaled
+  units after success, together with 2.5 hours of retention.
+* After a majority write check the configuration with and without
+  commitment status. Reject invalid configuration options without
+  changing the version, host or tags. Use the bound version plus
+  one for a non-forced tag change. Check another majority write,
+  commitment, member status and application data. Use a separate
+  replica for the force test. Both requests there have the same
+  original version plus one and the same tags. Check the initial
+  version after rejection and the increment after the valid change.
+  Only these registered C batches may use a returned version for
+  reconfiguration. No later result changes either request.
+* Start with two explicit defaults. Preserve both update timestamps
+  and both values across five rejections. Set majority defaults,
+  read them back from storage and cache and check an ordinary write.
+* Exercise the write barrier on its own replica. Reject malformed
+  options and an unknown reason. Reject a conflicting reason while
+  enabled, permit reads, then disable with the original reason and
+  check another write. The authenticated writer cases separately
+  test enforcement.
+* Use private standalones for a single compaction pass and for
+  dropping outgoing connections. The release sets a one MiB minimum
+  for the compaction target. Check the retained data and indexes.
+  Target only the loopback name in the connection list and verify
+  the same server version after each attempt.
+
 ### Search option validation and forwarding
 
 The [five request histories](mongo80/search_option_pairs.py) use

@@ -26,7 +26,7 @@ import reply_observations
 from mongo80 import auth_monitor, auth_retries, external_pipes, member_discovery, range_cases, search_service
 from mongo80 import balanced, balanced_logs, key_vault, lb_programs, oidc, queryable
 from mongo80 import backup_barriers, command_directory, locks, wire_compression, write_path_cases
-from mongo80 import registration_option_pairs
+from mongo80 import admin_option_pairs, registration_option_pairs
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
 from mongo80 import await_commit, isolation_client, participant_lookup, partition_source, shard_admission
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
@@ -590,12 +590,15 @@ def execute(target, plans, deployment, report, adapter):
                         check_public_result(plan, index, step, advance(), env, report, passed)
                         report["passedSteps"] += 1
             elif type(plan) is ClientHistory and (plan.profile == search_service.PROFILE
+                                                  or plan.name in driver.ADMIN_CONFIGS
                                                   or plan.name.startswith(driver.CAPPED_CURSORS)
                                                   or plan.name.startswith("driver-constraint_pipeline_changeStream")):
                 native = adapter.driver if isinstance(adapter, Adapters) else adapter
                 search = plan.profile == search_service.PROFILE
                 if search:
                     open_calls = driver.live_search_constraint
+                elif plan.name in driver.ADMIN_CONFIGS:
+                    open_calls = driver.live_admin_config
                 elif plan.name.startswith(driver.CAPPED_CURSORS):
                     open_calls = driver.live_capped_cursor
                 else:

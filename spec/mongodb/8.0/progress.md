@@ -10563,6 +10563,22 @@ selectors are exercised. The option audit separates these cases under
 type rejection or hosted validation. The published test chooses
 code 207 solely to test propagation.
 
+**Administrative option controls**
+(`137ad9a6a6859f37`, 10,584 histories, 4,067 rules, 2,149 documents).
+Both hash seeds agreed. All 2,754 offline tests passed. The focused
+MongoDB run matched 224 of 232 steps across 28 histories with no
+unchecked steps. The first run had left 14 steps untested when an
+unexpected configuration change invalidated their initial state.
+A separate voter for each force case now preserves the other
+administrative checks. In both transports the binary force option
+was accepted and the version advanced by more than one. The next
+request using the original version plus one therefore failed. The
+two command verdicts and both version reads disagreed in each
+transport. The strict type and version requirements stay open.
+The ordinary version change, maximum time, commitment, resize,
+default concerns, oplog, write barrier, background compaction and
+connection checks passed.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
