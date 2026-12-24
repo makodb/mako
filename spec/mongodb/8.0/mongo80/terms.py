@@ -670,7 +670,7 @@ class LastField:
 @dataclass(frozen=True)
 class OneOf:
     """Exactly one of the complete alternatives must match."""
-    choices: tuple[Contains | dict | Ref, ...]
+    choices: tuple[Contains | dict | Ref | str, ...]
     agreement: str | None = None
 
 

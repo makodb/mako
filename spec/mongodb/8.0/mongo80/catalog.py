@@ -276,7 +276,7 @@ class Catalog:
             if "collation" in cmd:
                 require(len(cmd) == 2, "isolated collation option")
                 self.default_collation = deepcopy(collation.validate(cmd["collation"]))
-                require(self.default_collation["locale"] == "fr", "French collection default")
+                require("strength" in self.default_collation, "word comparison collection default")
                 rules.add("collation.collection")
             elif "changeStreamPreAndPostImages" in cmd:
                 self.capture(cmd, rules)

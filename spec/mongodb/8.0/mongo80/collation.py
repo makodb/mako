@@ -1,15 +1,15 @@
 """Finite string equivalence classes and numeric ordering from the 8.0 manual."""
 
 from .predicate import equals, predicate
-from .terms import require
+from .terms import OneOf, require
 
 
 def validate(spec):
     require(type(spec) is dict and type(spec.get("locale")) is str, "collation locale")
     if spec["locale"] == "simple":
         require(len(spec) == 1, "simple collation only")
-    elif spec["locale"] == "fr":
-        require(not spec.keys() - {"locale", "strength", "caseLevel"}, "French equality options")
+    elif spec["locale"] == "fr" or spec["locale"] == "en_US" and "strength" in spec:
+        require(not spec.keys() - {"locale", "strength", "caseLevel"}, "strength and case level only")
         require(type(spec.get("strength")) is int and spec["strength"] in (1, 2, 3), "strength 1 to 3")
         require(type(spec.get("caseLevel", False)) is bool, "boolean case level")
     else:
@@ -30,21 +30,43 @@ def operation(options, default, rules):
     return default
 
 
+def word_key(text, mode):
+    """Equality only. These folded words do not encode a general sort order."""
+    require("strength" in mode and mode["locale"] in ("fr", "en_US"), "word equality only")
+    accents = "éÉ" if mode["locale"] == "fr" else ""
+    require(text and all("A" <= ch <= "Z" or "a" <= ch <= "z" or ch in accents for ch in text),
+            "finite accent alphabet")
+    if mode["strength"] == 1:
+        text = text.replace("é", "e").replace("É", "E")
+    if mode["strength"] < 3 and not mode.get("caseLevel", False):
+        text = text.lower()
+    return text
+
+
 def equivalent(left, right, mode):
     if not mode or mode["locale"] == "simple" or type(left) is not str or type(right) is not str:
         return equals(left, right)
-    require(mode["locale"] == "fr", "French equality only")
+    return word_key(left, mode) == word_key(right, mode)
 
-    def key(text):
-        # The worked example uses ASCII words plus precomposed e-acute.
-        require(text and all("A" <= ch <= "Z" or "a" <= ch <= "z" or ch in "éÉ" for ch in text),
-                "finite accent alphabet")
-        if mode["strength"] == 1:
-            text = text.replace("é", "e").replace("É", "E")
-        if mode["strength"] < 3 and not mode.get("caseLevel", False):
-            text = text.lower()
-        return text
-    return key(left) == key(right)
+
+def word_rules(mode, rules):
+    require("strength" in mode, "word equality profile")
+    rules.add("collation.strength" if mode["locale"] == "fr" else "collation.english")
+    if mode.get("caseLevel"):
+        rules.add("collation.case")
+
+
+def representatives(items, mode, rules):
+    """One observed value per disjoint class, in no specified order."""
+    if not mode or mode["locale"] == "simple" or not any(type(v) is str for v in items):
+        return list(dict.fromkeys(items))
+    word_rules(mode, rules)
+    rules.add("collation.distinct")
+    groups = {}
+    for value in dict.fromkeys(items):
+        key = word_key(value, mode) if type(value) is str else value
+        groups.setdefault(key, []).append(value)
+    return [values[0] if len(values) == 1 else OneOf(tuple(values)) for values in groups.values()]
 
 
 def matcher(selector, rules, mode, *, expression=None):
@@ -54,10 +76,7 @@ def matcher(selector, rules, mode, *, expression=None):
             and "." not in field and type(arg) in (str, int) for field, arg in selector.items()),
             "direct equality on scalar fields")
     if selector:
-        require(mode["locale"] == "fr", "French equality profile")
-        rules.add("collation.strength")
-        if mode.get("caseLevel"):
-            rules.add("collation.case")
+        word_rules(mode, rules)
     for arg in selector.values():
         equivalent(arg, arg, mode)
 
@@ -68,6 +87,7 @@ def matcher(selector, rules, mode, *, expression=None):
 
 
 def sort_key(text, mode):
-    require(mode and mode["locale"] == "en_US" and type(text) is str and 0 < len(text) < 10
+    require(mode and mode["locale"] == "en_US" and "numericOrdering" in mode
+            and type(text) is str and 0 < len(text) < 10
             and text.isascii() and text.isdigit() and str(int(text)) == text, "short decimal digit string")
     return int(text) if mode["numericOrdering"] else text

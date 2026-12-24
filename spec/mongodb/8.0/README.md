@@ -34,6 +34,11 @@ for offline checks of the same revision boundaries. The
 checks two-router refresh, config and data shard addressing and
 the raw and C driver rejection cases.
 
+Use `--suite collation` for [string comparison](interface.md#collation),
+including the raw and C `distinct` cases. The
+`test_collated_sets` module checks the allowed representative of
+each class before and after index construction.
+
 Use `--suite array-updates` for [nested updates](interface.md#updates-through-arrays).
 It checks raw writes, the C collection APIs, conflict errors, images and
 readback. Use `--module test_filtered_arrays` for a focused offline check.

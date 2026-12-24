@@ -44,12 +44,11 @@ def distinct(rows, key, mode, rules):
     if any(type(v) is list for group in values for v in group) or any(p.isdecimal() for p in parts):
         rules.add("read.distinct_array")
     items = [v for group in values for v in members(group)]
-    require(not mode or all(type(v) is int for v in items), "collated distinct projects integer keys")
     if None in items:
         require(len(parts) == 1, "nullable top-level distinct field")
         rules.add("read.distinct_missing")
     require(all(v is None or type(v) in (str, int) for v in items), "scalar distinct values")
-    return list(dict.fromkeys(items))
+    return collation.representatives(items, mode, rules)
 
 
 def order(rows, spec, rules, mode=None, *, allow_unique=False):
@@ -69,7 +68,7 @@ def order(rows, spec, rules, mode=None, *, allow_unique=False):
     for key, direction in reversed(spec.items()):
         simple(key)
         require(type(direction) is int and direction in (-1, 1), "unsupported direction")
-        if mode and mode["locale"] == "en_US" and key != "_id":
+        if mode and "numericOrdering" in mode and key != "_id":
             rules.add("collation.numeric")
             ranked = [(row, (collation.sort_key(row.get(key), mode), *suffix)) for row, suffix in ranked]
         else:

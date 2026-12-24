@@ -9985,6 +9985,20 @@ passed. The [index](validation/findings.md) accounts for all
 failures in 37 topics. Reproduced both output formats under two
 hash seeds and checked all 356 links against that commit.
 
+**Collated distinct values**
+
+The [comparison classes](interface.md#collation) permit only a
+spelling that survived the filter. Require one value per class in
+any order. Check explicit, inherited and simple comparisons before
+and after index construction. Include a missing collection, arrays,
+duplicates, missing fields, null, mixed types and accent differences.
+The C command uses a separate options document.
+
+At `c2e40b485b24b63d`, two hash seeds reproduced 9,422 histories
+with 3,817 rules and 2,116 documents. All 2,554 offline tests passed.
+The collation suite passed 342/342 MongoDB steps, including the
+266 added raw and C positions.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

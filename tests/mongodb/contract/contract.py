@@ -160,7 +160,7 @@ from mongo80 import capped, configured, database_hash, diagnostics, explain, log
 from mongo80 import backup_barriers, command_directory
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
 from mongo80 import bulk as bulk_model, bulk_client, bulk_failures, bulk_handles, collection_bulk
-from mongo80 import collation_cases, merge_cases, output, output_client
+from mongo80 import collated_sets, collation_cases, merge_cases, output, output_client
 from mongo80 import catalog_client, catalog_options, crud_cases, facet_cases, index_cases as index_conditions
 from mongo80 import array_cases, bucket_cases, join_cases, numeric_cases, object_cases, view_cases, window_cases
 from mongo80 import builtin_roles, cursor_roles
@@ -2349,7 +2349,7 @@ def _suites():
     crud_wire = list(crud_cases.histories())
     dated = list(date_cases.histories())
     crud_wire.extend(dated)
-    collated = list(collation_cases.histories())
+    collated = [*collation_cases.histories(), *collated_sets.histories()]
     collation_reopen = collation_cases.recovery()
     catalog.extend(collated)
     plans = histories() + find_wire + catalog + bulk + aggregate + stable + concern + diagnostic + rs + runtime
@@ -3054,7 +3054,7 @@ def _suites():
     clients.extend(find_clients)
     write_path_clients = list(stable_client.ordinary(write_path_cases.clients()))
     clients.extend(write_path_clients)
-    collated_clients = list(stable_client.ordinary(collation_cases.clients()))
+    collated_clients = list(stable_client.ordinary((*collation_cases.clients(), *collated_sets.clients())))
     clients.extend(collated_clients)
     bulk_option_calls = list(stable_client.ordinary(bulk_client.option_histories()))
     clients.extend(bulk_option_calls)

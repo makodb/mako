@@ -8565,9 +8565,30 @@ retains both. Case level restores case distinctions at the first two
 strengths. The [examples](mongo80/collation_cases.py) include the
 manual's restaurant query and a nonmatching control. Numeric ordering
 uses short unsigned decimal strings without leading zeros for `en_US`.
-Require a unique final sort field. Other locales, normalization, general
-ICU ordering, numeric substrings, date comparisons, string representatives
-in distinct and collated expression evaluation remain open.
+Require a unique final sort field. For English words use the ASCII
+letters alone. Primary and secondary strength without case level
+ignore case. Tertiary strength or a requested case level preserves
+it. Other locales, normalization, general ICU ordering, numeric
+substrings, date comparisons and collated expression evaluation
+remain open.
+
+For [distinct values](https://www.mongodb.com/docs/v8.0/reference/command/distinct/),
+let *C* be the explicit comparison, or the collection default,
+or simple binary equality. Apply the predicate under *C* first.
+Collect scalar path values from matching documents only. Expand
+immediate array elements and skip missing fields. Retain an explicit
+null. Partition the values by *C*, keeping separate sets for strings,
+integers and null. For every nonempty class require exactly one
+returned member that occurred in that class. Do not order the result
+or choose an arbitrary winner in advance. A spelling missing from
+the selected rows fails even when its comparison key is present.
+
+The [histories](mongo80/collated_sets.py) apply this rule before
+and after index construction. They cover the [8.0 English cases](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/collation.js#L504-L552)
+and French accent and case differences. For the [C driver](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/unified/operation.c#L1936-L1976),
+put a requested collation in `opts` of
+`mongoc_collection_read_command_with_opts`. Require the same document
+on the started command and its absence for an inherited comparison.
 
 Observe operation placement in [the driver contract](https://specifications.readthedocs.io/en/latest/collation/collation/).
 Require a comparison document on the corresponding individual statement
