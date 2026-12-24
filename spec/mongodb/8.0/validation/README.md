@@ -466,6 +466,57 @@ specific postconditions. The 91 remaining calls required URI handles
 that had not been constructed. All 54 program failures remained.
 Keep these results separate when reproducing the archive.
 
+## Role membership and outstanding comparisons
+
+The [reference report](membership.json) covers
+`ddb8946b9a081df48bd4a31c0a6c195235f032ca`, contract
+`ffd4c209193a0728`, with 9,202 distinct histories. Each MongoDB
+selection passed the 2,522 offline tests. The [comparison index](findings.md)
+links every failure topic and independent prediction to the frozen
+clauses and source decisions. The later bitwise, propagation and
+routing histories have separate focused results.
+
+| Selection | Histories or programs passed | MongoDB steps passed |
+|---|---:|---:|
+| Main | 8,251 / 8,338 | 76,717 / 76,809 |
+| 25 supplemental | 1,220 / 1,225 | 12,697 / 12,702 |
+| 30 private C | 626 / 680 | — |
+
+Every one of the 89,511 steps has a verdict. All 90 failing positions
+from the [call audit](#private-calls-and-server-verdicts) failed again.
+Six more failures cover empty `$indexOfCP` searches at the end of the
+string or with zero width on raw and C paths. Those positions test
+an inferred boundary. The seventh additional failure is the first
+status read after requesting a secondary with chaining disabled.
+The member reported no sync source. The later convergence check
+passed. The original status remains a failed observation. Alongside
+that status, the supplemental failures include one authentication
+monitoring step and three load-balanced pool steps.
+
+Of 4,537 private calls, 4,347 matched and 44 failed. Missing URI
+handles prevented 91 dependent calls. A further 55 calls in ten
+programs with peer mismatches have no individual verdict. No call
+remained unchecked in a suffix after a failed call. Do not award
+credit for the blocked or unattributed calls.
+
+All 3,789 rules were scheduled. Of these, 3,545 passed at every site,
+115 passed at some sites and 129 had no passing site. The last group
+contains 91 independent interpretations, 23 deployment rules and 15
+private driver rules. All ten literal examples passed. Of 420
+independent public checks, 52 matched. On 13 connection status
+comparisons the expanded role set matched while the direct-only set
+did not. Among the 407 comparisons common to both audits, the only
+change was `locks.report` at step three of `wc_pair_locks`. It
+matched in the earlier run and failed here.
+
+To regenerate the [index](#reading-the-comparison-index) at this
+revision from the repository root, run
+
+```sh
+python3 tests/mongodb/contract/reference_findings.py \
+  --revision ddb8946b9 spec/mongodb/8.0/validation/membership.json
+```
+
 ## Reading command evidence
 
 New reports include `commandEvidence`. Compare `planned` with

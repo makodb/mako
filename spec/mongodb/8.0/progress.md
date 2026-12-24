@@ -9972,6 +9972,19 @@ predictions matched 0/6, 0/5 and 0/5. All steps had verdicts.
 The two router processes were fresh for the refresh
 history. Its two-minute waits stay outside the fast selection.
 
+**Full reference run through role membership**
+
+The [report](validation/README.md#role-membership-and-outstanding-comparisons)
+for `ddb8946b9` reconciles 56 selections, 9,202 distinct histories
+and 3,789 scheduled rules. Of 89,511 MongoDB steps, 89,414 passed
+and all were checked. The 97 failures preserve every earlier failed
+position plus six code point searches and one immediate sync source
+observation. The private driver passed 626/680 programs. Of 420
+independent public checks, 52 matched. All ten literal examples
+passed. The [index](validation/findings.md) accounts for all
+failures in 37 topics. Reproduced both output formats under two
+hash seeds and checked all 356 links against that commit.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

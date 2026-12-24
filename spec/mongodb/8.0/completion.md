@@ -44,6 +44,14 @@ their peer requirements. The separate check at `1d773d4fd` leaves
 91 calls blocked by missing inputs and 55 without an individual
 verdict in the ten peer failures. See the report for the frozen counts.
 
+The [membership audit](validation/README.md#role-membership-and-outstanding-comparisons)
+at `ddb8946b9` covers all 9,202 histories and 3,789 rules. Every
+MongoDB step has a verdict. The [comparison index](validation/findings.md)
+traces 97 failed steps and 54 failed programs to 37 topics. It also
+compares 420 independent predictions with the primary verdicts on the
+same replies. The 91 calls blocked by missing handles and the 55
+without individual verdicts receive no call credit.
+
 ## Evidence and decisions
 
 Use the pinned 8.0 manual, driver specifications and public C driver

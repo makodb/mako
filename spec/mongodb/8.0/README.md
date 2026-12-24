@@ -20,11 +20,12 @@ which need an environment unavailable to the current audit. They have
 their own canonical export, evidence, rejected examples and digest.
 They contribute no live verdict or ordinary history coverage.
 
-The [audit with private call counts](validation/README.md#private-calls-and-server-verdicts)
-records 87,080/87,170 MongoDB steps and 626/680 private C programs
-passing at `74d9a0ca7`. Compare the recorded digest before applying a
-verdict to a later history. The report lists failures and independent
-public checks separately.
+The [membership audit](validation/README.md#role-membership-and-outstanding-comparisons)
+records 89,414/89,511 MongoDB steps and 626/680 private C programs
+passing at `ddb8946b9`. The [comparison index](validation/findings.md)
+links the 37 failure topics and 102 independent public rules to
+their frozen clauses. Compare the recorded digest before applying
+a verdict to a later history.
 
 Use `--suite default-propagation` for [replica set defaults](interface.md#global-concern-defaults)
 across elections and restarts. Use `--module test_default_propagation`

@@ -171,6 +171,12 @@ at `74d9a0ca7`. Keep the 90 failed steps, 54 failed programs and
 354 failed independent public checks distinct. Reproduce the call
 continuations from `1d773d4fd` before using those counts.
 
+The [membership audit](../../spec/mongodb/8.0/validation/README.md#role-membership-and-outstanding-comparisons)
+reconciles all 89,511 MongoDB steps and 680 private programs at
+`ddb8946b9`. Use the [comparison index](../../spec/mongodb/8.0/validation/findings.md)
+to trace the 97 failed steps, 54 failed programs and 368 failed
+independent checks to the clauses and source interpretations.
+
 The [reply conditions](../../spec/mongodb/8.0/README.md#reply-conditions)
 link optional fields and omissions to specific rules. Reconcile the
 confirmed field observations in each new audit. For a missing field
