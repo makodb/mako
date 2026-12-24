@@ -8,7 +8,7 @@ from collections import defaultdict
 
 import contract_export
 import matrix
-from mongo80 import fields, legacy_hello, operator_trials, prepared, shard_analysis
+from mongo80 import fields, legacy_hello, operator_trials, prepared, search_option_pairs, search_service, shard_analysis
 from mongo80.terms import Contains, Number, Step
 
 
@@ -48,7 +48,15 @@ def pairs(tests):
     """Only plain, synchronous exchanges with the same framing and endpoint."""
     groups = defaultdict(lambda: ([], []))
     for step, site, keys in tests:
-        if (type(step) not in (Step, operator_trials.Rejection) or step.reopen_before
+        if type(step) is search_service.Exchange:
+            # The fresh histories isolate a server type error from a service
+            # error. Never mix ordinary exchanges with other scripted traffic.
+            if not {search_option_pairs.CONTROL, search_option_pairs.LOCAL,
+                    search_option_pairs.FORWARDED}.intersection(step.rules):
+                continue
+        elif type(step) not in (Step, operator_trials.Rejection):
+            continue
+        if (step.reopen_before
                 or step.start_before or step.pending is not None or type(step.expect) is not Contains):
             continue
         kind = matrix.outcome(step.expect)
@@ -59,7 +67,8 @@ def pairs(tests):
             if ("writeErrors" in reply or "writeConcernError" in reply or
                     reply.get("nErrors", 0) not in (0, Number(0), Number(0, True))):
                 continue
-        context = (site.get("suite"), site["profile"], site["history"], step.sequence, step.flags, step.on_member)
+        context = (site.get("suite"), site["profile"], site["history"], step.sequence, step.flags,
+                   step.on_member, type(step) is search_service.Exchange)
         groups[context][kind == "error"].append((step, site, keys))
     for controls, failures in groups.values():
         for good, a, present in controls:
@@ -70,7 +79,13 @@ def pairs(tests):
                     if bad.invalid_type is not None and bad.invalid_type != path:
                         continue
                     if only_change(good.request, bad.request, path):
-                        yield path, "typePair" if bad.invalid_type else "valuePair", a, b
+                        role = "typePair" if bad.invalid_type else "valuePair"
+                        if type(bad) is search_service.Exchange:
+                            if not good.peer or search_option_pairs.CONTROL not in good.rules:
+                                raise ValueError("expected a scripted search control")
+                            if bad.peer:
+                                role = "forwardedPair"
+                        yield path, role, a, b
                         break
 
 
@@ -117,7 +132,13 @@ def collect(manual, sites, *, audited=True):
                 if path == step.invalid_type:
                     if kind != "error" or types != [False]:
                         raise ValueError(f"mistyped occurrence without a rejection for {command}.{path}")
-                    record(paths[path], "invalidType", site)
+                    forwarded = type(step) is search_service.Exchange and bool(step.peer)
+                    if type(step) is search_service.Exchange:
+                        if (forwarded != (search_option_pairs.FORWARDED in step.rules)
+                                or forwarded != (path in search_option_pairs.REMOTE.get(command, ()))
+                                or not forwarded and search_option_pairs.LOCAL not in step.rules):
+                            raise ValueError("incorrect search validation boundary")
+                    record(paths[path], "forwardedType" if forwarded else "invalidType", site)
                 elif any(result is not True for result in types):
                     raise ValueError(f"unmarked invalid option for {command}.{path}")
                 elif kind == "ok":
@@ -129,7 +150,10 @@ def collect(manual, sites, *, audited=True):
             record(paths[path], role, failure, control)
     rows = [records[k] for k in sorted(records)]
     totals = {}
-    for role in ("accepted", "typedOnError", "invalidType", "typePair", "valuePair"):
+    roles = ["accepted", "typedOnError", "invalidType", "typePair", "valuePair"]
+    if any("forwardedType" in row or "forwardedPair" in row for row in rows):
+        roles.extend(("forwardedType", "forwardedPair"))
+    for role in roles:
         entries = [row[role] for row in rows if role in row]
         totals[role] = {"planned": len(entries)}
         if audited:

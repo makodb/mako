@@ -1079,14 +1079,18 @@ results under `commandEvidence.optionEvidence`.
 | `invalidType` | The request explicitly marks this path as the single wrong type. The field checker rejects the value and the command must fail. |
 | `typePair` | A positive control and an explicit type rejection differ only at this option. |
 | `valuePair` | Both values satisfy the manual type check. One command must succeed and the other must fail. Only this option differs. |
+| `forwardedType` | MongoDB must pass the mistyped Search definition field to the peer and return its scripted error. |
+| `forwardedPair` | Only that inner field differs from a valid request with a scripted success. Both exchange checks must pass. |
 
 A pair requires two supplied values in the same history and deployment.
 Check exact BSON order, integer widths, double bits, document sequence
 framing and member selection. At a repeated path require one changed
 array member. Assign a nested difference to the most specific eligible
 option. Exclude dynamic keys, omitted fields, concurrent, polling and
-restart steps, specialized exchanges and controls that require write
-errors. An explicit command rejection may also be an operator test.
+restart steps and controls that require write errors. The only paired
+specialized exchanges are the explicit Search option controls.
+Count forwarded errors separately from `invalidType`, `typePair`
+and `paired`. An explicit command rejection may also be an operator test.
 The two positions can occur in either order. A control can recur.
 The totals count distinct paths in each category, which may overlap.
 For each path the first passing `example` identifies one witness
@@ -1097,6 +1101,9 @@ success, and `positions` lists which of them did not earn credit.
 Use the suite report to tell a failed command from a missing verdict.
 The positions count attempts. A single failed request can belong
 to more than one pair.
+
+Use `--suite search-option-types` to check [local Search fields and forwarding](interface.md#search-option-validation-and-forwarding)
+across create, update and drop on a private scripted service.
 
 Use `--suite registration-option-types` for [shard and database registration](interface.md#shard-registration-and-catalog-changes),
 zone membership, key refinement and chunk merge controls.

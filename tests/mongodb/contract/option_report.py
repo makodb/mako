@@ -21,6 +21,7 @@ from reference_findings import require
 
 ROLES = ("accepted", "typedOnError", "invalidType", "typePair", "valuePair")
 PAIRS = ("typePair", "valuePair")
+FORWARDED = ("forwardedType", "forwardedPair")
 
 
 def refinements(source):
@@ -102,7 +103,12 @@ def audit_entry(row, role, names, suites, failed):
     missed, example = entry.get("uncredited", []), entry["example"]
     require(integer(planned, 1) and integer(passed) and type(missed) is list and passed + len(missed) == planned,
             "inconsistent option counts")
-    paired = role in PAIRS
+    paired = role in PAIRS or role == "forwardedPair"
+    if role in FORWARDED:
+        prefix = {"createSearchIndexes": "indexes[].definition.", "updateSearchIndex": "definition."}
+        require(row["command"] in prefix and row["path"].startswith(prefix[row["command"]])
+                and all(x["profile"] == "search-peer" for x in (example, *missed)),
+                "forwarding outside a Search definition")
     check_site(example, row["command"], paired, names, suites, failed)
     require(example["verified"] == bool(passed), "example does not establish option credit")
     seen = set()
@@ -118,7 +124,7 @@ def audit_entry(row, role, names, suites, failed):
 def totals(rows, status):
     result = Counter()
     for row in rows:
-        for role in ROLES:
+        for role in (*ROLES, *FORWARDED):
             result[role] += bool(row.get(role, {}).get(status))
         result["paired"] += any(row.get(k, {}).get(status) for k in PAIRS)
     return result
@@ -138,11 +144,11 @@ def reconcile(data, manual, names, failures):
     for row in rows:
         expected = manual[row["command"], row["path"]]
         require({k: row[k] for k in expected} == expected, "option cell or type mismatch")
-        require(set(row) <= {"command", "path", "type", "cells", *ROLES}, "unknown option role")
-        for role in ROLES:
+        require(set(row) <= {"command", "path", "type", "cells", *ROLES, *FORWARDED}, "unknown option role")
+        for role in (*ROLES, *FORWARDED):
             if role in row:
                 audit_entry(row, role, names, data["suites"], missed)
-        for role, other in zip(PAIRS, ("invalidType", "typedOnError")):
+        for role, other in zip((*PAIRS, "forwardedPair"), ("invalidType", "typedOnError", "forwardedType")):
             if role in row:
                 require("accepted" in row and other in row, "pair without both roles")
                 if row[role]["passed"]:
@@ -156,7 +162,8 @@ def reconcile(data, manual, names, failures):
             and all(counts[k] == raw.get(k, 0) for k in ("total", "plannedPositive", "passedPositive")),
             "manual cell counts disagree")
     predicted = {s: totals(rows, s) for s in ("planned", "passed")}
-    expected = {k: {s: values[k] for s, values in predicted.items()} for k in (*ROLES, "paired")}
+    extra = FORWARDED if any(set(FORWARDED).intersection(row) for row in rows) else ()
+    expected = {k: {s: values[k] for s, values in predicted.items()} for k in (*ROLES, "paired", *extra)}
     require(json.dumps(expected, sort_keys=True) == json.dumps(evidence["totals"], sort_keys=True),
             "option role totals disagree")
     return evidence
@@ -219,6 +226,19 @@ def markdown(result):
              f"| **All** | {len(rows)} | {summary(rows)} |"]
     for cmd, group in grouped.items():
         lines.append(f"| `{cmd}` | {len(group)} | {summary(group)} |")
+    remote = [r for r in rows if "forwardedType" in r]
+    if remote:
+        a, b = totals(remote, "passed"), totals(remote, "planned")
+        lines.extend(["", "## Search definition forwarding", "",
+                      f"Of {b['forwardedType']} paths with a mistyped field in the service request,",
+                      f"{a['forwardedType']} matched the forwarding and error propagation checks.",
+                      f"Both that check and its control passed on {a['forwardedPair']} of",
+                      f"{b['forwardedPair']} paths. The scripted service supplies the error.",
+                      "The local rejection and pair columns above exclude those service errors.",
+                      "Hosted validation remains untested.", ""])
+        for row in remote:
+            pair = row.get("forwardedPair", {})
+            lines.append(f"* {link(row)} with {pair.get('passed', 0)}/{pair.get('planned', 0)} passing pairs.")
     lines.extend(["", "## Paths without a matched positive request", "",
                   "This count excludes clean process exits. A path tested only on an",
                   "error also receives no positive credit.", ""])
@@ -230,7 +250,7 @@ def markdown(result):
                   "the table. The JSON lookup also lists uncredited ordinary requests.", ""])
     missed = []
     for row in rows:
-        for role in ("invalidType", *PAIRS):
+        for role in ("invalidType", *PAIRS, *FORWARDED):
             for item in row.get(role, {}).get("uncredited", []):
                 context = f"`{item['suite']}/{item['profile']}/{item['history']}`"
                 steps = ", ".join(map(str, item["positions"]))

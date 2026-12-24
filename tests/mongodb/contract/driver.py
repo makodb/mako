@@ -902,9 +902,12 @@ def live_compaction(binary, port, plan, attempts):
 
 def live_search_constraint(binary, port, plan, bindings):
     """Run each API call inside its own search service expectations."""
-    from mongo80 import operator_trials, search_constraints, stable_client
+    from mongo80 import operator_trials, search_constraints, search_option_pairs, stable_client
     from mongo80.terms import same_pattern
-    pairs = (operator_trials.monitored(p) for p in search_constraints.cases(driver=True))
+    if plan.name.startswith("driver-" + search_option_pairs.PREFIX):
+        pairs = search_option_pairs.histories(driver=True)
+    else:
+        pairs = (operator_trials.monitored(p) for p in search_constraints.cases(driver=True))
     if not any(same_pattern(plan, p) for p in stable_client.ordinary(pairs)):
         raise ValueError("a registered search constraint is required")
     return _bound_calls(binary, port, plan, bindings)

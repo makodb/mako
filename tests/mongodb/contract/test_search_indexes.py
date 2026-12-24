@@ -90,10 +90,13 @@ class SearchIndexTests(unittest.TestCase):
     def test_ledger_checks_nested_models_but_keeps_table_cell(self):
         fields = contract.coverage(command="createSearchIndexes")["createSearchIndexes"]["fields"]
         paths = {f["path"]: f for f in fields}
-        # The management peer also checks five named models with implicit type.
-        for key, count in (("name", 13), ("type", 6), ("definition", 20)):
+        # Each field occurs in five valid creates, eight forwarded definition
+        # changes and two local errors on a sibling field in the control suite.
+        added = 5 + 8 + 2
+        for key, baseline in (("name", 13), ("type", 6), ("definition", 20)):
             record = paths["indexes[]." + key]
-            self.assertEqual(record["occurrences"], count)
+            self.assertEqual(record["occurrences"], baseline + added)
+            self.assertEqual(record["invalidOccurrences"], 1)
             self.assertEqual(record["sourceCell"], "indexes." + key)
             self.assertTrue(record["evidence"])
 

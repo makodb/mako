@@ -78,7 +78,7 @@ from mongo80 import collection_management, index_conversion
 from mongo80 import restricted_admin
 from mongo80 import forwarded_options
 from mongo80 import session_context
-from mongo80 import search_service
+from mongo80 import search_option_pairs, search_service
 from mongo80 import query_telemetry
 from mongo80 import index_forms
 from mongo80 import snapshot_cursors
@@ -198,7 +198,7 @@ OPTION_TYPES = {"read_type_": option_pairs, "write_type_": write_option_pairs,
                 "diagnostic_type_": diagnostic_option_pairs, "map_type_": map_option_pairs,
                 "route_type_": route_option_pairs, "range_type_": range_option_pairs,
                 "move_type_": move_option_pairs, "recipient_type_": recipient_option_pairs,
-                "registration_type_": registration_option_pairs}
+                "registration_type_": registration_option_pairs, search_option_pairs.PREFIX: search_option_pairs}
 OBSERVER_SUITES = (auth_retries.SUITE, auth_monitor.SUITE, lb_programs.SUITE)
 
 
@@ -1424,6 +1424,11 @@ def validate(plans, rules, layer="wire"):
             if expected is None and layer == "wire":
                 expected = next((p for p in (*search_service.histories(), operational_options.search())
                                  if p.name == plan.name), None)
+            if expected is None and plan.name.removeprefix("driver-").startswith(search_option_pairs.PREFIX):
+                candidates = search_option_pairs.histories(driver=layer == "client")
+                if layer == "client":
+                    candidates = stable_client.ordinary(candidates)
+                expected = next((p for p in candidates if p.name == plan.name), None)
             if expected is None or not same_pattern(plan, expected):
                 raise ValueError(f"invalid search peer in {plan.name}")
         if plan.profile == query_telemetry.PROFILE or plan.name.startswith(("stats_group_", "stats_cursor_")):

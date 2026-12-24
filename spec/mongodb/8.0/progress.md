@@ -10551,6 +10551,18 @@ Check the full ErrorReply separately for malformed merge bounds
 and all three split selectors. All eight strict comparisons differed.
 The C error mapping and all later observations passed.
 
+**Local Search validation and opaque definitions**
+(`595965e5985c8b69`, 10,568 histories, 4,064 rules, 2,149 documents).
+All 2,750 offline tests and all 128 MongoDB steps in ten histories
+passed for `search-option-types`. Nine options have local rejection
+and positive controls. For sixteen more command and field
+combinations check the UUID, complete forwarded request, successful
+control and propagation of a deliberate service error. Both update
+selectors are exercised. The option audit separates these cases under
+`forwardedType` and `forwardedPair`. They earn no credit for local
+type rejection or hosted validation. The published test chooses
+code 207 solely to test propagation.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -1752,6 +1752,45 @@ Tests do not cover rebalancing after a topology change. Changes of an
 existing field's type, unique shard key refinement and concurrent
 index builds remain outside this model.
 
+### Search option validation and forwarding
+
+The [five request histories](mongo80/search_option_pairs.py) use
+a private management service. Each starts with a fresh collection.
+The server must discover its UUID, which the harness checks in each
+service request and again at the end of the history. Repeat with
+the C driver, checking one application event per command and
+reconciling server errors with the C error.
+
+The [release command types](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/commands/search_index_commands.idl#L76-L163)
+constrain nine options. Replace each with binary and require a
+command failure **before any service request**.
+
+| Command | Locally checked paths |
+| --- | --- |
+| `createSearchIndexes` | `indexes`, the sole model's `name`, `type` and `definition` |
+| `updateSearchIndex` | `name`, `id`, `definition` |
+| `dropSearchIndex` | `name`, `id` |
+
+For update and drop exercise both selectors individually and
+reject the pair together with code 72. For update reject omission
+of both selectors with that code as well.
+
+The definition itself is a document. Test eight inner paths on
+creation and again on each form of update. Substitute binary at
+`analyzer`, `searchAnalyzer`, `mappings`, `mappings.dynamic`,
+`mappings.fields`, `analyzers`, `storedSource` and `synonyms`
+individually. Require exact forwarding of the supplied document.
+The peer sends a deliberate error with code 207, following the
+[published propagation test](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/with_mongot/search_mocked/text_search_index_commands.js#L349-L363).
+The server must return that code with a message and no successful
+creation receipt. For each control require the corresponding service
+request, a successful command and the expected receipt on creation.
+
+These sixteen command and field combinations are reported under
+`forwardedPair`. The verdict covers forwarding and propagation only.
+The scripted peer supplies the outcome, so the check cannot establish
+the accepted types or error numbers of a hosted indexing service.
+
 ### Shard registration and catalog changes
 
 The [catalog histories](mongo80/registration_option_pairs.py) pair

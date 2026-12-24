@@ -444,6 +444,11 @@ def markdown(report):
            f"{checks['valuePair']['planned']} change a value within the documented form. "
            f"Both comparisons occur for {overlap} paths. "
            "A pair is a request contrast. The cause of a failure needs independent evidence.")
+    if "forwardedPair" in checks:
+        yield ""
+        yield (f"Separately, {checks['forwardedPair']['planned']} nested Search paths require exact forwarding "
+               "to the private scripted peer and propagation of its supplied error. "
+               "These receive no local type rejection or hosted-service validation credit.")
     yield ""
     for name, row in rows.items():
         if row["helperParameters"]:
