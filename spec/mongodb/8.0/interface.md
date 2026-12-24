@@ -9726,7 +9726,11 @@ zero orphans when reported, the index's uniqueness flag, one published
 monotonicity category and a distinct count equal to the size of the
 support of `n`. Return `k = min(5, |support(n)|)` distinct keys with
 the `k` largest frequencies with multiplicity. Each frequency must
-also equal its own `n(v)`. The relation permits ties and any output order.
+also equal its own `n(v)`. The shell checks the top set. The
+[release checks](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/sharding/analyze_shard_key/libs/analyze_shard_key_util.js#L176-L214)
+require nonincreasing frequencies on the wire. Allow any order within
+ties. A known monotonicity includes a double correlation between −1
+and 1 inclusive. An unknown classification omits the coefficient.
 
 Standalone use, simultaneous size and rate, a zero rate and a rate
 above one require server rejection. Reject an absent, sparse or partial
@@ -9735,8 +9739,28 @@ Driver startup and transport errors
 cannot satisfy a rejection. Re-read all documents in identifier order
 after every call. On the wire preserve int32 key values and int64
 frequencies, counts and mean size. The shell projection checks numerical
-values after serialization. Partial samples, nonempty distributions, compound keys,
-sharded input and numerical correlation remain open.
+values after serialization. Partial samples and compound candidates
+need separate coverage.
+
+For [two-shard analysis](mongo80/analysis_orphans.py), use the
+[8.0.38 orphan-count cases](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/sharding/analyze_shard_key/num_orphan_docs.js#L53-L166).
+Start with five integer identifiers and five distinct indexed candidate
+values. Split at zero and synchronously move the nonnegative interval.
+Then transfer the row at −5 in one direction and the rows at 5 and 10
+in the other. Test both choices of starting owner and both deletion
+modes independently for each of these two transfers.
+
+If `a` and `b` indicate deferred deletion on the first and second
+donor, require `a + 2b` orphans after both transfers. Check each
+donor's configured delay and its own clock around the observations.
+Measure each shard's physical documents and bytes, require the correct
+ownership breakdown on the router, and check both index catalogs.
+The total and sample size include the retained copies. Require five
+distinct candidate values with the affected frequencies increased by
+one. Both donors retaining copies requires a nonempty interpretation
+note. Its text and a threshold for other populations remain unspecified.
+A sorted routed read after every analysis must still return exactly
+the original five documents.
 
 The [8.0 access control revision](https://www.mongodb.com/docs/v8.0/reference/command/analyzeShardKey/#access-control)
 adds `find` on the same collection to `analyzeShardKey` starting at

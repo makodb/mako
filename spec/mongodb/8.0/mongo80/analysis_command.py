@@ -5,7 +5,7 @@ from dataclasses import replace
 from . import replica, shard_analysis, stable_client
 from .client import Client
 from .model import Model
-from .terms import Contains, IfPresent, Kind, Long, LongFrequencies, Number, Step, fail, ok, require
+from .terms import Contains, IfPresent, Kind, Long, LongFrequencies, Number, OneOf, Step, fail, ok, require
 
 SUITE = "shard-analysis-command"
 WIRE = ("wire.frame", "wire.body", "analysis.command")
@@ -15,7 +15,11 @@ OUTPUT = ("keyCharacteristics", "readDistribution", "writeDistribution")
 def characteristics(rows, field):
     metrics = shard_analysis.metrics(rows, field).fields
     top = metrics["mostCommonValues"]
-    return Contains({**metrics, "numDocsTotal": Long(len(rows)), "numDocsSampled": Long(len(rows)),
+    key = "recordIdCorrelationCoefficient"
+    known = tuple(Contains({"type": label, key: Kind.CORRELATION}) for label in ("monotonic", "not monotonic"))
+    order = OneOf((*known, Contains({"type": "unknown"}, (key,))))
+    return Contains({**metrics, "monotonicity": order,
+                     "numDocsTotal": Long(len(rows)), "numDocsSampled": Long(len(rows)),
                      "numOrphanDocs": IfPresent(Long(0)), "avgDocSizeBytes": Kind.POSITIVE_INT64,
                      "numDistinctValues": Long(len(top.counts)),
                      "mostCommonValues": LongFrequencies(field, top.counts, top.limit)})

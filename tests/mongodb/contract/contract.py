@@ -82,7 +82,7 @@ from mongo80 import search_service
 from mongo80 import query_telemetry
 from mongo80 import index_forms
 from mongo80 import snapshot_cursors
-from mongo80 import analysis_workload
+from mongo80 import analysis_orphans, analysis_workload
 from mongo80 import database_sizes
 from mongo80 import shared_arguments
 from mongo80 import participant_lookup, participant_options, shard_admission, shard_quantiles
@@ -1326,7 +1326,7 @@ def validate(plans, rules, layer="wire"):
             if analysis_cases is None:
                 options = (analysis_command.clients() if layer == "client" else
                            (*shard_analysis.histories(), *analysis_command.histories(), *analysis_workload.histories(),
-                            operational_options.analysis(), result_cases.analysis()))
+                            operational_options.analysis(), result_cases.analysis(), *analysis_orphans.histories()))
                 analysis_cases = {p.name: p for p in options}
             allowed = analysis_cases.get(plan.name)
             if (plan != allowed or contract_export.canonical(contract_export.term(plan)) !=

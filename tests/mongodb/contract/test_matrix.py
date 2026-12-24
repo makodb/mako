@@ -31,7 +31,7 @@ class MatrixTests(unittest.TestCase):
             self.assertEqual(page.get("planned", {}), row["outcomes"])
             self.assertEqual(page.get("passed", {}), row["outcomes"])
             self.assertEqual(page.get("requiredEvents", {}).get("passed", 0), sum(row["events"].values()))
-        for family, count, planned in (("releaseInputs", 688, 674), ("releaseReplies", 512, 400),
+        for family, count, planned in (("releaseInputs", 688, 674), ("releaseReplies", 512, 401),
                                        ("manualOptions", 461, 456), ("manualResults", 145, 143)):
             totals = result["paths"][family]
             self.assertEqual((totals["total"], totals["passedPositive"]), (count, planned))
@@ -66,7 +66,7 @@ class MatrixTests(unittest.TestCase):
     def test_reply_scopes_identify_witnesses_without_promoting_absences(self):
         release = self.report["declarations"]
         self.assertEqual(release["replyScope"], {
-            "paths": {"conditional": 25, "mixed": 3, "excluded": 64, "forbidden": 28}, "rules": 20,
+            "paths": {"conditional": 25, "mixed": 4, "excluded": 64, "forbidden": 27}, "rules": 21,
             "conditionalChecks": {"command": 110, "generic": 5, "manual": 16}})
         fields = self.report["fields"]
         find = {r["path"]: r for r in fields["find"]["release"]["replies"]}
@@ -78,6 +78,9 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(set(generic["additionalParticipants"]["scope"]["witnesses"]), {"insert", "find"})
         positive = generic["additionalParticipants"]["scope"]["requiredAt"]
         self.assertEqual((positive["command"], positive["rule"]), ("aggregate", "enlist.internal"))
+        analysis = {r["path"]: r for r in fields["analyzeShardKey"]["release"]["replies"]}
+        note = analysis["keyCharacteristics.note"]["scope"]
+        self.assertEqual((note["rule"], note["requiredAt"]["rule"]), ("analysis.direction", "orphan.note"))
         hello = {r["path"]: r for r in fields["hello"]["release"]["replies"]}
         for key in ("cwwc", "isImplicitDefaultMajorityWC"):
             self.assertEqual(hello[key]["scope"]["requiredAt"]["rule"], "admit.hello")
@@ -231,7 +234,7 @@ class MatrixTests(unittest.TestCase):
         row = self.data["commands"]["analyzeShardKey"]
         self.assertEqual(row["helperCalls"], {"replica": 9, "standalone": 1})
         self.assertEqual(self.report["generated"]["shellCalls"], 10)
-        self.assertEqual(row["wire"], {"replica": 26, "router": 1, "two-shards": 1, "standalone": 1})
+        self.assertEqual(row["wire"], {"replica": 26, "router": 1, "two-shards": 25, "standalone": 1})
         calls = [s for p in contract.compile_plans("operational-options") for s in p.steps
                  if s.command == "analyzeShardKey"]
         self.assertEqual([matrix.outcome(s.expect) for s in calls], ["error", "error", "ok"])

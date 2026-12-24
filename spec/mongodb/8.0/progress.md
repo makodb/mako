@@ -9401,6 +9401,18 @@ directions. The cluster setting stayed false on both sets. The
 separate forced-source run again disagreed with the manual's
 no-change reading.
 
+**Retained copies in shard key analysis**
+(`f0121b8efae087d2`, 6,463 histories, 3,550 rules, 2,013 documents).
+All 2,395 offline tests passed. The three reference selections passed
+727/727 reply steps, 87/87 command and C steps and 51/51 sampled
+workload steps. Each of 24 sharded analyses matched the independently
+predicted physical counts and frequencies. All 24 routed reads still
+had exactly five documents. Both cases retaining three extra copies
+on two donors required and received a note. This raises the positive
+command-specific reply count to 401/512 while keeping the separate
+omission check on an ordered population. The raw command now checks
+descending frequencies with arbitrary tie order, coefficient type and omission.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

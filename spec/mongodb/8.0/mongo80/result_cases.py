@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from . import (analysis_command, dedicated, dedicated_auto, internal_info, interrupt, partitions, placement,
+from . import (analysis_command, analysis_orphans, dedicated, dedicated_auto, internal_info, interrupt, partitions, placement,
                replica, routing, topology)
 from .model import Model
 from .terms import (Bind, Contains, History, IfPresent, Kind, Long, Number, Ref, Step, TimeFloor,
@@ -117,7 +117,7 @@ def occupied():
 
 
 def paired():
-    return analysis(), defragment(), occupied()
+    return analysis(), defragment(), occupied(), *analysis_orphans.histories()
 
 
 def histories():

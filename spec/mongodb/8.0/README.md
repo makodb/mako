@@ -1504,7 +1504,9 @@ code used to evaluate them in each report. For `memory` or `durable`,
 recorded Lion submodule revision. These targets use a separate build cache.
 
 Use `run mongodb --suite shard-analysis-command` for the BSON and
-direct C driver checks. The separate `shard-analysis` suite and the
+direct C driver checks. Use `--suite reply-fields` for two-shard
+measurements with deferred deletion on either or both donors.
+The separate `shard-analysis` suite and the
 full run invoke the published
 [`db.collection.analyzeShardKey` method](https://www.mongodb.com/docs/v8.0/reference/method/db.collection.analyzeShardKey/).
 The first online run caches the SHA-256 verified

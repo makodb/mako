@@ -39,10 +39,13 @@ class AnalyzeCommand(unittest.TestCase):
         top = [{"value": {"code": k}, "frequency": Long(10 - k)} for k in range(5)]
         data = {"numDocsTotal": Long(55), "numDocsSampled": Long(55), "numDistinctValues": Long(10),
                 "isUnique": False, "avgDocSizeBytes": Long(28), "mostCommonValues": top,
-                "monotonicity": {"type": "monotonic"}}
+                "monotonicity": {"type": "monotonic", "recordIdCorrelationCoefficient": 1.0}}
         reply = {"ok": 1.0, "keyCharacteristics": data}
         check(step.expect, reply, {})
         for field, value in (("numDocsTotal", 55), ("numDocsSampled", Long(54)), ("numDistinctValues", 10),
+                             ("monotonicity", {"type": "monotonic"}),
+                             ("monotonicity", {"type": "unknown", "recordIdCorrelationCoefficient": 0.0}),
+                             ("mostCommonValues", list(reversed(top))),
                              ("isUnique", 0), ("avgDocSizeBytes", 28), ("avgDocSizeBytes", Long(0)),
                              ("mostCommonValues", [{**top[0], "frequency": 10}, *top[1:]]),
                              ("mostCommonValues", [{**top[0], "value": {"code": Long(0)}}, *top[1:]])):

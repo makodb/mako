@@ -32,7 +32,8 @@ class PartitionTests(unittest.TestCase):
         for bad in (replace(sample, via="primary"), replace(sample, wait_seconds=0), replace(sample, before=())):
             changed = replace(plan, steps=(*plan.steps[:i], bad, *plan.steps[i + 1:]))
             self.assertRaises(ValueError, voter_target.partition_selection, [changed])
-            self.assertRaises(ValueError, contract.validate, [changed], contract.rulebook())
+            with self.assertRaisesRegex(ValueError, "invalid three-voter schedule"):
+                contract.validate([changed], contract.rulebook())
             self.assertFalse(run.independent_tail(changed, i + 1))
 
     def test_only_receiver_can_chain_without_a_hint(self):
@@ -64,7 +65,8 @@ class PartitionTests(unittest.TestCase):
                               (write, replace(write, request={**write.request, "writeConcern": {"w": 2}}))):
             changed = replace(automatic, steps=tuple(after if s is before else s for s in steps))
             self.assertRaises(ValueError, voter_target.partition_selection, [changed])
-            self.assertRaises(ValueError, contract.validate, [changed], contract.rulebook())
+            with self.assertRaisesRegex(ValueError, "invalid three-voter schedule"):
+                contract.validate([changed], contract.rulebook())
 
     def test_no_shared_partition_receipt(self):
         observed = [(p.name, i, s) for p in model.histories() for i, s in enumerate(p.steps, 1)

@@ -61,7 +61,8 @@ def scopes():
                    "The sample sizes, percentages and range counts remain mandatory without the numerators.")
     yield omitted("analyzeShardKey", "keyCharacteristics.note", "analysis.direction",
                   "A complete ordered sample of a new collection has no orphan caveat.",
-                  "Zero orphans after a synchronous move cannot establish a positive warning case.")
+                  "Three retained copies across both donors require a separate interpretation note.",
+                  required_at=("analyzeShardKey", "orphan.note"))
     yield optional("find getMore aggregate checkMetadataConsistency", "cursor.invalidated", "cursor.ordinary",
                    "For a successful ordinary page require false if the invalidation flag is present.",
                    "An error after killCursors cannot establish a successful page with this flag set.")

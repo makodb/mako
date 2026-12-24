@@ -174,6 +174,7 @@ class Kind(Enum):
     CHECKSUM = "32 hexadecimal digits"
     HEX = "nonempty hexadecimal string"
     UNIT_DOUBLE = "double bounded by zero and one"
+    CORRELATION = "double between minus one and one inclusive"
 
     def accepts(self, value):
         if self is Kind.STRING:
@@ -216,6 +217,8 @@ class Kind(Enum):
             return type(value) is Long and value > 0
         if self is Kind.UNIT_DOUBLE:
             return type(value) is float and 0.0 <= value <= 1.0
+        if self is Kind.CORRELATION:
+            return type(value) is float and -1.0 <= value <= 1.0
         if self is Kind.NONEMPTY:
             return type(value) is str and len(value) > 0
         if self is Kind.NONNEGATIVE_INT32:
@@ -1457,6 +1460,8 @@ def _match(pattern, value, env, path):
             if type(pattern) is LongFrequencies and type(k) is not int:
                 raise Violation(f"{path}[{i}] changed type of key")
             n = pattern.counts[k]
+            if type(pattern) is LongFrequencies and n != top[i]:
+                raise Violation(f"{path}[{i}] frequencies must be nonincreasing")
             count = Long(n) if type(pattern) is LongFrequencies else Number(n, True)
             _match(count, item.get("frequency"), env, f"{path}[{i}].frequency")
         if sorted((pattern.counts[k] for k in seen), reverse=True) != top:
