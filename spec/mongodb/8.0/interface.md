@@ -9751,6 +9751,32 @@ put a requested collation in `opts` of
 `mongoc_collection_read_command_with_opts`. Require the same document
 on the started command and its absence for an inherited comparison.
 
+#### Typed release fields in the catalog
+
+The [release catalog cases](mongo80/declared_catalog.py) specify
+one-field variations of the published 8.0.38 declarations. For each
+path, replace its value with BSON generic binary. Require a positive
+command error, a message and no cursor or write errors. Use the same
+namespace and endpoint for the well-typed control. Repeat each pair
+through the C simple command, checking the monitored BSON and error
+code. These paths are counted in the release inventory separately
+from the manual's option table cells.
+
+* For creation compare `autoIndexId`, the time-series options object,
+  the flag inside the image options and each of the four clustered
+  index fields. Require absence before and after rejection, followed
+  by creation and the expected catalog metadata. Check clustered
+  index metadata on both the collection and index.
+* For `createIndexes` compare the command's version, the time-series
+  namespace flag and the return-on-start option. Use false as the
+  ordinary build control for the two flags. Check that the only index
+  immediately after rejection is the primary. The successful control
+  must add the requested secondary index.
+* For both listings check the cursor object. For `listIndexes` also
+  check the two build information flags and the time-series namespace
+  flag. Require an exhausted single-batch reply on the valid request
+  and verify the underlying catalog separately.
+
 #### Collation grammar and catalog
 
 The [declaration cases](mongo80/collation_catalog.py) apply the

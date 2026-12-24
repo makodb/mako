@@ -59,6 +59,25 @@ class Findings(unittest.TestCase):
         active.start()
         self.addCleanup(active.stop)
 
+    def test_classification_of_a_short_wait_requires_the_bound_elapsed_time(self):
+        rules = {k: rule(k) for k in ("failpoint.block", "failpoint.error")}
+        suite = {"target": "mongodb", "suite": "failpoints"}
+        site = {"history": "failpoint_delay", "command": "insert", "profile": "test-commands",
+                "continued": True, "step": 5, "type": "violation", "obligations": list(rules)}
+        self.assertEqual(findings.position(suite, site, rules)[0], "Needs classification")
+        for step, command, minimum in ((5, "insert", 80), (2, "ping", 500)):
+            timed = dict(site, step=step, command=command, elapsedNS=minimum * 1_000_000 - 1)
+            title, result = findings.position(suite, timed, rules)
+            self.assertEqual(title, "Minimum wait for a blocked command")
+            self.assertEqual(result["rules"], ["failpoint.block"])
+            self.assertEqual(result["positionRules"], list(rules))
+            self.assertEqual((result["minimumMS"], result["elapsedNS"]), (minimum, timed["elapsedNS"]))
+            for bad in (dict(step=4), dict(profile="router"), dict(history="timing"), dict(continued=False),
+                        dict(elapsedNS=minimum * 1_000_000), dict(elapsedNS=-1), dict(elapsedNS=False),
+                        dict(obligations=["failpoint.error"]), dict(compactionBusy=True)):
+                with self.assertRaises(ValueError):
+                    findings.position(suite, {**timed, **bad}, rules)
+
     def test_one_comparison_per_response_even_if_the_primary_step_failed(self):
         index = findings.collect(self.report, self.files)
         item = index["comparisons"]["public"]

@@ -10650,6 +10650,15 @@ selection passed all 2,996 steps in 270 histories. The release input
 ledger now identifies rejected values on 349 of 748 paths. This count
 does not imply the command failed for the designated reason.
 
+**Counterexamples for release catalog fields**
+(`335c3e65c6211568`, 10,897 histories, 4,116 rules, 2,152 documents).
+The 15 new pairs change just one field in each creation, build or
+listing command. Both raw and C plans check the catalog between
+rejection and the valid request. All 2,797 offline tests passed.
+MongoDB matched all 162 steps in 31 selected histories, including
+replica initialization. The downstream findings reader also verifies
+the source position and minimum time of early failpoint replies.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

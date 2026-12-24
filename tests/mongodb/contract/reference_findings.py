@@ -235,6 +235,23 @@ def position(suite, failure, rules):
         else:
             site["channel"] = "program"
     context = []
+    if "elapsedNS" in failure:
+        # The reference report has already validated this against the frozen probe.
+        # Only a measured short wait identifies which assertion on this step failed.
+        delays = {(2, "ping"): 500, (5, "insert"): 80}
+        minimum = delays.get((site.get("step"), site.get("command")))
+        elapsed = failure["elapsedNS"]
+        require(name == "failpoint_delay" and site["suite"] == "failpoints" and site["channel"] == "step"
+                and site["profile"] == "test-commands" and minimum is not None
+                and site["continued"] is True and site["outcome"] == "violation"
+                and "failpoint.block" in obligations and "failpoint.block" in rules
+                and type(elapsed) is int and 0 <= elapsed < minimum * 1_000_000
+                and "compactionBusy" not in failure, "unbound failpoint delay")
+        site.update(elapsedNS=elapsed, minimumMS=minimum)
+        title, _ = classify(name, obligations, rules)
+        require(title == "Needs classification", "conflicting timed failure")
+        return "Minimum wait for a blocked command", {
+            **site, "rules": ["failpoint.block"], "positionRules": obligations}
     if "compactionBusy" in failure:
         changes = {7: "maint.stop", 8: "maint.restart", 9: "maint.immediate_stop"}
         require(name == "driver-maintenance_auto" and site["channel"] == "step"
