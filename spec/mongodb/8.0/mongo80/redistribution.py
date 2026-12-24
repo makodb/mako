@@ -105,9 +105,11 @@ def ordinary(p):
     read_all(p.m)
 
 
-def unshard(label, explicit):
+def unshard(label, explicit, *, before_unshard=None):
     p = Refinement("unshard_" + label)
     p.m.steps.append(toggle(False))
+    if before_unshard is not None:
+        before_unshard(p)
     request = {"unshardCollection": p.ns}
     if explicit:
         request["toShard"] = SHARD

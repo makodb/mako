@@ -2040,6 +2040,15 @@ commands and a socket budget of 600 seconds. Direct residence
 checks run only on the raw path. The fast suite omits these four
 histories. The full run and the focused suite include them.
 
+The [applier count checks](mongo80/applier_tasks.py) hold the namespace
+and recipient fixed. Reject 64-bit counts zero and 257 with BadValue
+and a string count with TypeMismatch. Check ownership or distribution
+and the original documents after each failure. Only then start timing.
+Use a 64-bit count of one for the concurrent move and an int32 count
+of 256 for the explicit single-shard key removal. Verify the resulting
+placement, including the writes concurrent with the move. The count
+does not imply a particular level of parallelism.
+
 ### Chunk and range transfer options
 
 The [transfer model](mongo80/move_option_pairs.py) stops the balancer

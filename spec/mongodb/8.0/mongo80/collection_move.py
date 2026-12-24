@@ -47,7 +47,7 @@ def inspect(m, shard):
         m.steps.append(replace(step, rules=(*routing.WIRE, "transfer.data")))
 
 
-def move(*, cancel=False, restart=False, admission=False):
+def move(*, cancel=False, restart=False, admission=False, before_move=None):
     from .admission import router_options
     if cancel and restart:
         raise ValueError("restart follows completed placement")
@@ -69,6 +69,8 @@ def move(*, cancel=False, restart=False, admission=False):
     other.steps.clear()
     mutation(m, {"insert": m.collection, "documents": owners.items("donor")})
     inspect(m, primary)
+    if before_move is not None:
+        before_move(m, primary, recipient)
     if not cancel:
         before = Bind("startMove", Kind.WALL_TIME)
         delay = WallDelay(Ref(before.name, Kind.WALL_TIME), redistribution.FIVE_MINUTES_MS)

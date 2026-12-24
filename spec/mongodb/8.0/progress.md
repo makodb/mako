@@ -11007,6 +11007,15 @@ for `6611347cfb`. All 108,775 MongoDB steps received verdicts and
 failed positions passed the independent check on the same response.
 Retain the earlier timing result even though the delay passed here.
 
+**Recipient task counts and timing**
+(`69708ea77a2c9f55`, 11,477 histories, 4,213 rules, 2,154 documents).
+Reject zero, 257 and a string before starting either five-minute
+clock. Check documents and original placement before applying the
+lower or upper limit. Both focused runs passed 2,899 offline tests
+and 161 MongoDB steps. The first run (`9ffe8ebb8dfdd98e`) had a
+different field order. Only the second run preserves order for
+a single-field contrast.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
