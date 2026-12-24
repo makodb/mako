@@ -122,6 +122,51 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "qe.required_bounds": {
+      "kind": "release",
+      "reason": "The manual requires bounds for decimal and double. The release and C fixtures include ranges with no bounds or precision. Retain both requirements on the same request.",
+      "related": [
+        "qe.unbounded"
+      ]
+    },
+    "qe.optional_type": {
+      "kind": "release",
+      "reason": "The public creation grammar requires a named type. The release marks the type optional. Check the latter independently for a field without queries.",
+      "related": [
+        "qe.missing_type"
+      ]
+    },
+    "qe.optional_catalog": {
+      "kind": "release",
+      "reason": "The optional type interpretation predicts a catalog entry preserving the supplied path and key id, with no synthesized type or queries.",
+      "related": [
+        "qe.missing_type"
+      ]
+    },
+    "client.required_bounds": {
+      "kind": "driver",
+      "reason": "The manual requires bounds for decimal and double. The release and C fixtures include ranges with no bounds or precision. Retain both requirements on the same request.",
+      "related": [
+        "client.schema_limits",
+        "qe.required_bounds"
+      ]
+    },
+    "client.optional_type": {
+      "kind": "driver",
+      "reason": "The public creation grammar requires a named type. The release marks the type optional. Check the latter independently for a field without queries.",
+      "related": [
+        "client.schema_limits",
+        "qe.optional_type"
+      ]
+    },
+    "client.optional_catalog": {
+      "kind": "driver",
+      "reason": "The optional type interpretation predicts a catalog entry preserving the supplied path and key id, with no synthesized type or queries.",
+      "related": [
+        "client.schema_limits",
+        "qe.optional_catalog"
+      ]
+    },
     "role.missing_edge": {
       "kind": "release",
       "reason": "The release test specifies success when the inherited role is absent. Test whether a complete pair of strings with one empty component can identify a missing role before applying the user command's nonempty-name restriction.",

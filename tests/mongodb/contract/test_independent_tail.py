@@ -14,7 +14,7 @@ import run
 import wire
 from mongo80 import fail_points, maintenance, numeric_fold_cases, owners, rotation, shard_transactions
 from mongo80 import stable_client, sync_chaining, voters
-from mongo80.terms import Bind, History, Kind, Long, Step, Violation, check, ok
+from mongo80.terms import Bind, History, Kind, Long, SourceReview, Step, Violation, check, ok
 
 
 class IndependentTail(unittest.TestCase):
@@ -156,6 +156,36 @@ class IndependentTail(unittest.TestCase):
             bad["failures"][0][key] = value
             with self.subTest(key=key, value=value), self.assertRaises(ValueError):
                 reference_report.server_summary([self.plan], bad, {})
+
+    def test_decoded_final_comparison_is_distinct_from_a_continuation(self):
+        last = replace(self.read, review=SourceReview("final.extra", ok(n=2)))
+        self.plan = replace(self.plan, steps=(self.query, self.query, last))
+        self.assertFalse(run.independent_tail(self.plan, 3))
+        registry = {"final.extra": {}}
+        for actual in (2, 3):
+            report, count = self.execute([{"ok": 1, "value": 2}] * 2 + [{"ok": 1, "n": actual}])
+            self.assertEqual(count, 3)
+            failure, = report["failures"]
+            self.assertNotIn("continued", failure)
+            self.assertTrue(failure["terminalReview"])
+            summary = reference_report.server_summary([self.plan], report, registry)
+            self.assertEqual(summary["steps"]["passed"], 2)
+            self.assertEqual(summary["steps"]["failed"], 1)
+            self.assertEqual(summary["sourceReviews"][0]["matched"], actual == 2)
+            self.assertEqual(report["passingWitnesses"], {"aggregate.read": 2})
+            for changes in ({"step": 2}, {"type": "adapter-or-transport"}, {"continued": True},
+                            {"terminalReview": 1}):
+                bad = {**report, "failures": [{**failure, **changes}]}
+                with self.assertRaises(ValueError):
+                    reference_report.server_summary([self.plan], bad, registry)
+            with self.assertRaises(ValueError):
+                reference_report.server_summary([self.plan], {**report, "sourceReviews": []}, registry)
+        for error in (Violation("bad frame"), OSError("disconnected"), wire.ReplyMismatch("no comparison")):
+            report, count = self.execute([{"ok": 1, "value": 2}] * 2 + [error])
+            self.assertEqual(count, 3)
+            self.assertFalse(report["sourceReviews"])
+            self.assertNotIn("terminalReview", report["failures"][0])
+            reference_report.server_summary([self.plan], report, registry)
 
     def test_stop_at_transport_or_frame_failure(self):
         for count, replies in ((1, [Violation("invalid checksum")]),

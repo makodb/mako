@@ -11915,6 +11915,31 @@ declared query representation. Repeat with monitored C database
 commands. These are empty catalog tests. They make no claim about
 the processing of encrypted values.
 
+[Omitted schema fields](mongo80/schema_limits.py) have two
+separate source questions.
+
+* The [8.0 creation guide](https://www.mongodb.com/docs/v8.0/core/queryable-encryption/qe-create-encryption-schema/)
+  requires both bounds for double and decimal range declarations.
+  The [release validation examples](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/crypto/encryption_fields_validation_test.cpp#L146-L167)
+  and the C driver's [double](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/client_side_encryption/unified/fle2v2-Rangev2-Double-Correctness.json#L55-L80)
+  and [decimal](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/client_side_encryption/unified/fle2v2-Rangev2-Decimal-Correctness.json#L53-L78)
+  fixtures allow omission with no precision. Require creation and
+  catalog readback for the concrete examples. Score the guide's
+  rejection independently, including agreement of driver and reply
+  error codes within one call.
+* The same guide requires `bsonType`. The
+  [release field declaration](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/crypto/encryption_fields.idl#L118-L143)
+  marks it optional. Submit one field with a path and unique UUID
+  and no queries. Require rejection and absence under the guide.
+  Independently require success and a stored field without a type
+  or queries under the optional reading. Issue no further create
+  that depends on either outcome.
+
+Also reject the reserved identifier path or a repeated key id
+and then repair just that field. A separate declaration contains
+four unindexed paths, including two dotted paths. Match every
+field once by its path, BSON type and synthetic UUID.
+
 These [schedules](mongo80/encrypted_metadata.py) use synthetic metadata
 and an ordinary collection. They contain no keys, encrypted data or
 external service. Under [create](https://www.mongodb.com/docs/v8.0/reference/command/create/),

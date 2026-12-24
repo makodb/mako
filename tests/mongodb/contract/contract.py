@@ -162,7 +162,7 @@ from mongo80 import declared_find_documents
 from mongo80 import declared_boolean_writes, declared_routing_booleans
 from mongo80 import declared_administration, declared_booleans, declared_queries, declared_writes
 from mongo80 import catalog_names, cursor_collection, role_graph, role_members
-from mongo80 import schema_types
+from mongo80 import schema_limits, schema_types
 from mongo80 import declared_hello, declared_metadata
 from mongo80 import declared_privileges, declared_sessions
 from mongo80 import declared_catalog, declared_changes, declared_encryption, declared_identity
@@ -230,6 +230,7 @@ OPTION_TYPES = {"read_type_": option_pairs, "write_type_": write_option_pairs,
                 role_members.PREFIX: role_members,
                 role_graph.PREFIX: role_graph,
                 schema_types.PREFIX: schema_types,
+                schema_limits.PREFIX: schema_limits,
                 catalog_names.PREFIX: catalog_names,
                 declared_booleans.PREFIX: declared_booleans,
                 declared_boolean_writes.PREFIX: declared_boolean_writes,
@@ -1031,7 +1032,8 @@ def independent_review(step):
         return True
     # A simple-command failure compares the two codes in one C result.
     # check_public_result supplies an empty environment and discards it.
-    same_reply = {"client.positive_skip": "client.constraint_zero", "client.map_finalizer": "client.map_null"}
+    same_reply = {"client.positive_skip": "client.constraint_zero", "client.map_finalizer": "client.map_null",
+                  "client.required_bounds": "client.schema_limits"}
     return (type(step) is ComparedCall and same_reply.get(step.review.rule) in step.rules
             and terms == [Bind("constraintCode", Kind.POSITIVE), Ref("constraintCode")])
 

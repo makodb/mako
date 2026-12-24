@@ -11161,6 +11161,18 @@ The 30 private C selections passed 629/683 programs. See the
 for 748 paths and the [findings](validation/input-findings.md) for
 53 topics. Keep later controls at their separate digests.
 
+**Declared bounds and omitted type in the encryption schema**
+(`1177c715922d273a`, 11,739 histories, 4,262 rules, 2,158 documents).
+MongoDB 8.0.38 matched 64/68 steps. Both interfaces accepted
+the omitted type on an unindexed field and returned its catalog
+entry. These four replies passed the independent release checks.
+Eight independent checks requiring both bounds failed. The primary
+cases for omitted bounds, duplicate keys, the identifier and
+unindexed names matched. Keep the two source readings separate.
+The runner now checks independent predicates on a decoded final
+reply even when the primary check fails. Missing and malformed
+replies earn no credit. All 2,931 offline tests passed.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

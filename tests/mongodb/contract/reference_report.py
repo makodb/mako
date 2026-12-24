@@ -278,6 +278,13 @@ def server_summary(plans, report, registry, sites=None, credits=None):
                     and run.independent_tail(plan, n, sync_timeout=timeout, chaining=chaining),
                     "unverified continuation after a failure")
             continued[name].add(n)
+        if "terminalReview" in f:
+            require(f["terminalReview"] is True and "continued" not in f and f["type"] == "violation"
+                    and occurrences[name] == 1 and not failures[name] and n > max(continued[name], default=0)
+                    and run.terminal_review(plan, n), "unverified terminal comparison")
+            # The request failed. Include its separate comparison in the
+            # schedule without granting any credit for the primary step.
+            continued[name].add(n)
         measured = "elapsedNS" in f
         if measured or (f.get("continued") and name == "failpoint_delay"):
             require(measured and f.get("continued") and name == "failpoint_delay" and
@@ -293,7 +300,7 @@ def server_summary(plans, report, registry, sites=None, credits=None):
             step = plan.steps[max(0, n - 1)]
             require(step.command == f["command"] and list(step.rules) == f["obligations"],
                     "failure does not match the frozen step")
-            if not f.get("continued"):
+            if not f.get("continued") and not f.get("terminalReview"):
                 failures[name].append(n)
         details.append({k: f[k] for k in ("history", "profile", "type", "step", "command", "obligations")})
         if "assertionMismatch" in f:
@@ -313,6 +320,8 @@ def server_summary(plans, report, registry, sites=None, credits=None):
             details[-1]["commitCode"] = f["commitCode"]
         if f.get("continued"):
             details[-1]["continued"] = True
+        if f.get("terminalReview"):
+            details[-1]["terminalReview"] = True
         if measured:
             details[-1]["elapsedNS"] = f["elapsedNS"]
         if timeout:

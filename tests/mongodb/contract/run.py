@@ -241,6 +241,24 @@ def sync_observation(plan, index):
             and plan.steps[index - 1].pending is not None and same_pattern(plan, voters.sync_primary()))
 
 
+def terminal_review(plan, index):
+    """Only a decoded final command or compared C call can carry this verdict."""
+    if type(index) is not int or index <= 0 or index != len(plan.steps):
+        return False
+    step = plan.steps[-1]
+    return type(step) in (Step, ComparedCall) and step.review is not None
+
+
+def failed_call(target, plan, index, step, actual, report, error):
+    terminal = terminal_review(plan, index)
+    if type(plan) is not ClientHistory or not (terminal or independent_tail(plan, index)):
+        raise error
+    if type(step) is ComparedCall:
+        report["sourceReviews"].append({"history": plan.name, "step": index, "rule": step.review.rule,
+                                        "matched": wire.comparison(step.review, actual)})
+    record_failure(target, report["failures"], plan, index, step, error, continued=not terminal, terminal=terminal)
+
+
 def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
     """Can the rest be checked after a fully decoded response failed its predicate?
 
@@ -455,7 +473,7 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
     return all(not list(contract.handles(value)) for s in (*queries, final) for value in (s.request, s.expect))
 
 
-def record_failure(target, failures, plan, index, step, error, *, continued=False):
+def record_failure(target, failures, plan, index, step, error, *, continued=False, terminal=False):
     # Never print or persist account payloads, even for malformed replies.
     sensitive = plan.profile == oidc.PROFILE or plan.profile in replica.TLS or any(
         s.command in ("createUser", "updateUser", "usersInfo") for s in plan.steps)
@@ -486,6 +504,8 @@ def record_failure(target, failures, plan, index, step, error, *, continued=Fals
         failure.update(type="pool-counter-mismatch", recoveryCounts=error.counts)
     if continued:
         failure["continued"] = True
+    if terminal:
+        failure["terminalReview"] = True
     failures.append(failure)
     print(f"{target} {plan.name} step {index} {step.command} {reason}", flush=True)
 
@@ -625,9 +645,7 @@ def execute(target, plans, deployment, report, adapter):
                         try:
                             check_public_result(plan, index, step, actual, env, report, passed)
                         except Violation as error:
-                            if not independent_tail(plan, index):
-                                raise
-                            record_failure(target, failures, plan, index, step, error, continued=True)
+                            failed_call(target, plan, index, step, actual, report, error)
                             continue
                         report["passedSteps"] += 1
             elif (type(plan) is ClientHistory and plan.name == maintenance.RETRY or
@@ -709,13 +727,7 @@ def execute(target, plans, deployment, report, adapter):
                     try:
                         check_public_result(plan, index, step, actual, env, report, passed)
                     except Violation as error:
-                        if type(plan) is not ClientHistory or not independent_tail(plan, index):
-                            raise
-                        if type(step) is ComparedCall:
-                            report["sourceReviews"].append({"history": plan.name, "step": index,
-                                                            "rule": step.review.rule,
-                                                            "matched": wire.comparison(step.review, actual)})
-                        record_failure(target, failures, plan, index, step, error, continued=True)
+                        failed_call(target, plan, index, step, actual, report, error)
                         if plan.name == "driver-maintenance_auto":
                             # Retain the first-attempt failure. Classify only a complete
                             # ObjectIsBusy reply with the exact command-started event.
@@ -928,8 +940,9 @@ def execute(target, plans, deployment, report, adapter):
                             except (wire.ReplyMismatch, wire.SyncSourceTimeout) as error:
                                 timeout = isinstance(error, wire.SyncSourceTimeout)
                                 chaining = isinstance(error, wire.ChainingMismatch)
-                                if (logging or pending or inflight
-                                        or not independent_tail(plan, index, sync_timeout=timeout, chaining=chaining)):
+                                terminal = type(error) is wire.ReplyMismatch and terminal_review(plan, index)
+                                if (logging or pending or inflight or not terminal and not independent_tail(
+                                        plan, index, sync_timeout=timeout, chaining=chaining)):
                                     raise
                                 if step.review:
                                     if type(error) is not wire.ReplyMismatch or type(error.comparison) is not bool:
@@ -937,7 +950,8 @@ def execute(target, plans, deployment, report, adapter):
                                     report["sourceReviews"].append({"history": plan.name, "step": index,
                                                                     "rule": step.review.rule,
                                                                     "matched": error.comparison})
-                                record_failure(target, failures, plan, index, step, error, continued=True)
+                                record_failure(target, failures, plan, index, step, error,
+                                               continued=not terminal, terminal=terminal)
                                 continue
                         if multi:
                             deployment.verify_window(step)
