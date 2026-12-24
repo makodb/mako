@@ -27,7 +27,7 @@ class RangeOptionTests(unittest.TestCase):
         _, manual = ledger.options(plans)
         evidence = option_evidence.planned({k: manual[k] for k in cases.SCOPE}, plans)
         self.assertEqual(evidence["totals"]["typePair"]["planned"], 11)
-        self.assertEqual({r["path"] for r in evidence["options"] if "valuePair" in r}, {"min", "max"})
+        self.assertEqual({r["path"] for r in evidence["options"] if "valuePair" in r}, {"min", "max", "shard"})
         for key, plan in self.raw.items():
             client = self.client[key]
             for i, (step, call) in enumerate(zip(plan.steps, client.steps, strict=True), 1):
@@ -85,7 +85,10 @@ class RangeOptionTests(unittest.TestCase):
                     check([a, b], [{**actual[0], **bad}, actual[1]], {})
         requests = [s for s in self.raw["single"].steps if s.command == "mergeAllChunksOnShard"]
         self.assertEqual(requests[-1].request["maxNumberOfChunksToMerge"], 3)
-        self.assertEqual([s.invalid_type for s in requests[:-1]], ["shard", "maxNumberOfChunksToMerge"])
+        self.assertEqual([s.invalid_type for s in requests[:-2]], ["shard", "maxNumberOfChunksToMerge"])
+        empty, control = requests[-2:]
+        self.assertIn("migration.shard_name", empty.rules)
+        self.assertEqual(empty.request, {**control.request, "shard": ""})
 
     def test_entire_batch_is_encodable_before_the_first_server_response(self):
         for plan in self.client.values():

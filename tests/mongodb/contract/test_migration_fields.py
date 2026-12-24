@@ -91,6 +91,12 @@ class MigrationFields(unittest.TestCase):
             i, = [i for i, s in enumerate(steps) if s.request.get(path) == Binary(b"wrong")]
             self.assertEqual(steps[i].expect.fields["ok"], Number(0))
             j = i + (3 if path == "destinationShard" else 2)
+            start = i - (j - i)
+            self.assertIn("migration.shard_name", steps[start].rules)
+            self.assertEqual(steps[start].request, {**steps[j].request, path: ""})
+            self.assertEqual(steps[start].expect.fields["ok"], Number(0))
+            self.assertTrue(same_pattern(steps[start + 1:i], steps[i + 1:j]))
+            additions.update(range(start, i))
             self.assertEqual(steps[i].request, {**steps[j].request, path: Binary(b"wrong")})
             primary = owners.primary_row("route_only_primary", owners.SHARD)
             self.assertTrue(same_pattern(steps[j - 1], primary))

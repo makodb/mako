@@ -116,6 +116,8 @@ def single(label):
     control = steps.pop()
     for path in SCOPE["mergeAllChunksOnShard"]:
         steps.extend((malformed(control, path), partition()))
+    steps.extend((Step((*WIRE, "migration.shard_name"), {**control.request, "shard": ""}, failure(None)),
+                  partition()))
     steps.extend((control, partition()))
     return range_cases.finish(p)
 

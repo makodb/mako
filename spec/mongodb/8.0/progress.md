@@ -11173,6 +11173,16 @@ The runner now checks independent predicates on a decoded final
 reply even when the primary check fails. Missing and malformed
 replies earn no credit. All 2,931 offline tests passed.
 
+**Candidate key patterns and empty shard identifiers**
+(`db195249f8d3336e`, 11,741 histories, 4,266 rules, 2,160 documents).
+Exercise 30 malformed candidate keys and three numeric encodings
+of ascending order on each interface. With an empty shard name
+verify ownership, placement or membership before the valid request.
+All 2,934 offline tests and 1,773 primary steps passed across four
+MongoDB 8.0.38 selections. All six independent split envelope and
+six range atomicity predictions still disagreed. The input audit
+leaves 73 occurrences requiring a model.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

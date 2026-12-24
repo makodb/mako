@@ -37,10 +37,15 @@ def destination():
                            request={**step.request, "destinationShard": routing.SHARD})
             members = Bag([replace(row, fields={**row.fields, "draining": IfPresent(False)})
                            for row in owners.registered().members])
-            steps.extend((rejected(step, "destinationShard", "declaration.migration_destination"),
-                          routing.admin("declaration.migration_destination", {"listShards": 1}, ok(shards=members)),
-                          owners.primary_row(db, owners.SHARD)))
+            name = {**step.request, "destinationShard": ""}
+            for bad in (Step((*routing.WIRE, "migration.shard_name"), name, fail()),
+                        rejected(step, "destinationShard", "declaration.migration_destination")):
+                steps.extend((bad, routing.admin("declaration.migration_destination", {"listShards": 1},
+                                                ok(shards=members)), owners.primary_row(db, owners.SHARD)))
         if step.command == "movePrimary":
+            name = {**step.request, "to": ""}
+            steps.extend((Step((*routing.WIRE, "migration.shard_name"), name, fail()),
+                          owners.primary_row(db, owners.SHARD)))
             steps.extend((rejection(routing.WIRE, step.request, "to", "declaration.migration_destination"),
                           owners.primary_row(db, owners.SHARD)))
         steps.append(step)

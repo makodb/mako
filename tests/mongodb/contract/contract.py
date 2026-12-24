@@ -161,7 +161,7 @@ from mongo80 import identity_option_pairs, index_option_pairs, map_option_pairs,
 from mongo80 import declared_find_documents
 from mongo80 import declared_boolean_writes, declared_routing_booleans
 from mongo80 import declared_administration, declared_booleans, declared_queries, declared_writes
-from mongo80 import catalog_names, cursor_collection, role_graph, role_members
+from mongo80 import candidate_keys, catalog_names, cursor_collection, role_graph, role_members
 from mongo80 import schema_limits, schema_types
 from mongo80 import declared_hello, declared_metadata
 from mongo80 import declared_privileges, declared_sessions
@@ -232,6 +232,7 @@ OPTION_TYPES = {"read_type_": option_pairs, "write_type_": write_option_pairs,
                 schema_types.PREFIX: schema_types,
                 schema_limits.PREFIX: schema_limits,
                 catalog_names.PREFIX: catalog_names,
+                candidate_keys.PREFIX: candidate_keys,
                 declared_booleans.PREFIX: declared_booleans,
                 declared_boolean_writes.PREFIX: declared_boolean_writes,
                 declared_routing_booleans.PREFIX: declared_routing_booleans,
@@ -1522,7 +1523,8 @@ def validate(plans, rules, layer="wire"):
                 options = (analysis_command.clients() if layer == "client" else
                            (*shard_analysis.histories(), *analysis_command.histories(), *analysis_workload.histories(),
                             operational_options.analysis(), result_cases.analysis(), *analysis_orphans.histories()))
-                controls = declared_queries.histories(driver=layer == "client")
+                controls = (*declared_queries.histories(driver=layer == "client"),
+                            *candidate_keys.histories(driver=layer == "client"))
                 if layer == "client":
                     controls = stable_client.ordinary(controls)
                 typed = [p for p in controls if any(s.command == "analyzeShardKey" for s in p.steps)]

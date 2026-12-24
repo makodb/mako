@@ -65,6 +65,9 @@ def transfer(selector, *, driver):
         body = malformed(control.request, "waitForDelete")
         m.steps.append(Step((*routing.WIRE, "option.range_wait"), body, failure(None)))
         layout(t)
+        m.steps.append(routing.admin("migration.shard_name", {**cmd, target: ""}, failure(None)))
+        layout(t)
+        merged(t)
     missing = {**cmd, target: "unregistered"}
     m.steps.append(routing.admin("migration.target", missing, failure(None)))
     layout(t)

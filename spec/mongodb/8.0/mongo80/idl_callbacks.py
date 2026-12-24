@@ -63,12 +63,62 @@ def bson_name(value, scope, field):
     return None
 
 
+def shard_id(value, scope, field):
+    if type(value) is str:
+        if not value:
+            return False
+        if value.isascii() and value.isidentifier():
+            return True
+    return None
+
+
+def key_pattern(value, scope, field):
+    if type(value) is not dict:
+        return None
+    if not value:
+        return False
+    hashed = 0
+    for name, direction in value.items():
+        for i, part in enumerate(name.split(".")):
+            if not part or part.startswith("$") and (not i or part not in ("$id", "$ref", "$db")):
+                return False
+            if not part.isascii() or "\x00" in part:
+                return None
+        if type(direction) in (int, t.Long, float):
+            if direction != 1:
+                return False
+        elif type(direction) is str and direction == "hashed":
+            hashed += 1
+        elif type(direction) in (str, dict):
+            return False
+        else:
+            return None
+    return True if hashed <= 1 else None
+
+
+SHARD = "ShardId::validate"
+KEY = "validateShardKeyPattern"
 BSON_NAME = "isValidBSONTypeName"
 VIEW_ON = "create_command_validation::validateViewOnNotEmpty"
 TIME_META = "validateTimeAndMetaField"
 STORAGE = "collection_options_validation::validateStorageEngineOptions"
 GET_MORE = "query_request_helper::validateGetMoreCollectionName"
 CALLBACKS = {
+    SHARD: Constraint(shard_id, "Nonempty shard identifier, independent of membership", (
+        "release/src/mongo/db/shard_id_test.cpp#L45-L59",
+        "release/src/mongo/s/request_types/move_primary.idl#L43-L47",
+        "release/src/mongo/s/request_types/move_range_request.idl#L64-L68",
+        "release/src/mongo/s/request_types/remove_shard.idl#L43-L49",
+        "release/src/mongo/s/request_types/merge_chunk_request.idl#L104-L117",
+        "manual/reference/command/movePrimary.txt#L18-L35",
+        "manual/reference/command/moveRange.txt#L76-L78",
+        "manual/reference/command/mergeAllChunksOnShard.txt#L67-L70",
+    )),
+    KEY: Constraint(key_pattern, "Nonempty candidate pattern, dotted field names and key order", (
+        "release/src/mongo/s/analyze_shard_key_cmd.idl#L309-L319",
+        "release/src/mongo/s/shard_key_pattern_test.cpp#L80-L143",
+        "manual/reference/command/analyzeShardKey.txt#L43-L61",
+    )),
     BSON_NAME: Constraint(bson_name, "One of the 21 named BSON types", (
         "release/src/mongo/crypto/encryption_fields.idl#L118-L136",
         "manual/reference/bson-types.txt#L26-L34",

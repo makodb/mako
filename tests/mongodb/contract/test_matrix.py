@@ -298,7 +298,13 @@ class MatrixTests(unittest.TestCase):
         row = self.data["commands"]["analyzeShardKey"]
         self.assertEqual(row["helperCalls"], {"replica": 9, "standalone": 1})
         self.assertEqual(self.report["generated"]["shellCalls"], 10)
-        self.assertEqual(row["wire"], {"replica": 35, "router": 1, "two-shards": 25, "standalone": 1})
+        patterns = [s for p in contract.compile_plans("candidate-keys") for s in p.steps
+                    if s.command == "analyzeShardKey"]
+        self.assertEqual([matrix.outcome(s.expect) for s in patterns if "api" not in s.request],
+                         ["error"] * 30 + ["ok"] * 3)
+        self.assertEqual([s.expect.fields["success"] for s in patterns if "api" in s.request],
+                         [False] * 30 + [True] * 3)
+        self.assertEqual(row["wire"], {"replica": 68, "router": 1, "two-shards": 25, "standalone": 1})
         declarations = [s for p in contract.compile_plans("declaration-queries") for s in p.steps
                         if s.command == "analyzeShardKey"]
         self.assertEqual([matrix.outcome(s.expect) for s in declarations if "api" not in s.request],
@@ -308,7 +314,7 @@ class MatrixTests(unittest.TestCase):
         calls = [s for p in contract.compile_plans("operational-options") for s in p.steps
                  if s.command == "analyzeShardKey"]
         self.assertEqual([matrix.outcome(s.expect) for s in calls], ["error", "error", "ok"])
-        self.assertEqual(row["events"], {"replica": 5})
+        self.assertEqual(row["events"], {"replica": 38})
         self.assertEqual(row["status"], "partial")
         self.assertIn("analyzeShardKey", self.report["generated"]["partialCommands"])
 

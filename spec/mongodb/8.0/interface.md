@@ -139,6 +139,16 @@ omissions mandatory.
 
 ### Database placement on two shards
 
+The [shard id examples](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/shard_id_test.cpp#L45-L59)
+distinguish an empty id from a nonempty identifier. Require a
+command error for an empty id on movePrimary, moveRange,
+mergeAllChunksOnShard and the optional destination of removeShard.
+Check primary assignment, range boundaries, residence or membership
+as appropriate. On moveRange, make a separate request naming a
+nonmember. The name passes the input shape check. The recipient
+must still belong to the cluster. Verify the existing layout and
+data after each error and the changed layout after a valid move.
+
 Let P be a partial function from application database names to
 registered shard names. A successful explicit
 [enableSharding](https://www.mongodb.com/docs/v8.0/reference/command/enableSharding/#primary-shard)
@@ -12563,6 +12573,16 @@ history targets one dedicated collection and ends with a sorted read.
   rejection, omit the field and require one successful update.
 
 ## Candidate shard key measurements
+
+For [candidate key patterns](mongo80/candidate_keys.py), use one
+populated collection and its supporting index. The
+[release examples](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/s/shard_key_pattern_test.cpp#L80-L143)
+cover scalar, compound and nested paths. Require all 30 malformed
+patterns to fail without metric fields. The order value one in
+BSON int32, int64 and double must produce the same characteristics
+over a complete sample. Check all original rows afterwards. A dollar
+prefix is invalid on a root component. The input check recognizes
+the nested reference components `$ref`, `$id` and `$db`.
 
 The [collection method](https://www.mongodb.com/docs/v8.0/reference/method/db.collection.analyzeShardKey/)
 has a key argument and an options document. The
