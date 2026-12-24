@@ -8860,6 +8860,24 @@ MongoDB 8.0.38 runs passed 21/21 synchronization steps and 63/63
 recovery steps in each direction, including setup. Injected failures
 test both continuations and the corresponding report checks.
 
+**Reply conditions and observed presence** (`c5311f93932e1190`,
+5,894 histories and 1,895 documents). Link all 27 conditional paths
+and 29 omission checks in the release and manual tables to documented
+rules and specific successful predicates. A further 64 descendants
+point to a checked exclusion and receive no observation. Reconcile
+the field and eligible parent counts only after successful responses.
+
+Both seeds agreed. All 2,207 offline tests passed. MongoDB 8.0.38
+passed 47/47 histories and 386/386 steps in `reply-conditions`, and
+1/1 history and 36/36 steps in `member-discovery`. The auditor
+reconciled 128 and three conditional checks. The estimate flag
+appeared on 27/27 dataSize responses, the results discriminator on
+10/10 exchange consumers and the implicit default flag on both shard
+members. The eight observed lock queue entries lacked a conversion
+target. No other conditional fields appeared. Three of nine
+independent public checks matched. Preserve the disagreements on
+lock reporting, snapshot history and last committed operation times.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

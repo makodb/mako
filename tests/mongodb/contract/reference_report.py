@@ -11,6 +11,7 @@ import contract_export
 import driver_model
 from mongo80 import replica
 from mongo80.client import PublishedCall
+import reply_observations
 import run
 import sources
 import targets
@@ -141,6 +142,7 @@ def server_summary(plans, report, registry):
         if timeout:
             details[-1]["syncSourceWindow"] = f["syncSourceWindow"]
     witnesses = Counter()
+    observed = []
     expected = {"publishedExamples": [], "sourceReviews": [], "publishedChecks": []}
     for p in tasks:
         if blocked[p.name]:
@@ -167,6 +169,7 @@ def server_summary(plans, report, registry):
             if i in skipped:
                 continue
             witnesses.update(step.rules)
+            observed.append((p.name, i, step))
             if type(step) is PublishedCall:
                 expected["publishedExamples"].append(run.example_site(p, i, step))
             review = getattr(step, "review", None)
@@ -191,6 +194,7 @@ def server_summary(plans, report, registry):
             "steps": {"total": total, "passed": passed, "failed": rejected, "unconfirmed": pending,
                       "uncheckedAfterFailure": after, "blocked": unstarted},
             "failures": details, "probes": probes, "offlineTests": report["offlineChecks"]["tests"],
+            "optionalReplies": reply_observations.summarize(report.get("optionalReplies", []), observed),
             **{k: report[k] for k in expected if report.get(k)}}
 
 

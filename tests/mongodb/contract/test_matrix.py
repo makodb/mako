@@ -28,6 +28,22 @@ class MatrixTests(unittest.TestCase):
             profiles = records[name]["deployments"]["outcomesByProfile"]
             self.assertEqual({k for k, v in profiles.items() if "ok" in v}, {"search-peer"})
 
+    def test_reply_scopes_identify_witnesses_without_promoting_absences(self):
+        release = self.report["declarations"]
+        self.assertEqual(release["replyScope"], {
+            "paths": {"conditional": 27, "excluded": 64, "forbidden": 29}, "rules": 18,
+            "conditionalChecks": {"command": 110, "generic": 5, "manual": 16}})
+        fields = self.report["fields"]
+        find = {r["path"]: r for r in fields["find"]["release"]["replies"]}
+        self.assertEqual(find["cursors"]["scope"]["rule"], "cursor.ordinary")
+        child = find["cursors[].cursor.id"]
+        self.assertEqual(child["scope"], {"excludedBy": "cursors", "rule": "cursor.ordinary"})
+        self.assertEqual(child["occurrences"], 0)
+        generic = {r["path"]: r for r in release["genericReplies"]}
+        self.assertEqual(set(generic["additionalParticipants"]["scope"]["witnesses"]), {"insert", "find"})
+        checks = next(r for r in fields["lockInfo"]["fields"] if r["path"] == "convertMode")["replyBindings"]
+        self.assertEqual([r["scope"]["rule"] for r in checks], ["locks.queues", "locks.queues"])
+
     def test_each_active_command_has_a_required_error(self):
         rows = self.data["commands"]
         active = {k for k, v in rows.items() if not v["removed"]}

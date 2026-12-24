@@ -1135,6 +1135,36 @@ can produce a C call without sending a command. `coverage --matrix`
 renders a Markdown summary from those inputs. Refresh `coverage.md` at
 review checkpoints and use its digest to identify the source snapshot.
 
+### Reply conditions
+
+Read `scope` on each non-required path in `release.replies`,
+`declarations.genericReplies` and the result rows' `replyBindings`.
+The [reply cases](mongo80/reply_scope.py) identify the applicable
+request, the limit of the check and a rule with source citations.
+The coverage audit requires that rule on a successful wire predicate
+with the stated condition. Children of a forbidden object refer to
+the parent check and receive zero observations. For example, a
+single `find` cursor excludes the multiple-consumer array. Only an
+actual exchange can demonstrate the shape of its individual cursors.
+
+The following selections exercise the conditional fields in the
+default histories and in the separate member discovery fixture.
+
+```sh
+scripts/mongodb_container.sh --staged bash scripts/test_mongodb.sh run mongodb --offline --suite reply-conditions
+scripts/mongodb_container.sh --staged bash scripts/test_mongodb.sh run mongodb --offline --suite member-discovery
+```
+
+After the primary predicate succeeds, `optionalReplies` records how
+many eligible parent documents were checked and how many supplied
+the field. Never retain field values. Ignore intermediate polls,
+failed responses and secondary interpretations. An empty lock queue
+has zero eligible parents. A queue entry without a conversion target
+has one parent and zero occurrences. Each successful exchange checks
+two consumers. The [reference audit](validation/README.md) verifies
+the sites before reporting totals. Neither presence nor omission in
+a run can make an optional field mandatory.
+
 ## Checking a target
 
 Choose **one target** per invocation. Each run compiles expectations

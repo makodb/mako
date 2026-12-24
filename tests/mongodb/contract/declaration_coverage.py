@@ -12,6 +12,7 @@ import manual_results
 import matrix
 import release_idl
 import release_inputs
+import reply_coverage
 import sources
 import write_concern_tables
 import mode_tables
@@ -281,7 +282,8 @@ def crosswalk(plans, entries, *, handles, include_generic=True):
     generic.update(item["status"] for item in common)
     response_counts = Counter()
     limits = Counter()
-    common_replies = list(replies(field_paths(types["GenericReplyFields"], types), all_requests, generic=True))
+    common_replies = (list(replies(field_paths(types["GenericReplyFields"], types), all_requests, generic=True))
+                      if include_generic else [])
     api = {r["symbol"]: f"{r['source']}#L{r['line']}" for r in sources.rows("stable")
            if r["role"] == "dbcommand" and r["v1"]}
     strict = Counter()
@@ -329,12 +331,14 @@ def crosswalk(plans, entries, *, handles, include_generic=True):
         fields = list(replies(field_paths(types[reply], types), requests[name])) if reply else []
         response_counts.update(item["status"] for item in fields)
         entry["release"] = {"declaration": record, "inputs": items, "replies": fields}
+    results = manual_results.bind(entries, requests, mention)
+    scopes = reply_coverage.bind(entries, requests, common_replies, mention, complete=include_generic)
     return {"version": sources.ORIGINS["release"]["version"], "commands": dict(sorted(counts.items())),
             "bsonInputs": dict(sorted(audit.totals.items())),
             "firstArguments": dict(sorted(arguments.items())),
             "writeConcern": dict(sorted(concerns.items())),
             "strictAPI": dict(sorted(strict.items())),
-            "manualResults": manual_results.bind(entries, requests, mention),
+            "manualResults": results, "replyScope": scopes,
             "concernDefaults": default_tables.bind(entries, plans),
             "namedConcerns": mode_tables.bind(entries, plans),
             "apiDisagreement": sorted(stable), "types": dict(Counter(t["kind"] for t in types.values())),

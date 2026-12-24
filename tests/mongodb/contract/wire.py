@@ -218,7 +218,7 @@ class SyncSourceTimeout(TimeoutError):
         self.window = {"elapsedMS": int(elapsed * 1000), "polls": polls, "last": last}
 
 
-def exchange(connection, number, step, env, *, workload=None, moving=None):
+def exchange(connection, number, step, env, *, workload=None, moving=None, checked=None):
     if type(step) is Identify:
         host, port = connection.getsockname()
         address = f"{host}:{port}"
@@ -320,6 +320,8 @@ def exchange(connection, number, step, env, *, workload=None, moving=None):
             time.sleep(interval)
             if workload is not None:
                 check(workload.expect, observe(connection, number - 1, workload, env), env, "sampler workload")
+    if checked is not None:
+        checked(value)
     if step.review:
         try:
             check(step.review.expect, value, {})

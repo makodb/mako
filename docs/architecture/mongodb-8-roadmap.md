@@ -125,13 +125,19 @@ For each failed obligation, record the controlling source, applicable
 profile and whether the failure interrupted any later observations.
 Count only checked steps. Keep diagnostic follow-ups outside the verdict.
 
+The [reply conditions](../../spec/mongodb/8.0/README.md#reply-conditions)
+link optional fields and omissions to specific rules. Reconcile the
+confirmed field observations in each new audit. For a missing field
+look for an independently documented trigger before adding a stronger
+predicate. A field under an excluded parent has no observation.
+
 The [C driver inventory](../../spec/mongodb/8.0/README.md#public-c-declarations)
 now has calls for all 767 linkable public declarations. Deployment
 checks select 633 and isolated checks select the other 134. Two
 deprecated hints remain in the headers without symbols. Track
 argument forms and results separately from those counts.
 
-On contract `e5ef601d0b53859a`, all 910 ordinary 8.0 candidates and 148 conditional
+On contract `c5311f93932e1190`, all 910 ordinary 8.0 candidates and 148 conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server

@@ -182,3 +182,11 @@ and a positive poll count. An ordinary network timeout cannot authorize
 continuation. A failed commit counter after a successful retry can leave
 the original readbacks independent of the sample. The exact history,
 step and remaining operations must match in each case.
+
+For revisions with [conditional reply checks](../README.md#reply-conditions),
+the auditor requires one `optionalReplies` observation for each such
+field on a confirmed step. Totals group by source, wire command and
+path. `checks` counts replies, `empty` counts replies with zero eligible
+parents, `parents` counts eligible documents and `present` counts those
+with the field. Interpret a missing field only relative to the eligible
+parent count. These observations carry no separate passing credit.

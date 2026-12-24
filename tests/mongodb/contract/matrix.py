@@ -268,6 +268,15 @@ def markdown(report):
            "possible alternative or an element of a possibly empty array gives no required-field "
            "credit. Children of an excluded field have no observations of their own. "
            "Empty reply declarations impose no field obligations through this inventory.")
+    scope = release["replyScope"]
+    reviewed = scope["paths"]
+    yield ""
+    yield (f"The [reply conditions](mongo80/reply_scope.py) link {reviewed['conditional']} conditional "
+           f"paths and {reviewed['forbidden']} omission checks to {scope['rules']} named rules. "
+           f"Another {reviewed['excluded']} paths point to the excluded parent. "
+           f"Across the release and manual tables, {sum(scope['conditionalChecks'].values()):,} conditional "
+           "field checks are scheduled. Inspect `scope` for the witness and its limits. "
+           "The reference audit counts actual field presence separately.")
     if release["apiDisagreement"]:
         yield ("The command list and IDL differ on Stable API membership for " +
                ", ".join(f"`{n}`" for n in release["apiDisagreement"]) + ".")

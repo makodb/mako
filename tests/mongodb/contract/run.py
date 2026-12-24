@@ -18,6 +18,7 @@ import driver
 import log_target
 import map_observer
 import pipe_target
+import reply_observations
 from mongo80 import auth_monitor, auth_retries, external_pipes, member_discovery, range_cases, search_service
 from mongo80 import balanced, balanced_logs, key_vault, lb_programs, oidc, queryable
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
@@ -453,6 +454,7 @@ def execute(target, plans, deployment, report, adapter):
                     inflight = {}
                     probes = None
                     for index, step in enumerate(plan.steps, 1):
+                        presence = []
                         if type(step) is fail_points.Probe:
                             if probes is None:
                                 import failpoint_target
@@ -587,7 +589,14 @@ def execute(target, plans, deployment, report, adapter):
                             matched = wire.exchange(connection, index, step, env, moving=move_socket)
                         else:
                             try:
-                                matched = wire.exchange(connection, index, step, env)
+                                paths = reply_observations.selected(step)
+                                if paths:
+                                    def checked(value):
+                                        presence.extend(reply_observations.sample(paths, value))
+
+                                    matched = wire.exchange(connection, index, step, env, checked=checked)
+                                else:
+                                    matched = wire.exchange(connection, index, step, env)
                             except (wire.ReplyMismatch, wire.SyncSourceTimeout) as error:
                                 timeout = isinstance(error, wire.SyncSourceTimeout)
                                 if (logging or pending or inflight
@@ -608,6 +617,9 @@ def execute(target, plans, deployment, report, adapter):
                         if step.expect is None:
                             pending.append(step)
                             continue
+                        if presence:
+                            site = reply_observations.site(plan.name, index, step)
+                            report["optionalReplies"].extend({**site, **row} for row in presence)
                         if step.review:
                             report["sourceReviews"].append({"history": plan.name, "step": index,
                                                             "rule": step.review.rule, "matched": matched})
@@ -924,7 +936,7 @@ def run_group(target, binary, profile, group, report, adapter):
 def empty_counts():
     return {"passedHistories": 0, "passedSteps": 0, "passingWitnesses": {},
             "failures": [], "sourceReviews": [], "blocked": [], "responseStreams": [],
-            "interruptedCommits": [], "publishedExamples": [], "historyTimes": []}
+            "interruptedCommits": [], "publishedExamples": [], "historyTimes": [], "optionalReplies": []}
 
 
 def private_replacement(plan):
@@ -1025,7 +1037,7 @@ def evaluate_groups(target, binary, groups, adapter):
     witnesses = Counter()
     for result in results:
         for field in ("passedHistories", "passedSteps", "failures", "sourceReviews", "blocked", "responseStreams",
-                      "interruptedCommits", "publishedExamples"):
+                      "interruptedCommits", "publishedExamples", "optionalReplies"):
             summary[field] += result[field]
         witnesses.update(result["passingWitnesses"])
     summary["passingWitnesses"] = dict(witnesses)

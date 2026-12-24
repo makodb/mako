@@ -1984,6 +1984,7 @@ def long_replacement(plan):
 @defer_cycle_scans()
 def _suites():
     import obligations
+    import reply_observations
     import runner_skips
     sources.verify_inventory()
     programs = sources.rows("unified")
@@ -3143,6 +3144,8 @@ def _suites():
             operational_options.SUITE: operational_wire,
             api_exclusions.SUITE: api_exclusion_wire,
             result_cases.SUITE: reply_fields,
+            "reply-conditions": [p for p in plans + storage
+                                 if any(reply_observations.selected(s) for s in p.steps)],
             api_continuations.SUITE: continuations,
             api_continuations.COMMANDS: [*strict_commands, certificate_users.versioned(), *concern_rejections_wire],
             "replica": rs + [shape_restart, *log_restarts, parameter_restart]

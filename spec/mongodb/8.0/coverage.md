@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `e5ef601d0b53859a`. Regenerate with `coverage --matrix`.
+Snapshot `c5311f93932e1190`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -32,6 +32,8 @@ Of 19 generic reply paths, 15 are required on at least one successful response, 
 The 138 manual result rows refer to 145 reply paths. Of these, 143 are required on success, 2 have conditional positive checks, 0 have omission checks only on success, 0 have checks only on intermediate polls, 0 have other outcomes only and 0 lack checks. See `fields[].replyBindings` for the wire command, full path and example steps. Both lock queues and both replica set clocks have separate entries. Cleanup progress in the removeShard table belongs to transitionToDedicatedConfigServer.
 
 These counts track named predicates in primary OP_MSG replies. An optional field, a possible alternative or an element of a possibly empty array gives no required-field credit. Children of an excluded field have no observations of their own. Empty reply declarations impose no field obligations through this inventory.
+
+The [reply conditions](mongo80/reply_scope.py) link 27 conditional paths and 29 omission checks to 18 named rules. Another 64 paths point to the excluded parent. Across the release and manual tables, 131 conditional field checks are scheduled. Inspect `scope` for the witness and its limits. The reference audit counts actual field presence separately.
 The command list and IDL differ on Stable API membership for `bulkWrite`.
 
 Strict v1 requests require success for 26/26 commands listed in the manual and 1/1 additional release commands. For 128/131 commands outside that set, a strict request requires APIStrictError (323). Each check uses the canonical command name. An unstable option on a listed command gives no command exclusion credit. See `strictAPI` in the command details for counts and example steps.
