@@ -28,20 +28,18 @@ def capture(step, *, first, wire=True):
     """Name only typed generated values. Check the same names in later reads."""
     dates = []
 
-    def decorate(row, path=""):
-        out = {}
-        for key, value in row.items():
-            name = path + "_" + key
-            if type(value) is dict:
-                value = decorate(value, name)
-            elif value in (Kind.WALL_TIME, Kind.LOGICAL_TIME):
-                if value is Kind.WALL_TIME:
-                    dates.append(Ref(name))
-                    if wire:
-                        value = WallFloor((CLOCK,))
-                value = Bind(name, value) if first else Ref(name)
-            out[key] = value
-        return out
+    def decorate(value, name):
+        if type(value) is dict:
+            return {key: decorate(item, name + "_" + key) for key, item in value.items()}
+        if type(value) is list:
+            return [decorate(item, name + "_" + str(i)) for i, item in enumerate(value)]
+        if value not in (Kind.WALL_TIME, Kind.LOGICAL_TIME):
+            return value
+        if value is Kind.WALL_TIME:
+            dates.append(Ref(name))
+            if wire:
+                value = WallFloor((CLOCK,))
+        return Bind(name, value) if first else Ref(name)
 
     fields = dict(step.expect.fields)
     if step.command == "findAndModify":

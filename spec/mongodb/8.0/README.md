@@ -26,6 +26,10 @@ passing at `26542939a`. Compare the recorded digest before applying a
 verdict to a later history. The report lists failures and independent
 public checks separately.
 
+Use `--suite array-updates` for [nested updates](interface.md#updates-through-arrays).
+It checks raw writes, the C collection APIs, conflict errors, images and
+readback. Use `--module test_filtered_arrays` for a focused offline check.
+
 For date parsing, select `date-input` to exercise the
 [input grammar](interface.md#date-construction-parts-and-text)
 with raw commands and C cursors. The `operator-constraints` suite

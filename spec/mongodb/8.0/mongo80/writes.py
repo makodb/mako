@@ -2,14 +2,14 @@
 
 from copy import deepcopy
 
-from . import collation, current_date, projection, write_paths
+from . import collation, current_date, filtered, projection, write_paths
 from .array_updates import ARRAY, compile_change
 from .bson_types import comparison_key
 from .expressions import bindings, selector as expression_selector
 from .query import fields, literal, order, simple
 from .reshape import transform
 from .terms import (Bag, Binary, BsonLimit, Code, Contains, DBPointer, Decimal128, Kind, Long, Millis, Number,
-                    ObjectId, Regex, RepeatedText, Symbol, Timestamp, Undefined, fail, ok, require)
+                    ObjectId, Regex, RepeatedText, Symbol, Timestamp, Undefined, fail, ok, require, same_pattern)
 
 
 def stored_key(name, root):
@@ -97,8 +97,10 @@ MODIFIERS = {
 }
 
 
-def modifications(update, rules, selector, filters):
+def modifications(update, rules, selector, filters, mode=None):
     require(type(update) is dict and update, "expected modifiers")
+    if filtered.active(update):
+        return filtered.change(update, filters, rules, mode, modifications)
     if (len(update) == 1 and next(iter(update)) in MODIFIERS.keys() | ARRAY | {"$currentDate"}
             and next(iter(update.values())) == {} and filters is None):
         rules.add("modify.empty")
@@ -232,8 +234,7 @@ def replace(doc, rules, rule="update.replace"):
 
 
 def same_doc(left, right):
-    return left.keys() == right.keys() and all(
-        type(v) is type(right[k]) and v == right[k] for k, v in left.items())
+    return left.keys() == right.keys() and all(same_pattern(v, right[k]) for k, v in left.items())
 
 
 def independent_key(selector):
@@ -276,7 +277,8 @@ def update(data, request, rules, reject=None, default=None):
         fields(op, ["q", "u"], ["upsert", "upsertSupplied", "multi", "sort", "arrayFilters", "c", "collation"])
         mode = collation.operation(op, default, rules)
         require(not mode or mode["locale"] == "simple"
-                or type(op["u"]) is dict and set(op["u"]) == {"$set"} and "arrayFilters" not in op,
+                or type(op["u"]) is dict and set(op["u"]) == {"$set"}
+                and ("arrayFilters" not in op or filtered.active(op["u"])),
                 "collated assignment only")
         multi, upsert = op.get("multi", False), op.get("upsert", False)
         require(type(multi) is bool and type(upsert) is bool, "boolean update options")
@@ -317,12 +319,16 @@ def update(data, request, rules, reject=None, default=None):
             require(not multi and "arrayFilters" not in op, "only single replacements")
             apply = replace(op["u"], rules)
         else:
-            apply = modifications(op["u"], rules, op["q"], op.get("arrayFilters"))
+            apply = modifications(op["u"], rules, op["q"], op.get("arrayFilters"), mode)
         if multi:
             rules.add("update.multi")
         if upsert:
-            fields(op["q"], ["_id"], ["x"])
-            if "x" in op["q"]:
+            if filtered.active(op["u"]):
+                filtered.equality(op["q"])
+                require(op["q"]["_id"] not in data or selected, "conflicting array upsert key")
+            else:
+                fields(op["q"], ["_id"], ["x"])
+            if "x" in op["q"] and not filtered.active(op["u"]):
                 require(type(op["q"]["x"]) is int and type(op["u"]) is dict and set(op["u"]) == {"$inc"},
                         "integer equality and increment upsert")
                 require(op["q"]["_id"] not in data or selected, "conflicting upsert key")
@@ -338,6 +344,9 @@ def update(data, request, rules, reject=None, default=None):
         for row in selected:
             try:
                 new = apply(row)
+            except filtered.Conflict:
+                rules.add("modify.filter_conflict")
+                code = 40
             except write_paths.PathNotViable:
                 rules.add("path.invalid")
                 code = 28
@@ -400,7 +409,8 @@ def find_and_modify(data, request, rules, reject=None, default=None):
         rules.add("date.reject")
         return fail()
     require(not mode or remove or type(request["update"]) is dict and set(request["update"]) == {"$set"}
-            and "arrayFilters" not in request, "collated remove or assignment only")
+            and ("arrayFilters" not in request or filtered.active(request["update"])),
+            "collated remove or assignment only")
     selected = choose(data, selector, request.get("sort"), False, rules, scope, mode, upsert=upsert)
     before = selected[0] if selected else None
     value = before
@@ -418,15 +428,22 @@ def find_and_modify(data, request, rules, reject=None, default=None):
             require("arrayFilters" not in request, "array filters on replacement")
             apply = replace(request["update"], rules, "atomic.replace")
         else:
-            apply = modifications(request["update"], rules, selector, request.get("arrayFilters"))
+            apply = modifications(request["update"], rules, selector, request.get("arrayFilters"), mode)
         status["updatedExisting"] = before is not None
         if upsert:
-            fields(selector, ["_id"])
+            if filtered.active(request["update"]):
+                filtered.equality(selector)
+                require(selector["_id"] not in data or before is not None, "conflicting array upsert key")
+            else:
+                fields(selector, ["_id"])
             require(type(selector["_id"]) is int, "explicit upsert identifier")
             rules.add("atomic.upsert")
         if before is not None or upsert:
             try:
                 post = apply(before if before is not None else selector, inserting=before is None)
+            except filtered.Conflict:
+                rules.add("modify.filter_conflict")
+                return Contains(fail(40).fields, ("writeErrors", "value"))
             except write_paths.PathNotViable:
                 rules.add("path.invalid")
                 return Contains(fail(28).fields, ("writeErrors",))

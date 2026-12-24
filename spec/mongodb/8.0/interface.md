@@ -5160,7 +5160,8 @@ positional writes returning images and precise server error codes.
   unordered conflicts between new items with the same key.
 - For update, select rows in D. A single update requires a unique match
   or a deterministic sort when more than one row qualifies. Apply
-  disjoint modifiers, a replacement or a single [array or dotted change](mongo80/array_updates.py).
+  disjoint modifiers, a replacement, a simple [array or dotted change](mongo80/array_updates.py)
+  or [filtered paths at multiple depths](#updates-through-arrays).
   A filtered positional update counts each changed document once. The
   successful count is matches plus inserted upserts. The modified count
   excludes no-ops and upserts. With an explicit equality on `_id` and
@@ -5172,6 +5173,59 @@ positional writes returning images and precise server error codes.
   removes it, and returns the projected original or requested new image.
   A miss can insert an upsert with an explicit integer key. No concurrency
   or scheduling property is inferred from these sequential witnesses.
+
+#### Updates through arrays
+
+The [positional model](mongo80/filtered.py) applies to ordinary
+`update` statements and atomic `findAndModify` updates. A path
+starts at an existing top-level array. Each component is a field
+name, `$[]` or a filtered positional marker. For each distinct
+nonempty marker name, supply one predicate, which may contain several
+conditions on that name. Order in the `arrayFilters` array does not
+select the depth. The simple `$` operator has a separate first-match
+rule for one direct equality.
+
+For each selected document, start from its preimage. At array `A`,
+`$[]` expands to every index. A marker `$[i]` expands to the indices
+`k` for which the corresponding predicate holds on `{i: A[k]}`.
+Use the statement's collation for direct equality in the finite French
+profile. Repeat for each selected inner array. The manual gives
+[examples at two depths](https://www.mongodb.com/docs/v8.0/reference/operator/update/positional-filtered/).
+An empty selection at any depth contributes no changes below it.
+
+Group the remaining paths by the actual child at this level before
+applying any modifier. Recurse on siblings independently. Merge
+different child fields even when two predicates selected the same
+parent. Two assignments to one leaf in the same element conflict.
+The [8.0.38 tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/write/update/update_arrayFilters.js#L551-L601)
+distinguish disjoint outer selections, disjoint inner selections
+and intersections. A single conflicting update preserves the entire
+preimage, including elements visited before the conflict. Require
+code 40 on the indexed item and zero counts. For `findAndModify`,
+require command failure with that code and no returned image.
+
+At a selected leaf apply the ordinary modifier. Unsetting an array
+slot writes null and keeps its index. Unsetting a child removes that
+field. An array modifier acts on the selected inner array. To avoid
+assuming order, the set-add cases finish with at most one element.
+For insertion require an explicit integer key and direct array
+equality. Start from those equality fields before applying any
+insert-only changes. Count each matched document once, even if
+several nested elements change. Compare nested BSON types to
+distinguish a boolean from the integer with the same numeric value.
+
+The [programs](mongo80/filtered_cases.py) check the final collection
+on every branch. For time assignments, bind the date or timestamp by
+row and path, including array indices. Check each value again on a
+separate read. The C update helpers must put `arrayFilters` inside
+the individual statement. The find and modify helper must forward it
+as a command option and return the requested image. The tests also
+check the server error and the write summary for a conflicting update.
+The scope excludes mixed first-match and filtered traversal, arrays
+requiring implicit creation and failures in the middle of a multi
+update.
+
+#### Time assignments and empty operands
 
 For [current date assignments](mongo80/current_date.py), replace the
 target of each assignment by a typed symbolic value. On a member with
@@ -5190,8 +5244,9 @@ on a one-member replica. Require a match with zero modifications and
 preserve the data. Check the collection's sole insert in the local
 oplog before and after the sequence, including timestamp identity.
 Oplog evidence assumes an isolated namespace and no rollover during
-the history. Reassignments to recent dates, clock rollback, combinations
-of modifiers and traversal of arrays remain open.
+the history. The filtered update programs cover dates and timestamps
+on selected array elements. Reassignments to recent dates, clock
+rollback and combinations with other modifiers remain open.
 
 Given a stable small result sequence `V` and batch bound `b`, take the
 prefix of size `min(b, |V|)`. If rows remain and the command did not

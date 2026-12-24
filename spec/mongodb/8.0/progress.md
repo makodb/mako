@@ -9788,6 +9788,19 @@ ten programs with peer failures. All 4,537 calls are accounted for.
 Every continuation reused the original observation and the subsequent
 public predicates. The 626 passing programs alone received credit.
 
+**Multi-level positional updates**
+
+At `b3c557e7c455f752` there are 8,930 histories, 3,751 rules
+and 2,103 documents. Two hash seeds generated identical manifests.
+All 2,497 offline tests passed. The new array suite passed all 692
+MongoDB steps in 116 raw histories and 116 C histories. The
+[filtered update model](interface.md#updates-through-arrays)
+expands selected paths in the preimage. It checks overlapping and
+disjoint predicates, original and new images, upserts and generated
+times. Nested comparisons distinguish BSON booleans from integers.
+The six date parsing differences in the operator suite persisted,
+with 7,146/7,152 steps passing and no unchecked steps in either suite.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

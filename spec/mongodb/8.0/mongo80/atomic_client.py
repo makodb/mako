@@ -20,7 +20,8 @@ class AtomicClient(Client):
                  "findOneAndDelete": None}
         field = names[method]
         fields(options, ["filter", *([field] if field else [])],
-               ["sort", "projection", "returnDocument", "upsert", "let", "comment", "hint", "collation"])
+               ["sort", "projection", "returnDocument", "upsert", "let", "comment", "hint", "collation",
+                "arrayFilters"])
         args = {"filter": options["filter"]}
         cmd = {"findAndModify": self.collection, "query": options["filter"]}
         rules = ["client.atomic"]
@@ -38,18 +39,23 @@ class AtomicClient(Client):
         require(image in ("Before", "After"), "unknown result image")
         if image == "After":
             args["new"] = cmd["new"] = True
-        extra = {k: options[k] for k in ("let", "comment", "hint", "collation") if k in options}
+        extra = {k: options[k] for k in ("let", "comment", "hint", "collation", "arrayFilters") if k in options}
+        if "arrayFilters" in extra:
+            require(field == "update" and type(cmd["update"]) is dict
+                    and type(extra["arrayFilters"]) is list and extra["arrayFilters"], "modifier array filters")
+            rules.append("client.atomic_filters")
         if "collation" in extra:
             rules.append("client.collated_atomic")
         if "hint" in extra:
             require(extra["hint"] in ("_id_", {"_id": 1}), "primary hint only")
             rules.append("client.atomic_hint")
         if extra:
-            rules.append("client.atomic_options")
+            if extra.keys() - {"arrayFilters"}:
+                rules.append("client.atomic_options")
             args["opts"] = extra
         reject = self.catalog.constraint(self.data, set(), bypass)
-        reply = find_and_modify(self.data, {**cmd, **{k: v for k, v in extra.items() if k in ("let", "collation")}},
-                                set(), reject)
+        modeled = {k: v for k, v in extra.items() if k in ("let", "collation", "arrayFilters")}
+        reply = find_and_modify(self.data, {**cmd, **modeled}, set(), reject)
         error = {}
         if "code" in reply.fields:
             rules.append("client.atomic_error")

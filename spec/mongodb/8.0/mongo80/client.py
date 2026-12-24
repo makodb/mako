@@ -176,17 +176,25 @@ class Client:
             rules.append("client.update_pipeline")
         extra = statement_options(cmd, args, rules, hint, let)
         result = writes.update(self.data, cmd, set()).fields
-        require("writeErrors" not in result, "successful driver update")
+        errors = result.get("writeErrors")
+        options = {}
+        if errors:
+            require(not many and array_filters and len(errors) == 1 and errors[0].fields["code"] == Number(40, True),
+                    "one overlapping positional update")
+            options["error"] = Contains({"domain": "server", "code": 40, "message": Kind.NONEMPTY})
+            rules.append("client.filter_conflict")
         inserted = result.get("upserted", [])
         reply = {"matchedCount": result["n"].value - len(inserted),
                  "modifiedCount": result["nModified"].value, "upsertedCount": len(inserted)}
         if inserted:
             reply["upsertedId"] = inserted[0].fields["_id"]
+        if errors:
+            reply["writeErrors"] = errors
         sent = {"multi": IfPresent(False), "upsert": IfPresent(False), **op, **extra}
         cmd["updates"] = [Contains(sent, ("let",))]
         api = "replace_one" if replace else "update_many" if many else "update_one"
         self.call(api, args, tuple(rules), [cmd], absent=("collation", "hint", "arrayFilters"),
-                  reply=Contains(reply, () if inserted else ("upsertedId",)))
+                  reply=Contains(reply, () if inserted else ("upsertedId",)), success=not errors, **options)
 
     def delete(self, selector, many=False, *, compare=None, hint=None, let=None):
         op = {"q": selector, "limit": 0 if many else 1}

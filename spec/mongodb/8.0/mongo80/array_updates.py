@@ -112,35 +112,10 @@ def compile_change(update, selector, filters, rules):
         return dotted
 
     require(name in ("$set", "$inc"), "positional set or increment")
-    position = tail[0]
-    require(len(tail) <= 2, "one level below the array")
+    require(tail[0] == "$" and len(tail) <= 2 and filters is None and key in selector
+            and type(selector[key]) in (int, str), "first positional update requires direct equality")
     child = simple(tail[1]) if len(tail) == 2 else None
-    if position == "$":
-        require(filters is None and key in selector and type(selector[key]) in (int, str),
-                "positional update requires direct equality")
-        rules.add("modify.position")
-
-        def selected(v):
-            return equals(v, selector[key])
-    elif position == "$[]":
-        require(filters is None, "all elements requires no array filter")
-        rules.add("modify.position")
-
-        def selected(v):
-            return True
-    else:
-        require(position.startswith("$[") and position.endswith("]"), "bad placeholder")
-        identifier = position[2:-1]
-        require(identifier.isascii() and identifier.isalnum() and identifier[0].islower(),
-                "invalid identifier")
-        require(type(filters) is list and len(filters) == 1 and type(filters[0]) is dict
-                and filters[0] and all(p.split(".")[0] == identifier for p in filters[0]),
-                "exactly one corresponding array filter required")
-        matches = predicate(filters[0], rules)
-        rules.add("modify.filtered")
-
-        def selected(v):
-            return matches({identifier: v})
+    rules.add("modify.position")
 
     def edit(old):
         if name == "$set":
@@ -152,15 +127,14 @@ def compile_change(update, selector, filters, rules):
         require(not inserting and type(row.get(key)) is list, "positional update needs an array")
         result = deepcopy(row)
         for i, value in enumerate(result[key]):
-            if not selected(value):
+            if not equals(value, selector[key]):
                 continue
             if child is not None:
                 require(type(value) is dict, "expected an array of objects")
                 value[child] = edit(value.get(child, 0))
             else:
                 result[key][i] = edit(value)
-            if position == "$":
-                break
+            break
         return result
 
     return positional

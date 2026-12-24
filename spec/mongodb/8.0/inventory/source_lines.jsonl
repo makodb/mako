@@ -1609,6 +1609,7 @@
 {"source": "release/jstests/core/write/bypass_empty_ts_replacement_bulk_write.js", "lines": 152}
 {"source": "release/jstests/core/write/bypass_empty_ts_replacement_timeseries.js", "lines": 69}
 {"source": "release/jstests/core/write/collection_uuid_write_commands.js", "lines": 99}
+{"source": "release/jstests/core/write/update/update_arrayFilters.js", "lines": 601}
 {"source": "release/jstests/core/write/update/update_numeric_field_name.js", "lines": 28}
 {"source": "release/jstests/core/write/update/update_with_pipeline.js", "lines": 292}
 {"source": "release/jstests/core/write/write_command_duplicate_stmt_ids_validation.js", "lines": 101}
