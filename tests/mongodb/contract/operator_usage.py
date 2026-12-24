@@ -288,13 +288,15 @@ def constraint_evidence(samples, forms):
         pairs[target][client] = verdicts[2], all(verified for _, _, verified in records)
 
     groups = defaultdict(Counter)
-    planned, partial = set(), set()
+    planned, partial, specific = set(), set(), set()
     gaps = []
     for target, pair in sorted(pairs.items(), key=lambda e: e[0].name):
         if set(pair) != {True, False} or pair[True][0] != pair[False][0]:
             raise ValueError("missing or inconsistent operator rejection pair")
         key = target.role, target.operator
         planned.add(key)
+        if not (target.role == "expression" and target.condition == "sibling"):
+            specific.add(key)
         row = groups[target.role]
         row["cases"] += 1
         row["commandErrors" if pair[False][0] == "error" else "itemErrors"] += 1
@@ -309,6 +311,7 @@ def constraint_evidence(samples, forms):
         groups[role]["forms"] += 1
         groups[role]["complete"] += (role, symbol) not in partial
     return {"roles": dict(sorted(groups.items())), "incomplete": gaps,
+            "documentGrammarOnly": [f"{r} {k}" for r, k in sorted(planned - specific)],
             "withoutPair": [f"{r} {k}" for r, k in sorted(forms.keys() - planned)]}
 
 

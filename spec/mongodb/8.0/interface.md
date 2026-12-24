@@ -5738,6 +5738,27 @@ probability checks. When the sources prescribe only rejection, require
 a positive integer code and compare it within that C call. Do not
 infer a literal code from the validation run.
 
+The [expression cases](mongo80/expression_constraints.py) use one
+document with strings, dates, arrays, fields containing documents and
+numeric values. Check the [single operator rule](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/pipeline/expression_test.cpp#L1649-L1666)
+separately for variadic operators and literal values. The audit lists
+these cases in `documentGrammarOnly` when no operand rejection applies.
+For fixed argument lists check both neighbors of the required count.
+For array truth tests distinguish an empty argument list, a list with
+two array expressions and one scalar field. A scalar field is one
+argument with the wrong value type. Test both positions independently
+for [set operations](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/aggregation/expressions/set.js#L131-L149).
+Keep invalid field lookup, branching and binding documents separate
+from date conversions, numeric domains and object conversions.
+
+For [`$toHashedIndexKey`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/toHashedIndexKey/)
+use the input expression directly. The general argument-list convention
+does not distinguish an array operand here. Apply the [array operand rule](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/pipeline/expression_test.cpp#L1754-L1762)
+and check both published [array vectors](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/hasher_test.cpp#L291-L299).
+For the unlisted pair of equal identifiers, require the same BSON int64
+from a literal array and the array of field references. This is a
+relational test. No target-derived key is part of the specification.
+
 ### Window functions
 
 [`$setWindowFields`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/setWindowFields/)

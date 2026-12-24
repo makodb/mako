@@ -90,9 +90,10 @@ def monitored(plan):
 
 
 def programs(*, driver):
-    from . import group_constraints, window_constraints
+    from . import expression_constraints, group_constraints, window_constraints
     yield from window_constraints.cases(driver=driver)
     yield from group_constraints.cases(driver=driver)
+    yield from expression_constraints.cases(driver=driver)
 
 
 def histories():

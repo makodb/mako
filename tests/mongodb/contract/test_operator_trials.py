@@ -43,7 +43,51 @@ class ConstraintTests(unittest.TestCase):
         self.assertFalse(any(s.startswith("window ") for s in summary["withoutPair"]))
         self.assertEqual(summary["roles"]["group"], {"cases": 125, "commandErrors": 125, "passedRaw": 125,
                                                       "passedC": 125, "passedBoth": 125, "forms": 23, "complete": 23})
+        self.assertEqual(summary["roles"]["expression"], {"cases": 90, "commandErrors": 90, "passedRaw": 90,
+                                                           "passedC": 90, "passedBoth": 90, "forms": 54, "complete": 54})
+        shared = ("and", "avg", "literal", "max", "min", "or", "stdDevPop", "stdDevSamp", "sum", "toHashedIndexKey")
+        self.assertEqual(summary["documentGrammarOnly"], ["expression $" + name for name in shared])
         self.assertEqual(summary["incomplete"], [])
+
+    def test_array_key_is_one_expression_and_retains_bson_width(self):
+        raw, _ = self.pair("expression_toHashedIndexKey_sibling")
+        step = raw.steps[1]
+        namespace = "contract." + step.request["aggregate"]
+        expected = {"_id": 1, "empty": Long(8849948234993459283), "words": Long(-2938911267422831539),
+                    "computed": Long(-2938911267422831539), "literal": Long(12), "pair": Long(12)}
+        for patch in ({}, {"literal": Long(13)}, {"pair": 12}, {"computed": Long(0)}, {"empty": Long(1)}):
+            cursor = {"id": Long(0), "ns": namespace, "firstBatch": [{**expected, **patch}]}
+            value = {"ok": 1.0, "cursor": cursor}
+            if patch:
+                self.assertRaises(Violation, check, step.expect, value, {})
+            else:
+                check(step.expect, value, {})
+
+    def test_expression_value_and_arity_are_separate_constraints(self):
+        def value(name):
+            plan, _ = self.pair("expression_anyElementTrue_" + name)
+            return [s.request["pipeline"][-1]["$project"]["result"]["$anyElementTrue"]
+                    for s in plan.steps[1:3]]
+
+        self.assertEqual(value("short"), [["$x"], []])
+        self.assertEqual(value("long"), [["$x"], ["$x", "$x"]])
+        self.assertEqual(value("scalar"), [["$x"], ["$a"]])
+        plan, _ = self.pair("expression_sum_sibling")
+        before, after = (s.request["pipeline"][-1]["$project"]["result"] for s in plan.steps[1:3])
+        self.assertEqual(after, {**before, "extra": 1})
+
+    def test_expression_rejection_requires_the_correct_operator_and_condition(self):
+        for case, codes in (("log_zero", (28758,)), ("log_base_zero", (28759,)),
+                            ("setUnion_right", (17043, 5126900, 7158100)),
+                            ("setEquals_left", (17044, 5126900, 7158100))):
+            plan, _ = self.pair("expression_" + case)
+            expected = plan.steps[2].expect
+            for code in (28758, 28759, 17043, 17044, 5126900, 7158100, 999):
+                value = {"ok": 0, "code": code, "errmsg": "invalid input"}
+                if code in codes:
+                    check(expected, value, {})
+                else:
+                    self.assertRaises(Violation, check, expected, value, {})
 
     def test_group_arity_and_count_failures_are_separate(self):
         array, _ = self.pair("group_push_array_value")

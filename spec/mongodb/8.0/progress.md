@@ -9434,6 +9434,23 @@ fields, the signed int64 ceiling for N and invalid quantile arguments.
 With no prescribed numeric code the public rule still requires the
 driver and command reply to agree within the observation.
 
+**Expression grammar and values**
+(`747f54e6905ab00a`, 7,155 histories, 3,579 rules, 2,041 documents).
+All 2,404 offline tests and all 2,768 steps of the operator selection
+passed on MongoDB 8.0.38 with libmongoc 2.6.1. The 90 new pairs cover
+54 expression forms. Ten test only the single-operator document rule.
+The remainder distinguish arity, object shape, operand types, scope,
+date fields, numeric domains and set positions.
+
+Draft `c9d2e7057e43c6a2` incorrectly extended the fixed argument-list
+convention to `$toHashedIndexKey`. Empty and two-element arrays succeeded
+on both paths. That left four missed rejections and four skipped
+readbacks in the draft. The revised control uses the operator's input
+expression syntax, two published array vectors and the same-value
+invariant for a literal and an evaluated array. All three checks and the
+separate single-operator rejection passed. The draft supplied no key
+values.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
