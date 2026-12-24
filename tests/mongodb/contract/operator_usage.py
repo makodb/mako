@@ -288,7 +288,7 @@ def constraint_evidence(samples, forms):
         pairs[target][client] = verdicts[2], all(verified for _, _, verified in records)
 
     groups = defaultdict(Counter)
-    planned, partial, specific = set(), set(), set()
+    planned, partial, specific, witnessed = set(), set(), set(), set()
     gaps = []
     for target, pair in sorted(pairs.items(), key=lambda e: e[0].name):
         if set(pair) != {True, False} or pair[True][0] != pair[False][0]:
@@ -304,6 +304,8 @@ def constraint_evidence(samples, forms):
         row["passedRaw"] += raw
         row["passedC"] += driver
         row["passedBoth"] += raw and driver
+        if raw and driver:
+            witnessed.add(key)
         if not raw or not driver:
             partial.add(key)
             gaps.append({"history": target.name, "raw": raw, "driver": driver})
@@ -311,6 +313,7 @@ def constraint_evidence(samples, forms):
         groups[role]["forms"] += 1
         groups[role]["complete"] += (role, symbol) not in partial
     return {"roles": dict(sorted(groups.items())), "incomplete": gaps,
+            "withoutPass": [f"{r} {k}" for r, k in sorted(planned - witnessed)],
             "documentGrammarOnly": [f"{r} {k}" for r, k in sorted(planned - specific)],
             "withoutPair": [f"{r} {k}" for r, k in sorted(forms.keys() - planned)]}
 

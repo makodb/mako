@@ -2,8 +2,7 @@
 
 from .array_cases import project
 from .hash_values import key
-from .model import Model
-from .operator_trials import WIRE, Rejection, Subject, aggregate, failure
+from .operator_trials import WIRE, Subject, aggregate, population, reject
 from .placement import cursor
 from .terms import Bind, Kind, Millis, Ref, Step
 
@@ -111,9 +110,8 @@ def array_key(*, driver):
     # direct expression to a literal with the same evaluated elements.
     name = "$toHashedIndexKey"
     target = Subject("expression", name, "sibling")
-    m = Model(target.name, ("c_" if driver else "w_") + target.name)
     words = ["bar", "baz", "qux"]
-    m.issue({"insert": m.collection, "documents": [{"_id": 1, "start": words[0], "words": words}]})
+    m = population(target, [{"_id": 1, "start": words[0], "words": words}], driver=driver)
     fields = {"empty": {name: []}, "words": {name: "$words"},
               "computed": {name: ["$start", "baz", "qux"]}, "literal": {name: {"$literal": [1, 1]}},
               "pair": {name: ["$_id", "$_id"]}}
@@ -124,9 +122,7 @@ def array_key(*, driver):
     m.steps.append(Step(rules, cmd, cursor([row], m.database + "." + m.collection)))
     bad = {**fields, "pair": {**fields["pair"], "extra": 1}}
     invalid = {**cmd, "pipeline": project(**bad)}
-    m.steps.append(Rejection((*WIRE, "limits.expression"), invalid, failure(None), subject=target))
-    m.issue({"find": m.collection, "filter": {}, "sort": {"_id": 1}})
-    return m.finish()
+    return reject(m, target, invalid, ("limits.expression",), None)
 
 
 def cases(*, driver):

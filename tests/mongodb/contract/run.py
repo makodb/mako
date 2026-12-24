@@ -227,6 +227,12 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
         # read. Its socket and member identity belong to the primary.
         return index == len(plan.steps) - 1 and sync_observation(plan, index)
     step = plan.steps[index - 1]
+    if (index == 3 and len(plan.steps) == 4 and plan.steps[-1].command == "find"
+            and plan.name.removeprefix("driver-").startswith("constraint_")):
+        # The sole independent read neither consumes reply bindings nor
+        # advances a cursor. Only recover the exact compiled pair.
+        layer = "client" if type(plan) is ClientHistory else "wire"
+        return same_pattern(plan, contract.constraint_plans(layer).get(plan.name))
     if plan.name == partition_source.NAME:
         # Restore the pair and verify a new all-member write under either read outcome.
         return "split.copied" in step.rules and same_pattern(plan, partition_source.history())

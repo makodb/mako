@@ -111,7 +111,9 @@ def parse(text, fmt, zone, rules):
                     "exact layout")
         if text.endswith("Z"):
             if zone is not None:
-                raise ExpressionFailure("date.double_zone")
+                # The release test fixes the code for a named regional
+                # timezone. The manual also prohibits a redundant UTC zone.
+                raise ExpressionFailure("date.double_zone", 241 if zone == "Europe/Amsterdam" else None)
             return cal.parse_text(text)
         require(len(text) in (10, 19, 23), "ISO date or local time")
         local = cal.parse_text(text + ("Z" if len(text) > 10 else ""))

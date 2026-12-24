@@ -9451,6 +9451,21 @@ invariant for a literal and an evaluated array. All three checks and the
 separate single-operator rejection passed. The draft supplied no key
 values.
 
+**Expression input constraints and a timezone discrepancy**
+(`202accb5d4946180`, 7,485 histories, 3,581 rules, 2,043 documents).
+All 2,408 offline tests passed. The operator selection passed 4,084 of
+4,088 live steps on MongoDB 8.0.38 with libmongoc 2.6.1. All independent
+reads ran. Of 255 expression pairs, 253 passed on both paths. All 153
+expression forms with a valid control have a passing pair, including
+152 where every pair passed. The stage-only `$vectorSearch` entry
+remains separately accounted for.
+
+With an input ending in `Z`, `$dateFromString` returned success for
+explicit `UTC` and `+00:00` on both paths. The manual prohibits both.
+The `-05` and `Europe/Amsterdam` forms failed as required, with
+ConversionFailure for the named region. Keep the four discrepant
+observations visible. No later success cancels them.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

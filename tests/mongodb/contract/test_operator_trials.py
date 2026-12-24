@@ -3,7 +3,7 @@ import unittest
 
 import contract
 from mongo80 import operator_trials as trials
-from mongo80.terms import Long, Violation, check
+from mongo80.terms import Long, Unsupported, Violation, check
 import operator_usage
 import run
 
@@ -43,11 +43,63 @@ class ConstraintTests(unittest.TestCase):
         self.assertFalse(any(s.startswith("window ") for s in summary["withoutPair"]))
         self.assertEqual(summary["roles"]["group"], {"cases": 125, "commandErrors": 125, "passedRaw": 125,
                                                       "passedC": 125, "passedBoth": 125, "forms": 23, "complete": 23})
-        self.assertEqual(summary["roles"]["expression"], {"cases": 90, "commandErrors": 90, "passedRaw": 90,
-                                                           "passedC": 90, "passedBoth": 90, "forms": 54, "complete": 54})
+        self.assertEqual(summary["roles"]["expression"], {"cases": 255, "commandErrors": 255, "passedRaw": 255,
+                                                           "passedC": 255, "passedBoth": 255, "forms": 153, "complete": 153})
+        self.assertEqual([s for s in summary["withoutPair"] if s.startswith("expression ")],
+                         ["expression $vectorSearch"])
         shared = ("and", "avg", "literal", "max", "min", "or", "stdDevPop", "stdDevSamp", "sum", "toHashedIndexKey")
         self.assertEqual(summary["documentGrammarOnly"], ["expression $" + name for name in shared])
         self.assertEqual(summary["incomplete"], [])
+
+    def test_independent_read_does_not_mask_a_disputed_timezone(self):
+        utc = self.pair("expression_dateFromString_zone")
+        named = self.pair("expression_dateFromString_named")
+        for plan in (*utc, *named):
+            self.assertTrue(run.independent_tail(plan, 3))
+            self.assertFalse(run.independent_tail(plan, 2))
+            request = {**plan.steps[-1].request, "added": True}
+            changed = replace(plan, steps=(*plan.steps[:3], replace(plan.steps[-1], request=request)))
+            self.assertFalse(run.independent_tail(changed, 3))
+            wrong = replace(plan, steps=(*plan.steps[:2], replace(plan.steps[2], request={}), plan.steps[-1]))
+            self.assertFalse(run.independent_tail(wrong, 3))
+        self.assertEqual(named[0].steps[2].expect.fields["code"], 241)
+        missed = utc[0].name, 3
+        incomplete = operator_usage.audit(entries(utc, missed))["constraints"]
+        self.assertEqual(incomplete["withoutPass"], ["expression $dateFromString"])
+        mixed = operator_usage.audit(entries([*utc, *named], missed))["constraints"]
+        self.assertFalse(mixed["withoutPass"])
+        self.assertEqual(mixed["roles"]["expression"]["complete"], 0)
+        self.assertEqual(mixed["roles"]["expression"]["passedBoth"], 1)
+
+    def test_calculated_rejection_requires_the_right_cause_and_a_passing_control(self):
+        target = trials.Subject("expression", "$divide", "counterexample")
+        valid, zero, text = ([{"$project": {"result": {"$divide": [2, v]}}}] for v in (1, 0, "x"))
+        for before, after, rule in ((valid, zero, "arithmetic.operand"), (valid, text, "arithmetic.zero"),
+                                    (valid, valid, "expr.divide"), (text, zero, "arithmetic.zero")):
+            with self.assertRaises(Unsupported):
+                trials.calculated(target, [{"_id": 1}], before, after, rule, driver=False)
+
+    def test_both_divide_error_codes_require_the_matching_driver_value(self):
+        raw, driver = self.pair("expression_divide_integer")
+        self.assertIn("arithmetic.zero", raw.steps[2].rules)
+        step = driver.steps[2]
+        event = {"name": "aggregate", "database": "contract", "command": step.request["command"]}
+        for code, other in ((2, 16608), (16608, 2)):
+            reply = {"ok": 0, "code": code, "errmsg": "division by zero"}
+            error = {"domain": "server", "code": code, "message": "division by zero"}
+            value = {"events": [event], "success": False, "reply": reply, "error": error}
+            check(step.expect, value, {})
+            self.assertRaises(Violation, check, step.expect, {**value, "error": {**error, "code": other}}, {})
+
+    def test_index_metadata_is_absent_on_scan(self):
+        plan, _ = self.pair("expression_meta_text")
+        step = plan.steps[1]
+        name = "contract." + step.request["aggregate"]
+        cursor = {"ns": name, "id": Long(0), "firstBatch": [{"a": 2}]}
+        check(step.expect, {"ok": 1, "cursor": cursor}, {})
+        for value in (None, {}, {"_id": 1}):
+            bad = {**cursor, "firstBatch": [{"a": 2, "result": value}]}
+            self.assertRaises(Violation, check, step.expect, {"ok": 1, "cursor": bad}, {})
 
     def test_array_key_is_one_expression_and_retains_bson_width(self):
         raw, _ = self.pair("expression_toHashedIndexKey_sibling")

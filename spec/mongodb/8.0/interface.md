@@ -5759,6 +5759,36 @@ For the unlisted pair of equal identifiers, require the same BSON int64
 from a literal array and the array of field references. This is a
 relational test. No target-derived key is part of the specification.
 
+In [calculated cases](mongo80/expression_domains.py) evaluate the two
+pipelines before dispatch. Reject a test definition unless the first
+pipeline succeeds and every alternative for the second pipeline fails
+with the intended rule present. Preserve that rule's numeric codes.
+Among other cases check divisors, inverse function domains, both
+operand positions, selection counts, nested array inputs, string byte
+limits, conflicting regular expression flags and date boundaries.
+Read the entire original document back, including its BSON timestamp.
+For [metadata](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/meta/),
+use a scan on a non-indexed field. The unavailable index key must be
+absent. Asking for a text score without a text search fails.
+
+The [date parser](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/dateFromString/)
+prohibits a timezone argument when the input ends in `Z`. Check the
+redundant name `UTC`, zero offset `+00:00`, nonzero offset `-05` and
+`Europe/Amsterdam` separately. The [regional example](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/aggregation/expressions/date_from_string.js#L706-L711)
+specifies a conversion failure. Retain any successful response to a
+prohibited form as a discrepancy. A fully decoded mismatch at the
+third position of an unchanged four-step case permits only the
+independent final read. Neither that read nor a passing alternative
+can give a failed pair credit. The audit lists planned operators with
+zero passing pairs in `withoutPass` and operators with no planned pair
+in `withoutPair`.
+
+Of 154 expression entries, 153 have valid controls and invalid cases.
+The [remaining entry](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/vectorSearch/)
+describes a pipeline stage under an expression directive. Keep the
+stage success and the standalone expression rejection separate. The
+former cannot supply a successful expression control.
+
 ### Window functions
 
 [`$setWindowFields`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/setWindowFields/)

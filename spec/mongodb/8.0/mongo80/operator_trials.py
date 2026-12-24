@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 
 from .client import Call, ClientHistory
 from .model import Model
-from .terms import Bind, Contains, Kind, Number, OneOf, Ref, Step, require
+from .terms import Bind, Contains, IfPresent, Kind, Number, OneOf, Ref, Step, require
 
 
 SUITE = "operator-constraints"
@@ -46,18 +46,56 @@ def failure(code):
                     ("cursor", "writeErrors", "writeConcernError"))
 
 
-def aggregate(target, rows, control, invalid, rule, code, *, driver):
-    """A successful calculation first. A single changed constraint then fails before producing a cursor."""
-    require(control != invalid and rows, "two distinct pipelines on a populated collection")
+def population(target, rows, *, driver):
+    require(rows, "a populated collection")
     name = target.name
     m = Model(name, ("c_" if driver else "w_") + name)
     m.issue({"insert": m.collection, "documents": rows})
-    m.issue({"aggregate": m.collection, "pipeline": control, "cursor": {}})
-    require(m.steps[-1].expect.fields["ok"] == Number(1), "successful operator control")
-    cmd = {"aggregate": m.collection, "pipeline": invalid, "cursor": {}, "$db": m.database}
-    m.steps.append(Rejection((*WIRE, rule), cmd, failure(code), subject=target))
+    return m
+
+
+def reject(m, target, command, rules, code):
+    """Require the positive result, one distinct rejection and an independent readback."""
+    require(m.name == target.name and len(m.steps) == 2 and command != m.steps[1].request,
+            "distinct commands after population")
+    control = m.steps[1].expect
+    require(isinstance(control, Contains) and control.fields["ok"] == Number(1), "successful operator control")
+    m.steps.append(Rejection(tuple(dict.fromkeys((*WIRE, *rules))), command, failure(code), subject=target))
     m.issue({"find": m.collection, "filter": {}, "sort": {"_id": 1}})
     return m.finish()
+
+
+def aggregate(target, rows, control, invalid, rule, code, *, driver):
+    m = population(target, rows, driver=driver)
+    m.issue({"aggregate": m.collection, "pipeline": control, "cursor": {}})
+    cmd = {"aggregate": m.collection, "pipeline": invalid, "cursor": {}, "$db": m.database}
+    return reject(m, target, cmd, (rule,), code)
+
+
+def calculated(target, rows, control, invalid, rule, *, driver):
+    """Derive both sides from the spec, requiring the intended failure rule."""
+    m = population(target, rows, driver=driver)
+    for stages in (control, invalid):
+        m.issue({"aggregate": m.collection, "pipeline": stages, "cursor": {}})
+    return calculated_failure(m, target, rule)
+
+
+def calculated_failure(m, target, rule):
+    step = m.steps.pop()
+    require(rule in step.rules, "operator rejection must exercise " + rule)
+    options = step.expect.choices if isinstance(step.expect, OneOf) else (step.expect,)
+    codes = []
+    for option in options:
+        require(option.fields["ok"] == Number(0), "operator rejection must always fail")
+        code = option.fields["code"]
+        if isinstance(code, Number):
+            require(code.integral, "integral command error")
+            codes.append(code.value)
+        else:
+            require(code == IfPresent(Kind.INTEGER) and len(options) == 1, "unsupported failure shape")
+            codes.append(None)
+    codes = codes[0] if len(codes) == 1 else tuple(codes)
+    return reject(m, target, step.request, step.rules, codes)
 
 
 def monitored(plan):
@@ -90,10 +128,11 @@ def monitored(plan):
 
 
 def programs(*, driver):
-    from . import expression_constraints, group_constraints, window_constraints
+    from . import expression_constraints, expression_domains, group_constraints, window_constraints
     yield from window_constraints.cases(driver=driver)
     yield from group_constraints.cases(driver=driver)
     yield from expression_constraints.cases(driver=driver)
+    yield from expression_domains.cases(driver=driver)
 
 
 def histories():
