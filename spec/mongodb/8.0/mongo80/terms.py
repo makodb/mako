@@ -246,6 +246,12 @@ class NamespaceIn:
 
 
 @dataclass(frozen=True)
+class ConfigReplyVersion:
+    """config.version serializes to int32 throughout its allowed range."""
+    expected: Any = Kind.POSITIVE
+
+
+@dataclass(frozen=True)
 class ConfigVersion:
     """A positive int32 revision derived from the selected replica member."""
     initial: Ref
@@ -1056,6 +1062,10 @@ def _match(pattern, value, env, path):
         if Kind.WALL_TIME.accepts(value) and value.value >= initial.value + pattern.milliseconds:
             return
         raise Violation(f"{path} did not reach the minimum retention interval")
+    if type(pattern) is ConfigReplyVersion:
+        if type(value) is not int or not 0 < value < 2**31:
+            raise Violation(f"{path} expected a positive int32 configuration revision")
+        return _match(pattern.expected, value, env, path)
     if type(pattern) is ConfigVersion:
         pattern = Number(resolve(pattern, env), True)
     if type(pattern) is DiskMiB:

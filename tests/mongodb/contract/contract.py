@@ -119,7 +119,7 @@ from mongo80 import auth_monitor, auth_retries, balanced, balanced_logs, key_vau
 from mongo80 import oidc, queryable
 from mongo80 import record_replication
 from mongo80 import initial_sync, member_discovery, replica_options
-from mongo80 import reshard_recovery, retry_timeouts
+from mongo80 import reshard_recovery, retry_timeouts, sync_chaining
 from mongo80 import index_progress
 from mongo80 import admission, concern_options, concern_rejections, operational_options, oplog_replay
 from mongo80 import named_concerns, routed_concerns
@@ -179,7 +179,7 @@ import operator_usage
 
 
 VOTER_CONTROLS = (primary_catchup, record_replication, member_discovery, initial_sync, reshard_recovery,
-                  retry_timeouts)
+                  retry_timeouts, sync_chaining)
 PRIVATE_SUITES = (*(m.SUITE for m in VOTER_CONTROLS), resharding_fields.CONTROL,
                   balanced.SUITE, balanced_logs.SUITE, key_vault.SUITE, oidc.SUITE, queryable.SUITE)
 OBSERVER_SUITES = (auth_retries.SUITE, auth_monitor.SUITE, lb_programs.SUITE)
@@ -896,6 +896,10 @@ def vault_programs():
             *vault_rotation.histories(rows), *vault_writes.histories(rows)]
 
 
+def voter_cases(model):
+    return model.histories() if model is sync_chaining else [model.history()]
+
+
 def validate(plans, rules, layer="wire"):
     names = set()
     vault = None
@@ -1450,7 +1454,7 @@ def validate(plans, rules, layer="wire"):
         if plan.profile == replica.VOTERS:
             allowed = (*voters.wire(), *live_quorum.histories(), index_progress.history(),
                        replica_options.exercise(), replica_options.quorum(),
-                       *(m.history() for m in VOTER_CONTROLS)) if layer == "wire" else (
+                       *(p for m in VOTER_CONTROLS for p in voter_cases(m))) if layer == "wire" else (
                 *stable_client.ordinary([voters.client()]), *pooled_clients(replica.VOTERS))
             from mongo80.terms import same_pattern
             if not any(p.name == plan.name and same_pattern(p, plan) for p in allowed):
@@ -1664,7 +1668,8 @@ def validate(plans, rules, layer="wire"):
                         if not wait or not {"voter.visible", "voter.successor", "voter.rejoin",
                                             "voter.maintenance_state", "voter.sync_status",
                                             "quorum.observe", "catchup.metrics", "sync.complete",
-                                            "recover.local", "region.advertise"}.intersection(step.rules):
+                                            "recover.local", "region.advertise", "chain.source",
+                                            "chain.advertise"}.intersection(step.rules):
                             raise ValueError(f"invalid follower wait in {plan.name}")
                     elif observed_queries.WAITS.intersection(step.rules) or marked:
                         if not wait or not (marked or plan.profile == replica.SAMPLING) or not step.pending:
@@ -2542,7 +2547,7 @@ def _suites():
     storage.append(engine_options_restart)
     scan_restart = scan_resume.restart()
     storage.append(scan_restart)
-    private_controls = {m.SUITE: [m.history()] for m in VOTER_CONTROLS}
+    private_controls = {m.SUITE: voter_cases(m) for m in VOTER_CONTROLS}
     private_controls[resharding_fields.CONTROL] = resharding_fields.controlled()
     private_controls[balanced.SUITE] = balanced.wire_cases()
     private_controls[key_vault.SUITE] = key_vault.bootstraps()

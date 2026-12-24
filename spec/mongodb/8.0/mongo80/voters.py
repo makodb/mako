@@ -5,7 +5,8 @@ from dataclasses import dataclass, replace
 from . import replica
 from .client import Client
 from .placement import cursor
-from .terms import Bag, Contains, History, IfPresent, Kind, Number, OneOf, Ref, Step, Violation, check, fail, ok, require
+from .terms import Bag, ConfigReplyVersion, Contains, History, IfPresent, Kind, Number, OneOf, Ref, Step, Violation
+from .terms import check, fail, ok, require
 
 
 HOSTS = tuple(Ref("host" + str(i), Kind.STRING) for i in range(3))
@@ -97,7 +98,7 @@ def bootstrap():
     first = MemberStep((*WIRE, "voter.initiate"), request, ok(), via="initiator")
     members = Bag([Contains({**m, "votes": 1}) for m in config["members"]])
     inventory = MemberStep((*WIRE, "voter.config"), {"replSetGetConfig": 1, "$db": "admin"},
-                           ok(config=Contains({"_id": NAME, "members": members})))
+                           ok(config=Contains({"_id": NAME, "members": members, "version": ConfigReplyVersion()})))
     return History(replica.VOTER_INIT, (first, *(hello(r) for r in ROLES), inventory,
                                       *(status(r) for r in ROLES)), replica.VOTERS)
 

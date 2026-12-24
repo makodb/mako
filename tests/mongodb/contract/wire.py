@@ -8,6 +8,7 @@ import time
 from bsoncodec import cstring, decode, encode, i32, prepare_request
 from message_codec import MAX_FRAME, OP_COMPRESSED, OP_MSG, unwrap, wrap
 from mongo80 import boundaries, cursor_outage, dedicated_auto, exhaust, index_outage, jumbo, partition_drain, partition_pause, retention
+from mongo80 import voters
 from mongo80.internal_info import Identify
 from mongo80.legacy_hello import Greeting
 from mongo80.terms import Violation, check, resolve
@@ -249,6 +250,15 @@ def exchange(connection, number, step, env, *, workload=None, moving=None, check
             break
         except Violation as error:
             if not step.pending:
+                if "chain.ignored" in step.rules and step.command == "replSetGetStatus":
+                    # Classify only complete, coherent status replies. Never
+                    # weaken the manual's required primary or record addresses.
+                    for source, label in (("right", "requested secondary"), (None, "no source")):
+                        try:
+                            check(voters.source_status("left", source), value, dict(env))
+                        except Violation:
+                            continue
+                        raise ReplyMismatch(f"expected primary with chaining disabled, observed {label}") from error
                 if value.get("ok") == 0 and "code" in value:
                     raise ReplyMismatch(f"{error} (command error {value['code']!r})") from error
                 raise ReplyMismatch(str(error)) from error
@@ -299,6 +309,10 @@ def exchange(connection, number, step, env, *, workload=None, moving=None, check
                     raise SyncSourceTimeout(elapsed, polls, last)
                 if "quorum.observe" in step.rules:
                     raise TimeoutError("no active group in the index catalog within 30 seconds")
+                if "chain.source" in step.rules:
+                    raise TimeoutError("no convergence on the expected upstream member within 30 seconds")
+                if "chain.advertise" in step.rules:
+                    raise TimeoutError("member did not advertise the revised config within 30 seconds")
                 if {"owners.complete", "owners.after_balance"}.intersection(step.rules):
                     raise TimeoutError("empty shard did not finish draining within 30 seconds")
                 if "dedicated.complete" in step.rules:

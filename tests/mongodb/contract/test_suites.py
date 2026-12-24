@@ -67,7 +67,7 @@ class SuiteTests(unittest.TestCase):
                             (full, observers, controls, native, routers, discovery, controlled)))
         self.assertCountEqual(helpers, [p.name for p in suites[driver_helpers.SUITE]])
         self.assertEqual(len(full), len(suites["all"]))
-        separate = {m.SUITE: {m.NAME: m.history()} for m in contract.VOTER_CONTROLS}
+        separate = {m.SUITE: {p.name: p for p in contract.voter_cases(m)} for m in contract.VOTER_CONTROLS}
         model = contract.resharding_fields
         separate[model.CONTROL] = {p.name: p for p in model.controlled()}
         lb = contract.balanced

@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 
 from . import child_sessions, named_concerns, prepared, primary_catchup, replica, voters
 from .placement import cursor
-from .terms import Bag, ConfigVersion
+from .terms import Bag, ConfigReplyVersion, ConfigVersion
 from .terms import Bind, Contains, History, Kind, Long, Metric, Number, Ref, ok, require, fail
 
 SUITE = "retry-timeouts"
@@ -236,7 +236,7 @@ def configure_regions():
     members = [{"_id": voters.MEMBER_IDS[role], "host": voters.MEMBERS[role],
                 "tags": {"region": "eu" if role == "right" else "us"}} for role in voters.ROLES]
     settings = {"getLastErrorModes": {REGIONAL: {"region": 2}}, "chainingAllowed": False}
-    previous = Contains({"_id": voters.NAME, "version": Bind(version.name, version.kind),
+    previous = Contains({"_id": voters.NAME, "version": ConfigReplyVersion(Bind(version.name, version.kind)),
                          "members": Bag([Contains({**m, "tags": {}}) for m in members])})
     get = {"replSetGetConfig": 1, "commitmentStatus": True}
     yield issue("region.config", get, ok(config=previous, commitmentStatus=True), db="admin")
@@ -244,7 +244,8 @@ def configure_regions():
     command = {"replSetReconfig": config, "maxTimeMS": 30000, "force": False}
     yield issue("region.install", command, ok(), db="admin")
     yield marker(2000, barrier=True)
-    actual = Contains({**config, "members": Bag([Contains(m) for m in members]), "settings": Contains(settings)})
+    actual = Contains({**config, "version": ConfigReplyVersion(revised), "members": Bag([Contains(m) for m in members]),
+                       "settings": Contains(settings)})
     yield issue("region.config", get, ok(config=actual, commitmentStatus=True), db="admin")
     for role, member in zip(voters.ROLES, members, strict=True):
         hello = voters.hello(role)

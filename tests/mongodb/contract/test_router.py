@@ -27,9 +27,12 @@ class RouterTests(unittest.TestCase):
         command = resolve(first.request, self.env)["replSetInitiate"]
         self.assertEqual(command, {"_id": replica.SET_NAME, "members": [{"_id": 0, "host": self.member}],
                                    "configsvr": True})
-        check(config.expect, {"ok": 1, "config": command}, dict(self.env))
+        reported = {**command, "version": 1}
+        check(config.expect, {"ok": 1, "config": reported}, dict(self.env))
+        with self.assertRaisesRegex(Violation, "version missing"):
+            check(config.expect, {"ok": 1, "config": command}, dict(self.env))
         with self.assertRaises(Violation):
-            check(config.expect, {"ok": 1, "config": {**command, "configsvr": False}}, dict(self.env))
+            check(config.expect, {"ok": 1, "config": {**reported, "configsvr": False}}, dict(self.env))
         with self.assertRaises(Violation):
             check(version.expect, {"ok": 1, "featureCompatibilityVersion": {"version": "7.0"}}, {})
         self.assertEqual(transition.command, "transitionFromDedicatedConfigServer")

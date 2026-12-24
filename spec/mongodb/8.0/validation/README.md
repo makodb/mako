@@ -153,6 +153,30 @@ pool observations on load-balanced services. Of the private C programs,
 36 URI, one socket and 17 peer cases failed. Of 316 independent public
 checks, 34 matched. All ten specific published examples matched.
 
+## Independent observations
+
+The [audit](observations.json) reconciles 5,894 histories across 53
+selections at commit `098a56b716a5f0936b3455cb426bf3d06f129239`,
+contract `e5ef601d0b53859a`. Each of the 23 MongoDB selections passed
+2,199 offline tests. This snapshot precedes conditional field counts
+and the separate chaining suite.
+
+| Selection | Passed / scheduled | Passed / planned steps | Failed steps | Unchecked subsequent steps |
+|---|---:|---:|---:|---:|
+| MongoDB default | 4,914 / 4,948 | 52,989 / 53,026 | 37 | 0 |
+| Other 22 MongoDB suites | 1,209 / 1,214 | 12,444 / 12,449 | 5 | 0 |
+| 30 private C selections | 626 / 680 | Per program | Unmeasured | Unmeasured |
+
+Both synchronization and router recovery passed. Every scheduled
+MongoDB step had a verdict. In the monitor recovery history
+`pool-recovery-hello-network-error-1`, the final failpoint counter
+did not equal its starting value plus four. A separate one-case
+run passed on this revision. The original observation still fails.
+Authentication monitoring and three load-balanced pool observations
+also failed. The private C failures cover 36 URI, one socket and 17
+peer programs. Of the independent public checks, 34 of 316 matched.
+All ten specific published examples matched.
+
 ## Reproduce the current result
 
 Run the [independent selections](../completion.md#iteration) on one

@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from . import replica, routing
 from .client import Client, simple_commands
 from .model import Model
-from .terms import Bag, Contains, History, IfPresent, Kind, Long, Number, Ref, Step, fail, ok, require
+from .terms import Bag, ConfigReplyVersion, Contains, History, IfPresent, Kind, Long, Number, Ref, Step, fail, ok, require
 
 
 SET = "dataRS"
@@ -38,7 +38,7 @@ class PausedDrain(Step):
 def primary():
     member = {"_id": 0, "host": HOST}
     spec = {"_id": SET, "members": [member]}
-    echo = Contains({"_id": SET, "members": [Contains(member)]})
+    echo = Contains({"_id": SET, "members": [Contains(member)], "version": ConfigReplyVersion()})
     rules = (*routing.WIRE, "owners.member")
     return (DataStep((*rules, "replica.initiate"), {"replSetInitiate": spec, "$db": "admin"}, ok()),
             DataStep((*rules, "replica.primary"), {"hello": 1, "$db": "admin"},

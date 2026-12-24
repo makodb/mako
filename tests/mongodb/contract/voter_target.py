@@ -9,7 +9,7 @@ import subprocess
 import time
 
 from mongo80 import catalog_storage, index_progress, live_quorum, primary_catchup, record_replication, replica, voters
-from mongo80 import initial_sync, member_discovery
+from mongo80 import initial_sync, member_discovery, sync_chaining
 from mongo80 import reshard_recovery as recovery
 from mongo80 import retry_timeouts as deadlines
 from mongo80.terms import Step, Violation, check, ok, same_pattern
@@ -28,6 +28,15 @@ def catchup_selection(group):
         return False
     if list(group) != [voters.bootstrap(), primary_catchup.history()]:
         raise ValueError("unexpected primary catch-up fixture")
+    return True
+
+
+def chaining_selection(group):
+    if not any(p.name in (sync_chaining.NAME, sync_chaining.DISABLED)
+               or any(isinstance(s, sync_chaining.Controlled) for s in p.steps) for p in group):
+        return False
+    if not any(same_pattern(list(group), [voters.bootstrap(), plan]) for plan in sync_chaining.histories()):
+        raise ValueError("unexpected chaining fixture")
     return True
 
 
@@ -83,7 +92,8 @@ def deployment(target, binary, data, group):
         return InitialSyncGroup(target, binary, data)
     if discovery_selection(group):
         return DiscoveryGroup(target, binary, data)
-    return Group(target, binary, data, catchup=catchup_selection(group), record_ids=record_selection(group))
+    return Group(target, binary, data, catchup=catchup_selection(group), record_ids=record_selection(group),
+                 chaining=chaining_selection(group))
 
 
 class Group:
@@ -92,7 +102,10 @@ class Group:
     controlled_members = ()
     config_server = False
 
-    def __init__(self, target, binary, data, *, catchup=False, record_ids=False):
+    def __init__(self, target, binary, data, *, catchup=False, record_ids=False, chaining=False):
+        if chaining and (target != "mongodb" or catchup or record_ids):
+            raise ValueError("chaining controls need a separate private MongoDB group")
+        self.chaining = chaining
         if record_ids and (target != "mongodb" or catchup):
             raise ValueError("replicated record IDs require a separate private MongoDB group")
         self.record_ids = record_ids
@@ -120,7 +133,7 @@ class Group:
             args.extend(["--bind_ip", "127.0.0.1", "--port", port, "--dbpath", path,
                          "--logpath", path / "mongod.log", "--logappend",
                          "--wiredTigerCacheSizeGB", "0.25", "--nounixsocket"])
-            if self.catchup or i in self.controlled_members:
+            if self.catchup or self.chaining or i in self.controlled_members:
                 args.extend(["--setParameter", "enableTestCommands=1"])
             if self.config_server:
                 args.extend(["--configsvr", "--setParameter", "enableTestCommands=1"])
@@ -222,16 +235,17 @@ class Group:
         return voters.bindings(self.addresses, self.roles)
 
     def transition(self, step):
-        if type(step) is primary_catchup.Controlled:
-            if not self.catchup or self.roles is None or step not in primary_catchup.history().steps:
-                raise ValueError("unexpected election control")
+        if type(step) in (primary_catchup.Controlled, sync_chaining.Controlled):
+            model = primary_catchup if self.catchup else sync_chaining if self.chaining else None
+            if self.roles is None or model is None or not any(same_pattern(step, s) for s in model.history().steps):
+                raise ValueError("unexpected replication control")
             for i, control in enumerate(step.before, 1):
                 port = self.ports[self.roles[control.via]]
                 with wire.connect(port) as connection:
                     connection.settimeout(20)
                     command = Step((), control.request, control.expect)
                     value = wire.observe(connection, i, command, {})
-                    check(control.expect, value, {}, "election fixture " + command.command)
+                    check(control.expect, value, {}, "replication fixture " + command.command)
             return
         plans = (voters.loss(), *live_quorum.histories(), index_progress.history())
         if self.roles is None or step not in [s for plan in plans for s in plan.steps if s.member_event]:

@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 
 from . import primary_catchup, replica, voters
 from .placement import cursor
-from .terms import Bag, Bind, ConfigVersion, Contains, History, Kind, Number, Ref, fail, ok
+from .terms import Bag, Bind, ConfigReplyVersion, ConfigVersion, Contains, History, Kind, Number, Ref, fail, ok
 
 SUITE = "initial-sync"
 NAME = "initial_sync_retry"
@@ -85,7 +85,7 @@ def history():
                                setName=replica.SET_NAME, hosts=[PRIMARY], passives=[DONOR])))
     write = {"insert": COLL, "documents": ROWS, "writeConcern": {"w": 2, "wtimeout": 15000}}
     steps.append(member("primary", initial, write, ok(n=Number(1, True)), db=DB))
-    old = Contains({"_id": replica.SET_NAME, "version": Bind(VERSION.name, VERSION.kind),
+    old = Contains({"_id": replica.SET_NAME, "version": ConfigReplyVersion(Bind(VERSION.name, VERSION.kind)),
                     "members": Bag([Contains({"_id": m["_id"], "host": m["host"]}) for m in members])})
     steps.append(member("primary", initial, {"replSetGetConfig": 1, "commitmentStatus": True},
                         ok(config=old, commitmentStatus=True)))

@@ -3,7 +3,7 @@
 from dataclasses import replace
 
 from .client import Call, ClientHistory
-from .terms import Contains, History, Number, Ref, Step, ok, require
+from .terms import ConfigReplyVersion, Contains, History, Number, Ref, Step, ok, require
 
 SET_NAME = "specRS"
 OPLOG_MB = 64
@@ -73,7 +73,7 @@ def simple_admin(name, rule, steps):
 def bootstrap():
     member = {"_id": 0, "host": MEMBER}
     config = {"_id": SET_NAME, "members": [member]}
-    result = Contains({"_id": SET_NAME, "members": [Contains(member)]})
+    result = Contains({"_id": SET_NAME, "members": [Contains(member)], "version": ConfigReplyVersion()})
     status = Contains({"_id": 0, "name": MEMBER, "self": True, "state": 1, "stateStr": "PRIMARY"})
 
     def admin(rule, request, expect, pending=None):

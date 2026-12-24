@@ -233,7 +233,7 @@ def command_line():
                                           "ttl-removal",
                                           "series-routing",
                                           "voters",
-                                          "primary-catchup",
+                                          "primary-catchup", "sync-chaining",
                                           "record-replication",
                                           "member-discovery", "initial-sync", "reshard-recovery", "retry-timeouts",
                                           "preset-resharding",

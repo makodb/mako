@@ -133,7 +133,9 @@ class OwnerTests(unittest.TestCase):
         self.assertEqual(spec, {"_id": owners.SET, "members": [{"_id": 0, "host": self.env["dataMember"]}]})
         self.assertNotEqual(spec["_id"], replica.SET_NAME)
         self.assertIsNotNone(ready.pending)
-        check(config.expect, {"ok": 1, "config": spec}, dict(self.env))
+        check(config.expect, {"ok": 1, "config": {**spec, "version": 1}}, dict(self.env))
+        with self.assertRaisesRegex(Violation, "version missing"):
+            check(config.expect, {"ok": 1, "config": spec}, dict(self.env))
         check(before.expect, {"ok": 1, "enabled": False}, dict(self.env))
         self.assertEqual(again, before)
         self.assertEqual(old.request, {**add.request, "maxSize": 32})

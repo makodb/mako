@@ -3,7 +3,7 @@
 from dataclasses import dataclass, replace
 
 from . import admission, concern_options, replica, voters
-from .terms import MessageWording, fail
+from .terms import ConfigReplyVersion, ConfigVersion, MessageWording, fail
 from .terms import (Bag, Bind, Contains, History, IfPresent, Kind, Number, Ref, TimeFloor, ok, require)
 
 
@@ -113,7 +113,8 @@ def history():
         return value
 
     expected = Bag([Contains({key: option(key, val) for key, val in m.items()}) for m in members])
-    view = ok(config=Contains({"_id": replica.SET_NAME, "version": VERSION, "members": expected}))
+    view = ok(config=Contains({"_id": replica.SET_NAME, "version": ConfigReplyVersion(ConfigVersion(VERSION)),
+                               "members": expected}))
     read = voters.MemberStep((*voters.WIRE, "members.setup"), {"replSetGetConfig": 1, "$db": "admin"}, view)
     bad = concern_options.unsupported(first.request, {"w": 1}, "wc.unsupported")
     rejected = voters.MemberStep(bad.rules, bad.request, bad.expect, via=first.via)

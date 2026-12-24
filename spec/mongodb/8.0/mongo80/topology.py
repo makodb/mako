@@ -6,7 +6,7 @@ from .histories import read_all
 from .model import Model
 from .replica import MEMBER, SET_NAME, simple_admin
 from .snapshot import majority
-from .terms import Bind, ConfigVersion, Contains, Kind, Number, Ref, Step, TimeFloor, fail, ok, require
+from .terms import Bind, ConfigReplyVersion, ConfigVersion, Contains, Kind, Number, Ref, Step, TimeFloor, fail, ok, require
 
 
 class Primary:
@@ -36,7 +36,7 @@ class Primary:
                 "votes": Number(1, True), "tags": self.tags}
         version = self.version if self.bound else Bind("version", Kind.POSITIVE)
         self.bound = True
-        cfg = Contains({"_id": SET_NAME, "version": version, "members": [Contains(spec)],
+        cfg = Contains({"_id": SET_NAME, "version": ConfigReplyVersion(version), "members": [Contains(spec)],
                         "protocolVersion": Number(1, True), "writeConcernMajorityJournalDefault": True})
         result = ok(config=cfg)
         if commitment:

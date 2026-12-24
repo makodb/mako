@@ -1822,6 +1822,42 @@ After the second deadline, verify the original primary on its own
 connection. Never credit a timed out step, repeat a mutation or continue
 from a socket timeout, an inconsistent status or an invalid frame.
 
+### Secondary-to-secondary replication
+
+Run the two [chaining histories](mongo80/sync_chaining.py) on separate fresh sets.
+Bind the three original member identities after the election. Require
+default chaining, a committed configuration and the default false
+override on every process. Ask the second follower to follow the
+primary. Pause the first follower's producer, write a marker with
+two acknowledgments and compare the prefixes on both followers.
+The [published sync helper](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/replsets/rslib.js#L42-L65)
+uses this ordering to select a source that has newer data. Issue
+`replSetSyncFrom` once to the paused follower naming its peer. Resume
+the producer and check both copies of the sync source address and ID
+before verifying the new prefix on the receiver.
+
+[Disable chaining](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/replsets/disabling_chaining_changes_sync_source.js#L22-L38)
+on the same three members at the next configuration version. Write
+with three acknowledgments. Require a committed configuration, the
+new version on every member and both followers sourcing from the
+primary. Both histories require these steps.
+
+In `voter_chaining_disabled`, keep the primary reachable with both
+followers caught up and request the other secondary again. The [command manual](https://www.mongodb.com/docs/v8.0/reference/command/replSetSyncFrom/#behavior)
+permits success while leaving the target unchanged. Check that
+distinction after one more replicated write. The [partitioned test](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/replsets/no_chaining.js#L55-L66)
+disconnects a member and has a different reachability condition.
+
+In `voter_secondary_chaining`, advance all three members without
+issuing the disabled request. Set [enableOverrideClusterChainingSetting](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/repl/repl_server_parameters.idl#L475-L484)
+at runtime on the second follower. Read the parameter on all three
+members and recheck the committed configuration. Prove the reverse
+transfer with a second controlled pause, another selection and
+readback. Require a final write acknowledged by all three, verify
+the six records on each member and restore the override. The
+[local override test](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/replsets/cluster_chaining_override.js#L7-L33)
+also exercises a partition. This history covers a healthy network.
+
 ### Controlled primary change
 
 First verify a common prefix on all members. [Freeze](https://www.mongodb.com/docs/v8.0/reference/command/replSetFreeze/)
@@ -1898,6 +1934,14 @@ The [topology model](mongo80/topology.py) binds the initial positive
 configuration version for this deployment. A tag change preserves the
 member address, id, vote and priority and requests the next integer
 revision. Verify it through the configuration, member status and hello.
+On `replSetGetConfig` replies require `config.version` to be BSON
+int32 in the range 1 through 2,147,483,647. The [release config field](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/repl/repl_set_config.idl#L143-L155)
+has that range. Its [serialization rule](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/repl/repl_set_config.idl#L46-L55)
+uses the narrow integer whenever the value fits. Apply this check
+before binding a revision for a subsequent request. Input coercion
+and the representations on `hello` and `replSetGetStatus` have
+separate contracts.
+
 For the [commitment flag](https://www.mongodb.com/docs/v8.0/reference/command/replSetGetConfig/#output)
 distinguish readiness for writes from commitment. Require a boolean
 when first requested. After a successful majority write on the sole

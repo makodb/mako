@@ -2,7 +2,8 @@ import unittest
 
 import contract
 from mongo80 import fields, replica, topology
-from mongo80.terms import ConfigVersion, Long, Millis, Ref, Timestamp, Unsupported, Violation, check, resolve
+from mongo80.terms import ConfigReplyVersion, ConfigVersion, Long, Millis, Ref, Timestamp, Unsupported, Violation
+from mongo80.terms import check, resolve
 import run
 
 
@@ -48,6 +49,24 @@ class TopologyTests(unittest.TestCase):
             self.assertEqual(s.request["replSetReconfig"]["members"][0]["tags"], {})
             check(s.expect, {"ok": 0}, {})
             self.assertEqual(s.request["replSetReconfig"]["version"], last.request["replSetReconfig"]["version"])
+
+    def test_serialized_configuration_version_is_always_positive_int32(self):
+        standalone = replica.bootstrap().steps[2].expect
+        server = self.cases["topology_inspect"].steps[0].expect
+        client = next(topology.clients()).steps[0].expect.fields["reply"]
+        for response in (standalone, server, client):
+            version = response.fields["config"].fields["version"]
+            self.assertIsInstance(version, ConfigReplyVersion)
+            for value in (1, 2**31 - 1):
+                env = {}
+                check(version, value, env)
+                if response is not standalone:
+                    self.assertEqual(env["version"], value)
+            for wrong in (True, 1.0, Long(1), 0, -1, 2**31):
+                env = {}
+                with self.assertRaisesRegex(Violation, "positive int32"):
+                    check(version, wrong, env)
+                self.assertEqual(env, {})
 
     def test_config_visibility_and_majority(self):
         inspect = self.cases["topology_inspect"]

@@ -6,7 +6,8 @@ from . import replica
 from .client import Client, ComparedCall, simple_commands
 from .histories import read_all
 from .model import Model
-from .terms import Contains, History, Kind, NamedEntry, Number, Ref, SourceReview, Step, UniqueKeys, fail, ok, require
+from .terms import ConfigReplyVersion, Contains, History, Kind, NamedEntry, Number, Ref, SourceReview, Step
+from .terms import UniqueKeys, fail, ok, require
 
 
 WIRE = ("wire.body", "wire.frame")
@@ -35,7 +36,7 @@ def bootstrap():
     spec = {**first.request["replSetInitiate"], "configsvr": True}
     begin = replace(first, rules=(*first.rules, "route.initiate"), on_member=True,
                     request={**first.request, "replSetInitiate": spec})
-    echo = Contains({**spec, "members": [Contains(spec["members"][0])]})
+    echo = Contains({**spec, "members": [Contains(spec["members"][0])], "version": ConfigReplyVersion()})
     verify = replace(config, rules=(*config.rules, "route.config"), expect=ok(config=echo), on_member=True)
     version = admin("route.version", {"getParameter": 1, "featureCompatibilityVersion": 1},
                     ok(featureCompatibilityVersion=Contains({"version": "8.0"})), member=True)

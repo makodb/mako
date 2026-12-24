@@ -8878,6 +8878,28 @@ target. No other conditional fields appeared. Three of nine
 independent public checks matched. Preserve the disagreements on
 lock reporting, snapshot history and last committed operation times.
 
+**Replica sources and committed configuration versions**
+(`ccc3a2d93ed37a4e`, 5,896 histories and 1,900 documents). Require a
+positive int32 configuration version from the release reply declaration.
+Exercise secondary selection in both directions, switch off cluster
+chaining at the successor version and verify each node's view.
+Use two fresh deployments to isolate an explicit request with
+chaining disabled from a member-local override. The earlier combined
+sequence failed at step 29, leaving the override untested.
+
+Both seeds agreed. All 2,214 offline tests passed. On MongoDB 8.0.38
+the two chaining deployments passed 90/91 steps including setup.
+With the primary reachable and both overrides off, the final status
+reported the requested secondary in both locations. Keep the primary
+requirement from the manual. The separate override case passed.
+Topology, initial synchronization, member discovery, retry timeouts
+and resharding recovery passed all 336 steps.
+
+The earlier [audit](validation/README.md#independent-observations)
+covers all 53 selections on `098a56b71`. Every scheduled server step
+had a verdict. The failed pool counter and successful focused repeat
+are recorded separately.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

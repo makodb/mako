@@ -1513,6 +1513,14 @@ uses fresh MongoDB members with replication controls enabled. Select
 commands are included in the field inventory. The default deployment
 selection excludes this fixture.
 
+The [chaining suite](interface.md#secondary-to-secondary-replication)
+uses a fresh group for each of two histories. Select
+`run mongodb --offline --suite sync-chaining` explicitly. The
+override and disabled-request cases share an initial sequence.
+Each required switch to a secondary uses a prior read showing that the
+selected source is ahead. Compare the committed setting with the
+parameter on each individual member.
+
 The [record replication suite](mongo80/record_replication.py)
 requires a separate three-member MongoDB set with the record ID flag
 enabled during each node's startup. Select
