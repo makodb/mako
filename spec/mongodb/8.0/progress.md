@@ -10701,6 +10701,13 @@ on the wire after a malformed request, distinguish refresh from
 end and kill for child selectors, and read the complete result
 with libmongoc. The 2,818 offline tests passed.
 
+**Greeting option declarations**
+(`8829484ab78e31de`, 11,238 histories, 4,138 rules, 2,152 documents).
+MongoDB matched 77/77 steps over 13 raw and 10 monitored histories,
+including compression, topology version, timeouts and client flags.
+Check a valid follow-up greeting and retain the connection ID on
+the wire. The 2,822 offline tests passed.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

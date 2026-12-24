@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `58e1e0db73340d5f`. Regenerate with `coverage --matrix`.
+Snapshot `8829484ab78e31de`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -18,8 +18,8 @@ Across those aliases and the deprecated shardcollection request name, 10 of 10 s
 Of the command-specific input paths, 674 occur in a raw request requiring a successful command envelope, 14 occur only in other requests and 0 have no example. 56 paths are internal or ignored. 370 paths have no exact name match in the manual option and syntax ledgers. Neither path presence nor a successful envelope proves that the option took effect.
 86 successful command-specific paths require an internal-client greeting in every positive witness. The detailed inventory marks these separately from fields explicitly declared internal or ignored. 4 paths require the private preset-router fixture for every positive example.
 
-The release type audit covers 748 command and generic paths. It checks 59,159 values against declared BSON forms, enum literals and numeric bounds. Another 45,540 values encounter a custom parser or validator and 50,337 are explicitly ignored at this layer. These are value counts, including nested members and repeated uses.
-Of 698 values outside the declaration, 697 occur in requests requiring a command error across 499 paths. The remaining 1 has a second declaration and an independent rejection check. An expected command error need not have been caused by a particular field. See the domain entry for each path in `coverage --details`.
+The release type audit covers 748 command and generic paths. It checks 59,207 values against declared BSON forms, enum literals and numeric bounds. Another 45,540 values encounter a custom parser or validator and 50,380 are explicitly ignored at this layer. These are value counts, including nested members and repeated uses.
+Of 713 values outside the declaration, 712 occur in requests requiring a command error across 511 paths. The remaining 1 has a second declaration and an independent rejection check. An expected command error need not have been caused by a particular field. See the domain entry for each path in `coverage --details`.
 
 The 14 paths without a successful command envelope have reviewed outcomes. Shutdown checks process exit for 2 options. The other 12 require a command error. These include the removed applyOps precondition, its three transaction fields, the retired encryption cache name, direct use of the temporary collection flag and six internal child session selectors. Each detailed entry identifies a rule and witness. The temporary flag also has a separate positive replay test.
 
@@ -110,7 +110,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Sampled-que
 | secure-router | 4 | 0 | 10 | 0 | 0 | 0 | 130 | 0 | 126 | 0 |
 | session-store | 16 | 1 | 122 | 0 | 0 | 0 | 36 | 0 | 16 | 0 |
 | shard-candidate | 10 | 0 | 160 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| standalone | 6613 | 29 | 21893 | 0 | 6 | 1 | 21388 | 3230 | 16318 | 0 |
+| standalone | 6636 | 29 | 21936 | 0 | 6 | 1 | 21422 | 3230 | 16352 | 0 |
 | tls-files | 6 | 0 | 39 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | two-routers | 77 | 0 | 90 | 0 | 0 | 0 | 925 | 86 | 395 | 0 |
 | two-shard-routers | 9 | 0 | 105 | 0 | 0 | 0 | 228 | 0 | 102 | 0 |
@@ -253,14 +253,14 @@ No separate review predicates are registered.
 | `wire.balance_probe` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 |
 | `wire.batch_size` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 |
 | `wire.binary_layout` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 95 | 0 | 0 | 0 | 0 | 0 |
-| `wire.body` | 21 | 140 | 12 | 112 | 112 | 112 | 112 | 112 | 112 | 112 | 18 | 30 | 38 | 12 | 0 | 4 | 4 | 36 | 37 | 19 | 0 | 26 | 22 | 4 | 183 | 8050 | 15 | 5178 | 42 | 35 | 208 | 99 | 10 | 10 | 122 | 160 | 21893 | 39 | 90 | 105 | 11837 | 1081 |
+| `wire.body` | 21 | 140 | 12 | 112 | 112 | 112 | 112 | 112 | 112 | 112 | 18 | 30 | 38 | 12 | 0 | 4 | 4 | 36 | 37 | 19 | 0 | 26 | 22 | 4 | 183 | 8050 | 15 | 5178 | 42 | 35 | 208 | 99 | 10 | 10 | 122 | 160 | 21936 | 39 | 90 | 105 | 11837 | 1081 |
 | `wire.bson` | 0 | 0 | 0 | 48 | 48 | 48 | 48 | 48 | 48 | 48 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 14 | 0 | 4 | 2 | 0 | 74 | 1899 | 0 | 393 | 0 | 4 | 22 | 0 | 0 | 0 | 4 | 0 | 8754 | 0 | 22 | 29 | 1712 | 4 |
 | `wire.bson_native` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 100 | 0 | 0 | 0 | 0 | 0 |
 | `wire.checksum` | 0 | 0 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 5 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 46 | 0 | 0 | 0 | 0 | 0 |
 | `wire.decimal` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 |
 | `wire.envelope` | 0 | 0 | 0 | 0 | 66 | 84 | 84 | 66 | 66 | 84 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 18 | 0 | 0 | 0 | 0 | 150 | 0 | 0 | 0 | 0 | 0 |
 | `wire.exhaust` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 0 | 13 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 28 | 0 | 0 | 0 | 0 | 0 |
-| `wire.frame` | 21 | 140 | 12 | 112 | 112 | 112 | 112 | 112 | 112 | 112 | 18 | 30 | 38 | 12 | 0 | 4 | 4 | 36 | 37 | 19 | 0 | 26 | 16 | 4 | 183 | 8050 | 15 | 5178 | 42 | 35 | 208 | 99 | 10 | 10 | 122 | 160 | 21893 | 39 | 90 | 105 | 11819 | 1081 |
+| `wire.frame` | 21 | 140 | 12 | 112 | 112 | 112 | 112 | 112 | 112 | 112 | 18 | 30 | 38 | 12 | 0 | 4 | 4 | 36 | 37 | 19 | 0 | 26 | 16 | 4 | 183 | 8050 | 15 | 5178 | 42 | 35 | 208 | 99 | 10 | 10 | 122 | 160 | 21936 | 39 | 90 | 105 | 11819 | 1081 |
 | `wire.intersection` | 0 | 0 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | `wire.legacy_role` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 0 |
 | `wire.legacy_tags` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 108 | 0 | 0 | 0 | 0 | 0 |
@@ -290,7 +290,7 @@ The named write concern tables define 8 replica cases and 18 router cases. 26 ha
 
 The default read and write concern test selects 34 commands, 4 with a read check and 31 with a write check. It uses the profiler for 13 commands and the global log for 21. Across seven scenarios, 455/455 command, deployment and scenario combinations have an operation paired with its observation. All applicable combinations are modeled for 34 commands. See `concernDefaults` in each command record. A skip in this defaults table makes no claim about accepting an explicit concern.
 
-First argument checks cover 158 of 158 current commands. The sources are 92 table rows, 38 templates, 3 alternate sources and 25 additional arguments from pages whose tables describe other fields. There are 50,329 requests with the documented form across all wire spellings and 7 deliberately malformed arguments. Direct success is required for 154 commands.
+First argument checks cover 158 of 158 current commands. The sources are 92 table rows, 38 templates, 3 alternate sources and 25 additional arguments from pages whose tables describe other fields. There are 50,372 requests with the documented form across all wire spellings and 7 deliberately malformed arguments. Direct success is required for 154 commands.
 
 Requests supply 92 of 92 argument rows and 461 of 461 option rows. 553 rows have type checks. 44 pages have no recognized field table. A supplied option may have only rejection cases.
 
@@ -306,7 +306,7 @@ The `analyzeShardKey` shell helper describes `shardKey`, `keyCharacteristics`, `
 
 ### Inputs outside field tables
 
-Of the pages without a field table, 38 have a reviewed manual request template and 3 lack one. The remaining 3 were removed. Separate syntax checks cover 104 of 104 selected paths. Missing inputs account for 0 paths. Unresolved source readings account for 0. Among these paths, 40 also have a designated type rejection. These rejections receive no positive occurrence credit. The counts include each command argument. Nested fields count separately. A matching input establishes its form only.
+Of the pages without a field table, 38 have a reviewed manual request template and 3 lack one. The remaining 3 were removed. Separate syntax checks cover 104 of 104 selected paths. Missing inputs account for 0 paths. Unresolved source readings account for 0. Among these paths, 41 also have a designated type rejection. These rejections receive no positive occurrence credit. The counts include each command argument. Nested fields count separately. A matching input establishes its form only.
 
 Release declarations, tests and the authentication specification supply 5 of 5 additional positive input forms for the 3 active pages without manual templates. These forms are counted separately. See `coverage --command NAME` for source locations.
 
@@ -447,7 +447,7 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `appendOplogNote` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 15 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 12 | 3 | 3 | 1/1 |
 | `applyOps` | partial, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/applyOps.txt#L22) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 28 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 11 | 22 | 1 | — |
-| `hello` | partial | 10 | 2 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | 0 | 1 | 0 | 57 | 0 | 90 | 4 | 4 | 0 | 47 | 2 | 2 | 2 | 43 | 159 | 28 | 3 | 5 | 317 | 84 | 950 | 26 | 86 | — |
+| `hello` | partial | 10 | 2 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | 0 | 1 | 0 | 57 | 0 | 90 | 4 | 4 | 0 | 47 | 2 | 2 | 2 | 43 | 202 | 28 | 3 | 5 | 317 | 84 | 978 | 41 | 120 | — |
 | `replSetAbortPrimaryCatchUp` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 1 | 5 | 0 | — |
 | `replSetFreeze` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 9 | 11 | 6 | 2 | — |
 | `replSetGetConfig` | partial | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 1 | 0 | 29 | 0 | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | 2 | 0 | 0 | 1 | 2 | 2 | 20 | 61 | 3 | 13 | 2/2 |

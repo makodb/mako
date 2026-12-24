@@ -9751,6 +9751,23 @@ put a requested collation in `opts` of
 `mongoc_collection_read_command_with_opts`. Require the same document
 on the started command and its absence for an inherited comparison.
 
+#### Typed greeting options
+
+The [greeting controls](mongo80/declared_hello.py) issue a typed
+`hello` first. Reject generic binary at one selected position.
+Check the compressor list, shell and negotiation flags, load balancing,
+an absent test user, a topology version and its two fields, and the
+maximum wait. Also check a non-string compressor entry and an int32
+counter in place of the required int64. Use a foreign process identifier
+and zero wait in the typed topology control.
+
+After each malformed request issue a plain greeting. Require writable
+status, wire version 25, a positive connection identifier and a topology
+version with the correct BSON types. On the raw socket also require the
+same connection identifier and cover the internal client document and
+its two declared wire versions. The C driver performs its own initial
+handshake. Its monitored simple command covers the other ten fields.
+
 #### Session selector types
 
 Each [selector history](mongo80/declared_sessions.py) uses a private

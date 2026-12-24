@@ -38,6 +38,8 @@ for offline checks of the same revision boundaries. The
 checks two-router refresh, config and data shard addressing and
 the raw and C driver rejection cases.
 
+Use `--suite declaration-hello` for [typed greeting options and follow-up checks](interface.md#typed-greeting-options).
+
 Use `--suite declaration-sessions` for [session selector types and cursor survival](interface.md#session-selector-types).
 
 Use `--suite declaration-privileges` for [unassigned role declaration checks](interface.md#typed-privilege-declarations).
