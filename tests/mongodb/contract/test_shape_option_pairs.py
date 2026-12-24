@@ -7,7 +7,7 @@ import ledger
 import option_evidence
 import run
 from mongo80 import shape_option_pairs as cases, stable_client
-from mongo80.terms import Bind, Number, Ref, same_pattern
+from mongo80.terms import Binary, Bind, Number, Ref, same_pattern
 
 
 class ShapeOptionTests(unittest.TestCase):
@@ -76,6 +76,14 @@ class ShapeOptionTests(unittest.TestCase):
             self.assertEqual(removal.command, "removeQuerySettings")
             self.assertEqual(first.expect.fields["ok"] == Number(0), "reject" in plan.name)
             self.assertFalse(cases.independent(plan, 5))
+
+    def test_reject_the_entire_hint_before_testing_the_valid_array(self):
+        for plans in (self.raw, self.client):
+            case, = (p for p in plans if p.name.endswith("_setQuerySettings_indexHints"))
+            first, good = [s.request.get("command", s.request) for s in case.steps
+                           if s.command == "setQuerySettings"]
+            self.assertIs(type(good["settings"]["indexHints"]), list)
+            self.assertEqual(first, {**good, "settings": {**good["settings"], "indexHints": Binary(b"wrong")}})
 
     def test_mismatched_settings_and_blocked_reads_bind_different_reply_codes(self):
         plan, = (p for p in self.client if p.name.endswith("setQuerySettings_reject"))

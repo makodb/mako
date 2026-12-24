@@ -105,7 +105,7 @@ def field_types(plan):
             steps.append(replace(bad, on_member=True))
         if "forward.settings" in step.rules:
             rule = "declaration.forward_settings"
-            for path in ("querySettings", "querySettings.queryFramework"):
+            for path in ("querySettings", "querySettings.queryFramework", "querySettings.indexHints"):
                 bad = declared_catalog.rejected(step, path, rule)
                 steps.append(replace(bad, on_member=True))
             for bad in declared_booleans.errors(step, "querySettings.reject", rule=rule):

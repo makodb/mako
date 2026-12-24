@@ -10928,6 +10928,14 @@ delete limit and the resulting readback and count on the wire and C
 paths. Both independent map checks still differ. All steps received
 verdicts.
 
+**Commit times, index hints and shard identifiers**
+(`04e2adb706730b29`, 11,419 histories, 4,208 rules, 2,154 documents).
+Require typed controls and postconditions on twelve more paths,
+including the cursor position and membership before a move.
+All 2,880 offline tests and 1,612 MongoDB 8.0.38 primary steps in
+five affected suites passed. The six independent migration assertions
+still differ. No step was skipped.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

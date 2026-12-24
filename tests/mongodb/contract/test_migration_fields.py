@@ -1,7 +1,7 @@
 import unittest
 
 from mongo80 import jumbo, migration_fields as migration, owners, routing
-from mongo80.terms import Unsupported, Violation, check
+from mongo80.terms import Binary, IfPresent, Number, Unsupported, Violation, check, same_pattern
 
 
 class MigrationFields(unittest.TestCase):
@@ -86,5 +86,19 @@ class MigrationFields(unittest.TestCase):
         steps = migration.destination().steps
         start, = [s for s in steps if "manual.destination" in s.rules]
         self.assertEqual(start.request["destinationShard"], routing.SHARD)
-        sequence = [s.command for s in steps if s.command in ("removeShard", "movePrimary")]
+        additions = set()
+        for path in ("destinationShard", "to"):
+            i, = [i for i, s in enumerate(steps) if s.request.get(path) == Binary(b"wrong")]
+            self.assertEqual(steps[i].expect.fields["ok"], Number(0))
+            j = i + (3 if path == "destinationShard" else 2)
+            self.assertEqual(steps[i].request, {**steps[j].request, path: Binary(b"wrong")})
+            primary = owners.primary_row("route_only_primary", owners.SHARD)
+            self.assertTrue(same_pattern(steps[j - 1], primary))
+            if path == "destinationShard":
+                self.assertEqual(steps[i + 1].command, "listShards")
+                for member in steps[i + 1].expect.fields["shards"].members:
+                    self.assertTrue(same_pattern(member.fields["draining"], IfPresent(False)))
+            additions.update(range(i, j))
+        sequence = [s.command for i, s in enumerate(steps) if i not in additions
+                    and s.command in ("removeShard", "movePrimary")]
         self.assertEqual(sequence, ["removeShard", "removeShard", "movePrimary", "removeShard"])

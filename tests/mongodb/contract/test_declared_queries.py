@@ -38,13 +38,22 @@ class QueryDeclarations(unittest.TestCase):
         self.assertFalse(cases.independent(plan, 8))
         self.assertEqual(plan.steps[-1].command, "find")
 
+    def test_replay_flag_and_original_documents(self):
+        seed, bad, valid, plain = cases.wrappers("find", "test").steps
+        self.assertEqual(bad.request, {**valid.request, cases.REPLAY: Binary(b"wrong")})
+        self.assertIs(valid.request[cases.REPLAY], False)
+        self.assertEqual(bad.expect.fields["ok"], Number(0))
+        rows = seed.request["documents"]
+        self.assertEqual(valid.expect.fields["cursor"].fields["firstBatch"], rows[:1])
+        self.assertEqual(plain.expect.fields["cursor"].fields["firstBatch"], rows)
+
     def test_analysis_error_is_empty_and_typed_command_reads_full_sample(self):
-        for field in (cases.PREF, cases.DISTRIBUTION):
+        for field in (cases.PREF, cases.DISTRIBUTION, "key"):
             seed, _, bad, valid, read = cases.analysis(field, "test").steps
             self.assertEqual(bad.request, {**valid.request, field: Binary(b"wrong")})
             self.assertTrue(set(cases.analysis_command.OUTPUT) <= set(bad.expect.absent))
             self.assertIn("keyCharacteristics", valid.expect.fields)
             self.assertEqual(read.expect.fields["cursor"].fields["firstBatch"], seed.request["documents"])
         clients = list(cases.histories(driver=True))
-        self.assertEqual(len(clients), 3)
+        self.assertEqual(len(clients), 5)
         self.assertTrue(all(cases.PREF not in s.request["command"] for p in clients for s in p.steps))

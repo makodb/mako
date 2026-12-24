@@ -17,6 +17,7 @@ SOURCES = (EXTERNAL, EXTERNAL + "[].collName", EXTERNAL + "[].dataSources",
 PREF = "$readPreference"
 DISTRIBUTION = "readWriteDistribution"
 OPTIONS = "$queryOptions"
+REPLAY = "oplogReplay"
 
 
 def feeds():
@@ -38,16 +39,18 @@ def targeted():
 
 
 def wrappers(command, side):
-    plan = legacy.read(command, OPTIONS, {}, "typed_" + side)
+    field, value, rule = ((REPLAY, False, "declaration.oplog_flag_type") if command == "find"
+                          else (OPTIONS, {}, "declaration.wrapper_type"))
+    plan = legacy.read(command, field, value, "typed_" + side)
     seed, valid = plan.steps
-    bad = rejected(valid, OPTIONS, "declaration.wrapper_type")
+    bad = rejected(valid, field, rule)
     read = legacy.Case(valid.request["$db"].removeprefix("legacy_"))
     read.check([legacy.ONE, legacy.TWO])
     return History(PREFIX + command, (seed, bad, valid, *read.steps))
 
 
 def analysis(path, side):
-    label = "primary" if path == PREF else "repeated"
+    label = {PREF: "primary", DISTRIBUTION: "repeated", "key": "key"}[path]
     m = shard_analysis.fixture(label, "replica", prefix="typed_" + side + "_")
     field = "_id" if path == PREF else "code"
     options = {DISTRIBUTION: False, "sampleRate": 1.0}
@@ -69,7 +72,8 @@ def independent(plan, index):
 
 def histories(*, driver):
     side = "c" if driver else "w"
-    for plan in (wrappers("count", side), wrappers("aggregate", side), analysis(DISTRIBUTION, side)):
+    for plan in (wrappers("count", side), wrappers("aggregate", side), analysis(DISTRIBUTION, side),
+                 wrappers("find", side), analysis("key", side)):
         yield monitored(plan, "client.declared_queries") if driver else plan
     if not driver:
         yield analysis(PREF, side)

@@ -4,7 +4,9 @@ from dataclasses import replace
 
 from . import interval_moves, jumbo, owners, partition_cleanup as manual, partition_moves, partitions
 from . import placement, range_cases, ranges, replica, routing
-from .terms import BsonLimit, History, Kind, OneOf, Ref, SourceReview, Step, fail, ok, require
+from .declared_catalog import rejected
+from .option_pairs import rejection
+from .terms import Bag, BsonLimit, History, IfPresent, Kind, OneOf, Ref, SourceReview, Step, fail, ok, require
 
 SUITE = "migration-fields"
 AGREEMENT = "rangeOwnership"
@@ -27,11 +29,20 @@ def destination():
     # The release declares the destination non-operational. Check that the
     # primary assignment still needs an explicit move before removal.
     plan = owners.drain()
+    db, = {s.request["movePrimary"] for s in plan.steps if s.command == "movePrimary"}
     steps = []
     for step in plan.steps:
         if "owners.drain" in step.rules:
             step = replace(step, rules=(*step.rules, "manual.destination"),
                            request={**step.request, "destinationShard": routing.SHARD})
+            members = Bag([replace(row, fields={**row.fields, "draining": IfPresent(False)})
+                           for row in owners.registered().members])
+            steps.extend((rejected(step, "destinationShard", "declaration.migration_destination"),
+                          routing.admin("declaration.migration_destination", {"listShards": 1}, ok(shards=members)),
+                          owners.primary_row(db, owners.SHARD)))
+        if step.command == "movePrimary":
+            steps.extend((rejection(routing.WIRE, step.request, "to", "declaration.migration_destination"),
+                          owners.primary_row(db, owners.SHARD)))
         steps.append(step)
     return replace(plan, name="manual_destination", steps=tuple(steps))
 

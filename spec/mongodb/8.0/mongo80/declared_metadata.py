@@ -2,10 +2,10 @@
 
 from dataclasses import replace
 
-from . import replica, request_metadata as shared
+from . import replica, request_metadata as shared, snapshot
 from .declared_catalog import rejected
 from .option_pairs import monitored
-from .terms import History, Number, ok
+from .terms import History, IfPresent, Number, ok
 
 
 SUITE = "declaration-metadata"
@@ -15,6 +15,10 @@ CLOCK = ("$clusterTime", "$clusterTime.clusterTime", "$clusterTime.signature",
 FLAGS = ("$_allowTransactionTableSnapshot", "$_waitLastStableRecoveryTimestamp")
 KEY = "clientOperationKey"
 HEDGE = "$readPreference.hedge.enabled"
+COMMIT = "lastKnownCommittedOpTime"
+READ_TIMES = {"afterOpTime": ("majority", shared.OP_TIME),
+              "afterClusterTime": ("majority", shared.COMMITTED),
+              "atClusterTime": ("snapshot", shared.COMMITTED)}
 
 
 def name(path):
@@ -44,6 +48,30 @@ def terms():
         yield replace(base, steps=tuple(steps))
 
 
+def read_times():
+    for key, (level, time) in READ_TIMES.items():
+        path = "readConcern." + key
+        db = name(path)
+        cmd, rows = shared.reading(db)
+        concern = {"level": level, key: time}
+        if key == "atClusterTime":
+            expect = snapshot.timestamped(rows, "find", IfPresent(time))
+        else:
+            expect = rows
+        read = shared.wire(db, "declaration.read_time", {**cmd, "readConcern": concern, "maxTimeMS": 5000}, expect)
+        bad = rejected(read, path, "declaration.read_time")
+        plain = shared.wire(db, "find.read", cmd, rows)
+        yield History(db, (shared.seed(db), shared.status(), bad, read, plain), "replica")
+
+
+def commit_position():
+    base = shared.await_data(db=name(COMMIT))
+    steps = list(base.steps)
+    i = next(i for i, s in enumerate(steps) if s.command == "getMore")
+    steps.insert(i, rejected(steps[i], COMMIT, "declaration.commit_position"))
+    return replace(base, steps=tuple(steps))
+
+
 def hedge():
     db = name(HEDGE)
     pref = {"mode": "nearest", "hedge": {"enabled": True}}
@@ -70,8 +98,9 @@ def direct(path, *, driver):
 
 
 def independent(plan, index):
-    # A term test also needs a valid status and the original live cursor.
-    return not plan.name.endswith("_term")
+    if plan.name.endswith(("_term", COMMIT)):
+        return False
+    return index > 2 or plan.name.removeprefix(name("readConcern.")) not in READ_TIMES
 
 
 def histories(*, driver):
@@ -82,3 +111,5 @@ def histories(*, driver):
         yield from clocks()
         yield from terms()
         yield hedge()
+        yield from read_times()
+        yield commit_position()

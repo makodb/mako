@@ -201,7 +201,7 @@ profile moves no live collections and requires no migration time.
 
 For [removeShard](https://www.mongodb.com/docs/v8.0/reference/command/removeShard/)
 on east let B be the set of databases still assigned to it. There
-are no collections or chunks to move. The first call starts draining.
+are no collections or chunks to move. The first valid call starts draining.
 Both shards remain listed and only east reports draining. Check two
 distinct barriers to completion.
 
@@ -214,6 +214,14 @@ distinct barriers to completion.
   restarting the balancer. The explicit disabled-balancer condition
   includes empty shards. Check it separately with an outstanding
   database and keep a premature completion as a failure.
+
+The [destination controls](mongo80/migration_fields.py) use an
+additional deployment. Reject binary `destinationShard` before
+removal. Check the primary and require both shards still registered
+with neither draining. Supply a registered destination as a string
+and check that the database still needs a move. Reject a binary
+`to` in that move, verify the old owner again, then require a
+completed move with the typed destination.
 
 In both cases require the ongoing remaining counts to be integral,
 with dbs = |B| and zero chunks, jumboChunks and collectionsToMove.
@@ -9277,7 +9285,8 @@ one program, compare the C error for each to its own reply.
    query. Contrast the latter two with their query-bearing controls
    and a clear without shape components.
 3. On a private replica member start with no [query settings](https://www.mongodb.com/docs/v8.0/reference/command/setQuerySettings/).
-   Test the hint namespace, its database and collection fields, the
+   Test the entire index hint array, the hint namespace, its database
+   and collection fields, the
    allowed index array, framework and rejection switch individually.
    Also reject an unsupported framework string and an initial
    `{reject: false}` with no other setting. After each rejection
@@ -9814,7 +9823,7 @@ The [forwarded commands](mongo80/forwarded_options.py) seed and
 read through the router. Send member requests only on the private
 connection after its handshake. Keep both applicable concern
 documents fixed. Check the runtime constants object on five
-commands and the settings object, framework and optional reject
+commands and the settings object, index hints, framework and optional reject
 flag on three reads. Verify the typed results and router state.
 These checks give no external caller permission to set the fields.
 
@@ -9961,9 +9970,11 @@ the two documents.
 
 The [query declaration histories](mongo80/declared_queries.py)
 reject malformed legacy query options on count and aggregate.
-Compare the filtered result and the full collection on both
-paths. For shard analysis, require a malformed distribution flag
-to fail without metrics. The typed analysis covers every record.
+On find check a binary `oplogReplay` argument followed by the
+deprecated flag set to false. Compare the filtered result and the
+full collection on both paths. For shard analysis, require a binary
+key pattern or distribution flag to fail without metrics. The typed
+analysis covers every record.
 Supply an explicit primary read preference only on the wire.
 
 In compute mode reject a malformed source array, collection name,
@@ -10072,9 +10083,19 @@ positions, then require a plain read and a causal read with the
 original clock and operation time. Compare the complete row sequence
 and both time lower bounds. Check BSON types only for the signature.
 
+For read concern, bind the last committed timestamp and current
+term after a majority write. Reject a binary value in each time
+field. For `afterOpTime` send the timestamp and term together. For
+`afterClusterTime` and `atClusterTime` use the timestamp alone.
+Check a majority read in the first two cases and a snapshot in the
+third. Check the returned read time if present on that snapshot.
+Compare every row with a subsequent plain read.
+
 On a capped collection observe the member term and committed optime.
 Reject a malformed term on either the initial find or the first
-getMore. Require the same valid cursor sequence as the typed case,
+getMore. In a separate history keep the term but send binary for
+`lastKnownCommittedOpTime` before supplying the bound pair.
+Require the same valid cursor sequence as the typed case,
 including its empty awaitData batch. On a router reject a nonboolean
 hedge switch before a filtered count and an unrestricted read.
 

@@ -31,7 +31,8 @@ class InternalArguments(unittest.TestCase):
             valid = next(s for s in original.steps if
                          {"forward.variables", "forward.settings"}.intersection(s.rules))
             errors = [s for s in commands if any(k.startswith("declaration.") for k in s.rules)]
-            paths = ["querySettings", "querySettings.queryFramework"] if settings else ["runtimeConstants"]
+            paths = (["querySettings", "querySettings.queryFramework", "querySettings.indexHints"]
+                     if settings else ["runtimeConstants"])
             expected = [malformed(valid.request, path) for path in paths]
             if settings:
                 expected.extend(malformed(valid.request, "querySettings.reject", v)

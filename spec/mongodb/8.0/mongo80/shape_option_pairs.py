@@ -3,6 +3,7 @@
 from copy import deepcopy
 from dataclasses import replace
 
+from .declared_catalog import rejected as outer_rejection
 from .operator_trials import WIRE, failure
 from .option_pairs import monitored, rejection
 from .plan_cache import Cache
@@ -80,6 +81,9 @@ def setting_case(label, space, path, *, value=False):
             require(path == "settings.queryFramework", "invalid framework")
             request["settings"]["queryFramework"] = "unsupported"
         bad = Step((*WIRE, "option.shape_value"), request, failure(None))
+    elif path == "settings.indexHints":
+        # The manual tables name only the inner fields of the array.
+        bad = outer_rejection(control, path, "option.shape_type")
     else:
         bad = rejection(WIRE, control.request, path, "option.shape_type")
     steps.insert(-2, bad)
@@ -113,6 +117,7 @@ def cases():
         yield name, setting_case, (path,), {}
         if not path.startswith(HINT):
             yield name + "_value", setting_case, (path,), {"value": True}
+    yield "setQuerySettings_indexHints", setting_case, ("settings.indexHints",), {}
 
 
 def histories(*, driver):
