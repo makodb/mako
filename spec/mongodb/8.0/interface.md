@@ -5521,13 +5521,7 @@ Require the method name `approximate` for all three roles. A
 returns one value. A
 [`$percentile`](https://www.mongodb.com/docs/v8.0/reference/expression/percentile/)
 returns an array with one entry per probability in caller order,
-including repetitions. Require a nonempty list for this model.
-Reject missing probabilities, nonnumeric literals and probabilities
-outside the closed interval from zero to one.
-
-Sort the numeric inputs, ignoring other values. For arrays and
-windows with `n` observations, check endpoints and quartiles when
-`(n - 1) * p` is an integer. Use that zero-based position. The
+including repetitions. The
 [score inventory](inventory/scores.jsonl) checks the two worked
 examples for the same five students. In groups, the
 [approximate algorithm](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/percentile/)
@@ -5540,9 +5534,46 @@ Exercise positive, negative and zero maxima with repeated endpoints
 in request order. Compare numeric values without requiring a particular
 BSON numeric width. The
 [cases](mongo80/quantile_cases.py) include nested operand expressions,
-partitions and rolling windows. Accuracy bounds for general groups,
-interpolation, empty numeric inputs, decimals, nonfinite data and
-computed probability lists remain open.
+partitions and rolling windows.
+
+The probability argument must resolve to a nonempty constant array.
+Accept command variables, variable elements and constant array
+concatenation. Reject a row reference even when every row has the
+same value. Reject missing, nonnumeric, nonfinite or out-of-range
+probabilities and reject `p` on a median. Check the
+[release diagnostics for window arguments](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/aggregation/sources/setWindowFields/percentile.js#L138-L160)
+separately from rejection in the other two positions.
+
+In an expression, take the top-level numeric elements of an array,
+or a numeric scalar as a single observation. In a group or window
+evaluate one input per row and ignore array values. Skip binary and
+decimal NaN. Include either infinity at the ordered endpoints.
+The finite input domain uses numbers with magnitude at most 2^50
+that can be represented exactly as doubles. Exclude general decimal
+rounding. With no eligible observations, require a null median
+and an array with one null per requested probability. A group absent
+from the input contributes no row at all.
+
+For a nonempty sorted sample of size `n` use zero-based index
+`max(0, ceil(n * p) - 1)` in the discrete profile. This selects
+the lower middle observation for an even count. See the
+[discrete algorithm tests](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/pipeline/percentile_algo_discrete_test.cpp#L74-L138)
+and the [sharded example](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/sharding/query/agg_percentile.js#L35-L64).
+Check each window frame in its own partition. Apply this profile
+to expressions, selected windows and the
+[small groups](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/aggregation/accumulators/percentiles_approx.js#L112-L123)
+in the cases. The model caps nonconstant groups at 32 numeric values
+for interior probabilities, with a separate 400-value limit for the
+release's 90th percentile example. These are model limits. The
+release gives no uniform error bound on arbitrary compressed groups.
+
+The [release profile for a window without numbers](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/aggregation/sources/setWindowFields/percentile.js#L26-L62)
+requires an array of nulls. Score the
+[general empty-window rule](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/setWindowFields/)
+requiring scalar null independently, on an empty frame and a frame
+containing only strings. The [rank cases](mongo80/quantile_ranks.py)
+also require the monitored driver to return the complete ordered
+rows across batches of two.
 
 ### Window functions
 

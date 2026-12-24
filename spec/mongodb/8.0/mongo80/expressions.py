@@ -132,8 +132,8 @@ def value(expr, row, rules, scope=None):
     if name in reductions.REDUCTIONS:
         return reductions.expression(name, arg, evaluate)
     if name in quantiles.OPS:
-        ps = quantiles.probabilities(name, arg)
-        return quantiles.calculate(name, ps, evaluate(arg["input"]))
+        ps = quantiles.probabilities(name, arg, rules, scope)
+        return quantiles.calculate(name, ps, evaluate(arg["input"]), rules=rules)
     if name in bitwise.OPERATIONS:
         return bitwise.calculate(name, arg, evaluate, rules)
     if name in selections.ENDS | selections.SLICES | selections.EXTREMA:

@@ -119,8 +119,8 @@ def compute(rows, pos, keys, spec, sort, rules, scope):
         require(result is not MISSING, "shift of a present field")
         return result
     members = frame(rows, pos, window, sort, rules)
-    if not members:
-        require(op not in SELECTIONS | quantiles.OPS, "empty selection window outside this domain")
+    if not members and op not in quantiles.OPS:
+        require(op not in SELECTIONS, "empty selection window outside this domain")
         rules.add("window.empty")
         if op in ("$count", "$sum"):
             return 0

@@ -224,6 +224,13 @@
       "related": [
         "upstream.primary"
       ]
+    },
+    "quantile.window_null": {
+      "kind": "release",
+      "reason": "The general empty-window table prescribes scalar null for incompatible inputs and empty frames. The release window tests prescribe one null for each requested percentile. Score the general result independently on both types of frame.",
+      "related": [
+        "quantile.empty_window"
+      ]
     }
   },
   "decisions": {

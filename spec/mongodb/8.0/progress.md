@@ -9255,6 +9255,20 @@ and 318 required C event witnesses across 320 operator roles.
 This recount leaves the published audit intact. All 2,351 offline
 tests and 789 MongoDB 8.0.38 regression steps passed.
 
+**Discrete percentiles and median inputs**
+(`50c602788b15f300`, 6,373 histories, 3,486 rules, 2,007 documents).
+Check discrete ranks, constant probability lists, scalar and nested
+inputs, small mixed groups, special numbers, rolling frames, syntax
+and selected diagnostics. Preserve order and repeated probabilities
+across C cursor batches. Score the manual empty-window rule separately.
+
+Both manifest seeds agreed. All 2,358 offline tests passed.
+MongoDB 8.0.38 passed all 350 new steps, including 13 monitored
+C programs. Both frames returned arrays of nulls, failing the two
+independent predictions of scalar null. The original suite passed
+60 of 65 steps. All five upper-endpoint disagreements for negative
+or zero maxima remain, including the original C case.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -23,11 +23,9 @@ def fold(rows, accumulator, ordered, rules, scope, *, role="acc", group_key=None
     if name in selections.RANKED:
         return selections.ranked(name, arg, rows, rules, scope)
     if name in quantiles.OPS:
-        ps = quantiles.probabilities(name, arg)
+        ps = quantiles.probabilities(name, arg, rules, scope, window=role == "window")
         items = [value(arg["input"], row, rules, scope) for row in rows]
-        if role == "acc" and 1 in ps:
-            rules.add("quantile.maximum")
-        return quantiles.calculate(name, ps, items, approximate=role == "acc")
+        return quantiles.calculate(name, ps, items, approximate=role == "acc", rules=rules, window=role == "window")
     if name in selections.SLICES | selections.EXTREMA:
         fields(arg, ["input", "n"])
         n = nat(arg["n"])
