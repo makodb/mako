@@ -9037,6 +9037,20 @@ published integer and slot-based error codes under test. The release
 does not directly assert the negative overflow or signed decimal
 infinity outputs. Their rules identify the extrapolations.
 
+**Field paths through arrays** (`07cd1d60c35fce10`, 6,008
+histories, 3,356 rules and 1,939 documents). Separate the branches
+of a query path from expression traversal. Exercise every numeric
+field and array combination through depth four, position and field
+ambiguity, null versus missing, patterns, indexed nested arrays and
+very large numeric field names. Verify matching identifiers through
+find, aggregation and C cursors. Preserve stored document shapes.
+
+Both hash seeds agreed and 2,267 offline tests passed. MongoDB 8.0.38
+passed all 227 steps in the 14 path histories. The reads, array
+expressions, patterns and projection selections passed all 847 steps
+in 78 histories. Two independent public pattern predictions still
+disagree with the release.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

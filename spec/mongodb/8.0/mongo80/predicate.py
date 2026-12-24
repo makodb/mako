@@ -2,6 +2,7 @@
 
 from . import bitwise, bson_types, numeric_order, patterns
 from .bson_types import NUMBERS
+from .paths import Matches, match_paths
 from .terms import BsonLimit, DBPointer, Decimal128, Long, Regex, Symbol, Undefined, require
 LOGIC = ("$and", "$or", "$nor")
 
@@ -21,7 +22,7 @@ def equals(a, b):
 
 
 def path_values(value, parts):
-    """A path yields zero or more values. A present empty array is a value."""
+    """Distinct values have their own leaf handling, separate from query matching."""
     if not parts:
         return [value]
     head, tail = parts[0], parts[1:]
@@ -36,6 +37,8 @@ def path_values(value, parts):
 
 
 def members(values):
+    if type(values) is Matches:
+        return values.members
     return [item for v in values for item in (v if type(v) is list else [v])]
 
 
@@ -54,10 +57,9 @@ def validate(value):
 
 
 def equal_candidate(values, arg):
-    if not values:
-        return arg is None
-    return any(equals(v, arg) or (type(v) is list and any(equals(x, arg) for x in v))
-               for v in values)
+    if arg is None and (values.missing if type(values) is Matches else not values):
+        return True
+    return any(equals(v, arg) for v in values) or any(equals(v, arg) for v in members(values))
 
 
 def operator(name, arg, rules, options):
@@ -110,6 +112,11 @@ def operator(name, arg, rules, options):
                               ("number" in aliases and type(v) in (*NUMBERS, Decimal128))
                               for v in vs + members(vs))
     if name == "$not":
+        if type(arg) is Regex:
+            rules.add("query.logic")
+            rules.add("paths.regex_not")
+            matches = patterns.query(arg, "", rules)
+            return lambda vs: not any(matches(v) for v in members(vs))
         require(type(arg) is dict and arg and all(k.startswith("$") for k in arg),
                 "operator expression required")
         rules.add("query.logic")
@@ -120,6 +127,16 @@ def operator(name, arg, rules, options):
         rules.add("query.size")
         return lambda vs: any(type(v) is list and len(v) == arg for v in vs)
     if name == "$all":
+        if type(arg) is list and arg and all(type(item) is Regex for item in arg):
+            rules.add("query.all")
+            rules.add("paths.regex_all")
+            tests = [patterns.query(item, "", rules) for item in arg]
+            return lambda vs: all(any(test(v) for v in members(vs)) for test in tests)
+        if type(arg) is list and arg and all(type(item) is dict and set(item) == {"$elemMatch"} for item in arg):
+            rules.add("query.all")
+            rules.add("paths.all_elements")
+            tests = [condition(item, rules) for item in arg]
+            return lambda vs: all(test(vs) for test in tests)
         require(type(arg) is list and all(type(v) in (str, int, bool) for v in arg),
                 "expected operand list")
         rules.add("query.all")
@@ -129,13 +146,23 @@ def operator(name, arg, rules, options):
         rules.add("query.element")
         if all(k.startswith("$") and k not in LOGIC for k in arg):
             inner = condition(arg, rules)
-            return lambda vs: any(inner([v]) for seq in vs if type(seq) is list for v in seq)
+            return lambda vs: any(inner(Matches.element(v)) for seq in vs if type(seq) is list for v in seq)
         inner_rules = set()
         inner = predicate(arg, inner_rules)
         require("script.where" not in inner_rules, "top-level script predicate")
         rules.update(inner_rules)
-        return lambda vs: any(inner(v) for seq in vs if type(seq) is list
-                              for v in seq if type(v) is dict)
+        def elements(vs):
+            for seq in vs:
+                if type(seq) is not list:
+                    continue
+                for member in seq:
+                    if type(member) is list:
+                        member = {str(i): item for i, item in enumerate(member)}
+                    if type(member) is dict and inner(member):
+                        return True
+            return False
+
+        return elements
     if name == "$mod":
         require(type(arg) is list and len(arg) == 2 and all(type(v) is int for v in arg)
                 and arg[0] > 0, "positive integral divisor required")
@@ -182,7 +209,7 @@ def clause(key, value, rules):
     if len(parts) > 1:
         rules.add("query.path")
     test = condition(value, rules)
-    return lambda row: test(path_values(row, parts))
+    return lambda row: test(match_paths(row, parts))
 
 
 def predicate(query, rules):

@@ -24,6 +24,7 @@ def options(opts):
 
 
 def unwind(rows, arg, rules):
+    from .paths import extract
     options = {"path": arg} if type(arg) is str else arg
     fields(options, ["path"], ["preserveNullAndEmptyArrays", "includeArrayIndex"])
     key = options["path"]
@@ -40,7 +41,7 @@ def unwind(rows, arg, rules):
         rules.add("unwind.index")
     result = []
     for row in rows:
-        field = path(row, parts)
+        field = extract(row, parts, MISSING, traverse=False)
         array = type(field) is list
         if field is MISSING or field is None or array and not field:
             if not preserve:

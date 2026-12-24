@@ -4,6 +4,7 @@ from enum import Enum
 
 from . import bitwise, numeric, object_expressions as objects, reductions, selections, set_expressions as sets
 from . import calendar, conversions, date_forms, date_math, patterns, text_transform, text_units
+from .paths import extract
 from .predicate import equals
 from . import angles, quantiles
 from .query import fields, simple
@@ -27,14 +28,7 @@ class ExpressionFailure(ValueError):
 
 
 def path(current, parts):
-    for part in parts:
-        simple(part)
-        require(type(current) is not list, "field paths through arrays")
-        if type(current) is not dict or part not in current:
-            return MISSING
-        current = current[part]
-    require(type(current) is not Bag, "downstream use of unordered arrays")
-    return current
+    return extract(current, [simple(part) for part in parts], MISSING)
 
 
 def user_name(name):

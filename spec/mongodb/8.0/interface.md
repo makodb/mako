@@ -4479,15 +4479,42 @@ See [numeric comparisons](#numeric-comparisons) for ordering and equivalence.
 ## State transitions
 
 For the closed [query language](mongo80/query.py), ordinary field
-restrictions are conjoined. The [selector](mongo80/predicate.py) resolves
-each dotted path to a list of candidates. An absent path has no candidates.
-A present empty array is one candidate. Null equality includes absent
-paths. Comparisons apply BSON type bracketing with numeric equivalence.
+restrictions are conjoined. The [selector](mongo80/predicate.py) keeps
+terminal values, eligible array members and missing branches separate.
+Comparisons apply BSON type bracketing with numeric equivalence.
 Whole-document equality respects field order. Multiple bounds can match
 different array elements unless an element predicate binds them together.
 Query patterns include BSON regex objects, `$regex` with a string or
 pattern, and `$in` with a list of patterns. Each uses the bounded
 language below.
+
+For a [dotted selector](mongo80/paths.py), traverse each document
+member of an intervening array. A document with a missing field
+supplies a missing branch even if a sibling has the field. Null
+equality and membership include such a branch. An empty intermediate
+array and a skipped scalar member supply no branch. This distinction
+is tested with a [natural scan and a named index](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/query/dotted_path_in_null.js#L1-L19).
+Existence requires a present terminal value, which can be an empty
+array. Test ordinary terminal arrays as a whole and inspect their
+immediate elements for scalar matches.
+
+A numeric field name can also select a zero-based array position.
+Keep both interpretations when both apply. Keep an array selected
+by position intact. Use an explicit element predicate to inspect
+members of that array. The [release cases](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/match_numeric_components.js#L7-L109)
+exercise one and two numeric components over 31 shapes. The
+[histories](mongo80/path_cases.py) also check nested element matches,
+negated patterns and numeric field names exceeding signed int64.
+
+For an [aggregation field expression](https://www.mongodb.com/docs/v8.0/core/field-paths/),
+map the remainder of a path over document members and collect results
+in order. Omit missing branches, retain nulls and preserve each nested
+array. Numeric components name fields, so reading `$$xs.1` from a
+variable containing three scalar items yields an empty array. A missing
+path outside an array remains missing. Check paths relative to the root
+and to the input row. Mutation through an intervening array remains
+separate from expression evaluation.
+
 A multi-row ordered result needs an explicit sort with a unique final key.
 A query window takes a suffix after skipping, then a bounded prefix, then
 projects fields. Zero find limit means unbounded. Aggregation uses

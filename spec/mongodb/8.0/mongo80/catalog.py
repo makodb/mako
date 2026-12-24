@@ -157,7 +157,14 @@ class Catalog:
             key = definition["key"]
             require(type(key) is dict and len(key) == 1, "one key per index")
             path, direction = next(iter(key.items()))
-            simple(path)
+            if type(path) is str and "." in path:
+                require(set(definition) == {"name", "key"} and not mode and type(direction) is int,
+                        "ordinary non-unique dotted index")
+                for part in path.split("."):
+                    simple(part)
+                rules.add("paths.index")
+            else:
+                simple(path)
             if direction in ("2d", "2dsphere"):
                 require(len(definitions) == 1 and not mode, "one simple geospatial index")
                 if error := geo.definition(definition, data.values(), rules):
