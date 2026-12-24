@@ -12,6 +12,7 @@ PROGRAMS = (
     ("ok",), ("unknown", "ok"), ("unknown", "unknown", "ok"),
     ("transient", "ok"), ("transient", "unknown", "ok"),
     ("unknown", "transient", "ok"), ("denied",), ("expired",), ("unknown", "expired"),
+    ("nested",), ("unknown", "nested"), ("transient", "nested"),
 )
 TRANSIENT = "TransientTransactionError"
 UNCERTAIN = "UnknownTransactionCommitResult"
@@ -27,6 +28,8 @@ def commit_reply(outcome):
                 "errmsg": "retry transaction", "errorLabels": [TRANSIENT]}
     if outcome == "expired":
         return {"ok": 0.0, "code": 50, "codeName": "MaxTimeMSExpired", "errmsg": "expired"}
+    if outcome == "nested":
+        return {"ok": 1.0, "writeConcernError": {"code": 50, "codeName": "MaxTimeMSExpired", "errmsg": "expired"}}
     require(outcome == "denied", "unknown error program")
     return {"ok": 0.0, "code": 13, "codeName": "Unauthorized", "errmsg": "denied"}
 
@@ -51,6 +54,8 @@ class Case:
             result.append("client.commit_restart")
         if self.commits[-1] != "ok":
             result.append("client.commit_terminal")
+        if self.commits[-1] == "nested":
+            result.append("client.commit_nested")
         return tuple(result)
 
     def hello(self):
@@ -79,7 +84,12 @@ class Case:
         success = previous == "ok"
         result = {"events": events, "success": success, "attempts": attempts,
                   "sessionMatches": True, "reply": ok()}
-        if not success:
+        if previous == "nested":
+            detail = replies[-1]["writeConcernError"]
+            result["reply"] = Contains({"ok": Number(1), "writeConcernError": detail, "errorLabels": [UNCERTAIN]},
+                                       ("code", "codeName", "errmsg", "writeErrors"))
+            result["error"] = Contains({"code": detail["code"], "message": Kind.NONEMPTY})
+        elif not success:
             final = replies[-1]
             fields = {"ok": Number(0), "code": final["code"], "codeName": final["codeName"],
                       "errmsg": final["errmsg"]}

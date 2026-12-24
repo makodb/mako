@@ -98,6 +98,7 @@ TOPICS = (
     ("Repeated time zone", "date.double_zone"),
     ("Three-digit calendar year", "date.layout_error"),
     ("Empty search at a code point boundary", "text.search_empty"),
+    ("Empty replacement between Unicode characters", "text.replace_unicode client.replace_unicode"),
     ("Backup timeout type", "backup.field_type backup.syntax_type client.backup_type"),
     ("Prepared transaction and backup deadline", "backup.wait"),
     ("Hashed key selection", "chunk.clear_hashed"),

@@ -122,6 +122,31 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "drain.retained": {
+      "kind": "release",
+      "reason": "The manual keeps the donor draining whenever balancing is off. The 8.0.38 test explicitly stops the balancer, force-migrates the last jumbo chunk and waits for removal. Check the contrary membership prediction independently on the final listing before restarting balancing.",
+      "related": [
+        "drain.gone",
+        "drain.finish",
+        "owners.wait_balancer"
+      ]
+    },
+    "text.replace_octets": {
+      "kind": "interpretation",
+      "reason": "The release examples count empty boundaries on ASCII only. The manual describes an exact match in code points. Preserve the extension to every UTF-8 byte boundary as an independent prediction for the numeric projection.",
+      "related": [
+        "text.replace_unicode",
+        "text.replace_empty"
+      ]
+    },
+    "client.replace_octets": {
+      "kind": "interpretation",
+      "reason": "Check the C cursor independently under the byte interpretation of the empty ASCII example. The event and stored input rows are fixed in both interpretations.",
+      "related": [
+        "client.replace_unicode",
+        "text.replace_octets"
+      ]
+    },
     "convert.listed_formats": {
       "kind": "release",
       "reason": "The 8.0 manual lists five format names. The 8.0.38 release cases additionally give exact output for auto on subtype 0 and 4. Keep rejection under the exhaustive-list reading as a separate check.",

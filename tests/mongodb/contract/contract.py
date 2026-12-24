@@ -22,7 +22,7 @@ from mongo80.histories import histories, storage_histories
 from mongo80 import bit_cases, date_cases, placement_cases, projection_cases, range_cases, routing
 from mongo80 import client_errors, client_lifetime, database_api, refinement
 from mongo80 import dedicated, dedicated_auto, dedicated_load, dedicated_ranges, dedicated_writes
-from mongo80 import jumbo, metadata_indexes, redistribution
+from mongo80 import drain_last, jumbo, metadata_indexes, redistribution
 from mongo80 import commit_counts, pin_statements, pinning, routed_txn, routing_admin
 from mongo80 import schema_cases
 from mongo80 import fulltext_cases
@@ -624,7 +624,8 @@ def cluster_maintenance():
             *shard_admission.histories()[1:],
             migration_fields.destination(), api_exclusions.cluster(), result_cases.occupied(),
             command_aliases.remove(),
-            owners.drain(), owners.drain(paused=True), *dedicated.histories(), *dedicated.recovery(),
+            owners.drain(), owners.drain(paused=True), *drain_last.histories(),
+            *dedicated.histories(), *dedicated.recovery(),
             *dedicated_load.histories(), *dedicated_load.recovery(),
             *dedicated_ranges.histories(), *dedicated_ranges.recovery(),
             *dedicated_auto.histories(), *dedicated_auto.recovery(), partition_distribution.waiting(),
@@ -638,7 +639,7 @@ def cluster_maintenance():
 def paired_schedules(layer):
     """Regenerate the permitted schedules once independently of the submitted plans."""
     if layer == "wire":
-        return (*owners.histories(), owners.recovery(), *dedicated.histories(), *dedicated.recovery(),
+        return (*owners.histories(), *drain_last.histories(), owners.recovery(), *dedicated.histories(), *dedicated.recovery(),
                 concern_options.primary(pair=True), collection_move.move(cancel=True, admission=True),
                 *routed_concerns.histories(), default_admission.shards(), *backup_barriers.paired(),
                 api_exclusions.cluster(), api_exclusions.primary(), *result_cases.paired(),
@@ -1387,7 +1388,8 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError(f"invalid routed stream restart in {plan.name}")
         if any(isinstance(s, owners.PausedDrain) for s in plan.steps):
             from mongo80.terms import same_pattern
-            if layer != "wire" or not same_pattern(plan, owners.drain(paused=True)):
+            original = drain_last.last_chunk(False) if plan.name == drain_last.ORDINARY else owners.drain(paused=True)
+            if layer != "wire" or not same_pattern(plan, original):
                 raise ValueError("invalid two-shard paused removal")
         if (plan.profile == search_service.PROFILE or plan.name.startswith("search_peer_")
                 or any(isinstance(s, (search_service.Exchange, operator_trials.SearchCall)) for s in plan.steps)):
@@ -1814,6 +1816,9 @@ def validate(plans, rules, layer="wire"):
                                             or partition_pause.ROUND in step.rules and step in (
                                                 s for i in (0, 1) for s in partition_pause.observed(i) if s.pending)
                                             or step == jumbo.observe(True, wait=True)
+                                            or plan.name == drain_last.JUMBO and step in (
+                                                jumbo.observe(True, wait=True, owner=owners.SHARD),
+                                                drain_last.completion())
                                             or "stream.await" in step.rules
                                             and (plan.name.startswith((routed_restart.PREFIX, stream_sharding.PREFIX))
                                                  or plan in shard_streams.paired())
@@ -2459,6 +2464,8 @@ def _suites():
     plans.extend(wildcard_wire)
     owners_wire = owners.histories()
     plans.extend(owners_wire)
+    final_chunks = drain_last.histories()
+    plans.extend(final_chunks)
     default_endpoints = [default_admission.standalone(), default_admission.shards(), default_admission.refresh()]
     plans.extend(default_endpoints)
     plans.extend(concern_options_wire)
@@ -3313,7 +3320,8 @@ def _suites():
             index_outage.SUITE: [owners.bootstrap(), *index_losses, *index_rejoins],
             "partition-atomic": [routed_atomic, atomic_owner],
             "partition-results": [distributed_reads, reduce_client, reads_restart],
-            "owner-changes": [owners.transfer(), owners.drain(), owners.drain(paused=True), owners_clients[-1]],
+            "owner-changes": [owners.transfer(), owners.drain(), owners.drain(paused=True),
+                              *final_chunks, owners_clients[-1]],
             "exhaust": [*exhaust_wire, *exhaust_clients],
             "boundaries": [*boundaries_wire],
             "descriptions": [*descriptions_wire, *descriptions_clients],

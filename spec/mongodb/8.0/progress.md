@@ -10069,6 +10069,29 @@ Reconciliation confirmed 413/413 steps for `sync-chaining`, 63/63
 for `routed-lag`, 163/163 for `retry-timeouts` and 50/50 for
 `reshard-recovery`.
 
+**Empty Unicode matches, last-chunk removal and nested commit deadlines**
+
+Both builds reproduced `0e943057532093de` with 9,511 histories,
+3,883 rules and 2,122 source documents. All 2,594 offline tests passed.
+The C driver passed all 48 calls and all peer exchanges in 12 commit
+programs. Each nested deadline stopped further retries, including after
+a commit retry and after a transaction restart.
+
+MongoDB passed 142/144 string steps. Both paths disagreed with the
+code-point prediction for an empty replacement search. Both matched
+the independent byte-count and offset prediction on every input.
+Stored text was unchanged. Of ten independent string checks, two
+matched. No intermediate replacement text crossed the wire.
+
+MongoDB passed 224/226 owner-change steps. With the balancer off, the
+initially empty donor and the manually evacuated small donor both
+reported completion. The two manual checks still fail. Every diagnostic
+postcondition passed, including the final data read. The forced jumbo
+migration matched the 8.0.38 removal test. The contrary membership
+requirement from the manual failed on that listing. The jumbo regression
+suite passed 297/297 primary steps, with three independent differences.
+No MongoDB step or private C call lacked a verdict.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

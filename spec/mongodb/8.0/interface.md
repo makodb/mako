@@ -223,6 +223,39 @@ and exactly the config shard still listed. Only an ongoing response
 with zero counts permits another poll within the 30 second test
 window. Do not reuse the removed data directory for readmission.
 
+#### Evacuating the final interval
+
+The [two populated donors](mongo80/drain_last.py) start with three
+intervals. Move the empty middle interval to east and populate only
+that interval. Before draining, check its UUID, owner and boundaries.
+The database primary remains on config. Check every row through the
+router and on each physical member before and after manual migration.
+Use synchronous deletion and require an empty donor after the move.
+
+* For a single small record, start draining with the balancer already
+  stopped. Require exactly one remaining chunk with no jumbo flag and
+  no database or unsharded collection on east. Move it back to config.
+  Apply the same disabled-balancer rule as for an initially empty donor.
+  A premature removal still fails the check. Only the exact completed
+  reply for east permits checking the resulting one-shard membership
+  and the subsequent ShardNotFound error after balancing restarts.
+* For the [8.0.38 jumbo case](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/sharding/shard_drain_chunk_size_behavior.js#L59-L121),
+  place sixteen 256 KiB payloads under one key with a 1 MiB range
+  setting. Enable balancing, start draining and wait for the donor's
+  jumbo marker. Stop balancing and check both mode and round status.
+  Require one remaining chunk and one jumbo chunk. Use
+  `forceJumbo: true` to move the interval without an intervening
+  flag-clear command. The release test waits for [completed removal](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/sharding/libs/remove_shard_util.js#L17-L46)
+  while balancing remains off. Allow only zero remaining work while
+  polling. Check the balancer again, then require just the config
+  shard in the listing. Independently score the [manual's rule](https://www.mongodb.com/docs/v8.0/reference/command/removeShard/)
+  that east remains registered and draining until balancing resumes.
+  No host bindings from the primary predicate enter that comparison.
+
+After either sequence, verify the primary assignment, all three
+intervals and the full routed result. Neither case relies on an
+in-progress balancing round completing after `balancerStop`.
+
 ### Conversion to a dedicated config server
 
 The [conversion schedules](mongo80/dedicated.py) start with both
@@ -4508,7 +4541,11 @@ the checks. They establish no durability or server error generation.
   original options. Test both orders of transient and unknown results.
 * Propagate an authorization error without retry. Even with an
   unknown result label, propagate `MaxTimeMSExpired` without retry,
-  including on the second commit.
+  including on the second commit. Exercise the [nested code 50](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-client-session.c#L937-L962)
+  on the first commit, after retrying commit alone and after restarting
+  the transaction. Require a false return, C error code 50, the intact
+  nested error under `ok: 1` and an unknown commit result label. The
+  next exchange must end the session.
 * Check the public return, command-started events, OP_MSG fields and
   exact insert sequence. Bind one session UUID at the first wire
   request and another through the session API. Require equality and
@@ -5915,8 +5952,20 @@ strength-one collation. The [release examples](https://github.com/mongodb/mongo/
 also specify empty searches. Replace the first empty match by
 prepending the replacement. For all matches on an ASCII input,
 insert one copy before each character and one at the end. Do not
-scan the newly inserted text. The behavior of `$replaceAll` with an
-empty search string and a multibyte input remains open.
+scan the newly inserted text.
+
+The release examples leave the multibyte empty search unspecified.
+For `$replaceAll` infer one boundary per code point plus the end from
+the manual's [matching rule](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/replaceAll/#-replaceall-and-unicode-normalization).
+Independently score the reading that uses UTF-8 byte boundaries.
+Use input with a unique final ASCII marker. For an input of `b` bytes
+and `n` code points, inserting a replacement of `r` bytes predicts
+`b + (n + 1) * r` bytes and a marker at offset `b - 1 + n * r`.
+The other reading substitutes `b` for `n`. Check both byte lengths
+(`$strLenBytes` and `$binarySize`) and the marker's `$indexOfBytes`
+on the wire and through the C cursor. Only numbers leave the pipeline.
+The original strings, including a combining mark and embedded zeros,
+must survive the final readback under either result.
 
 Require exactly three named arguments. A reference to an absent
 field supplies an expression, including in the replacement position.

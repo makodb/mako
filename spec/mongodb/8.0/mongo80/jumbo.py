@@ -20,18 +20,19 @@ def data():
             for i in range(16)]
 
 
-def flag(marked):
+def flag(marked, owner=routing.SHARD):
+    require(owner in (routing.SHARD, owners.SHARD), "known interval owner")
     row = {"min": ranges.point(KEY), "max": ranges.point(KEY + 1),
-           "shard": routing.SHARD, "jumbo": True if marked else IfPresent(False)}
+           "shard": owner, "jumbo": True if marked else IfPresent(False)}
     return placement.cursor([row], "config.chunks")
 
 
-def observe(marked, *, wait=False):
+def observe(marked, *, wait=False, owner=routing.SHARD):
     require(type(marked) is bool and (marked or not wait), "wait only for the balancer to set the label")
     query = {"find": "chunks", "filter": {"uuid": UUID, "min.code": KEY},
              "projection": {"_id": 0, "min": 1, "max": 1, "shard": 1, "jumbo": 1}, "$db": "config"}
     rule = WAIT if wait else "jumbo.observe"
-    return Step((*routing.WIRE, rule), query, flag(marked), pending=flag(False) if wait else None)
+    return Step((*routing.WIRE, rule), query, flag(marked, owner), pending=flag(False, owner) if wait else None)
 
 
 def reopen(ns, marked):

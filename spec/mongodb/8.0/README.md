@@ -967,8 +967,10 @@ closes the socket before replying. Retries are disabled.
 
 Use `driver-model --offline --suite commit` for the [session-capable
 peer](interface.md#commit-results-from-a-synthetic-peer). These cases
-exercise retry decisions when the peer returns a commit error. They
-need no database deployment.
+exercise retry decisions when the peer returns a commit error. Run
+`--case commit_nested`, `--case commit_unknown_nested` or
+`--case commit_transient_nested` to isolate the three nested command
+deadlines. These programs need no database deployment.
 
 After the driver build, run the [batch model](interface.md#c-driver-batch-splitting)
 against a private synthetic endpoint. The focused command exercises
@@ -1776,7 +1778,10 @@ startup using reciprocal `--makoShard` and `--makoConfig` options.
 Use these test clusters only on a trusted host. They have no
 authentication or TLS. A command cannot select a new network endpoint.
 Run `owners` for placement and `owner-changes` for empty primary moves
-and shard draining. Use `dedicated-config` to [convert and restore a config shard](interface.md#conversion-to-a-dedicated-config-server)
+and shard draining. The [populated donors](interface.md#evacuating-the-final-interval)
+run as `--case owners_last_ordinary` and `--case owners_last_jumbo`.
+Each requires a separate two-shard deployment.
+Use `dedicated-config` to [convert and restore a config shard](interface.md#conversion-to-a-dedicated-config-server)
 with another shard holding the application data. Durable runs also
 interrupt the drain and reopen the dedicated deployment.
 Use `dedicated-load` to [drain a populated config shard](interface.md#draining-unsharded-collections-from-config).

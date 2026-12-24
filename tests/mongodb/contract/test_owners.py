@@ -77,7 +77,7 @@ class OwnerTests(unittest.TestCase):
 
     def test_primary_changes_are_serial_and_empty_shard_removal_stays_isolated(self):
         groups = list(run.deployments(run.selected("owner-changes", None)))
-        self.assertEqual(len(groups), 4)
+        self.assertEqual(len(groups), 6)
         for profile, (setup, plan) in groups:
             self.assertEqual((profile, setup), (replica.SHARDS, owners.bootstrap()))
             if "movePrimary" in [s.command for s in plan.steps]:

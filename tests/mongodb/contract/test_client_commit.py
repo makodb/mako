@@ -3,7 +3,7 @@ import unittest
 import contract
 import driver_model
 from mongo80 import client_commit as commit
-from mongo80.terms import Binary, Long, Unsupported, Violation
+from mongo80.terms import Binary, Long, Unsupported, Violation, check
 import wire
 
 
@@ -36,8 +36,28 @@ class CommitPeerTests(unittest.TestCase):
             callback, = (s for s in plan.steps if s.request["api"] == commit.API)
             self.assertEqual(callback.expect.fields["attempts"], number)
             self.assertEqual(callback.expect.fields["success"], previous == "ok")
-            if previous == "expired":
+            if previous in ("expired", "nested"):
                 self.assertEqual(callback.expect.fields["reply"].fields["errorLabels"], [commit.UNCERTAIN])
+
+    def test_nested_command_deadline_is_terminal_even_after_a_retry(self):
+        for outcomes, attempts in ((("nested",), 1), (("unknown", "nested"), 1), (("transient", "nested"), 2)):
+            plan, script = commit.Case(outcomes).compile()
+            call, = (s for s in plan.steps if s.request["api"] == commit.API)
+            self.assertIn("client.commit_nested", call.rules)
+            self.assertFalse(call.expect.fields["success"])
+            self.assertEqual(call.expect.fields["attempts"], attempts)
+            self.assertEqual([s["name"] for s, _ in script[-2:]], ["commitTransaction", "endSessions"])
+            self.assertEqual(sum(s["name"] == "commitTransaction" for s, _ in script), len(outcomes))
+            reply = {**script[-2][1], "errorLabels": [commit.UNCERTAIN]}
+            check(call.expect.fields["reply"], reply, {})
+            check(call.expect.fields["error"], {"code": 50, "message": "expired"}, {})
+            for bad in (script[-2][1], {**reply, "code": 50}, {**reply, "errorLabels": []},
+                        {**reply, "writeConcernError": {"code": 64, "errmsg": "timeout"}},
+                        {**commit.commit_reply("expired"), "errorLabels": [commit.UNCERTAIN]}):
+                with self.assertRaises(Violation):
+                    check(call.expect.fields["reply"], bad, {})
+            with self.assertRaises(Unsupported):
+                commit.Case(outcomes + ("ok",))
 
     def test_wire_identity_and_exact_sequence(self):
         case = commit.Case(("unknown", "ok"))

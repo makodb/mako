@@ -367,6 +367,8 @@ def exchange(connection, number, step, env, *, workload=None, moving=None, check
                                        f"(state={value['state']}, deletions={pending}, nonempty={occupied})")
                 if "transfer.active" in step.rules:
                     raise TimeoutError("no live collection move on the private router within 30 seconds")
+                if "drain.finish" in step.rules:
+                    raise TimeoutError("empty donor remained registered after the forced migration for 30 seconds")
                 if "reshape.observe" in step.rules:
                     raise TimeoutError("no private resharding operation visible within 30 seconds")
                 if "reshape.local" in step.rules:

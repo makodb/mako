@@ -80,10 +80,9 @@ def replace(op, arg, evaluate, rules):
         rules.add("text.replace_null")
         return None
     if not pattern:
-        rules.add("text.replace_empty")
+        rules.add("text.replace_unicode" if op == "$replaceAll" and not text.isascii() else "text.replace_empty")
         if op == "$replaceOne" or not text:
             return replacement + text
-        require(text.isascii(), "one-byte characters for all empty-pattern boundaries")
         return replacement + replacement.join(text) + replacement
     rules.add("text.literal_replace")
     return text.replace(pattern, replacement, 1 if op == "$replaceOne" else -1)

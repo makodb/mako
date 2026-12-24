@@ -253,6 +253,11 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
         # read. Its socket and member identity belong to the primary.
         return index == len(plan.steps) - 1 and sync_observation(plan, index)
     step = plan.steps[index - 1]
+    if plan.name in ("aggregate-replacement_unicode", "driver-replacement_unicode"):
+        from mongo80 import text_transform_cases as cases
+        original = (next(stable_client.ordinary([cases.boundary_client()]))
+                    if type(plan) is ClientHistory else cases.boundary_raw())
+        return index == 2 and step.command == "aggregate" and same_pattern(plan, original)
     if (index == len(plan.steps) - 1 and plan.steps[-1].command == "find"
             and plan.name.removeprefix("driver-").startswith("constraint_")):
         # The sole independent read neither consumes reply bindings nor
@@ -313,6 +318,9 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
         return (plan.name == "failpoint_delay" and not step.dropped
                 and any(same_pattern(p, plan) for p in fail_points.histories() if p.name == plan.name))
     if "owners.wait_balancer" in step.rules:
+        from mongo80 import drain_last
+        if plan.name == drain_last.ORDINARY:
+            return same_pattern(plan, drain_last.last_chunk(False))
         return same_pattern(plan, owners.drain(paused=True))
     if plan.name.startswith(("mode_", "output_mode_", "rmode_", "output_rmode_")):
         # All post-write reads use literal namespace and key selectors.

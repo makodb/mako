@@ -6,7 +6,7 @@ import unittest
 import run
 from mongo80 import aggregation, stable_client, text_cases, text_transform_cases
 from mongo80.expressions import ExpressionFailure, value
-from mongo80.terms import Long, Undefined, Unsupported
+from mongo80.terms import Long, Undefined, Violation, check
 
 
 def evaluate(name, args, **row):
@@ -39,8 +39,52 @@ class TextEdges(unittest.TestCase):
             args = {"input": value, "find": token, "replacement": sub}
             self.assertEqual(evaluate("replaceOne", args), first)
             self.assertEqual(evaluate("replaceAll", args), every)
-        with self.assertRaises(Unsupported):
-            evaluate("replaceAll", {"input": "🚀", "find": "", "replacement": "+"})
+        self.assertEqual(evaluate("replaceAll", {"input": "🚀", "find": "", "replacement": "+"}), "+🚀+")
+
+    def test_empty_multibyte_search_lengths_and_marker_are_separable(self):
+        rows, pipeline, by_byte = text_transform_cases.boundaries()
+        rules = set()
+        by_point = aggregation.pipeline(rows, pipeline, rules)
+        self.assertIn("text.replace_unicode", rules)
+        # ASCII and empty replacement are controls. Both lengths count bytes.
+        self.assertEqual([(row["length"], row["marker"]) for row in by_point],
+                         [(7, 5), (6, 4), (8, 6), (10, 7), (11, 8), (17, 15), (3, 2), (6, 4)])
+        self.assertEqual([(row["length"], row["marker"]) for row in by_byte],
+                         [(7, 5), (7, 5), (9, 7), (14, 11), (17, 14), (23, 21), (3, 2), (7, 5)])
+        for group in (by_point, by_byte):
+            for expected in group:
+                self.assertEqual(expected["length"], expected["size"])
+                self.assertTrue(all(type(v) is int for v in expected.values()))
+        self.assertEqual(evaluate("replaceAll", {"input": "e\u0301", "find": "", "replacement": "-"}),
+                         "-e-\u0301-")
+
+    def test_both_readbacks_are_independent_only_for_the_frozen_sequence(self):
+        raw = text_transform_cases.boundary_raw()
+        client = next(stable_client.ordinary([text_transform_cases.boundary_client()]))
+        for plan in (raw, client):
+            self.assertEqual([i for i in range(1, 4) if run.independent_tail(plan, i)], [2])
+            insert, step, final = plan.steps
+            tail = replace(final, request={**final.request, "other": 1})
+            self.assertFalse(run.independent_tail(replace(plan, steps=(insert, step, tail)), 2))
+            other = replace(step, review=replace(step.review, expect=step.expect))
+            self.assertFalse(run.independent_tail(replace(plan, steps=(insert, other, final)), 2))
+        wire, call = raw.steps[1], client.steps[1]
+        self.assertEqual(wire.review.rule, "text.replace_octets")
+        self.assertEqual(call.review.rule, "client.replace_octets")
+        cursor = wire.expect.fields["cursor"]
+        primary = cursor.fields["firstBatch"]
+        alternate = wire.review.expect.fields["cursor"].fields["firstBatch"]
+        self.assertEqual(call.expect.fields["rows"], primary)
+        self.assertEqual(call.review.expect.fields["rows"], alternate)
+        for rows, accept, reject in ((primary, wire.expect, wire.review.expect),
+                                     (alternate, wire.review.expect, wire.expect)):
+            reply = {"ok": 1, "cursor": {"id": Long(0), "ns": cursor.fields["ns"], "firstBatch": rows}}
+            check(accept, reply, {})
+            with self.assertRaises(Violation):
+                check(reject, reply, {})
+            bad = [{**rows[0], "marker": Long(rows[0]["marker"])}, *rows[1:]]
+            with self.assertRaises(Violation):
+                check(accept, {**reply, "cursor": {**reply["cursor"], "firstBatch": bad}}, {})
 
     def test_missing_key_is_different_from_a_supplied_missing_path(self):
         args = {"input": "a", "find": "a", "replacement": "r"}

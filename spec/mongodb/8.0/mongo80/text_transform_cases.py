@@ -1,10 +1,11 @@
 """Literal transformations in projections, writes and client cursors."""
 
+from dataclasses import replace
 from itertools import product
 
 from .aggregate_cases import published, run
 from .array_cases import project
-from .client import Client
+from .client import Client, ComparedCall
 from .collation_cases import base, french
 from .histories import read_all
 from .model import Model
@@ -76,7 +77,45 @@ def replacement_cases():
         yield "replacement_" + label, rows, pipeline
 
 
+def boundaries():
+    # A unique final ASCII marker makes its byte index observable. Never
+    # return intermediate text or rely on decoding bytes inside a character.
+    samples = (("abZ", "!"), ("éZ", "!"), ("e\u0301Z", "!"), ("中Z", "xy"), ("🚀Z", "é"),
+               ("é\0中🚀Z", "/"), ("éZ", ""), ("éZ", "\0"))
+    rows = [{"_id": n, "text": text, "value": replacement}
+            for n, (text, replacement) in enumerate(samples, 1)]
+    expr = {"$replaceAll": {"input": "$text", "find": "", "replacement": "$value"}}
+    pipeline = project(length={"$strLenBytes": expr}, size={"$binarySize": expr},
+                       marker={"$indexOfBytes": [expr, "Z"]})
+    by_byte = []
+    for row in rows:
+        length = len(row["text"].encode("utf-8"))
+        width = len(row["value"].encode("utf-8"))
+        size = length + (length + 1) * width
+        by_byte.append({"_id": row["_id"], "length": size, "size": size, "marker": length - 1 + length * width})
+    return rows, pipeline, by_byte
+
+
+def boundary_raw():
+    rows, pipeline, by_byte = boundaries()
+    return published(run("replacement_unicode", rows, [pipeline]), "text.replace_octets", by_byte)
+
+
+def boundary_client():
+    rows, pipeline, by_byte = boundaries()
+    c = Client("replacement_unicode")
+    c.insert(rows, many=True)
+    c.aggregate(pipeline)
+    call = c.calls[-1]
+    anchored = replace(call, rules=(*call.rules, "client.replace_unicode"))
+    alternate = replace(call.expect, fields={**call.expect.fields, "rows": by_byte})
+    c.calls[-1] = ComparedCall.alongside(anchored, "client.replace_octets", alternate)
+    c.find({}, sort={"_id": 1})
+    return c.finish()
+
+
 def histories():
+    yield boundary_raw()
     for name, rows, pipeline in replacement_cases():
         yield run(name, rows, [pipeline])
     yield run("case", ascii_words(), [case()])
@@ -126,6 +165,7 @@ def histories():
 
 
 def clients():
+    yield boundary_client()
     for name, rows, pipeline in replacement_cases():
         client = Client(name)
         client.insert(rows, many=True)
