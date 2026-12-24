@@ -1090,7 +1090,10 @@ The totals count distinct paths in each category, which may overlap.
 
 Run `--suite read-option-types` to exercise [all read option rows](interface.md#read-command-option-types)
 in `find`, `aggregate`, `count` and `distinct` on the wire and with
-monitored C database commands.
+monitored C database commands. Use `--suite write-option-types`
+for [all write option rows](interface.md#write-command-option-types)
+in `insert`, `update`, `delete`, `findAndModify` and `bulkWrite`.
+Each write attempt has its own readback.
 
 An example identifies the history, profile, rejection step and control
 step for a pair. No request values are copied into this report.

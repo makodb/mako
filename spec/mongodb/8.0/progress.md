@@ -10292,6 +10292,24 @@ decisions. The lookup rejects changes to counts, paths and control
 attribution. All 36 focused reporting, assertion and maintenance
 tests passed. Later revisions have separate validation.
 
+**Write command option types**
+(`fe444c3eb8c46fb5`, 10,012 histories, 3,963 rules and 2,132 source documents).
+
+The five write command tables contain 68 options. Check 63 typed
+fields in isolation and use successful writes with two different
+comment types for the rest. Both paths require an intermediate read
+before the control and a final state check. All 2,659 offline tests
+passed. The 136 live histories passed 670/680 steps with no missing
+observations. Two differences account for all ten failed positions.
+
+On both wire and C paths the delete with a binary limit succeeded,
+the first read showed one missing document and the valid delete
+affected zero. Both final reads passed. For bulkWrite both paths
+rejected the malformed namespace metadata. They also rejected the
+control with an empty field list (6371602 on the wire), and both final
+reads showed the insert was absent. Keep these controls distinct from
+the driver programs with actual encrypted fields.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

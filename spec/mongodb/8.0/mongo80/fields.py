@@ -211,6 +211,9 @@ def values(doc, path):
     items = doc[key] if array else [doc[key]]
     if key == "indexHints" and array and type(items) is dict:
         items = [items]
+    if array and type(items) is not list:
+        # A mistyped container has no nested fields to credit or reject.
+        return []
     if not tail:
         return items
     return [v for item in items for v in values(item, tail)]

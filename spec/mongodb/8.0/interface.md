@@ -8715,6 +8715,41 @@ Even an explicit local level must appear. The [command assembler](https://github
 skips the field on getMore. A malformed level on find fails locally
 before the driver sends an operation.
 
+### Write command option types
+
+The [single-option writes](mongo80/write_option_pairs.py) cover all
+68 listed options of [insert](https://www.mongodb.com/docs/v8.0/reference/command/insert/),
+[update](https://www.mongodb.com/docs/v8.0/reference/command/update/),
+[delete](https://www.mongodb.com/docs/v8.0/reference/command/delete/),
+[findAndModify](https://www.mongodb.com/docs/v8.0/reference/command/findAndModify/)
+and [bulkWrite](https://www.mongodb.com/docs/v8.0/reference/command/bulkWrite/).
+Use the [release statement types](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/ops/write_ops.idl#L254-L353)
+and [bulk namespace and operation definitions](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/commands/bulk_write.idl#L60-L224).
+The four [bulk field refinements](mongo80/fields.py) also apply.
+Use an empty encrypted field list for the namespace metadata control.
+It tests the [schema envelope](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/crypto/fle_field_schema.idl#L388-L400)
+on a plain insert. Encrypted writes have their own profiles.
+
+Seed two rows with different identifiers. For each of 63 constrained
+options replace only that field with binary of subtype zero. Keep
+statement keys in order. A mistyped array yields no child fields.
+Require a positive command error with a nonempty message, no cursor,
+no item errors and no concern error. Read both original documents in
+identifier order immediately after the error. Submit the valid request
+and check the new collection contents in the same order. For the five
+comment rows use a document and a string on disjoint identifiers and
+verify the effect of each successful operation.
+
+Check the affected count, the modified count where applicable and the
+exact returned image for the atomic write. Use a bound selector for
+`let`, a pipeline for statement constants and a positional update that
+changes only one array element for `arrayFilters`. For a bulk write
+check all six counters and the closed cursor. A successful item has
+index zero and an affected count of one. The `errorsOnly` control
+requires an empty batch. Run the same five steps on a separate
+collection with the monitored simple C database command. Check the
+outgoing field and bind the C error code to the server reply.
+
 ### Read command option types
 
 The [single-option histories](mongo80/option_pairs.py) cover all 49
