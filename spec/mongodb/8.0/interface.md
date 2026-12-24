@@ -5695,6 +5695,34 @@ Separately reject a row-dependent probability on the router. After
 the error require the same collection identity, four ranges and
 full member contents.
 
+### Operator rejection checks
+
+Each [case](mongo80/operator_trials.py) identifies a role, an operator
+and a constraint. Start with a known collection. Check a valid request
+using that operator and then change the relevant argument or context.
+For a command failure require `ok:0`, the specified code, a nonempty
+message and no successful cursor or item errors. Read the complete
+population again in identifier order. A rejected read cannot alter it.
+
+The [C command](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/doc/mongoc_database_command_simple.rst)
+uses another collection with the same population. Require exactly one
+command-started event per call. On command failure check a false
+return, the failed BSON reply, a nonempty error and the version-two
+server domain. Require the driver code to equal the reply code even
+where more than one release code is admissible. The audit counts a
+pair only after all four observations pass on both paths. A surrounding
+stage in the same invalid request gets no credit as the tested operator.
+
+[Window cases](mongo80/window_constraints.py) cover all 32 functions.
+The [release parser cases](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/aggregation/sources/setWindowFields/comprehensive_parse.js)
+distinguish an unordered document frame, a missing or compound range
+order, and a descending range order. With a rank operator, an explicit
+frame takes precedence over a missing order. Derivative, integral,
+smoothing, shift, interpolation, carry-forward and quantiles have
+separate frame or ordering constraints. The [selection tests](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/aggregation/sources/setWindowFields/n_accumulators.js)
+distinguish inner and outer ordering and give different admissible
+codes for missing, fractional, nonconstant and nonpositive counts.
+
 ### Window functions
 
 [`$setWindowFields`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/setWindowFields/)

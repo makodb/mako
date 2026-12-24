@@ -7,7 +7,7 @@ server results, literal payloads, command metadata or opaque driver values.
 from collections import Counter, defaultdict
 import re
 
-from mongo80 import shard_analysis
+from mongo80 import operator_trials, shard_analysis
 from mongo80.terms import Contains, IfPresent
 import matrix
 import sources
@@ -255,12 +255,73 @@ def collect(plans, citations, rules):
     return {role + " " + name: row for (role, name), row in sorted(by_role.items())}
 
 
+def constraint_evidence(samples, forms):
+    """Credit the named operand only after its full control, rejection and readback."""
+    pairs = defaultdict(dict)
+    for name, records in samples.items():
+        if [row[0] for row in records] != [1, 2, 3, 4]:
+            raise ValueError("operator constraint needs four consecutive positions")
+        (_, control, _), (_, failed, _) = records[1:3]
+        client = type(failed) is operator_trials.RejectedCall
+        if not client and type(failed) is not operator_trials.Rejection:
+            raise ValueError("missing operator rejection")
+        target = failed.subject
+        key = target.role, target.operator
+        if name != ("driver-" if client else "") + target.name or key not in forms:
+            raise ValueError("unknown operator constraint")
+        for item in (control, failed):
+            events = list(commands(item))
+            if (len(events) != 1 or events[0][2] in ("optionalC", "silent")
+                    or (events[0][2] == "requiredC") != client
+                    or key not in set(command(*events[0][:2]))):
+                raise ValueError("operator absent from the control or rejection")
+        verdicts = []
+        for _, item, _ in records:
+            expected = item.expect.fields["reply"] if client else item.expect
+            kind = matrix.outcome(expected)
+            if kind == "ok" and "writeErrors" in doc(expected):
+                kind = "itemErrors"
+            verdicts.append(kind)
+        if (verdicts[:2] != ["ok", "ok"] or verdicts[2] not in ("error", "itemErrors")
+                or verdicts[3] != "ok" or records[3][1].command != "find"):
+            raise ValueError("invalid operator rejection sequence")
+        pairs[target][client] = verdicts[2], all(verified for _, _, verified in records)
+
+    groups = defaultdict(Counter)
+    planned, partial = set(), set()
+    gaps = []
+    for target, pair in sorted(pairs.items(), key=lambda e: e[0].name):
+        if set(pair) != {True, False} or pair[True][0] != pair[False][0]:
+            raise ValueError("missing or inconsistent operator rejection pair")
+        key = target.role, target.operator
+        planned.add(key)
+        row = groups[target.role]
+        row["cases"] += 1
+        row["commandErrors" if pair[False][0] == "error" else "itemErrors"] += 1
+        raw, driver = pair[False][1], pair[True][1]
+        row["passedRaw"] += raw
+        row["passedC"] += driver
+        row["passedBoth"] += raw and driver
+        if not raw or not driver:
+            partial.add(key)
+            gaps.append({"history": target.name, "raw": raw, "driver": driver})
+    for role, symbol in planned:
+        groups[role]["forms"] += 1
+        groups[role]["complete"] += (role, symbol) not in partial
+    return {"roles": dict(sorted(groups.items())), "incomplete": gaps,
+            "withoutPair": [f"{r} {k}" for r, k in sorted(forms.keys() - planned)]}
+
+
 def audit(entries):
     """Score syntax at canonical public positions after reconciling every scheduled copy."""
     forms = sources_by_role()
     planned, passed = defaultdict(Counter), defaultdict(Counter)
     missed = {}
+    named = defaultdict(list)
     for step, verified, site in entries:
+        if (site["history"].removeprefix("driver-").startswith(operator_trials.PREFIX)
+                or isinstance(step, (operator_trials.Rejection, operator_trials.RejectedCall))):
+            named[site["history"]].append((site["step"], step, verified))
         for name, body, category in commands(step):
             if category == "optionalC":
                 continue
@@ -281,6 +342,7 @@ def audit(entries):
         row["total"] += 1
         for kind, expected, observed in (("ok", "plannedOK", "passedOK"),
                                          ("error", "plannedError", "passedError"),
+                                         ("itemErrors", "plannedItemError", "passedItemError"),
                                          ("requiredC", "plannedC", "passedC")):
             row[expected] += bool(planned[key][kind])
             row[observed] += bool(passed[key][kind])
@@ -291,4 +353,4 @@ def audit(entries):
                 "passed": dict(sorted(passed[key].items())),
                 "firstUncredited": {category: missed[key, category] for category in sorted(planned[key])
                                     if (key, category) in missed}}
-    return {"roles": groups, "formsWithGaps": gaps}
+    return {"roles": groups, "formsWithGaps": gaps, "constraints": constraint_evidence(named, forms)}

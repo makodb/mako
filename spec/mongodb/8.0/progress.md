@@ -9413,6 +9413,16 @@ command-specific reply count to 401/512 while keeping the separate
 omission check on an ordered population. The raw command now checks
 descending frequencies with arbitrary tie order, coefficient type and omission.
 
+**Window constraints through BSON and libmongoc**
+(`a36bbb061ea3597c`, 6,725 histories, 3,557 rules, 2,017 documents).
+All 2,399 offline tests passed. The operator suite passed all 1,048
+MongoDB 8.0.38 steps across 131 pairs. Each of 32 window functions
+had an independently named constraint. All 131 valid calculations,
+rejections and final reads passed on both paths. Version-two libmongoc
+errors carried the same codes as the corresponding command replies,
+including the cases with multiple permitted release codes. Contextual
+syntax occurrences are counted separately from these complete pairs.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

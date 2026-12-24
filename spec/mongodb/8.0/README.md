@@ -994,6 +994,13 @@ outside this walk. Empty results can satisfy an input example. A rule
 cited on the same step may address only one option. The report helps
 identify missing cases and cannot certify correctness.
 
+Use `--suite operator-constraints` for
+[paired operator rejections](interface.md#operator-rejection-checks).
+The reference report's `commandEvidence.operators.constraints` requires
+the named operator in both the control and rejection and full completion
+of the BSON and C histories. It lists forms without pairs separately.
+The syntax walk also distinguishes command failures from item errors.
+
 Two pages serve other purposes. The aggregation interface page indexes
 four commands. The query statistics logging page describes an Atlas
 console procedure. The extractor verifies their scope and leaves both

@@ -30,7 +30,7 @@ from mongo80 import map_reduce
 from mongo80 import fail_points, scripting_cases, server_discovery, server_faults, server_routers
 from mongo80 import stream_split
 from mongo80 import query_stats
-from mongo80 import operator_clients
+from mongo80 import operator_clients, operator_trials
 from mongo80 import maintenance
 from mongo80 import index_quorum
 from mongo80 import live_quorum
@@ -915,6 +915,15 @@ def voter_cases(model):
     return model.histories() if model in (sync_chaining, partition_source) else [model.history()]
 
 
+@cache
+def constraint_plans(layer):
+    if layer == "wire":
+        plans = operator_trials.histories()
+    else:
+        plans = stable_client.ordinary(operator_trials.clients())
+    return {p.name: p for p in plans}
+
+
 def validate(plans, rules, layer="wire"):
     names = set()
     vault = None
@@ -940,6 +949,13 @@ def validate(plans, rules, layer="wire"):
         if not plan.steps or plan.name in names:
             raise ValueError(f"duplicate or empty history {plan.name}")
         names.add(plan.name)
+        if (plan.name.removeprefix("driver-").startswith(operator_trials.PREFIX)
+                or any(isinstance(s, (operator_trials.Rejection, operator_trials.RejectedCall))
+                       or any(k.startswith("limits.") or k == operator_trials.CLIENT for k in s.rules)
+                       for s in plan.steps)):
+            from mongo80.terms import same_pattern
+            if not same_pattern(plan, constraint_plans(layer).get(plan.name)):
+                raise ValueError(f"invalid operator constraint history {plan.name}")
         discovery = layer == "client" and discovery_program(plan)
         if layer == "client" and (type(plan) in (cursor_outage_client.Program, cursor_outage_client.Iteration)
                                   or plan.name.startswith("driver-cursor_outage_")
@@ -2217,6 +2233,8 @@ def _suites():
     collation_reopen = collation_cases.recovery()
     catalog.extend(collated)
     plans = histories() + find_wire + catalog + bulk + aggregate + stable + concern + diagnostic + rs + runtime
+    constraints = list(operator_trials.histories())
+    plans.extend(constraints)
     collision, = sources.rows("merge_collision")
     collision_wire = write_responses.wire(collision)
     plans.append(collision_wire)
@@ -2977,6 +2995,8 @@ def _suites():
     clients.extend(bit_clients)
     window_clients = list(stable_client.ordinary(window_cases.clients()))
     clients.extend(window_clients)
+    constraint_clients = list(stable_client.ordinary(operator_trials.clients()))
+    clients.extend(constraint_clients)
     join_clients = list(stable_client.ordinary(join_cases.clients()))
     clients.extend(join_clients)
     route_clients = list(stable_client.ordinary(routing.clients()))
@@ -3346,6 +3366,7 @@ def _suites():
             "bson-decimal": [decimal_wire, *decimal_clients, decimal_restart],
             "bitwise": bit_filters + bit_expressions + bit_clients,
             "windows": window_stages + window_clients,
+            operator_trials.SUITE: constraints + constraint_clients,
             "joins": joins + join_clients,
             "settings": runtime + resets,
             "all": plans + clients + storage}
