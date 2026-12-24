@@ -14,6 +14,13 @@ separate disabled-chaining observation. Every scheduled MongoDB step
 has a verdict. There are 50 failed steps, 54 failed private C programs
 and 296 failed independent public checks at that checkpoint.
 
+The [command audit](validation/README.md#command-and-option-evidence)
+adds passed and planned positions per command. It reconciles 67,451
+MongoDB steps, with 74 failed comparisons and no unexamined tails.
+Of 461 manual options, 455 have passing positive cases. Four attempts
+to log a rotation comment fail the required file check. Two audit
+options require Enterprise and three shutdown options use clean exits.
+
 ## Evidence and decisions
 
 Use the pinned 8.0 manual, driver specifications and public C driver

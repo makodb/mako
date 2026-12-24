@@ -215,6 +215,60 @@ These were all 27 estimates in `dataSize`, ten type fields under
 no presence evidence. No type check on a missing field establishes
 its returned representation.
 
+## Command and option evidence
+
+The [command audit](commands.json) reconciles 6,134 distinct histories
+in 54 selections at commit `3d7b03124af880c30f247c2fae0d11684ee1b698`,
+contract `addf0bfd8f5595fd`. Every MongoDB selection passed the 2,294
+offline tests. Whole BSON comparison, the next round of replication
+source checks and the transactional joins came later.
+
+| Selection | Passed / scheduled | Passed / planned steps | Failed steps | Unchecked subsequent steps |
+|---|---:|---:|---:|---:|
+| MongoDB default | 5,126 / 5,191 | 54,836 / 54,906 | 70 | 0 |
+| Other 23 MongoDB suites | 1,214 / 1,218 | 12,541 / 12,545 | 4 | 0 |
+| 30 private C selections | 626 / 680 | Per program | Unmeasured | Unmeasured |
+
+All 67,451 MongoDB steps have a verdict. The default failures include
+null array slot modification counts, rounding and window result types,
+date and identifier conversions, log observations and sharding behavior.
+One authentication monitoring and three load-balanced pool programs
+also failed. The private C failures span 36 URI, one socket and 17
+peer programs. Public requirements matched 37 of 336 independent
+checks. All ten published examples matched.
+
+The public command inventory covers 4,889 programs in 14 selections.
+Discount 769 scheduled copies. Of 32,403 distinct public OP_MSG
+positions, 32,350 passed. All 158 active pages have a passing
+rejection case and 154 have a passing success case. All four clean
+shutdown exits passed. The three Enterprise auditing pages have
+only rejection evidence on Community.
+
+| Evidence | Passing positive positions or paths | Planned positive | All paths |
+|---|---:|---:|---:|
+| Manual options | 455 | 456 | 461 |
+| Manual arguments | 90 | 90 | 92 |
+| Manual syntax | 102 | 102 | 104 |
+| Alternate syntax | 5 | 5 | 5 |
+| Manual results | 143 | 143 | 145 |
+| Release inputs | 674 | 674 | 688 |
+| Release replies | 398 | 398 | 512 |
+
+Only `logRotate.comment` missed all of its planned positive checks.
+In both file modes and with both selectors, the archive and active
+file met the rotation conditions. The required marker was missing
+from the new bytes. No passing position supplies positive evidence
+for that option. The five options without planned successes concern
+audit configuration and shutdown.
+
+Of 22,366 C calls, 22,349 passed, with 11,033 of 11,056 required
+events credited. All 767 callable public libmongoc functions have
+at least one passing site, including 633 with deployment checks and
+134 with local checks only. The 87 callback getters and six libbson
+time functions also have passing sites. The two declaration-only
+cursor hint functions have no call credit. These results establish
+specific examples and leave other input and state combinations open.
+
 ## Reading command evidence
 
 New reports include `commandEvidence`. Compare `planned` with

@@ -131,6 +131,12 @@ the associated public event count. For optional fields, report empty
 parent sets separately from absent children. Preserve the observed
 secondary source in the failed disabled-chaining requirement.
 
+Use the [command audit](../../spec/mongodb/8.0/validation/README.md#command-and-option-evidence)
+to locate the first confirmed case for each command result and track
+unconfirmed options. Check specific effects separately from successful
+envelopes, including log file observations and the membership of a
+[transactional join](../../spec/mongodb/8.0/interface.md#transactional-joins-across-shards).
+
 Use the [numeric expressions](../../spec/mongodb/8.0/interface.md#numeric-expressions)
 to review storage width, decimal scale and arithmetic overflow. Keep
 the type matrix and readback on both the wire and C cursor paths.
