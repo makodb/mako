@@ -8715,6 +8715,37 @@ Even an explicit local level must appear. The [command assembler](https://github
 skips the field on getMore. A malformed level on find fails locally
 before the driver sends an operation.
 
+### Read command option types
+
+The [single-option histories](mongo80/option_pairs.py) cover all 49
+option rows of [find](https://www.mongodb.com/docs/v8.0/reference/command/find/),
+[aggregate](https://www.mongodb.com/docs/v8.0/reference/command/aggregate/),
+[count](https://www.mongodb.com/docs/v8.0/reference/command/count/) and
+[distinct](https://www.mongodb.com/docs/v8.0/reference/command/distinct/).
+For 45 constrained fields supply a BSON binary value of subtype zero
+in a command whose other fields and namespace match a valid control.
+Require command rejection with a positive code and nonempty message.
+Forbid a result cursor, item errors and a write concern error. The
+[release parser tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/idl/idl_test.cpp#L321-L362)
+support type rejection. Custom parsers and numeric converters can
+use different error codes. Use two positive controls for the four
+unrestricted comment rows, a string and a document with a nested array.
+
+Seed two rows with distinct identifiers and a common scalar field.
+Constrain reads by identifier or specify a unique order. Check the
+returned documents, count or distinct values and read the complete
+collection in identifier order. Use a separate writing aggregation for
+each of `writeConcern` and `bypassDocumentValidation`. The [merge](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/merge/)
+destination must be empty immediately after the malformed command
+and contain the single selected row after the valid control.
+
+Use an independent collection for the monitored C database commands.
+Require the supplied option on the command-started event. For a
+server error require the false return, error domain and code from
+that same reply. The independent suffix uses fixed request fields
+and consumes no reply-derived handles. A decoding failure still
+stops the history.
+
 ### Preferred reads in writing aggregations
 
 The four [output programs](mongo80/preferred_output.py) use

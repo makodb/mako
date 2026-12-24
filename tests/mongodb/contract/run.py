@@ -264,6 +264,15 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
             return False
         candidates = stable_client.ordinary(bucket_cases.clients()) if client else bucket_cases.histories()
         return any(p.name == plan.name and same_pattern(p, plan) for p in candidates)
+    if plan.name.startswith(("read_type_", "driver-read_type_")):
+        from mongo80 import option_pairs
+        # No reply-derived handle is used after option decoding. Compare
+        # the destination, control and source even after a bad outcome.
+        driver = type(plan) is ClientHistory
+        candidates = option_pairs.histories(driver=driver)
+        if driver:
+            candidates = stable_client.ordinary(candidates)
+        return index > 1 and any(p.name == plan.name and same_pattern(p, plan) for p in candidates)
     if plan.name in ("aggregate-auto_array_order", "driver-auto_array_order"):
         from mongo80 import bucket_cases
         original = bucket_cases.array_comparison(driver=type(plan) is ClientHistory)

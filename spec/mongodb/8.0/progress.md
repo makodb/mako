@@ -10267,6 +10267,17 @@ pairs matched 81/81 profiling steps and 145/145 default-admission
 steps. Nine independent profiling requirements differed. The two
 type-pair paths are profile.filter and getDefaultRWConcern.inMemory.
 
+**Read command option types**
+(`52182086275f5edc`, 9,876 histories, 3,955 rules, 2,132 documents).
+The 49 listed options on find, aggregate, count and distinct each
+have a wire and monitored C history. Of these options, 45 have an
+isolated BSON type rejection and four accept two distinct comment
+types. Both writing aggregation controls also check destination
+contents before and after the valid command. The offline gate passed
+2,651 tests. All 98 histories and 400 steps passed on 8.0.38 and
+libmongoc 2.6.1. This brings planned same-history contrasts to 85
+distinct paths. Unrestricted comment controls earn no rejection credit.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

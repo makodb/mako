@@ -156,6 +156,7 @@ from mongo80.atomic_client import histories as atomic_client_histories
 from mongo80 import api_continuations, api_exclusions, read_admission, result_cases
 from mongo80 import applied_defaults, default_admission, default_propagation
 from mongo80.stable import histories as stable_histories
+from mongo80 import option_pairs
 from mongo80 import capped, configured, database_hash, diagnostics, explain, logging, metadata, profiling, range_size
 from mongo80 import backup_barriers, command_directory
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
@@ -2363,6 +2364,8 @@ def _suites():
     runtime = [*settings.histories(), *logging.histories(), configured.selections(), configured.startup(False)]
     profiler = list(profiling.histories())
     runtime.extend(profiler)
+    read_options = list(option_pairs.histories(driver=False))
+    runtime.extend(read_options)
     resets = [*settings.recovery(), configured.startup(True)]
     find_wire = list(find_cases.histories())
     projections = list(projection_cases.histories())
@@ -3074,6 +3077,8 @@ def _suites():
     clients.extend(diag_clients)
     profile_clients = list(stable_client.ordinary(profiling.clients()))
     clients.extend(profile_clients)
+    read_option_clients = list(stable_client.ordinary(option_pairs.histories(driver=True)))
+    clients.extend(read_option_clients)
     tail_clients = list(stable_client.ordinary(tail_client.histories()))
     clients.extend(tail_clients)
     cursor_reply = cursor_client.replies()
@@ -3506,6 +3511,7 @@ def _suites():
             "image-expiry": expiration,
             "diagnostics": diagnostic + diag_clients,
             "profiling": profiler + profile_clients,
+            option_pairs.SUITE: read_options + read_option_clients,
             "explain": explained + plan_clients,
             "metadata": [*meta, routed_metadata, *meta_clients],
             "capped": capped_wire + tail_clients + [capped_reopen],

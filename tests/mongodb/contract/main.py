@@ -120,7 +120,7 @@ def command_line():
                                           "api-exclusions", "reply-fields", "reply-conditions",
                                           "read-admission", "applied-concerns",
                                           "topology", "forced-stepdown", "oplog", "sessions", "session-access",
-                                          "write-block", "profiling", "builtin-roles", "cursor-roles",
+                                          "write-block", "profiling", "read-option-types", "builtin-roles", "cursor-roles",
                                           "qualified-roles", "router-user-cache",
                                           "cluster-parameters", "read-limits", "router", "placement", "ranges",
                                           "refinement",

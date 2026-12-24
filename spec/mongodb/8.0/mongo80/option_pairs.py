@@ -1,0 +1,116 @@
+"""Single-option controls using isolated collections on the wire and C paths."""
+
+from dataclasses import replace
+
+from .client import Call, ClientHistory
+from .model import Model
+from .operator_trials import WIRE, failure, server_failure
+from .terms import Binary, Contains, Long, Number, Step, ok, require
+
+
+SUITE = "read-option-types"
+READS = ("find", "aggregate", "count", "distinct")
+ROWS = [{"_id": 1, "k": 9}, {"_id": 4, "k": 9}]
+BASE = {"collation": {"locale": "simple"}, "hint": "_id_", "maxTimeMS": 30000,
+        "readConcern": {"level": "local"}}
+FIND = {"filter": {"_id": 1}, "sort": {"_id": 1}, "projection": {"k": 0}, "skip": 1, "limit": 1,
+        "batchSize": 3, "singleBatch": True, "min": {"_id": 4}, "max": {"_id": 4}, "returnKey": False,
+        "showRecordId": False, "tailable": False, "awaitData": False, "noCursorTimeout": False,
+        "allowPartialResults": False, "allowDiskUse": True, "let": {"selected": 1}}
+AGGREGATE = {"explain": False, "allowDiskUse": True, "bypassDocumentValidation": False,
+             "cursor": {"batchSize": 3}, "writeConcern": {"w": 1}, "let": {"selected": 1}}
+COUNT = {"query": {"_id": 1}, "limit": 1, "skip": 1}
+DISTINCT = {"key": "k", "query": {"_id": 1}}
+
+
+def options():
+    for command, fields in zip(READS, (FIND, AGGREGATE, COUNT, DISTINCT), strict=True):
+        for path, value in {**BASE, **fields}.items():
+            yield command, path, value
+        if command == "aggregate":
+            yield command, "pipeline", [{"$match": {"_id": 1}}]
+        yield command, "comment", "reader"
+
+
+def cursor(collection, documents):
+    return ok(cursor=Contains({"id": Long(0), "ns": "contract." + collection, "firstBatch": documents}))
+
+
+def control(command, path, value, collection, destination):
+    """The query selects a unique row unless an explicit order fixes the result."""
+    body = {command: collection}
+    if command == "find":
+        if path in ("min", "max"):
+            body["hint"] = "_id_"
+        elif path in ("skip", "sort", "limit"):
+            body["sort"] = {"_id": 1}
+        else:
+            body["filter"] = {"_id": 1}
+        selected = (ROWS[1:] if path in ("min", "skip") else ROWS if path == "sort" else ROWS[:1])
+        if path == "projection":
+            selected = [{"_id": row["_id"]} for row in selected]
+        reply = cursor(collection, selected)
+    elif command == "aggregate":
+        stages = [{"$match": {"_id": 1}}]
+        if destination:
+            stages.append({"$merge": {"into": destination, "whenMatched": "replace", "whenNotMatched": "insert"}})
+        body.update(pipeline=stages, cursor={})
+        reply = cursor(collection, [] if destination else ROWS[:1])
+    elif command == "count":
+        if path not in ("limit", "skip"):
+            body["query"] = {"_id": 1}
+        reply = ok(n=Number(1, True))
+    else:
+        require(command == "distinct", "read option")
+        body.update(key="k", query={"_id": 1})
+        reply = ok(values=[9])
+    body[path] = value
+    return Step((*WIRE, "option." + command.lower()), {**body, "$db": "contract"}, reply)
+
+
+def history(command, path, value, *, driver):
+    name = "read_type_" + command + "_" + path
+    collection = ("c_" if driver else "w_") + name
+    m = Model(name, collection)
+    m.issue({"insert": collection, "documents": ROWS})
+    destination = collection + "_out" if command == "aggregate" and path in (
+        "writeConcern", "bypassDocumentValidation") else None
+    valid = control(command, path, value, collection, destination)
+    if path == "comment":
+        # Any BSON type is permitted. A document is a second positive control.
+        m.steps.append(replace(valid, rules=(*WIRE, "option.comment"),
+                               request={**valid.request, path: {"source": 1, "tags": ["x", False]}}))
+    else:
+        malformed = {**valid.request, path: Binary(b"wrong")}
+        m.steps.append(Step((*valid.rules, "option.type"), malformed, failure(None), invalid_type=path))
+    if destination:
+        read = Step((*WIRE, "option.output"), {"find": destination, "$db": "contract"}, cursor(destination, []))
+        m.steps.append(read)
+    m.steps.append(valid)
+    if destination:
+        m.steps.append(replace(read, expect=cursor(destination, ROWS[:1])))
+    m.issue({"find": collection, "sort": {"_id": 1}})
+    return m.finish()
+
+
+def monitored(plan):
+    """Each reply is checked with the same predicate used on the wire."""
+    calls = []
+    for step in plan.steps:
+        command = dict(step.request)
+        db = command.pop("$db")
+        request = {"api": "mongoc_database_command_simple", "database": db, "command": command}
+        absent = tuple(k for k in ("readConcern", "$readPreference", "writeConcern") if k not in command)
+        event = {"name": step.command, "database": db, "command": Contains(command, absent)}
+        if step.invalid_type:
+            result = server_failure(step.expect, event)
+        else:
+            result = Contains({"events": [event], "success": True, "reply": step.expect}, ("error",))
+        calls.append(Call(("client.monitor", "client.option_pair"), step.command, request, result))
+    return ClientHistory("driver-" + plan.name, tuple(calls))
+
+
+def histories(*, driver):
+    for args in options():
+        wire = history(*args, driver=driver)
+        yield monitored(wire) if driver else wire
