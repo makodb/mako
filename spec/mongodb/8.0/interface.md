@@ -7382,6 +7382,31 @@ On the C path require the same monitored command. Preserve the
 full-series result on every request and the separate rounded-root
 checks. No disagreement authorizes accepting either result at will.
 
+#### Integer coefficients and binary scaling
+
+For each of the other eleven nominal decimal series compare a
+second numerical interpretation on the unscaled precision cases.
+The [manual](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bucketAuto/#e-series)
+describes decimal scaling. The [release tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/pipeline/granularity_rounder_preferred_numbers_test.cpp#L105-L131)
+multiply series members by a binary64 multiplier and compare
+the results with a tolerance. The tests leave the scale of the
+stored series unspecified.
+
+Take the smallest nonnegative integer `p` for which multiplying
+the whole nominal table by `10^p` gives integers. The 1-2-5 series
+uses zero places, R5 and E6 through E24 use one, and the others
+use two. For the [E series](https://en.wikipedia.org/wiki/E_series_of_preferred_numbers#Description)
+this corresponds to two or three significant digits. If `m` is
+the resulting integer coefficient and `d` the requested decade,
+predict the binary64 product of `m` and the nearest binary64
+representation of `10^(d-p)`. For example, 33 times the binary64
+value of 0.1 need not equal the nearest representation of 3.3.
+
+This is an exact numerical prediction for the same counts and
+member lists. Treat it independently of both the tolerance rule
+and the original exact decimal or normalized-product checks.
+No source requires a particular storage strategy.
+
 An automatic partition must end the pipeline or immediately lose
 its entire `_id` to `$unset`. This keeps symbolic endpoints out of
 expression evaluation. Decimal128 preferred edges, other extreme

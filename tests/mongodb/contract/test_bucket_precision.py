@@ -17,6 +17,40 @@ def values(rule):
 
 
 class PrecisionTests(unittest.TestCase):
+    def test_integral_normalization_uses_one_scale_for_the_whole_series(self):
+        from mongo80 import granularity as g
+        for name, table in g.SERIES.items():
+            places = 0 if name == "1-2-5" else 1 if name in ("R5", "E6", "E12", "E24") else 2
+            self.assertEqual(g.integral_scale(table), places)
+        for name, member, degree, expected in (("1-2-5", 200, -1, 2 * 0.1), ("E6", 330, 0, 33 * 0.1),
+                                                ("E24", 820, 0, 82 * 0.1), ("R40", 236, -1, 236 * 0.001),
+                                                ("E192", 920, 0, 920 * 0.01)):
+            self.assertEqual(g.integral_edge(g.SERIES[name], member, degree), expected)
+        with self.assertRaises(Unsupported):
+            g.integral_edge(g.SERIES["E6"], 820, 0)
+
+    def test_secondary_multiplier_is_exact_on_both_paths(self):
+        checked = 0
+        for wire, client in zip(self.raw, self.client, strict=True):
+            if wire.name.endswith("_R80"):
+                continue
+            for step, call in zip(wire.steps[1:-1], client.steps[1:-1], strict=True):
+                reviewed = step.review.expect.fields["cursor"].fields["firstBatch"]
+                self.assertEqual(reviewed, call.review.expect.fields["rows"])
+                predictions = [{"_id": {key: member.value for key, member in part["_id"].items()},
+                                "members": list(part["members"]), "count": part["count"]}
+                               for part in reviewed.members]
+                primary = step.expect.fields["cursor"].fields["firstBatch"]
+                check(primary, predictions, {})
+                check(reviewed, predictions, {})
+                low = predictions[0]["_id"]["min"]
+                predictions[0]["_id"]["min"] = nextafter(low, inf)
+                check(primary, predictions, {})
+                with self.assertRaises(Violation):
+                    check(reviewed, predictions, {})
+                checked += 1
+        self.assertEqual(checked, 22)
+
     @classmethod
     def setUpClass(cls):
         cls.raw = list(cases.precision_histories(driver=False))

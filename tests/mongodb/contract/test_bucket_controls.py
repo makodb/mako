@@ -98,7 +98,11 @@ class ControlTests(unittest.TestCase):
                     if "neighbors" in plan.name:
                         continue
                     if not plan.name.endswith("_R80") or "members" in plan.name:
-                        self.assertIsNone(wire.review)
+                        if "precision" in plan.name:
+                            self.assertEqual(wire.review.rule, "bucket.integer_scale")
+                            self.assertEqual(call.review.rule, "client.bucket_integer_scale")
+                        else:
+                            self.assertIsNone(wire.review)
                         continue
                     changed += 1
                     prediction = result(wire.review)

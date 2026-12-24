@@ -11083,6 +11083,17 @@ each path and both partitions at each scale. The four remaining
 midpoints per path straddle the 5,800 boundary. The raw endpoint
 at step 61 was 5,750. Retain the published values and the difference.
 
+**Integer coefficients for preferred numbers**
+(`aee840a06f3eb9aa`, 11,483 histories, 4,228 rules, 2,154 documents).
+For the eleven other decimal series, independently scale the
+minimum whole-number coefficients by powers of ten. Check the
+same members, ordering and exact binary64 edges. All 22 command
+and 22 C checks matched. Keep the original exact and tolerance
+requirements and the R80 readings. The focused MongoDB 8.0.38
+run checked 630/818 primary steps successfully and 204/244
+separate predicates, with no missing results. All 2,912 offline
+tests passed.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

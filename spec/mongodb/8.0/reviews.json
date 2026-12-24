@@ -122,6 +122,23 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "bucket.integer_scale": {
+      "kind": "release",
+      "reason": "The manual describes multiplication by powers of ten. Treat the normalized table as integers with a shared scale. Compare the resulting exact binary products separately from the published tolerance.",
+      "related": [
+        "bucket.precision",
+        "bucket.series",
+        "bucket.root_series"
+      ]
+    },
+    "client.bucket_integer_scale": {
+      "kind": "driver",
+      "reason": "Apply integer coefficient scaling to the C cursor independently of the tolerance check, with the same monitored command and pushed identifiers.",
+      "related": [
+        "client.bucket_precision",
+        "bucket.integer_scale"
+      ]
+    },
     "bucket.additions_neighbors": {
       "kind": "release",
       "reason": "The 8.0 manual gives R80 an exceptional limit of 10.3. The additions to R40 start at 1.03 and repeat at 10.3. Test the addition column on all eighty integer midpoints.",

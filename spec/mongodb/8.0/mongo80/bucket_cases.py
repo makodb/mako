@@ -7,7 +7,7 @@ from .aggregate_cases import compare_aggregate, compared_projection, published, 
 from .buckets import PREFERRED, partition
 from .client import Client, ComparedCall
 from .decimal128 import parse
-from .granularity import BINARY, GEOMETRIC, R80_ADDITIONS, SERIES, parts
+from .granularity import BINARY, GEOMETRIC, R80_ADDITIONS, SERIES, integral_edge, parts
 from .terms import Bag, Long, Number, OneOf, PreferredPartition, SourceReview, require, same_pattern
 
 
@@ -148,20 +148,42 @@ def addition_rows(kind, rows, stages):
     return precision(rows, batch) if kind == "precision" else batch
 
 
+def integer_units(name, partition):
+    """The same intervals, counts and rows under one specific scaling order."""
+    require(type(partition) is PreferredPartition and name != "R80", "ordinary precision control")
+    cuts = []
+    for cut_value in partition.cuts:
+        # The cuts are thousandths. Recover the member without
+        # converting the input or its nominal value through binary64.
+        degree = len(str(cut_value)) - 4
+        require(degree >= -1, "interior fixture")
+        coefficient, remainder = divmod(cut_value, 10 ** (degree + 1))
+        require(not remainder, "exact series member")
+        cuts.append(Number(integral_edge(SERIES[name], coefficient, degree)))
+    return Bag([{"_id": {"min": cuts[i], "max": cuts[i + 1]}, "count": len(group), "members": list(group)}
+                for i, group in enumerate(partition.groups)])
+
+
 def additional(step, name, kind, rows, *, driver):
-    if name != "R80" or kind == "members":
-        return step
-    batch = addition_rows(kind, rows, step.request["pipeline"])
     fields = step.expect.fields
+    if name == "R80" and kind != "members":
+        batch = addition_rows(kind, rows, step.request["pipeline"])
+        rule = "additions_" + kind
+    elif kind == "precision":
+        original = fields["rows"] if driver else fields["cursor"].fields["firstBatch"]
+        batch = integer_units(name, original)
+        rule = "integer_scale"
+    else:
+        return step
     if driver:
-        require(not same_pattern(fields["rows"], batch), "distinct C additions result")
+        require(not same_pattern(fields["rows"], batch), "distinct C edge prediction")
         other = replace(step.expect, fields={**fields, "rows": batch})
-        return ComparedCall.alongside(step, "client.bucket_additions_" + kind, other)
+        return ComparedCall.alongside(step, "client.bucket_" + rule, other)
     cursor = fields["cursor"]
-    require(not same_pattern(cursor.fields["firstBatch"], batch), "distinct wire additions result")
+    require(not same_pattern(cursor.fields["firstBatch"], batch), "distinct wire edge prediction")
     other = replace(cursor, fields={**cursor.fields, "firstBatch": batch})
     reply = replace(step.expect, fields={**fields, "cursor": other})
-    return replace(step, review=SourceReview("bucket.additions_" + kind, reply))
+    return replace(step, review=SourceReview("bucket." + rule, reply))
 
 
 def control_histories(*, driver):

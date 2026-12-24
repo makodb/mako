@@ -88,6 +88,21 @@ def scale(coefficient, degree):
     return coefficient * 10**(degree - 2) if degree >= 2 else coefficient / 10**(2 - degree)
 
 
+def integral_scale(values):
+    """Smallest power of ten making a whole normalized series integral."""
+    for places in (0, 1, 2):
+        if all(k % (10 ** (2 - places)) == 0 for k in values):
+            return places
+    raise ValueError("expected integral hundredths")
+
+
+def integral_edge(values, coefficient, degree):
+    require(coefficient in values and -5 <= degree <= 8, "known member and bounded decade")
+    places = integral_scale(values)
+    mantissa = coefficient // 10 ** (2 - places)
+    return mantissa * 10.0 ** (degree - places)
+
+
 def neighbor(key, name, up, series=SERIES):
     """Return the numerical boundary and the exact permitted wire encodings."""
     if key == 0 or key == inf:

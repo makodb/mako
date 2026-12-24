@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `7e631e3130b5a565`. Regenerate with `coverage --matrix`.
+Snapshot `aee840a06f3eb9aa`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -130,6 +130,7 @@ Of 117 original questions, 117 have [recorded decisions](reviews.json) and 0 rem
 - `bucket.additions_precision` has 2 independent public checks alongside `bucket.precision`. The 8.0 manual gives R80 an exceptional limit of 10.3. The additions to R40 start at 1.03 and repeat at 10.3. Compare the unscaled partition with the same finite tolerance.
 - `bucket.additions_scaled` has 2 independent public checks alongside `bucket.scaled`. The 8.0 manual gives R80 an exceptional limit of 10.3. The additions to R40 start at 1.03 and repeat at 10.3. Compare whole buckets after scaling the keys by ten thousand.
 - `bucket.element` has 1 independent public check alongside `bucket.arrays`. The manual refers to sort for array keys. Ascending field order selects the minimum element, while canonical expression comparison uses whole arrays. Compare both readings using distinct minima, equal bucket sizes and whole boundaries.
+- `bucket.integer_scale` has 22 independent public checks alongside `bucket.precision`. The manual describes multiplication by powers of ten. Treat the normalized table as integers with a shared scale. Compare the resulting exact binary products separately from the published tolerance.
 - `bucket.root_series` has 15 independent public checks alongside `bucket.series`. The manual names standard series and describes their construction from rounded roots. The preferred-number tests require successive boundaries but do not enumerate them. Test the rounded-root construction separately wherever it changes the complete prediction.
 - `cache.version` has 6 independent public checks alongside `cache.version_tag`. The release cache tests identify both engines by string tags. Enforce this type in addition to comparing against the numeric prototypes.
 - `capacity.depth_excess` has 12 independent public checks alongside `capacity.depth_storage`. The server parameter declaration specifies a default absolute depth of 200. Reserve 20 levels for command and system use. The release storage test excludes empty leaves. Verify default, minimum and manual-bound deployments. Preserve the stricter manual rejections and the corresponding unchanged-document predictions on the original writes.
@@ -142,6 +143,7 @@ Of 117 original questions, 117 have [recorded decisions](reviews.json) and 0 rem
 - `client.bucket_additions_precision` has 2 independent public checks alongside `client.bucket_precision`. The C collection aggregate must preserve the marked selection and check the independent series on that cursor. Compare the unscaled partition with the same finite tolerance.
 - `client.bucket_additions_scaled` has 2 independent public checks alongside `client.bucket_scaled`. The C collection aggregate must preserve the marked selection and check the independent series on that cursor. Compare whole buckets after scaling the keys by ten thousand.
 - `client.bucket_element` has 1 independent public check alongside `client.bucket_arrays`. Check the same two array orderings on complete C cursor results, without changing the event or readback.
+- `client.bucket_integer_scale` has 22 independent public checks alongside `client.bucket_precision`. Apply integer coefficient scaling to the C cursor independently of the tolerance check, with the same monitored command and pushed identifiers.
 - `client.bucket_root_series` has 15 independent public checks alongside `client.bucket_series`. Use the same monitored pipeline, stored inputs and C cursor to distinguish the nominal preferred values from the manual root formula.
 - `client.chunk_size` has 5 independent public checks alongside `client.range_size`. The generic C command exposes the server reply. Require the exact numeric MiB value through the C interface and retain the documented integer encoding as an independent test.
 - `client.cursor_role_direct` has 29 independent public checks alongside `client.cursor_role_state`. connectionStatus refers both to granted roles and to current roles. The release example requires each assigned role to be present. Use the expanded role graph from usersInfo and the inheritance rules for the complete role set. Preserve direct assignments as a separate prediction on the same connection when they differ.
