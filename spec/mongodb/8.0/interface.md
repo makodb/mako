@@ -1772,8 +1772,29 @@ key and timing metadata on every returned operation. Once visible,
 insert a document and request early commit or cancellation. Check the
 initiator's outstanding reply. Cancellation must preserve the old
 index and key, including on a forced same-key redistribution. Both
-decisions preserve the concurrent insert. Only these schedules may
-address a live resharding operation.
+decisions preserve the concurrent insert.
+
+The [replacement histories](mongo80/resharding_fields.py) separately
+exercise source identity, distribution, zones and replay of a
+resharding UUID. Two use an explicit interval with separate
+namespaces and operation identifiers. Both observe the current
+operation and perform a concurrent write. One requests early commit
+immediately. The other follows the [release test](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/sharding/resharding_commit.js#L30-L42)
+and first waits for the [coordinator's clone timestamp](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/sharding/libs/resharding_test_fixture.js#L1295-L1306).
+Match exactly one projected row for this namespace with a positive
+[BSON timestamp](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/s/resharding/coordinator_document.idl#L87-L104).
+Only an empty closed cursor on the same catalog permits a retry.
+This is a release-specific synchronization point. Concurrent inserts,
+the new key, both retries and replacement identity stay observable.
+
+The [commit command](https://www.mongodb.com/docs/v8.0/reference/command/commitReshardCollection/)
+and the original request each require success. In a registered
+replacement schedule a decoded error 339 (`NoSuchReshardCollection`)
+fails the commit. The runner still reads the already dispatched
+replacement on its original socket. Only if that reply passes can
+the runner check the remaining catalog and document assertions.
+No second request substitutes for either result. Missing replies
+and all other commit failures stop the history.
 
 On a collection with a French default, check the locale and
 strength in the catalog before and after resharding. Reject

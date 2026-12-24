@@ -1677,7 +1677,7 @@ def validate(plans, rules, layer="wire"):
             from mongo80.terms import same_pattern
             if layer != "wire" or not any(same_pattern(plan, p) for p in backup_barriers.conflicts()):
                 raise ValueError("invalid prepared backup schedule")
-        elif any(getattr(s, "start_before", 0) or {"reshape.observe", "reshape.local"}.intersection(s.rules)
+        elif any(getattr(s, "start_before", 0) or {"reshape.observe", "reshape.local", "layout.clone"}.intersection(s.rules)
                  or s.command in ("commitReshardCollection", "abortReshardCollection", "abortMoveCollection",
                                   "abortUnshardCollection") for s in plan.steps):
             if layer != "wire" or plan not in (*redistribution.schedules(), redistribution.stop_unshard(),
@@ -1809,7 +1809,7 @@ def validate(plans, rules, layer="wire"):
                         raise ValueError(f"invalid outcome agreement in {plan.name}")
                     agreements.setdefault(name, []).append((index, len(step.expect.choices)))
                 if (not replica_restart and not {"interrupt.observe", "reshape.observe",
-                                                  "reshape.local"}.intersection(step.rules)
+                                                  "reshape.local", "layout.clone"}.intersection(step.rules)
                         and (step.pending or {"stream.await", "expiry.await", "session.sync", *retention.WAITS,
                                               *observed_queries.WAITS, sample_markers.WAIT,
                                               sample_markers.READY, sample_markers.MEMBER}.intersection(step.rules))):

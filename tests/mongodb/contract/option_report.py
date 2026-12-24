@@ -1,0 +1,247 @@
+"""Inspect and reconcile option evidence in a frozen MongoDB reference audit.
+
+Read the pinned inventory and manifest as data. Reconcile the recorded
+examples and missed positions without running code from the old revision.
+"""
+
+import argparse
+from collections import Counter, defaultdict
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tarfile
+
+import assertion_evidence
+import reference_findings as refs
+from reference_findings import require
+
+
+ROLES = ("accepted", "typedOnError", "invalidType", "typePair", "valuePair")
+PAIRS = ("typePair", "valuePair")
+
+
+def cells(commands):
+    """Resolve included tables, overrides and repeated rows using the current field reader."""
+    if __name__ == "__main__":
+        sys.path.insert(0, str(refs.ROOT / refs.PREFIX))
+    from mongo80 import fields
+    result = {}
+    for page in commands:
+        command = page["command"]
+        for table in page["tables"]:
+            for line, symbol in table["rows"].items():
+                label = table.get("types", {}).get(line)
+                if "source" in table:
+                    key = command, table["includeLine"], table["source"], table["line"]
+                    role, path, info = fields.included(key, int(line), symbol)
+                    label = info.get("effectiveType", label)
+                else:
+                    role, path = fields.locate(command, table["line"], int(line), symbol)
+                    label, _ = fields.REFINEMENTS.get((command, int(line), path, label), (label, None))
+                if role != "option":
+                    continue
+                source = table.get("source", "manual/reference/command/" + command + ".txt")
+                row = result.setdefault((command, path), {"type": label, "cells": []})
+                require(row["type"] == label, "inconsistent option label")
+                row["cells"].append(source + "#L" + line)
+    return result
+
+
+def integer(n, lower=0):
+    return type(n) is int and n >= lower
+
+
+def check_site(site, command, paired, names, suites, failed, *, miss=False):
+    history, profile, step = site["history"], site["profile"], site["step"]
+    require(history in names and site["suite"] in suites and type(profile) is str and profile and integer(step, 1),
+            "invalid option witness")
+    at = [step]
+    if paired:
+        require(integer(site["control"], 1) and site["control"] != step, "invalid control position")
+        at.append(site["control"])
+    else:
+        require("control" not in site, "unexpected control position")
+    # A second selection can repeat a history. One failed copy removes credit.
+    missing = []
+    for n in at:
+        key = history, n
+        if key in failed:
+            require(failed[key] == (profile, command), "wrong failed option command")
+            missing.append(n)
+    require(site["verified"] is (not missing), "option witness verdict mismatch")
+    if miss:
+        require(missing and site["positions"] == sorted(missing)
+                and all(integer(n, 1) for n in site["positions"]), "uncredited option positions changed")
+    else:
+        require("positions" not in site, "unexpected missed positions")
+
+
+def audit_entry(row, role, names, suites, failed):
+    entry = row[role]
+    planned, passed = entry["planned"], entry["passed"]
+    missed, example = entry.get("uncredited", []), entry["example"]
+    require(integer(planned, 1) and integer(passed) and type(missed) is list and passed + len(missed) == planned,
+            "inconsistent option counts")
+    paired = role in PAIRS
+    check_site(example, row["command"], paired, names, suites, failed)
+    require(example["verified"] == bool(passed), "example does not establish option credit")
+    seen = set()
+    for item in missed:
+        check_site(item, row["command"], paired, names, suites, failed, miss=True)
+        key = item["history"], item["step"], item.get("control")
+        require(key not in seen, "duplicate uncredited attempt")
+        seen.add(key)
+    require(passed or any({k: v for k, v in item.items() if k != "positions"} == example for item in missed),
+            "missing uncredited example")
+
+
+def totals(rows, status):
+    result = Counter()
+    for row in rows:
+        for role in ROLES:
+            result[role] += bool(row.get(role, {}).get(status))
+        result["paired"] += any(row.get(k, {}).get(status) for k in PAIRS)
+    return result
+
+
+def reconcile(data, manual, names, failures):
+    evidence = data["optionEvidence"]
+    rows = evidence["options"]
+    require([(r["command"], r["path"]) for r in rows] == sorted(manual), "missing, repeated or changed option")
+    require(integer(evidence["distinct"]) and len(rows) == evidence["distinct"], "wrong option path count")
+    missed = {}
+    for f in failures:
+        key, identity = (f["history"], f["step"]), (f["profile"], f["command"])
+        require(missed.setdefault(key, identity) == identity, "inconsistent repeated verdict")
+    raw = data["paths"]["manualOptions"]
+    counts = Counter()
+    for row in rows:
+        expected = manual[row["command"], row["path"]]
+        require({k: row[k] for k in expected} == expected, "option cell or type mismatch")
+        require(set(row) <= {"command", "path", "type", "cells", *ROLES}, "unknown option role")
+        for role in ROLES:
+            if role in row:
+                audit_entry(row, role, names, data["suites"], missed)
+        for role, other in zip(PAIRS, ("invalidType", "typedOnError")):
+            if role in row:
+                require("accepted" in row and other in row, "pair without both roles")
+                if row[role]["passed"]:
+                    require(row["accepted"]["passed"] and row[other]["passed"], "pair without passing roles")
+        n = len(row["cells"])
+        counts["total"] += n
+        if "accepted" in row:
+            counts["plannedPositive"] += n
+            counts["passedPositive"] += n if row["accepted"]["passed"] else 0
+    require(integer(evidence["cells"]) and evidence["cells"] == counts["total"]
+            and all(counts[k] == raw.get(k, 0) for k in ("total", "plannedPositive", "passedPositive")),
+            "manual cell counts disagree")
+    predicted = {s: totals(rows, s) for s in ("planned", "passed")}
+    expected = {k: {s: values[k] for s, values in predicted.items()} for k in (*ROLES, "paired")}
+    require(json.dumps(expected, sort_keys=True) == json.dumps(evidence["totals"], sort_keys=True),
+            "option role totals disagree")
+    return evidence
+
+
+def inspect(report, revision):
+    commit, files = refs.revision_files(revision)
+    require("optionEvidence" in report["commandEvidence"], "audit predates option evidence")
+    refs.collect(report, files)
+    names, _, _ = refs.specification(files, report)
+    inventory, = assertion_evidence.read_inventory(commit, files, ("commands",))
+    failed = [f for s in report["suites"] if s["target"] == "mongodb" for f in s["failures"]]
+    result = reconcile(report["commandEvidence"], cells(inventory), names, failed)
+    origin = json.loads(files["origins.json"])["manual"]
+    source = "https://github.com/{repository}/blob/{revision}/{root}/".format(**origin)
+    return {"revision": commit, "contract": report["specSHA256"], "manual": source, **result}
+
+
+def selector(row):
+    return row["command"] + "." + row["path"]
+
+
+def focused(result, option):
+    matches = [r for r in result["options"] if selector(r) == option]
+    require(len(matches) == 1, "unknown or ambiguous option")
+    row, = matches
+    sources = [result["manual"] + c.removeprefix("manual/") for c in row["cells"]]
+    return {k: result[k] for k in ("revision", "contract", "auditSHA256")} | {"option": row, "sources": sources}
+
+
+def markdown(result):
+    rows = result["options"]
+    grouped = defaultdict(list)
+    for row in rows:
+        grouped[row["command"]].append(row)
+
+    def link(row):
+        source = result["manual"] + row["cells"][0].removeprefix("manual/")
+        return f"[`{selector(row)}`]({source})"
+
+    def summary(group):
+        a, b = totals(group, "passed"), totals(group, "planned")
+        return " | ".join(f"{a[k]}/{b[k]}" for k in (*ROLES, "paired"))
+
+    lines = ["# Manual command option evidence", "",
+             f"Revision `{result['revision']}` covers {result['cells']} manual option cells,",
+             f"{result['distinct']} distinct paths and {len(grouped)} commands with option rows.",
+             f"The reference audit has SHA-256 `{result['auditSHA256']}`.", "",
+             "Each fraction counts distinct paths with at least one matching witness",
+             "over paths with a scheduled witness. Every scheduled copy of that",
+             "witness must pass. An accepted request can ignore an option. A typed",
+             "field on an error can be unrelated to the error. An invalid type is a",
+             "deliberate type mismatch with a predicted rejection. A pair changes",
+             "only that path on one history and requires both a success and an error.",
+             "Type pairs change the type. Value pairs use two compatible values.",
+             "A path with both kinds counts once in the last column.", "",
+             "| Command | Paths | Accepted | Typed on error | Invalid type | Type pair | Value pair | Either pair |",
+             "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+             f"| **All** | {len(rows)} | {summary(rows)} |"]
+    for cmd, group in grouped.items():
+        lines.append(f"| `{cmd}` | {len(group)} | {summary(group)} |")
+    lines.extend(["", "## Paths without a matched positive request", "",
+                  "This count excludes clean process exits. A path tested only on an",
+                  "error also receives no positive credit.", ""])
+    empty = [r for r in rows if not r.get("accepted", {}).get("passed")]
+    lines.extend(["* " + link(row) for row in empty] or ["All paths have a matched positive request."])
+    lines.extend(["", "## Uncredited rejections and pairs", "",
+                  "Each line identifies the failed steps in one planned witness. A missed",
+                  "control can affect several pairs. Other successful attempts remain in",
+                  "the table. The JSON lookup also lists uncredited ordinary requests.", ""])
+    missed = []
+    for row in rows:
+        for role in ("invalidType", *PAIRS):
+            for item in row.get(role, {}).get("uncredited", []):
+                context = f"`{item['suite']}/{item['profile']}/{item['history']}`"
+                steps = ", ".join(map(str, item["positions"]))
+                pair = f" with control {item['control']}" if "control" in item else ""
+                missed.append(f"* {link(row)} {role} in {context} at {item['step']}{pair}. Failed positions {steps}.")
+    lines.extend(missed or ["All scheduled rejections and pairs passed."])
+    return "\n".join(lines) + "\n"
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("audit", type=Path)
+    parser.add_argument("--revision", required=True, help="immutable specification revision")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--option", help="exact command.path selector, including any array markers")
+    group.add_argument("--json", action="store_true", help="full verified option index")
+    args = parser.parse_args(argv)
+    try:
+        data = args.audit.read_bytes()
+        result = inspect(json.loads(data, object_pairs_hook=assertion_evidence.unique), args.revision)
+        result["auditSHA256"] = hashlib.sha256(data).hexdigest()
+        if args.option is not None:
+            result = focused(result, args.option)
+        elif not args.json:
+            print(markdown(result), end="")
+            return
+        print(json.dumps(result, indent=2, sort_keys=True))
+    except (OSError, TypeError, KeyError, ValueError, subprocess.CalledProcessError, tarfile.TarError) as exc:
+        parser.error(str(exc))
+
+
+if __name__ == "__main__":
+    main()

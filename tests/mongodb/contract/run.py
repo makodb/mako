@@ -32,7 +32,7 @@ from mongo80 import driver_helpers, index_cleanup, retention, transfer_handoff, 
 from mongo80 import api_exclusions, cursor_outage_client, forced_stepdown, initial_sync, oplog
 from mongo80 import named_concerns, reshard_recovery, retry_timeouts, routed_concerns, routed_isolation, shard_transactions
 from mongo80 import maintenance, numeric_fold_cases, place_cases, session_store, stable_client, sync_chaining, voters
-from mongo80 import router_cache, text_cases
+from mongo80 import resharding_fields, router_cache, text_cases
 from mongo80.client import ClientHistory, ComparedCall, PublishedCall
 from mongo80.terms import Bind, InterruptCommit, ProcessExit, Step, Violation, check, fail, same_pattern
 from sources import CACHE, C_DRIVER
@@ -254,6 +254,8 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
         # read. Its socket and member identity belong to the primary.
         return index == len(plan.steps) - 1 and sync_observation(plan, index)
     step = plan.steps[index - 1]
+    if "reshape.commit" in step.rules:
+        return bool(step.request and plan.steps[index].request) and resharding_fields.issued(plan, index)
     base = plan.name.removeprefix("aggregate-").removeprefix("driver-")
     if base.startswith(("bucket_precision_", "bucket_members_", "bucket_scaled_", "bucket_neighbors_")):
         from mongo80 import bucket_cases
@@ -829,6 +831,23 @@ def execute(target, plans, deployment, report, adapter):
                                     raise
                                 record_failure(target, failures, plan, index, step, error, continued=True)
                                 removed_early = True
+                                continue
+                            matched = None
+                        elif step.command == "commitReshardCollection" and resharding_fields.issued(plan, index):
+                            if pending or set(inflight) != {index + 1}:
+                                raise ValueError("missing outstanding replacement")
+                            reply = wire.observe(connection, index, step, env)
+                            try:
+                                check(step.expect, reply, env)
+                            except Violation as error:
+                                # A missing coordinator still fails the commit. Read
+                                # the original socket before any state assertions.
+                                try:
+                                    check(fail(339), reply, {})
+                                except Violation:
+                                    raise error from None
+                                record_failure(target, failures, plan, index, step, error, continued=True)
+                                failures[-1]["commitCode"] = 339
                                 continue
                             matched = None
                         elif type(step) is owners.PausedDrain and removed_early:

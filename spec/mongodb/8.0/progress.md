@@ -10439,6 +10439,19 @@ state checks passed. The separate published note on initial filter
 installation disagreed twice. Neither comparison changes the
 primary profile verdict.
 
+**Resharding commit readiness and independent completion**
+(`0f607f03a4bb2cc1`, 10,471 histories, 4,012 rules, 2,144 documents).
+Both selections passed all 2,716 offline tests. In 8.0.38,
+`resharding-fields` passed 324 steps in 30 histories and
+`preset-resharding` passed 26 in two. The original interval and the
+[separate clone-timestamp schedule](interface.md#redistribution-and-key-removal)
+both reached forced retry and checked the replacement identity.
+Code 339 still fails the commit. The simulated reply tests establish
+that only a successful completion on the existing socket permits
+postconditions after that error. Neither live selection exercised
+this branch. An [option reader](../../../tests/mongodb/contract/option_report.py)
+can reconcile individual paths against a frozen audit.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

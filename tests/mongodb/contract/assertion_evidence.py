@@ -199,14 +199,14 @@ def unique(items):
     return row
 
 
-def read_inventory(commit, files):
+def read_inventory(commit, files, tables=("unified", "assertions", "conditional")):
     import reference_findings as refs
     checksums = {name: digest for digest, name in (s.split("  ", 1)
                   for s in files["inventory.sha256"].decode().splitlines())}
-    for name in ("unified", "assertions", "conditional"):
+    for name in tables:
         path = "inventory/" + name + ".jsonl"
         data = subprocess.check_output(["git", "show", f"{commit}:{refs.PREFIX}{path}"], cwd=refs.ROOT)
-        require(hashlib.sha256(data).hexdigest() == checksums[path], "changed assertion inventory")
+        require(hashlib.sha256(data).hexdigest() == checksums[path], "changed " + name + " inventory")
         yield [json.loads(line, object_pairs_hook=unique) for line in data.splitlines()]
 
 

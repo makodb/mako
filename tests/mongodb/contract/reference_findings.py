@@ -85,6 +85,8 @@ def specification(files, report):
 TOPICS = (
     ("Null array updates", "path.already_null"),
     ("Binary delete limit and subsequent state", "option.limit_binary"),
+    ("Binary diagnostic options", "option.diagnostic_type client.diagnostic_pair"),
+    ("Early resharding commit", "reshape.commit"),
     ("Bulk write with an empty encryption schema", "option.bulk_schema"),
     ("Bulk write schema on a standalone", "option.bulk_unsupported"),
     ("Fractional sample size", "sample.fraction"),

@@ -1,14 +1,117 @@
+from contextlib import redirect_stdout
 from dataclasses import replace
+import io
 import unittest
+from unittest.mock import MagicMock, Mock, patch
 
 import contract
+import reference_report
 import run
+import wire
 
 from mongo80 import resharding_fields as layout
-from mongo80.terms import Binary, Violation, check
+from mongo80.terms import Binary, Long, Timestamp, Violation, check
 
 
 class ReshardingFields(unittest.TestCase):
+    def test_ready_requires_one_positive_timestamp_and_the_same_namespace(self):
+        plan = layout.submit("clone")
+        step = next(s for s in plan.steps if "layout.clone" in s.rules)
+        pos = plan.steps.index(step)
+        commit, started = plan.steps[pos+1:pos+3]
+        self.assertEqual(started.start_before, 4)
+        self.assertEqual(started.request["reshardingUUID"], layout.CLONE_ID)
+        self.assertNotEqual(layout.CLONE_ID, layout.sessions.UNUSED)
+        self.assertEqual(plan.steps[pos-1].command, "insert")
+        name = commit.request["commitReshardCollection"]
+        self.assertEqual(name, started.request["reshardCollection"])
+        self.assertEqual(step.request["filter"], {"ns": name, "cloneTimestamp": {"$exists": True}})
+        row = {"ns": name, "cloneTimestamp": Timestamp(1)}
+
+        def result(*batch, ns="config.reshardingOperations", cursor=Long(0)):
+            return {"ok": 1, "cursor": {"ns": ns, "id": cursor, "firstBatch": list(batch)}}
+
+        check(step.expect, result(row), {})
+        check(step.pending, result(), {})
+        for bad in (result(row, row), result(row, ns=name), result(cursor=Long(1)), result(ns=name),
+                    result({"ns": name}), result({**row, "ns": "other"}),
+                    *(result({**row, "cloneTimestamp": v}) for v in (None, Timestamp(0), Long(1)))):
+            for predicate in (step.expect, step.pending):
+                with self.assertRaises(Violation):
+                    check(predicate, bad, {})
+        with patch.object(wire, "observe", side_effect=(result(), result(row))) as observed:
+            wire.exchange(None, 1, step, {})
+        self.assertEqual(observed.call_count, 2)
+        with self.assertRaises(Violation):
+            check(step.expect, result(), {})
+        with self.assertRaises(Violation):
+            check(step.pending, result(row), {})
+
+    def test_only_an_exact_registered_replacement_can_continue(self):
+        for plan in (*layout.active(), layout.submit("preset")):
+            index = next(i for i, s in enumerate(plan.steps, 1) if s.command == "commitReshardCollection")
+            self.assertEqual([i for i in range(1, len(plan.steps)) if layout.issued(plan, i)], [index])
+            self.assertTrue(run.independent_tail(plan, index))
+            for pos in (index - 1, index):
+                empty = list(plan.steps)
+                empty[pos] = replace(empty[pos], request={})
+                self.assertFalse(run.independent_tail(replace(plan, steps=tuple(empty)), index))
+            steps = list(plan.steps)
+            steps[index] = replace(steps[index], start_before=1)
+            self.assertFalse(layout.issued(replace(plan, steps=tuple(steps)), index))
+        plan = layout.submit("clone")
+        for edit in ({"pending": None}, {"request": {"find": "wrong", "$db": "config"}}):
+            bad = replace(plan, steps=tuple(replace(s, **edit) if "layout.clone" in s.rules else s
+                                            for s in plan.steps))
+            with self.assertRaisesRegex(ValueError, "private resharding"):
+                contract.validate([bad], contract.rulebook())
+
+    def execute(self, plan, reply, completed):
+        n = len(plan.steps)
+        setup = layout.routing.bootstrap()
+        report = dict(run.empty_counts(), histories=2, steps=n+len(setup.steps), inapplicable=[],
+                      additionalReplicaBootstraps=0, deploymentHistories={plan.profile: 2}, offlineChecks={"tests": 1})
+        profile = Mock(profile=plan.profile, router_port=24001, port=24000)
+        with (redirect_stdout(io.StringIO()), patch.object(wire, "connect", side_effect=lambda _: MagicMock()),
+              patch.object(wire, "exchange"), patch.object(wire, "dispatch") as sent,
+              patch.object(wire, "observe", side_effect=[reply]),
+              patch.object(wire, "completion", side_effect=[completed]) as final):
+            run.execute("memory", [setup, plan], profile, report, None)
+        sent.assert_called_once()
+        if final.called:
+            final.assert_called_once_with(*sent.call_args.args[:3])
+        return report, final.called
+
+    def test_missing_coordinator_cannot_pass_or_mask_a_failed_replacement(self):
+        plan = layout.submit("clone")
+        plans = [layout.routing.bootstrap(), plan]
+        missing = {"ok": 0, "errmsg": "missing", "code": 339}
+        report, read = self.execute(plan, missing, {"ok": 1})
+        self.assertTrue(read)
+        summary = reference_report.server_summary(plans, report, {})
+        failure, = summary["failures"]
+        self.assertEqual(failure["commitCode"], 339)
+        self.assertTrue(failure["continued"])
+        self.assertEqual(summary["steps"]["passed"], report["steps"]-1)
+        self.assertNotIn("reshape.commit", report["passingWitnesses"])
+        self.assertEqual(summary["passed"], 1)
+        for value in (None, "339", 339.0, 9):
+            bad = dict(report["failures"][0], commitCode=value)
+            if value is None:
+                del bad["commitCode"]
+            with self.assertRaisesRegex(ValueError, "missing-coordinator"):
+                reference_report.server_summary(plans, {**report, "failures": [bad]}, {})
+        for failed in ({"ok": 0}, TimeoutError()):
+            report, read = self.execute(plan, missing, failed)
+            self.assertTrue(read)
+            summary = reference_report.server_summary(plans, report, {})
+            self.assertEqual(summary["steps"]["failed"], 2)
+            self.assertEqual(summary["steps"]["uncheckedAfterFailure"], len(plan.steps)-failure["step"]-1)
+        for other in ({"ok": 0, "code": 339}, {**missing, "code": 9}, TimeoutError()):
+            report, read = self.execute(plan, other, {"ok": 1})
+            self.assertFalse(read)
+            self.assertNotIn("continued", report["failures"][0])
+
     def test_preset_is_effective_only_on_its_own_cluster(self):
         setup, plan = layout.controlled()
         profile = layout.replica.PRESET
