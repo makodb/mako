@@ -1,4 +1,4 @@
-"""Finite BSON types, query type selectors and simple scalar comparison."""
+"""Finite BSON types, query type selectors and recursive value ordering."""
 
 from . import numeric_order
 from .terms import (Binary, BsonLimit, Code, DBPointer, Decimal128, Long, Millis, ObjectId,
@@ -36,8 +36,10 @@ def selector(value):
 
 
 def comparison_key(value):
-    """Comparable keys for scalar operands and whole integer arrays in reductions."""
+    """Compare whole values. Sort paths apply array selection separately."""
     if value is BsonLimit.MIN_KEY:
+        return -3, 0
+    if type(value) is Undefined:
         return -2, 0
     if value is None:
         return -1, 0
@@ -45,18 +47,23 @@ def comparison_key(value):
         return 0, numeric_order.key(value)
     if type(value) is str:
         return 1, value.encode("utf-8")
+    if type(value) is dict:
+        fields = []
+        for key, item in value.items():
+            kind, payload = comparison_key(item)
+            fields.append((kind, key.encode("utf-8"), payload))
+        return 2, tuple(fields)
     if type(value) is list:
-        require(all(type(x) is int for x in value), "arrays of int32")
-        return 2, tuple(value)
+        return 3, tuple(comparison_key(x) for x in value)
     if type(value) is Binary:
-        return 3, (len(value.data), value.subtype, value.data)
+        return 4, (len(value.data), value.subtype, value.data)
     if type(value) is ObjectId:
-        return 4, value.data
+        return 5, value.data
     if type(value) is bool:
-        return 5, value
+        return 6, value
     if type(value) is Millis:
-        return 6, value.value
-    if type(value) is Timestamp:
         return 7, value.value
+    if type(value) is Timestamp:
+        return 8, value.value
     require(value is BsonLimit.MAX_KEY, "covered comparison types")
-    return 8, 0
+    return 9, 0

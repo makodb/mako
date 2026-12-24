@@ -4420,9 +4420,37 @@ Use a unique final key to resolve ties and check both scan and hinted reads.
 Aggregation compares across these types. Group extrema exclude null and
 missing values when a present operand exists. Update extrema initialize an
 absent field and require a strict comparison for replacement. Ordinary
-numeric and string query ranges retain their type brackets. Array sort
-keys and range predicates with a boundary value as the operand
-remain outside this scalar profile.
+numeric and string query ranges retain their type brackets. Range
+predicates with a boundary value as the operand remain outside this
+scalar profile.
+
+### Array sort keys
+
+The [sort key model](mongo80/sort_keys.py) associates each candidate
+with a sequence of array locations and offsets. Combine candidates
+only when their common locations use the same offsets. If two
+choices require independent arrays in the same document branch,
+reject with BadValue or CannotIndexParallelArrays as in the
+[parallel array tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/query/sort/sort_dotted_paths_parallel_arrays.js#L15-L43).
+Different documents can expand different paths. Only documents that
+survive the filter participate.
+
+Choose the lexicographically first consistent tuple under all sort
+directions. For a single array field, this gives the minimum for
+ascending and maximum for descending order, including elements that
+do not satisfy the [filter](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/sort/#filter-and-sort-by-an-array-field).
+An empty terminal array sorts with undefined before null. Missing
+descendants of empty arrays sort with null. Compare nested arrays
+lexicographically. Compare whole documents in stored field order
+using each value's type, field name and then recursive value.
+An explicit array position selects the entire member before any
+further traversal. Exclude ambiguous numeric index paths where a
+document in that array also has the chosen numeric field name.
+
+The [programs](mongo80/sort_cases.py) use simple collation and an
+explicit identifier suffix. Require the same total order for find and
+aggregation, a prefix after a limit, and complete results across
+C cursor batches. Repeat selected reads with a named index hint.
 
 ### Numeric comparisons
 

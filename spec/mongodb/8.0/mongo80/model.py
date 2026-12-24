@@ -3,7 +3,7 @@
 from copy import deepcopy
 from dataclasses import dataclass, field
 
-from . import aggregation, catalog, collation, crud_options, joins, query, reads, schema, writes
+from . import aggregation, catalog, collation, crud_options, joins, query, reads, schema, sort_keys, writes
 from .catalog import Catalog
 from .expressions import ExpressionFailure
 from .query import fields, nat, simple
@@ -226,6 +226,9 @@ class Model:
         if command == "find":
             try:
                 values = reads.select(rows, request, rules, state.catalog.indexes, state.record_ids, default)
+            except sort_keys.ParallelArrays as error:
+                rules.add(str(error))
+                return OneOf((fail(2), fail(171))), None
             except schema.Invalid as error:
                 rules.add(str(error))
                 return fail(), None
@@ -261,6 +264,9 @@ class Model:
             try:
                 values = aggregation.pipeline(rows, request["pipeline"], rules, request.get("let"), mode,
                                               sources=sources, indexes=state.catalog.indexes)
+            except sort_keys.ParallelArrays as error:
+                rules.add(str(error))
+                return OneOf((fail(2), fail(171))), None
             except (aggregation.buckets.InvalidBucket, aggregation.windows.InvalidWindow, ExpressionFailure) as error:
                 rules.add(str(error))
                 code = error.code if isinstance(error, ExpressionFailure) else None

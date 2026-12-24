@@ -1,6 +1,6 @@
 """Finite, deterministic sublanguage for selection, ordering and projection."""
 
-from . import collation
+from . import collation, sort_keys
 from .bson_types import comparison_key
 from .predicate import members, path_values, predicate
 from .terms import Long, require
@@ -57,6 +57,14 @@ def order(rows, spec, rules, mode=None, *, allow_unique=False):
     require(type(spec) is dict and spec, "explicit sort required")
     require(allow_unique or next(reversed(spec)) == "_id", "unique _id suffix required")
     rules.add("query.sort")
+    require(all(type(k) is str for k in spec), "sort paths")
+    if any("." in key or any(type(row.get(key)) is list for row in rows) for key in spec):
+        require(not mode or mode["locale"] == "simple", "simple path sort")
+        paths = [[simple(part) for part in name.split(".")] for name in spec]
+        directions = list(spec.values())
+        require(all(type(d) is int and d in (-1, 1) for d in directions), "unsupported direction")
+        rules.add("query.bson_order")
+        return sort_keys.sort(rows, paths, directions)
     ranked = [(row, ()) for row in rows]
     for key, direction in reversed(spec.items()):
         simple(key)
@@ -65,7 +73,6 @@ def order(rows, spec, rules, mode=None, *, allow_unique=False):
             rules.add("collation.numeric")
             ranked = [(row, (collation.sort_key(row.get(key), mode), *suffix)) for row, suffix in ranked]
         else:
-            require(all(type(row.get(key)) is not list for row in rows), "sort requires scalar keys")
             if any(type(row.get(key)) not in (int, Long) for row in rows):
                 require(not mode or mode["locale"] == "simple", "simple scalar sort")
                 rules.add("query.bson_order")

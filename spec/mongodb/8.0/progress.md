@@ -9051,6 +9051,20 @@ expressions, patterns and projection selections passed all 847 steps
 in 78 histories. Two independent public pattern predictions still
 disagree with the release.
 
+**Array and compound sort keys** (`b531b46f65711048`, 6,035
+histories, 3,366 rules and 1,950 documents). Preserve the array
+position shared by a compound key. Include empty arrays, whole
+subarrays, document prefixes, numeric positions, mixed directions,
+filtered extremes, named hints and independent parallel arrays.
+Check published sort orders offline and verify raw commands and C
+cursor batches. The public ambiguity test for a numeric field
+coinciding with an array offset specifies an index build error.
+That case remains outside this sort contract.
+
+All 2,273 offline tests passed. MongoDB 8.0.38 passed all 382 steps
+in 27 sorting histories and 1,264 steps in the field-paths,
+numeric-order, bson-values and reads selections.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

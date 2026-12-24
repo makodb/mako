@@ -91,8 +91,10 @@ class NativeBson(unittest.TestCase):
         for tie in (({}, {"v": None}), ({"v": Long(1)}, {"v": 1})):
             with self.assertRaisesRegex(Unsupported, "ambiguous"):
                 query.order(tie, {"v": 1}, set(), allow_unique=True)
-        with self.assertRaises(Unsupported):
-            query.order([{"v": [1], "_id": 1}], {"v": 1, "_id": 1}, set())
+        rows = [{"v": [2], "_id": 1}, {"v": 1, "_id": 2}]
+        self.assertEqual(query.order(rows, {"v": 1, "_id": 1}, set()), rows[::-1])
+        with self.assertRaisesRegex(Unsupported, "ambiguous"):
+            query.order([{"v": [1]}, {"v": 1}], {"v": 1}, set(), allow_unique=True)
 
     def test_query_brackets_and_expression_order(self):
         selected = predicate.predicate({"v": {"$gt": 0}}, set())

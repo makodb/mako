@@ -1170,6 +1170,8 @@ a run can make an optional field mandatory.
 Use `--suite field-paths` for [dotted selectors and expressions](interface.md#state-transitions).
 This selection pairs finds and aggregation matches, checks selected
 paths before and after building an index, and monitors C cursors.
+Use `--suite array-sort` for [array sort keys](interface.md#array-sort-keys),
+including compound keys, position selection and parallel array errors.
 
 For scalar BSON numbers, run the [arithmetic](interface.md#numeric-expressions)
 selection with `--suite numeric` and the [comparison](interface.md#numeric-comparisons)
