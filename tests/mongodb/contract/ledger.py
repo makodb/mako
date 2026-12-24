@@ -7,7 +7,7 @@ from mongo80.terms import Contains, Number
 import sources
 
 
-def alternate_inputs(name, slots, requests, totals):
+def alternate_inputs(name, slots, requests, totals, negatives=None):
     path, rule, specs = syntax.ALTERNATE[name]
     expected = [{"source": path, "line": line, "path": field, "form": form, "rule": rule}
                 for line, field, form, _ in specs]
@@ -17,14 +17,24 @@ def alternate_inputs(name, slots, requests, totals):
     checked = []
     for slot in slots:
         key, label = slot["path"], slot["form"]
-        witnessed = positive = excluded = 0
-        for step in requests:
+        witnessed = positive = excluded = invalid = 0
+        for index, step in enumerate(requests):
             if name == "applyOps" and "restricted.apply" in step.rules:
                 # A no-role sentinel is an authorization check. It cannot supply an entry array.
                 if (type(step.request[name]) is not int or step.request[name] != 1 or
                         step.expect.fields.get("ok") != Number(0)):
                     raise ValueError("invalid restricted applyOps sentinel")
                 excluded += 1
+                continue
+            if step.invalid_type == key:
+                # A different mechanism name still has BSON string type.
+                if (name != "authenticate" or key not in ("mechanism", "user")
+                        or key not in step.request or syntax.accepts("string", step.request[key]) is not False
+                        or step.expect.fields.get("ok") != Number(0)):
+                    raise ValueError(f"expected one X.509 string type mismatch at {name}.{key}")
+                if negatives is not None:
+                    negatives.remove((name, index, key))
+                invalid += 1
                 continue
             if name == "authenticate" and key == "user" and key not in step.request:
                 continue
@@ -36,6 +46,10 @@ def alternate_inputs(name, slots, requests, totals):
         # A focused selection may include only rejection cases or omit this command entirely.
         totals["alternateWitnessed" if positive else "alternateOpen"] += 1
         checked.append({**slot, "occurrences": witnessed, "positiveRuleUses": positive, "excluded": excluded})
+        if invalid:
+            checked[-1]["invalidOccurrences"] = invalid
+            totals["alternateInvalidOccurrences"] += invalid
+            totals["alternatePathsWithRejection"] += 1
         totals["alternatePaths"] += 1
     return checked
 
@@ -80,7 +94,8 @@ def templates(requests, commands, totals, pages, negatives):
             items.append(item)
         totals["syntaxReviewed" if items else "syntaxMissing"] += 1
         if name in syntax.OTHER:
-            source = {**source, "alternate": alternate_inputs(name, source.get("alternate"), requests[name], totals)}
+            alternate = alternate_inputs(name, source.get("alternate"), requests[name], totals, negatives)
+            source = {**source, "alternate": alternate}
         if name in commands:
             commands[name]["syntax"] = {**source, "inputs": items}
     if reviewed != pages:

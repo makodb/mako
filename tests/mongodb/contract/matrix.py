@@ -483,6 +483,7 @@ def markdown(report):
     yield ("Release declarations, tests and the authentication specification supply "
            f"{counts.get('alternateWitnessed', 0)} of {counts['alternatePaths']} additional positive input forms for the "
            f"{counts['alternatePages']} active pages without manual templates. "
+           f"{counts.get('alternatePathsWithRejection', 0)} forms have separate type rejections. "
            "These forms are counted separately. See `coverage --command NAME` for source locations.")
     yield ""
     for name, row in rows.items():

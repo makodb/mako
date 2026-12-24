@@ -10837,6 +10837,15 @@ The existing migration suite passed 636/636 steps in 16 histories
 using the shared boundary and write checks. All 2,857 offline tests
 passed.
 
+**Certificate command field types**
+(`0f878e43670a1132`, 11,394 histories, 4,182 rules, 2,154 documents).
+Verify the two alternate syntax string fields with a registered
+test certificate on a private socket. Anonymous identity persisted
+after both malformed commands. The named control, effective role,
+read and logout passed. All 120 MongoDB steps across 16 histories
+and 2,858 offline tests passed. Check the exact membership and
+registration order of the certificate group.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

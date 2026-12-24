@@ -40,7 +40,9 @@ the raw and C driver rejection cases.
 
 Use `--suite declaration-booleans` and `--suite declaration-boolean-writes` for [the published optional Boolean parser cases](interface.md#optional-boolean-examples).
 
-Use `--suite declaration-boolean-routing` for [the same parser on sharding and migration commands](interface.md#optional-boolean-examples).
+Use `--suite x509` for [certificate login and its two declared string fields](interface.md#certificate-command-fields).
+
+Use `--suite declaration-boolean-routing` for [optional Boolean fields on sharding and migration commands](interface.md#optional-boolean-examples).
 
 Use `--suite resharding-fields` and `--suite preset-resharding` for [resharding field types and placement](interface.md#resharding-field-types).
 

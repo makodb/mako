@@ -9751,6 +9751,20 @@ put a requested collation in `opts` of
 `mongoc_collection_read_command_with_opts`. Require the same document
 on the started command and its absence for an inherited comparison.
 
+#### Certificate command fields
+
+The driver authentication specification provides the alternate
+syntax for `authenticate`. Its release declaration requires
+`mechanism` and permits omission of `user`. Both values are
+strings. In [the local TLS fixture](mongo80/certificate_users.py)
+keep the certificate and registered subject fixed. Replace one
+field at a time with BSON binary. Require a command error and
+an anonymous connection after each rejection. On that socket
+require the typed command to identify the subject, the scoped
+read to succeed and logout to restore anonymous identity.
+Count these as alternate syntax rejections. A different string
+cannot supply a type rejection.
+
 #### Optional Boolean examples
 
 The release uses an `any` BSON declaration with a custom parser

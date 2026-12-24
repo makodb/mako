@@ -15,6 +15,24 @@ import transport
 
 
 class CertificateUserTests(unittest.TestCase):
+    def test_alternate_inputs_count_only_the_two_string_mismatches(self):
+        import ledger
+        plan = cert.field_types()
+        _, wrong, still, other, anonymous, control, *_ = plan.steps
+        self.assertEqual(still, anonymous)
+        self.assertEqual(control.request, {**cert.login(True), "$db": cert.EXTERNAL})
+        totals, fields = ledger.options([plan])
+        slots = fields["authenticate"]["syntax"]["alternate"]
+        self.assertEqual(totals["alternateInvalidOccurrences"], 2)
+        self.assertEqual([(v["path"], v.get("invalidOccurrences", 0), v["positiveRuleUses"]) for v in slots],
+                         [("authenticate", 0, 1), ("mechanism", 1, 1), ("user", 1, 1)])
+        for bad in (wrong, other):
+            self.assertEqual([k for k, v in bad.request.items() if v != control.request[k]], [bad.invalid_type])
+            for changed in (replace(bad, invalid_type=None), replace(bad, expect=control.expect),
+                            replace(bad, request={**control.request, bad.invalid_type: "different"})):
+                with self.assertRaises(ValueError):
+                    ledger.options([replace(plan, steps=(changed,))])
+
     def test_first_command_and_effective_role_on_the_same_connection(self):
         for named in (False, True):
             greeting, status, *rest = cert.speculative(named).steps
@@ -130,11 +148,14 @@ class CertificateUserTests(unittest.TestCase):
         wire = list(cert.histories())
         with self.assertRaisesRegex(ValueError, "registration"):
             list(run.deployments(wire))
-        for case in [None, *[p.name for p in contract.compile_plans("x509")]]:
+        names = [p.name for p in contract.compile_plans("x509")]
+        self.assertIn(cert.field_types().name, names)
+        for case in [None, *names]:
             [(profile, group)] = list(run.deployments(run.selected("x509", case)))
             self.assertEqual(profile, replica.X509)
             self.assertEqual(group[0], cert.registration())
-            self.assertEqual(len(group), 15 if case is None else 1 if case == cert.SETUP else 2)
+            expected = names if case is None else [cert.SETUP] if case == cert.SETUP else [cert.SETUP, case]
+            self.assertCountEqual([plan.name for plan in group], expected)
         for plan, explicit in zip(wire[:2], (False, True), strict=True):
             identity = plan.steps[1]
             self.assertEqual("user" in identity.request, explicit)

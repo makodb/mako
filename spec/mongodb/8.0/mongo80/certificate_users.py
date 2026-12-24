@@ -158,6 +158,23 @@ def versioned():
                                       versioned, signed_in, logout, before), replica.X509)
 
 
+def field_types():
+    """Type checks on one local connection with the registered certificate."""
+    from .operator_trials import failure
+    from .option_pairs import malformed
+    before = step("x509.identity", "admin", STATUS, anonymous())
+    control = step("x509.login", EXTERNAL, login(True), ok(dbname=EXTERNAL, user=SUBJECT))
+    steps = [before]
+    for key in ("mechanism", "user"):
+        wrong = replace(control, rules=("wire.frame", "wire.body", "declaration.x509_string"),
+                        request=malformed(control.request, key), expect=failure(None), invalid_type=key)
+        steps.extend((wrong, before))
+    steps.extend((control, step("x509.identity", "admin", STATUS, authenticated()),
+                  step("x509.read", DATABASE, READ, empty()),
+                  step("x509.identity", EXTERNAL, {"logout": 1}, ok()), before))
+    return History("x509_field_types", tuple(steps), replica.X509)
+
+
 def histories():
     before = step("x509.identity", "admin", STATUS, anonymous())
     read = step("x509.read", DATABASE, READ, empty())
@@ -172,6 +189,7 @@ def histories():
     yield speculative(False)
     yield speculative(True)
     yield versioned()
+    yield field_types()
     denied = step("x509.absent", EXTERNAL, login(), fail())
     yield History(WITHOUT_LEAF, (before, denied, before), replica.X509)
 
