@@ -2002,6 +2002,17 @@ def validate(plans, rules, layer="wire"):
                         identities.add(term.name)
         for name, positions in agreements.items():
             i, arity = positions[0]
+            if name == declared_transactions.DECISION:
+                # The sealed token plans link an in-transaction read to
+                # the retry, or a commit to its externally visible state.
+                # A probed commit ties all three observations together.
+                probe = declared_transactions.PROBE in plan.steps[i].rules
+                next_step = plan.steps[i + 1] if i + 1 < len(plan.steps) else None
+                count = 3 if probe and next_step and next_step.command == "commitTransaction" else 2
+                if (layer != "wire" or not plan.name.startswith(declared_transactions.PREFIX)
+                        or positions != [(i + offset, 2) for offset in range(count)]):
+                    raise ValueError(f"invalid recovery decision in {plan.name}")
+                continue
             if name == migration_fields.AGREEMENT and plan.profile == replica.SHARDS:
                 # Only the two frozen concern failures have three correlated
                 # observations of catalog ownership and physical placement.

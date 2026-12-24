@@ -18,6 +18,7 @@ from mongo80 import await_commit, maintenance, partition_source, replica
 from mongo80.client import PublishedCall
 import pool_observations
 import reply_observations
+import transaction_observations
 import rule_evidence
 import run
 import sources
@@ -383,6 +384,7 @@ def server_summary(plans, report, registry, sites=None, credits=None):
                       "uncheckedAfterFailure": after, "blocked": unstarted},
             "failures": details, "probes": probes, "offlineTests": report["offlineChecks"]["tests"],
             "optionalReplies": reply_observations.summarize(report.get("optionalReplies", []), observed),
+            "transactionOutcomes": transaction_observations.summarize(report.get("transactionOutcomes", []), observed),
             "awaitData": await_window(report.get("awaitData", []), observed),
             "partitions": partition_window(report.get("partitions", []), observed),
             "compactionAttempts": compaction_attempts(report.get("compactionAttempts", []), observed),

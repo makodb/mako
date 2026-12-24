@@ -9779,9 +9779,32 @@ commit with exactly one visible record.
 For each of commit and abort, make the replacement in the recovery
 token or its shard identifier after a valid transactional write.
 Require an error and no visible write before sending the complete
-token back to the original router. Check the final state and end
-the parent. Compare the entire schedule offline so another shard,
-a changed session or a missing state check cannot be substituted.
+token back to the original router. The driver transaction
+specification allows a command error to abort a transaction.
+The release tests describe the results of an implicit abort.
+Neither source classifies every malformed recovery request as
+fatal. Check the following disjoint outcomes.
+
+| Transaction after the error | Optional inside read | Retry | Outside read |
+|---|---|---|---|
+| Still open | One private document | Successful commit | One document |
+| Still open | One private document | Successful abort | Empty |
+| Aborted | Code 251 | Code 251 for either finish | Empty |
+
+Run the original schedules and a second set with the inside read.
+Bind the choice to the first discriminating reply. No later step
+may choose another branch. Require a second insert and commit
+under the same parent with a higher transaction number and verify
+the new key before ending the parent. Check the entire schedule
+offline so a different shard, session or skipped read cannot
+satisfy the contract.
+
+The [outcome audit](../../../tests/mongodb/contract/transaction_observations.py)
+records only the reached positions and decision labels, including
+any checked prefix before a failure. Reconcile the branch and
+visibility again when reading a validation report. Keep the
+initial unconditional prediction at revision `857c5b5f6b`
+as a separate result.
 
 #### Shared read field types
 

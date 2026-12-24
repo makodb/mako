@@ -23,6 +23,7 @@ import map_observer
 import pipe_target
 import pool_observations
 import reply_observations
+import transaction_observations
 from mongo80 import auth_monitor, auth_retries, external_pipes, member_discovery, range_cases, search_service
 from mongo80 import balanced, balanced_logs, key_vault, lb_programs, oidc, queryable
 from mongo80 import backup_barriers, command_directory, locks, wire_compression, write_path_cases
@@ -904,9 +905,14 @@ def execute(target, plans, deployment, report, adapter):
                                     stepdown_sent = time.monotonic()
                                 elif "force.release" in step.rules:
                                     verify_unfreeze(stepdown_sent)
-                                if paths:
+                                transaction = transaction_observations.selected(step)
+                                if paths or transaction:
                                     def checked(value):
-                                        presence.extend(reply_observations.sample(paths, value))
+                                        if paths:
+                                            presence.extend(reply_observations.sample(paths, value))
+                                        if transaction:
+                                            observation = transaction_observations.sample(plan.name, index, step, value)
+                                            report["transactionOutcomes"].append(observation)
 
                                     matched = wire.exchange(connection, index, step, env, checked=checked)
                                 else:
@@ -1322,7 +1328,8 @@ def empty_counts():
     return {"passedHistories": 0, "passedSteps": 0, "passingWitnesses": {},
             "failures": [], "sourceReviews": [], "blocked": [], "responseStreams": [],
             "interruptedCommits": [], "publishedExamples": [], "historyTimes": [], "optionalReplies": [],
-            "recoveryCounts": [], "awaitData": [], "partitions": [], "compactionAttempts": []}
+            "recoveryCounts": [], "awaitData": [], "partitions": [], "compactionAttempts": [],
+            "transactionOutcomes": []}
 
 
 def private_replacement(plan):
@@ -1431,7 +1438,7 @@ def evaluate_groups(target, binary, groups, adapter):
     for result in results:
         for field in ("passedHistories", "passedSteps", "failures", "sourceReviews", "blocked", "responseStreams",
                       "interruptedCommits", "publishedExamples", "optionalReplies", "recoveryCounts", "awaitData",
-                      "partitions", "compactionAttempts"):
+                      "partitions", "compactionAttempts", "transactionOutcomes"):
             summary[field] += result[field]
         witnesses.update(result["passingWitnesses"])
     summary["passingWitnesses"] = dict(witnesses)

@@ -5,15 +5,16 @@ from dataclasses import replace
 import unittest
 
 import contract
+import transaction_observations as observations
 from mongo80 import child_sessions as child, declared_transactions as cases
-from mongo80.terms import Binary, Number, same_pattern
+from mongo80.terms import Binary, Long, Number, Violation, check, same_pattern
 import release_inputs
 
 
 class TransactionDeclarations(unittest.TestCase):
     def test_single_start_field_and_original_commit(self):
         plans = list(cases.histories())
-        self.assertEqual(len(plans), len(cases.START) + 2 * len(cases.TOKEN))
+        self.assertEqual(len(plans), len(cases.START) + 4 * len(cases.TOKEN))
         for path, plan in zip(cases.START, plans[:8], strict=True):
             start, _, bad, empty, valid, finish, read, end = plan.steps
             self.assertTrue(same_pattern(start, child.start()) and same_pattern(end, child.end()))
@@ -30,17 +31,59 @@ class TransactionDeclarations(unittest.TestCase):
             repaired[key] = valid.request[key]
             self.assertEqual(repaired, valid.request)
 
-    def test_same_router_recovery_closes_only_the_original_write(self):
-        for path in cases.TOKEN:
-            for action in ("abort", "commit"):
-                plan = cases.history(path, action)
-                _, _, insert, bad, empty, finish, read, _ = plan.steps
-                self.assertEqual(bad.command, action + "Transaction")
-                self.assertEqual(bad.expect.fields["ok"], Number(0))
-                token = insert.expect.fields["recoveryToken"]
-                self.assertEqual(finish.request, {**bad.request, "recoveryToken": token})
-                self.assertTrue(same_pattern(empty, child.read(plan.name, False)))
-                self.assertTrue(same_pattern(read, child.read(plan.name, action == "commit")))
+    def decisions(self, action, probe, aborted):
+        plan = cases.history(cases.TOKEN[0], action, probe=probe)
+        _, _, insert, bad, empty, *tail = plan.steps
+        finish, _, next_write, next_commit, _, _ = tail[-6:]
+        token = insert.expect.fields["recoveryToken"]
+        self.assertEqual(finish.request, {**bad.request, "recoveryToken": token})
+        self.assertEqual(bad.expect.fields["ok"], Number(0))
+        self.assertTrue(same_pattern(empty, child.read(plan.name, False)))
+        for step in (next_write, next_commit):
+            self.assertEqual(step.request["txnNumber"], Long(1))
+            self.assertEqual(step.request["lsid"], insert.request["lsid"])
+        self.assertEqual(next_commit.command, "commitTransaction")
+
+        def batch(rows):
+            return {"ok": 1, "cursor": {"id": Long(0), "ns": plan.name + "." + child.COLL, "firstBatch": rows}}
+
+        missing = {"ok": 0, "code": 251, "errmsg": "missing"}
+        outcomes = [missing if aborted else {"ok": 1}, batch([child.DOC] if action == "commit" and not aborted else [])]
+        if probe:
+            outcomes.insert(0, missing if aborted else batch([child.DOC]))
+        sites = [(plan.name, i, step) for i, step in enumerate(plan.steps, 1) if observations.selected(step)]
+        env, rows = {}, []
+        for site, outcome in zip(sites, outcomes, strict=True):
+            check(site[2].expect, outcome, env)
+            rows.append(observations.sample(*site, outcome))
+        return sites, rows, outcomes
+
+    def test_surviving_and_aborted_are_disjoint_and_must_agree(self):
+        for action in ("commit", "abort"):
+            for probe in (False, True):
+                for aborted in (False, True):
+                    sites, rows, replies = self.decisions(action, probe, aborted)
+                    _, _, opposite = self.decisions(action, probe, not aborted)
+                    result = observations.summarize(rows, sites)
+                    decision = "aborted" if aborted else "finished"
+                    self.assertEqual(result["decisions"], {action + "Transaction." + decision: 1})
+                    with self.assertRaises(Violation):
+                        check(sites[-2][2].expect, {"ok": 0, "code": 72, "errmsg": "other"}, {})
+                    if not probe and action == "abort":
+                        continue
+                    with self.assertRaises(Violation):
+                        env = {}
+                        for (_, _, step), value in zip(sites, replies[:-2] + opposite[-2:-1] + replies[-1:], strict=True):
+                            check(step.expect, value, env)
+
+    def test_report_rejects_missing_swapped_and_contradictory_observations(self):
+        sites, rows, _ = self.decisions("commit", True, True)
+        for bad in (rows[1:], rows + rows[-1:], list(reversed(rows)), [{**rows[0], "step": True}, *rows[1:]],
+                    [rows[0], {**rows[1], "outcome": "finished"}, rows[2]],
+                    [*rows[:2], {**rows[2], "outcome": "published"}]):
+            with self.assertRaises(ValueError):
+                observations.summarize(bad, sites)
+        self.assertEqual(observations.summarize(rows[:1], sites[:1])["decisions"], {})
 
     def test_reject_unrelated_member_or_missing_postcondition(self):
         plan = cases.history(cases.TOKEN[0], "commit")

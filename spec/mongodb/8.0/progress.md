@@ -10754,6 +10754,20 @@ a deletion flag or a findAndModify batch field. Check the chosen
 record, upsert identifier or removed record after the typed write
 on the wire and through the C database command.
 
+**Transaction errors and visible state**
+(`e4a83fd43571184b`, 11,284 histories, 4,152 rules, 2,154 documents).
+The initial token prediction assumed that every malformed finish
+left the transaction active. The driver specification at lines
+813–816 allows an implicit abort. Two pinned release tests require
+code 251 after abort. Check both possible states against a shared
+decision, including explicit negative tests for inconsistent replies.
+All 2,833 offline tests and 164/164 MongoDB steps passed. All eight
+finish retries reported 251. The four inside reads reported 251
+and all eight outside reads were empty. All eight new transactions
+on the same parent committed with the higher number. The surviving
+branch passed offline checks only. The first run remains at
+`857c5b5f6b`.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
