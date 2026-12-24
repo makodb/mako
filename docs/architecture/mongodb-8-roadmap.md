@@ -177,6 +177,13 @@ reconciles all 89,511 MongoDB steps and 680 private programs at
 to trace the 97 failed steps, 54 failed programs and 368 failed
 independent checks to the clauses and source interpretations.
 
+The [replication and assertion audit](../../spec/mongodb/8.0/validation/README.md#replication-and-published-driver-assertions)
+at `9784f12b3` accounts for all 92,743 MongoDB steps and 683 private
+C programs. The [updated index](../../spec/mongodb/8.0/validation/replication-findings.md)
+traces 113 failed steps and 54 failed programs. The assertion lookup
+identifies nine differences in four published cases and keeps
+2,400 gated assertions separate from executable controls.
+
 The [reply conditions](../../spec/mongodb/8.0/README.md#reply-conditions)
 link optional fields and omissions to specific rules. Reconcile the
 confirmed field observations in each new audit. For a missing field

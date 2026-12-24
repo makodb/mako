@@ -517,6 +517,81 @@ python3 tests/mongodb/contract/reference_findings.py \
   --revision ddb8946b9 spec/mongodb/8.0/validation/membership.json
 ```
 
+## Replication and published driver assertions
+
+The [audit](replication.json) covers source revision
+`9784f12b36d5eaf1f31952eabfc57b602d2b9a76` and contract
+`88475b20f3baa138`. The 57 selections used MongoDB 8.0.38 and
+libmongoc 2.6.1. The 27 MongoDB selections each passed all 2,628
+offline tests. They share some setup histories. Across all selections
+there were 9,686 distinct histories. The later bucket and option
+controls have [separate focused results](../progress.md).
+
+| Selection | Histories or programs passed | MongoDB steps passed |
+|---|---:|---:|
+| Main | 8,718 / 8,821 | 79,575 / 79,684 |
+| 26 supplemental | 1,236 / 1,240 | 13,055 / 13,059 |
+| 30 private C | 629 / 683 | — |
+
+Every one of the 92,743 MongoDB steps has a verdict. Of the 97
+failed positions in the [membership audit](#role-membership-and-outstanding-comparisons),
+96 failed again. The initial status with chaining disabled passed.
+The [comparison index](replication-findings.md) groups all 113
+failed steps and 54 failed programs under 39 topics. These 17
+additional failed steps explain the change in the MongoDB count.
+
+* Twelve conversions of decimal text with discarded digits disagreed
+  with nearest-even rounding. The independent predictions using
+  truncation toward zero matched on the same replies.
+* Two empty-string replacements in multibyte text disagreed with
+  code point positions. Both matched insertion at byte boundaries.
+* The first attempt to restart background compaction and the next
+  stop both returned `ObjectIsBusy` (314). The distinct C retry
+  history passed. It supplies no credit for either failed first call.
+* With the balancer paused, a second shard removal reported completion
+  where the clause required an ongoing drain.
+
+Of 4,549 private calls, 4,404 matched, 44 failed, ten were interrupted
+by a peer failure and 91 lacked an input URI. Each of the ten
+interrupted calls has an identified position. No remaining call
+lacked attribution or went unexamined after a failure.
+
+All 3,922 rules were scheduled. Of these, 3,663 passed at every
+position and 123 at some positions. The other 136 comprise 95
+independent public rules, 26 deployment rules and 15 private C
+rules. All ten literal examples passed. Independent public checks
+matched 107 of 583 predictions from 112 rules. Of the 420 checks
+shared with the membership audit, only the lock report changed.
+It matched this time. In 18 comparisons the independent prediction
+matched while the main step failed. Four comparisons failed both
+predicates. Neither prediction can replace the other.
+
+The [assertion evidence](#reading-published-assertion-evidence)
+uses 1,597 witness histories. Of 8,705 published sites, 6,294
+matched and nine differed. There were no unconfirmed modeled sites.
+Of 1,058 cases with modeled assertions, 1,054 matched all such
+assertions. The four differing cases concern two checkout counts
+and two event sequences. Each event sequence contributes a group
+and its individual differing positions. A further 571 cases have
+no modeled sites.
+
+Of the 2,400 gated sites, 1,616 are conditional, 731 cover other
+versions and 53 have explicit skips. Two additional sites ignore
+the result and error. For 375 conditional cases the separate controls
+matched in 279 explicit API and 16 server histories. The other 80
+cases have no available control. None receives credit for the gated
+assertions.
+
+From the repository root, reproduce the index and inspect one
+of the two cursor counts with
+
+```sh
+file=spec/mongodb/8.0/validation/replication.json
+python3 tests/mongodb/contract/reference_findings.py --revision 9784f12b3 "$file"
+python3 tests/mongodb/contract/assertion_evidence.py "$file" \
+  --revision 9784f12b3 --upstream 'load_balancers/cursors.json#3'
+```
+
 ## Reading command evidence
 
 New reports include `commandEvidence`. Compare `planned` with

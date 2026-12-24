@@ -100,6 +100,24 @@ class Findings(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not bound"):
             findings.collect(self.report, self.files)
 
+    def test_first_compaction_attempt_separates_busy_from_other_failures(self):
+        rules = {k: rule(k) for k in ("client.maintenance", "maint.stop", "maint.restart", "maint.immediate_stop")}
+        selection = {"target": "mongodb", "suite": "all"}
+        failure = {"history": "driver-maintenance_auto", "continued": True, "step": 8, "compactionBusy": True,
+                   "command": "autoCompact", "obligations": ["client.maintenance"], "type": "violation",
+                   "profile": "standalone"}
+        for n, key in enumerate(("maint.stop", "maint.restart", "maint.immediate_stop"), 7):
+            for busy in (True, False):
+                title, site = findings.position(selection, dict(failure, step=n, compactionBusy=busy), rules)
+                self.assertEqual(title, "First attempt to change background compaction")
+                self.assertIs(site["compactionBusy"], busy)
+                self.assertEqual(site["positionRules"], ["client.maintenance"])
+                self.assertEqual(site["rules"], ["client.maintenance", key])
+        for edits in ({"history": "driver-maintenance_retry"}, {"step": 4}, {"step": 8.0}, {"command": "compact"},
+                      {"continued": False}, {"compactionBusy": 1}, {"obligations": []}, {"profile": "router"}):
+            with self.assertRaisesRegex(ValueError, "compaction attempt"):
+                findings.position(selection, {**failure, **edits}, rules)
+
     def test_unclassified_failure_and_a_later_private_mismatch(self):
         extra = self.local["failures"][0]
         extra["postFailure"] = {"mismatch": {**extra["callMismatch"], "step": 3}}

@@ -107,6 +107,7 @@ TOPICS = (
     ("Rotation comment in the log", "log.comment"),
     ("Draining a shard with the balancer paused", "owners.wait_balancer"),
     ("Router recovery counters", "route.recovered_count"),
+    ("First attempt to change background compaction", "maint.stop maint.restart maint.immediate_stop"),
     ("Strict API admission of movePrimary", "api.primary"),
     ("Primary after the strict API command", "api.unchanged"),
     ("Authentication error on checkout", "client.fault_auth_checkout"),
@@ -199,7 +200,20 @@ def position(suite, failure, rules):
                 site["peerCalls"] = item
         else:
             site["channel"] = "program"
-    title, keys = classify(name, obligations, rules)
+    context = []
+    if "compactionBusy" in failure:
+        changes = {7: "maint.stop", 8: "maint.restart", 9: "maint.immediate_stop"}
+        require(name == "driver-maintenance_auto" and site["channel"] == "step"
+                and site["profile"] == "standalone" and site["command"] == "autoCompact"
+                and site["continued"] is True and site["outcome"] == "violation"
+                and "client.maintenance" in obligations and type(site["step"]) is int
+                and site["step"] in changes and type(failure["compactionBusy"]) is bool,
+                "unbound first compaction attempt")
+        site["compactionBusy"] = failure["compactionBusy"]
+        context.append(changes[site["step"]])
+    title, keys = classify(name, [*obligations, *context], rules)
+    if context:
+        keys = sorted(set(keys) | {"client.maintenance"})
     return title, {**site, "rules": keys, "positionRules": obligations}
 
 

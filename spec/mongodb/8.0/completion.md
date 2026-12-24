@@ -52,6 +52,14 @@ compares 420 independent predictions with the primary verdicts on the
 same replies. The 91 calls blocked by missing handles and the 55
 without individual verdicts receive no call credit.
 
+The [replication and assertion audit](validation/README.md#replication-and-published-driver-assertions)
+at `9784f12b3` covers 9,686 histories and 3,922 rules. The
+[updated index](validation/replication-findings.md) identifies 113
+failed MongoDB steps, 54 failed private C programs and 476 failed
+independent checks. All 6,303 modeled published assertions have a
+verdict, with nine differences in four cases. Another 2,400 sites
+are gated and two explicitly ignore the outcome.
+
 ## Evidence and decisions
 
 Use the pinned 8.0 manual, driver specifications and public C driver

@@ -20,12 +20,14 @@ which need an environment unavailable to the current audit. They have
 their own canonical export, evidence, rejected examples and digest.
 They contribute no live verdict or ordinary history coverage.
 
-The [membership audit](validation/README.md#role-membership-and-outstanding-comparisons)
-records 89,414/89,511 MongoDB steps and 626/680 private C programs
-passing at `ddb8946b9`. The [comparison index](validation/findings.md)
-links the 37 failure topics and 102 independent public rules to
-their frozen clauses. Compare the recorded digest before applying
-a verdict to a later history.
+The [replication and assertion audit](validation/README.md#replication-and-published-driver-assertions)
+records 92,630/92,743 MongoDB steps and 629/683 private C programs
+passing at `9784f12b3`. The [comparison index](validation/replication-findings.md)
+links 39 failure topics and 112 independent public rules to the
+frozen clauses. The [assertion lookup](validation/README.md#reading-published-assertion-evidence)
+locates the nine differing C driver assertions and the prerequisites
+for 2,400 gated sites. Compare the digest before applying a verdict
+to a later history.
 
 Use `--suite default-propagation` for [replica set defaults](interface.md#global-concern-defaults)
 across elections and restarts. Use `--module test_default_propagation`

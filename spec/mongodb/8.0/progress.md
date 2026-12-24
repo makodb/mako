@@ -10278,6 +10278,20 @@ contents before and after the valid command. The offline gate passed
 libmongoc 2.6.1. This brings planned same-history contrasts to 85
 distinct paths. Unrestricted comment controls earn no rejection credit.
 
+**Replication and published driver assertions**
+
+The [complete audit](validation/README.md#replication-and-published-driver-assertions)
+of `9784f12b3` covers contract `88475b20f3baa138`. The 57 selections
+account for 9,686 histories. MongoDB matched 92,630/92,743 steps,
+the private C driver matched 629/683 programs and 6,294/6,303
+modeled assertion sites matched. Nine sites differ across four
+cases. Keep 2,400 gated sites and two ignored sites separate.
+The [index](validation/replication-findings.md) regenerates under
+two hash seeds. All 392 links resolve to the named rules or
+decisions. The lookup rejects changes to counts, paths and control
+attribution. All 36 focused reporting, assertion and maintenance
+tests passed. Later revisions have separate validation.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
