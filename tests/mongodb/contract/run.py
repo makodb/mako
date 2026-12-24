@@ -14,6 +14,7 @@ import uuid
 
 import contract
 import contract_export
+import assertion_difference
 import certificate_target
 import driver
 import log_target
@@ -415,6 +416,9 @@ def record_failure(target, failures, plan, index, step, error, *, continued=Fals
     failure = {"profile": plan.profile, "history": plan.name, "step": index, "command": step.command,
                "obligations": list(step.rules), "reason": reason,
                "type": "violation" if isinstance(error, Violation) else "adapter-or-transport"}
+    if isinstance(error, assertion_difference.IsolatedDifference):
+        assertion_difference.failed_paths(plan, error.observation)
+        failure["assertionMismatch"] = error.observation
     if isinstance(error, wire.SyncSourceTimeout):
         failure.update(type="sync-source-timeout", syncSourceWindow=error.window)
     if isinstance(error, wire.ChainingMismatch):

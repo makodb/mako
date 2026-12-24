@@ -724,6 +724,55 @@ deciding whether those predicates disagree about the same field.
 The [review ledger](../reviews.json) records source interpretations.
 A server observation cannot silently change a clause.
 
+## Reading published assertion evidence
+
+In reports with `assertionEvidence`, each modeled Unified Test Format
+assertion has a named witness. Use the history in the case inventory
+unless the [assertion index](../inventory/assertions.jsonl) supplies a
+specific `serverHistory`, `helperHistory` or `observerHistory`.
+The auditor checks each witness against its scheduled selection.
+The `selections` array lists only the histories needed by the index.
+The `siteCounts` total includes each assertion once, even if several
+cases share a history. The `casesByModeledSites` total measures cases
+by these assertions alone. Neither count establishes full command
+coverage or the outcome of other calls in the case.
+
+| Site verdict | Evidence |
+|---|---|
+| Matched | The reviewed witness passed, or the observer verified this position separately after isolating another failure. |
+| Different | A verified difference identifies this source pointer. |
+| Unconfirmed | The associated witness was blocked or failed without an individual result for this assertion. |
+| Gated | A version, author or deployment condition still prevents this source check. |
+| Ignored | The test explicitly suppresses the result and error. |
+
+A failure in a pool program can cover many assertions. For the
+checkout count before cursor close, require every other result,
+event, fault and cleanup observation before attributing the mismatch
+to that operation. For an out-of-order pool clear, check all the
+events with their fields in the recorded order. Count the difference
+at the event group and each position whose expected event changed.
+The [checker](../../../../tests/mongodb/contract/assertion_difference.py)
+binds these diagnoses to three exact schedules and the authenticated
+standalone case. The parent program and its failed step retain their
+original verdicts.
+
+To look up the source positions in a reconciled report, use the
+commit that generated the histories. For example, after running the
+complete selections on the checked-out revision, use
+
+```sh
+python3 tests/mongodb/contract/assertion_evidence.py reference.json \
+  --revision "$(git rev-parse HEAD)" --upstream 'load_balancers/cursors.json#3'
+```
+
+Omit `--upstream` for totals and all unconfirmed and differing sites.
+The reader checks the immutable specification, history manifest,
+inventory digests and recomputed counts. It keeps independent public
+comparisons separate from the primary driver test. An explicit
+encryption API or server control has its own result under
+`separateControl`. Even a passing control leaves the original
+prerequisites and the gated status in force.
+
 ## Reproduce the current result
 
 Run the [independent selections](../completion.md#iteration) on one

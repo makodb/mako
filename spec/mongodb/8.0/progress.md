@@ -10161,6 +10161,25 @@ The command directory passed 77/77 steps and the qualified role suite
 passed 176/176. The 16 separate direct-assignment predictions still
 differed from connection status. There were no unexamined steps.
 
+**Execution evidence for published assertion sites**
+
+On `36e89ac9490c986f` every required name in the assertion and control
+inventories resolved to a scheduled program. The completed schedule
+will supply verdicts for these 1,597 distinct histories. Specific
+server installation, observer and helper references take priority
+over the case's primary history. A separate encryption control gives
+no credit to a gated assertion.
+
+All 2,623 offline tests passed. The focused audit reconciled 315/318
+load-balanced pool steps, 6/7 authentication-monitoring steps and 8/11
+private metadata programs. The 43 published cases with all witnesses
+in those selections have 547 matched assertions, nine differences and
+one explicit ignore. The differences identify two checkout counts,
+two event groups and five event positions. Four cases remain failed.
+The other field, outcome and cleanup predicates passed before a
+difference was attributed. Three failures in the wider metadata
+programs remain independent of the mapped published handshake case.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

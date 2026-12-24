@@ -8,6 +8,7 @@ from contextlib import ExitStack
 from copy import deepcopy
 
 import auth_target
+import assertion_difference
 from mongo80 import lb_programs as model
 from mongo80.terms import Contains, Long, Violation, check, same_pattern
 import pool_target
@@ -227,11 +228,11 @@ class Application:
         return observed
 
 
-class LateClear(Violation):
+class LateClear(assertion_difference.IsolatedDifference):
     """Static classification only. Never expose the authenticated observation."""
 
 
-class EarlyReturn(Violation):
+class EarlyReturn(assertion_difference.IsolatedDifference):
     """The single discrepancy was the checkout count following getMore."""
 
 
@@ -245,13 +246,14 @@ def verify(plan, observed):
         if plan.profile == model.AUTH:
             created, clear, closed, failed = expected["events"][0]
             check({**expected, "events": [[created, closed, failed, clear]]}, observed, {}, "balanced")
-            raise LateClear() from None
+            raise LateClear({"eventOrder": [next(iter(e)) for e in observed["events"][0]]}) from None
         if plan.suite == model.ROOT + model.CURSOR and plan.index in (3, 5):
             results = list(expected["results"])
             count = -3  # the assertion immediately before explicit close
             results[count] = Contains({"success": True, "connections": 0})
             check({**expected, "results": results}, observed, {}, "balanced")
-            raise EarlyReturn("getMore error returned the connection before close. Expected one checkout, got zero.")
+            raise EarlyReturn({"beforeClose": observed["results"][count]["connections"]},
+                              "getMore error returned the connection before close. Expected one checkout, got zero.")
         raise
 
 

@@ -683,6 +683,11 @@ the [totals by family](coverage.md#published-assertions) separately
 from command coverage. An entry with all sites modeled may still have
 open setup, helper, server or operating profile requirements.
 
+Use [published assertion evidence](validation/README.md#reading-published-assertion-evidence)
+for the execution status by source pointer in a reconciled audit.
+Keep the outcome of a separate deployment control distinct from
+the source case that requires an unavailable service.
+
 ### Exact published examples
 
 Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite published-examples`.

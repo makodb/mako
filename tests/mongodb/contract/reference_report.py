@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 import re
 
+import assertion_evidence
+import assertion_difference
 import command_evidence
 import contract
 import contract_export
@@ -293,6 +295,11 @@ def server_summary(plans, report, registry, sites=None, credits=None):
             if not f.get("continued"):
                 failures[name].append(n)
         details.append({k: f[k] for k in ("history", "profile", "type", "step", "command", "obligations")})
+        if "assertionMismatch" in f:
+            require(f["type"] == "violation" and n == len(plan.steps) == 1 and not f.get("continued"),
+                    "invalid assertion failure position")
+            details[-1]["failedAssertionPaths"] = assertion_difference.failed_paths(plan, f["assertionMismatch"])
+            details[-1]["assertionMismatch"] = f["assertionMismatch"]
         first = name == "driver-maintenance_auto" and f.get("continued") is True
         require(first == ("compactionBusy" in f), "wrong first-attempt compaction failure")
         if first:
@@ -465,5 +472,6 @@ def publish(root=None):
     suites = {suite: contract.compile_plans(suite) for suite in ("all", *contract.PRIVATE_SUITES)}
     sites = command_evidence.Sites(suites, contract.LOCAL_SUITES)
     result = summarize(groups, reports, version, harness, contract.rulebook(), hashes, binaries, sites)
+    result["assertionEvidence"] = assertion_evidence.publish(result, groups)
     require((version, harness) == (contract.contract_id(), contract.harness_id()), "changed during audit")
     return result

@@ -2,13 +2,14 @@
 
 from copy import deepcopy
 
+import assertion_difference
 from mongo80 import auth_monitor as model
 from mongo80.terms import Violation, check, same_pattern
 import auth_target
 import pool_target
 
 
-class ClosedBeforeClear(Violation):
+class ClosedBeforeClear(assertion_difference.IsolatedDifference):
     """A fixed diagnostic without a driver error, credential or account document."""
 
 
@@ -22,7 +23,7 @@ def verify(plan, observed):
         if step.rules == (model.ORDER,):
             events = [{k: {}} for k in (model.auth.CHECKOUT, model.CLOSED, model.CLEAR)]
             check({**step.expect, "events": events}, observed, {}, "authenticated")
-            raise ClosedBeforeClear() from None
+            raise ClosedBeforeClear({"eventOrder": [next(iter(e)) for e in observed["events"]]}) from None
         raise
 
 
