@@ -1,12 +1,14 @@
 """Literal transformations in projections, writes and client cursors."""
 
+from itertools import product
+
 from .aggregate_cases import published, run
 from .array_cases import project
 from .client import Client
 from .collation_cases import base, french
 from .histories import read_all
 from .model import Model
-from .terms import fail
+from .terms import Undefined, fail
 from .text_transform import WHITESPACE
 
 
@@ -56,7 +58,27 @@ def trim_probe(op="$trim", width=4098):
     return published(h, "text.trim_characters", [{"_id": 1, "result": chars_result}])
 
 
+def replacement_cases():
+    omitted = object()
+    values = ("text", "needle", "value")
+    combinations = product(*[(term, None, Undefined(), omitted) for term in ("abb", "b", "x")])
+    pipeline = substitutions(input="$text", find="$needle", replacement="$value")
+    nulls = [{"_id": i, **{k: v for k, v in zip(values, operands, strict=True) if v is not omitted}}
+             for i, operands in enumerate(combinations, 1)]
+    yield "replacement_fields", nulls, pipeline
+    for label, examples in (
+            ("empty_find", (("", "", "abc"), ("..", "", "abc"), ("a\0b", "", "é"), ("abc", "", ""),
+                            ("", "", ""), ("aaa", "", "a"))),
+            ("overlap", (("aaaaa", "aa", "a"), ("abababa", "aba", "X"), ("a.b.c", ".", ".."),
+                         ("∫∫a∫", "∫", "∫𝄞"), ("ab\0ab", "\0", "Z"), ("", "x", "z")))):
+        rows = [{"_id": n, "text": text, "needle": find, "value": value}
+                for n, (text, find, value) in enumerate(examples, 1)]
+        yield "replacement_" + label, rows, pipeline
+
+
 def histories():
+    for name, rows, pipeline in replacement_cases():
+        yield run(name, rows, [pipeline])
     yield run("case", ascii_words(), [case()])
     yield run("tokens", tokens(), [parts()])
     yield run("no_text", [{"_id": 1, "v": None}], [
@@ -104,6 +126,12 @@ def histories():
 
 
 def clients():
+    for name, rows, pipeline in replacement_cases():
+        client = Client(name)
+        client.insert(rows, many=True)
+        client.aggregate(pipeline, batchSize=5)
+        client.find({}, sort={"_id": 1})
+        yield client.finish()
     for name, rows, pipeline in (("ascii", ascii_words(), case()), ("tokens", tokens(), parts())):
         c = Client("transform_" + name)
         c.insert(rows, many=True)

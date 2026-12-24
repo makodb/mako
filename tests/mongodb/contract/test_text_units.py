@@ -71,8 +71,7 @@ class TextUnitTests(unittest.TestCase):
                 self.assertEqual(value({op: ["abcabc", "bc", *rest]}, {}, set()), expected)
             with self.assertRaises(ExpressionFailure):
                 value({op: ["a", None]}, {}, set())
-            with self.assertRaises(Unsupported):
-                value({op: ["abc", ""]}, {}, set())
+            self.assertEqual(value({op: ["abc", ""]}, {}, set()), 0)
         for start, count, expected in ((2, -1, "cdef"), (2, 1, "c")):
             self.assertEqual(value({"$substr": ["abcdef", start, count]}, {}, set()), expected)
         with self.assertRaises(Unsupported):
@@ -126,7 +125,7 @@ class TextUnitTests(unittest.TestCase):
             check(h.steps[1].expect, old, {})
 
     def test_c_projection_preserves_boundaries_across_getmore(self):
-        history, _ = text_cases.clients()
+        history, = (p for p in text_cases.clients() if p.name == "driver-unicode")
         length_call = history.steps[1]
         events = length_call.expect.fields["events"]
         self.assertEqual([e["name"] for e in events], ["aggregate", "getMore", "getMore"])

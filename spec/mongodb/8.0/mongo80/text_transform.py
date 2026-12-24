@@ -2,7 +2,7 @@
 
 from . import patterns
 from .query import fields
-from .terms import Regex, require
+from .terms import Regex, Undefined, require
 
 
 TRIM = {"$ltrim", "$rtrim", "$trim"}
@@ -60,23 +60,31 @@ def replace(op, arg, evaluate, rules):
     from .expressions import ExpressionFailure, MISSING
 
     keys = ("input", "find", "replacement")
-    fields(arg, keys)
+    if type(arg) is not dict or set(arg) != set(keys):
+        raise ExpressionFailure("text.replace_shape")
     text, pattern, replacement = values = tuple(evaluate(arg[k]) for k in keys)
-    require(replacement is not MISSING, "explicit replacement")
     if type(pattern) is Regex:
         require(type(text) is str and type(replacement) is str, "isolated pattern error")
         rules.add("wire.regex")
         if op == "$replaceAll":
             raise ExpressionFailure("text.replace_all_pattern")
         raise ExpressionFailure("text.string_find", 51745)
-    if any(item is None or item is MISSING for item in values):
-        require(all(item is None or item is MISSING or type(item) is str for item in values),
-                "no competing type errors")
+    nullish = False
+    for index, item in enumerate(values):
+        if item is None or item is MISSING or type(item) is Undefined:
+            nullish = True
+        elif type(item) is not str:
+            code = 51746 - index if op == "$replaceOne" else None
+            raise ExpressionFailure("text.replace_type", code)
+    if nullish:
+        rules.add("text.replace_null")
         return None
-    require(all(type(v) in (str, int) for v in values), "literal string replacement or numeric errors")
-    if any(type(v) is int for v in values):
-        raise ExpressionFailure("text.replace_type")
-    require(pattern, "nonempty literal pattern")
+    if not pattern:
+        rules.add("text.replace_empty")
+        if op == "$replaceOne" or not text:
+            return replacement + text
+        require(text.isascii(), "one-byte characters for all empty-pattern boundaries")
+        return replacement + replacement.join(text) + replacement
     rules.add("text.literal_replace")
     return text.replace(pattern, replacement, 1 if op == "$replaceOne" else -1)
 

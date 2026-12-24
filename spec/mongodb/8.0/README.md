@@ -30,6 +30,10 @@ Use `--suite array-updates` for [nested updates](interface.md#updates-through-ar
 It checks raw writes, the C collection APIs, conflict errors, images and
 readback. Use `--module test_filtered_arrays` for a focused offline check.
 
+Use `--suite strings` for string replacement and `--suite text-units`
+for byte and code point boundaries. The latter separates empty
+inputs, zero-width ranges and offsets at the end of a string.
+
 For date parsing, select `date-input` to exercise the
 [input grammar](interface.md#date-construction-parts-and-text)
 with raw commands and C cursors. The `operator-constraints` suite

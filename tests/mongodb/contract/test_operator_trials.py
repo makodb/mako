@@ -54,8 +54,8 @@ class ConstraintTests(unittest.TestCase):
         self.assertFalse(any(s.startswith("window ") for s in summary["withoutPair"]))
         self.assertEqual(summary["roles"]["group"], {"cases": 125, "commandErrors": 125, "passedRaw": 125,
                                                       "passedC": 125, "passedBoth": 125, "forms": 23, "complete": 23})
-        self.assertEqual(summary["roles"]["expression"], {"cases": 281, "commandErrors": 281, "passedRaw": 281,
-                                                           "passedC": 281, "passedBoth": 281, "forms": 153, "complete": 153})
+        self.assertEqual(summary["roles"]["expression"], {"cases": 343, "commandErrors": 343, "passedRaw": 343,
+                                                          "passedC": 343, "passedBoth": 343, "forms": 153, "complete": 153})
         self.assertEqual([s for s in summary["withoutPair"] if s.startswith("expression ")],
                          ["expression $vectorSearch"])
         shared = ("and", "avg", "literal", "max", "min", "or", "stdDevPop", "stdDevSamp", "sum", "toHashedIndexKey")

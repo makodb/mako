@@ -9816,6 +9816,31 @@ The full operator suite passed 7,530/7,536 steps. It retained all six
 date parsing discrepancies and all four failed independent public
 requirements. There were no blocked or unchecked MongoDB steps.
 
+**String search and replacement boundaries**
+
+At `ae999add8eb83048` the contract has 9,180 histories, 3,770
+rules and 2,106 documents. Two hash seeds produced the same
+manifest. All 2,509 offline tests passed. The replacement and
+transformation suite passed 138/138 steps, including all 64 field
+states, empty searches on ASCII, overlapping matches and embedded
+null characters. All 62 new operator pairs passed on both paths.
+The full operator suite passed 8,026/8,032 with the six previously
+reported date parsing differences.
+
+The text unit suite passed 163/169 steps. For the empty needle and
+`abc` with a start at the end, or a zero-width interval at one or
+zero, the byte checks passed. The code point checks returned -1
+where the extension from the release examples required 3, 1 and 0.
+These six raw and C failures concern an inferred boundary. The
+release examples on a wholly empty string and an interior start
+still passed. Readbacks were checked even on the failed searches.
+All 18 independent public checks across the suites disagreed.
+
+An earlier combined endpoint case left one C read unexamined.
+Separating the positions and allowing only a complete, independent
+read of the original rows on the fixed client schedules left no
+blocked or unchecked steps.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

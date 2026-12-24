@@ -1,6 +1,6 @@
 """UTF-8 bytes, Unicode scalar values and BSON content lengths."""
 
-from .terms import Binary, Long, Millis, require
+from .terms import Binary, Long, Millis, Undefined, require
 
 
 LENGTH = {"$strLenBytes", "$strLenCP"}
@@ -11,8 +11,10 @@ OPS = LENGTH | SIZE | INDEX | SLICE
 
 
 def offset(n):
-    require(type(n) in (int, Long, float) and -(2**31) <= n < 2**31 and int(n) == n,
-            "integral offset in the int32 range")
+    from .expressions import ExpressionFailure
+    if type(n) is str or type(n) is float and not n.is_integer():
+        raise ExpressionFailure("text.search_offset", 40096)
+    require(type(n) in (int, Long, float) and -(2**31) <= n < 2**31, "offset in the int32 range")
     return int(n)
 
 
@@ -82,15 +84,21 @@ def substring(op, value, start, count, rules):
     return data[start:end].decode("utf-8")
 
 
-def search(op, value, needle, *raw):
+def search(op, value, needle, *raw, rules):
     from .expressions import ExpressionFailure, MISSING
 
-    if value is MISSING or value is None:
-        require(type(needle) is str and not raw, "isolate a null haystack")
+    if value is MISSING or value is None or type(value) is Undefined:
+        require(not raw, "unbounded null search")
+        rules.add("text.search_null")
         return None
-    if type(value) is not str or type(needle) is not str:
-        raise ExpressionFailure("text.search_type")
-    require(needle, "nonempty substring")
+    byte = op == "$indexOfBytes"
+    if type(value) is not str:
+        require(type(needle) is str, "isolated non-string haystack")
+        raise ExpressionFailure("text.search_type", 40091 if byte else 40093)
+    if type(needle) is not str:
+        raise ExpressionFailure("text.search_type", 40092 if byte else 40094)
+    if not needle:
+        rules.add("text.search_empty")
     if op == "$indexOfBytes":
         value, needle = value.encode("utf-8"), needle.encode("utf-8")
     start, end = 0, len(value)
@@ -100,8 +108,10 @@ def search(op, value, needle, *raw):
         end = offset(raw[1])
     if start < 0 or end < 0:
         if op == "$indexOfBytes":
-            raise ExpressionFailure("text.negative_error")
-        raise ExpressionFailure("text.search_bounds")
+            raise ExpressionFailure("text.negative_error", 40097)
+        raise ExpressionFailure("text.search_bounds", 40097)
+    if not needle:
+        return start if start <= min(len(value), end) else -1
     return value.find(needle, start, end)
 
 
@@ -118,4 +128,4 @@ def calculate(op, arg, evaluate, rules):
         value, start, count = map(evaluate, arg)
         return substring(op, value, start, count, rules)
     require(2 <= len(arg) <= 4, "haystack, needle and optional bounds")
-    return search(op, *map(evaluate, arg))
+    return search(op, *map(evaluate, arg), rules=rules)

@@ -5,7 +5,7 @@ from dataclasses import replace
 from .aggregate_cases import published, run
 from .array_cases import project
 from .client import Client
-from .terms import Binary, Contains, Long, Millis, ObjectId, SourceReview, fail, ok
+from .terms import Binary, Contains, Long, Millis, ObjectId, SourceReview, Undefined, fail, ok
 
 
 def samples():
@@ -65,7 +65,31 @@ def dispute():
     return replace(h, steps=(setup, disputed, read))
 
 
+def search_cases():
+    nulls = [{"_id": 1}, {"_id": 2, "v": None}, {"_id": 3, "v": Undefined()}]
+    for op in ("$indexOfBytes", "$indexOfCP"):
+        yield op[1:] + "_null", nulls, project(
+            ordinary={op: ["$v", "a"]}, absent={op: ["$v", "$missing"]}, wrong={op: ["$v", 4]},
+            explicit={op: ["$v", None]})
+        rows = []
+        for i, text in enumerate(("", "abc", "∫x", "a🚀b", "a\0b"), 1):
+            size = len(text.encode()) if op == "$indexOfBytes" else len(text)
+            rows.append({"_id": i, "v": text, "needle": "", "size": size})
+        yield op[1:] + "_empty", rows, project(
+            first={op: ["$v", "$needle"]}, after={op: ["$v", "$needle", 12]},
+            reversed={op: ["$v", "", 3, 1]}, inside={op: ["$v", "$needle", 1]})
+        yield op[1:] + "_end", rows, project(
+            atEnd={op: ["$v", "$needle", "$size"]}, beyond={op: ["$v", "", 99, 99]})
+        yield op[1:] + "_equal", rows, project(equal={op: ["$v", "", 1, 1]})
+        yield op[1:] + "_zero", rows, project(zero={op: ["$v", "$needle", 0, 0]})
+        yield op[1:] + "_offsets", rows, project(
+            first={op: ["$v", "b", 0.0, Long(8)]}, zero={op: ["$v", "\0", 0, "$size"]},
+            after={op: ["$v", "x", Long(1), 4.0]})
+
+
 def histories():
+    for name, rows, pipeline in search_cases():
+        yield run(name, rows, [pipeline])
     yield run("unicode", samples(), [lengths(), slices(), locate()])
     yield run("size", sizes(), [measure()])
     strings = [{"_id": 1}, {"_id": 2, "v": None}, {"_id": 3, "v": ""}]
@@ -109,6 +133,12 @@ def histories():
 
 
 def clients():
+    for name, rows, pipeline in search_cases():
+        client = Client(name)
+        client.insert(rows, many=True)
+        client.aggregate(pipeline, batchSize=2)
+        client.find({}, sort={"_id": 1})
+        yield client.finish()
     c = Client("unicode")
     c.insert(samples(), many=True)
     c.aggregate(lengths(), batchSize=2)

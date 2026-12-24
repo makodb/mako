@@ -52,10 +52,8 @@ class TransformationTests(unittest.TestCase):
                 self.assertIsNone(evaluate({op: {**arg, key: None}}))
                 with self.assertRaisesRegex(ExpressionFailure, "text.replace_type"):
                     evaluate({op: {**arg, key: 73}})
-            for key in ("input", "find"):
+            for key in arg:
                 self.assertIsNone(evaluate({op: {**arg, key: "$absent"}}))
-            with self.assertRaises(Unsupported):
-                evaluate({op: {**arg, "replacement": "$absent"}})
 
     def test_default_set_is_explicit_and_custom_chars_replace_it(self):
         points = {0, 32, 9, 10, 11, 12, 13, 160, 5760, *range(8192, 8203)}

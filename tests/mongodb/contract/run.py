@@ -31,6 +31,7 @@ from mongo80 import driver_helpers, index_cleanup, retention, transfer_handoff, 
 from mongo80 import api_exclusions, cursor_outage_client, forced_stepdown, initial_sync, oplog
 from mongo80 import named_concerns, reshard_recovery, retry_timeouts, routed_concerns, shard_transactions
 from mongo80 import maintenance, numeric_fold_cases, place_cases, session_store, stable_client, sync_chaining, voters
+from mongo80 import text_cases
 from mongo80.client import ClientHistory, ComparedCall, PublishedCall
 from mongo80.terms import Bind, InterruptCommit, ProcessExit, Step, Violation, check, fail, same_pattern
 from sources import CACHE, C_DRIVER
@@ -285,6 +286,10 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
     if type(plan) is ClientHistory:
         # The adapter has already completed and decoded the full batch.
         # None of these requests consumes an earlier callback or result.
+        if plan.name.startswith(("driver-indexOfCP_", "driver-indexOfBytes_")):
+            return (index == 2 and step.command == "aggregate" and plan.steps[-1].command == "find"
+                    and any(same_pattern(p, plan) for p in stable_client.ordinary(text_cases.clients())
+                            if p.name == plan.name))
         if plan.name == "driver-maintenance_auto":
             return (index in (7, 8, 9) and step.command == "autoCompact"
                     and any(same_pattern(p, plan) for p in stable_client.ordinary(maintenance.clients())

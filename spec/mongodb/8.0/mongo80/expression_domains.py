@@ -91,8 +91,14 @@ def text():
     for name in ("$indexOfBytes", "$indexOfCP"):
         yield name, "input", ["$s", "A"], ["$a", "A"], "text.search_type"
         yield name, "pattern", ["$s", "A"], ["$s", "$a"], "text.search_type"
+        for label, token in (("null_needle", None), ("absent_needle", "$missing")):
+            yield name, label, ["$s", "A"], ["$s", token], "text.search_type"
         error = "text.negative_error" if name == "$indexOfBytes" else "text.search_bounds"
         yield name, "negative", ["$s", "A", 0], ["$s", "A", -1], error
+        yield name, "negative_end", ["$s", "A", 0, 2], ["$s", "A", 0, -1], error
+        for label, value in (("text", "1"), ("fraction", 1.5)):
+            yield name, label + "_start", ["$s", "A", 0], ["$s", "A", value], "text.search_offset"
+            yield name, label + "_end", ["$s", "A", 0, 2], ["$s", "A", 0, value], "text.search_offset"
     for name in ("$strLenBytes", "$strLenCP"):
         for label, missing in (("missing", "$absent"), ("null", None)):
             yield name, label, "$s", missing, "text.length"
@@ -111,6 +117,19 @@ def text():
     for name in ("$replaceOne", "$replaceAll"):
         sub = {"input": "$s", "find": "A", "replacement": "x"}
         yield name, "type", sub, {**sub, "find": "$a"}, "text.replace_type"
+        yield name, "object", sub, ["$s", "A", "x"], "text.replace_shape"
+        yield name, "unknown", sub, {**sub, "other": "x"}, "text.replace_shape"
+        for key in sub:
+            yield name, "absent_" + key, sub, {k: v for k, v in sub.items() if k != key}, "text.replace_shape"
+            for label, invalid in (("int", "$a"), ("object", "$obj"), ("array", "$x"), ("double", 2.5)):
+                if key != "find" or label != "int":
+                    yield name, label + "_" + key, sub, {**sub, key: invalid}, "text.replace_type"
+            for label, blank in (("missing", "$missing"), ("null", None)):
+                inputs = dict.fromkeys(sub, blank)
+                inputs[key] = "$obj"
+                yield name, label + "_with_" + key, sub, inputs, "text.replace_type"
+        for label, args in (("bad_pair", ["abc", "$x", 1.5]), ("bad_three", ["$obj", "$x", 1.5])):
+            yield name, label, sub, dict(zip(sub, args, strict=True)), "text.replace_type"
     for label, args, reason in (("text", ["$a", "b"], "text.split_type"),
                                 ("delimiter", ["$s", "$a"], "text.split_type"),
                                 ("empty", ["$s", ""], "text.split_empty")):

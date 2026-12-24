@@ -5567,7 +5567,21 @@ or a null needle is an error. The
 disagree. The [release tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/expressions/indexof_bytes.js#L72-L88)
 require an error for a negative start or end. Check code 40097 and
 retain the conflicting literal value of minus one as an independent
-comparison. Empty needles remain outside this model.
+comparison. For an empty needle, let `n` be the length in the
+requested units, `s` the start and `e` the end. Use `s` when
+`s ≤ min(e, n)`, otherwise return `-1`. The published
+[byte](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/expressions/indexof_bytes.js#L178-L186)
+and [code-point](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/expressions/indexof_codepoints.js#L188-L200)
+examples cover an empty input and an interior start. The byte test
+also covers the final boundary. Check the extension to code points
+and zero-width ranges in dedicated histories.
+
+On an unbounded search, missing, undefined and null inputs return null
+even with a non-string needle. Otherwise reject a non-string haystack
+or needle with 40091 and 40092 respectively for bytes, 40093 and
+40094 for code points. A text or fractional bound gives 40096 and
+a negative bound gives 40097. Include integral double and int64
+bounds in range and search through embedded null characters.
 
 Compute [document length](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bsonSize/)
 recursively from a five-byte envelope plus a tag, terminated UTF-8
@@ -5593,8 +5607,23 @@ ASCII strings and maps null to the empty string. Case-insensitive
 ordering covers ASCII words. Literal replacement consumes the first
 or all exact occurrences of a nonempty search string, without case
 folding, accent removal or normalization. Keep this rule under a French
-strength-one collation. Null operands and missing input or search
-fields return null. A missing replacement remains open.
+strength-one collation. The [release examples](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/pipeline/expression_replace_test.cpp#L141-L173)
+also specify empty searches. Replace the first empty match by
+prepending the replacement. For all matches on an ASCII input,
+insert one copy before each character and one at the end. Do not
+scan the newly inserted text. The behavior of `$replaceAll` with an
+empty search string and a multibyte input remains open.
+
+Require exactly three named arguments. A reference to an absent
+field supplies an expression, including in the replacement position.
+Check types before propagating null. For `$replaceOne` the
+[release assertions](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/expressions/replace_one.js#L119-L173)
+require 51746 for an invalid input, 51745 for an invalid search
+value and 51744 for an invalid replacement, in that order. For
+`$replaceAll`, require a failed command on the same type errors.
+In the remaining cases any null, missing or undefined operand
+produces null. The [tests](mongo80/text_transform_cases.py) include
+all 64 combinations of the three fields with these four states.
 
 For [trim](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/trim/)
 use the listed 20 Unicode scalar values. Supplying a character set
