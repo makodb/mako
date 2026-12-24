@@ -177,6 +177,44 @@ also failed. The private C failures cover 36 URI, one socket and 17
 peer programs. Of the independent public checks, 34 of 316 matched.
 All ten specific published examples matched.
 
+## Conditional replies and recovery counters
+
+The [audit](counters.json) reconciles 5,957 histories across 54 selections
+at commit `250cf5475367ebd2bd513ccfdf7897aa83d39008`, contract
+`8bde2ad6bc85cadc`. All 24 MongoDB selections passed the 2,252 offline
+tests. The rounding, field path and sort extensions came later.
+
+| Selection | Passed / scheduled | Passed / planned steps | Failed steps | Unchecked subsequent steps |
+|---|---:|---:|---:|---:|
+| MongoDB default | 4,970 / 5,012 | 53,431 / 53,476 | 45 | 0 |
+| Other 23 MongoDB suites | 1,213 / 1,218 | 12,540 / 12,545 | 5 | 0 |
+| 30 private C selections | 626 / 680 | Per program | Unmeasured | Unmeasured |
+
+All 66,021 scheduled MongoDB steps have a verdict. The default failures
+include numeric window types, calendar and identifier conversions,
+quantiles, densification, log observations and sharding behavior.
+In the chaining selection, step 29 of `voter_chaining_disabled`
+observed the requested secondary despite the disabled setting.
+The remaining observations ran to completion. One authentication
+monitoring and three load-balanced pool programs also failed.
+The private C failures span 36 URI, one socket and 17 peer programs.
+Independent public obligations matched 38 of 334 times. The ten
+specific published examples matched.
+
+All four pool recovery counters started at zero. The connect timeout
+and hello command error ended at two entries each. The network error
+and hello timeout reached four each. The public pool-clear checks
+separately observed one event at each of the three waits, zero final
+events for the connect timeout and one for the command error.
+
+Across 131 conditional field checks, 13 had no parent to inspect.
+Of 138 parent documents, 39 contained the field being checked.
+These were all 27 estimates in `dataSize`, ten type fields under
+`aggregate.cursors[].cursor` and two
+`hello.isImplicitDefaultMajorityWC` fields. An absent parent supplies
+no presence evidence. No type check on a missing field establishes
+its returned representation.
+
 ## Reproduce the current result
 
 Run the [independent selections](../completion.md#iteration) on one

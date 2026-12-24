@@ -8,6 +8,12 @@ hold. The starting point is commit `44b526e77`, contract
 [reference audit](validation/README.md) accounts for the baseline
 and the [decision ledger](reviews.json) tracks the original 117 questions.
 
+The [conditional reply audit](validation/README.md#conditional-replies-and-recovery-counters)
+records the first 54-selection run with explicit parent counts and a
+separate disabled-chaining observation. Every scheduled MongoDB step
+has a verdict. There are 50 failed steps, 54 failed private C programs
+and 296 failed independent public checks at that checkpoint.
+
 ## Evidence and decisions
 
 Use the pinned 8.0 manual, driver specifications and public C driver

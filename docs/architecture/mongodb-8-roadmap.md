@@ -125,6 +125,12 @@ Keep the [forced stepdown schedules](../../spec/mongodb/8.0/interface.md#forced-
 isolated. Distinguish an idle change stream, an in-flight request and
 a client that has already reconnected.
 
+The [54-selection audit](../../spec/mongodb/8.0/validation/README.md#conditional-replies-and-recovery-counters)
+includes 66,021 MongoDB steps. Distinguish each recovery counter from
+the associated public event count. For optional fields, report empty
+parent sets separately from absent children. Preserve the observed
+secondary source in the failed disabled-chaining requirement.
+
 Use the [numeric expressions](../../spec/mongodb/8.0/interface.md#numeric-expressions)
 to review storage width, decimal scale and arithmetic overflow. Keep
 the type matrix and readback on both the wire and C cursor paths.
