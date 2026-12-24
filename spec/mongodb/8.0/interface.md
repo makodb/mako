@@ -7453,6 +7453,19 @@ member lists. Treat it independently of both the tolerance rule
 and the original exact decimal or normalized-product checks.
 No source requires a particular storage strategy.
 
+The [two-decade controls](mongo80/scale_controls.py) cover all
+456 intervals in each of the decades from 0.1 to 1 and 1 to 10.
+Split each series into windows of at most 32 intervals. Place a
+record at both third points in each interval. Even for a width
+of 0.001 the keys are farther from either cut than the tolerance.
+Sort by descending identifier and request one bucket per interval.
+The two slightly different values in each group distinguish input
+order from value order. Check both identifiers in their input
+order, count two and contiguous bounds. Require the nominal
+partition before evaluating the separate integer coefficient
+prediction on the same returned rows. Read the entire source back
+in ascending identifier order.
+
 An automatic partition must end the pipeline or immediately lose
 its entire `_id` to `$unset`. This keeps symbolic endpoints out of
 expression evaluation. Decimal128 preferred edges, other extreme

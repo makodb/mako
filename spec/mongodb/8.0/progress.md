@@ -11228,6 +11228,16 @@ comparison. The complete verifier matched both columns from each
 revision. Retain all earlier full-series and additions results.
 All 2,943 offline tests passed.
 
+**Every ordinary decimal interval at two scales**
+(`18389086e827f6ae`, 11,901 histories, 4,288 rules, 2,161 documents).
+Exercise 912 nominal intervals on each path with two interior
+keys per group. Require exact row order, shared boundaries and
+counts. All 2,945 offline tests passed. MongoDB 8.0.38 matched
+236/240 steps and 76/80 independent exact product checks. Four
+partitions covering the first 32 R40 intervals had the wrong
+number of buckets, at both scales on the raw and C interfaces.
+All source readbacks passed. Keep the whole windows intact.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

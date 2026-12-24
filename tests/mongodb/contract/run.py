@@ -290,6 +290,18 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
     if {declared_shared.METADATA, declared_shared.VERSION, declared_shared.PARTICIPANT}.intersection(step.rules):
         return declared_shared.independent(plan, index)
     base = plan.name.removeprefix("aggregate-").removeprefix("driver-")
+    if base.startswith("bucket_decade_"):
+        from mongo80 import scale_controls
+        if index != 2 or step.command != "aggregate":
+            return False
+        driver = type(plan) is ClientHistory
+        for label, name, cuts in scale_controls.windows():
+            if base == label:
+                candidate = scale_controls.trial(label, name, cuts, driver=driver)
+                if driver:
+                    candidate, = stable_client.ordinary([candidate])
+                return same_pattern(plan, candidate)
+        return False
     if base.startswith("r80_table_"):
         from mongo80 import renard_cases
         driver = type(plan) is ClientHistory

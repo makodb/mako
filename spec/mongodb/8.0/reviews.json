@@ -122,6 +122,23 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "bucket.coefficient": {
+      "kind": "release",
+      "reason": "The published rounding tests compare scaled values within an absolute tolerance. Separately test the exact binary64 scaling of the smallest integral coefficient table at every nominal edge.",
+      "related": [
+        "bucket.decade",
+        "bucket.integer_scale"
+      ]
+    },
+    "client.bucket_coefficient": {
+      "kind": "driver",
+      "reason": "The published rounding tests compare scaled values within an absolute tolerance. Separately test the exact binary64 scaling of the smallest integral coefficient table at every nominal edge.",
+      "related": [
+        "client.bucket_decade",
+        "client.bucket_integer_scale",
+        "bucket.coefficient"
+      ]
+    },
     "bucket.r80_revision": {
       "kind": "release",
       "reason": "The two published revisions differ in one member of the additional R80 column. The manual specifies a limit of 10.3 and leaves the interior coefficients unspecified. Compare both fixed tables on the same responses.",
