@@ -38,9 +38,10 @@ def rows():
     return [{"_id": i, "v": 10 * i} for i in range(9)]
 
 
-def cursor(profile, aggregate):
+def cursor(profile, aggregate, *, label=None):
     require(profile in PROFILES, "single server, primary or router")
-    label = ("aggregate_" if aggregate else "find_") + profile
+    if label is None:
+        label = ("aggregate_" if aggregate else "find_") + profile
     m = Model("exhaust_" + label, "flow_" + label)
     name = m.collection
     m.issue({"insert": name, "documents": rows()}, sequence="documents")

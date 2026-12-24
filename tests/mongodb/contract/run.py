@@ -23,7 +23,7 @@ import pool_observations
 import reply_observations
 from mongo80 import auth_monitor, auth_retries, external_pipes, member_discovery, range_cases, search_service
 from mongo80 import balanced, balanced_logs, key_vault, lb_programs, oidc, queryable
-from mongo80 import backup_barriers, command_directory, locks, write_path_cases
+from mongo80 import backup_barriers, command_directory, locks, wire_compression, write_path_cases
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
 from mongo80 import await_commit, participant_lookup, partition_source, shard_admission
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
@@ -674,6 +674,11 @@ def execute(target, plans, deployment, report, adapter):
                         else:
                             port = deployment.router_port if routed and not step.on_member else deployment.port
                         channel = connection_key(port, step)
+                        if type(step) is wire_compression.Reconnect:
+                            if (pending or inflight or responses.previous is not None or channel not in connections
+                                    or not contract.registered_compression(plan, "wire")):
+                                raise ValueError("invalid compression reconnect")
+                            connections.pop(channel).close()
                         if channel not in connections:
                             if plan.profile == replica.X509:
                                 present = plan.name != certificate_users.WITHOUT_LEAF
@@ -708,7 +713,7 @@ def execute(target, plans, deployment, report, adapter):
                         if step.start_before:
                             check(step.expect, wire.completion(inflight.pop(index), index, step), env)
                             matched = None
-                        elif type(step) is exhaust.Turn:
+                        elif isinstance(step, exhaust.Turn):
                             responses.exchange(connection, index, step, env)
                             matched = None
                         elif plan.profile == replica.CERTS:

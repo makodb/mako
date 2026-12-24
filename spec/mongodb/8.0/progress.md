@@ -9727,6 +9727,20 @@ for each shard and the blocked and released writes to each range.
 See the [initial diagnostics](validation/README.md#backup-diagnostics)
 for the superseded reply shape and the separate acknowledgment issue.
 
+**Per-connection compression and exhaust replies**
+(`7ce09f28961dca2e`, 8,621 histories, 3,716 rules, 2,100 documents).
+All 2,467 offline tests and 5,104 live steps in 417 MongoDB histories
+passed. The eight server sets and sixteen ordered client offers have
+128 direct wire cases and 256 C cases split across the two handshake
+forms. Six earlier C configuration histories remain. Twelve plain
+and twelve verified TLS pairs changed offers across a reconnect.
+Each of the three compressed exhaust histories recorded two client
+requests and three pushed replies, including a final explicit request
+with the exhausted handle. The release requirement for successful
+Snappy exhaust batches passed. The public protocol permits plain
+replies and early return of control. This result does not establish
+compression of other opcodes or encrypted C frame observation.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

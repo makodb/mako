@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from . import stable_client
+from . import stable_client, wire_compression as wire
 from .client import Call, Client, ClientHistory
 from .terms import Contains, Elements, require
 from .wire_compression import IDS
@@ -20,19 +20,20 @@ def local(api, rule, arguments=None, **result):
                 Contains({"events": [], "success": True, **result}, ("error",)))
 
 
-def trace(names, api):
+def trace(names, api, enabled=wire.ALL):
     # The pinned scanner selects legacy OP_QUERY when no API is declared
     # and the connection is direct. This behavior is release-specific.
     first = {"opcode": 2013 if api else 2004, "name": "hello" if api else "isMaster",
              "namespace": "admin" if api else "admin.$cmd", "helloOk": True, "backpressure": "2",
              "compression": list(names), "apiVersion": "1" if api else None,
              "declaration": {"apiVersion": "1"} if api else {}}
-    codec = IDS[names[0]] if names else None
+    common = wire.negotiate(names, enabled)
+    codec = IDS[common[0]] if common else None
     commands = [{"name": command, "codec": codec} for command in ("insert", "find", "getMore")]
     return {"handshakes": Elements(first, minimum=1), "requests": commands}
 
 
-def session(label, setting, api):
+def session(label, setting, api, profile=wire.DEFAULT):
     calls = [local(VIEW, "view"), local(COPY, "view")]
 
     def inspect(names, source="copy"):
@@ -61,12 +62,24 @@ def session(label, setting, api):
     client.find({}, sort={"_id": 1}, batchSize=2)
     calls.extend(stable_client.annotate(call, config) for call in client.calls)
     last = calls[-1]
-    result = replace(last.expect, fields={**last.expect.fields, "transport": trace(selected, api)})
-    calls[-1] = replace(last, expect=result, rules=(*last.rules, "client.codec_hello", "client.codec_data"))
-    return ClientHistory("driver-" + client.name, tuple(calls))
+    transport = trace(selected, api, wire.SERVERS[profile])
+    result = replace(last.expect, fields={**last.expect.fields, "transport": transport})
+    rules = (*last.rules, "client.codec_hello", "client.codec_data")
+    if profile != wire.DEFAULT:
+        rules += ("client.codec_intersection",)
+    calls[-1] = replace(last, expect=result, rules=rules)
+    return ClientHistory("driver-" + client.name, tuple(calls), profile)
 
 
 def histories():
     return [session("legacy_clear", "", False), session("api_clear", None, True),
             session("snappy", "snappy,zlib", False), session("zstd", "zstd,snappy,zlib", True),
             session("zlib", "zlib,unknown,zstd", False), session("unknown", "unknown", True)]
+
+
+def extended():
+    for profile in wire.SERVERS:
+        for offer in wire.offers():
+            for api in (False, True):
+                label = ("api_" if api else "legacy_") + wire.label(profile, offer)
+                yield session(label, ",".join(offer), api, profile)

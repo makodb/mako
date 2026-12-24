@@ -22,7 +22,7 @@ import loss
 import monitor_relay
 from mongo80 import monitor_recovery, primary_change, runner_callbacks, runner_cases, runner_sensitive, runner_sessions
 from mongo80.client import ClientHistory
-from mongo80 import certificate_users, client_compression, client_errors, database_api, descriptions, preferred_output, replica
+from mongo80 import certificate_users, client_errors, database_api, descriptions, preferred_output, replica
 from mongo80 import server_discovery, server_faults, server_recovery, server_retries, server_routers
 from mongo80 import grid_retries, monitored_batches, private_logs, transaction_faults, transaction_writes
 from mongo80 import heartbeat_modes, heartbeat_outage, ordinary_connection, selection_logs, topology_events, topology_logs
@@ -486,7 +486,8 @@ def observe(binary, port, plan):
         observations[index]["lostWriteReplies"] = attempts.replies
         return observations
     if any("client.codec_data" in s.rules for s in plan.steps):
-        if plan not in client_compression.histories():
+        from contract import registered_compression
+        if not registered_compression(plan, "client"):
             raise ValueError("unexpected C compression schedule")
         with client_frames.observe(port) as relay:
             observations = invoke(binary, relay.server_address[1], plan)

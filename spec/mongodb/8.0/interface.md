@@ -4679,8 +4679,38 @@ initial hello, may be plain or compressed with a common codec.
 Carry a checksummed ping, document sequences, an unacknowledged write,
 ordered cursor batches and an exhausted handle error through the same
 connection. All use existing command transitions. Negative framing
-checks use synthetic in-process bytes. Mixed server configurations,
-reconnects, TLS combinations and other inner opcodes remain open.
+checks use synthetic in-process bytes.
+
+The `compression-negotiation` suite fixes the server configuration
+before any connections open. The server set is the default three
+algorithms, any singleton, any pair or
+[`disabled`](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/noPassthrough/compression_options.js#L29-L38).
+For each of these eight sets, enumerate all 16 distinct ordered client
+offers without repetition, including the empty offer. For example, an
+offer of Zstandard, zlib and Snappy on a server configured for Snappy
+and zlib requires the list `["zlib", "snappy"]` and selects zlib.
+When there is no common codec, retain a usable plain channel through
+the same write, cursor and error sequence.
+
+For a [new socket](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/mongodb-handshake/handshake.md#L66-L74)
+discard the old negotiation. Require a fresh uncompressed handshake, a
+different positive `connectionId` and the response to the new offer.
+Try each ordered change among no compression and the three singletons.
+On plain sockets insert before closing and read on the next connection.
+On TLS check a ping before and after the change. Verify the server's
+identity on each socket and omit the
+[CRC-32C checksum](https://www.mongodb.com/docs/v8.0/reference/mongodb-wire-protocol/#checksum)
+on both the TLS request and reply, including inside compression.
+
+For each single compressor, open a nine-document cursor with a batch
+size of two. After the first batch request exhaust and check the four
+remaining batches. Decode each reply independently and preserve the
+correlation chain across pushes. Check a second request with the
+exhausted handle and reuse the connection for ping. The
+[8.0.38 Snappy test](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/noPassthrough/exhaust_compression.js#L13-L39)
+requires compression of successful exhaust batches. Retain the public
+permission to reply in plain frames for errors and the two other
+codecs. No covered request wraps a legacy opcode.
 
 #### libmongoc compressor configuration and transport
 
@@ -4701,6 +4731,12 @@ for `isMaster` on `admin.$cmd`. With Stable API v1 it uses OP_MSG
 requires OP_MSG for all handshakes in conforming drivers. The legacy
 case describes the pinned C release only. Both variants advertise the
 configured preferences on the first plain message of each connection.
+
+Each server set and each ordered client offer above is also tested
+with both C handshake choices. Inspect the complete original offer,
+even if only the last compressor can be used. Require the first
+common compressor on all three application messages or ordinary
+OP_MSG for all three when there is no match.
 
 The test relay accepts only these registered standalone histories. It
 observes outgoing handshake fields, application command names and codec

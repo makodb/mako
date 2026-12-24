@@ -533,6 +533,21 @@ def recovery_boundary(plan, index):
 
 
 @cache
+def compressor_cases(layer):
+    module = {"wire": wire_compression, "client": client_compression}[layer]
+    plans = (*module.histories(), *module.extended())
+    cases = {p.name: p for p in plans}
+    if len(cases) != len(plans):
+        raise ValueError("repeated compressor profile and offer")
+    return cases
+
+
+def registered_compression(plan, layer):
+    from mongo80.terms import same_pattern
+    return same_pattern(plan, compressor_cases(layer).get(plan.name))
+
+
+@cache
 def interrupted_commits():
     return (*transfer_restart.histories(), *transfer_restart.single_member())
 
@@ -1229,7 +1244,7 @@ def validate(plans, rules, layer="wire"):
                                    or "wire.exhaust" in s.rules or "exhaust.version" in s.rules
                                    or "exhaust.pair" in s.rules or "exhaust.await" in s.rules
                                    or "exhaust.cursor" in s.rules for s in plan.steps):
-            if plan not in exhaust.histories():
+            if plan not in exhaust.histories() and not registered_compression(plan, layer):
                 raise ValueError(f"invalid exhaust sequence in {plan.name}")
         if layer == "client" and any("client.exhaust" in s.rules or "client.exhaust_limit" in s.rules
                                      or "exhaust" in s.request.get("opts", {}) for s in plan.steps):
@@ -1316,18 +1331,19 @@ def validate(plans, rules, layer="wire"):
                 or {ordinary_connection.REJECT, ordinary_connection.ACCEPT}.intersection(s.rules) for s in plan.steps)):
             if plan not in (*ordinary_connection.histories(), balanced.client()) or type(plan.load_balanced) is not bool:
                 raise ValueError("invalid load balancing client")
-        if layer == "client" and type(plan) is not client_settings.Settings and any(
+        explicit_codecs = plan.profile in wire_compression.CONFIGURED
+        if layer == "client" and (explicit_codecs or type(plan) is not client_settings.Settings and any(
                 s.request["api"] in client_compression.APIS or "transport" in s.expect.fields
-                or "client.codec_data" in s.rules or "client.codec_hello" in s.rules for s in plan.steps):
-            if plan not in client_compression.histories():
+                or any(r.startswith("client.codec_") for r in s.rules) for s in plan.steps)):
+            if not registered_compression(plan, layer):
                 raise ValueError(f"invalid C client compression history in {plan.name}")
-        if layer == "wire" and any(
-                type(s) is wire_compression.Packet or "compression" in s.request
-                or {"wire.negotiate", "wire.envelope", "wire.reply_codec"}.intersection(s.rules)
-                for s in plan.steps):
-            if plan not in wire_compression.histories():
+        if layer == "wire" and (explicit_codecs or any(
+                isinstance(s, (wire_compression.Packet, wire_compression.Stream)) or "compression" in s.request
+                or wire_compression.RULES.intersection(s.rules) for s in plan.steps)):
+            if not registered_compression(plan, layer):
                 raise ValueError(f"invalid compression negotiation or framing in {plan.name}")
         if plan.profile not in ("standalone", "configured", "secure", scripting_cases.DISABLED, fusion_cases.PROFILE,
+                                 *wire_compression.CONFIGURED,
                                  catalog_storage.PROFILE, index_forms.PROFILE, external_pipes.PROFILE,
                                  query_telemetry.PROFILE, search_service.PROFILE, oidc.PROFILE,
                                  *replica.SETUPS, *rotation.MODES, replica.CERTS, replica.X509, lifecycle.PROFILE,
@@ -2518,6 +2534,8 @@ def _suites():
     plans.extend(balance_probes)
     compression_wire = list(wire_compression.histories())
     plans.extend(compression_wire)
+    codec_wire = list(wire_compression.extended())
+    plans.extend(codec_wire)
     status_options_wire = [status_options.plan(False), status_options.plan(True)]
     plans.extend(status_options_wire)
     identity_options_wire = [identity_options.secure(), identity_options.transactions()]
@@ -2890,6 +2908,8 @@ def _suites():
     clients.extend(settings_clients)
     compression_clients = client_compression.histories()
     clients.extend(compression_clients)
+    codec_clients = list(client_compression.extended())
+    clients.extend(codec_clients)
     status_options_clients = list(stable_client.ordinary([status_options.client()]))
     clients.extend(status_options_clients)
     identity_options_clients = [identity_options.client()]
@@ -3266,6 +3286,7 @@ def _suites():
             "legacy-handshake": [*legacy_handshake_wire],
             "compression": [*compression_wire, *compression_clients],
             "compression-client": compression_clients,
+            wire_compression.SUITE: [*compression_wire, *codec_wire, *compression_clients, *codec_clients],
             "status-options": [*status_options_wire, *status_options_clients],
             "identity-options": [*identity_options_wire, *identity_options_clients],
             command_directory.SUITE: [*directory_wire, *directory_clients],

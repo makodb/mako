@@ -12,7 +12,7 @@ from mongo80 import voters
 from mongo80.internal_info import Identify
 from mongo80.legacy_hello import Greeting
 from mongo80.terms import Violation, check, resolve
-from mongo80.wire_compression import Packet
+from mongo80.wire_compression import Packet, Stream
 
 
 def crc32c(data):
@@ -59,7 +59,7 @@ def reply(msg, request_id, negotiated=()):
     return message(msg, request_id, negotiated, allow_more=False)[0]
 
 
-def message(msg, request_id, negotiated, *, allow_more, shard_map=False):
+def message(msg, request_id, negotiated, *, allow_more, shard_map=False, tls=False):
     if not 26 <= len(msg) <= MAX_FRAME:
         raise Violation("wire.frame invalid frame size")
     if struct.unpack_from("<i", msg, 12)[0] == OP_COMPRESSED:
@@ -70,6 +70,8 @@ def message(msg, request_id, negotiated, *, allow_more, shard_map=False):
     if flags & 0xfffc or flags & exhaust.ALLOWED or (flags & 2 and not allow_more):
         raise Violation(f"wire.frame invalid reply flags {flags:#x}")
     if flags & 1:
+        if tls:
+            raise Violation("wire.tls_codec unexpected checksum on TLS reply")
         if crc32c(msg[:-4]) != struct.unpack("<I", msg[-4:])[0]:
             raise Violation("wire.checksum mismatch")
         msg = msg[:-4]
@@ -116,7 +118,7 @@ def dispatch(connection, number, step, env):
     request = prepare_request(resolve(step.request, env))
     copies = step.count - len(request["documents"]) if type(step) is boundaries.Batch else 0
     msg = frame(number, request, step.sequence, step.flags, copies=copies)
-    if type(step) is Packet and step.compressor:
+    if isinstance(step, (Packet, Stream)) and step.compressor:
         msg = wrap(msg, step.compressor)
     connection.sendall(msg)
 
@@ -155,8 +157,13 @@ class ResponseStream:
         else:
             correlation = self.previous
             self.pushed += 1
-        body, ident, more = message(read_message(connection), correlation, (),
+        negotiated = step.negotiated if type(step) is Stream else ()
+        data = read_message(connection)
+        body, ident, more = message(data, correlation, negotiated,
                                     allow_more=bool(step.flags & exhaust.ALLOWED))
+        if (type(step) is Stream and step.compressor == "snappy" and body.get("ok") == 1
+                and struct.unpack_from("<i", data, 12)[0] != OP_COMPRESSED):
+            raise Violation("wire.stream_codec uncompressed successful Snappy exhaust batch")
         if ident in self.seen:
             raise Violation("wire.exhaust repeated reply identifier")
         if more and (step.terminal or body.get("ok") == 0):
@@ -184,7 +191,9 @@ def completion(connection, number, step):
         if not 41 <= length <= MAX_FRAME:
             raise Violation("wire.query_reply invalid declared size")
         return query_reply(prefix + read_exact(connection, length - 4), number)
-    if type(step) is Packet:
+    if isinstance(step, Packet):
+        if "wire.tls_codec" in step.rules:
+            return message(read_message(connection), number, step.negotiated, allow_more=False, tls=True)[0]
         return receive(connection, number, step.negotiated)
     # The documented minimum for automatic resharding exceeds ordinary
     # socket budgets. An expired transport deadline is always a failure.

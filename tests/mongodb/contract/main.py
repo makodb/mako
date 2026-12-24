@@ -181,6 +181,7 @@ def command_line():
                                           "legacy-handshake",
                                           "compression",
                                           "compression-client",
+                                          "compression-negotiation",
                                           "status-options",
                                           "identity-options",
                                           "index-conversion",
