@@ -24,7 +24,7 @@ from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage,
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
 from mongo80 import driver_helpers, index_cleanup, retention, transfer_handoff, transfer_restart
 from mongo80 import api_exclusions, cursor_outage_client, initial_sync, oplog
-from mongo80 import named_concerns, reshard_recovery, retry_timeouts, routed_concerns
+from mongo80 import named_concerns, reshard_recovery, retry_timeouts, routed_concerns, shard_transactions, voters
 from mongo80.client import ComparedCall, PublishedCall
 from mongo80.terms import InterruptCommit, ProcessExit, Step, Violation, check, fail, same_pattern
 from sources import CACHE, C_DRIVER
@@ -195,7 +195,14 @@ def cursor_clients(plan, deployment):
     yield deployment.router_port, application
 
 
-def independent_tail(plan, index):
+def sync_observation(plan, index):
+    """A bounded read on the selected secondary, before or after the second write."""
+    return (type(index) is int and 0 < index <= len(plan.steps)
+            and plan.name == "voter_sync_primary" and "voter.sync_status" in plan.steps[index - 1].rules
+            and plan.steps[index - 1].pending is not None and same_pattern(plan, voters.sync_primary()))
+
+
+def independent_tail(plan, index, *, sync_timeout=False):
     """Can the rest be checked after a fully decoded response failed its predicate?
 
     This is a property of the frozen schedule. No reply is an input to
@@ -203,6 +210,10 @@ def independent_tail(plan, index):
     """
     if type(index) is not int or not 0 < index < len(plan.steps):
         return False
+    if sync_timeout:
+        # Only the second convergence check leaves just one independent
+        # read. Its socket and member identity belong to the primary.
+        return index == len(plan.steps) - 1 and sync_observation(plan, index)
     step = plan.steps[index - 1]
     if type(step) is fail_points.Probe and step.elapsed:
         # The timed reply was checked before a separate clock failure.
@@ -233,6 +244,11 @@ def independent_tail(plan, index):
         # The whole-range clear is valid with or without the marker.
         return any(same_pattern(plan, p) for p in range_cases.histories() if p.name == plan.name)
     if "route.recovered_count" in step.rules:
+        if plan.profile == replica.SHARDS:
+            # A completed commit retry precedes the second sample. The
+            # literal readbacks and original session ID need no counters.
+            return (index > 1 and shard_transactions.RETRY in plan.steps[index - 2].rules
+                    and any(same_pattern(plan, p) for p in shard_transactions.recovery() if p.name == plan.name))
         # The final endSessions uses the original logical session ID.
         return (index == len(plan.steps) - 1 and plan.steps[-1].command == "endSessions"
                 and any(same_pattern(plan, p) for p in routed_txn.recoveries()))
@@ -286,6 +302,8 @@ def record_failure(target, failures, plan, index, step, error, *, continued=Fals
     failure = {"profile": plan.profile, "history": plan.name, "step": index, "command": step.command,
                "obligations": list(step.rules), "reason": reason,
                "type": "violation" if isinstance(error, Violation) else "adapter-or-transport"}
+    if isinstance(error, wire.SyncSourceTimeout):
+        failure.update(type="sync-source-timeout", syncSourceWindow=error.window)
     if continued:
         failure["continued"] = True
     failures.append(failure)
@@ -570,8 +588,10 @@ def execute(target, plans, deployment, report, adapter):
                         else:
                             try:
                                 matched = wire.exchange(connection, index, step, env)
-                            except wire.ReplyMismatch as error:
-                                if logging or pending or inflight or not independent_tail(plan, index):
+                            except (wire.ReplyMismatch, wire.SyncSourceTimeout) as error:
+                                timeout = isinstance(error, wire.SyncSourceTimeout)
+                                if (logging or pending or inflight
+                                        or not independent_tail(plan, index, sync_timeout=timeout)):
                                     raise
                                 record_failure(target, failures, plan, index, step, error, continued=True)
                                 continue

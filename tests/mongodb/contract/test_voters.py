@@ -366,9 +366,12 @@ class VoterTests(unittest.TestCase):
             wire.exchange(None, 12, poll, env)
             self.assertEqual(read.call_count, 3)
             self.assertTrue(all(call.args[2].command == "replSetGetStatus" for call in read.call_args_list))
-        with patch("wire.observe", return_value=status(2)), patch("wire.time.monotonic", side_effect=[0, 31]):
-            with self.assertRaisesRegex(TimeoutError, "sync source"):
-                wire.exchange(None, 12, poll, env)
+        for i, label in ((2, "other secondary"), (-1, "none")):
+            with (patch("wire.observe", side_effect=[status(-1), status(i)]),
+                  patch("wire.time.sleep"), patch("wire.time.monotonic", side_effect=[0, 5, 31])):
+                with self.assertRaisesRegex(wire.SyncSourceTimeout, "sync source") as result:
+                    wire.exchange(None, 12, poll, env)
+                self.assertEqual(result.exception.window, {"elapsedMS": 31000, "polls": 2, "last": label})
         for bad in (status(1), {**status(2), "syncSourceId": 0}, {**status(0), "myState": 1}):
             with patch("wire.observe", return_value=bad) as read, self.assertRaises(Violation):
                 wire.exchange(None, 12, poll, env)

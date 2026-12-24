@@ -173,3 +173,12 @@ The output omits local paths, raw messages and credential-bearing data.
 Successful report generation means the evidence reconciled. Check the
 per-suite verdicts, failed histories, unchecked steps and source
 decisions before making any claim about behavior.
+
+A failed step marked `continued` still fails its history. The auditor
+checks that the frozen schedule permits the remaining observations.
+The [sync source window](../interface.md#requesting-the-primary-as-a-sync-source)
+requires a complete interim response, at least 30,000 elapsed milliseconds
+and a positive poll count. An ordinary network timeout cannot authorize
+continuation. A failed commit counter after a successful retry can leave
+the original readbacks independent of the sample. The exact history,
+step and remaining operations must match in each case.

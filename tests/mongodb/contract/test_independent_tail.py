@@ -12,7 +12,7 @@ import failpoint_target
 import reference_report
 import run
 import wire
-from mongo80 import fail_points, owners, rotation
+from mongo80 import fail_points, owners, rotation, shard_transactions, voters
 from mongo80.terms import Bind, History, Kind, Long, Step, Violation, check, ok
 
 
@@ -99,6 +99,91 @@ class IndependentTail(unittest.TestCase):
             self.assertNotIn("continued", report["failures"][-1])
             audit = reference_report.server_summary([self.plan], report, {})
             self.assertEqual(audit["steps"]["uncheckedAfterFailure"], 3 - count)
+
+    def ordered(self, setup, plan, bad, exception):
+        # Exercise the actual runner and auditor with a failing step on a
+        # precompiled schedule. No session or endpoint comes from a failure.
+        server = SimpleNamespace(profile=plan.profile, port=1, router_port=2, data_port=3,
+                                 reopen=lambda: None, bindings=dict, verify_window=lambda step: None,
+                                 select=lambda step, env: 1 if step.via == "primary" else 2)
+        report = dict(run.empty_counts(), inapplicable=[], histories=2, steps=len(setup.steps) + len(plan.steps),
+                      additionalReplicaBootstraps=0, deploymentHistories={plan.profile: 2}, offlineChecks={"tests": 1})
+        calls = []
+
+        def exchange(port, index, step, env):
+            calls.append((port, index, step.command))
+            if step is plan.steps[0]:
+                env.update({name: object() for s in plan.steps for name in s.preserve})
+            if index == bad and step is plan.steps[bad - 1]:
+                raise exception
+
+        with (redirect_stdout(io.StringIO()), patch.object(wire, "connect", side_effect=nullcontext),
+              patch.object(wire, "exchange", side_effect=exchange)):
+            run.execute("mongodb", [setup, plan], server, report, None)
+        self.assertEqual(report["passedHistories"], 1)
+        failure, = report["failures"]
+        self.assertEqual(failure["step"], bad)
+        audit = reference_report.server_summary([setup, plan], report, {})
+        self.assertEqual(audit["steps"]["failed"], 1)
+        self.assertEqual(audit["passed"], 1)
+        return report, audit, calls[len(setup.steps):]
+
+    def test_commit_retry_counter_failure_keeps_both_participant_reads(self):
+        for plan in shard_transactions.recovery():
+            samples = [n for n, s in enumerate(plan.steps, 1) if "route.recovered_count" in s.rules]
+            if not samples:
+                continue
+            before, after = samples
+            self.assertFalse(run.independent_tail(plan, before))
+            self.assertFalse(run.independent_tail(plan, after - 1))
+            self.assertTrue(run.independent_tail(plan, after))
+            report, audit, calls = self.ordered(owners.bootstrap(), plan, after, wire.ReplyMismatch("counter"))
+            self.assertTrue(report["failures"][0]["continued"])
+            self.assertEqual(audit["steps"]["uncheckedAfterFailure"], 0)
+            self.assertEqual([command for _, _, command in calls[after:]], ["find"] * 6 + ["endSessions"])
+            # Reject a changed tail even when the history name and step still match.
+            changed = (*plan.steps[:after], replace(plan.steps[after], request={"drop": "other"}),
+                       *plan.steps[after + 1:])
+            self.assertFalse(run.independent_tail(replace(plan, steps=changed), after))
+
+    def test_incomplete_counter_sample_or_socket_failure_blocks_the_tail(self):
+        plan = next(p for p in shard_transactions.recovery() if "commit_restart" in p.name)
+        before, after = [n for n, s in enumerate(plan.steps, 1) if "route.recovered_count" in s.rules]
+        for n, error in ((before, wire.ReplyMismatch("baseline")), (after, TimeoutError("socket")),
+                         (after, Violation("malformed frame"))):
+            report, audit, calls = self.ordered(owners.bootstrap(), plan, n, error)
+            self.assertNotIn("continued", report["failures"][0])
+            self.assertEqual(audit["steps"]["uncheckedAfterFailure"], len(plan.steps) - n)
+            self.assertEqual(len(calls), n)
+
+    def test_timed_out_secondary_keeps_independent_primary_observation(self):
+        setup, plan = voters.bootstrap(), voters.sync_primary()
+        failure = wire.SyncSourceTimeout(30.25, 12, "other secondary")
+        report, audit, calls = self.ordered(setup, plan, 12, failure)
+        self.assertEqual(calls[-2:], [(2, 12, "replSetGetStatus"), (1, 13, "replSetGetStatus")])
+        self.assertEqual(audit["steps"]["uncheckedAfterFailure"], 0)
+        self.assertEqual(audit["failures"][0]["syncSourceWindow"],
+                         {"elapsedMS": 30250, "polls": 12, "last": "other secondary"})
+        for delta in ({"elapsedMS": 29999}, {"polls": True}, {"last": "primary"}, {"address": "private"}):
+            bad = deepcopy(report)
+            bad["failures"][0]["syncSourceWindow"].update(delta)
+            with self.assertRaisesRegex(ValueError, "sync source window"):
+                reference_report.server_summary([setup, plan], bad, {})
+        for kind in ("violation", "adapter-or-transport"):
+            bad = deepcopy(report)
+            bad["failures"][0]["type"] = kind
+            del bad["failures"][0]["syncSourceWindow"]
+            with self.assertRaisesRegex(ValueError, "unverified continuation"):
+                reference_report.server_summary([setup, plan], bad, {})
+
+    def test_first_secondary_timeout_or_unknown_response_stops(self):
+        setup, plan = voters.bootstrap(), voters.sync_primary()
+        for n, error in ((9, wire.SyncSourceTimeout(31, 2, "none")), (12, TimeoutError("socket")),
+                         (12, Violation("inconsistent status")), (12, wire.ReplyMismatch("wrong response"))):
+            report, audit, calls = self.ordered(setup, plan, n, error)
+            self.assertNotIn("continued", report["failures"][0])
+            self.assertEqual(audit["steps"]["uncheckedAfterFailure"], len(plan.steps) - n)
+            self.assertEqual(len(calls), n)
 
     def test_no_dependent_write_or_other_cursor(self):
         for step in (replace(self.query, request={**self.query.request, "pipeline": [{"$out": "other"}]}),

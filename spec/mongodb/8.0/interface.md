@@ -702,6 +702,11 @@ for every category and require the
 only on the receiving listener. Unrelated activity fails the sample
 even if the commit result itself passed. Never infer the session
 responsible for an unexpected counter change from this view.
+After a complete reply fails the second sample on a replacement router,
+still check all six reads and close the session. Their addresses and
+inputs were fixed before either sample. The failed sample and history
+remain failures. A missing baseline, failed commit, malformed frame or
+socket failure stops the history.
 
 ### Interrupting a two-shard commit
 
@@ -1808,6 +1813,14 @@ by waiting for the requested peer with a
 Never retry the write or the selection request. The override is temporary. A
 different upstream follower, disabled chaining, initial synchronization
 and expiry after disconnection, lag or restart are separate obligations.
+
+The 30 second deadline bounds the test. It supplies no server guarantee.
+If the last complete observation at the deadline matches the allowed
+interim state, record the duration, poll count and which state remains
+(another secondary or no source). The first deadline stops the history.
+After the second deadline, verify the original primary on its own
+connection. Never credit a timed out step, repeat a mutation or continue
+from a socket timeout, an inconsistent status or an invalid frame.
 
 ### Controlled primary change
 

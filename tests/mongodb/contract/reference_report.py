@@ -103,10 +103,19 @@ def server_summary(plans, report, registry):
         name, n = f["history"], f["step"]
         require(name in index and index[name].profile == f["profile"] and type(n) is int, "unknown failure location")
         plan = index[name]
+        timeout = f["type"] == "sync-source-timeout"
+        require(timeout == ("syncSourceWindow" in f), "wrong sync source failure type")
+        if timeout:
+            window = f["syncSourceWindow"]
+            require(run.sync_observation(plan, n) and type(window) is dict
+                    and set(window) == {"elapsedMS", "polls", "last"}
+                    and type(window["elapsedMS"]) is int and window["elapsedMS"] >= 30_000
+                    and type(window["polls"]) is int and window["polls"] > 0
+                    and window["last"] in ("none", "other secondary"), "invalid sync source window")
         if "continued" in f:
-            require(f["continued"] is True and f["type"] == "violation" and occurrences[name] == 1
+            require(f["continued"] is True and (f["type"] == "violation" or timeout) and occurrences[name] == 1
                     and not failures[name] and n > max(continued[name], default=0)
-                    and run.independent_tail(plan, n), "unverified continuation after a failure")
+                    and run.independent_tail(plan, n, sync_timeout=timeout), "unverified continuation after a failure")
             continued[name].add(n)
         measured = "elapsedNS" in f
         if measured or (f.get("continued") and name == "failpoint_delay"):
@@ -117,7 +126,7 @@ def server_summary(plans, report, registry):
         if f["type"] in ("startup", "shutdown"):
             require(n == 0 and not f["obligations"] and f["command"] is None, "misattributed process failure")
         else:
-            require(f["type"] in ("violation", "adapter-or-transport") and 0 <= n <= len(plan.steps),
+            require((timeout or f["type"] in ("violation", "adapter-or-transport")) and 0 <= n <= len(plan.steps),
                     "wrong failure type or position")
             step = plan.steps[max(0, n - 1)]
             require(step.command == f["command"] and list(step.rules) == f["obligations"],
@@ -129,6 +138,8 @@ def server_summary(plans, report, registry):
             details[-1]["continued"] = True
         if measured:
             details[-1]["elapsedNS"] = f["elapsedNS"]
+        if timeout:
+            details[-1]["syncSourceWindow"] = f["syncSourceWindow"]
     witnesses = Counter()
     expected = {"publishedExamples": [], "sourceReviews": [], "publishedChecks": []}
     for p in tasks:

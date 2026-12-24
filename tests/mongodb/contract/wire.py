@@ -210,6 +210,14 @@ class ReplyMismatch(Violation):
     """One complete reply was decoded but failed its command predicate."""
 
 
+class SyncSourceTimeout(TimeoutError):
+    """The last reply matched a permitted interim status at the deadline."""
+
+    def __init__(self, elapsed, polls, last):
+        super().__init__("the requested sync source did not converge within 30 seconds")
+        self.window = {"elapsedMS": int(elapsed * 1000), "polls": polls, "last": last}
+
+
 def exchange(connection, number, step, env, *, workload=None, moving=None):
     if type(step) is Identify:
         host, port = connection.getsockname()
@@ -227,6 +235,7 @@ def exchange(connection, number, step, env, *, workload=None, moving=None):
         if workload.command != expected or workload.pending or not workload.expect or not step.pending:
             raise ValueError("expected the checked sampler workload immediately before the wait")
     started = time.monotonic() if step.pending else None
+    polls = 0
     window = 120 if slow else 30
     interval = 0.5 if slow else 0.2 if workload is not None else 0.05
     while True:
@@ -255,7 +264,9 @@ def exchange(connection, number, step, env, *, workload=None, moving=None):
                 # minimum per range imposes no upper bound on the server.
                 ranges = 2 if dedicated_auto.QUEUED in step.rules else 1
                 window, interval = ranges * 900 + 120, 1
-            if time.monotonic() - started >= window:
+            polls += 1
+            elapsed = time.monotonic() - started
+            if elapsed >= window:
                 if "failpoint.commit" in step.rules:
                     raise TimeoutError("committed write invisible before retry for 30 seconds")
                 if {"maint.restart", "maint.immediate_stop"}.intersection(step.rules):
@@ -282,7 +293,10 @@ def exchange(connection, number, step, env, *, workload=None, moving=None):
                 if "voter.visible" in step.rules:
                     raise TimeoutError("no follower convergence within the 30 second test window")
                 if "voter.sync_status" in step.rules:
-                    raise TimeoutError("the requested sync source did not converge within 30 seconds")
+                    # The pending predicate above checked the local member row,
+                    # top-level fields and role against the original bindings.
+                    last = "none" if value["syncSourceId"] == -1 else "other secondary"
+                    raise SyncSourceTimeout(elapsed, polls, last)
                 if "quorum.observe" in step.rules:
                     raise TimeoutError("no active group in the index catalog within 30 seconds")
                 if {"owners.complete", "owners.after_balance"}.intersection(step.rules):

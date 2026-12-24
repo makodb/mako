@@ -8846,6 +8846,20 @@ reported 39 failures and eight unchecked steps. Independent repeats
 on that revision passed 21/21 and 63/63 steps, including the missing
 observations. Preserve the original result.
 
+**Independent recovery observations** (`e5ef601d0b53859a`, unchanged
+predicates). After a fully checked interim response at the second sync
+source deadline, preserve the failure and inspect the primary on its own
+connection. Report the poll count, elapsed time and final interim state.
+After a response fails the commit counter check following a successful
+retry on the replacement router, keep the six independent reads and
+session cleanup. Require the frozen schedules for either continuation.
+Never proceed from a broken socket, invalid frame or missing baseline.
+
+Both seeds agreed. All 2,199 offline tests passed. The three focused
+MongoDB 8.0.38 runs passed 21/21 synchronization steps and 63/63
+recovery steps in each direction, including setup. Injected failures
+test both continuations and the corresponding report checks.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
