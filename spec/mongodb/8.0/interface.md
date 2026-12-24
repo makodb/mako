@@ -9375,6 +9375,24 @@ one program, compare the C error for each to its own reply.
 
 ### Role and user option types
 
+The [role member controls](mongo80/role_members.py) use the same
+four operations on users and roles, namely creation, update, grant
+and revocation. The [role grammar](https://www.mongodb.com/docs/v8.0/reference/command/grantRolesToUser/#roles)
+permits a local string or a document with both `role` and `db`.
+Require each element to satisfy the grammar. A non-role integer,
+an empty document, a missing component or an empty component must
+fail. Also place the integer after a valid local name. After each
+error, inspect the unchanged public state before issuing the next
+request. These [published user cases](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/auth/user_management_commands_edge_cases.js#L155-L187)
+and the common [element declaration](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/auth/auth_types.idl#L49-L65)
+motivate separate tests for each operation.
+
+End each sequence with a qualified document for the local role.
+Require the same state transition as for the string spelling,
+including the account UUID where one already exists. The C path
+observes redacted createUser and updateUser command bodies. This
+test uses only public metadata on an isolated database.
+
 The [identity histories](mongo80/identity_option_pairs.py) exercise
 the eight user and eight role commands in the [release declarations](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/commands/user_management_commands.idl#L101-L410).
 The manual lists 71 option cells and 70 distinct paths. It lists

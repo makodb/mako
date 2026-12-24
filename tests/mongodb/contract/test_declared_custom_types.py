@@ -16,7 +16,7 @@ class DeclaredCustomTypes(unittest.TestCase):
         return inputs.domain({"type": name}, value, self.types, {})
 
     def test_citations_start_at_the_matching_any_serializer(self):
-        self.assertEqual(len(inputs.PARSERS), 20)
+        self.assertEqual(len(inputs.PARSERS), 22)
         for name, shape in inputs.PARSERS.items():
             decl = self.types[name]
             with self.subTest(name=name):
@@ -41,6 +41,8 @@ class DeclaredCustomTypes(unittest.TestCase):
             "ReadConcernLogicalTime": ([Timestamp(9)], []),
             "optime": ([{"ts": Timestamp(8), "t": Long(1)}], []),
             "UserName": ([{"user": "test", "db": "test"}], [1]),
+            "RoleName": ([{"role": "read", "db": "test"}], [1, {}]),
+            "RoleNameOrString": (["read", {"role": "read", "db": "test"}], [1, {"role": "read"}]),
             "mapReduceJavascriptCodeType": (["function(){}", Code("function(){}")], [True]),
             "mapReduceJavascriptCodeNullPermittedType": ([None, "function(){}", Code("function(){}")], [False]),
             "mapReduceOutOptionsType": (["results", {"inline": 1}], []),

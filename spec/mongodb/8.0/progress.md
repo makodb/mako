@@ -11105,6 +11105,19 @@ the id. All 16 new and 372 existing capped-option steps matched on
 MongoDB 8.0.38 and all 2,916 offline tests passed. The source audit
 retains 842 values requiring other parser or validator checks.
 
+**Role array members on public user and role commands**
+(`84a02b96b31c8fbb`, 11,503 histories, 4,235 rules, 2,155 documents).
+Check role names, qualified documents and the position of a bad
+member. Read the original metadata between failed attempts and
+compare the successful transition with the local string form.
+The input audit classifies another 201 values and leaves 641
+for other parsers. All 2,919 offline tests and all 16 cursor steps
+passed. MongoDB 8.0.38 matched 286/290 role steps. Both paths saw
+success instead of rejection when revokeRolesFromRole received
+an empty role or an empty database. All four readbacks matched.
+Keep the grammar prediction separate from the published no-op
+case involving a missing role.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

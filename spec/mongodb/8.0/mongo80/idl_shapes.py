@@ -21,6 +21,13 @@ class Shape:
             return False
         if "documents" in self.checked and type(value) is list:
             return all(type(item) is dict for item in value)
+        if "localRole" in self.checked and type(value) is str and value:
+            return True
+        if "role" in self.checked and type(value) is dict:
+            if "role" not in value or "db" not in value:
+                return False
+            if set(value) == {"role", "db"} and all(type(v) is str for v in value.values()):
+                return all(value.values())
         if "limit" in self.checked and key in ("int", "long", "double"):
             if value not in (0, 1):
                 return False
@@ -130,6 +137,19 @@ PARSERS = {
         "object", "int",
         "release/src/mongo/db/auth/auth_types.idl#L40-L48",
         "release/src/mongo/rpc/metadata/impersonated_user_metadata.idl#L36-L48",
+    ),
+    "RoleName": shape(
+        "role", "int bindata",
+        "release/src/mongo/db/auth/auth_types.idl#L49-L56",
+        "release/src/mongo/rpc/metadata/impersonated_user_metadata.idl#L36-L48",
+        "manual/includes/fact-roles-array-contents.rst#L15-L22",
+    ),
+    "RoleNameOrString": shape(
+        "role localRole", "int bindata",
+        "release/src/mongo/db/auth/auth_types.idl#L58-L65",
+        "manual/includes/fact-roles-array-contents.rst#L3-L22",
+        "release/jstests/auth/user_management_commands_edge_cases.js#L160-L187",
+        "release/jstests/auth/user_management_commands_edge_cases.js#L213-L240",
     ),
     "mapReduceJavascriptCodeType": shape(
         "javascript string", "bindata bool",
