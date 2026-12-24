@@ -1,0 +1,198 @@
+"""Backup write barriers, two spellings of the timeout and prepared writes."""
+
+from dataclasses import replace
+
+from . import locks, owner_indexes, owners, partitions, prepared, replica, routing, secure
+from .client import ClientHistory
+from .model import Model
+from .terms import Contains, Long, Number, ShardResult, ShardResults, fail, ok, require
+
+SUITE = "backup-barriers"
+FIELD = "fsyncLockAcquisitionTimeoutMillis"
+SYNTAX = "fsyncLockAcquisitionTimeout"
+PREFIX = "prepared_fsync_"
+PROBES = (FIELD, SYNTAX)
+
+
+def name(option, wide):
+    require(option in PROBES and type(wide) is bool, "manual spelling and integer width")
+    return ("field" if option == FIELD else "syntax") + ("_long" if wide else "_int")
+
+
+def acquire(option, wide):
+    name(option, wide)
+    value = Long(5000) if wide else 5000
+    rule = "backup.timed" if option == FIELD else "backup.syntax"
+    return locks.admin(rule, {"fsync": 1, "lock": True, option: value}, ok(lockCount=Number(1, True)))
+
+
+def timed(option, wide):
+    b = locks.Barrier(name(option, wide))
+    b.insert(1)
+    b.status()
+    b.model.steps.append(acquire(option, wide))
+    b.depth = 1
+    b.status()
+    b.insert(2)
+    b.release()
+    b.status()
+    b.read()
+    b.insert(3)
+    b.read()
+    return b.finish()
+
+
+def invalid(option):
+    # A mistyped acquire is the last request to its private process. Its
+    # result cannot change the precondition of any other test.
+    good = acquire(option, False)
+    bad = {**good.request, option: "not a duration"}
+    rule = "backup.field_type" if option == FIELD else "backup.syntax_type"
+    # Only the longer spelling has a typed row in the manual field table.
+    return replace(good, request=bad, rules=(*routing.WIRE, rule), expect=fail(),
+                   invalid_type=option if option == FIELD else None)
+
+
+def invalid_case(option):
+    b = locks.Barrier("type_" + name(option, False))
+    b.status()
+    b.model.steps.append(invalid(option))
+    return b.finish()
+
+
+def clients():
+    for option in PROBES:
+        for wide in False, True:
+            a = secure.Access()
+            for s in (acquire(option, wide), locks.counts().steps[-1]):
+                body = dict(s.request)
+                a.send("client.backup_timeout", body.pop("$db"), body, s.expect)
+            if not wide:
+                s = invalid(option)
+                body = dict(s.request)
+                a.send("client.backup_type", body.pop("$db"), body, s.expect, allowed=False)
+            yield ClientHistory("driver-locks_" + name(option, wide), tuple(a.calls))
+
+
+def limited():
+    return {"fsync": 1, "lock": True, FIELD: 250}
+
+
+def abort_local():
+    # Majority acknowledgement may itself wait behind the backup lock.
+    abort = prepared.abort()
+    return replace(abort, request={**abort.request, "writeConcern": {"w": 1}})
+
+
+def deadline():
+    """Terminal check. The adapter aborts the private fixture even after a missed deadline."""
+    db = PREFIX + "deadline"
+    return prepared.schedule(db, (*prepared.begin(db), prepared.setup(),
+                                  locks.admin("backup.wait", limited(), fail())))
+
+
+def worker():
+    match = {"desc": "fsyncLockWorker", "waitingForLock": True}
+    pipeline = [{"$currentOp": {"allUsers": True, "idleConnections": True}},
+                {"$match": match}, {"$project": {"_id": 0, "desc": 1, "waitingForLock": 1}}]
+    stmt = {"aggregate": 1, "pipeline": pipeline, "cursor": {}}
+
+    def batch(rows):
+        return ok(cursor=Contains({"firstBatch": rows, "id": Long(0)}))
+
+    return replace(locks.admin("backup.worker", stmt, batch([match])), pending=batch([]))
+
+
+def contended(commit):
+    """Hold the transaction until its independent backup worker is queued."""
+    require(type(commit) is bool, "transaction decision")
+    db = PREFIX + ("commit" if commit else "abort")
+    steps = [*prepared.begin(db), prepared.setup(), worker(), prepared.setup(True)]
+    if commit:
+        cmd = {"commitTransaction": 1, **prepared.FIELDS, "commitTimestamp": prepared.TS,
+               "writeConcern": {"w": 1}}
+        steps.append(locks.admin("prepared.commit", cmd, ok()))
+    else:
+        steps.append(abort_local())
+    acquire = locks.admin("backup.queued", {"fsync": 1, "lock": True}, ok(lockCount=Number(1, True)))
+    release = locks.admin("backup.released", {"fsyncUnlock": 1}, ok(lockCount=Number(0, True)))
+    steps.extend((replace(acquire, start_before=3), release, prepared.read(db, commit)))
+    steps.append(locks.admin("backup.retry", limited(), ok(lockCount=Number(1, True))))
+    steps.extend((release, prepared.read(db, commit), prepared.end()))
+    return prepared.schedule(db, tuple(steps))
+
+
+def conflicts():
+    yield deadline()
+    yield contended(False)
+    yield contended(True)
+
+
+def member_status(b):
+    b.status()
+    status = b.model.steps.pop()
+    # Unrelated internal operations can include repeated field names.
+    # Filter to an idle namespace and still require top-level lock state.
+    idle = {**status.request, "ns": "absent.unused"}
+    info = replace(status.expect, fields={**status.expect.fields, "inprog": []})
+    status = replace(status, request=idle, expect=info)
+    rules = (*routing.WIRE, "backup.member")
+    b.model.steps.extend((replace(status, on_member=True, rules=rules),
+                          owners.DataStep(rules, status.request, status.expect)))
+
+
+def distributed(*, counts):
+    """Quiesce both owners, then address one distinct point in each range."""
+    require(type(counts) is bool, "cluster backup probe")
+    label = "cluster_backup_" + ("counts" if counts else "writes")
+    b = locks.Barrier(label)
+    b.model = Model(label, "reports", "route_" + label)
+    m = b.model
+    intervals = partitions.prepare(m, equality=True)
+    require(intervals.owner(-5) != intervals.owner(7), "distinct shard targets")
+    if counts:
+        for n in (1, 2, 1, 0):
+            cmd = {"fsync": 1, "lock": True} if n > b.depth else {"fsyncUnlock": 1}
+            results = tuple(ShardResult(member, ok(lockCount=Number(n, True)))
+                            for member in owner_indexes.MEMBERS.values())
+            # SERVER-90566 shows the additional "all" wrapper on both
+            # acquisitions. The release uses a direct per-shard map.
+            slots = {"raw": ShardResults(results)}
+            expect = ok(all=Contains(slots)) if "fsync" in cmd else ok(**slots)
+            m.steps.append(locks.admin("backup.shard_counts", cmd, expect))
+            b.depth = n
+            member_status(b)
+    else:
+        m.steps.append(locks.admin("backup.no_lock", {"fsyncUnlock": 1}, fail()))
+        member_status(b)
+        m.steps.append(locks.admin("backup.cluster", {"fsync": 1, "lock": True}, ok()))
+        b.depth = 1
+        member_status(b)
+        b.read()
+        b.insert(-5)
+        b.insert(7)
+        m.steps.append(locks.admin("backup.cluster", {"fsyncUnlock": 1}, ok()))
+        b.depth = 0
+        member_status(b)
+        b.read()
+        b.insert(-5)
+        b.insert(7)
+        m.steps.append(locks.admin("backup.cluster", {"fsync": 1, "lock": False}, ok()))
+        b.insert(9)
+    b.read()
+    partitions.resident(m, intervals)
+    return replace(b.finish(), profile=replica.SHARDS)
+
+
+def paired():
+    yield distributed(counts=False)
+    yield distributed(counts=True)
+
+
+def histories():
+    for option in PROBES:
+        yield timed(option, False)
+        yield timed(option, True)
+        yield invalid_case(option)
+    yield from conflicts()
+    yield from paired()

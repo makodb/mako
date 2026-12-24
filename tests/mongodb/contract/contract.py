@@ -157,7 +157,7 @@ from mongo80 import api_continuations, api_exclusions, read_admission, result_ca
 from mongo80 import applied_defaults
 from mongo80.stable import histories as stable_histories
 from mongo80 import capped, configured, database_hash, diagnostics, explain, logging, metadata, profiling, range_size
-from mongo80 import command_directory
+from mongo80 import backup_barriers, command_directory
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
 from mongo80 import bulk as bulk_model, bulk_client, bulk_failures, bulk_handles, collection_bulk
 from mongo80 import collation_cases, merge_cases, output, output_client
@@ -620,7 +620,7 @@ def paired_schedules(layer):
     if layer == "wire":
         return (*owners.histories(), owners.recovery(), *dedicated.histories(), *dedicated.recovery(),
                 concern_options.primary(pair=True), collection_move.move(cancel=True, admission=True),
-                *routed_concerns.histories(),
+                *routed_concerns.histories(), *backup_barriers.paired(),
                 api_exclusions.cluster(), api_exclusions.primary(), *result_cases.paired(),
                 *dedicated_load.histories(), *dedicated_load.recovery(),
                 *dedicated_ranges.histories(), *dedicated_ranges.recovery(),
@@ -1060,6 +1060,9 @@ def validate(plans, rules, layer="wire"):
                 for s in plan.steps):
             from contract_export import canonical, term
             expected = next((p for p in prepared.histories() if p.name == plan.name), None)
+            if plan.name.startswith(backup_barriers.PREFIX):
+                expected = next((p for p in backup_barriers.conflicts()
+                                 if p.name == plan.name), None)
             if plan.name == retry_timeouts.NAME:
                 expected = retry_timeouts.history()
             if layer != "wire" or expected is None or canonical(term(plan)) != canonical(term(expected)):
@@ -1621,6 +1624,10 @@ def validate(plans, rules, layer="wire"):
         elif plan.name == await_commit.NAME or any(type(s) is await_commit.Controlled for s in plan.steps):
             if layer != "wire" or not same_pattern(plan, await_commit.history()):
                 raise ValueError("invalid awaitData schedule")
+        elif any({"backup.wait", "backup.worker", "backup.queued"}.intersection(s.rules) for s in plan.steps):
+            from mongo80.terms import same_pattern
+            if layer != "wire" or not any(same_pattern(plan, p) for p in backup_barriers.conflicts()):
+                raise ValueError("invalid prepared backup schedule")
         elif any(getattr(s, "start_before", 0) or {"reshape.observe", "reshape.local"}.intersection(s.rules)
                  or s.command in ("commitReshardCollection", "abortReshardCollection", "abortMoveCollection",
                                   "abortUnshardCollection") for s in plan.steps):
@@ -1760,6 +1767,9 @@ def validate(plans, rules, layer="wire"):
                         if plan not in (maintenance.background(), maintenance.background(reopen=True),
                                         maintenance.unchanged_options()):
                             raise ValueError(f"invalid background compaction transition in {plan.name}")
+                    elif "backup.worker" in step.rules:
+                        if not wait or plan.profile != replica.ROUTER or not step.on_member:
+                            raise ValueError("invalid backup worker observation")
                     elif type(step) is shard_admission.ChangeRole:
                         if not wait or plan.profile != replica.CANDIDATE or step.command != "hello":
                             raise ValueError("invalid candidate primary wait")
@@ -2575,6 +2585,8 @@ def _suites():
     plans.extend(retry_receipts_wire)
     prepared_wire = list(prepared.histories())
     plans.extend(prepared_wire)
+    backup_wire = list(backup_barriers.histories())
+    plans.extend(backup_wire)
     child_sessions_wire = list(child_sessions.histories())
     plans.extend(child_sessions_wire)
     exchange_wire = list(exchange.histories())
@@ -2922,6 +2934,8 @@ def _suites():
     clients.extend(limit_clients)
     barrier_clients = list(stable_client.ordinary(locks.clients()))
     clients.extend(barrier_clients)
+    backup_clients = list(stable_client.ordinary(backup_barriers.clients()))
+    clients.extend(backup_clients)
     cache_clients = list(stable_client.ordinary(plan_cache.clients()))
     clients.extend(cache_clients)
     shape_clients = list(stable_client.ordinary(query_settings.clients()))
@@ -3367,6 +3381,7 @@ def _suites():
             "session-access": access_setup + owner_clients,
             "write-block": blocks + block_clients,
             "locks": barriers + barrier_clients,
+            backup_barriers.SUITE: backup_wire + backup_clients,
             "interrupt": interruptions,
             "cache": caches + cache_clients + [cache_reopen],
             "query-settings": [shape_local] + shapes + shape_clients + [shape_restart],

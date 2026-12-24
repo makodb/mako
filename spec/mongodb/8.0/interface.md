@@ -10795,9 +10795,59 @@ at zero. [`fsync` with lock enabled](https://www.mongodb.com/docs/v8.0/reference
 increments it. [`fsyncUnlock`](https://www.mongodb.com/docs/v8.0/reference/command/fsyncUnlock/)
 requires positive depth in this domain and decrements it once. Each
 reply reports the post-transition count. The C simple command path
-checks both nested acquisitions and both releases. The timed case
-uses `fsyncLockAcquisitionTimeoutMillis` from the field table.
-The shorter spelling in the syntax block remains outside the model.
+checks both nested acquisitions and both releases.
+
+The [timeout cases](mongo80/backup_barriers.py) retain both spellings
+from the [8.0 reference](https://www.mongodb.com/docs/v8.0/reference/command/fsync/).
+The field table uses `fsyncLockAcquisitionTimeoutMillis`. The syntax
+block uses `fsyncLockAcquisitionTimeout`. Test both with 32-bit and
+64-bit integers, plus a separate nonnumeric string requiring rejection
+under each published integer constraint. Each invalid request is the
+last operation on its private process. The C path must preserve the
+submitted field, width and command outcome in a simple call. Acceptance
+on an idle process does not establish that the timeout took effect.
+
+Only the field table specifies the unit and failure condition. The
+[release contention test](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/sharding/fsync_with_prepared_transaction.js#L75-L105)
+identifies a conflicting prepared transaction. On the primary of the
+single config shard prepare an insert. The 250 ms acquisition limit
+must produce a command failure while the transaction remains prepared.
+Do not send a separate command deadline. Give the reply ten seconds to
+arrive. A missed observation is a failure. Abort the fixture on its own
+socket and release any late lock during teardown. This cleanup earns
+no credit. There is no exact latency requirement.
+
+On two fresh deployments dispatch a lock with the default timeout on
+a separate connection. Use the [published worker filter](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/sharding/fsync_with_prepared_transaction.js#L30-L45)
+to prove the conflict. Require the original prepare timestamp on
+repetition. Commit at that timestamp or abort. Use local acknowledgment
+for both decisions. As in the release test, majority acknowledgment
+can itself wait for the backup lock. The queued request must now take
+exactly one lock. Unlock, read,
+then repeat the short acquisition in the absence of contention. Require
+one lock, release it and verify the decision-dependent contents again.
+
+For [two owners](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/sharding/fsync_lock_unlock.js#L56-L126)
+stop the balancer, finish migration and check membership before locking
+through the router. An unlock without a lock fails. Check both primaries
+directly with `currentOp` before, during and after a backup. Select an
+idle namespace and check the top-level flag separately from the empty
+list of operations. Target a
+timed insert to each owner. Both must expire. Verify unchanged contents
+and insert the same keys after release. A subsequent flush with
+`lock: false` must not block a new write. Inspect the final rows on
+each member. In a separate cluster apply the raw per-shard response
+convention to two acquisitions and two releases. Require a count from
+each named member at every depth, including zero. The manual requires
+per-shard counts on acquisition but leaves their wrapper unspecified.
+The public [SERVER-90566 example](https://jira.mongodb.org/browse/SERVER-90566)
+shows the first and second acquisitions on a router in 8.0.0-rc4.
+Use its `all.raw` path as a specific release prediction. Require the
+ordinary `raw` map directly on release. This layout choice is separate
+from the command's write barrier.
+A fully decoded reply failing this prediction does not supply values
+to later commands. Continue with independent member observations and
+the rest of the fixed schedule. Count each failed prediction.
 
 Reads see the unchanged data while depth is positive. A single insert
 with a time limit and no possible release during its execution expires
@@ -10819,8 +10869,8 @@ only for the matching operation type. Bracket these requests with
 unfiltered, nonempty controls. Independently check the manual claim
 that the flag overrides output filters.
 The access policy for operation ownership still applies. No coverage
-of backup snapshots, lock persistence, write fairness or sharded
-backup coordination follows.
+of backup snapshots, lock persistence, write fairness or concurrent
+shard membership changes during a backup follows.
 
 ## Interrupting a blocked insert
 

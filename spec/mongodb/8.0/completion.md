@@ -29,6 +29,13 @@ passing evidence. The latter include 84 independent public checks,
 roles have a passing C event. The separate expression use of
 `$vectorSearch` has rejection evidence only.
 
+The [operator audit](validation/README.md#operator-constraints-and-conditional-replies)
+covers 8,182 histories at `26542939a`. All 81,092 MongoDB steps were
+checked. There were 77 failed steps, 54 failed private C programs and
+355 failed independent public checks. All 3,682 rules were scheduled.
+Of 849 paired operator constraints, 847 passed on both the raw and
+C paths. Two `$dateFromString` cases disagreed on both paths.
+
 ## Evidence and decisions
 
 Use the pinned 8.0 manual, driver specifications and public C driver

@@ -6,6 +6,7 @@ from contextlib import ExitStack, nullcontext
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import select
 import tempfile
 import time
 from typing import NamedTuple
@@ -22,7 +23,7 @@ import pool_observations
 import reply_observations
 from mongo80 import auth_monitor, auth_retries, external_pipes, member_discovery, range_cases, search_service
 from mongo80 import balanced, balanced_logs, key_vault, lb_programs, oidc, queryable
-from mongo80 import command_directory, write_path_cases
+from mongo80 import backup_barriers, command_directory, locks, write_path_cases
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
 from mongo80 import await_commit, participant_lookup, partition_source, shard_admission
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
@@ -201,6 +202,30 @@ def cursor_clients(plan, deployment):
     yield deployment.router_port, application
 
 
+def backup_deadline(plan, index, connection, port, env):
+    """Use a second socket so even a stuck worker cannot strand a prepared write."""
+    if index != len(plan.steps) or not same_pattern(plan, backup_barriers.deadline()):
+        raise ValueError("invalid terminal backup deadline")
+    step = plan.steps[-1]
+    with wire.connect(port) as peer:
+        # Only the response observed before fixture teardown can earn
+        # credit. Neither the abort nor releasing a late lock scores.
+        try:
+            wire.dispatch(peer, index, step, env)
+            ready = bool(select.select([peer], [], [], 10)[0])
+            if ready:
+                value = wire.completion(peer, index, step)
+        finally:
+            wire.exchange(connection, index + 1, backup_barriers.abort_local(), env)
+        if not ready:
+            value = wire.completion(peer, index, step)
+        if value.get("ok") == 1:
+            wire.exchange(connection, index + 2, locks.counts().steps[-1], env)
+        if not ready:
+            raise TimeoutError("no fsync reply within 10 seconds while the transaction remained prepared")
+        check(step.expect, value, env)
+
+
 def sync_observation(plan, index):
     """A bounded read of a selection expected to converge on the primary."""
     if plan.name == sync_chaining.DISABLED:
@@ -236,6 +261,10 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
     if plan.name == partition_source.NAME:
         # Restore the pair and verify a new all-member write under either read outcome.
         return "split.copied" in step.rules and same_pattern(plan, partition_source.history())
+    if "backup.shard_counts" in step.rules:
+        # The per-member probes address the same two processes regardless
+        # of the router reply. No count or response handle drives a request.
+        return same_pattern(plan, backup_barriers.distributed(counts=True))
     if "session.refresh_visible" in step.rules:
         # Neither observation binds a handle. The later marker, stored
         # listing and cleanup use only the previously verified sessions.
@@ -717,6 +746,8 @@ def execute(target, plans, deployment, report, adapter):
                         elif plan.profile == search_service.PROFILE:
                             with deployment.search.constraint(step, env):
                                 matched = wire.exchange(connection, index, step, env)
+                        elif "backup.wait" in step.rules:
+                            matched = backup_deadline(plan, index, connection, port, env)
                         elif index_cleanup.DROP in step.rules:
                             matched = check_cleanup(connection, deployment, plan, index, env)
                         elif {"sampler.read", "sampler.write"}.intersection(step.rules):

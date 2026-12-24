@@ -159,6 +159,12 @@ For each failed obligation, record the controlling source, applicable
 profile and whether the failure interrupted any later observations.
 Count only checked steps. Keep diagnostic follow-ups outside the verdict.
 
+The [operator audit](../../spec/mongodb/8.0/validation/README.md#operator-constraints-and-conditional-replies)
+reconciles the 56 selections at `26542939a`. Of 849 paired constraints,
+847 passed through both raw messages and libmongoc. Keep the two
+`$dateFromString` disagreements and the expression use of
+`$vectorSearch` visible when extending the catalogue.
+
 The [reply conditions](../../spec/mongodb/8.0/README.md#reply-conditions)
 link optional fields and omissions to specific rules. Reconcile the
 confirmed field observations in each new audit. For a missing field
@@ -171,7 +177,7 @@ checks select 633 and isolated checks select the other 134. Two
 deprecated hints remain in the headers without symbols. Track
 argument forms and results separately from those counts.
 
-On contract `9c045a73c1574926`, all 910 ordinary 8.0 candidates and 148 conditional
+On contract `f4b03e202c7f51ae`, all 910 ordinary 8.0 candidates and 148 conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server

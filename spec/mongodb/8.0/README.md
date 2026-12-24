@@ -20,6 +20,12 @@ which need an environment unavailable to the current audit. They have
 their own canonical export, evidence, rejected examples and digest.
 They contribute no live verdict or ordinary history coverage.
 
+The [operator audit](validation/README.md#operator-constraints-and-conditional-replies)
+records 81,015/81,092 MongoDB steps and 626/680 private C programs
+passing at `26542939a`. Compare the recorded digest before applying a
+verdict to a later history. The report lists failures and independent
+public checks separately.
+
 ## Quick offline iteration
 
 For a focused edit run the relevant test modules by exact filename
@@ -1458,6 +1464,7 @@ scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite wat
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite split-events
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite diagnostics
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run mongodb --suite command-directory --offline
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run mongodb --suite backup-barriers --offline
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite profiling
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite explain
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite metadata

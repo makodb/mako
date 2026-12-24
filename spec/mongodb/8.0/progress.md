@@ -9701,6 +9701,32 @@ After extending TLS to a single router, the load-balanced pool suite
 passes 315/318 steps. The same three cursor and event ordering
 differences persist. Both reports reconcile with no unchecked steps.
 
+**Full operator audit and backup contention**
+
+The [frozen audit](validation/README.md#operator-constraints-and-conditional-replies)
+of `26542939a` (`88f0a31e722a8311`) accounts for 8,182 histories,
+3,682 rules and 56 selections. All 81,092 MongoDB steps received
+a verdict. 81,015 passed and 77 failed. No rule was unscheduled.
+Of 680 private C programs, 626 passed. The independent public checks
+matched 51/406 and the published examples matched 10/10. The two
+UTC cases account for both incomplete pairs among 849 operator
+constraints. The transaction lookup counters and disabled chaining
+passed in this run. Earlier intermittent failures remain recorded.
+
+The later backup suite at `f4b03e202c7f51ae` (8,220 histories,
+3,711 rules, 2,098 documents) passed all 2,460 offline tests and
+225/230 MongoDB steps. All 230 were attempted. Both the raw and C
+paths accepted a string under each spelling of the timeout, contrary
+to the integer constraints. A prepared insert held a request with
+a 250 ms acquisition limit past the ten-second observation window.
+No command failure was observed in time. The code and ultimate
+duration of the wait remain unknown. Cleanup completed without a
+shutdown failure. The independent worker checks passed on both
+commit and abort. Both cluster histories passed, including the counts
+for each shard and the blocked and released writes to each range.
+See the [initial diagnostics](validation/README.md#backup-diagnostics)
+for the superseded reply shape and the separate acknowledgment issue.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

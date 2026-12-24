@@ -344,6 +344,78 @@ missing occurrence or incomplete role, including roles with other
 passing positions. All 767 callable C entry points have passing
 evidence, including 633 in deployment cases and 134 local-only.
 
+## Operator constraints and conditional replies
+
+The [operator audit](operators.json) covers all 8,182 distinct histories
+at commit `26542939ad0ae5b880bc489643fbe6d5e20878fb`, contract
+`88f0a31e722a8311`. Each of the 26 MongoDB Community 8.0.38 selections
+passed 2,443 offline tests. Later sharded change stream, command
+directory and backup histories are outside this snapshot.
+
+| Selection | Passed / scheduled | Passed / planned steps | Failed steps | Unchecked subsequent steps |
+|---|---:|---:|---:|---:|
+| MongoDB default | 7,215 / 7,283 | 68,317 / 68,390 | 73 | 0 |
+| Other 25 MongoDB suites | 1,221 / 1,225 | 12,698 / 12,702 | 4 | 0 |
+| 30 private C selections | 626 / 680 | Per program | Unmeasured | Unmeasured |
+
+Of 81,092 MongoDB steps, 81,015 passed and 77 failed. No step was
+blocked or unconfirmed. The four failures outside the default suite
+are one authentication monitoring case and three load-balanced pool
+cases. The disabled-chaining observation passed on this run. See the
+[preceding audit](#rule-and-operator-evidence) for the intermittent
+disagreement. Public requirements matched 51/406 independent checks.
+All ten published examples matched. Neither set adds steps.
+
+| Rule layer | All uses passed | Some uses passed | No use passed |
+|---|---:|---:|---:|
+| Wire | 21 | 2 | 0 |
+| Server | 2,388 | 75 | 90 |
+| Client | 1,046 | 29 | 31 |
+| **Total** | **3,455** | **106** | **121** |
+
+All 3,682 rules were scheduled. Of the 121 with no passing use, 89
+are public requirements checked separately from release expectations,
+17 are deployment rules and 15 are private C rules. Look up the
+uncredited positions in `ruleEvidence.gaps`. A failure on a step
+carrying several obligations withholds credit for every obligation
+at that step. It does not establish that all of them were violated.
+
+The raw and C constraint pairs cover 319 of the 320 operator roles.
+Both paths passed all 125 group, 201 pipeline, 12 projection, 65 query,
+60 update and 131 window cases. They passed 253/255 expression cases.
+For `$dateFromString`, the `zone` and `zero` cases received a successful
+command where a rejection was required. See
+`commandEvidence.operators.constraints.incomplete`. Every paired
+role had at least one passing constraint. All its pairs passed for
+318 roles. The expression use of `$vectorSearch` still has rejection
+evidence only. The raw and C checks for each of the 849 pairs count
+as one case here.
+
+Positive cases passed for 456/461 manual options. The remaining five
+have other evidence only. See `commandEvidence.paths` for the separate
+input, success, conditional and omission counts. The 56 entries in
+`commandEvidence.replyConditions` give the source, rule and positions
+for 27 conditional and 29 forbidden paths. A condition can be required
+at a specific position. An omitted parent can exclude multiple children.
+The 64 such release fields have no independent presence credit.
+
+## Backup diagnostics
+
+Two preliminary runs used the direct `raw` convention for both
+directions. At `dd36b0bbf3a9214e` this failed on both acquisitions
+and passed on both releases. The separate write barrier history
+passed. The [public router example](https://jira.mongodb.org/browse/SERVER-90566)
+places the acquisition counts at `all.raw`. Both depths and member
+identities remain required. Check both layout directions with
+rejected examples. The shape is more specific than the manual.
+
+The same run missed a transaction decision and a timeout during
+fixture teardown. Acknowledgment can wait behind the newly acquired
+lock, as the [release test](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/sharding/fsync_with_prepared_transaction.js#L98-L106)
+explains. Request `w: 1` on both decisions to check lock acquisition
+before releasing it. Keep the independent timeout test. An abort
+performed after the observation period cannot satisfy that test.
+
 ## Reading command evidence
 
 New reports include `commandEvidence`. Compare `planned` with
