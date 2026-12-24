@@ -159,7 +159,7 @@ from mongo80.stable import histories as stable_histories
 from mongo80 import capped_option_pairs, catalog_option_pairs, diagnostic_option_pairs
 from mongo80 import identity_option_pairs, index_option_pairs, map_option_pairs, option_pairs
 from mongo80 import move_option_pairs, range_option_pairs, route_option_pairs, shape_option_pairs
-from mongo80 import write_boundaries, write_option_pairs
+from mongo80 import recipient_option_pairs, write_boundaries, write_option_pairs
 from mongo80 import capped, configured, database_hash, diagnostics, explain, logging, metadata, profiling, range_size
 from mongo80 import backup_barriers, command_directory
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
@@ -196,7 +196,7 @@ OPTION_TYPES = {"read_type_": option_pairs, "write_type_": write_option_pairs,
                 "shape_type_": shape_option_pairs, "capped_type_": capped_option_pairs,
                 "diagnostic_type_": diagnostic_option_pairs, "map_type_": map_option_pairs,
                 "route_type_": route_option_pairs, "range_type_": range_option_pairs,
-                "move_type_": move_option_pairs}
+                "move_type_": move_option_pairs, "recipient_type_": recipient_option_pairs}
 OBSERVER_SUITES = (auth_retries.SUITE, auth_monitor.SUITE, lb_programs.SUITE)
 
 
@@ -664,6 +664,7 @@ def paired_schedules(layer):
                 *shard_quantiles.histories(),
                 *partition_moves.histories(), partition_moves.recovery(),
                 *move_option_pairs.histories(driver=False),
+                *recipient_option_pairs.histories(driver=False),
                 *partition_distribution.histories(),
                 *partition_drain.histories(), partition_drain.recovery(),
                 *partition_pause.histories(), partition_pause.recovery(),
@@ -686,6 +687,7 @@ def paired_schedules(layer):
                 partition_atomic.history(), partition_reduce.history(), partition_reduce.history(reopen=True))
     regular = [*owners.clients(), *shard_transactions.clients(), *participant_lookup.clients(),
                *move_option_pairs.histories(driver=True),
+               *recipient_option_pairs.histories(driver=True),
                collection_move.client(), *shard_quantiles.clients(),
                *partition_batches.clients(), interval_moves.client(), partition_growth.client(),
                partition_atomic.client(), partition_reduce.client(), owner_indexes.client(), index_removal.client()]
@@ -2124,7 +2126,8 @@ def isolated():
 
 def unshards(plan):
     """A successful key removal can wait for the entire replacement to finish."""
-    return any(s.command == "unshardCollection" and {"client.unshard", "reshape.single"}.intersection(s.rules)
+    return any(s.command == "unshardCollection" and
+               {"client.unshard", "reshape.single", recipient_option_pairs.CLIENT}.intersection(s.rules)
                for s in plan.steps)
 
 
@@ -2202,7 +2205,8 @@ def long_replacement(plan):
     if any(dedicated_auto.WAIT in s.rules for s in plan.steps):
         return (any("dedicated.complete" in s.rules for s in plan.steps)
                 and not any(dedicated_auto.CLOCK in s.rules for s in plan.steps))
-    return unshards(plan) or any({"reshape.clock", "transfer.clock", "client.transfer"}.intersection(s.rules)
+    return unshards(plan) or any({"reshape.clock", "transfer.clock", "client.transfer",
+                                  recipient_option_pairs.CLIENT}.intersection(s.rules)
                                  for s in plan.steps)
 
 
@@ -3276,6 +3280,7 @@ def _suites():
     deferred.update(h.name for h in loaded if long_replacement(h))
     deferred.update(h.name for h in evacuated if long_replacement(h))
     deferred.add(move_client.name)
+    deferred.update(h.name for group in option_suites.values() for h in group if long_replacement(h))
     deferred.add(default_admission.PAIR)
     controls = [h for h in changes if not long_replacement(h)]
     raw = [h for h in plans if not any(type(s) is shard_analysis.Analyze for s in h.steps)]

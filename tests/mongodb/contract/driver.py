@@ -597,7 +597,9 @@ def command_timeout(plan):
         return 120
     if type(plan) is primary_change.Election:
         return 60
-    return 600 if any("client.unshard" in s.rules and s.command == "unshardCollection"
+    from mongo80 import recipient_option_pairs
+    return 600 if any(recipient_option_pairs.CLIENT in s.rules and s.command in recipient_option_pairs.SCOPE
+                      or "client.unshard" in s.rules and s.command == "unshardCollection"
                       or "client.transfer" in s.rules and s.command == "moveCollection"
                       for s in plan.steps) else 10
 

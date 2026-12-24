@@ -10522,6 +10522,19 @@ require exact document residence on each member after each rejection
 and after the blocking transfer. Both aligned and interior ranges
 retained the expected endpoints and database primary.
 
+**Explicit collection recipients**
+(`39a624144391b163`, 10,548 histories, 4,050 rules, 2,147 documents).
+The `recipient-option-types` gate passed 2,743 offline tests and
+all 228 MongoDB steps in eight histories. Check both explicit
+recipient paths with a binary substitution, a missing shard name
+and a registered recipient. Require rejection of omission for
+a move. With two populated shards, key removal consolidated all
+eleven rows on the requested member. The independent unique label
+index admitted one new row and rejected a duplicate of a row
+from the original primary. The other collection stayed on its
+original owner in the move controls. All four positive commands
+satisfied the five-minute minimum by the router clock.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

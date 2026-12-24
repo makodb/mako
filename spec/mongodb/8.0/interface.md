@@ -1752,6 +1752,35 @@ Tests do not cover rebalancing after a topology change. Changes of an
 existing field's type, unique shard key refinement and concurrent
 index builds remain outside this model.
 
+### Explicit collection recipients
+
+The [recipient histories](mongo80/recipient_option_pairs.py) use
+two private shards. Reject a binary recipient and an unregistered
+name, preserving data and ownership after each request. The
+[release declarations](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/s/request_types/reshard_collection.idl#L159-L192)
+make the destination mandatory for a move and optional for key
+removal. The separate automatic key removal case covers omission.
+
+1. For [moveCollection](https://www.mongodb.com/docs/v8.0/reference/command/moveCollection/)
+   also reject omission. Then move only the selected collection.
+   Verify that the database primary and the second collection
+   stay in place. Write a new row and check the selected owner.
+2. For [unshardCollection](https://www.mongodb.com/docs/v8.0/reference/command/unshardCollection/)
+   distribute eleven records across three chunks with the middle
+   chunk on the destination. Consolidate onto that shard. Require
+   the sharded distribution entry to disappear and every record
+   to be present. Build a unique label index omitting the old
+   shard key. Accept a fresh label and reject a duplicate of one
+   that arrived from the original primary.
+
+Check each positive command by bracketing it with two router
+clock reads on the same deployment. Require an interval of at
+least 300,000 milliseconds on both paths. The time spent on the
+earlier failures cannot count toward it. Repeat with monitored C
+commands and a socket budget of 600 seconds. Direct residence
+checks run only on the raw path. The fast suite omits these four
+histories. The full run and the focused suite include them.
+
 ### Chunk and range transfer options
 
 The [transfer model](mongo80/move_option_pairs.py) stops the balancer

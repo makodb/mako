@@ -127,6 +127,7 @@ class SuiteTests(unittest.TestCase):
         omitted.add("dedicated_load_move")
         omitted.add("dedicated_auto_complete")
         omitted.add("driver-collection_move")
+        omitted.update(h.name for h in contract.compile_plans("recipient-option-types"))
         omitted.add(redistribution.unshard("explicit", True).name)
         omitted.update(h.name for h in redistribution.clients())
         expected = [h for h in contract.compile_plans("all") if h.name not in omitted]
