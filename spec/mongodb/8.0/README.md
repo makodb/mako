@@ -1176,6 +1176,8 @@ a run can make an optional field mandatory.
 Use `--suite field-paths` for [dotted selectors and expressions](interface.md#state-transitions).
 This selection pairs finds and aggregation matches, checks selected
 paths before and after building an index, and monitors C cursors.
+Use `--suite spherical-geometry` for [great-circle arcs and regions](interface.md#great-circle-arcs-and-regions),
+including lines, multipart objects, holes, indexed writes and malformed polygons.
 Use `--suite multikey-joins` for [array and nested join keys](interface.md#multikey-equality-joins),
 including both index directions, correlated subpipelines and a
 release example with different indexed and unindexed matches.

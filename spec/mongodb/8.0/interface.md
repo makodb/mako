@@ -8740,14 +8740,12 @@ unindexed stored GeoJSON Point, check coordinate ranges and apply the
 planar test to its coordinates. Missing locations, null and empty
 arrays never select a point in these histories.
 
-For strictly convex polygons, orient each edge normal toward the other
-vertices. Use homogeneous coordinates (x, y, 1) on the plane and unit
-vectors for minor GeoJSON rings. A point must lie on the positive side of
-every edge, outside any interior ring. A MultiPolygon accepts membership
-in either of two disjoint parts. For the point domain, intersection and
-containment agree away from edges. Refuse predictions within 1e-9 of a
-tested distance threshold or limiting signed edge product. Nonconvex,
-degenerate, large-hemisphere and boundary cases remain open.
+For strictly convex planar polygons, orient each edge normal toward
+the other vertices using homogeneous coordinates (x, y, 1). A point
+must lie on the positive side of every edge. Refuse predictions
+within 1e-9 of a tested distance threshold or limiting signed edge
+product. For GeoJSON points in polygonal regions, intersection and
+containment agree away from edges.
 
 The [release comparison tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/index/geo/geo_allowedcomparisons.js#L41-L70)
 distinguish point conversion from the required shape of the query.
@@ -8756,6 +8754,43 @@ a legacy pair and another outside the region. Check the complete result
 and retain the three manual exclusion predictions independently. Reject
 a Polygon document inside `$polygon` and bare coordinate arrays under
 `$geometry`. A correctly formed Polygon must still work afterwards.
+
+### Great-circle arcs and regions
+
+The [spherical evaluator](mongo80/geo_arcs.py) uses a gnomonic
+projection centered on a query vertex. Divide the east and north
+components of each unit vector by its component in the direction
+of the center. Shorter arcs of great circles project to straight
+segments, so a proper crossing in the projection is a crossing on
+the sphere. This handles longitude wrap and the northward curve
+of a short arc between two points at 60° north.
+
+Each connected shape in these cases fits in the common open
+hemisphere. Require a projection depth above 0.001. An isolated
+point in the opposite hemisphere is outside. Reject predictions
+when contact with a segment is numerically uncertain. Within this
+domain check simple closed rings, exclude holes and use crossing
+parity for interior membership. Concave outlines are allowed.
+
+For `$geoIntersects` accept a proper crossing or interior overlap
+between any two components. For `$geoWithin` require each stored
+component to fit inside one region without crossing its boundary.
+Even if all vertices of a stored polygon are inside the exterior,
+reject containment if its area covers an excluded hole. For
+`$centerSphere` with radius less than π/2 the cap is geodesically
+convex. In that case it suffices to check its stored vertices.
+
+The [cases](mongo80/geo_arc_cases.py) cover lines, polygons,
+multipart objects and single-level geometry collections. Run
+each find with and without a 2dsphere index. On the indexed
+collection compare an ordered aggregation and a count. Require
+the original documents to remain visible. On a separate indexed
+collection reject a self-crossing ring, a protruding hole,
+overlapping holes, nested holes and an exterior specified after
+its hole. Check the item error on each insert, command errors on
+both query predicates and the unmodified rows. Shared boundaries,
+near-tangent edges, larger-than-hemisphere polygons, arbitrary
+coordinate systems and antipodal edges remain outside these cases.
 
 Region membership must survive creating a single index and, in the sphere
 recovery case, a restart. Require valid scalar precision for the planar

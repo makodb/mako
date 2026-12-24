@@ -1,4 +1,4 @@
-"""Interior membership for finite points on a grid or an Earth-like sphere."""
+"""Interior membership on a grid and finite GeoJSON predicates on a sphere."""
 
 from math import atan2, cos, hypot, isfinite, radians, sin
 
@@ -53,6 +53,11 @@ def definition(spec, rows, rules):
         if loc in (None, []):
             require(not planar, "sparse 2dsphere")
             continue
+        if not planar and type(loc) is dict and loc.get("type") != "Point":
+            from .geo_arcs import checked
+            checked(loc)
+            rules.add("geo.shape_index")
+            continue
         xy = point(loc, not planar)
         if planar:
             require(all(lower < n < upper for n in xy), "interior index coordinates")
@@ -79,41 +84,23 @@ def separation(left, right):
     return atan2(hypot(*cross(a, b)), dot(a, b))
 
 
-def convex(vertices, spherical):
+def convex(vertices):
     require(type(vertices) is list and len(vertices) >= 3, "polygon corners")
-    points = [pair(p, spherical) for p in vertices]
-    if spherical:
-        require(len(points) >= 4 and points[0] == points[-1], "closed ring")
-        points = points[:-1]
-    mapped = [vector(p) if spherical else (*p, 1) for p in points]
-    # For planar polygons use homogeneous coordinates. On a sphere each
-    # edge's great circle divides space into two hemispheres.
+    mapped = [(*pair(p), 1) for p in vertices]
     normals = []
     for i, a in enumerate(mapped):
         j = (i + 1) % len(mapped)
         normal = cross(a, mapped[j])
         others = [dot(normal, p) for k, p in enumerate(mapped) if k not in (i, j)]
-        require(all(v > 1e-9 for v in others) or all(v < -1e-9 for v in others),
-                "strictly convex minor polygon")
+        require(all(v > 1e-9 for v in others) or all(v < -1e-9 for v in others), "strictly convex polygon")
         normals.append(normal if others[0] > 0 else tuple(-x for x in normal))
 
     def inside(p):
-        mapped = vector(p) if spherical else (*p, 1)
-        margin = min(dot(normal, mapped) for normal in normals)
+        margin = min(dot(normal, (*p, 1)) for normal in normals)
         require(abs(margin) > 1e-9, "indeterminate polygon boundary")
         return margin > 0
 
     return inside
-
-
-def polygon(rings):
-    require(type(rings) is list and len(rings) in (1, 2), "one exterior and at most one hole")
-    exterior = convex(rings[0], True)
-    if len(rings) == 1:
-        return exterior
-    hole = convex(rings[1], True)
-    require(all(exterior(pair(v, True)) for v in rings[1]), "interior ring within exterior")
-    return lambda p: exterior(p) and not hole(p)
 
 
 def region(name, shape, rules):
@@ -122,23 +109,17 @@ def region(name, shape, rules):
     require(name == "$geoWithin" or name == "$geoIntersects" and op == "$geometry", "geometry shape")
     rules.add("geo.within" if name == "$geoWithin" else "geo.intersects")
     if op == "$geometry":
-        fields(arg, ["type", "coordinates"])
-        kind = arg["type"]
-        require(kind in ("Polygon", "MultiPolygon"), "polygonal query geometry")
-        groups = [arg["coordinates"]] if kind == "Polygon" else arg["coordinates"]
-        require(type(groups) is list and groups, "nonempty polygons")
-        tests = [polygon(rings) for rings in groups]
-        rules.add("geo.geometry")
-        return True, lambda p: any(test(p) for test in tests)
+        from .geo_arcs import relation
+        return True, relation(name, arg, rules)
     if op == "$polygon":
         rules.add("geo.polygon")
-        return False, convex(arg, False)
+        return False, convex(arg)
     require(type(arg) is list and len(arg) == 2, "two shape arguments")
     if op == "$box":
         (a, b), (c, d) = map(pair, arg)
         require(a < c and b < d, "opposite corners")
         rules.add("geo.box")
-        return False, convex([[a, b], [c, b], [c, d], [a, d]], False)
+        return False, convex([[a, b], [c, b], [c, d], [a, d]])
     require(op in ("$center", "$centerSphere"), "supported region")
     sphere = op == "$centerSphere"
     origin, radius = pair(arg[0], sphere), arg[1]
@@ -169,6 +150,14 @@ def clause(key, spec, rules):
             return inside(coords)
         if item in (None, []):
             return False
+        if "$geometry" in shape:
+            return inside(item)
+        if sphere and type(item) is dict and item.get("type") != "Point":
+            from .geo_arcs import checked, vertices
+            require(shape["$centerSphere"][1] < radians(90), "geodesically convex spherical cap")
+            parts, _, _ = checked(item)
+            rules.add("geo.cap_shapes")
+            return all(inside(p) for p in vertices(parts))
         return inside(point(item, sphere))
 
     return match

@@ -44,7 +44,7 @@ from mongo80 import node_admin
 from mongo80 import audit, certificates, lifecycle, measurements, retention, rotation, series_changes, series_routing
 from mongo80 import voters
 from mongo80 import geo_near_cases
-from mongo80 import geo_cases
+from mongo80 import geo_arc_cases, geo_cases
 from mongo80 import search_indexes
 from mongo80 import cluster_catalog, clustered, wildcards
 from mongo80 import collection_move, cursor_outage, interval_moves, outage, owners, partition_batches, partition_growth, partitions
@@ -202,6 +202,7 @@ AGGREGATE_FAMILIES = {
     "compound-comparisons": comparison_cases,
     "expression-selectors": selector_cases,
     "multikey-joins": multikey_joins,
+    "spherical-geometry": geo_arc_cases,
     "project-paths": project_cases,
     "graph": graph_cases,
     "quantiles": quantile_cases,

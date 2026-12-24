@@ -9213,6 +9213,20 @@ null matched seven foreign rows without an index and five with
 either index direction. Joins, expression selectors and transaction
 lookup passed all 913 regression steps.
 
+**Great-circle arcs and regions**
+(`77d1d630e44227f0`, 6,242 histories, 3,468 rules, 1,998 documents).
+Use an open hemisphere and a gnomonic projection to distinguish
+proper crossings from containment. Check concave regions, excluded
+holes, high-latitude arcs, longitude wrap, mixed collections and
+multipart geometries. Compare scans, indexed reads, aggregations
+and counts. Check rejected invalid rings and read both rows again.
+
+Both manifest seeds matched. All 2,338 offline tests passed.
+MongoDB 8.0.38 passed 545 new steps including seven C programs.
+The region and proximity suites passed all 215 release steps.
+The three existing manual predictions excluding GeoJSON points
+from planar queries failed independently and remain visible.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
