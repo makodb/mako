@@ -158,7 +158,7 @@ from mongo80 import applied_defaults, default_admission, default_propagation
 from mongo80.stable import histories as stable_histories
 from mongo80 import capped_option_pairs, catalog_option_pairs, diagnostic_option_pairs
 from mongo80 import identity_option_pairs, index_option_pairs, map_option_pairs, option_pairs
-from mongo80 import route_option_pairs, shape_option_pairs, write_boundaries, write_option_pairs
+from mongo80 import range_option_pairs, route_option_pairs, shape_option_pairs, write_boundaries, write_option_pairs
 from mongo80 import capped, configured, database_hash, diagnostics, explain, logging, metadata, profiling, range_size
 from mongo80 import backup_barriers, command_directory
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
@@ -194,7 +194,7 @@ OPTION_TYPES = {"read_type_": option_pairs, "write_type_": write_option_pairs,
                 "catalog_type_": catalog_option_pairs, "identity_type_": identity_option_pairs,
                 "shape_type_": shape_option_pairs, "capped_type_": capped_option_pairs,
                 "diagnostic_type_": diagnostic_option_pairs, "map_type_": map_option_pairs,
-                "route_type_": route_option_pairs}
+                "route_type_": route_option_pairs, "range_type_": range_option_pairs}
 OBSERVER_SUITES = (auth_retries.SUITE, auth_monitor.SUITE, lb_programs.SUITE)
 
 

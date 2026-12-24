@@ -1870,6 +1870,7 @@
 {"source": "release/jstests/sharding/txn_recover_decision_using_recovery_router.js", "lines": 605}
 {"source": "release/jstests/sharding/unshard_collection_basic.js", "lines": 132}
 {"source": "release/jstests/sharding/updateOne_without_shard_key/cluster_write_without_shard_key_basic.js", "lines": 454}
+{"source": "release/jstests/sharding/update_zone_key_range.js", "lines": 150}
 {"source": "release/jstests/sharding/uuid_propagated_to_config_server_on_shardCollection.js", "lines": 36}
 {"source": "release/jstests/sharding/validate_commands_wc.js", "lines": 26}
 {"source": "release/jstests/sharding/write_commands_read_concern_validation.js", "lines": 176}

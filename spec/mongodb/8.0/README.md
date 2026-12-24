@@ -1098,6 +1098,9 @@ Use the suite report to tell a failed command from a missing verdict.
 The positions count attempts. A single failed request can belong
 to more than one pair.
 
+Use `--suite range-option-types` for [zone and chunk controls](interface.md#zone-and-chunk-option-types)
+on one shard, including both split medians and a stored tag readback.
+
 Use `--suite route-option-types` to check [router option types](interface.md#router-option-types),
 catalog transitions, retained identities and both balancer modes.
 

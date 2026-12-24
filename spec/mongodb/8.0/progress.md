@@ -10492,6 +10492,24 @@ per path matched. The configured 256 and 512 MiB values matched the
 numeric requirement and failed the integer requirement on both the
 raw and simple C command.
 
+**Zone and chunk selectors on the router**
+(`e47d35a5f7c1f697`, 10,536 histories, 4,041 rules, 2,147 documents).
+All 2,736 offline tests and all 260 MongoDB steps in 20 histories
+passed for `range-option-types`. All eleven manual paths have type
+controls. Each endpoint also has an isolated reversed-range control.
+Check membership, assignment, exact intervals, both medians and
+all documents on the raw and C paths. The raw commands use the
+bound collection UUID. The C batch looks up chunks by namespace
+and checks each UUID against the original binding.
+
+All six independent ErrorReply comparisons differed. Each malformed
+split was rejected with a message. The initial strict raw checks
+found no code for any selector. Preserve the strict error fields on
+both paths and independently apply the C driver's defined error
+mapping, including its query-failure fallback. The final run had no
+skipped steps. The initial driver encoding error was a local harness
+issue, excluded from server evidence.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

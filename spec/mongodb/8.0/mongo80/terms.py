@@ -484,7 +484,7 @@ class RecordAt:
 class Bind:
     name: str
     kind: ("Kind | TimeFloor | WallFloor | NamespaceIn | Metric | Advanced | WriteNumber | DifferentFrom "
-           "| RecordMean | RecordBatch | OneOf | Bag")
+           "| RecordMean | RecordBatch | OneOf | Bag | Contains")
     fresh: bool = False
 
 
@@ -506,6 +506,12 @@ class Number:
 class HexObjectId:
     """Structured log string for the BSON ObjectId on this command."""
     reference: Ref
+
+
+@dataclass(frozen=True)
+class CommandErrorCode:
+    """libmongoc command error mapping for an already checked failed reply."""
+    reply: Ref
 
 
 @dataclass(frozen=True)
@@ -1232,6 +1238,14 @@ def _match(pattern, value, env, path):
                 or value.lower() != bound.data.hex()):
             raise Violation(f"{path} expected the hexadecimal service identifier")
         return
+    if type(pattern) is CommandErrorCode:
+        reply = resolve(pattern.reply, env)
+        _match(Contains({"ok": Number(0), "errmsg": Kind.NONEMPTY,
+                         "code": IfPresent(Kind.NONNEGATIVE_INT32)}), reply, env, path)
+        # mongoc-rpc.c maps a server ProtocolError to CommandNotFound.
+        # Only a missing or zero code invokes MONGOC_ERROR_QUERY_FAILURE.
+        code = reply.get("code", 0)
+        pattern = Number({17: 59, 0: 17}.get(code, code), True)
     if type(pattern) is SameInteger:
         bound = resolve(pattern.reference, env)
         if not Kind.INTEGER.accepts(bound):

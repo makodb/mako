@@ -122,6 +122,21 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "option.split_envelope": {
+      "kind": "release",
+      "reason": "Compare the release ErrorReply fields independently of selector rejection. The C decoder explicitly describes command failures without a code.",
+      "related": [
+        "option.split_type"
+      ]
+    },
+    "client.split_envelope": {
+      "kind": "release",
+      "reason": "Check the same ErrorReply fields on the returned BSON. The C error domain and code mapping remain obligations even when a server omits an error field.",
+      "related": [
+        "client.split_type",
+        "option.split_envelope"
+      ]
+    },
     "client.route_integer": {
       "kind": "release",
       "reason": "The cluster catalog has a numeric range size in the release checks. Keep an independent prediction of the integer form in the manual on the C command result as on the corresponding raw query.",

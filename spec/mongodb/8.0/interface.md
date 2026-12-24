@@ -1752,6 +1752,48 @@ Tests do not cover rebalancing after a topology change. Changes of an
 existing field's type, unique shard key refinement and concurrent
 index builds remain outside this model.
 
+### Zone and chunk option types
+
+The [interval controls](mongo80/range_option_pairs.py) cover eleven
+paths on a router with one config shard. For each one, substitute
+generic binary at exactly one option. Require rejection with a
+message and check the corresponding valid request on the same
+fixture. Repeat through the simple C command with monitored
+arguments. Require the positive server code in the reply and C error
+except for the separate split envelope checks below.
+
+* Check the initial shard membership and the association with
+  `East`. Bind the interval from zero inclusive to ten exclusive.
+  The [published zone checks](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/sharding/update_zone_key_range.js#L18-L83)
+  require code 178 for a containing interval and 9 for a reversed
+  interval. Change each endpoint independently as well. Inspect the
+  exact namespace, tag and endpoints after each error. The matching
+  null assignment must remove the range before removing the shard
+  from the zone.
+* With the balancer stopped, bind the source UUID and inspect the
+  [chunk intervals](https://www.mongodb.com/docs/v8.0/reference/config-database/#mongodb-data-config.chunks).
+  Require complete coverage, one owner and no jumbo marks. On a
+  single interval, clearing an unmarked chunk and requesting a
+  bounded merge must leave that interval intact.
+* Check the [three split selectors](https://www.mongodb.com/docs/v8.0/reference/command/split/)
+  separately. An explicit point cuts at 4. A point lookup at
+  −5 selects a five-record range with median 1. For full bounds
+  on a hashed key, compute the median from the five fixed key
+  vectors. Require exactly two adjacent chunks with that boundary.
+  Merge them and require the original interval and all records.
+
+For a malformed split, check the release
+[ErrorReply](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/basic_types.idl#L436-L453)
+fields separately on both paths, including a positive error code
+and a nonempty code name. Independently check the C driver's
+[error mapping](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-rpc.c#L130-L151).
+Absent or zero codes give 17 (query failure). A server code of 17
+maps to 59 (command not found). Other positive codes pass through.
+The C command list is serialized before the first reply. Its catalog
+read joins the namespace to chunks by UUID on the server and checks
+that UUID against the one initially returned. Raw commands can use
+the previously bound UUID as a query argument.
+
 ### Router option types
 
 The [router controls](mongo80/route_option_pairs.py) use a private
