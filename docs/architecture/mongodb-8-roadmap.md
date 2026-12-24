@@ -214,6 +214,12 @@ also accounts for 54 failed private programs and 663 independent
 comparisons. The [input report](../../spec/mongodb/8.0/validation/input-coverage.md#release-input-declarations)
 distinguishes rejections, single-field contrasts and unrestricted fields.
 
+The [command argument audit](../../spec/mongodb/8.0/validation/README.md#command-arguments-and-encrypted-fields)
+at `7e5c03f0e6` gives a verdict to all 112,299 MongoDB steps.
+The [index](../../spec/mongodb/8.0/validation/arguments-findings.md)
+groups 424 failed steps and 54 private program failures into 56 topics.
+All 64 additional failures have a passing independent comparison.
+
 The [reply conditions](../../spec/mongodb/8.0/README.md#reply-conditions)
 link optional fields and omissions to specific rules. Reconcile the
 confirmed field observations in each new audit. For a missing field

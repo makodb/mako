@@ -94,6 +94,15 @@ Of 663 independent comparisons, 137 passed. The first [release path
 report](validation/input-coverage.md#release-input-declarations) records
 passing single-field contrasts on 701 of 707 paired paths.
 
+The [command argument audit](validation/README.md#command-arguments-and-encrypted-fields)
+at `7e5c03f0e6` covers 11,809 histories and 4,280 rules. Of 112,299
+MongoDB steps, 111,875 passed and 424 failed. All 64 new differences
+match an independent interpretation of role revocation or encrypted
+field rules. The [index](validation/arguments-findings.md) records
+947 independent comparisons and all 54 private program failures.
+The [release details](validation/arguments-coverage.md#release-input-declarations)
+separate multiple occurrences from single-field contrasts.
+
 ## Evidence and decisions
 
 Use the pinned 8.0 manual, driver specifications and public C driver

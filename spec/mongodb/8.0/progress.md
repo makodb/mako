@@ -11285,6 +11285,9 @@ All 332 steps passed, including the four published logging programs
 and private router initialization. All 2,957 offline tests passed.
 No connection pool count is inferred from C command callbacks.
 
+**Argument and encrypted field audit at `7e5c03f0e6`**
+The [57-selection report](validation/README.md#command-arguments-and-encrypted-fields) accounts for all 112,299 MongoDB steps, all 683 private C programs and 947 independent comparisons. There were 424 primary step failures. All 64 new differences match a separate source interpretation. All 4,280 rules have at least one scheduled witness.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

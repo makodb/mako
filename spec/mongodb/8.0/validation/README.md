@@ -913,6 +913,67 @@ python3 tests/mongodb/contract/option_report.py --revision ce7b6bdcb9 "$file"
 python3 tests/mongodb/contract/assertion_evidence.py --revision ce7b6bdcb9 "$file"
 ```
 
+## Command arguments and encrypted fields
+
+The [combined audit](arguments-options.json) covers
+`7e5c03f0e606e907fa14aa4525effcb2f243f062` with contract digest
+`5d7a344cfdf3b245`. MongoDB 8.0.38 and libmongoc 2.6.1 ran 57
+selections with 11,809 distinct histories. Each MongoDB selection
+passed 2,940 offline tests. The [milestone log](../progress.md)
+records the separate runs for later revisions.
+
+| Selection | Histories or programs passed | MongoDB steps passed |
+|---|---:|---:|
+| Main | 10,911 / 11,109 | 98,797 / 99,216 |
+| 26 supplemental | 1,235 / 1,240 | 13,078 / 13,083 |
+| 30 private C | 629 / 683 | — |
+
+All 112,299 MongoDB steps have verdicts. The [comparison index](arguments-findings.md)
+groups 424 failed steps and 54 failed private programs into 56 topics.
+All 360 positions in the [preceding audit](#release-input-controls)
+failed again by suite, history, position and command. The other 64
+positions all matched a separately specified interpretation.
+
+* Four role revocations with an empty role or database matched the
+  missing-role interpretation. The operations left membership intact.
+* Fifty-six checks of encrypted fields matched the public value type
+  restrictions, including the catalog checks following creation.
+  The primary schema prediction allowed a wider range of BSON types.
+* Four checks of a field without a BSON type matched the release
+  interpretation for unindexed fields. Keep the manual requirement
+  and the independent creation and catalog evidence.
+
+Of 947 independent comparisons, both predicates matched at 142
+positions, only the primary at 511, only the independent one at
+262 and neither at 32. Ten of ten literal examples matched. All
+4,280 rules were scheduled. Of these, 3,954 passed everywhere,
+171 in part and 155 nowhere.
+
+The [declaration audit](arguments-coverage.md#release-input-declarations)
+found at least one passing rejection on 734 of 739 paths and no
+rejection failures on 731. Among 1,610 occurrences with a required
+command error, 1,601 passed. A request can contain several invalid
+values. Single-field contrasts passed on 701 of 707 paired paths.
+All 126 field and type combinations for the six unrestricted fields
+passed. The manual inventory has 455 accepted paths and 373 passing
+single-field contrasts.
+
+Of 4,549 private calls, 4,404 matched, 44 failed, ten had peer
+interruptions and 91 were blocked by missing URI handles. Of 6,303
+executable published assertion sites, 6,294 passed. There are 2,400
+gated sites and two explicit ignores. At this revision 279 conditional
+cases have a passing separate local check, 16 have a server control
+and 80 lack a separate witness.
+
+Reproduce the reports with
+
+```sh
+file=spec/mongodb/8.0/validation/arguments-options.json
+python3 tests/mongodb/contract/reference_findings.py --revision 7e5c03f0e6 "$file"
+python3 tests/mongodb/contract/option_report.py --revision 7e5c03f0e6 "$file"
+python3 tests/mongodb/contract/assertion_evidence.py --revision 7e5c03f0e6 "$file"
+```
+
 ## Reading command evidence
 
 New reports include `commandEvidence`. Compare `planned` with
