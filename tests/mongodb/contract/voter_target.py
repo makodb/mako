@@ -32,7 +32,7 @@ def catchup_selection(group):
 
 
 def chaining_selection(group):
-    if not any(p.name in (sync_chaining.NAME, sync_chaining.DISABLED)
+    if not any(p.name in (sync_chaining.NAME, sync_chaining.DISABLED, sync_chaining.LAGGED)
                or any(isinstance(s, sync_chaining.Controlled) for s in p.steps) for p in group):
         return False
     if not any(same_pattern(list(group), [voters.bootstrap(), plan]) for plan in sync_chaining.histories()):
@@ -237,8 +237,12 @@ class Group:
     def transition(self, step):
         if type(step) in (primary_catchup.Controlled, sync_chaining.Controlled):
             model = primary_catchup if self.catchup else sync_chaining if self.chaining else None
-            if self.roles is None or model is None or not any(same_pattern(step, s) for s in model.history().steps):
+            plans = (model.histories() if model is sync_chaining else
+                     [model.history()] if model is primary_catchup else ())
+            if self.roles is None or not any(same_pattern(step, s) for plan in plans for s in plan.steps):
                 raise ValueError("unexpected replication control")
+            if type(step) is sync_chaining.Controlled and step.wait_seconds:
+                time.sleep(step.wait_seconds)
             for i, control in enumerate(step.before, 1):
                 port = self.ports[self.roles[control.via]]
                 with wire.connect(port) as connection:

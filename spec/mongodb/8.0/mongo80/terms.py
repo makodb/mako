@@ -347,6 +347,26 @@ class LaterTime(TimeFloor):
 
 
 @dataclass(frozen=True)
+class AppliedDelay:
+    """Difference in whole seconds fields of two BSON replication timestamps."""
+    earlier: Ref
+    minimum: int
+
+    def __post_init__(self):
+        require(type(self.earlier) is Ref and self.earlier.kind is Kind.LOGICAL_TIME
+                and type(self.minimum) is int and self.minimum > 0, "positive applied timestamp gap")
+
+
+@dataclass(frozen=True)
+class SyncWarning:
+    """The 8.0 sync-source warning identifies a configured host and threshold."""
+    target: Ref
+
+    def __post_init__(self):
+        require(type(self.target) is Ref and self.target.kind is Kind.STRING, "sync target address")
+
+
+@dataclass(frozen=True)
 class Metric:
     """A cumulative integer metric, optionally with an exact increment."""
     previous: Ref
@@ -637,7 +657,7 @@ class LastField:
 @dataclass(frozen=True)
 class OneOf:
     """Exactly one of the complete alternatives must match."""
-    choices: tuple[Contains | dict, ...]
+    choices: tuple[Contains | dict | Ref, ...]
     agreement: str | None = None
 
 
@@ -1107,6 +1127,18 @@ def _match(pattern, value, env, path):
         pattern = Number(bound, True)
     if type(pattern) in (Ref, CollectionOf, RecordAt):
         pattern = resolve(pattern, env)
+    if type(pattern) is AppliedDelay:
+        earlier = resolve(pattern.earlier, env)
+        if (Kind.LOGICAL_TIME.accepts(earlier) and Kind.LOGICAL_TIME.accepts(value)
+                and (value.value >> 32) - (earlier.value >> 32) >= pattern.minimum):
+            return
+        raise Violation(f"{path} insufficient applied timestamp gap")
+    if type(pattern) is SyncWarning:
+        target = resolve(pattern.target, env)
+        if (Kind.NONEMPTY.accepts(target) and type(value) is str
+                and value == f'requested member "{target}" is more than 10 seconds behind us'):
+            return
+        raise Violation(f"{path} expected the lag warning for the requested member")
     if type(pattern) in (TimeFloor, LaterTime):
         lower = resolve(pattern.lower, env)
         if (Kind.LOGICAL_TIME.accepts(lower) and Kind.LOGICAL_TIME.accepts(value)

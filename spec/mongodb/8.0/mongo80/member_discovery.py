@@ -133,5 +133,14 @@ def history():
                 "maxTimeMS": 20000}
         steps.append(replace(query, rules=(*voters.WIRE, "members.fence"), request=body))
     steps.extend(negotiate(rows))
+    # These attempts cannot change the source. Recheck the configured
+    # roles on all four members after the rejections.
+    steps.extend([
+        voters.sync_rejection("primary", HOSTS[1], 95, "upstream.primary"),
+        voters.sync_rejection("passive", "absent.invalid:27017", 74, "upstream.unknown"),
+        voters.sync_rejection("passive", HOSTS[2], 72, "upstream.no_indexes"),
+        voters.sync_rejection("passive", HOSTS[3], 72, "upstream.arbiter_target"),
+        voters.sync_rejection("arbiter", HOSTS[0], 95, "upstream.arbiter"),
+    ])
     steps.extend(role(i, spelling) for i in range(len(ROLES)) for spelling in COMMANDS)
     return History(NAME, tuple(steps), replica.VOTERS)

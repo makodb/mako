@@ -1812,7 +1812,28 @@ roles once to both the configured addresses and their numeric member IDs.
 [Source selection](https://www.mongodb.com/docs/v8.0/reference/command/replSetSyncFrom/)
 outside admin or naming the requesting secondary itself must fail.
 Confirm the data remains readable. Request the current primary once.
-Allow the already selected primary as a valid case.
+Allow the already selected primary as a valid case. Require its
+address as `syncFromRequested`, no lag warning and, if supplied, a
+`prevSyncTarget` from the other configured members.
+
+Derive the [rejection codes](https://www.mongodb.com/docs/v8.0/reference/error-codes/)
+from the [published topology tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/repl/topology_coordinator_v1_test.cpp#L1620-L1804).
+Require both code and name. If a rejected request echoes the target
+it must identify that host. The topology test asserts that its local
+builder contains the address for a primary rejection. An
+[OP_MSG error](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/rpc/reply_builder_test.cpp#L159-L183)
+has a status and any explicitly supplied extra fields. The internal
+test does not specify that the command passes its builder to that
+error path. Score the stronger echo-presence claim for the primary
+separately, retaining a failure when only the status is returned.
+
+| Requester | Requested source | Code | Name |
+| --- | --- | --- | --- |
+| Primary or arbiter | Other data member | 95 | NotSecondary |
+| Secondary | Host outside the configuration | 74 | NodeNotFound |
+| Secondary | Self or arbiter | 72 | InvalidOptions |
+| Index-building secondary | Member without index builds | 72 | InvalidOptions |
+| Voting secondary | [New nonvoter](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/repl/topology_coordinator_v1_test.cpp#L2007-L2026) after initial sync | 72 | InvalidOptions |
 
 In [status](https://www.mongodb.com/docs/v8.0/reference/command/replSetGetStatus/)
 require the source address and ID in both the outer document and the
@@ -1840,7 +1861,8 @@ from a socket timeout, an inconsistent status or an invalid frame.
 
 ### Secondary-to-secondary replication
 
-Run the two [chaining histories](mongo80/sync_chaining.py) on separate fresh sets.
+Run the [chaining histories](mongo80/sync_chaining.py) on separate fresh sets.
+The disabled and override histories have a common prefix.
 Bind the three original member identities after the election. Require
 default chaining, a committed configuration and the default false
 override on every process. Ask the second follower to follow the
@@ -1856,7 +1878,7 @@ before verifying the new prefix on the receiver.
 on the same three members at the next configuration version. Write
 with three acknowledgments. Require a committed configuration, the
 new version on every member and both followers sourcing from the
-primary. Both histories require these steps.
+primary. Both configuration histories require these steps.
 
 In `voter_chaining_disabled`, keep the primary reachable with both
 followers caught up and request the other secondary again. The [command manual](https://www.mongodb.com/docs/v8.0/reference/command/replSetSyncFrom/#behavior)
@@ -1884,6 +1906,26 @@ readback. Require a final write acknowledged by all three, verify
 the six records on each member and restore the override. The
 [local override test](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/replsets/cluster_chaining_override.js#L7-L33)
 also exercises a partition. This history covers a healthy network.
+
+In `voter_lag_warning`, stop only the donor's replication producer
+after all three members have the first document. Bind its applied
+timestamp T. Wait twelve seconds, then write a second document with
+two acknowledgments. Check both prefixes. In the requesting secondary's
+[status](https://www.mongodb.com/docs/v8.0/reference/command/replSetGetStatus/),
+require the primary as source, the donor's reported optime equal to T
+and the requesting member's applied timestamp S to satisfy
+`seconds(S) - seconds(T) >= 11`. Use the unsigned high 32 bits.
+Neither a large increment nor elapsed wall time establishes this condition.
+
+Submit one request naming the lagging secondary. The
+[published warning](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/repl/topology_coordinator_v1_test.cpp#L1840-L1879)
+must identify the requested host and the ten-second threshold.
+Require command success, the same requested host and the
+[previous target](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/repl/topology_coordinator_v1_test.cpp#L2028-L2080)
+equal to the primary. Release the donor and verify it catches up.
+Require a subsequent three-acknowledgment write to be visible on both
+followers. This procedure checks the reply and later replication.
+It leaves the lifetime of the temporary selection and log output open.
 
 ### Controlled primary change
 

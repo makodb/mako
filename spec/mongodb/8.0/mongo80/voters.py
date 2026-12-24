@@ -6,7 +6,7 @@ from . import replica
 from .client import Client
 from .placement import cursor
 from .terms import Bag, ConfigReplyVersion, Contains, History, IfPresent, Kind, Number, OneOf, Ref, Step, Violation
-from .terms import check, fail, ok, require
+from .terms import SourceReview, check, fail, ok, require
 
 
 HOSTS = tuple(Ref("host" + str(i), Kind.STRING) for i in range(3))
@@ -269,15 +269,38 @@ def source_status(member, source):
     return member_state(member, 1 if member == "primary" else 2, source_fields=fields)
 
 
+def sync_rejection(role, target, code, rule):
+    names = {72: "InvalidOptions", 74: "NodeNotFound", 95: "NotSecondary"}
+    expect = fail(code)
+    request = {"replSetSyncFrom": target, "$db": "admin"}
+    fields = {**expect.fields, "codeName": names[code], "syncFromRequested": IfPresent(target)}
+    # The coordinator's builder and the OP_MSG error are separate surfaces.
+    # Check any echo against the request and score its presence independently.
+    echo = SourceReview("upstream.primary_echo", Contains({"syncFromRequested": Kind.NONEMPTY}))
+    return MemberStep((*WIRE, rule), request, replace(expect, fields=fields), via=role,
+                      review=echo if role == "primary" else None)
+
+
+def sync_received(role, target):
+    require(role in ROLES[1:] and target in ROLES and role != target, "another configured member")
+    prior = OneOf(tuple(MEMBERS[k] for k in ROLES if k != role))
+    reply = ok(syncFromRequested=MEMBERS[target], prevSyncTarget=IfPresent(prior))
+    return replace(reply, absent=(*reply.absent, "warning"))
+
+
 def sync_primary():
     coll = "upstream"
     rows = [{"_id": 1}, {"_id": 2}]
 
     def select(target, *, db="admin"):
+        if target == "left":
+            rejected = sync_rejection("left", MEMBERS[target], 72, "upstream.self")
+            return replace(rejected, rules=(*rejected.rules, "voter.sync_invalid"))
         allowed = target == "primary" and db == "admin"
         rule = "voter.sync_primary" if allowed else "voter.sync_invalid"
-        return MemberStep((*WIRE, rule), {"replSetSyncFrom": MEMBERS[target], "$db": db},
-                          ok() if allowed else fail(), via="left")
+        rules = (*WIRE, rule, "upstream.reply") if allowed else (*WIRE, rule)
+        return MemberStep(rules, {"replSetSyncFrom": MEMBERS[target], "$db": db},
+                          sync_received("left", target) if allowed else fail(), via="left")
 
     primary = status("primary")
     primary = replace(primary, rules=(*primary.rules, "voter.sync_status"), expect=source_status("primary", None))

@@ -3,12 +3,15 @@
 from dataclasses import dataclass, replace
 
 from . import primary_catchup, replica, voters
+from .terms import AppliedDelay, SyncWarning
 from .terms import Bag, Bind, ConfigReplyVersion, ConfigVersion, Contains, History, Kind, Number, OneOf, Ref, ok, require
 
 
 SUITE = "sync-chaining"
 NAME = "voter_secondary_chaining"
 DISABLED = "voter_chaining_disabled"
+LAGGED = "voter_lag_warning"
+STOPPED = Ref("stoppedApplied", Kind.LOGICAL_TIME)
 OVERRIDE = "enableOverrideClusterChainingSetting"
 COLL = "chain"
 VERSION = Ref("chainVersion", Kind.POSITIVE)
@@ -20,6 +23,7 @@ ROWS = tuple({"_id": i} for i in range(1, 7))
 @dataclass(frozen=True)
 class Controlled(voters.MemberStep):
     before: tuple[primary_catchup.Fixture, ...] = ()
+    wait_seconds: int = 0
 
 
 def controlled(step, *controls):
@@ -158,5 +162,45 @@ def history():
     return History(NAME, tuple(operations()), replica.VOTERS)
 
 
+def applied():
+    # Read the stopped producer's applied time after it has entered
+    # the pause. Neither elapsed client time nor operationTime proves lag.
+    stamp = Contains({"ts": Bind(STOPPED.name, STOPPED.kind)})
+    reply = ok(set=voters.NAME, myState=2, optimes=Contains({"appliedOpTime": stamp}))
+    return controlled(admin("right", "upstream.applied", {"replSetGetStatus": 1}, reply),
+                      *primary_catchup.pause("right"))
+
+
+def lag_status():
+    # The requesting member must see the very same upstream position in
+    # its heartbeat view and be at least eleven timestamp seconds ahead.
+    target = Contains({"name": voters.MEMBERS["right"], "state": 2, "optime": Contains({"ts": STOPPED})})
+    peers = Bag([Contains({"name": voters.MEMBERS["primary"]}), target,
+                 Contains({"name": voters.MEMBERS["left"], "self": True, "state": 2})])
+    own = Contains({"appliedOpTime": Contains({"ts": AppliedDelay(STOPPED, 11)})})
+    return admin("left", "upstream.gap", {"replSetGetStatus": 1},
+                 ok(set=voters.NAME, myState=2, optimes=own, members=peers,
+                    syncSourceHost=voters.MEMBERS["primary"], syncSourceId=voters.MEMBER_IDS["primary"]))
+
+
+def lagged():
+    # Stop only the donor's producer. The two active voters can still
+    # replicate a majority marker. Bound the test by a single submission.
+    upstream = voters.MEMBERS["right"]
+    request = {"replSetSyncFrom": upstream}
+    reply = ok(syncFromRequested=upstream, prevSyncTarget=voters.MEMBERS["primary"],
+               warning=SyncWarning(upstream))
+    marker = {"insert": COLL, "documents": [ROWS[1]], "writeConcern": {"w": 2, "wtimeout": 15000}}
+    step = voters.MemberStep((*voters.WIRE, "upstream.marker"), {**marker, "$db": voters.DB}, ok(n=Number(1, True)))
+    later = replace(controlled(step), wait_seconds=12)
+    steps = [write(1), read("right", 1, catchup=True), read("left", 1, catchup=True),
+             select("left", "primary", "voter.sync_primary"), source("left", "primary"),
+             applied(), later, read("left", 2, catchup=True), read("right", 1), lag_status(),
+             admin("left", "upstream.warning", request, reply),
+             controlled(read("right", 2, catchup=True), primary_catchup.resume("right")),
+             write(3), read("left", 3, catchup=True), read("right", 3, catchup=True)]
+    return History(LAGGED, tuple(steps), replica.VOTERS)
+
+
 def histories():
-    return [history(), disabled()]
+    return [history(), disabled(), lagged()]

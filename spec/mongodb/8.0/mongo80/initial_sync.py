@@ -118,4 +118,6 @@ def history():
                         replace(done, absent=(*done.absent, "initialSyncStatus"))))
     read = {"find": COLL, "filter": {}, "$readPreference": {"mode": "secondary"}}
     steps.append(member("right", "sync.complete", read, cursor(ROWS, DB + "." + COLL), db=DB))
+    steps.append(voters.sync_rejection("left", NEW, 72, "upstream.nonvoter"))
+    steps.append(member("left", "upstream.read", read, cursor(ROWS, DB + "." + COLL), db=DB))
     return History(NAME, tuple(steps), replica.VOTERS)

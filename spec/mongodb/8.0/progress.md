@@ -9145,6 +9145,26 @@ the new and seven related selections, all 2,155 scheduled steps
 passed. The two independent public comparisons for regular expressions
 in replacement expressions still failed on the string-only release.
 
+**Replication source replies and measured lag**
+(`bfe67b95ea54e749`, 6,155 histories, 3,422 rules, 1,984 documents).
+Require exact codes and names on six rejection kinds, including a
+voter selecting a newly readable nonvoter. Require the requested
+address on a healthy selection. Check a stopped donor's applied
+time, its peer's heartbeat view of that time and an eleven-second
+minimum difference before predicting the warning. Require the
+previous primary and verify replication after releasing the producer.
+
+Both seeded manifests matched and all 2,309 offline tests passed.
+MongoDB 8.0.38 passed 41 discovery, 18 initial sync, 21 voter sync
+and 119 chaining steps. The independent primary echo requirement
+failed. The topology test checks a local builder and the OP_MSG
+error omits the host while returning NotSecondary and code 95.
+That stronger presence check remains visible. In an earlier run the
+disabled-chaining status identified the requested secondary. The
+rerun identified the primary. Both lag-warning histories satisfied
+the same timestamp and address checks. Keep the separate disabled
+request discrepancy open.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

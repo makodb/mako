@@ -217,6 +217,13 @@
       "related": [
         "window.removable_size"
       ]
+    },
+    "upstream.primary_echo": {
+      "kind": "release",
+      "reason": "The primary rejection in the topology test retains syncFromRequested in its local BSON builder. The OP_MSG error test checks a status plus independently supplied extra information. Test the stronger requirement that the primary returns the coordinator field to the client separately from the required error and the value of any echo.",
+      "related": [
+        "upstream.primary"
+      ]
     }
   },
   "decisions": {
