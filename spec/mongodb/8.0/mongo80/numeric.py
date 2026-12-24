@@ -1,9 +1,10 @@
-"""Finite arithmetic with explicit BSON widths and exactly representable examples."""
+"""Aggregation arithmetic, rounding, powers and exact transcendental anchors."""
 
-from math import ceil, floor, isfinite, isqrt, prod
+from math import ceil, floor, isfinite, isqrt
 
+from . import arithmetic
 from .predicate import NUMBERS
-from .terms import Long, Millis, require
+from .terms import Long, require
 
 
 ROUND = {"$round", "$trunc"}
@@ -19,21 +20,6 @@ def promote(result, args):
     if any(type(v) is Long for v in args) or not -(2**31) <= result < 2**31:
         return Long(result)
     return int(result)
-
-
-def date_math(name, args):
-    dates = [item.value for item in args if type(item) is Millis]
-    offsets = [item for item in args if type(item) is not Millis]
-    require(all(type(v) in (int, Long) for v in offsets), "integral millisecond offsets")
-    if name == "$subtract" and len(dates) == 2:
-        delta = dates[0] - dates[1]
-        require(-(2**63) <= delta < 2**63, "bounded date difference")
-        return Long(delta)
-    require(len(dates) == 1 and (name == "$add" or name == "$subtract" and type(args[0]) is Millis),
-            "one date and millisecond offsets")
-    result = dates[0] + (sum(offsets) if name == "$add" else -offsets[0])
-    require(-(2**63) <= result < 2**63, "bounded date result")
-    return Millis(result)
 
 
 def rounded(name, n, place):
@@ -78,14 +64,14 @@ def calculate(name, arg, evaluate, rules):
 
     exprs = arg if type(arg) is list else [arg]
     require((name in UNARY and len(exprs) == 1) or (name in ROUND and 1 <= len(exprs) <= 2)
-            or (name in BINARY and len(exprs) == 2) or (name in VARIADIC and len(exprs) >= 2),
+            or (name in BINARY and len(exprs) == 2) or name in VARIADIC,
             "modeled arithmetic arity")
     args = [evaluate(expr) for expr in exprs]
+    if name in arithmetic.OPS:
+        return arithmetic.calculate(name, args, rules)
     if any(v is MISSING or v is None for v in args):
         require(name in UNARY | ROUND | {"$pow", "$log"}, "unmodeled null arithmetic")
         return None
-    if any(type(v) is Millis for v in args):
-        return date_math(name, args)
     x = args[0]
     if name in ROUND:
         if len(args) == 2 and args[1] in (-19, 99):
@@ -96,10 +82,6 @@ def calculate(name, arg, evaluate, rules):
     require(all(type(v) in NUMBERS and isfinite(v) for v in args), "finite arithmetic operands")
     if any(type(v) is float for v in args):
         require(all(abs(v) < 2**26 and int(v * 8) == v * 8 for v in args), "bounded binary inputs")
-    if name == "$add":
-        return promote(sum(args), args)
-    if name == "$multiply":
-        return promote(prod(args), args)
     if name == "$abs":
         return promote(abs(x), args)
     if name in ("$floor", "$ceil"):
@@ -115,11 +97,6 @@ def calculate(name, arg, evaluate, rules):
         require(x == (1 if name == "$ln" else 0), "exact natural logarithm and exponential anchors")
         return 0.0 if name == "$ln" else 1.0
     y = args[1]
-    if name == "$subtract":
-        return promote(x - y, args)
-    if name == "$divide":
-        require(y and type(y) in (int, Long) and not (abs(y) & (abs(y) - 1)), "power-of-two divisor")
-        return x / y
     if name == "$mod":
         require(y != 0, "nonzero modulus")
         result = abs(x) % abs(y)

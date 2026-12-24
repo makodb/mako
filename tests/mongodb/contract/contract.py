@@ -1886,6 +1886,10 @@ def isolated():
             if isinstance(node, ast.Import):
                 modules = {a.name for a in node.names}
             elif isinstance(node, ast.ImportFrom) and not node.level:
+                if path.name == "arithmetic.py" and (node.module, [a.name for a in node.names]) in (
+                        ("decimal", ["Context", "Decimal", "ROUND_HALF_EVEN"]),
+                        ("operator", ["add", "mul", "sub"])):
+                    continue
                 if node.module == "ipaddress" and [a.name for a in node.names] == ["IPv4Address", "IPv4Network"]:
                     continue
                 if node.module == "datetime" and [a.name for a in node.names] == ["datetime", "timezone"]:

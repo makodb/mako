@@ -125,6 +125,12 @@ Keep the [forced stepdown schedules](../../spec/mongodb/8.0/interface.md#forced-
 isolated. Distinguish an idle change stream, an in-flight request and
 a client that has already reconnected.
 
+Use the [numeric expressions](../../spec/mongodb/8.0/interface.md#numeric-expressions)
+to review storage width, decimal scale and arithmetic overflow. Keep
+the type matrix and readback on both the wire and C cursor paths.
+Validate comparison and grouping semantics independently from
+arithmetic promotion.
+
 The [source decisions](../../spec/mongodb/8.0/reviews.json) address
 the 117 original questions. Keep the public checks alongside the
 release checks. The [prerequisite contracts](../../spec/mongodb/8.0/prerequisites.md)
@@ -149,7 +155,7 @@ checks select 633 and isolated checks select the other 134. Two
 deprecated hints remain in the headers without symbols. Track
 argument forms and results separately from those counts.
 
-On contract `b759a68c192aa9ad`, all 910 ordinary 8.0 candidates and 148 conditional
+On contract `c116a1273d6c0dc4`, all 910 ordinary 8.0 candidates and 148 conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server

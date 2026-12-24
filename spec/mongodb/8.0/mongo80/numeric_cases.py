@@ -1,5 +1,6 @@
 """Numeric type promotion, exact fractional inputs, rounding and date offsets."""
 
+from . import arithmetic_cases
 from .aggregate_cases import published, run
 from .array_cases import project
 from .client import Client
@@ -31,6 +32,7 @@ def ties():
 
 
 def histories():
+    yield from arithmetic_cases.histories()
     yield run("arithmetic", rows(), [operations()])
     yield run("promotion", [{"_id": 1, "high": 2**31 - 1, "low": -(2**31), "big": Long(2**62)}], [
         project(increment={"$add": ["$high", 1]}, decrement={"$subtract": ["$low", 1]},
@@ -79,6 +81,7 @@ def histories():
 
 
 def clients():
+    yield from arithmetic_cases.clients()
     c = Client("numeric")
     c.insert(rows(), many=True)
     c.aggregate(operations(), batchSize=2)

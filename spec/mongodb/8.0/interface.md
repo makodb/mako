@@ -4443,7 +4443,8 @@ specification](https://specifications.readthedocs.io/en/latest/bson-decimal128/d
 also defines textual forms for infinities and NaNs. Text can discard
 payload or sign information. Preserve those original bits in BSON.
 The typing rules include Decimal128 in both `decimal` and `number`.
-Decimal comparisons and arithmetic remain open.
+See [numeric expressions](#numeric-expressions) for arithmetic.
+General decimal comparison remains open.
 
 ## State transitions
 
@@ -4930,13 +4931,48 @@ remaining BSON types still need coverage.
 
 ### Numeric expressions
 
-The [numeric evaluator](mongo80/numeric.py) distinguishes int32,
-int64 and double. Mixed operands promote by width. Integer overflow
-promotes to the next width. Signed remainder follows the dividend.
-Addition of integral milliseconds to a date returns a date. Subtracting
-two dates returns the millisecond difference. The selected double
-inputs are exact binary fractions. The model rounds their rational
-representations with ties to even or truncates toward zero.
+The [arithmetic evaluator](mongo80/arithmetic.py) handles ordered
+pairs from int32, int64, double and Decimal128. For [addition](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/add/),
+[subtraction](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/subtract/)
+and [multiplication](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/multiply/),
+use the wider type in that order. Promote integer overflow to the
+next width. At floating limits check signed infinity in the same
+type. [Division](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/divide/)
+returns a double unless a decimal participates. Check both operand
+orders, including values which fit in a narrower BSON type.
+
+For binary decimal operations round to 34 significant digits using
+nearest ties to even with decimal128 exponent limits. Preserve sign,
+coefficient and exponent, including the quantum of zero. Convert
+integers exactly. The release [double conversion tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/platform/decimal128_test.cpp#L127-L224)
+use 15 significant digits for a finite nonzero double promoted to
+decimal. Use a new arithmetic context for each operation. A user
+decimal string must still pass the exact [input rules](#decimal128).
+Test overflows separately from the smallest subnormal and a quotient
+rounded to signed zero.
+
+The [cases](mongo80/arithmetic_cases.py) issue 32 rows per operator
+in two 4-by-4 type combinations. Replay the same inputs with
+libmongoc in batches of seven. Check each projected result and
+read back all inputs. A numeric dividend and zero divisor require
+BadValue or 16608. A null dividend with zero divisor returns null.
+For a type error allow only TypeMismatch or the operation's specific
+[release alternative](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/bugs/server6240.js#L26-L43).
+Adding two dates fails with 16612.
+
+Add millisecond offsets from left to right. Round the subtotal
+when the date enters the expression. Round each later offset before
+adding it. For the ordered offsets 1.5, 1.6, 1.5, 1.5 the advances
+are eight milliseconds with the date first, seven after the first two
+offsets and six with the date last. A double half tie rounds away
+from zero. A decimal half tie rounds to even in the [release cases](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/expressions/add.js#L49-L73).
+Subtracting a numeric interval uses the corresponding rounding.
+Reject offset or result overflow with code 15. Subtracting two dates
+returns a signed int64 difference in the bounded domain.
+
+The [numeric evaluator](mongo80/numeric.py) gives signed remainder
+the dividend's sign. For the selected double fractions it rounds
+their rational representations with ties to even or truncates toward zero.
 For [`$round`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/round/#definition)
 and [`$trunc`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/trunc/#definition),
 check the inclusive range `-20 <= place <= 100`. The [release tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/expressions/round_trunc.js#L49-L124)
@@ -4948,9 +4984,9 @@ The [cases](mongo80/numeric_cases.py) cover exact binary quotients,
 perfect squares, small powers, logarithms of exact powers, the
 exponential at zero, null operands and selected invalid domains.
 They include a C cursor and nested map and reduce expressions.
-Decimal128, general real powers, nonfinite inputs, zero divisors,
-cancellation after intermediate overflow and precision-sensitive
-transcendental values remain open.
+Decimal rounding and remainder, general real powers, nonfinite inputs,
+zero modulus, cancellation after intermediate overflow and
+precision-sensitive transcendental values remain open.
 
 ### Trigonometric and hyperbolic expressions
 

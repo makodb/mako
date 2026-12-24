@@ -8,7 +8,7 @@ from .predicate import equals
 from . import angles, quantiles
 from .query import fields, simple
 from .bson_types import comparison_key
-from .terms import Bag, BsonLimit, Kind, Long, Regex, require
+from .terms import Bag, BsonLimit, Decimal128, Kind, Long, Millis, Regex, require
 
 
 class Missing(Enum):
@@ -92,7 +92,8 @@ def value(expr, row, rules, scope=None):
     if type(expr) is list:
         return [None if v is MISSING else v for v in map(evaluate, expr)]
     if type(expr) is not dict:
-        require(expr is None or type(expr) in (int, str, bool, Long, float, Regex, BsonLimit), "literal or field path")
+        require(expr is None or type(expr) in (int, str, bool, Long, float, Decimal128, Millis, Regex, BsonLimit),
+                "literal or field path")
         return expr
     if not any(k.startswith("$") for k in expr):
         return {simple(k): item for k, e in expr.items() if (item := evaluate(e)) is not MISSING}

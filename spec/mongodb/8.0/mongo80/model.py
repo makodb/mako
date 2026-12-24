@@ -8,7 +8,7 @@ from .catalog import Catalog
 from .expressions import ExpressionFailure
 from .query import fields, nat, simple
 from .terms import Bag, Bind, CatalogPage, Contains, History, Kind, Long, NamespaceIn, Number, Ref, Sample, Step
-from .terms import CarryRows, Scores, fail, ok, require
+from .terms import CarryRows, OneOf, Scores, fail, ok, require
 
 
 @dataclass
@@ -263,7 +263,10 @@ class Model:
                                               sources=sources, indexes=state.catalog.indexes)
             except (aggregation.buckets.InvalidBucket, aggregation.windows.InvalidWindow, ExpressionFailure) as error:
                 rules.add(str(error))
-                return fail(error.code if isinstance(error, ExpressionFailure) else None), None
+                code = error.code if isinstance(error, ExpressionFailure) else None
+                if type(code) is tuple:
+                    return OneOf(tuple(fail(option) for option in code)), None
+                return fail(code), None
             size = nat(request["cursor"].get("batchSize", 101))
             return self._batch(state, values, size, False, "firstBatch", rules)
         if command in ("count", "distinct"):

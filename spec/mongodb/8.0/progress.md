@@ -8949,6 +8949,23 @@ zero to five with a four-entry control. The pool wait observed one
 clear and the event and data checks passed. Retain this as a counter
 failure alongside the preceding successful observation.
 
+**Arithmetic promotion and decimal scale** (`c116a1273d6c0dc4`,
+5,916 histories, 3,308 rules and 1,915 documents).
+Exercise 32 input rows per operator across int32, int64, double and
+Decimal128 in both orders. Verify promoted widths, stored exponents,
+overflow, underflow, date offset rounding, operand errors and input
+preservation. Repeat the mixed rows with a C driver batch size of
+seven. Decimal operations use a private IEEE context.
+
+Both seeds agreed and 2,233 offline tests passed. MongoDB 8.0.38
+passed all 143 numeric steps in 37 histories and all 11 Decimal128
+transport steps in three histories. Eight separate public precision
+checks disagreed with the release on round and truncation limits.
+The aggregate selection passed 1,952/1,977 steps in 417/440 histories.
+All 25 failure locations also occur in the default audit on
+`098a56b71`. None of the 50 secondary public checks in that
+selection matched.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
