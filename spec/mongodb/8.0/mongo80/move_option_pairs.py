@@ -75,6 +75,12 @@ def transfer(selector, *, driver):
         require(accepted and request == choice, "same bounded chunk selected for migration")
     else:
         interval_moves.selection(t.map, low, high)
+    return arrival(t, name, low, high, driver=driver)
+
+
+def arrival(t, name, low, high, *, driver):
+    """Check the new owner, boundary reads and writes on both sides."""
+    m = t.m
     layout(t)
     merged(t)
     for key in (low - 1, low, high - 1, high):

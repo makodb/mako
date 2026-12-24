@@ -10828,6 +10828,15 @@ controls. MongoDB matched 186/186 steps in 23 histories including
 setup. Repeating the read suite with the shared nested replacement
 helper passed 258/258 steps. All 2,856 offline tests passed.
 
+**Optional Boolean routing fields**
+(`c29057aeec43c541`, 11,393 histories, 4,181 rules, 2,154 documents).
+The new raw and C sharding and migration histories passed 510/510
+steps over 15 histories with setup. They isolate eight fields on
+four commands, including both spellings of the moveChunk options.
+The existing migration suite passed 636/636 steps in 16 histories
+using the shared boundary and write checks. All 2,857 offline tests
+passed.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -158,7 +158,7 @@ from mongo80 import applied_defaults, default_admission, default_propagation
 from mongo80.stable import histories as stable_histories
 from mongo80 import capped_option_pairs, catalog_option_pairs, diagnostic_option_pairs
 from mongo80 import identity_option_pairs, index_option_pairs, map_option_pairs, option_pairs
-from mongo80 import declared_boolean_writes
+from mongo80 import declared_boolean_writes, declared_routing_booleans
 from mongo80 import declared_administration, declared_booleans, declared_queries, declared_writes
 from mongo80 import declared_hello, declared_metadata
 from mongo80 import declared_privileges, declared_sessions
@@ -223,7 +223,8 @@ OPTION_TYPES = {"read_type_": option_pairs, "write_type_": write_option_pairs,
                 declared_administration.PREFIX: declared_administration,
                 declared_queries.PREFIX: declared_queries,
                 declared_booleans.PREFIX: declared_booleans,
-                declared_boolean_writes.PREFIX: declared_boolean_writes}
+                declared_boolean_writes.PREFIX: declared_boolean_writes,
+                declared_routing_booleans.PREFIX: declared_routing_booleans}
 OBSERVER_SUITES = (auth_retries.SUITE, auth_monitor.SUITE, lb_programs.SUITE)
 
 
@@ -695,6 +696,7 @@ def paired_schedules(layer):
                 *shard_quantiles.histories(),
                 *partition_moves.histories(), partition_moves.recovery(),
                 *move_option_pairs.histories(driver=False),
+                *declared_routing_booleans.paired(driver=False),
                 *recipient_option_pairs.histories(driver=False),
                 *registration_option_pairs.paired(driver=False),
                 *partition_distribution.histories(),
@@ -719,6 +721,7 @@ def paired_schedules(layer):
                 partition_atomic.history(), partition_reduce.history(), partition_reduce.history(reopen=True))
     regular = [*owners.clients(), *shard_transactions.clients(), *participant_lookup.clients(),
                *move_option_pairs.histories(driver=True),
+               *declared_routing_booleans.paired(driver=True),
                *recipient_option_pairs.histories(driver=True),
                *registration_option_pairs.paired(driver=True),
                collection_move.client(), *shard_quantiles.clients(),

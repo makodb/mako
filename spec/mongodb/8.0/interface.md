@@ -9777,6 +9777,15 @@ validation `strict` and `deprecationErrors`, and query settings
 `reject`. Verify collection, index and setting visibility, including
 the query shape hash bound by the accepted command.
 
+In the [routing histories](mongo80/declared_routing_booleans.py),
+check the command error and unchanged metadata before accepting
+the typed sharding or refinement command. Keep both spellings of
+the moveChunk flags in separate transfers. Check the ownership map
+after every rejection, then verify boundary reads and writes on
+both sides of the moved interval. Only `secondaryThrottle` uses
+the optional parser on moveRange. Its `waitForDelete` is a
+plain Boolean.
+
 #### Resharding field types
 
 The [layout histories](mongo80/resharding_fields.py) check thirteen
