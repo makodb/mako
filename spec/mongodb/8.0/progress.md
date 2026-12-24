@@ -9479,6 +9479,16 @@ operators that accept `$each`. The full operator selection passed
 4,564 of 4,568 steps. The four duplicate-timezone discrepancies
 remained, with no blocked or unchecked steps.
 
+**Query and projection constraints**
+(`cf76ea4dc01be20e`, 7,759 histories, 3,608 rules, 2,058 documents).
+All 2,412 offline tests passed. All 65 query and 12 projection pairs
+passed on MongoDB 8.0.38 with libmongoc 2.6.1. This covers all 39 query
+and three projection roles. Eight checks test selector-root placement.
+For each of seven indexed cases on each path the audit requires a
+separate successful index build before the control. All 630 additional
+steps passed. The combined selection passed 5,194 of 5,198 steps,
+retaining the four timezone discrepancies and every final read.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

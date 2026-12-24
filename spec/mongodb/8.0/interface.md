@@ -5710,7 +5710,7 @@ command-started event per call. On command failure check a false
 return, the failed BSON reply, a nonempty error and the version-two
 server domain. Require the driver code to equal the reply code even
 where more than one release code is admissible. The audit counts a
-pair only after all four observations pass on both paths. A surrounding
+pair only after all observations pass on both paths. A surrounding
 stage in the same invalid request gets no credit as the tested operator.
 
 [Window cases](mongo80/window_constraints.py) cover all 32 functions.
@@ -5777,7 +5777,7 @@ redundant name `UTC`, zero offset `+00:00`, nonzero offset `-05` and
 `Europe/Amsterdam` separately. The [regional example](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/aggregation/expressions/date_from_string.js#L706-L711)
 specifies a conversion failure. Retain any successful response to a
 prohibited form as a discrepancy. A fully decoded mismatch at the
-third position of an unchanged four-step case permits only the
+rejection position of an unchanged case permits only the
 independent final read. Neither that read nor a passing alternative
 can give a failed pair credit. The audit lists planned operators with
 zero passing pairs in `withoutPass` and operators with no planned pair
@@ -5808,6 +5808,23 @@ integer one. For [push](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/
 and [addToSet](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/update/addtoset_node_test.cpp#L64-L84)
 an invalid integer in `$each` gives different error codes. Check each
 one in the proper modifier context.
+
+The [find cases](mongo80/query_constraints.py) cover all 39 query
+operators and three projection operators. For a text predicate or
+proximity query first build the required index in a fresh database.
+The audit requires this additional success on each path. The remaining
+checks use the insert, control, rejection and final read. Check selectors
+and projections separately even where both use the same keyword.
+
+The audit identifies cases moving a field operator to the selector
+root in `rootPlacement`. These establish a placement rule. For example,
+an equality operand that matches a field still fails at the root.
+For [negation](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/matcher/expression_parser_test.cpp#L416-L444)
+also check empty and bare string operands. Distinguish malformed
+candidate lists, type tests, bit masks, geometry, distance bounds,
+logical clauses and regular expression flags. In [find projections](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/query/projection_ast_test.cpp#L709-L731)
+distinguish two positional paths from a repeated positional token,
+and a slice argument count error from a nested element predicate error.
 
 ### Window functions
 

@@ -227,7 +227,7 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
         # read. Its socket and member identity belong to the primary.
         return index == len(plan.steps) - 1 and sync_observation(plan, index)
     step = plan.steps[index - 1]
-    if (index == 3 and len(plan.steps) == 4 and plan.steps[-1].command == "find"
+    if (index == len(plan.steps) - 1 and plan.steps[-1].command == "find"
             and plan.name.removeprefix("driver-").startswith("constraint_")):
         # The sole independent read neither consumes reply bindings nor
         # advances a cursor. Only recover the exact compiled pair.

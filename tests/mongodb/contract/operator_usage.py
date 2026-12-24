@@ -259,9 +259,10 @@ def constraint_evidence(samples, forms):
     """Credit the named operand only after its full control, rejection and readback."""
     pairs = defaultdict(dict)
     for name, records in samples.items():
-        if [row[0] for row in records] != [1, 2, 3, 4]:
-            raise ValueError("operator constraint needs four consecutive positions")
-        (_, control, _), (_, failed, _) = records[1:3]
+        if ([row[0] for row in records] != list(range(1, len(records) + 1))
+                or [item.command for _, item, _ in records[:-3]] not in (["insert"], ["insert", "createIndexes"])):
+            raise ValueError("operator constraint needs consecutive setup, control, rejection and readback")
+        (_, control, _), (_, failed, _) = records[-3:-1]
         client = type(failed) is operator_trials.RejectedCall
         if not client and type(failed) is not operator_trials.Rejection:
             raise ValueError("missing operator rejection")
@@ -282,10 +283,10 @@ def constraint_evidence(samples, forms):
             if kind == "ok" and "writeErrors" in doc(expected):
                 kind = "itemErrors"
             verdicts.append(kind)
-        if (verdicts[:2] != ["ok", "ok"] or verdicts[2] not in ("error", "itemErrors")
-                or verdicts[3] != "ok" or records[3][1].command != "find"):
+        if (any(v != "ok" for v in verdicts[:-2]) or verdicts[-2] not in ("error", "itemErrors")
+                or verdicts[-1] != "ok" or records[-1][1].command != "find"):
             raise ValueError("invalid operator rejection sequence")
-        pairs[target][client] = verdicts[2], all(verified for _, _, verified in records)
+        pairs[target][client] = verdicts[-2], all(verified for _, _, verified in records)
 
     groups = defaultdict(Counter)
     planned, partial, specific, witnessed = set(), set(), set(), set()
@@ -314,6 +315,7 @@ def constraint_evidence(samples, forms):
         groups[role]["complete"] += (role, symbol) not in partial
     return {"roles": dict(sorted(groups.items())), "incomplete": gaps,
             "withoutPass": [f"{r} {k}" for r, k in sorted(planned - witnessed)],
+            "rootPlacement": sorted(t.operator for t in pairs if t.role == "query" and t.condition == "root"),
             "documentGrammarOnly": [f"{r} {k}" for r, k in sorted(planned - specific)],
             "withoutPair": [f"{r} {k}" for r, k in sorted(forms.keys() - planned)]}
 

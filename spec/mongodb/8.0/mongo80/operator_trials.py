@@ -11,6 +11,7 @@ SUITE = "operator-constraints"
 PREFIX = "constraint_"
 WIRE = ("wire.frame", "wire.body")
 CLIENT = "client.constraint"
+CLIENT_RULES = {"update": "client.constraint_item", "createIndexes": "client.constraint_index"}
 
 
 @dataclass(frozen=True)
@@ -48,19 +49,24 @@ def failure(code):
                     ("cursor", "writeErrors", "writeConcernError"))
 
 
-def population(target, rows, *, driver):
+def population(target, rows, *, driver, index=None):
     require(rows, "a populated collection")
     name = target.name
-    m = Model(name, ("c_" if driver else "w_") + name)
+    collection = ("c_" if driver else "w_") + name
+    m = Model(name, collection, "catalog_" + collection if index else "contract")
     m.issue({"insert": m.collection, "documents": rows})
+    if index:
+        m.issue(index(collection))
     return m
 
 
 def reject(m, target, command, rules, code):
     """Require the positive result, one distinct rejection and an independent readback."""
-    require(m.name == target.name and len(m.steps) == 2 and not same_pattern(command, m.steps[1].request),
+    setup = tuple(s.command for s in m.steps[:-1])
+    require(m.name == target.name and setup in (("insert",), ("insert", "createIndexes"))
+            and not same_pattern(command, m.steps[-1].request),
             "distinct commands after population")
-    control = m.steps[1].expect
+    control = m.steps[-1].expect
     require(isinstance(control, Contains) and control.fields["ok"] == Number(1), "successful operator control")
     m.steps.append(Rejection(tuple(dict.fromkeys((*WIRE, *rules))), command, failure(code), subject=target))
     m.issue({"find": m.collection, "filter": {}, "sort": {"_id": 1}})
@@ -110,7 +116,7 @@ def monitored(plan):
         absent = tuple(k for k in ("readConcern", "$readPreference", "writeConcern") if k not in cmd)
         started = {"name": step.command, "database": db, "command": Contains(cmd, absent)}
         fields = {"events": [started], "success": True, "reply": step.expect}
-        rule = "client.constraint_item" if step.command == "update" else CLIENT
+        rule = CLIENT_RULES.get(step.command, CLIENT)
         args = (("client.monitor", rule), step.command, req)
         if type(step) is Rejection and "writeErrors" in step.expect.fields:
             # The simple command API reports envelope success. Its reply
@@ -136,12 +142,14 @@ def monitored(plan):
 
 
 def programs(*, driver):
-    from . import expression_constraints, expression_domains, group_constraints, update_constraints, window_constraints
+    from . import expression_constraints, expression_domains, group_constraints
+    from . import query_constraints, update_constraints, window_constraints
     yield from window_constraints.cases(driver=driver)
     yield from group_constraints.cases(driver=driver)
     yield from expression_constraints.cases(driver=driver)
     yield from expression_domains.cases(driver=driver)
     yield from update_constraints.cases(driver=driver)
+    yield from query_constraints.cases(driver=driver)
 
 
 def histories():

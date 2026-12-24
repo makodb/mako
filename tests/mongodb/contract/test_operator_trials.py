@@ -28,10 +28,10 @@ class ConstraintTests(unittest.TestCase):
         self.assertEqual(self.bson.keys(), self.driver.keys())
         for key, raw in self.bson.items():
             peer = self.driver[key]
-            self.assertEqual(len(peer.steps), 4)
-            self.assertEqual(len(raw.steps), 4)
-            self.assertEqual(raw.steps[2].subject, peer.steps[2].subject)
-            self.assertEqual(raw.steps[2].subject.name, key)
+            self.assertEqual([s.command for s in raw.steps], [s.command for s in peer.steps])
+            self.assertIn([s.command for s in raw.steps[:-3]], [["insert"], ["insert", "createIndexes"]])
+            self.assertEqual(raw.steps[-2].subject, peer.steps[-2].subject)
+            self.assertEqual(raw.steps[-2].subject.name, key)
             self.assertNotEqual(raw.steps[0].request["insert"], peer.steps[0].request["command"]["insert"])
             self.assertEqual(raw.steps[0].request["documents"], peer.steps[0].request["command"]["documents"])
             self.assertEqual(raw.steps[-1].command, "find")
@@ -51,7 +51,35 @@ class ConstraintTests(unittest.TestCase):
         self.assertEqual(summary["documentGrammarOnly"], ["expression $" + name for name in shared])
         self.assertEqual(summary["roles"]["update"], {"cases": 60, "itemErrors": 60, "passedRaw": 60,
                                                       "passedC": 60, "passedBoth": 60, "forms": 22, "complete": 22})
+        self.assertEqual(summary["roles"]["query"], {"cases": 65, "commandErrors": 65, "passedRaw": 65,
+                                                      "passedC": 65, "passedBoth": 65, "forms": 39, "complete": 39})
+        self.assertEqual(summary["roles"]["projection"], {"cases": 12, "commandErrors": 12, "passedRaw": 12,
+                                                           "passedC": 12, "passedBoth": 12, "forms": 3, "complete": 3})
+        self.assertEqual(summary["rootPlacement"], ["$eq", "$exists", "$gt", "$gte", "$lt", "$lte", "$ne", "$not"])
         self.assertEqual(summary["incomplete"], [])
+
+    def test_index_is_an_independent_prerequisite_on_both_paths(self):
+        for label in ("query_text_nor", "query_minDistance_near", "query_nearSphere_point"):
+            pair = self.pair(label)
+            raw, peer = pair
+            self.assertNotEqual(raw.steps[0].request["$db"], peer.steps[0].request["database"])
+            self.assertEqual(raw.steps[1].command, "createIndexes")
+            self.assertEqual(raw.steps[1].request["indexes"], peer.steps[1].request["command"]["indexes"])
+            for plan in pair:
+                self.assertFalse(run.independent_tail(plan, 3))
+                self.assertTrue(run.independent_tail(plan, 4))
+                report = operator_usage.audit(entries(pair, (plan.name, 2)))["constraints"]
+                self.assertEqual(report["roles"]["query"]["passedBoth"], 0)
+                self.assertEqual(report["withoutPass"], ["query " + plan.steps[3].subject.operator])
+            incomplete = [event for event in entries(pair) if event[2]["step"] != 2]
+            self.assertRaises(ValueError, operator_usage.audit, incomplete)
+
+    def test_positional_projection_and_update_use_distinct_rejections(self):
+        projection, _ = self.pair("projection_positional_exclude")
+        update, _ = self.pair("update_positional_unmatched")
+        self.assertEqual(projection.steps[-2].subject.operator, update.steps[-2].subject.operator)
+        self.assertEqual(projection.steps[-2].expect.fields["code"], 31395)
+        self.assertEqual(update.steps[-2].expect.fields["writeErrors"][0].fields["code"], 2)
 
     def test_item_rejection_and_successful_command_are_both_required(self):
         raw, peer = self.pair("update_each_addToSet")
