@@ -8747,6 +8747,28 @@ Even an explicit local level must appear. The [command assembler](https://github
 skips the field on getMore. A malformed level on find fails locally
 before the driver sends an operation.
 
+### Diagnostic option types
+
+The [diagnostic controls](mongo80/diagnostic_option_pairs.py)
+cover 27 listed paths on ten commands. For each of the 25
+constrained fields predict command failure with a positive code
+and a nonempty message for a single generic binary substitution.
+The two unrestricted comments have valid requests. Use the same
+observations through the simple C command, including its started
+event, reply, error domain and the code of each separate failure.
+
+| Commands | Control and state checks |
+| --- | --- |
+| [collStats](https://www.mongodb.com/docs/v8.0/reference/command/collStats/), [dbStats](https://www.mongodb.com/docs/v8.0/reference/command/dbStats/) | Use a scale of 4.75, with integer part 4, and request free space on the database. Check counts, sizes, allocation relationships, index counts and the sorted data. |
+| [dataSize](https://www.mongodb.com/docs/v8.0/reference/command/dataSize/) | Use the primary index and the interval from 1 inclusive to 3 exclusive. The first two of three documents occupy 192 bytes. The estimate uses two times the mean of 128 bytes. |
+| [dbHash](https://www.mongodb.com/docs/v8.0/reference/command/dbHash/) | Bind both collection identities and the selected collection and database checksums before the rejection. The typed request selects one existing and one nonexistent name with an explicit time limit. Require the selected collection alone and the same identities and checksums on repetition. |
+| [connectionStatus](https://www.mongodb.com/docs/v8.0/reference/command/connectionStatus/) | Toggle the privilege list on a private unauthenticated connection. Check field omission with the switch off. |
+| [validate](https://www.mongodb.com/docs/v8.0/reference/command/validate/) | Use clean data with two indexes. Request full, metadata, repair or BSON conformance independently. Use a false background flag for this standalone control. The separate enabled profile retains its availability distinction. Check the original UUID, records and indexes after validation. |
+| [validateDBMetadata](https://www.mongodb.com/docs/v8.0/reference/command/validateDBMetadata/) | Create three text indexes across two databases with one repeated collection name. Require one strict error at the exact namespace, two for each wider selection with only the original in common and none when strictness is off. |
+| [explain](https://www.mongodb.com/docs/v8.0/reference/command/explain/) | Reject both binary and an unknown verbosity string. Explain a multi-update using execution statistics, then verify none of the candidate modifications persisted. |
+| [compact](https://www.mongodb.com/docs/v8.0/reference/command/compact/) | Check the estimate and forbid a freed-byte count on a dry run. Require the same rows and index definitions before and after it. |
+| [profile](https://www.mongodb.com/docs/v8.0/reference/command/profile/) | Reject a rate of 1.5 as well as malformed types. Read back the old state before changing it. Require a shared sampling rate and threshold, database-local level and filter, and restored defaults. Keep the separate published note comparison on first filter installation. |
+
 ### Cursor and capped collection option types
 
 The [capped controls](mongo80/capped_option_pairs.py) cover the

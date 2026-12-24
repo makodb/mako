@@ -10425,6 +10425,20 @@ the unread row, an empty batch and a later insert. Conversion and
 copy checks include index survival, separate insertions and the
 release size and time-series errors.
 
+**Diagnostic command options**
+(`a948f5529d406c44`, 10,470 histories, 4,011 rules, 2,142 documents).
+All 2,709 offline tests passed. The focused
+[diagnostic suite](interface.md#diagnostic-option-types) checked 356
+positions in 50 histories. The ten differences were the same five
+substitutions on both paths. MongoDB 8.0.38 accepted generic binary
+instead of rejecting it for `dbHash.collections` and the `validate`
+options `full`, `repair`, `metadata` and `checkBSONConformance`.
+The manuals specify the types. They do not explain those outcomes.
+Keep the strict predictions open. All typed controls and follow-up
+state checks passed. The separate published note on initial filter
+installation disagreed twice. Neither comparison changes the
+primary profile verdict.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

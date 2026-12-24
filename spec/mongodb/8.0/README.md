@@ -1096,6 +1096,10 @@ Use the suite report to tell a failed command from a missing verdict.
 The positions count attempts. A single failed request can belong
 to more than one pair.
 
+Use `--suite diagnostic-option-types` for [diagnostic commands](interface.md#diagnostic-option-types).
+Compare public statistics, lookup scopes, catalog identities,
+hypothetical writes and profiling state around invalid requests.
+
 Use `--suite capped-option-types` for [cursor and capped collection options](interface.md#cursor-and-capped-collection-option-types).
 These cases keep the handle live across a rejected request and
 check catalog state before and after cloning or conversion.

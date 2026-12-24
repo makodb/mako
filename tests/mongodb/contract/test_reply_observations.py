@@ -52,7 +52,7 @@ class OptionalReplies(unittest.TestCase):
         plans = suites["reply-conditions"] + suites["member-discovery"]
         self.assertEqual({p.name for p in plans}, set(expected))
         self.assertTrue(all(expected[p.name] is p for p in plans))
-        self.assertEqual(sum(len(observations.selected(s)) for p in plans for s in p.steps), 131)
+        self.assertEqual(sum(len(observations.selected(s)) for p in plans for s in p.steps), 135)
 
     def test_probe_disconnections_remain_steps_without_optional_reply_credit(self):
         rows = [(plan.name, i, step) for plan in fail_points.histories()
