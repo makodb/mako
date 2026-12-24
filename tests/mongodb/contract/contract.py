@@ -112,7 +112,7 @@ from mongo80 import empty_timestamps
 from mongo80 import role_resources
 from mongo80 import storage_statistics
 from mongo80 import catalog_declarations
-from mongo80 import catalog_storage
+from mongo80 import catalog_storage, declared_storage
 from mongo80 import encrypted_crud
 from mongo80 import encrypted_catalog
 from mongo80 import auth_monitor, auth_retries, balanced, balanced_logs, key_vault, lb_programs, primary_catchup
@@ -1465,9 +1465,11 @@ def validate(plans, rules, layer="wire"):
             from mongo80.terms import same_pattern
             if layer != "wire" or not any(same_pattern(plan, index_forms.columns(flag)) for flag in (False, True)):
                 raise ValueError("invalid columnstore fixture")
-        if plan.profile == catalog_storage.PROFILE or plan.name.startswith(("record_ids_", "storage_temp_")):
+        if plan.profile == catalog_storage.PROFILE or plan.name.startswith(
+                ("record_ids_", "storage_temp_", declared_storage.PREFIX)):
             from contract_export import canonical, term as encode
-            expected = next((p for p in catalog_storage.histories() if p.name == plan.name), None)
+            source = declared_storage if plan.name.startswith(declared_storage.PREFIX) else catalog_storage
+            expected = next((p for p in source.histories() if p.name == plan.name), None)
             if expected is None or canonical(encode(plan)) != canonical(encode(expected)):
                 raise ValueError(f"unregistered storage profile or command in {plan.name}")
         if plan.profile == fusion_cases.PROFILE or plan.name.startswith(("aggregate-fusion_", "driver-fusion_")):
@@ -1579,6 +1581,7 @@ def validate(plans, rules, layer="wire"):
                next(iter(s.request["command"]), None) in restricted for s in plan.steps):
             allowed = ((restricted_admin.anonymous(), restricted_admin.malformed(), *oplog_replay.histories(),
                         concern_options.standalone("applyOps"), *catalog_storage.temporary(),
+                        *declared_storage.histories(),
                         *named_concerns.replays(),
                         operational_options.replay(), operational_options.sharding(), reshard_recovery.history())
                        if layer == "wire"
@@ -2784,6 +2787,8 @@ def _suites():
     plans.extend(catalog_declarations_wire)
     catalog_storage_wire = catalog_storage.histories()
     plans.extend(catalog_storage_wire)
+    storage_types = list(declared_storage.histories())
+    plans.extend(storage_types)
     shard_analysis_wire = list(shard_analysis.histories())
     plans.extend(shard_analysis_wire)
     analysis_raw = list(analysis_command.histories())
@@ -3512,6 +3517,7 @@ def _suites():
             storage_statistics.SUITE: storage_statistics_wire,
             catalog_declarations.SUITE: catalog_declarations_wire,
             catalog_storage.SUITE: catalog_storage_wire,
+            declared_storage.SUITE: storage_types,
             encrypted_crud.SUITE: encrypted_crud_wire,
             encrypted_catalog.SUITE: encrypted_catalog_wire + encrypted_catalog_clients,
             oplog_replay.SUITE: oplog_replay_wire,

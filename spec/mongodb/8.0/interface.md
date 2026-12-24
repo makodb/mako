@@ -9751,6 +9751,22 @@ put a requested collation in `opts` of
 `mongoc_collection_read_command_with_opts`. Require the same document
 on the started command and its absence for an inherited comparison.
 
+#### Storage field types
+
+The [storage suite](mongo80/declared_storage.py) registers exact raw
+histories for the record ID profile and the private replica.
+Reject generic binary in the record ID setting at creation and
+modification. Compare catalog state and data before and after
+disabling the setting. For a temporary collection retain the original
+UUID across the rejected rename. Check an absent destination and
+compare both values of the typed `stayTemp` flag.
+
+For replay, use two nontransactional updates restricted to the
+fixture. A malformed option must leave the seeded record unchanged
+and the second key absent. A well-typed empty `preCondition` still
+fails with code 6711600. Without that field and with `alwaysUpsert`
+true require the exact two resulting documents and per-entry results.
+
 #### Administrative field types
 
 The [administrative controls](mongo80/declared_administration.py)

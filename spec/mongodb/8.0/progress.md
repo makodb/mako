@@ -10777,6 +10777,14 @@ initial offline run flagged six new optional reply positions.
 After verifying and registering exactly those positions, 2,838
 offline tests passed. All six dataSize replies included estimate.
 
+**Storage field types**
+(`4d2a2da4ecd9f8c1`, 11,307 histories, 4,161 rules, 2,154 documents).
+MongoDB matched 44/44 steps in six histories after the same six
+reply positions were registered in the offline tests. All 2,842
+offline tests passed. Require the correct temporary flag and UUID
+across renames, the record ID setting and row after a rejected
+modification and both keys after bounded replay.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

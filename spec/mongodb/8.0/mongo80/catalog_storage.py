@@ -19,9 +19,9 @@ def flag(enabled):
     return Step((*FRAME, "storage.flag"), request, reply)
 
 
-def ids(enabled):
+def ids(enabled, *, suffix=""):
     label = "enabled" if enabled else "default"
-    db = "catalog_record_ids_" + label
+    db = "catalog_record_ids_" + label + suffix
     name = "ordinary"
     steps = [flag(enabled)]
 
@@ -55,9 +55,9 @@ def ids(enabled):
     return History("record_ids_" + label, tuple(steps), PROFILE if enabled else "standalone")
 
 
-def rename(stay):
+def rename(stay, *, suffix=""):
     label = "implicit" if stay is None else "keep" if stay else "clear"
-    db = "catalog_temp_" + label
+    db = "catalog_temp_" + label + suffix
     source, target = "stage", "renamed"
     entry = {"op": "c", "ns": db + ".$cmd", "o": {"create": source, "temp": 1}}
     steps = [Step((*FRAME, "storage.temp"), {APPLY: [entry], "$db": db}, applied(1))]

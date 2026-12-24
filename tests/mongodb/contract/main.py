@@ -227,7 +227,7 @@ def command_line():
                                           "role-resources",
                                           "storage-statistics",
                                           "catalog-declarations",
-                                          "catalog-storage",
+                                          "catalog-storage", "declaration-storage",
                                           "encrypted-crud",
                                           "encrypted-catalog",
                                           "oplog-replay",
