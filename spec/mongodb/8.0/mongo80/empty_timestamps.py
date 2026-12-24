@@ -54,17 +54,17 @@ class Case:
         return History(self.db, tuple(self.steps))
 
 
-def insertion(enabled):
-    c = Case("insert", enabled)
+def insertion(enabled, *, suffix=""):
+    c = Case("insert" + suffix, enabled)
     rows = [{"_id": 1, "a": ZERO}, {"_id": 2, "a": Timestamp(1)}]
     c.add({"insert": COLL, "documents": rows, **c.options}, ok(n=2))
     c.read([{"_id": 1, "a": c.value()}, rows[1]])
     return c.finish()
 
 
-def update(verb, form, upsert, enabled):
+def update(verb, form, upsert, enabled, *, suffix=""):
     require(verb in ("findAndModify", "update"), "single update")
-    c = Case(verb + "_" + form + ("_upsert" if upsert else ""), enabled)
+    c = Case(verb + "_" + form + ("_upsert" if upsert else "") + suffix, enabled)
     if not upsert:
         c.add({"insert": COLL, "documents": [{"_id": 1, "a": 7}]}, ok(n=1))
     post = {"_id": 1, "a": c.value(form)}
@@ -99,8 +99,8 @@ def identifier(enabled):
     return c.finish()
 
 
-def multi(enabled):
-    c = Case("bulk", enabled)
+def multi(enabled, *, suffix="", sequences=True):
+    c = Case("bulk" + suffix, enabled)
     seed = [{"_id": i, "a": 7} for i in (2, 4, 6)]
     c.add({"insert": COLL, "documents": seed}, ok(n=3))
     forms = ("replace", "replace", "modifier", "modifier", "pipeline", "pipeline")
@@ -113,7 +113,7 @@ def multi(enabled):
     # Derive the ordinary counts and item results using a literal different
     # from the seed. The value cannot affect selection or identifiers here.
     b = bulk.Bulk(c.db, (COLL,), {0: {row["_id"]: row for row in seed}})
-    b.issue(operations(99), ordered=True)
+    b.issue(operations(99), ordered=True, sequences=sequences)
     command, = b.steps
     request = {**command.request, "ops": operations(ZERO), **c.options}
     c.steps.append(replace(command, request=request, rules=(*command.rules, "zero.bulk")))

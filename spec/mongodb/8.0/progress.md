@@ -10819,6 +10819,15 @@ types custom. Check 21 read flags through raw BSON and C commands.
 All 258 steps passed in 42 histories. The offline suite passed
 2,853 tests.
 
+**Optional Boolean writes and catalog**
+(`69463e31bcb6cc08`, 11,385 histories, 4,178 rules, 2,154 documents).
+Check ten further fields with the same three malformed examples.
+Require prior contents after rejected writes, preserved timestamps
+or the selected deletion on success, and typed catalog and settings
+controls. MongoDB matched 186/186 steps in 23 histories including
+setup. Repeating the read suite with the shared nested replacement
+helper passed 258/258 steps. All 2,856 offline tests passed.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

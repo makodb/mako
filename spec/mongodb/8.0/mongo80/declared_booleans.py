@@ -4,7 +4,7 @@ from dataclasses import replace
 
 from . import legacy_fields as legacy, storage_statistics
 from .operator_trials import WIRE, failure
-from .option_pairs import monitored
+from .option_pairs import malformed, monitored
 from .terms import Step, Undefined
 
 
@@ -25,7 +25,7 @@ READS = {
 
 def errors(control, field, *, manual=False, rule="declaration.optional_read"):
     for value in WRONG:
-        body = {**control.request, field: value}
+        body = malformed(control.request, field, value)
         yield Step((*WIRE, rule), body, failure(None), invalid_type=field if manual else None)
 
 

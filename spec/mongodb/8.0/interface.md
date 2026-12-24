@@ -9768,6 +9768,15 @@ read or statistics check without the selected flag. Check both
 the raw and monitored C commands. In particular, preserve the
 distinction between a missing field, null and undefined.
 
+The [write histories](mongo80/declared_boolean_writes.py) apply
+the same examples to timestamp substitution in five commands.
+Read the original rows after each rejection, then verify the
+accepted deletion or the preserved zero timestamp. In the catalog,
+isolate collation `backwards`, index `returnOnStart`, metadata
+validation `strict` and `deprecationErrors`, and query settings
+`reject`. Verify collection, index and setting visibility, including
+the query shape hash bound by the accepted command.
+
 #### Resharding field types
 
 The [layout histories](mongo80/resharding_fields.py) check thirteen

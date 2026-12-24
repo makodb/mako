@@ -70,7 +70,7 @@ def control(command, path, value, collection, destination):
     return Step((*WIRE, "option." + command.lower()), {**body, "$db": "contract"}, reply)
 
 
-def malformed(request, path):
+def malformed(request, path, replacement=Binary(b"wrong")):
     """Change one leaf, even for an operation or namespace in an array."""
     copy = deepcopy(request)
     row = copy
@@ -78,7 +78,7 @@ def malformed(request, path):
         row = row[key[:-2]][0] if key.endswith("[]") else row[key]
     key = path.split(".")[-1]
     require(key in row and len(fields.values(request, path)) == 1, "exactly one option")
-    row[key] = Binary(b"wrong")
+    row[key] = replacement
     return copy
 
 
