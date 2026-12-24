@@ -18,6 +18,7 @@ import driver
 import log_target
 import map_observer
 import pipe_target
+import pool_observations
 import reply_observations
 from mongo80 import auth_monitor, auth_retries, external_pipes, member_discovery, range_cases, search_service
 from mongo80 import balanced, balanced_logs, key_vault, lb_programs, oidc, queryable
@@ -305,6 +306,8 @@ def record_failure(target, failures, plan, index, step, error, *, continued=Fals
                "type": "violation" if isinstance(error, Violation) else "adapter-or-transport"}
     if isinstance(error, wire.SyncSourceTimeout):
         failure.update(type="sync-source-timeout", syncSourceWindow=error.window)
+    if isinstance(error, pool_observations.CounterMismatch):
+        failure.update(type="pool-counter-mismatch", recoveryCounts=error.counts)
     if continued:
         failure["continued"] = True
     failures.append(failure)
@@ -392,7 +395,9 @@ def execute(target, plans, deployment, report, adapter):
                 import pool_target
                 index = 1
                 port = deployment.ports if multi else deployment.router_port if routed else deployment.port
-                check(step.expect, pool_target.observe(port, plan), env, "pool")
+                counts = pool_observations.observe(plan, pool_target.observe(port, plan), env)
+                if counts is not None:
+                    report["recoveryCounts"].append(counts)
                 passed.update(step.rules)
                 report["passedSteps"] += 1
             elif type(plan) is queryable.Program:
@@ -951,7 +956,8 @@ def run_group(target, binary, profile, group, report, adapter):
 def empty_counts():
     return {"passedHistories": 0, "passedSteps": 0, "passingWitnesses": {},
             "failures": [], "sourceReviews": [], "blocked": [], "responseStreams": [],
-            "interruptedCommits": [], "publishedExamples": [], "historyTimes": [], "optionalReplies": []}
+            "interruptedCommits": [], "publishedExamples": [], "historyTimes": [], "optionalReplies": [],
+            "recoveryCounts": []}
 
 
 def private_replacement(plan):
@@ -1052,7 +1058,7 @@ def evaluate_groups(target, binary, groups, adapter):
     witnesses = Counter()
     for result in results:
         for field in ("passedHistories", "passedSteps", "failures", "sourceReviews", "blocked", "responseStreams",
-                      "interruptedCommits", "publishedExamples", "optionalReplies"):
+                      "interruptedCommits", "publishedExamples", "optionalReplies", "recoveryCounts"):
             summary[field] += result[field]
         witnesses.update(result["passingWitnesses"])
     summary["passingWitnesses"] = dict(witnesses)

@@ -5699,6 +5699,18 @@ the [C driver programs](#installed-recovery-controls) as the witnesses
 for the published server controls. Replacing a connection alone does
 not establish that the driver delivered any pool notification.
 
+For the four monitor cases using installed controls, report the
+starting and ending cumulative server entries separately from the
+counts at the published wait and final assertion sites. Retain only
+the counts that the schedule requested. A positive wait can observe
+more than one clear. An exact final count has a separate predicate.
+The [observer](../../../tests/mongodb/contract/pool_observations.py)
+classifies a counter mismatch only after both control replies,
+the event or interval conditions, both acknowledgments and the
+stored documents pass. A counter mismatch still fails the entire
+step. The audit rechecks these counts and rejects a passing record
+for the same failed step.
+
 ### Pinned router faults
 
 The [targeted operation](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/unified-test-format/unified-test-format.md#L2037-L2063)

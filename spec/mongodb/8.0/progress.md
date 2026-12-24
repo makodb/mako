@@ -8917,6 +8917,21 @@ source at the disabled request's final check. The earlier run saw
 the requested secondary. Neither is the required primary. A single
 sample cannot establish the eventual source.
 
+**Monitor counts and event sites** (`e9ea0c1ac88c770c`).
+Preserve separate evidence for server entries and client clears.
+A counter-only mismatch requires all other recovery assertions to
+pass. Report the starting and ending counts, the published wait
+count and the final count only when applicable. Check those values
+in the audit on both the successful and failed paths.
+
+All 2,225 offline tests passed. MongoDB 8.0.38 and the public event
+observer passed 24/24 histories and 195/195 steps in pool-faults,
+37/37 histories and 76/76 steps in pool-events. Server entries
+increased from zero by two for unlimited timeout and command error,
+four for network error and timeout. All three wait counts were one.
+The two final counts were zero and one respectively. Leave the
+earlier failing cleanup observation in its original audit.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

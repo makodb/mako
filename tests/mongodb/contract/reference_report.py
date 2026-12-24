@@ -11,6 +11,7 @@ import contract_export
 import driver_model
 from mongo80 import replica
 from mongo80.client import PublishedCall
+import pool_observations
 import reply_observations
 import run
 import sources
@@ -105,6 +106,11 @@ def server_summary(plans, report, registry):
         require(name in index and index[name].profile == f["profile"] and type(n) is int, "unknown failure location")
         plan = index[name]
         timeout = f["type"] == "sync-source-timeout"
+        mismatch = f["type"] == "pool-counter-mismatch"
+        require(mismatch == ("recoveryCounts" in f), "wrong pool recovery failure type")
+        if mismatch:
+            require(n == 1 and len(plan.steps) == 1, "wrong pool counter position")
+            pool_observations.validate(plan.steps[0], name, f["recoveryCounts"], mismatch=True)
         require(timeout == ("syncSourceWindow" in f), "wrong sync source failure type")
         if timeout:
             window = f["syncSourceWindow"]
@@ -127,7 +133,8 @@ def server_summary(plans, report, registry):
         if f["type"] in ("startup", "shutdown"):
             require(n == 0 and not f["obligations"] and f["command"] is None, "misattributed process failure")
         else:
-            require((timeout or f["type"] in ("violation", "adapter-or-transport")) and 0 <= n <= len(plan.steps),
+            require((timeout or mismatch or f["type"] in ("violation", "adapter-or-transport"))
+                    and 0 <= n <= len(plan.steps),
                     "wrong failure type or position")
             step = plan.steps[max(0, n - 1)]
             require(step.command == f["command"] and list(step.rules) == f["obligations"],
@@ -141,6 +148,8 @@ def server_summary(plans, report, registry):
             details[-1]["elapsedNS"] = f["elapsedNS"]
         if timeout:
             details[-1]["syncSourceWindow"] = f["syncSourceWindow"]
+        if mismatch:
+            details[-1]["recoveryCounts"] = f["recoveryCounts"]
     witnesses = Counter()
     observed = []
     expected = {"publishedExamples": [], "sourceReviews": [], "publishedChecks": []}
@@ -195,6 +204,7 @@ def server_summary(plans, report, registry):
                       "uncheckedAfterFailure": after, "blocked": unstarted},
             "failures": details, "probes": probes, "offlineTests": report["offlineChecks"]["tests"],
             "optionalReplies": reply_observations.summarize(report.get("optionalReplies", []), observed),
+            "recoveryCounts": pool_observations.summarize(report.get("recoveryCounts", []), observed),
             **{k: report[k] for k in expected if report.get(k)}}
 
 
