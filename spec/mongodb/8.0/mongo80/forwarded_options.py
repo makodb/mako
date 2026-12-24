@@ -72,9 +72,9 @@ def runtime(op):
     return History(db, tuple(steps), replica.ROUTER)
 
 
-def settings(op):
+def settings(op, *, db=None):
     require(op in ("find", "aggregate", "distinct"), "read with shard settings")
-    db = "forward_planner_" + op
+    db = db or "forward_planner_" + op
     ns = {"db": db, "coll": COLL}
     hint = {"ns": ns, "allowedIndexes": [{"$natural": 1}]}
     options = {"indexHints": [hint], "queryFramework": "classic", "reject": False,

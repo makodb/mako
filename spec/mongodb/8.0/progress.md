@@ -10936,6 +10936,16 @@ All 2,880 offline tests and 1,612 MongoDB 8.0.38 primary steps in
 five affected suites passed. The six independent migration assertions
 still differ. No step was skipped.
 
+**Unrestricted BSON fields and complete type inventory**
+(`f75b2795cb8548a5`, 11,467 histories, 4,213 rules, 2,154 documents).
+Of 748 input paths, 739 have planned type rejections. Six have a
+positive prediction for every BSON type, two are ignored and one
+has competing declarations. All 2,886 offline tests passed. All
+657 steps in the six-field type suite matched MongoDB 8.0.38.
+The four focused suites combined matched 962 of 963 steps. The
+oplog marker conflict remained and its independent read prediction
+matched. All scheduled steps received verdicts.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

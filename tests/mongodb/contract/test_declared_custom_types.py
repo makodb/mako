@@ -16,7 +16,7 @@ class DeclaredCustomTypes(unittest.TestCase):
         return inputs.domain({"type": name}, value, self.types, {})
 
     def test_citations_start_at_the_matching_any_serializer(self):
-        self.assertEqual(len(inputs.PARSERS), 18)
+        self.assertEqual(len(inputs.PARSERS), 20)
         for name, shape in inputs.PARSERS.items():
             decl = self.types[name]
             with self.subTest(name=name):
@@ -24,7 +24,8 @@ class DeclaredCustomTypes(unittest.TestCase):
                 self.assertTrue(shape.evidence[0].startswith(f"{decl['source']}#L{decl['line']}-L"))
                 self.assertTrue(set(shape.checked).isdisjoint(shape.outside))
                 self.assertEqual(len(set(shape.evidence)), len(shape.evidence))
-                self.assertIs(self.form(name, Undefined()), inputs.Form.CUSTOM)
+                expected = inputs.Form.CHECKED if name in ("IDLAnyType", "Comment") else inputs.Form.CUSTOM
+                self.assertIs(self.form(name, Undefined()), expected)
 
     def test_outer_shapes_do_not_license_unknown_representations(self):
         cases = {
@@ -47,7 +48,7 @@ class DeclaredCustomTypes(unittest.TestCase):
             "ObjectOrUnset": (["unset", {}], [None]),
             "ParsedPrivilegeFormat": (["asUserFragment", True], []),
         }
-        self.assertEqual(cases.keys(), inputs.PARSERS.keys())
+        self.assertEqual(cases.keys(), inputs.PARSERS.keys() - {"IDLAnyType", "Comment"})
         for name, (inside, outside) in cases.items():
             with self.subTest(name=name):
                 for example in inside:
@@ -57,5 +58,5 @@ class DeclaredCustomTypes(unittest.TestCase):
                 for example in outside:
                     self.assertIs(self.form(name, example), inputs.Form.OUTSIDE)
         for name, value in (("ParsedPrivilegeFormat", "not-a-mode"), ("ObjectOrUnset", "reset"),
-                            ("multi_delete_bool", False), ("indexHint", None), ("IDLAnyType", Binary(b"x"))):
+                            ("multi_delete_bool", False), ("indexHint", None)):
             self.assertIs(self.form(name, value), inputs.Form.CUSTOM)

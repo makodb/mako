@@ -15,7 +15,7 @@ class Shape:
     evidence: tuple[str, ...]
 
     def accepts(self, key, value):
-        if key in self.checked:
+        if "any" in self.checked or key in self.checked:
             return True
         if key in self.outside:
             return False
@@ -35,6 +35,19 @@ def shape(checked, outside, *evidence):
 
 
 PARSERS = {
+    "IDLAnyType": shape(
+        "any", "",
+        "release/src/mongo/db/basic_types.idl#L345-L351",
+        "release/src/mongo/idl/idl_test.cpp#L4597-L4628",
+        "release/src/mongo/idl/generic_argument.idl#L126-L130",
+        "release/src/mongo/idl/generic_argument.idl#L178-L183",
+    ),
+    "Comment": shape(
+        "any", "",
+        "release/src/mongo/db/query/query_settings/query_settings.idl#L61-L67",
+        "release/src/mongo/db/query/query_settings/query_settings.idl#L98-L104",
+        "manual/reference/command/setQuerySettings.txt#L238-L247",
+    ),
     "indexHint": shape(
         "object string", "bindata",
         "release/src/mongo/db/query/hint.idl#L36-L44",

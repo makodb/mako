@@ -9779,6 +9779,42 @@ index is absent. Unlisted forms remain custom. An outside value
 paired with a predicted command error is a planned rejection.
 The separate reference audit decides whether the check passed.
 
+#### Fields accepting any BSON value
+
+The release [element type](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/basic_types.idl#L345-L351)
+and the [settings comment](https://www.mongodb.com/docs/v8.0/reference/command/setQuerySettings/)
+permit any BSON type. This property applies to those two named
+serializers. Other parsers declared as `any` have their own rules.
+
+The [type histories](mongo80/declared_any.py) use a literal from
+each of the [21 type tags](https://www.mongodb.com/docs/v8.0/reference/bson-types/).
+The two JavaScript types are data. No command evaluates the values.
+
+* For `find.comment`, compare each sorted batch to the same seeded
+  documents. Finish with an unannotated read.
+* For `setQuerySettings.settings.comment`, install an index hint and
+  a framework along with the comment. Check the exact value and type
+  in the reply and inventory. Check the shape hash, execute a read,
+  remove by representative query and check the empty inventory.
+  Use separate collections for different tags and for the wire and
+  C calls. Check all comments in the C started events as well.
+* On a private replica, repeat the request for replication metadata
+  using each tag for `$replData`. Check the read and the metadata.
+  Only the marker's presence is significant in this prediction.
+* Over an internal connection to the private shard, vary the
+  forwarded `querySettings.comment` on find, aggregate and distinct.
+  Keep the same hint, framework and filter. Check the filtered rows
+  or distinct values, then all original rows through the router.
+
+Each release input domain in `coverage --details` lists a
+`boundary` category. Credit a primary rejection first. For an
+unrestricted field require a positive prediction for each literal
+tag and record the individual positions under `bsonTypeExamples`.
+Separate declarations that explicitly ignore their fields from
+those with a competing prediction. Everything else without a
+primary rejection remains open. Ignoring `$db` in the generic
+parser leaves the wire framing requirement in force.
+
 #### Find documents and scan positions
 
 The release [find declaration](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/query/find_command.idl#L57-L65)

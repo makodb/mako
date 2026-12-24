@@ -118,8 +118,8 @@ def await_data(*, db="shared_term"):
     return History(db, tuple(steps), "replica")
 
 
-def replication(kind):
-    db = "shared_repl_" + kind
+def replication(kind, *, db=None):
+    db = db or "shared_repl_" + kind
     cmd, rows = reading(db)
     time = Contains({"ts": TimeFloor(COMMITTED), "t": TERM})
     common = {"lastOpCommitted": time, "lastCommittedWall": Kind.WALL_TIME, "syncSourceIndex": -1}

@@ -29,7 +29,7 @@ class DeclaredBooleans(unittest.TestCase):
         self.assertEqual(seen, {("aggregate", k) for k in (split.ORIGIN, split.MERGE, split.BROADCAST, split.HYBRID)}
                          | {(op, metrics.FEATURE) for op in ("find", "aggregate", "getMore")})
 
-    def test_release_examples_do_not_expand_the_any_serializer_to_all_types(self):
+    def test_optional_boolean_remains_distinct_from_an_unrestricted_element(self):
         types = {r["symbol"]: r for r in sources.rows("declarations") if "command" not in r}
         self.assertEqual(types["optionalBool"]["bson"], ["any"])
         form = idl_inputs.Form
@@ -38,7 +38,7 @@ class DeclaredBooleans(unittest.TestCase):
             for value in values:
                 result = idl_inputs.domain({"type": "optionalBool"}, value, types, {})
                 self.assertIs(result, kind)
-                self.assertIs(idl_inputs.domain({"type": "IDLAnyType"}, value, types, {}), form.CUSTOM)
+                self.assertIs(idl_inputs.domain({"type": "IDLAnyType"}, value, types, {}), form.CHECKED)
 
     def test_exact_read_fields_and_monitoring(self):
         raw = list(cases.histories(driver=False))

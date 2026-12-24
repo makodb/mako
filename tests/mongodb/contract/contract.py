@@ -76,7 +76,7 @@ from mongo80 import status_options
 from mongo80 import identity_options
 from mongo80 import collection_management, index_conversion
 from mongo80 import restricted_admin
-from mongo80 import forwarded_options
+from mongo80 import declared_any, forwarded_options
 from mongo80 import session_context
 from mongo80 import search_option_pairs, search_service
 from mongo80 import query_telemetry
@@ -212,6 +212,7 @@ OPTION_TYPES = {"read_type_": option_pairs, "write_type_": write_option_pairs,
                 sampling_option_pairs.PREFIX: sampling_option_pairs, account_option_pairs.PREFIX: account_option_pairs,
                 rotation_option_pairs.PREFIX: rotation_option_pairs, dynamic_option_pairs.PREFIX: dynamic_option_pairs,
                 bson_option_values.PREFIX: bson_option_values,
+                declared_any.PREFIX: declared_any,
                 declared_catalog.PREFIX: declared_catalog,
                 declared_changes.PREFIX: declared_changes,
                 declared_identity.PREFIX: declared_identity,
@@ -1800,7 +1801,7 @@ def validate(plans, rules, layer="wire"):
         seen_commands = set()
         drops = 0
         agreements = {}
-        forwarded = plan.name.startswith(("forward_vars_", "forward_planner_"))
+        forwarded = plan.name.startswith(("forward_vars_", "forward_planner_", declared_any.FORWARDED))
         single_primary = plan.name == "wc_primary"
         if single_primary:
             from mongo80.terms import same_pattern
@@ -1808,8 +1809,9 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError("invalid single-shard cardinality schedule")
         if forwarded:
             from mongo80.terms import same_pattern
-            if layer != "wire" or not any(p.name == plan.name and same_pattern(p, plan)
-                                          for p in forwarded_options.histories()):
+            originals = (declared_any.members() if plan.name.startswith(declared_any.FORWARDED)
+                         else forwarded_options.histories())
+            if layer != "wire" or not any(p.name == plan.name and same_pattern(p, plan) for p in originals):
                 raise ValueError("invalid forwarded option schedule")
         for index, step in enumerate(plan.steps):
             if getattr(step, "on_member", False) and plan.profile not in (

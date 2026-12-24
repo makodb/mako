@@ -9,8 +9,8 @@ from collections import defaultdict
 import contract_export
 import matrix
 from mongo80 import fields, legacy_hello, operator_trials, prepared, search_option_pairs, search_service, shard_analysis
-from mongo80 import certificates, dynamic_option_pairs, voters
-from mongo80.terms import Binary, Contains, Number, OneOf, ProcessExit, Step, same_pattern
+from mongo80 import bson_types, certificates, dynamic_option_pairs, voters
+from mongo80.terms import BsonLimit, Code, Contains, Number, OneOf, ProcessExit, Step, same_pattern
 
 
 def same(left, right):
@@ -125,10 +125,12 @@ def positive(row, role, site, request):
     value, = fields.values(request, row["path"])
     # Request values here are literals. Keep widths and Boolean distinct
     # and fail on an unreviewed symbolic input instead of guessing a type.
-    names = {dict: "object", str: "string", list: "array", int: "int32", Binary: "binData"}
-    if type(value) not in names or type(value) is int and not -(1 << 31) <= value < (1 << 31):
+    if ((type(value) not in bson_types.TYPES and type(value) not in (Code, BsonLimit))
+            or type(value) is int and not -(1 << 31) <= value < (1 << 31)):
         raise ValueError("unclassified unrestricted BSON value")
-    record(row.setdefault("bsonTypes", {}), names[type(value)], site)
+    kind = bson_types.name(value)
+    label = {"int": "int32", "long": "int64"}.get(kind, kind)
+    record(row.setdefault("bsonTypes", {}), label, site)
 
 
 def collect(manual, sites, *, audited=True):

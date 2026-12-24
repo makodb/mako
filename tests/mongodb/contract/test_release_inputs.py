@@ -34,7 +34,7 @@ class InputTypes(unittest.TestCase):
         for v in (0, -1, 1.00001, float("nan"), float("inf")):
             self.assertIs(self.form("safeDouble", v, validator={"gt": "0", "lte": "1"}), F.OUTSIDE)
         self.assertIs(self.form("IDLAnyType", 25, ignore=True), F.IGNORED)
-        self.assertIs(self.form("IDLAnyType", 25), F.CUSTOM)
+        self.assertIs(self.form("IDLAnyType", 25), F.CHECKED)
         self.assertIs(self.form("string", "value", validator={"callback": "check"}), F.CUSTOM)
         self.assertIs(self.form("string", 1, validator={"callback": "check"}), F.OUTSIDE)
 
@@ -76,7 +76,16 @@ class InputTypes(unittest.TestCase):
         counts = data["bsonInputs"]
         self.assertEqual(counts["paths"], 688 + 60)
         self.assertEqual(counts["outside"], counts["rejected"] + 2)
-        self.assertGreaterEqual(counts["pathsWithRejection"], 111)
+        self.assertEqual(counts["pathsWithRejection"], 739)
+        self.assertEqual({k: v for k, v in counts.items() if k.startswith("boundary.")},
+                         {"boundary.rejection": 739, "boundary.competing": 1,
+                          "boundary.ignored": 2, "boundary.allTypes": 6})
+        examples = {item["path"]: item["domain"] for item in data["genericInputs"]}
+        self.assertEqual(examples["$db"]["boundary"], "ignored")
+        self.assertEqual(examples["$audit"]["boundary"], "competing")
+        for path in ("comment", "$replData"):
+            self.assertEqual(examples[path]["boundary"], "allTypes")
+            self.assertEqual(len(examples[path]["bsonTypeExamples"]), 21)
         self.assertEqual(counts["alternate"], 2)
         option, = [item for item in data["genericInputs"] if item["path"] == "$queryOptions"]
         site, = option["domain"]["otherDeclaration"]

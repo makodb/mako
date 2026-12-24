@@ -232,6 +232,12 @@ def markdown(report):
            "An expected command error need not have been caused by a particular field. "
            f"See the domain entry for each path in `coverage --details`. Its `customParsers` table gives "
            f"the checked forms and sources for {len(release['customParsers'])} additional BSON serializers.")
+    yield (f"Of the paths without a primary type rejection, {bson.get('boundary.allTypes', 0)} "
+           "accept any BSON type and have a positive prediction for each of the 21 type tags, "
+           f"{bson.get('boundary.ignored', 0)} are ignored by the declaration and "
+           f"{bson.get('boundary.competing', 0)} have a competing declaration. "
+           f"{bson.get('boundary.open', 0)} remain open in this accounting. "
+           "The type audit does not establish the full domain of custom validators.")
     yield ""
     yield (f"The {paths['other']} paths without a successful command envelope have reviewed outcomes. "
            f"Shutdown checks process exit for {limits['clean-exit']} options. The other "

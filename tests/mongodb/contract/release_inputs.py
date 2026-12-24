@@ -2,8 +2,8 @@
 
 from collections import Counter
 
-from mongo80 import idl_inputs as forms, routed_restart
-from mongo80.terms import Bind, fail, same_pattern
+from mongo80 import bson_types, idl_inputs as forms, routed_restart
+from mongo80.terms import Bind, BsonLimit, Code, fail, same_pattern
 import matrix
 
 
@@ -60,12 +60,20 @@ class RequestAudit:
         counts = Counter()
         rejected = []
         disagreements = []
+        any_type = all(not field.get("ignore") and not field.get("validator")
+                       and isinstance(field["type"], str) and field["type"] in forms.PARSERS
+                       and "any" in forms.PARSERS[field["type"]].checked for field in variants)
+        typed = {}
         for step, site in hits:
             scope = self.scopes[site["history"], site["step"]]
             outcome = matrix.outcome(step.expect)
             for index, value in enumerate(occurrences(step.request, path)):
                 result = max(forms.domain(v, value, self.types, scope) for v in variants)
                 counts[result.name.lower()] += 1
+                if (any_type and outcome == "ok" and result is forms.Form.CHECKED
+                        and (type(value) in bson_types.TYPES or type(value) in (Code, BsonLimit))):
+                    name = bson_types.name(value)
+                    typed.setdefault(name, {**site, "command": step.command, "occurrence": index})
                 if result is forms.Form.UNRESOLVED:
                     raise ValueError(f"unresolved release input {step.command}.{path} in {site['history']}")
                 if result is forms.Form.OUTSIDE:
@@ -91,4 +99,18 @@ class RequestAudit:
             result["rejectionSites"] = rejected
         if disagreements:
             result["otherDeclaration"] = disagreements
+        if any_type:
+            result["bsonTypeExamples"] = dict(sorted(typed.items()))
+        if rejected:
+            boundary = "rejection"
+        elif any_type and set(typed) == set(bson_types.CODES.values()):
+            boundary = "allTypes"
+        elif all(field.get("ignore") for field in variants):
+            boundary = "ignored"
+        elif disagreements:
+            boundary = "competing"
+        else:
+            boundary = "open"
+        result["boundary"] = boundary
+        self.totals["boundary." + boundary] += 1
         return result

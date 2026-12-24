@@ -23,6 +23,9 @@ ROLES = ("accepted", "typedOnError", "invalidType", "typePair", "valuePair")
 PAIRS = ("typePair", "valuePair")
 FORWARDED = ("forwardedType", "forwardedPair")
 EXIT = ("cleanExit", "exitPair")
+BSON_TYPES = frozenset(("minKey", "double", "string", "object", "array", "binData", "undefined",
+                        "objectId", "bool", "date", "null", "regex", "dbPointer", "javascript",
+                        "symbol", "javascriptWithScope", "int32", "timestamp", "int64", "decimal", "maxKey"))
 
 
 def refinements(source):
@@ -137,7 +140,7 @@ def totals(rows, status):
 def audit_types(row, names, suites, missed):
     positive = row.get("cleanExit", row.get("accepted"))
     shapes = row.get("bsonTypes", {})
-    require(type(shapes) is dict and set(shapes) <= {"object", "array", "string", "int32", "binData"}
+    require(type(shapes) is dict and set(shapes) <= BSON_TYPES
             and bool(positive) == bool(shapes), "missing or unknown BSON type")
     if not positive:
         return
