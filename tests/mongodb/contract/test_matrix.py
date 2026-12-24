@@ -32,7 +32,7 @@ class MatrixTests(unittest.TestCase):
             self.assertEqual(page.get("passed", {}), row["outcomes"])
             self.assertEqual(page.get("requiredEvents", {}).get("passed", 0), sum(row["events"].values()))
         for family, count, planned in (("releaseInputs", 688, 674), ("releaseReplies", 512, 398),
-                                       ("manualOptions", 461, 444), ("manualResults", 145, 143)):
+                                       ("manualOptions", 461, 456), ("manualResults", 145, 143)):
             totals = result["paths"][family]
             self.assertEqual((totals["total"], totals["passedPositive"]), (count, planned))
         self.assertEqual(result["functions"]["callable"]["uncredited"], [])

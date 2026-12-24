@@ -9,6 +9,25 @@ from mongo80.terms import Long, Unsupported, Violation, check
 
 
 class RangeTests(unittest.TestCase):
+    def test_hashed_bounds_use_a_fixed_median_and_reject_stale_endpoints(self):
+        plans = {h.name: h for h in range_cases.histories()}
+        for label, median in (("zero", 4854801880128277513), ("max", 1143184177162245883)):
+            steps = plans["place_bounds_" + label].steps
+            checks = [s for s in steps if "chunk.partition" in s.rules]
+            splits = [s for s in steps if s.command == "split"]
+            self.assertEqual([s.expect.fields["ok"].value for s in splits], [0, 1, 0])
+            self.assertEqual(splits[0].request, splits[2].request)
+            first, split, rejected, merged = [s.expect.fields["cursor"].fields["firstBatch"] for s in checks]
+            self.assertEqual(first, merged)
+            self.assertEqual(split, rejected)
+            self.assertEqual(len(first), 1)
+            self.assertEqual(len(split), 2)
+            self.assertEqual(split[0]["max"], split[1]["min"])
+            check(split[0]["max"], {"code": Long(median)}, {})
+            for wrong in (median, Long(median + 1)):
+                with self.assertRaises(Violation):
+                    check(split[1]["min"], {"code": wrong}, {})
+
     def test_hashed_clear_requires_bounds_even_without_a_jumbo_chunk(self):
         case = next(h for h in range_cases.histories() if h.name == "place_chunks_hashed")
         step, = (s for s in case.steps if "chunk.clear_hashed" in s.rules)

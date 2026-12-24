@@ -6,6 +6,7 @@ managed control plane or search daemon is assumed to have run.
 
 from dataclasses import dataclass
 
+from . import search_indexes
 from .client import Client
 from .placement import cursor
 from .routing import WIRE
@@ -63,6 +64,29 @@ def create():
     error = {"ok": 0.0, "code": 207, "codeName": "InvalidType", "errmsg": "rejected by test service"}
     failure = Contains({"ok": Number(0), "code": 207, "errmsg": Kind.NONEMPTY}, ("indexesCreated",))
     steps.append(call(db, "error", invalid, failure, management(db, invalid, error)))
+    return History(db, tuple(steps), PROFILE)
+
+
+def definitions():
+    """Check the complete forwarded definition on the same inputs as the unavailable profile."""
+    db = "search_peer_definitions"
+    steps = list(seed(db))
+    first = {"createSearchIndexes": COLL, "indexes": [{"name": "searchIndex01", "definition": TEXT}]}
+    named = {}
+    for cmd in (first, *search_indexes.definitions(COLL)):
+        if "indexes" in cmd:
+            created = []
+            for model in cmd["indexes"]:
+                name = model["name"]
+                named[name] = f"{len(named) + 1:024x}"
+                created.append({"name": name, "id": named[name]})
+            receipt = {"indexesCreated": created}
+            steps.append(call(db, "definitions", cmd, ok(**receipt), management(db, cmd, receipt)))
+        else:
+            index = named[cmd["name"]]
+            for selector in ({"name": cmd["name"]}, {"id": index}):
+                update = {"updateSearchIndex": COLL, **selector, "definition": cmd["definition"]}
+                steps.append(call(db, "definitions", update, ok(), management(db, update, {})))
     return History(db, tuple(steps), PROFILE)
 
 
@@ -275,6 +299,7 @@ def clients():
 
 def histories():
     yield create()
+    yield definitions()
     yield modify()
     yield listings()
     yield errors()

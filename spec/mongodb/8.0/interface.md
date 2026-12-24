@@ -1355,6 +1355,22 @@ interior boundaries. Probe their presence through later merges. A failed
 request must leave data unchanged. The C command path covers successful
 membership changes, exact removal, splitting, merging and final reads.
 
+The [split-by-bounds programs](mongo80/range_cases.py) bind the
+collection UUID independently of chunk queries. The metadata must
+first show a single range with MinKey and MaxKey endpoints. Reject
+a median split on empty input. Insert five equally sized rows.
+Order their [published index keys](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/hasher_test.cpp#L180-L226)
+as signed int64 values. The two examples have respective middle keys
+4854801880128277513 and 1143184177162245883. These constants are known
+before the first request. Verify each value through an aggregation
+as well as checking both chunk boundaries through the catalog.
+
+After a [split](https://www.mongodb.com/docs/v8.0/reference/command/split/)
+by current bounds, require exactly two ordered intervals meeting at
+the specified median. The [original bounds now span two chunks](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/sharding/compound_hashed_shard_key_sharding_cmds.js#L64-L78)
+and must fail to select one. Verify the same two intervals, merge
+them and require the initial range, owner, document count and data.
+
 On a single hashed range check the documented
 [exact bounds](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/sharding/clear_jumbo.js#L84-L107)
 and verify the data and ownership. The
@@ -4423,6 +4439,18 @@ absent field and require a strict comparison for replacement. Ordinary
 numeric and string query ranges retain their type brackets. Range
 predicates with a boundary value as the operand remain outside this
 scalar profile.
+
+### Published index keys
+
+For the manual string and the [pinned BSON vectors](mongo80/hash_values.py)
+the result of [`$toHashedIndexKey`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/toHashedIndexKey/)
+is an exact int64. Preserve each input type, document order and
+binary subtype. The release examples cover equivalent numeric inputs,
+signed extremes, double NaN, dates and timestamps, Boolean values,
+arrays, documents and legacy types. The examples use the default
+index settings. The [programs](mongo80/hashed_cases.py) include
+C cursor batches and a separate relational check for equivalent
+fractional inputs. Other values have no general prediction here.
 
 ### Writing numeric paths
 
@@ -8647,6 +8675,15 @@ paired create and update attempts. Offline, require explicit field
 mappings when dynamic indexing is disabled or omitted. A local
 rejection cannot establish that a definition is accepted on a
 hosted deployment.
+
+On the [private service profile](mongo80/search_service.py), require
+the same definitions to reach the management peer, together with
+the collection UUID, ordered index models and the user's exact
+selector. Retain the returned identifiers for the name and ID update
+examples. Check successful server replies against scripted service
+receipts. A missing field in a forwarded definition fails the check.
+These programs cover request transport and response handling. The
+peer performs no indexing or hosted validation.
 
 The generic C collection command returns false with the reply and server
 error. Aggregation reports the error while iterating the cursor and

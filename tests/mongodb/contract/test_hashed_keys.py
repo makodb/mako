@@ -2,7 +2,7 @@ import unittest
 
 import contract
 import sources
-from mongo80 import expressions, hashed_cases as keys, text_transform
+from mongo80 import expressions, hash_values, hashed_cases as keys, text_transform
 from mongo80.terms import Long, Unsupported, Violation, check
 
 
@@ -10,7 +10,27 @@ class HashedKeyTests(unittest.TestCase):
     def test_each_seed_is_private_to_its_history(self):
         namespaces = [(step.request["$db"], step.request["insert"])
                       for plan in keys.histories() for step in plan.steps if "insert" in step.request]
-        self.assertEqual(len(set(namespaces)), 2)
+        self.assertEqual(len(set(namespaces)), 4)
+        self.assertEqual(len(set(namespaces)), len(namespaces))
+
+    def test_release_keys_are_type_and_order_sensitive(self):
+        for item, key in ((0, 4854801880128277513), (False, 6289544573401934092),
+                          (42.123, -944302157085130861), (Long(42), -944302157085130861),
+                          (float("nan"), 4854801880128277513), ([], 8849948234993459283),
+                          ({"a": "abc", "b": Long(123)}, 4771603801758380216)):
+            value = expressions.value({keys.OP: "$v"}, {"v": item}, set())
+            check(value, Long(key), {})
+            for wrong in (key, float(key), Long(key - 1)):
+                with self.assertRaises(Violation):
+                    check(value, wrong, {})
+        with self.assertRaises(Unsupported):
+            hash_values.key({"b": Long(123), "a": "abc"})
+        raw = {h.name: h for h in keys.histories()}
+        for call in keys.clients():
+            if call.name.startswith("driver-index_vectors_"):
+                plan = raw[call.name.removeprefix("driver-")]
+                expected = plan.steps[1].expect.fields["cursor"].fields["firstBatch"]
+                check(call.steps[1].expect.fields["rows"], expected, {})
 
     def test_exact_published_example_and_bson_width(self):
         example, _ = sources.rows("hashed_keys")

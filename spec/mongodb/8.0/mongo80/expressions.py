@@ -6,7 +6,7 @@ from . import bitwise, numeric, object_expressions as objects, reductions, selec
 from . import calendar, conversions, date_forms, date_math, patterns, text_transform, text_units
 from .paths import extract
 from .predicate import equals
-from . import angles, quantiles
+from . import angles, hash_values, quantiles
 from .query import fields, simple
 from .bson_types import comparison_key
 from .terms import Bag, BsonLimit, Decimal128, Kind, Long, Millis, Regex, require
@@ -102,8 +102,7 @@ def value(expr, row, rules, scope=None):
         from .scripting import function
         return function(arg, evaluate)
     if name == "$toHashedIndexKey":
-        require(evaluate(arg) == "string to hash", "only the published string has a known exact index key")
-        return Long(763543691661428748)
+        return hash_values.key(evaluate(arg))
     if name in angles.OPS:
         return angles.calculate(name, arg, evaluate)
     if (name == "$round" and type(arg) is list and len(arg) == 2 and type(arg[0]) is dict

@@ -1176,6 +1176,9 @@ Use `--suite project-paths` for [nested projection](interface.md#projecting-nest
 including updates, identifier handling, numeric names and path collisions.
 Use `--suite write-paths` for [numeric update paths](interface.md#writing-numeric-paths),
 index errors, post-error validation and ordered write counts.
+Use `--suite hashed-keys` for [published BSON key vectors](interface.md#published-index-keys),
+`--suite ranges` for split and merge boundaries and `--suite search-service`
+for forwarding definitions to a scripted management peer.
 
 For scalar BSON numbers, run the [arithmetic](interface.md#numeric-expressions)
 selection with `--suite numeric` and the [comparison](interface.md#numeric-comparisons)

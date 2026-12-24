@@ -36,6 +36,26 @@ class SearchService(unittest.TestCase):
                 with script.exchange(self.call, self.env):
                     script.respond({**self.doc, **change})
 
+    def test_complete_definitions_forwarded_for_both_identifiers(self):
+        plan = search.definitions()
+        updates = [s for s in plan.steps if s.command == "updateSearchIndex"]
+        self.assertEqual(len(updates), 4)
+        for a, b in zip(updates[::2], updates[1::2], strict=True):
+            self.assertIn("name", a.request)
+            self.assertIn("id", b.request)
+            self.assertEqual(a.request["definition"], b.request["definition"])
+        step = updates[-1]
+        cmd = {k: v for k, v in step.request.items() if k != "$db"}
+        doc = {**self.doc, "$db": plan.name, "userCommand": cmd}
+        expected, reply = step.peer[0]
+        check(expected, doc, self.env)
+        check(step.expect, reply, self.env)
+        for key in ("analyzer", "searchAnalyzer", "mappings", "storedSource", "synonyms", "analyzers"):
+            smaller = dict(cmd["definition"])
+            del smaller[key]
+            with self.assertRaises(Violation):
+                check(expected, {**doc, "userCommand": {**cmd, "definition": smaller}}, self.env)
+
     def test_selector_conflicts_must_be_rejected_locally(self):
         conflict = next(s for s in search.modify().steps if "searchpeer.invalid" in s.rules)
         script = search_target.Script()

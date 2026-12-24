@@ -1,5 +1,6 @@
-"""Published string vector and equivalent numeric index keys."""
+"""Pinned BSON index key vectors and numeric equivalence."""
 
+from . import hash_values
 from .array_cases import project
 from .client import Client
 from .collation_cases import french
@@ -13,7 +14,18 @@ TEXT = "string to hash"
 FRACTIONS = (2.3, 2.2, 2.9)
 
 
+def vectors():
+    for name, examples in (("numbers", hash_values.NUMBERS), ("other", hash_values.OTHER)):
+        yield name, docs(*(v for group, _ in examples for v in group))
+
+
 def histories():
+    for name, values in vectors():
+        m = Model("index_vectors_" + name, "index_vectors_" + name)
+        m.issue({"insert": m.collection, "documents": values})
+        m.issue({"aggregate": m.collection, "pipeline": project(key={OP: "$v"}), "cursor": {}})
+        yield m.finish()
+
     m = Model("index_key_inline", "index_key_inline")
     m.issue({"aggregate": 1, "pipeline": [{"$documents": [{"val": TEXT}]},
              {"$addFields": {"hashedVal": {OP: "$val"}}}], "cursor": {}})
@@ -38,6 +50,12 @@ def histories():
 
 
 def clients():
+    for name, values in vectors():
+        c = Client("index_vectors_" + name)
+        c.insert(values, many=True)
+        c.aggregate(project(key={OP: "$v"}), batchSize=8)
+        yield c.finish()
+
     c = Client("hashed_index")
     c.insert(docs(TEXT, TEXT, TEXT), many=True)
     c.aggregate(project(value={OP: "$v"}), batchSize=2, collation=french())

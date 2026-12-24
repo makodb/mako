@@ -9111,6 +9111,23 @@ keeps optional events, failed comparisons and unchecked steps out of
 confirmed counts. All 39 focused tests passed. A published report
 for the updated harness must still supply the live counts.
 
+**Search definitions, numeric index keys and exact chunk bounds**
+(`addf0bfd8f5595fd`, 6,134 histories, 3,393 rules, 1,972 documents).
+Check typed index keys from published release vectors. Predict two
+different signed medians, the exact catalog intervals, failure on
+empty or stale bounds and the original range after merge. Forward
+the complete manual search definition forms to the management peer
+and check its scripted receipt. Keep hosted index execution separate.
+
+Both seeded manifests matched and all 2,294 offline tests passed.
+MongoDB 8.0.38 passed all 16 hashed-key, 84 search-service, 222
+shard-field and 178 BSON value steps. It passed 312 of 313 range steps.
+Only `place_chunks_hashed` step 8 still accepted find on a hashed
+clearJumboFlag. The planned number of manual option rows supplied in
+a successful command rose from 444 to 456 of 461. The others describe
+two Enterprise audit options and three shutdown options requiring a
+clean process exit.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
