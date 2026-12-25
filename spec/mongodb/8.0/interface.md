@@ -10139,6 +10139,23 @@ ordered read after each refusal. The client supplies the version.
 The input command contains no version options. The raw overlapping
 operation histories separately exercise active migrations.
 
+#### Cancelling a private operation
+
+Use `--suite interrupt` for the [wire schedule](mongo80/interrupt.py)
+and its [C counterpart](mongo80/monitored_interrupt.py). Keep the
+writer on its own connection. On the control client, acquire the lock
+before starting the insert. Retry only a complete empty active-operation
+result with the lock still held, for at most ten seconds. Require one
+active entry matching the tag, namespace and insert, a refusal outside
+admin, and a second view with the same operation number before sending
+the admin cancellation. Both clients must emit the specified events.
+
+The blocked call completes after the admin command. Require interruption
+11601 from the command or the sole write in its reply. Confirm removal
+from the active view, unlock, read only the original row and check the
+original and a fresh row after a subsequent insert. A literal operation
+number or reordered schedule fails validation before either client opens.
+
 #### Stable shared arguments
 
 Use [explicit strict requests](mongo80/api_stable_shared.py) with each

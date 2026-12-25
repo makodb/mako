@@ -28,7 +28,7 @@ from mongo80 import grid_retries, monitored_batches, private_logs, transaction_f
 from mongo80 import heartbeat_modes, heartbeat_outage, ordinary_connection, selection_logs, topology_events, topology_logs
 from mongo80 import pool_settings, socket_timeouts, topology_snapshots
 from mongo80 import cursor_outage_client
-from mongo80 import isolation_client, router_cache
+from mongo80 import isolation_client, monitored_interrupt, router_cache
 from mongo80.terms import FreshPassword, Violation
 from sources import HOME
 
@@ -1081,15 +1081,53 @@ def refresh_cache(call, issue):
         value = issue()
         left = deadline - time.monotonic()
         if left < 0:
-            raise Violation("router cache refresh window elapsed")
+            raise Violation("observation window elapsed")
         try:
-            check(call.previous, value, {}, "previous role")
+            check(call.previous, value, {}, "previous observation")
         except Violation:
             # The ordinary application checker must accept this result.
             return value
         if not left:
-            raise Violation("router cache refresh window elapsed")
+            raise Violation("observation window elapsed")
         time.sleep(min(0.1, left))
+
+
+@contextmanager
+def live_interruption(binary, port, plan):
+    """Use private connections and never take the operation ID from a caller."""
+    from mongo80.terms import check, resolve, same_pattern
+    if not same_pattern(plan, monitored_interrupt.history()):
+        raise ValueError("expected the private C interruption schedule")
+    writer, = (s for s in plan.steps if type(s) is monitored_interrupt.Writer)
+    worker = replace(plan, steps=(writer,))
+    control = replace(plan, steps=tuple(s for s in plan.steps if s is not writer))
+    uri = connection_string(port, plan, None)
+    owned = {}
+
+    def request(index):
+        return bsoncodec.encode(resolve(control.steps[index].request, owned))
+
+    def action(step, issue):
+        return refresh_cache(step, issue) if type(step) is monitored_interrupt.Observe else issue()
+
+    # Close both child processes before joining the worker, including
+    # when identification fails while the write is still blocked.
+    with ThreadPoolExecutor(max_workers=1) as pool, _bound_calls(binary, port, worker, {}) as write, \
+            _live_calls(binary, uri, control, request, action=action) as observe:
+        order = iter(plan.steps)
+        pending = None
+
+        def advance():
+            nonlocal pending
+            step = next(order)
+            if type(step) is monitored_interrupt.Observe:
+                pending = pool.submit(write)
+            result = pending.result() if step is writer else observe()
+            # Check before advancing even when called outside the report runner.
+            check(step.expect, result, owned, "private C schedule")
+            return result
+
+        yield advance
 
 
 @contextmanager
@@ -1204,6 +1242,8 @@ def decode_results(data, count, *, shard_maps=()):
 def project_observations(plan, steps, observations):
     terminal = []
     for step, result in zip(steps, observations, strict=True):
+        if type(step) is monitored_interrupt.Writer:
+            result["outcome"] = {k: result.pop(k) for k in ("success", "reply", "error") if k in result}
         if cursor_outage_client.RESUME in step.rules:
             result["outcome"] = {k: result.pop(k) for k in (
                 "success", "rows", "message", "errorReply", "serverReplies") if k in result}

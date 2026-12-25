@@ -169,7 +169,7 @@ from mongo80 import api_stable_session
 from mongo80 import api_stable_txn
 from mongo80 import api_stable_restrictions
 from mongo80 import api_stable_shared
-from mongo80 import monitored_admin, monitored_replica, monitored_router
+from mongo80 import monitored_admin, monitored_interrupt, monitored_replica, monitored_router
 from mongo80 import applied_defaults, default_admission, default_propagation
 from mongo80.stable import histories as stable_histories
 from mongo80 import capped_option_pairs, catalog_option_pairs, diagnostic_option_pairs
@@ -1824,11 +1824,15 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError("invalid load balanced endpoint history")
         # Only interrupt the write started by this exact private schedule.
         # No literal IDs, early handle references, or arbitrary kill requests.
-        if any(s.command == "killOp" or "interrupt.observe" in s.rules for s in plan.steps):
+        if (plan.name == monitored_interrupt.NAME or any(
+                s.command == "killOp" or "interrupt.observe" in s.rules or monitored_interrupt.RULE in s.rules
+                or isinstance(s, (monitored_interrupt.Observe, monitored_interrupt.Writer)) for s in plan.steps)):
             from mongo80.terms import same_pattern
             owned = (interrupt.interrupted(), operational_options.cancel(), result_cases.queues(),
                      operation_option_pairs.cancel(), bson_option_values.cancel())
-            if layer != "wire" or not any(same_pattern(plan, sample) for sample in owned):
+            if layer == "client":
+                owned = (monitored_interrupt.history(),)
+            if layer not in ("wire", "client") or not any(same_pattern(plan, sample) for sample in owned):
                 raise ValueError("invalid private interruption schedule")
         elif any("quorum.observe" in s.rules or "quorum.change" in s.rules for s in plan.steps):
             from mongo80.terms import same_pattern
@@ -3398,6 +3402,8 @@ def _suites():
     replica_events = monitored_replica.history(driver=True)
     clients.append(replica_events)
     router_events = list(monitored_router.histories())
+    interruption = monitored_interrupt.history()
+    clients.append(interruption)
     clients.extend(router_events)
     hosted_clients = list(stable_client.ordinary(search_indexes.stage_clients()))
     clients.extend(hosted_clients)
@@ -3734,7 +3740,7 @@ def _suites():
             "write-block": blocks + block_clients,
             "locks": barriers + barrier_clients,
             backup_barriers.SUITE: backup_wire + backup_clients,
-            "interrupt": interruptions,
+            "interrupt": [*interruptions, interruption],
             "cache": caches + cache_clients + [cache_reopen],
             "query-settings": [shape_local] + shapes + shape_clients + [shape_restart],
             "sessions": session_wire + session_clients,
