@@ -111,6 +111,7 @@ from mongo80 import find_expressions
 from mongo80 import image_expressions
 from mongo80 import array_images
 from mongo80 import text_images
+from mongo80 import index_metadata
 from mongo80 import find_constraints
 from mongo80 import date_directives, round_boundaries, zone_arguments
 from mongo80 import request_metadata
@@ -307,6 +308,7 @@ AGGREGATE_FAMILIES = {
     "image-expressions": image_expressions,
     "array-images": array_images,
     "text-images": text_images,
+    "index-metadata": index_metadata,
     "calendar-input": calendar_input,
     "zone-arguments": zone_arguments,
     "round-boundaries": round_boundaries,

@@ -10297,6 +10297,22 @@ rows after each change. Require the C command event for every
 modification. The profile excludes other text and index inputs,
 changes to the indexed field, retryable writes and sharded execution.
 
+#### Index key metadata
+
+Use `--suite index-metadata` for the
+[unsharded debugging cases](mongo80/index_metadata.py). Exercise
+inclusion, exclusion, both identifier flags, metadata alone and a
+sorted projection. The compound index hint must return the key in
+the order `a`, `b`. With only the primary index present, the scan
+omits the metadata field entirely. The C event must retain the
+index key order during creation and hinting.
+
+For metadata alone, `find` keeps all original fields and aggregation
+keeps the identifier. With identifier exclusion, `find` keeps both
+ordinary fields and aggregation keeps neither. Check the explicit
+8.0.38 expected documents for each command. Other plans, releases
+and index representations can change this debugging output.
+
 #### Stable shared arguments
 
 Use [explicit strict requests](mongo80/api_stable_shared.py) with each

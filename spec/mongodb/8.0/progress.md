@@ -12155,6 +12155,14 @@ steps and 56 array and 42 computed controls passed. The separate
 text-search selection passed 88/88 release steps. Both independent
 public predictions on the disjunction still differed.
 
+**Index metadata across projection modes**
+(`6b88f247cd69370f`, 14,633 histories, 4,536 rules, 2,204 documents).
+Run six projections on the published three documents in both
+commands, with a compound key and with a scan. Require the returned
+key order, exact ordinary fields and complete omission on a scan.
+All 58 metadata steps passed along with all 40 text and 56 array
+image steps. The offline gate passed all 3,201 tests.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
