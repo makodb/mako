@@ -2,6 +2,7 @@ from collections import Counter
 import unittest
 
 import command_evidence
+import command_report
 import contract
 import deployment_scope
 import input_report
@@ -31,6 +32,17 @@ class MatrixTests(unittest.TestCase):
         for suite, plans in contract.local_cases().items():
             sites.local(suite, plans, [p.name for p in plans])
         result = sites.collect()
+        verified = command_report.reconcile(result, list(sources.rows("commands")), set(sites.programs), set())
+        self.assertTrue(verified["eventExamples"])
+        self.assertEqual(verified["active"], 158)
+        for command, row in verified["commands"].items():
+            if "eventExample" not in row:
+                continue
+            site = row["eventExample"]
+            _, h = sites.programs[site["history"]]
+            step = h.steps[site["step"] - 1]
+            named = step.expect.fields["events"][site["event"] - 1]["name"]
+            self.assertEqual(command, "hello" if named in ("isMaster", "ismaster") else named)
         self.assertEqual(len(result["strictEvidence"]["sites"]), 208)
         self.assertTrue(all(not site["missed"] for site in result["strictEvidence"]["sites"]))
         selections = [{"target": "mongodb", "suite": name, "failures": []} for name in suites]

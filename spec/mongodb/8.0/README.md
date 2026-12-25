@@ -64,6 +64,25 @@ audit file in the two variables below.
 python3 tests/mongodb/contract/strict_report.py --revision "$commit" "$file"
 ```
 
+[Command outcomes](../../../tests/mongodb/contract/command_report.py)
+joins every command page to its scope, raw outcomes and mandatory C
+command events. A passing error check counts as error evidence. A
+passing event can be redacted or belong to a failed server command.
+Clean process exits have a separate column. The report excludes
+optional events and counts a position only if every scheduled copy
+passed. Use the same audit and immutable commit for each query.
+
+```sh
+python3 tests/mongodb/contract/command_report.py --revision "$commit" "$file"
+python3 tests/mongodb/contract/command_report.py --revision "$commit" --command find "$file"
+```
+
+Use `--json` for all positions recorded as examples. For audits
+with event positions, each C example includes the one-based event
+index within its call. On the matching trusted checkout
+`--verify-plans` rebuilds each projection and checks the compiled
+program hashes. The default reads historical files as data.
+
 [Stable request evidence](../../../tests/mongodb/contract/stable_report.py)
 uses a separate positive measure. It joins 232 stable command field
 declarations and 20 shared arguments to explicit strict requests with

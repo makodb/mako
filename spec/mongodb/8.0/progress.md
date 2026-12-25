@@ -11955,6 +11955,15 @@ explanations disagreed with the manual's strict threshold. The
 The view selection again passed 54/60 with all six separate
 predictions matching.
 
+**Command outcomes and monitored events**
+The new command index at `8cfc376e2c` reconciles 57,919 raw
+positions and 32,148 required C events on 161 command pages.
+It distinguishes the 20 active names without a passing C event
+from the three removed commands. New audits include the first
+passing event position. At `0f7094c0dbeb0077` all 3,164 offline
+tests passed. Live checks repeated 106/106 shared arguments,
+310/310 transaction and 115/117 sharded sample steps.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

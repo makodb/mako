@@ -976,6 +976,13 @@ python3 tests/mongodb/contract/assertion_evidence.py --revision 7e5c03f0e6 "$fil
 
 ## Stable declaration acceptance
 
+The [command report](stable-commands.md) accounts for all 161 pages.
+Of the 158 active commands, 154 have passing success and error cases,
+one has clean exit and error cases, and three Enterprise audit
+commands have only errors. There are 138 names with a passing
+mandatory C command event. The frozen audit predates per-event
+position links.
+
 The [combined audit](stable-options.json) covers
 `8cfc376e2c7c54226c05141205fa3cc88fd1fa76`, digest `afd4467aeb48ec8b`.
 MongoDB 8.0.38 and libmongoc 2.6.1 ran 58 selections with 12,965
@@ -1036,7 +1043,7 @@ verified against the frozen executable specification.
 
 ```sh
 file=spec/mongodb/8.0/validation/stable-options.json
-for tool in reference_findings option_report assertion_evidence strict_report stable_report
+for tool in reference_findings option_report assertion_evidence strict_report stable_report command_report
 do
   python3 tests/mongodb/contract/"$tool".py --revision 8cfc376e2c "$file"
 done

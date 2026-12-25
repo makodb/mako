@@ -99,7 +99,8 @@ class Sites:
                 "callable": group(installed, passed | confirmed["local"]),
                 "libbsonTime": group(bson, confirmed["local"])}
 
-    def collect(self):
+    def outcomes(self):
+        """Compile per-command evidence before joining individual fields."""
         commands = {row["command"]: row for row in sources.rows("commands")}
         pages = {name: {"scope": page["deployments"]["scope"]} for name, page in commands.items()}
         requests = defaultdict(list)
@@ -110,7 +111,7 @@ class Sites:
             if "api" in step.request:
                 counts["calls"] += 1
                 passed["calls"] += int(verified)
-                for event in step.expect.fields["events"]:
+                for ordinal, event in enumerate(step.expect.fields["events"], 1):
                     optional = isinstance(event, IfPresent)
                     name = (event.pattern if optional else event)["name"]
                     if step.command == "hello" and name in ("isMaster", "ismaster"):
@@ -120,6 +121,8 @@ class Sites:
                         continue
                     events = pages[name].setdefault("requiredEvents", Counter())
                     events["passed" if verified else "uncredited"] += 1
+                    if verified:
+                        pages[name].setdefault("eventExample", {**site, "event": ordinal})
                     counts["requiredEvents"] += 1
                     passed["requiredEvents"] += int(verified)
                 continue
@@ -147,13 +150,17 @@ class Sites:
             for role in ("ok", "error", "exit"):
                 group[role + "Pages"] = sum(role in pages[name].get(label, {}) for name in active)
             group["bothPages"] = sum({"ok", "error"} <= pages[name].get(label, {}).keys() for name in active)
+        return pages, counts, passed, requests, sites, len(active)
+
+    def collect(self):
+        pages, counts, passed, requests, sites, active = self.outcomes()
         plans = [p for _, p in self.programs.values()]
         bindings, conditions, options = paths(plans, pages, requests, sites)
         rows = sources.rows("declarations")
         excluded = strict_fields.validate(self.programs, rows, self.missed)
         stable = stable_fields.collect(self.programs, rows, self.missed)
         limits = stable_restrictions.validate(self.programs, rows, stable["sites"], self.missed)
-        return {"suites": self.suites, "programs": len(plans), "active": len(active),
+        return {"suites": self.suites, "programs": len(plans), "active": active, "eventExamples": True,
                 "extraCopies": self.copies.total() - len(plans),
                 "planned": counts, "passed": passed, "paths": bindings, "commands": pages,
                 "replyConditions": conditions, "optionEvidence": options,
