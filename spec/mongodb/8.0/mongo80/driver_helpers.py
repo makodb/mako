@@ -325,5 +325,6 @@ def unified():
 
 
 def histories():
+    from . import selection_prose
     return [*unified(), pool_retry(True), pool_retry(False), queued_read(True), queued_read(False),
-            callback(True), callback(False)]
+            callback(True), callback(False), selection_prose.program()]

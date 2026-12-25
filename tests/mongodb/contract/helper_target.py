@@ -407,6 +407,9 @@ def observe(port, plan, rust=None, legacy=None):
         req = step.request
         if plan.suite == plain.SUITE:
             return plain_validation(port, req)
+        if plan.suite == contract.selection_prose.SUITE:
+            import selection_target
+            return selection_target.observe(ports, req)
         if routed:
             return interrupted(ports, req)
         if step.rules[0] in (driver_helpers.DOWNLOAD, driver_helpers.DISABLED):

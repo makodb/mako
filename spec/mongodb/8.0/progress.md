@@ -13378,6 +13378,14 @@ Each invalid input produced the prescribed diagnostic with no
 connection. Separate controls accepted the ordinary options and
 completed a credential-free ping. No Mako run.
 
+**Router selection under load**
+(`5aad1623f073e93f`, 19,399 histories, 4,872 rules, 2,394 documents).
+All 3,497 offline tests and 23 two-router steps passed. After ten
+connections on each router were ready, the delayed router received
+14 of 100 finds. Its delay counter increased by fourteen. With the
+control removed the split was 489 and 511. Both PLAIN option tests
+passed again. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

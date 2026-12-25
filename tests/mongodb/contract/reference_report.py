@@ -20,6 +20,7 @@ import pool_observations
 import reply_observations
 import transaction_observations
 import rule_evidence
+import selection_target
 import run
 import sources
 import targets
@@ -395,6 +396,7 @@ def server_summary(plans, report, registry, sites=None, credits=None):
             "failures": details, "probes": probes, "offlineTests": report["offlineChecks"]["tests"],
             "optionalReplies": reply_observations.summarize(report.get("optionalReplies", []), observed),
             "transactionOutcomes": transaction_observations.summarize(report.get("transactionOutcomes", []), observed),
+            "routerSelections": selection_target.summarize(report.get("routerSelections", []), observed),
             "awaitData": await_window(report.get("awaitData", []), observed),
             "partitions": partition_window(report.get("partitions", []), observed),
             "compactionAttempts": compaction_attempts(report.get("compactionAttempts", []), observed),

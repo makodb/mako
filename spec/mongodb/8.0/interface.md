@@ -6134,6 +6134,23 @@ without the NUL must construct successfully. A separate client pings
 the private MongoDB deployment without credentials. This measures
 driver validation only and does not exercise LDAP authentication.
 
+### Selection between two routers
+
+Run `run mongodb --offline --suite router-selection` in the reference
+container. The [selection test](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-selection/server-selection-tests.md#prose-test)
+uses two private mongos processes and one client with a 30 second
+latency window. The [program](mongo80/selection_prose.py) installs
+the app-specific delay on the first router only. Pool events must
+show ten ready connections on each before ten workers start together.
+
+Count exactly one find start per call. With the 500 ms delay, the
+first router must receive fewer than 25 of 100 operations and its
+delay counter must confirm the measured requests. Remove the delay
+before another 1,000 operations. Each router must now receive
+400 to 600. Record both distributions and the initial pool sizes in
+`routerSelections`. The test checks this sample against the published
+bounds. It cannot establish long-run selection probabilities.
+
 ### Initial DNS discovery
 
 Run `driver-model --offline --suite dns-seeds` and the separate

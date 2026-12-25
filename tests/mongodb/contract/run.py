@@ -79,7 +79,7 @@ def selected(suite, case):
     for model in (server_faults, server_routers):
         if (any(p.profile == model.PROFILE for p in plans)
                 and (suite in (model.SUITE, server_discovery.SUITE, pool_faults.SUITE, driver_helpers.SUITE,
-                               "retry-cmap", "transaction-pool")
+                               "retry-cmap", "transaction-pool", contract.selection_prose.SUITE)
                      or any(type(p) is server_faults.Native for p in plans))
                 and not any(p.name == model.INIT for p in plans)):
             plans = [model.bootstrap(), *plans]
@@ -768,7 +768,11 @@ def execute(target, plans, deployment, report, adapter):
                 index = 1
                 port = deployment.router_ports if plan.profile == server_routers.PROFILE else deployment.port
                 tools = adapter if isinstance(adapter, Adapters) else Adapters(adapter)
-                check(step.expect, helper_target.observe(port, plan, tools.rust, tools.legacy), env, "helper")
+                actual = helper_target.observe(port, plan, tools.rust, tools.legacy)
+                check(step.expect, actual, env, "helper")
+                if plan.suite == contract.selection_prose.SUITE:
+                    import selection_target
+                    report["routerSelections"].append(selection_target.measurement(plan, actual))
                 passed.update(step.rules)
                 report["passedSteps"] += 1
             elif type(plan) is pool_events.Program and plan.profile in replica.PROXIED:
@@ -1565,7 +1569,7 @@ def empty_counts():
             "failures": [], "sourceReviews": [], "blocked": [], "responseStreams": [],
             "interruptedCommits": [], "publishedExamples": [], "historyTimes": [], "optionalReplies": [],
             "recoveryCounts": [], "awaitData": [], "partitions": [], "compactionAttempts": [],
-            "transactionOutcomes": []}
+            "transactionOutcomes": [], "routerSelections": []}
 
 
 def private_replacement(plan):
@@ -1674,7 +1678,7 @@ def evaluate_groups(target, binary, groups, adapter):
     for result in results:
         for field in ("passedHistories", "passedSteps", "failures", "sourceReviews", "blocked", "responseStreams",
                       "interruptedCommits", "publishedExamples", "optionalReplies", "recoveryCounts", "awaitData",
-                      "partitions", "compactionAttempts", "transactionOutcomes"):
+                      "partitions", "compactionAttempts", "transactionOutcomes", "routerSelections"):
             summary[field] += result[field]
         witnesses.update(result["passingWitnesses"])
     summary["passingWitnesses"] = dict(witnesses)

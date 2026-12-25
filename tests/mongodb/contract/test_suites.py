@@ -122,6 +122,7 @@ class SuiteTests(unittest.TestCase):
                             "handshake-helpers": helpers,
                             "metadata-updates": helpers,
                             "plain-validation": helpers,
+                            "router-selection": helpers,
                             "retry-cmap": helpers,
                             "insert-faults": native,
                             "crud-prose-faults": native,
