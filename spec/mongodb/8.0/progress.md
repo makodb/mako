@@ -12676,6 +12676,15 @@ server's post-batch token at the end. Include a later filtered
 write. All 3,310 offline tests, 36 position steps and 1,768
 stream steps passed. No Mako run.
 
+**Token and operation-time opening positions**
+(`63a2dcaa519fba82`, 16,466 histories, 4,673 rules, 2,209 documents).
+Bind a live change's token and operation time, close the
+cursor and start a new watch with a nonempty first batch.
+Check the cached token before iteration and after each event.
+Verify the time includes the prior change and each token skips
+it. All 3,312 offline tests, 102 position steps and 1,834 stream
+steps passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -16,7 +16,7 @@ from urllib.parse import quote
 import bsoncodec
 import build_driver
 import vault_build
-from mongo80 import key_vault, maintenance, oidc, queryable
+from mongo80 import key_vault, maintenance, oidc, queryable, stream_initial
 import client_frames
 import loss
 import monitor_relay
@@ -1013,6 +1013,10 @@ def live_watch_constraint(binary, port, plan, bindings):
     """Delay each C call until the preceding reply has passed and bound its handles."""
     from mongo80 import operator_trials, stable_client, stream_constraints
     from mongo80.terms import same_pattern
+    if plan.name.startswith(stream_initial.PREFIX):
+        if not stream_initial.registered(plan):
+            raise ValueError("unregistered initial change stream batch")
+        return _bound_calls(binary, port, plan, bindings)
     watches = (operator_trials.monitored(p) for p in stream_constraints.cases(driver=True))
     if not any(same_pattern(plan, p) for p in stable_client.ordinary(watches)):
         raise ValueError("a registered change stream constraint is required")

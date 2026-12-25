@@ -767,6 +767,7 @@ def execute(target, plans, deployment, report, adapter):
                                                   or plan.name.startswith(driver.IDENTITY_PREFIX)
                                                   or plan.name.startswith(driver.SESSION_PREFIX)
                                                   or plan.name.startswith(driver.BOUND_CURSORS)
+                                                  or plan.name.startswith(driver.stream_initial.PREFIX)
                                                   or plan.name.startswith("driver-constraint_pipeline_changeStream")):
                 native = adapter.driver if isinstance(adapter, Adapters) else adapter
                 search = plan.profile == search_service.PROFILE

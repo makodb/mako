@@ -3725,6 +3725,18 @@ The final two documents come from the buffer with no additional
 command. Verify the cursor close and all writes, including the
 filtered row. Use `--suite stream-positions` for these checks.
 
+[Case 14](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/change-streams/tests/README.md#L212-L226)
+requires a nonempty first batch, which excludes the sharded profile.
+On a replica, retain the token and timestamp of one insert, close
+the stream, and commit two further inserts. The [new watch](mongo80/stream_initial.py)
+must initially report the original token with `resumeAfter` or
+`startAfter`. With `startAtOperationTime` it must initially
+report null. The time is inclusive, so require the original
+event and its clock again before both new changes. A token
+instead starts after the original event. In each case consume
+the whole first batch without starting a continuation and finish
+at the corresponding post-batch token.
+
 The [change log](mongo80/streams.py) on one voting member records each
 committed data change. It excludes rejected inserts and unmatched deletes.
 Open a collection stream with [the first pipeline stage](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/changeStream/)
