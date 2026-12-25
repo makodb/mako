@@ -8,7 +8,7 @@ import threading
 import bsoncodec
 import loss
 import monitor_relay
-from mongo80 import pool_events, pool_supplement
+from mongo80 import pool_events, pool_prose, pool_supplement
 from mongo80.terms import Violation
 import wire
 
@@ -127,7 +127,8 @@ class Connection(socketserver.BaseRequestHandler):
 @contextmanager
 def relay(port, plan):
     if (type(port) is not int or not 0 < port < 65536 or type(plan) is not pool_events.Program
-            or plan not in pool_events.histories() + pool_supplement.recoveries() + [pool_supplement.retries()]):
+            or plan not in pool_events.histories() + pool_supplement.recoveries()
+            + [pool_supplement.retries(), pool_prose.setup_error()]):
         raise ValueError("expected a reviewed pool schedule and a private port")
     schedule = Schedule(plan)
     with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Connection) as server:

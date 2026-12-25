@@ -11,7 +11,7 @@ import pool_relay
 import pool_target
 import run
 import sources
-from mongo80 import pool_events as model, pool_faults, pool_logs, pool_recovery, server_faults, server_routers
+from mongo80 import pool_events as model, pool_faults, pool_logs, pool_prose, pool_recovery, server_faults, server_routers
 from mongo80.terms import Long, Unsupported, Violation, check
 import wire
 
@@ -215,7 +215,9 @@ class PoolObserverTests(unittest.TestCase):
         self.assertEqual({r["history"] for r in rows}, {p.name for p in model.histories()})
         extras = {row["poolObserver"]["history"] for row in sources.rows("unified") if "poolObserver" in row}
         installed = pool_recovery.installed() + pool_logs.installed()
-        self.assertEqual({r["history"] for r in rows} | extras, names | {p.name for p in installed})
+        prose = {p.name for p in pool_prose.histories()}
+        self.assertTrue(prose.isdisjoint(extras))
+        self.assertEqual({r["history"] for r in rows} | extras | prose, names | {p.name for p in installed})
         self.assertTrue(all("runnerSkipLine" in row for row in rows))
         registry = contract.rulebook()
         for plan in plans:

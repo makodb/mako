@@ -9252,6 +9252,25 @@ connection, command and retry events. Disable the point and read
 the stored documents independently. The three cases exercise a
 non-retried read, a retried read and a retried update.
 
+### Application pool settings and checkout failures
+
+Use the pinned PyMongo observer in `--suite pool-events` for all five
+[pool prose tests](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/connection-monitoring-and-pooling/tests/README.md#prose-tests).
+The C release lacks this public event subscription interface.
+Set non-default minimum and maximum sizes, idle time, maximum
+concurrent connections and wait queue timeout. Repeat with the same
+values encoded in a URI. Check the client properties and one creation
+event for each private replica member, allowing arbitrary discovery
+order. Check the checkout and return of the same connection during
+ping, before any work from client shutdown.
+
+For a standalone, forward the polling monitor's first greeting and
+close one connection during the application handshake. No ping may
+reach MongoDB. Require the connection error from the call and exactly
+one failed checkout notification with reason `connectionError`.
+The [programs](mongo80/pool_prose.py) exercise the driver specification
+through public events. This gives no libmongoc event coverage.
+
 ### Pool clear counts during recovery
 
 The [supplemental schedules](mongo80/pool_recovery.py) attach the

@@ -13227,6 +13227,14 @@ each of the 113 published error-command prefixes. Account for the
 114 unknown-command controls separately. All 3,437 offline tests,
 3,176 log-limit and 145 prior command-log steps passed. No Mako run.
 
+**Public pool options and setup errors**
+(`2bac573a15c37379`, 18,884 histories, 4,823 rules, 2,327 documents).
+Cover all five CMAP prose checks with PyMongo. Verify client and
+pool settings on all three voting members by URI and arguments,
+plus the connectionError event on a failed application handshake.
+All 3,439 offline tests, 79 pool and 3,176 log-limit steps passed.
+Keep C event support separate. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
