@@ -457,6 +457,7 @@ def find_and_modify(data, request, rules, reject=None, default=None):
             if after:
                 value = post
     if "fields" in request:
-        projected = projection.apply([value] if value is not None else [], request["fields"], selector, rules, mode)
+        projected = projection.apply([value] if value is not None else [], request["fields"], selector, rules,
+                                     mode, scope=scope)
         value = projected[0] if projected else None
     return ok(value=value, lastErrorObject=Contains(status))

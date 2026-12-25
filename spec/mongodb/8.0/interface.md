@@ -10201,6 +10201,22 @@ array becomes null. An expression returning `$$REMOVE` omits the
 field. Change both constants for the next cursor. On the C path
 check every find and getMore event and all rows in order.
 
+#### Computed images from findAndModify
+
+Use `--suite computed-images` for the [wire and C schedules](mongo80/computed_images.py).
+Reject a conflict between an included parent path and a computed
+child before changing the row. For updates and replacements, check
+the old and new image choices. For deletion, project the removed
+row and require a null result on a second attempt. A successful
+upsert with no prior image also returns null by default. Distinguish
+it by the inserted identifier, count and stored row.
+
+Use a different command variable on every call. Evaluate the final
+update pipeline against the source, then the projection against
+the updated row with the same binding. Verify the full collection
+after each step. The C collection helper must supply the expected
+fields and command variables in the monitored operation.
+
 #### Stable shared arguments
 
 Use [explicit strict requests](mongo80/api_stable_shared.py) with each

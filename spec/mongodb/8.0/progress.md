@@ -12072,6 +12072,17 @@ new constants. Check every batch or mandatory getMore event and
 the original documents. MongoDB passed 25/25 computed projection,
 32/32 remainder and 193/193 path steps after 3,184 offline tests.
 
+**Computed findAndModify images**
+(`f95c5e18e4e27cc9`, 13,152 histories, 4,520 rules, 2,200 documents).
+Use the command bindings in projection and pipeline evaluation.
+Check a conflicting path before any change, updates, replacements,
+removal, no match and both upsert image choices. Each operation
+is followed by a read of all stored rows. The server returned
+a null image for both an unmatched deletion and a default upsert,
+with the different required status and stored state.
+All 3,186 offline tests passed. MongoDB passed 42/42 modification,
+25/25 computed find, 32/32 remainder and 193/193 path steps.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
