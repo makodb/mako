@@ -946,6 +946,17 @@ class IndexSpecs:
 
 
 @dataclass(frozen=True)
+class LocalSample:
+    """One shard's winning plan, including the local sample document source."""
+    namespace: str
+    random_cursor: bool
+
+    def __post_init__(self):
+        require(type(self.namespace) is str and "." in self.namespace and type(self.random_cursor) is bool,
+                "sampling plan on a shard namespace")
+
+
+@dataclass(frozen=True)
 class ViewScan:
     """A sampling pipeline on a view with a single collection source."""
     namespace: str
@@ -1147,6 +1158,30 @@ def _match(pattern, value, env, path):
         if type(token) is not dict:
             raise Violation(f"{path} missing recovery document")
         return _match(pattern.nonempty if token else pattern.empty, value, dict(env), path)
+    if type(pattern) is LocalSample:
+        _match(SampleExecution(pattern.namespace, pattern.random_cursor), value, env, path)
+        winner = value[0]["$cursor"]["queryPlanner"]["winningPlan"]
+        pending = [winner.get("queryPlan", winner)]
+        names = set()
+        while pending:
+            node = pending.pop()
+            if (type(node) is not dict or type(node.get("stage")) is not str or not node["stage"]
+                    or "inputStage" in node and "inputStages" in node):
+                raise Violation(f"{path} ambiguous shard winning plan")
+            names.add(node["stage"])
+            if "inputStage" in node:
+                pending.append(node["inputStage"])
+            if "inputStages" in node:
+                if type(node["inputStages"]) is not list or not node["inputStages"]:
+                    raise Violation(f"{path} missing shard input stages")
+                pending.extend(node["inputStages"])
+        random = {"QUEUED_DATA", "MULTI_ITERATOR"}
+        if pattern.random_cursor:
+            if not random <= names or "COLLSCAN" in names:
+                raise Violation(f"{path} expected local queued data and multi-iterator")
+        elif "COLLSCAN" not in names or random & names:
+            raise Violation(f"{path} expected a local scan")
+        return
     if type(pattern) is ViewScan:
         _match(SampleExecution(pattern.namespace, False), value, env, path)
         plan = value[0]["$cursor"]["queryPlanner"]["winningPlan"]

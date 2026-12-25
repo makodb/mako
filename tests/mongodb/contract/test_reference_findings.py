@@ -179,6 +179,13 @@ class Findings(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "compaction attempt"):
                 findings.position(selection, {**failure, **edits}, rules)
 
+    def test_lookup_commit_counters_are_separate_from_recovery(self):
+        rules = {"enlist.counters": {}, "route.recovered_count": {}, "wire.frame": {}}
+        for key, expected in (("enlist.counters", "Lookup participant counters"),
+                              ("route.recovered_count", "Router recovery counters")):
+            self.assertEqual(findings.classify("transactions-lookup_writer", ["wire.frame", key], rules),
+                             (expected, [key]))
+
     def test_force_topics_require_the_registered_history_and_related_rules(self):
         for name, (title, fields) in findings.FORCE_TOPICS.items():
             for field in fields.split():

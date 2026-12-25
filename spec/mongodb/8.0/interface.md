@@ -8008,6 +8008,18 @@ documents are unchanged. The C path independently checks the routed
 commands, cursors and sorted readback. These checks leave migration
 and orphan filtering during the draw open.
 
+In the same selection run five additional draws of 1, 9, 10, 15
+and 21 and explain each immediately. Apply the strict threshold
+to each local population of 200 before the merge. The 15-row case
+distinguishes that reading from a threshold on 400. Check the
+two [winning plans](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/noPassthrough/optimize_sharded_sample_with_orphaned_docs.js#L41-L66)
+by shard name. Require both `QUEUED_DATA` and `MULTI_ITERATOR`
+for the optimized case, or `COLLSCAN` for the scan, along with
+the corresponding document source. Follow only winning input
+stages. A plan difference cannot change the subsequent draws.
+Keep the [release example](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/noPassthrough/optimize_sharded_sample_with_orphaned_docs.js#L136-L147)
+distinct from this layout, which has no orphans.
+
 #### Sampling from a view
 
 Use `--suite sample-views` for [three definitions](mongo80/sample_views.py)

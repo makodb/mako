@@ -11907,6 +11907,17 @@ as did both draws and the data readback in every history. The
 separate 68/70 plan and 341/342 sampling results repeated the
 threshold and fractional-size differences.
 
+**Sampling plans on each owner**
+(`9998285406b2c770`, 13,119 histories, 4,499 rules, 2,198 documents).
+Before the separate lookup counter index change, all 3,157 offline
+checks passed. The shard selection passed 107/117 steps. All ten
+explanations failed the document-stage shape check. This leaves
+local plan selection unresolved. Every merged draw and readback
+passed. The view controls passed 54/60, with all six separate
+predictions matching. Percentile controls passed 296/296.
+After classifying lookup participant counters separately, 21
+focused report and shard tests passed.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

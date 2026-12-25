@@ -7,7 +7,7 @@ from .client import Call, Client, simple_commands
 from .model import Model
 from .operator_trials import failure, server_failure, simple_command
 from .sampling_cases import draw
-from .terms import Contains, History, Long, Sample, Step, ok, require
+from .terms import Contains, History, LocalSample, Long, Sample, Step, ok, require
 
 
 SUITE = "shard-samples"
@@ -23,6 +23,20 @@ def draws():
     for op in ("$lt", "$gte"):
         yield [{"$match": {"_id": {op: 0}}}, draw(7)], 3
     yield [draw(19), draw(7)], 3
+
+
+def local_plans(db, collection):
+    ns = db + "." + collection
+    rows = layout.sample("overlap")
+    for size in (1, 9, 10, 15, 21):
+        command = {"aggregate": collection, "pipeline": [draw(size)], "cursor": {}}
+        cursor = Contains({"ns": ns, "id": Long(0), "firstBatch": Sample(rows, size)})
+        yield Step((*routing.WIRE, RULE), {**command, "$db": db}, ok(cursor=cursor))
+        # Each shard draws the requested number locally before the merge.
+        local = LocalSample(ns, 20 * size < 200)
+        shards = {owner: Contains({"stages": local}) for owner in (routing.SHARD, owners.SHARD)}
+        request = {"explain": command, "verbosity": "queryPlanner", "$db": db}
+        yield Step((*routing.WIRE, "sample.local_plan"), request, ok(shards=shards))
 
 
 def member_samples(m, chunks):
@@ -48,6 +62,7 @@ def history():
     layout.issue(m, "rank.scatter", {"insert": m.collection, "documents": layout.sample("overlap")})
     layout.resident(m, chunks)
     member_samples(m, chunks)
+    m.steps.extend(local_plans(m.database, m.collection))
     for stages, size in draws():
         command = {"aggregate": m.collection, "pipeline": stages, "cursor": {"batchSize": size}}
         more = layout.issue(m, RULE, command)
@@ -72,5 +87,9 @@ def client():
     expect = server_failure(denied.expect, started)
     c.calls.append(Call(("client.monitor", "client.sample_invalid"), "aggregate", request, expect))
     c.find({}, sort={"_id": 1}, batchSize=401)
-    calls.extend(owners.in_database(c.calls, db, CLIENT))
+    first, *remaining = owners.in_database(c.calls, db, CLIENT)
+    calls.append(first)
+    checks = local_plans(db, c.collection)
+    calls.extend(simple_commands("local_plans", "client.sample_local_plan", checks).steps)
+    calls.extend(remaining)
     return replace(c.finish(), profile=replica.SHARDS, steps=tuple(calls))

@@ -4,6 +4,7 @@ from dataclasses import replace
 import unittest
 
 import contract
+import run
 from mongo80 import owners, replica, shard_samples as sm, stable_client
 from mongo80.terms import Sample, SamplePage, Violation, check
 
@@ -28,7 +29,7 @@ class RoutedDraws(unittest.TestCase):
     def test_router_pages_and_c_cursor_have_the_same_population(self):
         groups = []
         for step in sm.history().steps:
-            if sm.RULE not in step.rules:
+            if sm.RULE not in step.rules or "batchSize" not in step.request.get("cursor", step.request):
                 continue
             start = step.command == "aggregate"
             if start:
@@ -54,6 +55,45 @@ class RoutedDraws(unittest.TestCase):
         self.assertEqual(observed, [(400, 7), (400, 205), (400, 400), (200, 7), (200, 7), (400, 7)])
         self.assertTrue(all(r["_id"] < 0 for r in groups[3][0].members.population))
         self.assertTrue(all(r["_id"] >= 0 for r in groups[4][0].members.population))
+
+    def test_two_local_plans_follow_each_merged_draw(self):
+        for h in (sm.history(), next(stable_client.ordinary([sm.client()]))):
+            sizes = []
+            for i, step in enumerate(h.steps, 1):
+                if step.command != "explain":
+                    continue
+                draw = h.steps[i-2]
+                body = draw.request.get("command", draw.request)
+                self.assertEqual({k: v for k, v in body.items() if k != "$db"},
+                                 step.request.get("command", step.request)["explain"])
+                sizes.append(body["pipeline"][0]["$sample"]["size"])
+                reply = step.expect.fields.get("reply", step.expect)
+                self.assertEqual(set(reply.fields["shards"]), {"config", "east"})
+                for source in reply.fields["shards"].values():
+                    self.assertEqual(source.fields["stages"].random_cursor, sizes[-1] < 10)
+                self.assertTrue(run.independent_tail(h, i))
+                self.assertFalse(run.independent_tail(h, i-1))
+                self.assertFalse(run.independent_tail(replace(h, steps=h.steps[:-1]), i))
+            self.assertEqual(sizes, [1, 9, 10, 15, 21])
+
+    def test_only_winning_local_stages_count(self):
+        plans = list(sm.local_plans("db", "items"))
+        optimized, scan = plans[1].expect, plans[-1].expect
+        queue, iterator = {"stage": "QUEUED_DATA"}, {"stage": "MULTI_ITERATOR"}
+        winner = {"stage": "OR", "inputStages": [queue, iterator]}
+
+        def shard(plan, stage="$sampleFromRandomCursor"):
+            planner = {"namespace": "db.items", "winningPlan": plan, "rejectedPlans": [winner]}
+            return {"stages": [{"$cursor": {"queryPlanner": planner}}, {stage: {"size": 1}}]}
+
+        success = {"ok": 1.0, "shards": {"east": shard(winner), "config": shard({"queryPlan": winner})}}
+        check(optimized, success, {})
+        ordinary = shard({"stage": "COLLSCAN"}, "$sample")
+        check(scan, {"ok": 1.0, "shards": {"config": ordinary, "east": ordinary}}, {})
+        for extra in ({}, {"east": shard(queue)}, {"east": shard(iterator)}, {"east": ordinary},
+                      {"east": shard({**queue, "filter": iterator})}, {"east": shard(winner), "spare": {}}):
+            with self.assertRaises(Violation):
+                check(optimized, {"ok": 1.0, "shards": {"config": shard(winner), **extra}}, {})
 
     def test_require_rejection_and_both_owner_postconditions(self):
         h = sm.history()
