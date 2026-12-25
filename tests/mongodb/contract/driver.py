@@ -597,6 +597,8 @@ def inputs(plan):
 
 
 def command_timeout(plan):
+    if any("client.bulk_duplicates" in s.rules or "client.fault_bulk_duplicates" in s.rules for s in plan.steps):
+        return 120  # Up to 100001 individually decoded duplicate key errors.
     if type(plan) is cursor_outage_client.Iteration:
         return 120
     if type(plan) is primary_change.Election:

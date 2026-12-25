@@ -14829,6 +14829,24 @@ Require both batches to run, a merged int64 count and a stored count of
 code and message. Exclude any top-level or individual error. Both
 histories run with retryable writes off.
 
+For the [duplicate index schedules](mongo80/bulk_duplicates.py),
+check each operation and each error key without expanding 100,001
+copies in the exported contract. In [prose case 6](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/tests/README.md#L181-L234)
+one row already has the requested key. Ordered execution reports
+only index zero and sends no later batch. Unordered execution reports
+every index from zero to 100,000, including the last single-operation
+batch. Require code 11000, a details document and a string message
+for each item. Allow shortened diagnostics on a large result and
+require at least one nonempty message. Accept an intervening getMore
+for the first error cursor. Check both modes leave just the seed.
+
+[Case 20](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/tests/README.md#L801-L857)
+starts empty. Execute the first 100,000 inserts unordered, then
+fail the last command. Require exactly one success and 99,999
+distinct duplicate errors in the first command's index range.
+Do not prescribe which insert wins. Check both the top-level error
+and the merged result before counting the stored key.
+
 #### Client bulk handle lifetime
 
 The [handle model](mongo80/bulk_handles.py) expands a bulk into

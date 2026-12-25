@@ -469,6 +469,27 @@ class DistributedBytes:
 
 
 @dataclass(frozen=True)
+class DuplicateInserts:
+    """One sequence inserting identical explicitly identified documents."""
+    count: int
+
+    def __post_init__(self):
+        require(type(self.count) is int and 1 <= self.count <= 100_000, "bounded duplicate inserts")
+
+
+@dataclass(frozen=True)
+class DuplicateErrors:
+    """The write error keys cover all models except the allowed successful one."""
+    attempted: int
+    successes: int
+
+    def __post_init__(self):
+        require(type(self.attempted) is int and 1 <= self.attempted <= 100_001
+                and type(self.successes) is int and 0 <= self.successes <= 1
+                and self.successes < self.attempted, "duplicate error index domain")
+
+
+@dataclass(frozen=True)
 class BulkGenerated:
     """One homogeneous insert sequence with client-generated keys."""
     count: int
@@ -1478,6 +1499,33 @@ def _match(pattern, value, env, path):
         _match(pattern.previous.kind, value, env, path)
         if value == resolve(pattern.previous, env):
             raise Violation(f"{path} reused {pattern.previous.name}")
+        return
+    if type(pattern) is DuplicateInserts:
+        if type(value) is not list or len(value) != pattern.count:
+            raise Violation(f"{path} expected {pattern.count} duplicate inserts")
+        for i, op in enumerate(value):
+            if (type(op) is not dict or tuple(op) != ("insert", "document")
+                    or type(op["insert"]) is not int or op["insert"] != 0
+                    or type(op["document"]) is not dict or tuple(op["document"]) != ("_id",)
+                    or type(op["document"]["_id"]) is not int or op["document"]["_id"] != 1):
+                raise Violation(f"{path}[{i}] incorrect duplicate insert")
+        return
+    if type(pattern) is DuplicateErrors:
+        expected = pattern.attempted - pattern.successes
+        if type(value) is not dict or len(value) != expected:
+            raise Violation(f"{path} expected {expected} indexed write errors")
+        for key, error in value.items():
+            # The BSON reader rejects duplicate names. A canonical decimal
+            # key in range and the exact cardinality define the whole set.
+            if (type(key) is not str or not 1 <= len(key) <= 6 or not key.isascii() or not key.isdecimal()
+                    or key != str(int(key)) or int(key) >= pattern.attempted):
+                raise Violation(f"{path} unexpected bulk error key")
+            if (type(error) is not dict or set(error) != {"code", "details", "message"}
+                    or type(error["code"]) is not int or error["code"] != 11000
+                    or type(error["details"]) is not dict or type(error["message"]) is not str):
+                raise Violation(f"{path}[{key}] invalid duplicate key error")
+        if not any(error["message"] for error in value.values()):
+            raise Violation(f"{path} expected at least one duplicate key diagnostic")
         return
     if type(pattern) is BulkGenerated:
         if type(value) is not list or len(value) != pattern.count:

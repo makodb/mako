@@ -12480,6 +12480,14 @@ Check both monitored commands, merged results, and independently
 count 100,000 or 100,001 matching documents. All 3,269 tests,
 40 bulk fault and 6 count steps passed. No Mako run.
 
+**Item errors before and across the split**
+(`a4a0cce8876fef40`, 16,236 histories, 4,615 rules, 2,209 documents).
+Cover CRUD prose cases 6 and 20. Check original item indexes for
+100,001 attempted duplicates with both ordering modes. In an empty
+collection retain the single success and 99,999 write errors when
+the second command fails. Verify counts independently. All 3,272
+offline tests, 14 count and 45 bulk fault steps passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

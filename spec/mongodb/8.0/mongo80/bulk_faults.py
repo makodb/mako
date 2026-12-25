@@ -136,6 +136,8 @@ def partial(concern):
 
 
 def histories():
+    from . import bulk_duplicates
     yield from opening_errors()
     yield partial(False)
+    yield bulk_duplicates.control()
     yield partial(True)

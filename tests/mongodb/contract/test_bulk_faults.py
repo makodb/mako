@@ -62,7 +62,7 @@ class BulkFaults(unittest.TestCase):
     def test_one_activation_and_cleanup_and_no_unregistered_program(self):
         for plan in b.histories():
             start, stop = [s for s in plan.steps if server_faults.CONTROL in s.rules]
-            mode = {18: {"skip": 1}, 21: {"times": 2}}.get(plan.index, {"times": 1})
+            mode = {18: {"skip": 1}, 20: {"skip": 1}, 21: {"times": 2}}.get(plan.index, {"times": 1})
             self.assertEqual(start.request["command"]["mode"], mode)
             self.assertEqual(stop.request["command"], server_faults.disable(start.request["command"]))
             with self.assertRaisesRegex(ValueError, "unreviewed server fault"):

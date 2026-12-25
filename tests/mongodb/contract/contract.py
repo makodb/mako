@@ -205,7 +205,7 @@ from mongo80 import capped, configured, database_hash, diagnostics, explain, log
 from mongo80 import backup_barriers, command_directory
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
 from mongo80 import bulk as bulk_model, bulk_client, bulk_failures, bulk_handles, collection_bulk
-from mongo80 import bulk_counts, bulk_faults, bulk_pages, bulk_sizes, bulk_split_errors, bulk_upserts
+from mongo80 import bulk_counts, bulk_duplicates, bulk_faults, bulk_pages, bulk_sizes, bulk_split_errors, bulk_upserts
 from mongo80 import collated_projections, collated_sets, collation_cases, merge_cases, output, output_client
 from mongo80 import catalog_client, catalog_options, crud_cases, facet_cases, index_cases as index_conditions
 from mongo80 import array_cases, bucket_cases, join_cases, numeric_cases, object_cases, view_cases, window_cases
@@ -605,7 +605,9 @@ def driver_events(plan, step, seen, drops):
                           or plan.profile != "replica" and not (seed or lag))):
         raise ValueError(f"{plan.name} incomplete logical clock observations")
     optional = [i for i, event in enumerate(events) if type(event) is IfPresent]
-    if optional != ([1] if resume or watch_resume.REOPEN in step.rules else
+    duplicate_page = (bulk_duplicates.RULE in step.rules and step.request.get("ordered") is False
+                      and bulk_duplicates.registered(plan))
+    if optional != ([1] if resume or watch_resume.REOPEN in step.rules or duplicate_page else
                     [2] if "client.read_more_loss" in step.rules else []):
         raise ValueError(f"{plan.name} invalid optional command event")
     names = [(e.pattern if type(e) is IfPresent else e)["name"] for e in events]
@@ -1161,9 +1163,10 @@ def validate(plans, rules, layer="wire"):
             if not same_pattern(plan, constraint_plans(layer).get(plan.name)):
                 raise ValueError(f"invalid operator constraint history {plan.name}")
         discovery = layer == "client" and discovery_program(plan)
-        if layer == "client" and (plan.name.startswith(bulk_counts.PREFIX) or any(
-                "repeatModel" in s.request or "observeOperation" in s.request or bulk_counts.SPLIT in s.rules
-                for s in plan.steps)) and not bulk_counts.registered(plan):
+        if layer == "client" and (plan.name.startswith((bulk_counts.PREFIX, bulk_duplicates.PREFIX)) or any(
+                "repeatModel" in s.request or "observeOperation" in s.request
+                or bulk_counts.SPLIT in s.rules or bulk_duplicates.RULE in s.rules
+                for s in plan.steps)) and not (bulk_counts.registered(plan) or bulk_duplicates.registered(plan)):
             raise ValueError(f"invalid repeated client bulk in {plan.name}")
         if layer == "client" and (type(plan) in (cursor_outage_client.Program, cursor_outage_client.Iteration)
                                   or plan.name.startswith("driver-cursor_outage_")
@@ -3380,6 +3383,7 @@ def _suites():
     size_calls.extend(stable_client.ordinary(bulk_split_errors.clients()))
     clients.extend(size_calls)
     count_calls = list(stable_client.ordinary(bulk_counts.clients()))
+    count_calls.extend(stable_client.ordinary(bulk_duplicates.clients()))
     clients.extend(count_calls)
     page_calls = list(stable_client.ordinary(bulk_pages.clients()))
     clients.extend(page_calls)
