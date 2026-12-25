@@ -403,6 +403,12 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
         independent = getattr(cases, "independent", None)
         return (index > 1 and (independent is None or independent(plan, index))
                 and any(p.name == plan.name and same_pattern(p, plan) for p in candidates))
+    if plan.name.startswith(("transactions-plan_sample_", "driver-plan_sample_")):
+        from mongo80 import sample_plans
+        plans = (stable_client.ordinary(sample_plans.clients()) if type(plan) is ClientHistory
+                 else sample_plans.histories())
+        return (index == 2 and step.command == "explain"
+                and any(same_pattern(p, plan) for p in plans if p.name == plan.name))
     if plan.name in ("aggregate-auto_array_order", "driver-auto_array_order"):
         from mongo80 import bucket_cases
         original = bucket_cases.array_comparison(driver=type(plan) is ClientHistory)

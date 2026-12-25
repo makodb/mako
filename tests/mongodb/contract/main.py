@@ -133,6 +133,7 @@ def command_line():
                                           "redistribution", "reshard-control", "reshard-clock", "unsharding",
                                           "reshard-decisions",
                                           "routing-admin",
+                                          "sample-plans",
                                           "transactions", "commit-programs", "transaction-writes", "transaction-faults",
                                           "callbacks", "retry", "snapshot", "concern-errors", "write-retries",
                                           "backpressure", "transaction-overload",

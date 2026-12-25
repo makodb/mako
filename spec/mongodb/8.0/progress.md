@@ -11881,6 +11881,16 @@ size still disagrees with the integer requirement. The separate
 minimum-one rule disagrees with the release zero example. No unchecked
 steps. No Mako validation.
 
+**Sampling plans and repeated draws**
+(`40c3ad966d73353f`, 13,111 histories, 4,487 rules, 2,195 documents).
+All 3,149 offline checks passed after placing the transactional cases
+after replica-set startup. MongoDB passed 68/70 sample plan checks.
+Both 50-of-1,000 explanations disagreed with the strict manual boundary.
+The transactional and C draws and the final data checks still passed.
+Sampling passed 341/342 including both 100-draw series and their
+independent coverage checks. The fractional size disagreement remains.
+All 97 index option controls passed.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

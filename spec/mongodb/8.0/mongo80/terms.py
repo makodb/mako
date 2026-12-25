@@ -946,6 +946,17 @@ class IndexSpecs:
 
 
 @dataclass(frozen=True)
+class SampleExecution:
+    """One sampling document source in the unsharded winning pipeline."""
+    namespace: str
+    random_cursor: bool
+
+    def __post_init__(self):
+        require(type(self.namespace) is str and "." in self.namespace and type(self.random_cursor) is bool,
+                "sampling plan on a single namespace")
+
+
+@dataclass(frozen=True)
 class WindowExecution:
     """Follow executed stages only. Rejected plans and user documents are not evidence."""
     returned: int
@@ -1003,6 +1014,31 @@ class Sample:
                 and len({row["_id"] for row in rows}) == len(rows), "distinct small-population IDs")
         require(self.count is None or type(self.count) is int and 0 <= self.count <= len(rows),
                 "sample size within population")
+
+
+@dataclass(frozen=True)
+class SampleTrial:
+    """One of one hundred small draws, then a separate full draw."""
+    ordinal: int
+    POPULATION = 1000
+    DRAWS = 100
+    SIZE = 10
+    MINIMUM = 250
+
+    def __post_init__(self):
+        require(type(self.ordinal) is int and 1 <= self.ordinal <= self.DRAWS + 1, "sample trial number")
+
+    @staticmethod
+    def member(i):
+        return {"_id": i, "paddingStr": "abcdefghijklmnopqrstuvwxyz"}
+
+    @property
+    def final(self):
+        return self.ordinal == self.DRAWS + 1
+
+    @property
+    def count(self):
+        return self.POPULATION if self.final else self.SIZE
 
 
 @dataclass(frozen=True)
@@ -1102,6 +1138,23 @@ def _match(pattern, value, env, path):
         if type(token) is not dict:
             raise Violation(f"{path} missing recovery document")
         return _match(pattern.nonempty if token else pattern.empty, value, dict(env), path)
+    if type(pattern) is SampleExecution:
+        if (type(value) is not list or len(value) < 2 or not all(type(s) is dict and s for s in value)
+                or next(iter(value[0])) != "$cursor"):
+            raise Violation(f"{path} missing unsharded cursor stages")
+        root = Contains({"stage": Kind.NONEMPTY})
+        winning = OneOf((Contains(root.fields, ("queryPlan",)), Contains({"queryPlan": root})))
+        planner = Contains({"namespace": pattern.namespace, "winningPlan": winning})
+        _match(Contains({"$cursor": Contains({"queryPlanner": planner})}), value[0], env, path + "[0]")
+        wanted = "$sampleFromRandomCursor" if pattern.random_cursor else "$sample"
+        actual = [next(iter(stage)) for stage in value]
+        for name, stage in zip(actual, value, strict=True):
+            if ([k for k in stage if k.startswith("$")] != [name] or type(stage[name]) is not dict):
+                raise Violation(f"{path} ambiguous pipeline stage")
+        if (actual.count("$cursor") != 1 or
+                [name for name in actual if name in ("$sampleFromRandomCursor", "$sample")] != [wanted]):
+            raise Violation(f"{path} expected one {wanted} stage")
+        return
     if type(pattern) is WindowExecution:
         _match(Contains({"stage": Kind.NONEMPTY, "nReturned": Number(pattern.returned, True)}), value, env, path)
         current = value
@@ -1615,6 +1668,26 @@ def _match(pattern, value, env, path):
             _match({**original, pattern.field: carried}, actual, env, f"{path}[{index}]")
         if source:
             raise Violation(f"{path} missing {len(source)} original fill rows")
+        return
+    elif type(pattern) is SampleTrial and type(value) is list:
+        marker = ("sample", "release-trials")
+        ordinal, seen = env.get(marker, (0, ()))
+        if ordinal + 1 != pattern.ordinal or len(value) != pattern.count:
+            raise Violation(f"{path} wrong draw number or sample size")
+        current = set()
+        for i, row in enumerate(value):
+            key = row.get("_id") if type(row) is dict else None
+            if type(key) is not int or not 0 <= key < pattern.POPULATION or key in current:
+                raise Violation(f"{path}[{i}] repeated or unknown sample ID")
+            _match(pattern.member(key), row, env, f"{path}[{i}]")
+            current.add(key)
+        if pattern.final:
+            # The final census must never provide the missing reach.
+            if len(seen) < pattern.MINIMUM:
+                raise Violation(f"{path} reached {len(seen)} distinct IDs across {ordinal} small draws")
+        else:
+            seen = tuple(sorted(current.union(seen)))
+        env[marker] = (pattern.ordinal, seen)
         return
     elif type(pattern) in (Sample, SamplePage) and type(value) is list:
         page = type(pattern) is SamplePage

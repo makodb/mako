@@ -148,7 +148,7 @@ from mongo80 import reduction_cases, series_cases, text_cases, text_transform_ca
 from mongo80 import hashed_cases
 from mongo80 import fusion_cases
 from mongo80 import angle_cases
-from mongo80 import sampling_cases
+from mongo80 import sample_plans, sampling_cases
 from mongo80 import redaction_cases
 from mongo80.client import ComparedCall, PublishedCall, histories as client_histories
 from mongo80.catalog_cases import histories as catalog_histories
@@ -1110,7 +1110,8 @@ def validate(plans, rules, layer="wire"):
         if not plan.steps or plan.name in names:
             raise ValueError(f"duplicate or empty history {plan.name}")
         names.add(plan.name)
-        if any("sample.page" in s.rules or "client.sample_batches" in s.rules for s in plan.steps):
+        if (plan.name.removeprefix("driver-") == "sample_repeat_series" or
+                any("sample.page" in s.rules or "client.sample_batches" in s.rules for s in plan.steps)):
             from mongo80.terms import same_pattern
             if paged_samples is None:
                 samples = (stable_client.ordinary(sampling_cases.clients()) if layer == "client"
@@ -2489,6 +2490,8 @@ def _suites():
     events.extend(cross_db)
     rs = [replica.bootstrap(), *(p for p in session_wire if p.profile == "replica"),
           *txn, *retry_wire, *snapshot_wire, *causal_wire, *events]
+    sample_transactions = list(sample_plans.histories())
+    rs.extend(sample_transactions)
     quorum_wire = list(index_quorum.histories())
     rs.extend(quorum_wire)
     output_levels = list(merge_cases.concern_histories())
@@ -3397,6 +3400,8 @@ def _suites():
         focused[key].extend(monitored)
     bit_clients = list(stable_client.ordinary(bit_cases.clients()))
     clients.extend(bit_clients)
+    sample_clients = list(stable_client.ordinary(sample_plans.clients()))
+    clients.extend(sample_clients)
     window_clients = list(stable_client.ordinary(window_cases.clients()))
     clients.extend(window_clients)
     constraint_clients = list(stable_client.ordinary(operator_trials.clients()))
@@ -3708,6 +3713,7 @@ def _suites():
             client_lifetime.SUITE: direct_clients,
             client_errors.SUITE: error_clients,
             "transactions": txn + txn_clients + commit_examples + txn_write_examples + txn_fault_cases,
+            "sample-plans": sample_transactions + sample_clients,
             "transaction-faults": txn_fault_cases,
             "transaction-catalog": catalog_wire + catalog_transactions,
             "concern-errors": [map_reduce.increment(), *concern_failures],

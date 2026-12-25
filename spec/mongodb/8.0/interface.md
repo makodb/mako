@@ -7954,7 +7954,39 @@ cursor. Recheck all original documents on both paths.
 
 Interior sample rates have variable cardinality and require a single
 batch here. A correct draw alone establishes neither distribution
-quality nor cursor selection. Sharded sampling remains open.
+quality nor cursor selection.
+
+Use `--suite sample-plans` for the [separate plan checks](mongo80/sample_plans.py)
+on a private unsharded collection with the default cutoff. Let `D`
+be the number of stored documents. Predict a random cursor when
+`$sample` is first, `D > 100` and `20 × N < D`. Require
+`$sampleFromRandomCursor` then and `$sample` otherwise. Inspect the
+namespace, winning plan and [document sources](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/libs/analyze_plan.js#L732-L764)
+in the actual pipeline. Ignore stage names in command echoes, rejected
+plans and user data. The [positive](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/noPassthrough/sample_pushdown_transaction.js#L19-L47)
+and [negative](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/noPassthrough/sample_pushdown_with_set_cluster_param.js#L10-L40)
+release examples use 30 and 60 of 1,000 documents respectively. Also
+check 50, reverse the two stages, and compare 100 with 101 inputs.
+The final filter must accept every possible member of the draw.
+
+Use an independent explanation before the transactional aggregate on
+a replica set. Check the selection, abort, then read every original
+row. On the standalone use the C database command for the plan and
+drain a collection cursor with the same stages. A plan discrepancy
+does not supply any value for these later calls. Sharded sampling
+and custom cutoffs remain open.
+
+The [repeated draws](mongo80/sample_series.py) in `--suite sampling`
+check the [release regression](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/aggregation/bugs/server21632.js#L50-L94)
+on the private default WiredTiger collection. Use 1,000 distinct
+int32 IDs and the same padding on every row. Request ten documents
+100 times. Each call must return ten distinct originals. Accumulate
+the unique IDs across calls as private predicate state. At the next
+call, check that the earlier draws have reached at least 250 IDs.
+This is a probabilistic test. It gives no uniformity guarantee.
+The final draw must return all 1,000 rows once. No ID from this
+last draw contributes to the 250. Use separate series for raw
+commands and C cursors. Never compare their random selections.
 
 ### Reciprocal rank fusion
 

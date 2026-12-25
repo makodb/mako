@@ -66,6 +66,9 @@ def interleaved():
 
 
 def histories():
+    from . import sample_series
+
+    yield sample_series.history()
     yield interleaved()
     for case in batches():
         yield paged(*case)
@@ -84,6 +87,9 @@ def histories():
 
 
 def clients():
+    from . import sample_series
+
+    yield sample_series.client()
     for name, rows, stages, size in batches():
         cursor = Client(name)
         cursor.insert(rows, many=True)

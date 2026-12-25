@@ -8,7 +8,7 @@ from . import collated_values, fusion, project_paths
 from .expressions import MISSING, bindings, path, selector
 from .query import fields, nat, order, simple
 from .reshape import transform
-from .terms import Bag, CarryRows, Long, require
+from .terms import Bag, CarryRows, Long, require, same_pattern
 
 
 def options(opts):
@@ -128,6 +128,15 @@ def pipeline(rows, stages, rules, let=None, mode=None, *, scope=None, ordered=Fa
                     or name == "$project" and text_transform.literal_projection(arg),
                     "collated pipeline profile")
         if name == "$sample" or name == "$match" and type(arg) is dict and "$sampleRate" in arg:
+            if (name == "$sample" and position + 2 == len(stages)
+                    and same_pattern(stages[-1], {"$match": {"a": {"$gte": 0}}})):
+                # The post-draw filter in the published cursor plan tests
+                # must accept every eligible input, independently of the draw.
+                sample = sampling.choose(name, arg, rows, rules)
+                match = collation.matcher(stages[-1]["$match"], rules, mode)
+                require(all(match(row) for row in sample.population), "identity match on sampled rows")
+                rules.update(("stage.match", "sample.retained"))
+                return sample
             require(position + 1 == len(stages) or name == "$sample" and
                     all(type(s) is dict and set(s) == {"$sample"} for s in stages[position + 1:]),
                     "sample draws must be terminal")
