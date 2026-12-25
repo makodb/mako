@@ -11848,6 +11848,27 @@ contexts separately from libmongoc methods and database commands.
 Keep the original automatic encryption and AWS case gated. This
 control covers local command classification only.
 
+#### Data key provider selection
+
+The [provider contexts](mongo80/key_contexts.py) check the initial
+library state from all nine external createDataKey configurations.
+Keep the published provider names, region, location, master field
+sets and delegated setting. Substitute synthetic key identifiers,
+provider settings and credential labels. Configure only one provider
+at a time. The first operation must request KMS, with one pending
+context, the selected provider name and length, expected endpoint
+and a positive response byte count. Change only the requested
+provider between default and named forms. Require the missing
+provider error naming the unconfigured form.
+
+The libmongocrypt 1.21.3 public header lists four base names for
+the provider getter. The release passes the full identifier to the
+context. Check both requirements independently on the four named
+cases. Use `--suite queryable`. The adapter never reads the KMS
+message, opens a connection, feeds a response, returns a data key
+or writes to the vault in these histories. Keep every original
+successful provider operation and insertion assertion gated.
+
 #### Plain commands on encrypted fields
 
 Use a separate client without query analysis or decryption to

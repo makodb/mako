@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `118a99f9ffedf73c`. Regenerate with `coverage --matrix`.
+Snapshot `5ae191d57fc1a0ce`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -98,7 +98,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Sampled-que
 | oidc-local-peer | 9 | 0 | 0 | 0 | 0 | 0 | 80 | 0 | 60 | 9 | 0 |
 | preset-router | 2 | 0 | 50 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | private-shutdown | 7 | 1 | 22 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| queryable-encryption | 276 | 0 | 4 | 0 | 0 | 0 | 6542 | 3 | 214 | 2288 | 0 |
+| queryable-encryption | 285 | 0 | 4 | 0 | 0 | 0 | 6542 | 21 | 214 | 2288 | 0 |
 | rank-fusion | 67 | 0 | 183 | 0 | 0 | 0 | 146 | 0 | 0 | 150 | 0 |
 | replica | 1884 | 8 | 9359 | 0 | 0 | 9 | 6804 | 0 | 765 | 4879 | 20 |
 | replicated-record-ids | 2 | 0 | 27 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
@@ -171,6 +171,7 @@ Of 117 original questions, 117 have [recorded decisions](reviews.json) and 0 rem
 - `client.id_restriction` has 2 independent public checks alongside `client.id_dotted`. The server field-name assertions and the driver's insertOne example both admit the literal dotted identifier. The general restrictions still predict an item error. Score both the failure and empty collection predictions independently. Check the direct, nested and non-identifier dollar cases separately.
 - `client.input_year_equivalent` has 3 independent public checks alongside `client.input_year_controls`. Check the corresponding server interpretation through the monitored C aggregate. Require identical request events, controls and row order on the two readings.
 - `client.input_zone_equivalent` has 9 independent public checks alongside `client.input_zone_controls`. Check the corresponding server interpretation through the monitored C aggregate. Require identical request events, controls and row order on the two readings.
+- `client.key_context_base` has 4 independent public checks alongside `client.key_context`. The public libmongocrypt header lists the four base names for the KMS provider getter. The linked release returns the provider identifier including its configured name. Check both readings on the same pending context for each named provider, before any network request.
 - `client.manual_leading` has 8 independent public checks alongside `client.round_leading`. The monitored cursor checks the two rounding interpretations on the same reply. The full event sequence and both numerical controls must pass under either interpretation.
 - `client.manual_width` has 2 independent public checks alongside `client.round_width`. The monitored cursor checks the two rounding interpretations on the same reply. The full event sequence and both numerical controls must pass under either interpretation.
 - `client.map_finalizer` has 1 independent public check alongside `client.map_null`. On the same simple C call check both the declared nullable finalizer and the failure implied by a strict reading of the manual. Require the original BSON null in the event.
@@ -791,7 +792,7 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 | versioned_api | 145 | 145 | 0 | 0 | 0 | 0 |
 | Total | 8705 | 6303 | 0 | 0 | 2400 | 2 |
 
-The [conditional contracts](inventory/conditional.jsonl) cover the remaining 375 conditional cases and 1,616 gated assertion sites. 293 cases link to 137 distinct local histories for separate checks. 39 server controls cover 61 operations in 48 other cases. The original prerequisites stay in effect. A successful control leaves the published case gated.
+The [conditional contracts](inventory/conditional.jsonl) cover the remaining 375 conditional cases and 1,616 gated assertion sites. 302 cases link to 146 distinct local histories for separate checks. 39 server controls cover 61 operations in 48 other cases. The original prerequisites stay in effect. A successful control leaves the published case gated.
 
 ## C driver entry points
 

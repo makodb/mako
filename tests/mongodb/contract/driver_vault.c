@@ -405,36 +405,87 @@ static void pool_operation(mongoc_client_t *client, void *monitor, const bson_t 
     if (!ok) BSON_APPEND_INT32(out, "error", (int32_t)error.code);
 }
 
+static void append_context_error(mongocrypt_ctx_t *ctx, bson_t *out) {
+    bson_t error;
+    mongocrypt_status_t *status = mongocrypt_status_new();
+    if (!status || mongocrypt_ctx_status(ctx, status)) exit(2);
+    BSON_APPEND_DOCUMENT_BEGIN(out, "error", &error);
+    BSON_APPEND_INT32(&error, "type", mongocrypt_status_type(status));
+    BSON_APPEND_UTF8(&error, "message", mongocrypt_status_message(status, NULL));
+    bson_append_document_end(out, &error);
+    mongocrypt_status_destroy(status);
+}
+
+static mongocrypt_binary_t *context_input(const bson_t *doc) {
+    mongocrypt_binary_t *input = mongocrypt_binary_new_from_data((uint8_t *)bson_get_data(doc), doc->len);
+    if (!input) exit(2);
+    return input;
+}
+
+/* Observe only the pending provider. Never obtain its message or service a KMS context. */
+static void classify_provider(const bson_t *req, bson_t *out) {
+    bson_t providers, master;
+    mongocrypt_t *crypt = mongocrypt_new();
+    mongocrypt_binary_t *configuration, *input;
+    mongocrypt_ctx_t *ctx;
+    bool ok;
+
+    subdoc(req, "providers", &providers);
+    subdoc(req, "master", &master);
+    configuration = context_input(&providers);
+    input = context_input(&master);
+    if (!crypt || !mongocrypt_setopt_kms_providers(crypt, configuration) || !mongocrypt_init(crypt)) exit(2);
+    ctx = mongocrypt_ctx_new(crypt);
+    if (!ctx || !mongocrypt_ctx_setopt_key_encryption_key(ctx, input)) exit(2);
+    ok = mongocrypt_ctx_datakey_init(ctx);
+    BSON_APPEND_BOOL(out, "success", ok);
+    BSON_APPEND_INT32(out, "state", mongocrypt_ctx_state(ctx));
+    if (!ok) {
+        append_context_error(ctx, out);
+    } else if (mongocrypt_ctx_state(ctx) == MONGOCRYPT_CTX_NEED_KMS) {
+        mongocrypt_kms_ctx_t *pending = mongocrypt_ctx_next_kms_ctx(ctx);
+        if (pending) {
+            const char *endpoint = NULL;
+            uint32_t length = 0;
+            const char *name = mongocrypt_kms_ctx_get_kms_provider(pending, &length);
+            if (name) BSON_APPEND_UTF8(out, "provider", name);
+            BSON_APPEND_INT32(out, "providerLength", (int32_t)length);
+            if (mongocrypt_kms_ctx_endpoint(pending, &endpoint) && endpoint) BSON_APPEND_UTF8(out, "endpoint", endpoint);
+            BSON_APPEND_INT64(out, "needed", mongocrypt_kms_ctx_bytes_needed(pending));
+            BSON_APPEND_BOOL(out, "more", mongocrypt_ctx_next_kms_ctx(ctx) != NULL);
+        }
+    }
+    mongocrypt_ctx_destroy(ctx);
+    mongocrypt_binary_destroy(input);
+    mongocrypt_binary_destroy(configuration);
+    mongocrypt_destroy(crypt);
+    bson_destroy(&master);
+    bson_destroy(&providers);
+}
+
 /* No client handle and no state-machine loop. Never dispatch the input,
  * obtain collection metadata, issue a key request or connect to an analyzer. */
 static void classify_command(const bson_t *req, bson_t *out) {
-    bson_t command, result, error;
+    bson_t command, result;
     uint8_t key[96] = {0};
     mongocrypt_t *crypt = mongocrypt_new();
     mongocrypt_binary_t *local = mongocrypt_binary_new_from_data(key, sizeof key);
     mongocrypt_binary_t *input, *output;
     mongocrypt_ctx_t *ctx;
-    mongocrypt_status_t *status;
     bool ok;
 
     subdoc(req, "contextInput", &command);
     if (strcmp(text(req, "database"), "default") || !crypt || !local ||
         !mongocrypt_setopt_kms_provider_local(crypt, local) || !mongocrypt_init(crypt)) exit(2);
     BSON_APPEND_BOOL(out, "shared", mongocrypt_crypt_shared_lib_version(crypt) != 0);
-    input = mongocrypt_binary_new_from_data((uint8_t *)bson_get_data(&command), command.len);
+    input = context_input(&command);
     ctx = mongocrypt_ctx_new(crypt);
     if (!input || !ctx) exit(2);
     ok = mongocrypt_ctx_encrypt_init(ctx, text(req, "database"), -1, input);
     BSON_APPEND_BOOL(out, "success", ok);
     BSON_APPEND_INT32(out, "state", mongocrypt_ctx_state(ctx));
     if (!ok) {
-        status = mongocrypt_status_new();
-        if (!status || mongocrypt_ctx_status(ctx, status)) exit(2);
-        BSON_APPEND_DOCUMENT_BEGIN(out, "error", &error);
-        BSON_APPEND_INT32(&error, "type", mongocrypt_status_type(status));
-        BSON_APPEND_UTF8(&error, "message", mongocrypt_status_message(status, NULL));
-        bson_append_document_end(out, &error);
-        mongocrypt_status_destroy(status);
+        append_context_error(ctx, out);
     } else if (mongocrypt_ctx_state(ctx) == MONGOCRYPT_CTX_READY) {
         output = mongocrypt_binary_new();
         if (!output) exit(2);
@@ -723,6 +774,11 @@ static bool create_encrypted(mongoc_client_t *client, const bson_t *req, bson_t 
 }
 
 void invoke_vault(mongoc_client_t *client, mongoc_client_t *vault, void *monitor, const bson_t *req, bson_t *out) {
+    if (!strcmp(text(req, "api"), "mongocrypt_ctx_datakey_init")) {
+        if (bson_has_field(req, "command") || !bson_has_field(req, "queryable") || !vault_closed()) exit(2);
+        classify_provider(req, out);
+        return;
+    }
     if (!strcmp(text(req, "api"), "mongocrypt_ctx_encrypt_init")) {
         if (bson_has_field(req, "command") || !bson_has_field(req, "queryable") || !vault_closed()) exit(2);
         classify_command(req, out);

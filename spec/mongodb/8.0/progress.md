@@ -12207,6 +12207,18 @@ audit successes remain unavailable. Preserve all disagreements and
 the separate predictions. The seven derived indexes reproduced
 byte for byte. No Mako run.
 
+**Selecting data key providers without transport**
+(`5ae191d57fc1a0ce`, 14,661 histories, 4,546 rules, 2,206 documents).
+Nine provider contexts reach the expected service-wait state and
+reject the unconfigured counterpart. A listening socket confirmed
+no connection on all 21 direct library calls including classification.
+All 3,209 offline tests and 7,699 queryable and 714 key vault steps
+passed. Four separate base-name checks from the libmongocrypt header
+disagreed with the full identifiers returned by 1.21.3. Keep the
+independent results. 302 conditional cases have 146 explicit
+controls. Another 48 have 39 server controls. 25 lack either.
+No external KMS, automatic analysis or Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

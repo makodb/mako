@@ -3,7 +3,7 @@
 from base64 import b64encode
 import json
 
-from mongo80 import key_vault as v, kms, vault_explicit as local
+from mongo80 import key_contexts, key_vault as v, kms, vault_explicit as local
 import published_explicit as explicit
 import published_vault as vault
 
@@ -122,6 +122,17 @@ def cases(inputs, root=None):
             if config:
                 mode = {LITERAL: "literal", MIXED: "mixed", TEMPLATE: "marked"}[file]
                 case.update(explicitHistory="qe-kms-constructor-" + mode, explicitCheck="configuration")
+            if file in (local.CREATE, local.NAMED):
+                args = test["operations"][0]["arguments"]
+                options = args.get("opts", {}).get("masterKey")
+                delegated = bool(options and options.get("delegated"))
+                probe = key_contexts.history(args["kmsProvider"], delegated)
+                original = kms.master(args["kmsProvider"], options, c_driver=True)
+                master = probe.steps[0].request["master"]
+                vault.exact(sorted(master), sorted(original))
+                for field in ("provider", "region", "location", "delegated"):
+                    vault.exact(master.get(field), original.get(field))
+                case.update(explicitHistory=probe.name, explicitCheck="dataKeyProvider")
             if file == INVALID and i == 0:
                 case.update(explicitHistory="qe-aws-default-empty", explicitCheck="emptyAWSMasterKey")
             if file == INVALID and i == 2:

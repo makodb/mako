@@ -105,7 +105,7 @@ def collect(plans, fields, local):
             for key in step.rules:
                 rules[key][profile] += 1
             if "api" in step.request:
-                if step.request["api"] == crypt_commands.API:
+                if step.request["api"] in crypt_commands.CONTEXTS:
                     if step.command or step.expect.fields["events"]:
                         raise ValueError("library context with command evidence")
                     counts["linkedCalls"] += 1

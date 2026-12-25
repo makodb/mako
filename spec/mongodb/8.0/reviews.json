@@ -122,6 +122,13 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "client.key_context_base": {
+      "kind": "interpretation",
+      "reason": "The public libmongocrypt header lists the four base names for the KMS provider getter. The linked release returns the provider identifier including its configured name. Check both readings on the same pending context for each named provider, before any network request.",
+      "related": [
+        "client.key_context"
+      ]
+    },
     "sample.view_inline": {
       "kind": "interpretation",
       "reason": "The sampling page says every view scans. The view page permits optimizing the combined pipeline. The release tests show that an empty definition and an empty filter both preserve all rows. Compare the two plans only for those definitions. Keep the selective filter as a separate scan control.",

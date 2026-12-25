@@ -69,10 +69,10 @@ class Sites:
         expected, confirmed = defaultdict(set), defaultdict(set)
         for step, verified, _ in self.entries():
             if "api" in step.request:
-                if step.request["api"] == crypt_commands.API:
-                    expected["linked"].add(crypt_commands.API)
+                if step.request["api"] in crypt_commands.CONTEXTS:
+                    expected["linked"].add(step.request["api"])
                     if verified:
-                        confirmed["linked"].add(crypt_commands.API)
+                        confirmed["linked"].add(step.request["api"])
                     continue
                 expected["deployment"].add(step.request["api"])
                 expected["callbacks"].update(apm.getters(step))

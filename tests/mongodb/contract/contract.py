@@ -2086,9 +2086,9 @@ def validate(plans, rules, layer="wire"):
                     raise ValueError(f"{plan.name} inconsistent acknowledgment flags")
                 if silent and (step.review or step.request.get("writeConcern", {}).get("w") != 0):
                     raise ValueError(f"{plan.name} invalid silent request")
-            if layer == "client" and step.request["api"] == crypt_commands.API:
+            if layer == "client" and step.request["api"] in crypt_commands.CONTEXTS:
                 # The full program was checked against its registered inputs above.
-                if not qe or not same_pattern(plan, crypt_commands.history()):
+                if not qe or step.command or step.expect.fields["events"] or "command" in step.request:
                     raise ValueError("unregistered library context")
             elif layer == "client" and step.request["api"] not in exports:
                 raise ValueError(f"unknown C entry point {step.request['api']}")
@@ -3901,7 +3901,7 @@ def coverage(details=False, command=None):
                     and type(step) not in (shard_analysis.Analyze, legacy_hello.Greeting))
     getters = {name for step in steps if "api" in step.request for name in apm.getters(step)}
     called = {step.request["api"] for step in steps if "api" in step.request}
-    apis = sorted((called - {crypt_commands.API}) | getters)
+    apis = sorted((called - crypt_commands.CONTEXTS) | getters)
     ids = Counter(key for step in steps for key in step.rules)
     reviews = Counter(step.review.rule for step in steps if getattr(step, "review", None))
     registry = rulebook()
@@ -3936,7 +3936,7 @@ def coverage(details=False, command=None):
                             "transactionPreparations": sum(s.command == prepared.SETUP for s in steps),
                             "ruleCount": len(ids), "partialCommands": sorted(usage),
                             "partialClientCalls": apis,
-                            "linkedEncryptionCalls": sorted(called & {crypt_commands.API}),
+                            "linkedEncryptionCalls": sorted(called & crypt_commands.CONTEXTS),
                             "callbackGetters": sorted(getters),
                             "withoutHistory": len(commands) - len(usage)}}
     if details:
