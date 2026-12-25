@@ -17,6 +17,7 @@
 {"source": "drivers/connection-string/tests/README.md", "lines": 143}
 {"source": "drivers/crud/bulk-write.md", "lines": 985}
 {"source": "drivers/crud/crud.md", "lines": 2841}
+{"source": "drivers/crud/tests/README.md", "lines": 1028}
 {"source": "drivers/enumerate-collections/enumerate-collections.md", "lines": 320}
 {"source": "drivers/enumerate-databases/enumerate-databases.md", "lines": 250}
 {"source": "drivers/extended-json/extended-json.md", "lines": 742}

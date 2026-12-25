@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `492739c76fb4b098`. Regenerate with `coverage --matrix`.
+Snapshot `b56d376cc7ad72f4`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -111,7 +111,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Sampled-que
 | secure-router | 4 | 0 | 10 | 0 | 0 | 0 | 130 | 0 | 0 | 126 | 0 |
 | session-store | 16 | 1 | 122 | 0 | 0 | 0 | 36 | 0 | 0 | 16 | 0 |
 | shard-candidate | 10 | 0 | 160 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| standalone | 10937 | 29 | 35112 | 0 | 6 | 1 | 33641 | 0 | 3336 | 28302 | 0 |
+| standalone | 10945 | 29 | 35112 | 0 | 6 | 1 | 33674 | 0 | 3336 | 28341 | 0 |
 | tls-files | 6 | 0 | 39 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | two-routers | 77 | 0 | 90 | 0 | 0 | 0 | 925 | 0 | 86 | 395 | 0 |
 | two-shard-routers | 9 | 0 | 105 | 0 | 0 | 0 | 228 | 0 | 0 | 102 | 0 |
@@ -161,6 +161,7 @@ Of 117 original questions, 117 have [recorded decisions](reviews.json) and 0 rem
 - `client.bucket_r40_formula` has 224 independent public checks alongside `client.bucket_r40_nominal`. The manual expresses Renard members as rounded geometric roots. Compare three significant digits to the two dated R40 columns at every distinguishable boundary.
 - `client.bucket_r80_revision` has 16 independent public checks alongside `client.bucket_r80_archive`. The two published revisions differ in one member of the additional R80 column. The manual specifies a limit of 10.3 and leaves the interior coefficients unspecified. Compare both fixed tables on the same responses.
 - `client.bucket_root_series` has 15 independent public checks alongside `client.bucket_series`. Use the same monitored pipeline, stored inputs and C cursor to distinguish the nominal preferred values from the manual root formula.
+- `client.bulk_first_error_261` has 2 independent public checks alongside `client.bulk_split_errors`. The bulk specification merges batches and requires a known success to be reported. The C driver uses the batch-local index of the first ordered error to decide whether to keep a result but offsets the public error key. Require each interpretation separately for an error at the start of the second batch.
 - `client.bulk_size_261` has 4 independent public checks alongside `client.bulk_size`. The batching specification retains the accumulated namespace size. The pinned driver guard adds only a new namespace for the current candidate. Check both sequences of monitored commands on the same call and require the same global result.
 - `client.chunk_size` has 5 independent public checks alongside `client.range_size`. The generic C command exposes the server reply. Require the exact numeric MiB value through the C interface and retain the documented integer encoding as an independent test.
 - `client.complete_short_year` has 3 independent public checks alongside `client.disputed_date`. Check the short-year hypothesis on the monitored command result. An equal timestamp or a successful item has a different C outcome from a command failure or indexed item error.
@@ -520,11 +521,11 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 
 | Command | Status | balanced-routers | certificate-users | columnstore-enabled | compress-disabled | compress-snappy | compress-snappy-zlib | compress-snappy-zstd | compress-zlib | compress-zstd | compress-zstd-zlib | compute | configured | depth-hundred | depth-minimum | historical-series | key-vault-replica | key-vault-write-concern | log-rename | log-reopen | no-scripting | oidc-local-peer | preset-router | private-shutdown | queryable-encryption | rank-fusion | replica | replicated-record-ids | router | sampled-queries | sampling | search-peer | secure | secure-replica | secure-router | session-store | shard-candidate | standalone | tls-files | two-routers | two-shard-routers | two-shards | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 35 | 0 | 30 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 231 | 0 | 0 | 0 | 0 | 0 | 217 | 81 | 236 | 21/21 |
+| `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 35 | 0 | 30 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 231 | 0 | 0 | 0 | 0 | 0 | 217 | 81 | 250 | 21/21 |
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 51 | 0 | 172 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 367 | 0 | 0 | 0 | 21 | 6 | 447 | 167 | 485 | 10/10 |
-| `find` | partial | 0 | 54 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 4 | 5 | 8 | 0 | 11 | 1 | 0 | 37 | 1692 | 5 | 1396 | 17 | 2 | 11 | 0 | 0 | 0 | 6 | 0 | 11026 | 0 | 14 | 13 | 5680 | 307 | 19192 | 1225 | 12433 | 22/22 |
+| `find` | partial | 0 | 54 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 4 | 5 | 8 | 0 | 11 | 1 | 0 | 37 | 1692 | 5 | 1396 | 17 | 2 | 11 | 0 | 0 | 0 | 6 | 0 | 11026 | 0 | 14 | 13 | 5680 | 307 | 19192 | 1225 | 12449 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 48 | 0 | 259 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 804 | 0 | 0 | 0 | 19 | 5 | 920 | 215 | 891 | 15/15 |
-| `insert` | partial | 0 | 8 | 0 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 3 | 1 | 0 | 37 | 1341 | 2 | 614 | 10 | 2 | 16 | 0 | 0 | 0 | 1 | 0 | 5792 | 0 | 8 | 24 | 616 | 148 | 8359 | 362 | 7159 | 6/6 |
+| `insert` | partial | 0 | 8 | 0 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 3 | 1 | 0 | 37 | 1341 | 2 | 614 | 10 | 2 | 16 | 0 | 0 | 0 | 1 | 0 | 5792 | 0 | 8 | 24 | 616 | 148 | 8359 | 362 | 7168 | 6/6 |
 | `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 85 | 0 | 178 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 2012 | 0 | 4 | 0 | 506 | 6 | 2614 | 177 | 2240 | 16/16 |
 
 ### Replication Commands

@@ -207,6 +207,14 @@
         "api.more_admitted"
       ]
     },
+    "client.bulk_first_error_261": {
+      "kind": "driver",
+      "related": [
+        "client.bulk_split_errors",
+        "client.bulk_exception"
+      ],
+      "reason": "The bulk specification merges batches and requires a known success to be reported. The C driver uses the batch-local index of the first ordered error to decide whether to keep a result but offsets the public error key. Require each interpretation separately for an error at the start of the second batch."
+    },
     "client.bulk_size_261": {
       "kind": "driver",
       "related": [

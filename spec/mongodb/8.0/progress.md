@@ -12421,6 +12421,17 @@ C peer passed 665/719 programs. All 375 gated cases have passing local
 controls and remain gated. Regenerated all seven indexes and checked
 command evidence against the complete frozen export. No Mako run.
 
+**Errors across two client bulk messages**
+(`b56d376cc7ad72f4`, 16,219 histories, 4,598 rules, 2,209 documents).
+Pin the driver CRUD prose tests. Check ordered stop, unordered
+continuation, global exception keys and the two namespaces. At
+the first item of batch two the driver returns error index two
+and omits the result despite two stored writes. Both verbose and
+summary calls match the release guard. The combined size suite
+passed 42/45 primary steps and 6/6 separate comparisons. All 101
+upsert and 27 error steps and all 3,257 offline tests passed.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -14735,6 +14735,22 @@ Check each monitored payload, merged counts, verbose indexes or summary
 omissions and the stored identifier sets. These are client batching
 thresholds within the protocol envelope. No oversized document is needed.
 
+The [split error schedules](mongo80/bulk_split_errors.py) combine the
+[driver prose cases](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/tests/README.md#L181-L234)
+with two size batches of two inserts. Seed duplicate keys at original
+indexes zero, one, two, or both one and two. A batch already sent is
+fully visible in monitoring even if ordered execution stops at its first
+operation. Stop subsequent batches on ordered failure. Otherwise merge
+all errors and successful inserts, using global indexes in both maps.
+
+The first error at global index two starts the second batch. The
+[offset calculation](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-bulkwrite.c#L1405-L1455)
+puts that error under key two but stores zero as the first error index.
+The [partial result guard](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-bulkwrite.c#L1988-L2007)
+therefore predicts no result in ordered mode. Check it alongside the
+merged prediction of two successes for summary and verbose output.
+Both require the same error and identical stored keys.
+
 #### Client bulk handle lifetime
 
 The [handle model](mongo80/bulk_handles.py) expands a bulk into
