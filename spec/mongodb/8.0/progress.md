@@ -12888,6 +12888,14 @@ Check each later call through destruction. All 522 primary checks
 in sessions, pool settings and session options passed. Four separate
 public comparisons still differ in sessions. No Mako run.
 
+**Return implicit sessions with buffered rows**
+(`681b29ace9b17ac9`, 16,521 histories, 4,742 rules, 2,324 documents).
+Observe the implicit session during a live cursor and after the last
+server batch, with one row still buffered in both final-batch cases.
+All 3,356 offline tests and 77 session buffer checks passed. The
+cursor and snapshot suites passed 749 steps. Four of 70 reuse steps
+still differ, with all four matching C pruning. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

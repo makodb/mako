@@ -4976,6 +4976,23 @@ send one monitored ping from each handle. Verify its session ID,
 absence of transaction fields and reuse order using public calls.
 Run all four schedules with `--suite session-reuse`.
 
+### Session return with unread rows
+
+The [session tests 8 and 9](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/sessions/tests/README.md#L124-L139)
+require immediate return when the server cursor closes. Check the
+actual server cursor ID, the last returned row and the session ID
+obtained by an explicit borrower on that same client.
+
+| Query | Borrow after | Required ID |
+|---|---|---|
+| Two rows in the first batch | Row one, cursor ID zero | Same as find |
+| Five rows in batches of three | Row one, live cursor | Different from find |
+| Same cursor after getMore | Row four, cursor ID zero | Same as find and getMore |
+
+For both programs consume the last row locally, check exhaustion
+and destroy the cursor. No later command may be needed to return
+the implicit session. Run `--suite session-buffer`.
+
 ### Reuse and discard of server sessions
 
 The [runner session programs](mongo80/runner_sessions.py) use separate
