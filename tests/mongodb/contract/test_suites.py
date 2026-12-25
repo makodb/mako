@@ -123,6 +123,7 @@ class SuiteTests(unittest.TestCase):
                             "metadata-updates": helpers,
                             "plain-validation": helpers,
                             "router-selection": helpers,
+                            "heartbeat-prose": helpers,
                             "retry-cmap": helpers,
                             "insert-faults": native,
                             "crud-prose-faults": native,

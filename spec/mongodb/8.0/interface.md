@@ -6151,6 +6151,34 @@ before another 1,000 operations. Each router must now receive
 `routerSelections`. The test checks this sample against the published
 bounds. It cannot establish long-run selection probabilities.
 
+### Streaming heartbeat observations
+
+The `heartbeat-prose` selection checks the
+[monitoring prose](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-discovery-and-monitoring/tests/README.md#prose-tests).
+The [programs](mongo80/heartbeat_prose.py) discover an isolated
+standalone, a replica set and a pair of mongos processes. On each
+monitored socket the test records the first two intervals between
+successful awaited replies. The source asks for approximately
+500 ms. This local test uses 250 to 1,000 ms as a sampling band.
+The protocol itself leaves the tolerance open.
+
+For each deployment a successful find precedes two seconds of
+monitoring. The observer checks the round-trip times on initial
+description changes. It then installs a 500 ms delay on hello for
+the published application name. The prose also mentions 250 ms
+as a delay. The control document and
+[C test](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/test-mongoc-sdam.c#L804-L840)
+distinguish the delay from the threshold. Within ten seconds
+the current estimate for the affected server must cross 250 ms.
+The observer reads the driver's current server description since
+a change in round-trip time alone need not publish a change event.
+The report retains the microsecond measurements in `heartbeatSamples`.
+
+A separate private listener closes after receiving the greeting.
+The test requires the heartbeat start callback before acceptance,
+then the greeting and the failure callback. A different client
+pings MongoDB to verify the ordinary connection.
+
 ### Initial DNS discovery
 
 Run `driver-model --offline --suite dns-seeds` and the separate

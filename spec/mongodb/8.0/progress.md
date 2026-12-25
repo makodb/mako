@@ -13386,6 +13386,14 @@ connections on each router were ready, the delayed router received
 control removed the split was 489 and 511. Both PLAIN option tests
 passed again. No Mako run.
 
+**Streaming heartbeat timing and callback order**
+(`21f5cc6c5c5f977e`, 19,403 histories, 4,875 rules, 2,394 documents).
+All 3,501 offline tests and 52 monitoring steps passed. The
+standalone, replica and router samples show awaited intervals
+between 500 and 501 ms. Each delayed server estimate crossed
+250 ms within five seconds. The private heartbeat event prefix
+and all 23 two-router selection steps passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

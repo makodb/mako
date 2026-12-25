@@ -100,6 +100,7 @@ def command_line():
                                           "metadata-updates",
                                           "plain-validation",
                                           "router-selection",
+                                          "heartbeat-prose",
                                           "retry-routers", "retry-sequences", "retry-members", "retry-pool", "retry-cmap",
                                           "crud-prose", "crud-prose-faults",
                                           "generated-ids", "insert-validation", "insert-faults",

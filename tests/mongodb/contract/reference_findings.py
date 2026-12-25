@@ -199,6 +199,8 @@ TOPICS = (
     ("Client metadata updates", "client.helper_metadata_initial client.helper_metadata_successive "
      "client.helper_metadata_duplicate client.helper_metadata_empty client.helper_metadata_pressure "
      "client.helper_metadata_alignment client.helper_metadata_delimiter"),
+    ("Streamed heartbeats and round trips", "client.helper_heartbeat_period client.helper_heartbeat_rtt"),
+    ("Heartbeat callback before connect", "client.helper_heartbeat_start"),
     ("Two-router selection under load", "client.helper_router_load"),
     ("PLAIN options outside a URI", "client.helper_plain_nul"),
     ("Driver helper cloud precedence", "client.helper_environment_priority"),

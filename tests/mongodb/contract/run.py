@@ -79,7 +79,8 @@ def selected(suite, case):
     for model in (server_faults, server_routers):
         if (any(p.profile == model.PROFILE for p in plans)
                 and (suite in (model.SUITE, server_discovery.SUITE, pool_faults.SUITE, driver_helpers.SUITE,
-                               "retry-cmap", "transaction-pool", contract.selection_prose.SUITE)
+                               "retry-cmap", "transaction-pool", contract.selection_prose.SUITE,
+                               contract.heartbeat_prose.SUITE)
                      or any(type(p) is server_faults.Native for p in plans))
                 and not any(p.name == model.INIT for p in plans)):
             plans = [model.bootstrap(), *plans]
@@ -773,6 +774,9 @@ def execute(target, plans, deployment, report, adapter):
                 if plan.suite == contract.selection_prose.SUITE:
                     import selection_target
                     report["routerSelections"].append(selection_target.measurement(plan, actual))
+                if plan.suite == contract.heartbeat_prose.SUITE:
+                    import heartbeat_target
+                    report["heartbeatSamples"].append(heartbeat_target.measurement(plan, actual))
                 passed.update(step.rules)
                 report["passedSteps"] += 1
             elif type(plan) is pool_events.Program and plan.profile in replica.PROXIED:
@@ -1569,7 +1573,7 @@ def empty_counts():
             "failures": [], "sourceReviews": [], "blocked": [], "responseStreams": [],
             "interruptedCommits": [], "publishedExamples": [], "historyTimes": [], "optionalReplies": [],
             "recoveryCounts": [], "awaitData": [], "partitions": [], "compactionAttempts": [],
-            "transactionOutcomes": [], "routerSelections": []}
+            "transactionOutcomes": [], "routerSelections": [], "heartbeatSamples": []}
 
 
 def private_replacement(plan):
@@ -1678,7 +1682,8 @@ def evaluate_groups(target, binary, groups, adapter):
     for result in results:
         for field in ("passedHistories", "passedSteps", "failures", "sourceReviews", "blocked", "responseStreams",
                       "interruptedCommits", "publishedExamples", "optionalReplies", "recoveryCounts", "awaitData",
-                      "partitions", "compactionAttempts", "transactionOutcomes", "routerSelections"):
+                      "partitions", "compactionAttempts", "transactionOutcomes", "routerSelections",
+                      "heartbeatSamples"):
             summary[field] += result[field]
         witnesses.update(result["passingWitnesses"])
     summary["passingWitnesses"] = dict(witnesses)

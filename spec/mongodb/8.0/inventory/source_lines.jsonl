@@ -3303,6 +3303,7 @@
 {"source": "libmongoc/src/libmongoc/tests/test-mongoc-retryable-reads.c", "lines": 1016}
 {"source": "libmongoc/src/libmongoc/tests/test-mongoc-retryable-writes.c", "lines": 1774}
 {"source": "libmongoc/src/libmongoc/tests/test-mongoc-sdam-monitoring.c", "lines": 1545}
+{"source": "libmongoc/src/libmongoc/tests/test-mongoc-sdam.c", "lines": 1028}
 {"source": "libmongoc/src/libmongoc/tests/test-mongoc-server-selection-errors.c", "lines": 345}
 {"source": "libmongoc/src/libmongoc/tests/test-mongoc-socket.c", "lines": 420}
 {"source": "libmongoc/src/libmongoc/tests/test-mongoc-stream-tls-error.c", "lines": 384}
