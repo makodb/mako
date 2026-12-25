@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `b4e340f96f82fa65`. Regenerate with `coverage --matrix`.
+Snapshot `257ce2ac91658526`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -111,7 +111,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Sampled-que
 | secure-router | 4 | 0 | 10 | 0 | 0 | 0 | 130 | 0 | 0 | 126 | 0 | 0 |
 | session-store | 16 | 1 | 122 | 0 | 0 | 0 | 36 | 0 | 0 | 16 | 0 | 0 |
 | shard-candidate | 10 | 0 | 160 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| standalone | 11190 | 29 | 35507 | 0 | 6 | 1 | 37679 | 0 | 7164 | 29141 | 1 | 114 |
+| standalone | 11198 | 29 | 35507 | 0 | 6 | 1 | 38035 | 0 | 7164 | 29197 | 1 | 114 |
 | tls-files | 6 | 0 | 39 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | two-routers | 79 | 0 | 90 | 0 | 0 | 0 | 1401 | 0 | 86 | 551 | 0 | 0 |
 | two-shard-routers | 9 | 0 | 105 | 0 | 0 | 0 | 228 | 0 | 0 | 102 | 0 | 0 |
@@ -529,12 +529,12 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 
 | Command | Status | balanced-routers | certificate-users | columnstore-enabled | compress-disabled | compress-snappy | compress-snappy-zlib | compress-snappy-zstd | compress-zlib | compress-zstd | compress-zstd-zlib | compute | configured | depth-hundred | depth-minimum | historical-series | key-vault-replica | key-vault-write-concern | log-rename | log-reopen | no-scripting | oidc-local-peer | preset-router | private-shutdown | queryable-encryption | rank-fusion | replica | replicated-record-ids | router | sampled-queries | sampling | search-peer | secure | secure-replica | secure-router | session-store | shard-candidate | standalone | tls-files | two-routers | two-shard-routers | two-shards | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 35 | 0 | 30 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 231 | 0 | 0 | 0 | 0 | 0 | 217 | 81 | 272 | 21/21 |
-| `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 51 | 0 | 175 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 370 | 0 | 0 | 0 | 21 | 6 | 447 | 173 | 515 | 10/10 |
-| `find` | partial | 0 | 54 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 4 | 5 | 8 | 0 | 11 | 1 | 0 | 37 | 1692 | 5 | 1544 | 17 | 2 | 11 | 0 | 0 | 0 | 6 | 0 | 11215 | 0 | 14 | 13 | 5680 | 331 | 19541 | 1237 | 13257 | 22/22 |
+| `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 35 | 0 | 30 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 231 | 0 | 0 | 0 | 0 | 0 | 217 | 81 | 280 | 21/21 |
+| `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 51 | 0 | 175 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 370 | 0 | 0 | 0 | 21 | 6 | 447 | 173 | 523 | 10/10 |
+| `find` | partial | 0 | 54 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 4 | 5 | 8 | 0 | 11 | 1 | 0 | 37 | 1692 | 5 | 1544 | 17 | 2 | 11 | 0 | 0 | 0 | 6 | 0 | 11215 | 0 | 14 | 13 | 5680 | 331 | 19541 | 1237 | 13281 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 48 | 0 | 262 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 807 | 0 | 0 | 0 | 19 | 5 | 920 | 221 | 907 | 15/15 |
-| `insert` | partial | 0 | 8 | 0 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 3 | 1 | 0 | 37 | 1341 | 2 | 671 | 10 | 2 | 16 | 0 | 0 | 0 | 1 | 0 | 5873 | 0 | 8 | 24 | 616 | 158 | 8500 | 369 | 7499 | 6/6 |
-| `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 85 | 0 | 181 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 2015 | 0 | 4 | 0 | 506 | 6 | 2614 | 183 | 2260 | 16/16 |
+| `insert` | partial | 0 | 8 | 0 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 3 | 1 | 0 | 37 | 1341 | 2 | 671 | 10 | 2 | 16 | 0 | 0 | 0 | 1 | 0 | 5873 | 0 | 8 | 24 | 616 | 158 | 8500 | 369 | 7507 | 6/6 |
+| `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 85 | 0 | 181 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 2015 | 0 | 4 | 0 | 506 | 6 | 2614 | 183 | 2268 | 16/16 |
 
 ### Replication Commands
 
@@ -727,7 +727,7 @@ The [failpoint suite](README.md#test-commands) defines 19 separate histories. Th
 
 ## Driver specification sources
 
-The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 32 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 1,896 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
+The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 32 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 1,890 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
 
 Explicit prose test sections appear below. The count is the number of distinct rules citing any line of that section.
 

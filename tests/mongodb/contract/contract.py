@@ -81,6 +81,7 @@ from mongo80 import implicit_reads, retry_errors
 from mongo80 import commit_programs, transaction_catalog, transaction_faults, transaction_writes
 from mongo80 import legacy_hello
 from mongo80 import bson_time, client_compression, driver_runtime, library, socket_calls, tls_streams
+from mongo80 import message_sections
 from mongo80 import uri_parser, uri_settings, wire_compression
 from mongo80 import uri_constraints
 from mongo80 import uri_controls, uri_disclosure, uri_prose, uri_release
@@ -735,6 +736,8 @@ def recovery_boundary(plan, index):
 def compressor_cases(layer):
     module = {"wire": wire_compression, "client": client_compression}[layer]
     plans = (*module.histories(), *module.extended())
+    if layer == "client":
+        plans = (*plans, *message_sections.histories())
     if layer == "wire":
         control, = (p for p in declared_hello.histories(driver=False) if "compression" in p.steps[0].request)
         plans = (*plans, control, api_stable_hello.ordinary("compression", driver=False))
@@ -1718,6 +1721,7 @@ def validate(plans, rules, layer="wire"):
                                        s.request["api"].startswith(collection_bulk.PREFIX) for s in plan.steps):
             if batches is None:
                 batches = {p.name: p for p in (*collection_bulk.histories(), *published_collection_bulks(),
+                                                *message_sections.histories(),
                                                 *generated_ids.histories(),
                                                 *monitored_batch_cases(), *command_log_cases(), *selection_cases(),
                                                 *literal_key_cases(), *update_cases(), *silent_hint_cases(), *runner_crud_cases(),
@@ -3569,6 +3573,8 @@ def _suites():
     settings_clients = client_settings.histories() + client_owners.histories() + modify_options + session_options
     clients.extend(settings_clients)
     compression_clients = client_compression.histories()
+    section_clients = message_sections.histories()
+    clients.extend(section_clients)
     clients.extend(compression_clients)
     codec_clients = list(client_compression.extended())
     clients.extend(codec_clients)
@@ -4106,6 +4112,7 @@ def _suites():
             "legacy-handshake": [*legacy_handshake_wire],
             "compression": [*compression_wire, *compression_clients],
             "compression-client": compression_clients,
+            message_sections.SUITE: section_clients,
             wire_compression.SUITE: [*compression_wire, *codec_wire, *compression_clients, *codec_clients],
             "status-options": [*status_options_wire, *status_options_clients],
             "identity-options": [*identity_options_wire, *identity_options_clients],

@@ -259,6 +259,7 @@ def command_line():
                                           "compression",
                                           "compression-client",
                                           "compression-negotiation",
+                                          "message-sections",
                                           "status-options",
                                           "identity-options",
                                           "index-conversion",

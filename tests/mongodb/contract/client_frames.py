@@ -2,7 +2,8 @@
 
 Replies pass through unchanged. Only the private service identity check
 reads the initial hello reply, retaining its serviceId. The retained
-metadata never contains application documents or physical endpoints.
+metadata excludes physical endpoints. The section observer also
+reads synthetic writes and readback commands from its private program.
 """
 
 from contextlib import contextmanager
@@ -98,12 +99,17 @@ class Connection(socketserver.BaseRequestHandler):
                             server.handshakes.append(hello)
                         first = False
                     else:
-                        item = summary(request)
+                        if server.sections:
+                            import message_sections
+                            item = message_sections.sections(request)
+                        else:
+                            item = summary(request)
                         if server.updates and item["name"] == "ping":
                             with server.lock:
                                 server.pings.append(hello)
                         names = ("ping",) if server.balance else ("insert", "find", "getMore")
-                        if item["name"] in names:
+                        keep = item["name"] != "endSessions" if server.sections else item["name"] in names
+                        if keep:
                             with server.lock:
                                 server.requests.append(item)
                     upstream.sendall(request)
@@ -122,7 +128,7 @@ class Connection(socketserver.BaseRequestHandler):
 
 
 @contextmanager
-def observe(port, *, balance=False, service=False, environment=False, updates=False):
+def observe(port, *, balance=False, service=False, environment=False, updates=False, sections=False):
     if type(port) is not int or not 0 < port < 65536:
         raise ValueError("one private observer port required")
     with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Connection) as server:
@@ -131,6 +137,7 @@ def observe(port, *, balance=False, service=False, environment=False, updates=Fa
         server.service = service
         server.environment = environment
         server.updates = updates
+        server.sections = sections
         server.pings = []
         server.handshakes = []
         server.requests = []

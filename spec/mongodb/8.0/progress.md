@@ -13646,6 +13646,15 @@ readback for each pair and all four binary encodings. Private
 libbson prose passed 112 of 117 calls. Five existing Extended JSON
 cases differed. Both reports replayed. No Mako run.
 
+**Physical write sections**
+(`257ce2ac91658526`, 20,867 histories, 5,088 rules, 2,754 documents).
+Both manifests agreed and all 3,637 offline checks passed. The
+[eight live C programs](interface.md#op_msg-write-sections) passed
+356/356 calls with all 56 frames checked independently of command
+monitoring, including two sequences for client bulk writes. The
+six compression controls passed 93/93 calls. Both reports replayed.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

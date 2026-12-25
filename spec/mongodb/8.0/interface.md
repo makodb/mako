@@ -5797,6 +5797,40 @@ default. An override lasts for exactly one call. Read the complete
 destination in identifier order after each pipeline. Each command
 requires one matching monitoring event and its own successful reply.
 
+### OP_MSG write sections
+
+For a multi-entry write the [OP_MSG rules](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/message/OP_MSG.md#sections)
+require document sequences. Apply the more specific
+[bulk write command rule](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/bulk-write.md#building-a-bulkwrite-command)
+to unencrypted `bulkWrite`. The older list of three command arguments
+does not describe that command. The [C driver](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-bulkwrite.c#L1838-L1857)
+sends both sequences. Automatic encryption has a different rule and
+is outside this observation.
+
+Run the [eight programs](mongo80/message_sections.py) on a private
+standalone. Cross both initial greetings with plain messages and
+each of snappy, zlib and zstd. Each acknowledged write uses OP_MSG
+with zero flags, inside OP_COMPRESSED if negotiated. Its sole type
+zero document starts with the command name and carries the database,
+applicable options and any API declaration. Type one sections have
+distinct names absent from that document. Their length includes
+the size word, identifier, terminator and concatenated BSON documents.
+Section order is free. Preserve document order within each sequence.
+
+| Command | Database | Sequence and number of documents |
+|---|---|---|
+| insert | contract | documents 4 |
+| update | contract | updates 2 |
+| delete | contract | deletes 2 |
+| bulkWrite | admin | ops 5 and nsInfo 2 |
+| find | contract | None on each of three readbacks |
+
+The adapter reads the outbound frames separately from the driver's
+command events. Require the physical trace on final readback, the
+logical arrays on command monitoring and the predicted collection
+contents. Command monitoring alone can reconstruct arrays without
+revealing how the driver encoded them.
+
 ### OP_MSG response streams
 
 The [stream model](mongo80/exhaust.py) follows

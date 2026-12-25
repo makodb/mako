@@ -667,11 +667,13 @@ def observe(binary, port, plan):
             observations = invoke(binary, relay.server_address[1], plan)
         observations[0]["initialHandshake"] = relay.handshakes
         return observations
-    if any("client.codec_data" in s.rules for s in plan.steps):
+    from mongo80 import message_sections
+    sections = any(message_sections.RULE in s.rules for s in plan.steps)
+    if sections or any("client.codec_data" in s.rules for s in plan.steps):
         from contract import registered_compression
         if not registered_compression(plan, "client"):
             raise ValueError("unexpected C compression schedule")
-        with client_frames.observe(port) as relay:
+        with client_frames.observe(port, sections=sections) as relay:
             observations = invoke(binary, relay.server_address[1], plan)
         observations[-1]["transport"] = {"handshakes": relay.handshakes, "requests": relay.requests}
         return observations

@@ -60,7 +60,7 @@ class CompressorSelections(unittest.TestCase):
         self.assertEqual(len(cases), 128 + 24 + 3 + 2)
 
     def test_both_client_greetings_keep_the_offer_but_choose_the_first_shared_codec(self):
-        self.assertEqual(len(contract.compressor_cases("client")), 6 + 2 * 128)
+        self.assertEqual(len(contract.compressor_cases("client")), 6 + 8 + 2 * 128)
         cases = set()
         for p in client.extended():
             transport = p.steps[-1].expect.fields["transport"]
