@@ -45,6 +45,30 @@ class StableHello(unittest.TestCase):
         self.assertFalse(run.independent_tail(h, 1))
         self.assertFalse(run.independent_tail(replace(h, steps=h.steps[:-1]), 3))
 
+    def test_sensitive_marker_keeps_helper_reply_and_no_field_credit(self):
+        plan = m.observed()
+        start, repeat, before, marker, after = [s for s in plan.steps if s.command]
+        self.assertEqual(repeat.request["command"]["client"], m.METADATA)
+        self.assertEqual(repeat.expect.fields["error"].fields["code"], 186)
+        self.assertEqual(repeat.expect.fields["callbacks"][-1]["phase"], "failed")
+        self.assertEqual(marker.request["command"], {"hello": 1, "speculativeAuthenticate": {"saslStart": 1}})
+        fields = marker.expect.fields
+        self.assertTrue(fields["success"])
+        self.assertIsInstance(fields["reply"].fields["connectionId"], SameInteger)
+        self.assertEqual(fields["events"][0]["command"], {})
+        first, second = fields["callbacks"]
+        self.assertEqual(first["calls"]["mongoc_apm_command_started_get_command"], {})
+        self.assertEqual(second["calls"]["mongoc_apm_command_succeeded_get_reply"], {})
+        self.assertIsNone(stable_fields.admitted(marker))
+        self.assertIsNone(stable_fields.admitted(repeat))
+        for plain in (start, before, after):
+            mode, doc = stable_fields.admitted(plain)
+            self.assertEqual(mode, "client")
+            self.assertTrue(doc["apiStrict"])
+            self.assertEqual(doc["apiVersion"], "1")
+        self.assertFalse(run.independent_tail(plan, plan.steps.index(start) + 1))
+        self.assertTrue(run.independent_tail(plan, plan.steps.index(repeat) + 1))
+
     def test_topology_has_a_wait_and_an_int64_counter(self):
         first, next_hello = m.ordinary("topologyVersion", driver=True).steps[1:]
         body = first.expect.fields["events"][0]["command"].fields

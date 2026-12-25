@@ -1374,7 +1374,8 @@ def validate(plans, rules, layer="wire"):
                 or "observeApm" in s.request or any(k.startswith("client.apm_") for k in s.rules)
                 for s in plan.steps)):
             if monitored is None:
-                monitored = {p.name: p for p in (*apm.histories(), balanced.client(), *monitored_cases(),
+                monitored = {p.name: p for p in (*apm.histories(), api_stable_hello.observed(),
+                                                 balanced.client(), *monitored_cases(),
                                                  *balanced_logs.histories(), *oidc.histories(),
                                                  *monitored_write_cases(), *monitored_batch_cases(),
                                                  *command_log_cases(), *discovery_log_cases(),

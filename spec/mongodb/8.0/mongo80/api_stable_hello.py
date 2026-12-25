@@ -1,7 +1,11 @@
 """Strict version-one hello on an initial wire greeting and a configured C connection."""
 
-from . import api_strict_fields as api, declared_hello as declared, hello_fields as greeting, operator_trials
-from .terms import History
+from dataclasses import replace
+
+from . import api_peer, api_strict_fields as api, apm, declared_hello as declared, hello_fields as greeting
+from . import operator_trials
+from .client import ClientHistory
+from .terms import Contains, History, Kind, Ref, SameInteger
 
 
 SUITE = "stable-hello-options"
@@ -10,6 +14,9 @@ OPTIONS = "api.stable_hello"
 META = "api.stable_client_metadata"
 MARKER = "api.stable_marker"
 CLIENT = "client.stable_hello"
+REPEATED = "client.stable_metadata_repeat"
+HIDDEN = "client.stable_marker_hidden"
+OBSERVED = "driver-" + PREFIX + "observed"
 EXTERNAL = ("compression", "forShell", "hangUpOnStepDown", "helloOk", "hostInfo", "loadBalanced",
             "saslSupportedMechs", "topologyVersion")
 METADATA = {**greeting.BASE, "application": {"name": "stable-初"}}
@@ -41,15 +48,46 @@ def metadata():
     return History(PREFIX + "metadata", (original, inspect, repeated, follow, marker, inspect))
 
 
+def observed():
+    steps = apm.start(api.CONFIG)
+    # The driver's initial connection already supplied its metadata.
+    repeated = api_peer.command({"hello": 1, "client": METADATA}, api.CONFIG, (REPEATED, "client.api_declared"))
+    event, = repeated.expect.fields["events"]
+    rejection = operator_trials.failure(186)
+    failed = operator_trials.server_failure(rejection, event)
+    steps.append(apm.observe(replace(repeated, expect=failed), 1, rejection, failure=failed.fields["error"]))
+
+    for i, hidden in enumerate((False, True, False), 2):
+        options = {"speculativeAuthenticate": {"saslStart": 1}} if hidden else {}
+        rules = (HIDDEN,) if hidden else (CLIENT, "client.api_declared")
+        call = api_peer.command({"hello": 1, **options}, api.CONFIG, rules)
+        event, = call.expect.fields["events"]
+        if hidden:
+            event = {**event, "command": {}}
+        reply = declared.command(options, driver=True).expect
+        identity = SameInteger(Ref("connection", Kind.POSITIVE))
+        reply = replace(reply, fields={**reply.fields, "connectionId": identity})
+        # The public helper result remains available when both callbacks redact.
+        result = Contains({"success": True, "events": [event], "reply": reply}, ("error",))
+        steps.append(apm.observe(replace(call, expect=result), i, {} if hidden else reply))
+    steps.append(apm.registration(apm.INSTALL, clear=True))
+    return ClientHistory(OBSERVED, tuple(steps))
+
+
 def histories(*, driver):
     for field in EXTERNAL:
         yield ordinary(field, driver=driver)
-    if not driver:
+    if driver:
+        yield observed()
+    else:
         yield ordinary("internalClient", driver=False)
         yield metadata()
 
 
 def independent(plan, index):
+    if plan.name == OBSERVED:
+        # The initial greeting binds both connection and server for subsequent callbacks.
+        return len(plan.steps) - 4 <= index < len(plan.steps)
     # The first wire reply binds the connection. Each subsequent
     # observation uses only that binding. The C settings must succeed.
     return 2 <= index < len(plan.steps)

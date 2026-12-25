@@ -12254,6 +12254,15 @@ All 3,217 offline tests, 7,809 queryable steps and 1,905 key vault
 steps passed. The four separate base-name predictions still differ
 on named providers. No Mako run.
 
+**Checking repeated metadata and redacted greetings**
+(`51f502a0be220447`, 14,687 histories, 4,557 rules, 2,207 documents).
+A configured C client receives error 186 for repeated metadata.
+A credential-free speculative marker hides both callback bodies
+while the helper still returns the successful reply on the original
+connection. All 3,218 offline tests passed. All 61 strict greeting,
+106 shared option and 26 exchange steps passed. Both independent
+predictions of an internal exchange rejection differed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

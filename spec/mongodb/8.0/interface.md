@@ -10005,6 +10005,14 @@ Inspect the original application name and connection using unversioned
 diagnostic reads. The configured C path covers the eight ordinary
 option groups on a connection already initialized by the driver.
 
+The monitored C sequence begins with a visible strict greeting.
+A second metadata document must return code 186 to the callback
+and the caller. Between two plain greetings send the speculative
+marker from the monitoring example. Require empty started and
+succeeded bodies for that command and a successful outer reply
+to the caller. Correlate the server and connection across all five
+commands. The redacted event supplies no field-level evidence.
+
 #### Stable exchange declarations
 
 The aggregate IDL at lines 304–308 labels `exchange` stable and
