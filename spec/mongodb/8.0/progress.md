@@ -13334,6 +13334,13 @@ passed 3,035 of 3,094. Verified all seven generated reports against
 the [saved audit](validation/README.md#uri-diagnostics-and-command-logging).
 No Mako run.
 
+**C handshake environment**
+(`8f073d53cbfd894a`, 19,276 histories, 4,856 rules, 2,394 documents).
+All 3,478 offline tests passed. The 14 MongoDB handshakes include
+all nine published cloud and container examples. Thirteen matched
+the public rules. The FUNCTION_NAME case matched the separate
+C release condition. All 93 compression checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

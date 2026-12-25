@@ -264,6 +264,7 @@ def failed_call(target, plan, index, step, actual, report, error):
     from mongo80 import session_reuse
     terminal = terminal_review(plan, index)
     if (type(plan) not in (ClientHistory, server_faults.Native) and not session_reuse.independent(plan, index)
+            and not (terminal and contract.registered_environment(plan))
             or not (terminal or independent_tail(plan, index))):
         raise error
     if isinstance(step, ComparedCall):

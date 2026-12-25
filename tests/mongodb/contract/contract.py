@@ -45,6 +45,7 @@ from mongo80 import index_quorum
 from mongo80 import live_quorum
 from mongo80 import concern_catalog, concern_errors, concern_files, gridfs, grid_retries
 from mongo80 import driver_helpers
+from mongo80 import handshake_env
 from mongo80 import overload, overload_txn, retry_batches, retry_client_bulk, retry_writes
 from mongo80 import grid_abort
 from mongo80 import grid_client, grid_copy, grid_edits, grid_files, grid_ids, grid_partial, grid_removal, grid_streams
@@ -708,6 +709,11 @@ def compressor_cases(layer):
     if len(cases) != len(plans):
         raise ValueError("repeated compressor profile and offer")
     return cases
+
+
+def registered_environment(plan):
+    from mongo80.terms import same_pattern
+    return type(plan) is handshake_env.Program and any(same_pattern(plan, p) for p in handshake_env.histories())
 
 
 def registered_compression(plan, layer):
@@ -1705,6 +1711,10 @@ def validate(plans, rules, layer="wire"):
             if plan not in (*ordinary_connection.histories(), balanced.client()) or type(plan.load_balanced) is not bool:
                 raise ValueError("invalid load balancing client")
         explicit_codecs = plan.profile in wire_compression.CONFIGURED
+        if layer == "client" and (type(plan) is handshake_env.Program or any(
+                "initialHandshake" in s.expect.fields or handshake_env.RULES.intersection(s.rules) for s in plan.steps)):
+            if not registered_environment(plan):
+                raise ValueError(f"invalid handshake environment in {plan.name}")
         if layer == "client" and (explicit_codecs or type(plan) is not client_settings.Settings and any(
                 s.request["api"] in client_compression.APIS or "transport" in s.expect.fields
                 or any(r.startswith("client.codec_") for r in s.rules) for s in plan.steps)):
@@ -3369,6 +3379,8 @@ def _suites():
     clients.extend(api_published)
     api_pings = list(api_peer.histories())
     clients.extend(api_pings)
+    environments = handshake_env.histories()
+    clients.extend(environments)
     command_callbacks = apm.histories()
     clients.extend(command_callbacks)
     observed_reads = monitored_cases()
@@ -4240,6 +4252,7 @@ def _suites():
             "crud-programs": promoted,
             "api-programs": api_published,
             "api-ping": api_pings,
+            handshake_env.SUITE: environments,
             "apm": command_callbacks,
             "monitored-reads": observed_reads,
             "monitored-writes": observed_writes,

@@ -116,6 +116,7 @@ def command_line():
                                           "crud-programs",
                                           "api-programs",
                                           "api-ping",
+                                          "handshake-env",
                                           "apm",
                                           "monitored-reads",
                                           "monitored-writes",

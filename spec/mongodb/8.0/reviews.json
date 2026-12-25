@@ -381,6 +381,13 @@
       ],
       "reason": "Session test 19 and the driver specification require successful creation and local errors at first use. The C test and release check the topology timeout during creation. A private relay controls the timeout in hello replies only. No operation result is inferred when no handle is returned."
     },
+    "client.handshake_gcp_release": {
+      "kind": "driver",
+      "related": [
+        "client.handshake_function_name"
+      ],
+      "reason": "The public table accepts either GCP signal. The C release reads K_SERVICE only. Keep both conditions on the same observed handshake."
+    },
     "date.week_invalid": {
       "kind": "interpretation",
       "related": [

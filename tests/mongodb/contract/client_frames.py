@@ -6,6 +6,7 @@ metadata never contains application documents or physical endpoints.
 """
 
 from contextlib import contextmanager
+from pathlib import Path
 import socketserver
 import struct
 import threading
@@ -19,7 +20,7 @@ from mongo80.wire_compression import IDS
 import wire
 
 
-def greeting(msg, *, metadata=False, balance=False, oidc=False):
+def greeting(msg, *, metadata=False, balance=False, oidc=False, environment=False):
     reader = Reader(msg)
     length, _, previous, opcode, flags = struct.unpack("<iiiiI", reader.take(20))
     if length != len(msg) or previous != 0:
@@ -45,12 +46,16 @@ def greeting(msg, *, metadata=False, balance=False, oidc=False):
         extra["loadBalanced"] = doc["loadBalanced"]
     if oidc and "speculativeAuthenticate" in doc:
         extra["speculative"] = doc["speculativeAuthenticate"]
-    if metadata:
+    if metadata or environment:
         client = doc.get("client")
         if type(client) is not dict:
             raise Violation("missing client metadata")
         # The caller checks this transient projection on a private peer.
         extra["clientBytes"] = len(encode(client))
+        if environment:
+            extra["environment"] = {"docker": Path("/.dockerenv").is_file()}
+            if "env" in client:
+                extra["environment"]["env"] = client["env"]
         extra["client"] = {k: client[k] for k in ("driver", "platform", "application") if k in client}
         if type(client.get("os")) is dict:
             extra["client"]["os"] = {"type": client["os"].get("type")}
@@ -81,7 +86,7 @@ class Connection(socketserver.BaseRequestHandler):
                 while (request := loss.frame(self.request)) is not None:
                     initial = first
                     if first:
-                        hello = greeting(request, balance=server.balance)
+                        hello = greeting(request, balance=server.balance, environment=server.environment)
                         with server.lock:
                             server.handshakes.append(hello)
                         first = False
@@ -107,13 +112,14 @@ class Connection(socketserver.BaseRequestHandler):
 
 
 @contextmanager
-def observe(port, *, balance=False, service=False):
+def observe(port, *, balance=False, service=False, environment=False):
     if type(port) is not int or not 0 < port < 65536:
         raise ValueError("one private observer port required")
     with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Connection) as server:
         server.port = port
         server.balance = balance
         server.service = service
+        server.environment = environment
         server.handshakes = []
         server.requests = []
         server.errors = []

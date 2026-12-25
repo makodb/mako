@@ -6046,6 +6046,24 @@ also explicitly omits the optional public suffix lookup. Host
 acceptance alone cannot establish the actual seed list, an attempted
 connection or the absence of one.
 
+### Client environment on the first handshake
+
+Run `run mongodb --offline --suite handshake-env` with the ordinary
+reference runner. The [programs](mongo80/handshake_env.py) use
+all nine [published input tables](inventory/handshake_providers.jsonl)
+and additional precedence, container and provider controls. Each
+starts a fresh C process with only the executable and library paths
+and its synthetic variables. A local relay passes the initial
+handshake and the subsequent explicit hello through to MongoDB.
+The initial metadata must fit 512 BSON bytes. Its environment
+matches the process inputs and the presence of `/.dockerenv`.
+
+The [public provider table](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/mongodb-handshake/handshake.md#faas)
+identifies Google Cloud with `K_SERVICE` or `FUNCTION_NAME`.
+The [C release](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-handshake.c#L438-L478)
+uses just the former. Both requirements run on the same handshake
+when only the latter is present.
+
 ### Initial DNS discovery
 
 Run `driver-model --offline --suite dns-seeds` and the separate

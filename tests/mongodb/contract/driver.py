@@ -21,6 +21,7 @@ from mongo80 import adaptive_retries, retry_members, router_retries
 from mongo80 import stream_members, stream_routed, stream_router_faults
 from mongo80 import key_vault, maintenance, oidc, queryable, stream_expired, stream_initial
 import client_frames
+from mongo80 import handshake_env
 import loss
 import monitor_relay
 from mongo80 import monitor_recovery, primary_change, runner_callbacks, runner_cases, runner_sensitive, runner_sessions
@@ -631,6 +632,14 @@ def observe(binary, port, plan):
             observations = invoke(binary, relay.server_address[1], plan)
         observations[index]["writeFaultsApplied"] = attempts.applied
         observations[index]["lostWriteReplies"] = attempts.replies
+        return observations
+    if type(plan) is handshake_env.Program:
+        from contract import registered_environment
+        if not registered_environment(plan):
+            raise ValueError("unexpected C handshake environment")
+        with client_frames.observe(port, environment=True) as relay:
+            observations = invoke(binary, relay.server_address[1], plan)
+        observations[0]["initialHandshake"] = relay.handshakes
         return observations
     if any("client.codec_data" in s.rules for s in plan.steps):
         from contract import registered_compression
@@ -1397,6 +1406,15 @@ def live_router_cache(binary, ports, plan, trust):
         yield advance
 
 
+def handshake_settings(env, plan):
+    from contract import registered_environment
+    if not registered_environment(plan):
+        raise ValueError("unexpected environment program")
+    # The observer process receives only the runtime library path
+    # and public fixture variables. Never forward ambient identities.
+    return {**{k: env[k] for k in ("LD_LIBRARY_PATH", "PATH") if k in env}, **dict(plan.variables)}
+
+
 def invoke(binary, port, plan, *, trust=None, rtt=None, removal_peer=None):
     if removal_peer is not None:
         import grid_indices
@@ -1430,6 +1448,8 @@ def invoke(binary, port, plan, *, trust=None, rtt=None, removal_peer=None):
         elif client_errors.selected(plan, allow_peer=True):
             args.append("--error-api")
         env = adapter_env(binary)
+        if type(plan) is handshake_env.Program:
+            env = handshake_settings(env, plan)
         if server_discovery.matches(plan) or type(plan) in (
                 heartbeat_modes.Monitor, monitor_recovery.Recovery, primary_change.Election):
             # The published cases require a non-serverless process.

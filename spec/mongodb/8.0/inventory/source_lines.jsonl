@@ -3295,6 +3295,7 @@
 {"source": "libmongoc/src/libmongoc/tests/test-mongoc-exhaust.c", "lines": 831}
 {"source": "libmongoc/src/libmongoc/tests/test-mongoc-gridfs-bucket.c", "lines": 1504}
 {"source": "libmongoc/src/libmongoc/tests/test-mongoc-gridfs.c", "lines": 1978}
+{"source": "libmongoc/src/libmongoc/tests/test-mongoc-handshake.c", "lines": 2725}
 {"source": "libmongoc/src/libmongoc/tests/test-mongoc-ns-validation.c", "lines": 350}
 {"source": "libmongoc/src/libmongoc/tests/test-mongoc-oidc-callback.c", "lines": 202}
 {"source": "libmongoc/src/libmongoc/tests/test-mongoc-oidc.c", "lines": 1121}
