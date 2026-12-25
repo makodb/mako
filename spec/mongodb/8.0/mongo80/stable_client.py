@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from .client import Call, Client, ClientHistory
+from .client import Call, Client, ClientHistory, ComparedCall
 from .histories import seed
 from .query import fields
 from .stable import API_KEYS
@@ -32,6 +32,21 @@ def configure(config, repeated=False):
     return Call((rule,), None, request, Contains(expected, () if repeated else ("error",)))
 
 
+def annotate_events(template, api):
+    """Keep each prediction's own commands and apply the same version declaration."""
+    events = []
+    for item in template:
+        event = item.pattern if type(item) is IfPresent else item
+        cmd = event["command"]
+        require(not set(cmd.fields).intersection(API_KEYS), "manual API fields require a separate rule")
+        require(not set(cmd.absent).intersection(api.fields), "conflicting API declaration")
+        absent = cmd.absent + tuple(k for k in api.absent if k not in cmd.absent)
+        command = replace(cmd, fields={**cmd.fields, **api.fields}, absent=absent)
+        annotated = {**event, "command": command}
+        events.append(IfPresent(annotated) if type(item) is IfPresent else annotated)
+    return events
+
+
 def annotate(call, config):
     api = api_fields(config)
     expected = dict(call.expect.fields)
@@ -42,20 +57,17 @@ def annotate(call, config):
                 and len(expected["events"]) == 1 and expected["events"][0]["command"] == {},
                 "empty command body for a sensitive ordinary call")
         return call  # No API field can be observed in an empty event.
-    events = []
-    for item in expected["events"]:
-        event = item.pattern if type(item) is IfPresent else item
-        cmd = event["command"]
-        require(not set(cmd.fields).intersection(API_KEYS), "manual API fields require a separate rule")
-        command = Contains({**cmd.fields, **api.fields}, cmd.absent + api.absent)
-        annotated = {**event, "command": command}
-        events.append(IfPresent(annotated) if type(item) is IfPresent else annotated)
+    events = annotate_events(expected["events"], api)
     expected["events"] = events
+    if type(call) is ComparedCall and call.review.expect.fields.get("events"):
+        other = call.review.expect
+        fields = {**other.fields, "events": annotate_events(other.fields["events"], api)}
+        call = replace(call, review=replace(call.review, expect=replace(other, fields=fields)))
     rule = "client.api_declared" if config is not None else "client.api_omitted"
     rules = [*call.rules, rule]
     if config and any(type(e) is dict and e["name"] == "getMore" for e in events):
         rules.append("client.api_more")
-    return replace(call, rules=tuple(rules), expect=Contains(expected, call.expect.absent))
+    return replace(call, rules=tuple(rules), expect=replace(call.expect, fields=expected))
 
 
 def ordinary(histories):

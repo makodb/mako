@@ -79,9 +79,8 @@ class ControlTests(unittest.TestCase):
             original, = call.expect.fields["events"]
             compared, = call.review.expect.fields["events"]
             self.assertTrue(same_pattern(original["command"].fields, compared["command"].fields))
-            # The ordinary client has a separate API omission obligation.
-            self.assertEqual(original["command"].absent, compared["command"].absent + stable_client.API_KEYS)
-            self.assertEqual({**original, "command": compared["command"]}, compared)
+            self.assertTrue(set(stable_client.API_KEYS).issubset(compared["command"].absent))
+            self.assertTrue(same_pattern(original, compared))
             with self.assertRaises(Violation):
                 check(result(step), reply, {})
             for other in ({"min": low - 1, "max": high}, {"min": low, "max": high + 1}):

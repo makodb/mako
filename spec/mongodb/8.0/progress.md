@@ -11363,6 +11363,18 @@ selections and on the forced classic scan and group. Both
 slot-based shapes passed every remainder check. All collection
 readbacks passed. Every step has a verdict.
 
+**Stable API fields in independent C event checks**
+(`ce26233cc62990a7`, 12,110 histories, 4,333 rules, 2,169 documents).
+The first offline pass caught an older bucket test expecting
+asymmetric API checks. It now requires identical events. All
+2,981 tests passed. Of 661 ordinary C comparisons, 589 specify
+events and require all three API fields absent on each observed
+command. The other 72 cover only parts of the result. The manifest
+changed in 61 histories. All appear with the exact revised hashes
+in the nine focused suites. Of the 223 independent comparisons
+on those histories, 141 matched. Across the nine suites MongoDB
+gave 11,850/12,072 steps with every position checked.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

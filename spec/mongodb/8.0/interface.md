@@ -9333,6 +9333,15 @@ environment-dependent metadata and pooled clients remain open.
 
 ## Stable API selection
 
+Apply the [driver's declaration rule](https://specifications.readthedocs.io/en/latest/versioned-api/versioned-api/)
+to every monitored command in each prediction that specifies command
+events. This includes a second prediction evaluated after a primary
+mismatch. Check all three omitted fields when there is no declaration.
+Preserve an explicit false flag. Each predicate keeps its own event
+sequence, including a shorter sequence when cleanup is disputed.
+Predicates concerned only with replies gain no event evidence.
+Redacted commands without observable fields retain the redaction rule.
+
 [API version 1](mongo80/stable.py) is independent of server version 8.0.
 Resolve command membership by role using the
 [Stable API changelog](https://www.mongodb.com/docs/v8.0/reference/stable-api-changelog/).
