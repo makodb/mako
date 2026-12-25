@@ -5807,7 +5807,7 @@ does not describe that command. The [C driver](https://github.com/mongodb/mongo-
 sends both sequences. Automatic encryption has a different rule and
 is outside this observation.
 
-Run the [eight programs](mongo80/message_sections.py) on a private
+Run the [eight transport cases](mongo80/message_sections.py) on a private
 standalone. Cross both initial greetings with plain messages and
 each of snappy, zlib and zstd. Each acknowledged write uses OP_MSG
 with zero flags, inside OP_COMPRESSED if negotiated. Its sole type
@@ -5830,6 +5830,31 @@ command events. Require the physical trace on final readback, the
 logical arrays on command monitoring and the predicted collection
 contents. Command monitoring alone can reconstruct arrays without
 revealing how the driver encoded them.
+
+#### One round trip per write group
+
+The [test plan](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/message/OP_MSG.md#test-plan)
+also requires individual operations and mixed sizes. In three additional
+standalone histories, insert all rows, replace each by identifier, then
+delete each using the complete replacement as the equality filter. Require
+one insert, one update and one delete on the wire in that order. Each is
+acknowledged before the next command. Require one final empty find.
+
+| Case | Exact BSON lengths of each inserted and replacement document |
+|---|---|
+| One | 23 bytes |
+| Two | 23 bytes, 23 bytes |
+| Mixed | 23 bytes, 16,777,216 bytes |
+
+Use an int32 `_id` and a string `a`. The BSON overhead is 22 bytes.
+Change every string byte from x to y. Matching the entire replacement
+in each delete checks the new value and exercises a full-size selector.
+The [C batch rules](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-write-command.c#L705-L745)
+permit statement overhead and choose one batch for each of these groups.
+Check a separate sequence even for the singleton as a C driver property.
+Count inserted, matched, modified and removed rows separately. Each
+count must equal the number of input rows. The symbolic strings expand
+only for transport and explicit size checks.
 
 ### OP_MSG response streams
 

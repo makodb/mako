@@ -3,7 +3,7 @@
 from . import bitwise, bson_types, numeric_order, patterns
 from .bson_types import NUMBERS
 from .paths import Matches, match_paths
-from .terms import BsonLimit, DBPointer, Decimal128, Long, Regex, Symbol, Undefined, require
+from .terms import BsonLimit, DBPointer, Decimal128, Long, Regex, RepeatedText, Symbol, Undefined, require
 LOGIC = ("$and", "$or", "$nor")
 
 
@@ -12,6 +12,10 @@ def equals(a, b):
         a = a.text
     if type(b) is Symbol:
         b = b.text
+    if type(a) is RepeatedText and type(b) is str:
+        return len(b) == a.size and b.count(a.char) == a.size
+    if type(b) is RepeatedText and type(a) is str:
+        return equals(b, a)
     if type(a) is BsonLimit or type(b) is BsonLimit:
         return a is b
     if type(a) in numeric_order.TYPES and type(b) in numeric_order.TYPES:
@@ -126,7 +130,8 @@ def operator(name, arg, rules, options):
     if name in bitwise.TESTS:
         return bitwise.test(name, arg, rules)
     if name in ("$eq", "$ne"):
-        validate(arg)
+        if type(arg) is not RepeatedText:
+            validate(arg)
         rules.add("query." + name[1:])
         if arg is None:
             rules.add("query.null")

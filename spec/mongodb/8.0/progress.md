@@ -13693,6 +13693,16 @@ history hashes, eight primary disagreements and eight matching
 alternates. There were 38/46 passing steps after removing duplicate
 setup calls. Both reports replayed. No Mako run.
 
+**OP_MSG singleton and maximum-sized write pairs**
+(`58c4693404206f98`, 20,902 histories, 5,101 rules, 2,754 documents).
+Both manifests agreed. The first offline pass rejected an outdated
+count of C transport programs. Check the three new names separately
+and retain the original count for the others. All 3,650 tests then
+passed. All 458 steps of 11 histories passed, including [one request
+per write group](interface.md#one-round-trip-per-write-group) with
+16 MiB inserts, replacements and exact delete filters. The report
+replayed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -2511,7 +2511,8 @@ their [transport checks](interface.md#libmongoc-compressor-configuration-and-tra
 Use `run mongodb --offline --suite message-sections` for the
 [physical sections](interface.md#op_msg-write-sections) of collection
 and client bulk writes across both handshake forms and four codec
-settings.
+settings. Three additional histories verify the number of requests for
+[singleton and mixed-size writes](interface.md#one-round-trip-per-write-group).
 
 Use `run mongodb --offline --suite compression-negotiation` for all
 eight server compressor sets, every ordered offer in the raw and both

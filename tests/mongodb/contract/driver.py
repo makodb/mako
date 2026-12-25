@@ -668,7 +668,7 @@ def observe(binary, port, plan):
         observations[0]["initialHandshake"] = relay.handshakes
         return observations
     from mongo80 import message_sections
-    sections = any(message_sections.RULE in s.rules for s in plan.steps)
+    sections = any({message_sections.RULE, message_sections.SIZES}.intersection(s.rules) for s in plan.steps)
     if sections or any("client.codec_data" in s.rules for s in plan.steps):
         from contract import registered_compression
         if not registered_compression(plan, "client"):
