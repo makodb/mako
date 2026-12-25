@@ -13446,6 +13446,14 @@ namespace sequence. All 153 steps including setup passed. The
 stream durations were 154.116–177.516 ms. A timeout at final
 operation does not establish a shared stream lifetime. No Mako run.
 
+**GridFS lifetime across caller delays**
+(`ad090f49744e42cc`, 19,431 histories, 4,888 rules, 2,394 documents).
+All 3,519 offline tests passed. All nine server-delay checks and
+their setup steps passed again. In each additional standalone case
+the driver sent file commands after 225 ms of caller idle time and
+completed successfully despite a 150 ms limit. Preserve the three
+differences, with 153 of 156 steps passing overall. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

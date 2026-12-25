@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `818dd70f7e0b27ce`. Regenerate with `coverage --matrix`.
+Snapshot `ad090f49744e42cc`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -774,7 +774,7 @@ The [discovery fault suite](README.md#discovery-faults) runs 28 pool programs wi
 
 The [pool fault suite](README.md#pool-faults) observes 17 pool programs under installed server faults. Its public callbacks come from the Python observer.
 
-The [driver helper suite](README.md#driver-helpers) adds 156 public API programs. The C driver retains its own verdict and capability limits.
+The [driver helper suite](README.md#driver-helpers) adds 159 public API programs. The C driver retains its own verdict and capability limits.
 
 The [authenticated retry suite](README.md#authenticated-retries) has 78 pool observer programs plus replica setup. The literal network failures and the extra code 91 controls keep separate verdicts.
 

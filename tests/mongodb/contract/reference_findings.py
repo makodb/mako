@@ -204,6 +204,7 @@ TOPICS = (
     ("Connection handshake timing", "client.fault_timeout_handshake_selection"),
     ("DNS resolution before URI option conflicts", "client.uri_dns_order"),
     ("Deadline without a selectable server", "client.timeout_no_server"),
+    ("GridFS lifetime across idle time", "client.timeout_grid_lifetime"),
     ("GridFS stream timeouts", "client.timeout_grid_close client.timeout_grid_abort client.timeout_grid_read"),
     ("Session cleanup deadline and abort suppression", "client.timeout_end_session client.timeout_end_suppress"),
     ("Abort deadline after callback timeout", "client.timeout_callback_abort"),

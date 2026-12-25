@@ -35,5 +35,20 @@ def history(profile, action):
     return Program(name, (step,), profile, SUITE, 7 if action == "read" else 6)
 
 
+def expiration(action):
+    """Idle for longer than the lifetime, then require no new blocking file work."""
+    setup = history(PROFILES[0], action)
+    step, = setup.steps
+    request = {k: v for k, v in step.request.items() if k not in ("install", "off", "file")}
+    request["idleMS"] = 225
+    if action == "read":
+        request.update(contents=[1, 2, 3, 4], filename="readable", chunkSizeBytes=2)
+    expected = {"result": "timeout", "commands": [], "elapsedUS": Kind.POSITIVE,
+                "idleUS": Kind.POSITIVE, "expired": True, "control": True}
+    check = Check(step.command, request, ("client.timeout_grid_lifetime",), expected)
+    return Program("grid_lifetime_" + action, (check,), setup.profile, SUITE, 8)
+
+
 def histories():
-    return [history(profile, action) for profile in PROFILES for action in ACTIONS]
+    return ([history(profile, action) for profile in PROFILES for action in ACTIONS]
+            + [expiration(action) for action in ACTIONS])

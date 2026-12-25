@@ -10,7 +10,7 @@ class GridFSDeadlineTests(unittest.TestCase):
     def test_source_examples(self):
         rows = sources.rows("timeout_gridfs")
         self.assertEqual(len(rows), 4)
-        for plan in model.histories():
+        for plan in model.histories()[:9]:
             req = plan.steps[0].request
             pos = {"close": 0, "abort": 1, "read": 3}[req["action"]]
             self.assertEqual(req["install"], rows[pos]["install"])
@@ -34,7 +34,7 @@ class GridFSDeadlineTests(unittest.TestCase):
                 check(step.expect, {**sample, **change}, {})
 
     def test_summary_checks_samples(self):
-        plans = model.histories()
+        plans = model.histories()[:9]
         self.assertEqual(len({p.name for p in plans}), 9)
         rows = [{"history": p.name, "sample": dict(p.steps[0].expect, elapsedUS=151000)} for p in plans]
         passed = [(p.name, 1, p.steps[0]) for p in plans]
@@ -48,3 +48,23 @@ class GridFSDeadlineTests(unittest.TestCase):
         rows[-1]["sample"]["elapsedUS"] = False
         with self.assertRaises(ValueError):
             target.summarize(rows, plans, passed)
+
+
+    def test_expiration_after_idle(self):
+        for action in model.ACTIONS:
+            plan = model.expiration(action)
+            step, = plan.steps
+            req = step.request
+            self.assertNotIn("install", req)
+            self.assertGreater(req["idleMS"], req["timeoutMS"])
+            sample = dict(step.expect, idleUS=226000, elapsedUS=13)
+            passed = [(plan.name, 1, step)]
+            rows = [{"history": plan.name, "sample": sample}]
+            target.summarize(rows, [plan], passed)
+            for change in ({"expired": False}, {"result": "success"}, {"commands": [step.command]},
+                           {"control": False}):
+                with self.assertRaises(Violation):
+                    check(step.expect, {**sample, **change}, {})
+            sample["idleUS"] = 149999
+            with self.assertRaises(ValueError):
+                target.summarize(rows, [plan], passed)
