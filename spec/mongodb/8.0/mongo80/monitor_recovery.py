@@ -3,7 +3,8 @@
 from dataclasses import dataclass, replace
 
 from . import crud_programs, retry_writes, stable_client, topology_events
-from .client import Client, ClientHistory
+from .client import Client, ClientHistory, ComparedCall
+from .terms import OneOf
 from .terms import Bind, Contains, DifferentFrom, ElapsedMillis, Elements, Kind, Labels, Ref, require
 
 
@@ -21,6 +22,8 @@ READY = "client.monitor_ready"
 RECOVER = "client.monitor_later"
 ZERO = "client.monitor_zero"
 INTEGRATION = "client.monitor_integration"
+DIAGNOSTICS = "client.monitor_error_change"
+EXACT = "client.monitor_single_unknown"
 SHORT = ((COMMAND, 0), (NETWORK, 1), (TIMEOUT, 1))
 DROP = "client.application_disconnect"
 SLOW = "client.application_timeout"
@@ -135,6 +138,13 @@ def history(suite, index, *, integration=False):
     return Recovery("driver-" + c.collection, tuple(calls), application=app, times=times, action=tuple(action.items()))
 
 
+def heartbeat_errors():
+    """For two failed checks of one standalone, distinguish changes of error from changes of type."""
+    return OneOf(tuple({"failures": 2, "compared": 2, "different": different, "fromStandalone": 1,
+                        "fromUnknown": int(different), "unknownCount": 1 + int(different)}
+                       for different in (False, True)))
+
+
 def later(suite, index, *, integration=False):
     """Interrupt an active monitoring stream after the first acknowledged batch."""
     require(type(index) is int and (suite, index) in LATER, "published monitor check")
@@ -164,10 +174,19 @@ def later(suite, index, *, integration=False):
                   "writeConnections": [first, Bind("replacement", Kind.POSITIVE, fresh=True)],
                   "unknownCount": 1 if suite == COMMAND else Kind.POSITIVE}
         rule = INTEGRATION if integration else RECOVER
-        if integration and suite == TIMEOUT:
-            fields["unknownCount"] = 1
-    calls.extend([write(c, 3), control("push", rule, fields, snapshotMonitor=True),
-                  control("destroy", READY), readback(c)])
+    if integration and suite == TIMEOUT:
+        callbacks = calls[3]
+        calls[3] = replace(callbacks, request={**callbacks.request, "compareMonitorErrors": True})
+        del fields["unknownCount"]
+        fields["heartbeatErrors"] = heartbeat_errors()
+        snapshot = control("push", DIAGNOSTICS, fields, snapshotMonitor=True)
+        # Preserve the earlier exact count on this same snapshot, including
+        # when its two errors differ. A disagreement cannot erase readback.
+        published = Contains({"heartbeatErrors": Contains({"unknownCount": 1})})
+        snapshot = ComparedCall.alongside(snapshot, EXACT, published)
+    else:
+        snapshot = control("push", rule, fields, snapshotMonitor=True)
+    calls.extend([write(c, 3), snapshot, control("destroy", READY), readback(c)])
     return Recovery("driver-" + c.collection, tuple(calls), application=app, times=times, action=tuple(action.items()),
                     connect_ms=timeout, after_insert=True)
 

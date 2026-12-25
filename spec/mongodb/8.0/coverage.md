@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `a3f2f3a13b0d26cb`. Regenerate with `coverage --matrix`.
+Snapshot `fdda19b115558dbe`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -186,6 +186,7 @@ Of 117 original questions, 117 have [recorded decisions](reviews.json) and 0 rem
 - `client.map_finalizer` has 1 independent public check alongside `client.map_null`. On the same simple C call check both the declared nullable finalizer and the failure implied by a strict reading of the manual. Require the original BSON null in the event.
 - `client.merge_envelope` has 1 independent public check alongside `client.merge_type`. The C driver defines a mapping for missing error codes. Compare the full server error fields on the very same C result.
 - `client.modulus_rejection` has 24 independent public checks alongside `client.arithmetic_zero`. The database helper must report the server failure with the same numeric code. This obligation has no dependency on which engine handled the projection. Its binding is private to the comparison on the single C result.
+- `client.monitor_single_unknown` has 1 independent public check alongside `client.monitor_error_change`. The earlier timeout test counts every change ending in Unknown and requires one. The C driver includes error equality in its description comparison. Keep the exact test on the same snapshot even if two failed heartbeats carry distinct errors and the second transition begins in Unknown.
 - `client.more_admitted` has 4 independent public checks alongside `client.strict_cursor`. The corresponding C predicates require the same replies and a server error on the request after exhaustion. A secondary observation checks the int64 ID type locally. The primary observation retains exact identity against the opening result.
 - `client.numeric_spelling` has 1 independent public check alongside `client.nonfinite_text`. Compare the returned C cursor rows with the narrower documented grammar separately from the release spellings. Require the same aggregate command.
 - `client.oid_signed_seconds` has 7 independent public checks alongside `client.oid_unsigned`. Distinguish libbson's unsigned local timestamp accessor from the independently predicted server expression results on the C aggregate cursor. Both readings require the same command event sequence.
@@ -727,7 +728,7 @@ The [failpoint suite](README.md#test-commands) defines 19 separate histories. Th
 
 ## Driver specification sources
 
-The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 32 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 1,870 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
+The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 32 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 1,868 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
 
 Explicit prose test sections appear below. The count is the number of distinct rules citing any line of that section.
 

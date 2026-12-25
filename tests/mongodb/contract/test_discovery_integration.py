@@ -36,13 +36,32 @@ class IntegrationEdition(unittest.TestCase):
                 self.assertEqual(getattr(short, attr), getattr(regular, attr))
             view = short.steps[-3]
             self.assertEqual(len(view.expect.fields["greetingFaults"]), 2)
-            self.assertEqual(view.rules, (model.INTEGRATION,))
+            self.assertEqual(view.rules, (model.DIAGNOSTICS if key[0] == model.TIMEOUT else model.INTEGRATION,))
             for left, right in zip(short.steps, regular.steps, strict=True):
                 self.assertEqual(left.command, right.command)
                 if left.command == "insert":
                     self.assertEqual(left.request["documents"], right.request["documents"])
             if key[0] == model.TIMEOUT:
-                self.assertEqual(view.expect.fields["unknownCount"], 1)
+                self.assertEqual(view.review.rule, model.EXACT)
+                self.assertEqual(view.review.expect.fields["heartbeatErrors"].fields["unknownCount"], 1)
+
+    def test_error_equality_and_published_count_are_separate(self):
+        plan = model.integration(model.TIMEOUT, 1)
+        self.assertTrue(plan.steps[3].request["compareMonitorErrors"])
+        view = plan.steps[-3]
+        pattern = view.expect.fields["heartbeatErrors"]
+        same = {"failures": 2, "compared": 2, "different": False,
+                "fromStandalone": 1, "fromUnknown": 0, "unknownCount": 1}
+        changed = {**same, "different": True, "unknownCount": 2, "fromUnknown": 1}
+        check(pattern, same, {})
+        check(pattern, changed, {})
+        check(view.review.expect, {"heartbeatErrors": same}, {})
+        with self.assertRaises(Violation):
+            check(view.review.expect, {"heartbeatErrors": changed}, {})
+        for value in (dict(same, different=True), dict(changed, different=False), dict(changed, unknownCount=1),
+                      dict(changed, fromStandalone=2), dict(changed, failures=1), dict(same, compared=1)):
+            with self.assertRaises(Violation):
+                check(pattern, value, {})
         with self.assertRaises(Unsupported):
             model.integration(model.COMMAND, 1)
 

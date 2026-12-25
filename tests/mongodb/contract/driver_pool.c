@@ -29,6 +29,10 @@ struct pool_observer {
     uint32_t awaited;
     uint32_t descriptions;
     uint32_t unknown;
+    uint32_t from_standalone, from_unknown;
+    bool compare_monitor_errors, different_errors;
+    uint32_t checked_errors;
+    bson_error_t first_monitor_error;
     uint32_t commands;
     bool active;
     bool observe_lifecycle;
@@ -215,7 +219,15 @@ static void server_changed(const mongoc_apm_server_changed_t *event) {
     BSON_APPEND_UTF8(&value, "type", type);
     pthread_mutex_lock(&state->lock);
     append_event(&state->servers, state->descriptions++, &value);
-    if (!strcmp(type, "Unknown")) state->unknown++;
+    if (!strcmp(type, "Unknown")) {
+        state->unknown++;
+        if (state->compare_monitor_errors) {
+            const mongoc_server_description_t *old = mongoc_apm_server_changed_get_previous_description(event);
+            const char *previous = mongoc_server_description_type(old);
+            if (!strcmp(previous, "Standalone")) state->from_standalone++;
+            if (!strcmp(previous, "Unknown")) state->from_unknown++;
+        }
+    }
     pthread_cond_signal(&state->change);
     pthread_mutex_unlock(&state->lock);
     bson_destroy(&value);
@@ -298,6 +310,19 @@ static void heartbeat_succeeded(const mongoc_apm_server_heartbeat_succeeded_t *e
 
 static void heartbeat_failed(const mongoc_apm_server_heartbeat_failed_t *event) {
     pool_observer_t *state = mongoc_apm_server_heartbeat_failed_get_context(event);
+    if (state->compare_monitor_errors) {
+        bson_error_t error = {0};
+        mongoc_apm_server_heartbeat_failed_get_error(event, &error);
+        pthread_mutex_lock(&state->lock);
+        if (state->checked_errors++ == 0) {
+            state->first_monitor_error = error;
+        } else {
+            const bson_error_t *first = &state->first_monitor_error;
+            state->different_errors = first->domain != error.domain || first->code != error.code ||
+                                      strncmp(first->message, error.message, sizeof(error.message)) != 0;
+        }
+        pthread_mutex_unlock(&state->lock);
+    }
     beat(state, "mongoc_apm_server_heartbeat_failed_get_awaited",
          mongoc_apm_server_heartbeat_failed_get_awaited(event), &state->beat_failures);
 }
@@ -784,6 +809,8 @@ bool pool_control(pool_observer_t *state, const char *uri, mongoc_client_t **cli
         }
         state->observe_beats = bson_has_field(req, "observeHeartbeats");
         state->monitor_recovery = bson_has_field(req, "monitorRecovery");
+        state->compare_monitor_errors = bson_has_field(req, "compareMonitorErrors");
+        if (state->compare_monitor_errors && !state->monitor_recovery) exit(2);
         state->observe_election = bson_has_field(req, "observeElection");
         ok = callbacks(state);
     } else if (!strcmp(api, "mongoc_client_pool_set_structured_log_opts")) {
@@ -813,7 +840,19 @@ bool pool_control(pool_observer_t *state, const char *uri, mongoc_client_t **cli
         if (bson_has_field(req, "snapshotMonitor")) {
             if (!state->monitor_recovery) exit(2);
             BSON_APPEND_ARRAY(out, "descriptions", &state->servers);
-            BSON_APPEND_INT32(out, "unknownCount", (int32_t)state->unknown);
+            if (state->compare_monitor_errors) {
+                bson_t errors;
+                BSON_APPEND_DOCUMENT_BEGIN(out, "heartbeatErrors", &errors);
+                BSON_APPEND_INT32(&errors, "unknownCount", (int32_t)state->unknown);
+                BSON_APPEND_INT32(&errors, "fromStandalone", (int32_t)state->from_standalone);
+                BSON_APPEND_INT32(&errors, "fromUnknown", (int32_t)state->from_unknown);
+                BSON_APPEND_INT32(&errors, "failures", (int32_t)state->beat_failures);
+                BSON_APPEND_INT32(&errors, "compared", (int32_t)state->checked_errors);
+                BSON_APPEND_BOOL(&errors, "different", state->different_errors);
+                bson_append_document_end(out, &errors);
+            } else {
+                BSON_APPEND_INT32(out, "unknownCount", (int32_t)state->unknown);
+            }
             BSON_APPEND_INT32(out, "awaitedChecks", (int32_t)state->awaited);
         }
         state->active = false;

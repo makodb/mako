@@ -13674,6 +13674,15 @@ with the public guidance on filtering capped names and forwarding
 comments. All eight alternate predictions matched. Nothing was
 skipped and the report replayed. No Mako run.
 
+**Heartbeat error equality and exact event counts**
+(`fdda19b115558dbe`, 20,883 histories, 5,096 rules, 2,754 documents).
+Both manifests agreed and all 3,644 offline checks passed. All 252
+steps in 24 monitoring histories ran and matched the main predictions,
+including client disposal and final readback. The [separate check of the
+published count](interface.md#one-type-change-and-two-error-reports)
+still disagreed. The observer counted two distinct errors and one
+type change. The reference report replayed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

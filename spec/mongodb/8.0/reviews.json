@@ -395,6 +395,13 @@
       ],
       "reason": "The public agent identification table requires the first populated match. The C release serializes only provider and container fields. Evaluate both expectations on the initial handshake."
     },
+    "client.monitor_single_unknown": {
+      "kind": "driver",
+      "related": [
+        "client.monitor_error_change"
+      ],
+      "reason": "The earlier timeout test counts every change ending in Unknown and requires one. The C driver includes error equality in its description comparison. Keep the exact test on the same snapshot even if two failed heartbeats carry distinct errors and the second transition begins in Unknown."
+    },
     "client.list_collections_capped_261": {
       "kind": "driver",
       "related": [

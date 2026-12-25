@@ -108,7 +108,9 @@ def verify(old, new, suite, index):
             observer = pool_recovery.integration_timeout()
             step, = observer.steps
             equal(step.request["install"], short, "pool observer input")
-            equal(program.steps[-3].expect.fields["unknownCount"], 1, "C unknown count")
+            assertion = program.steps[-3].review
+            equal(assertion.rule, monitor.EXACT, "independent C count predicate")
+            equal(assertion.expect.fields["heartbeatErrors"].fields["unknownCount"], 1, "C unknown count")
             current_ops.extend([count_event(UNKNOWN, step.expect["finalUnknown"]),
                                 count_event(CLEAR, step.expect["finalCount"])])
             standalone["poolHistory"] = observer.name

@@ -6291,6 +6291,27 @@ using the change in the server counter. Count the client events
 independently after recovery. A connection change alone cannot
 establish the number of pool clear events.
 
+#### One type change and two error reports
+
+The C integration test counts [every description change ending in
+Unknown](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/tests/json-test-monitoring.c#L230-L242).
+This includes a transition from Unknown to Unknown. Keep the
+published equality `unknownCount == 1` as an independent check on
+the exact snapshot after the second acknowledged batch. A failure
+of this equality is still a disagreement even if the application
+recovers and the data are intact.
+
+For the same two interruptions the [C observer](../../../tests/mongodb/contract/driver_pool.c)
+reads the two heartbeat errors in the callbacks. Compare their
+domains, codes and message bytes as in [server description
+equality](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-server-description.c#L1213-L1219).
+Record only the comparison and counts. Independently use each
+description callback's previous and new types. With the other
+description fields fixed, require one transition from Standalone
+to Unknown and a transition from Unknown to Unknown exactly when
+the two errors differ. Preserve the checks of pool destruction and
+final readback after evaluating both predictions.
+
 #### Known, readable and writable servers
 
 The [availability programs](mongo80/discovery_roles.py) select one
