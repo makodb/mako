@@ -2447,6 +2447,7 @@
 {"source": "libmongoc/src/libmongoc/doc/mongoc_client_get_server_description.rst", "lines": 27}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_client_get_server_descriptions.rst", "lines": 55}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_client_get_uri.rst", "lines": 25}
+{"source": "libmongoc/src/libmongoc/doc/mongoc_client_new.rst", "lines": 29}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_client_new_from_uri.rst", "lines": 29}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_client_new_from_uri_with_error.rst", "lines": 27}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_client_pool_append_metadata.rst", "lines": 50}

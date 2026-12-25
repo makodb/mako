@@ -228,6 +228,7 @@ from mongo80 import cross_rename, routed_restart, stream_restart, stream_shardin
 from mongo80 import stream_expired, stream_members, stream_routed
 from mongo80 import stream_initial, stream_positions, watch_catalog, watch_changes, watch_resume
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
+from mongo80 import session_methods
 from mongo80 import session_buffer, session_fork, session_gossip, session_heartbeat, session_preference, session_reuse
 from mongo80 import concerns, replica, retry, retry_client, session_access, session_client, sessions
 from mongo80 import session_store
@@ -1298,7 +1299,13 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError("unregistered Queryable Encryption program")
             if layer == "client" and any(key not in exports for s in plan.steps for key in apm.getters(s)):
                 raise ValueError(f"unknown encryption callback call in {plan.name}")
-        watch = layer == "client" and not (catalog_txn or count_view or qe) and (plan.name.startswith("driver-stream_published_")
+        session_method = layer == "client" and (plan.name.startswith(session_methods.PREFIX) or any(
+            {session_methods.PAIR, session_methods.FOREIGN, session_methods.RELEASED}.intersection(s.rules)
+            for s in plan.steps))
+        if session_method and not session_methods.registered(plan):
+            raise ValueError("invalid session method schedule")
+        watch = layer == "client" and not (catalog_txn or count_view or qe or session_method) and (
+                                       plan.name.startswith("driver-stream_published_")
                                        or any(watch_rules.intersection(s.rules)
                                               or {"iterateWatch", "watchFault", "observeResume",
                                                   "watchSeries", "observeCleanup",
@@ -2084,7 +2091,10 @@ def validate(plans, rules, layer="wire"):
             if layer == "client" and "clientSlot" in step.request:
                 slot = step.request["clientSlot"]
                 logins = local_logins[step.router if cache_session else 0]
-                if qe:
+                if session_method:
+                    if type(slot) is not int or slot != 1 or session_methods.FOREIGN not in step.rules:
+                        raise ValueError("invalid second session client")
+                elif qe:
                     if type(slot) is not int or slot != 1:
                         raise ValueError("invalid QE storage client")
                 elif catalog_txn:
@@ -3470,6 +3480,8 @@ def _suites():
     clients.extend(session_heartbeats)
     forked_sessions = list(session_fork.histories())
     clients.extend(forked_sessions)
+    method_sessions = list(session_methods.histories())
+    clients.extend(method_sessions)
     direct_clients = client_lifetime.histories()
     clients.extend(direct_clients)
     error_clients = client_errors.histories()
@@ -4012,6 +4024,7 @@ def _suites():
             session_gossip.SUITE: gossip_pairs,
             session_heartbeat.SUITE: session_heartbeats,
             session_fork.SUITE: forked_sessions,
+            session_methods.SUITE: method_sessions,
             client_lifetime.SUITE: direct_clients,
             client_errors.SUITE: error_clients,
             "transactions": txn + txn_clients + commit_examples + txn_write_examples + txn_fault_cases,

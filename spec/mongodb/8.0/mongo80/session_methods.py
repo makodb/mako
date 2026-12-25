@@ -1,0 +1,99 @@
+"""Session arguments, client ownership and saved options after disposal."""
+
+from dataclasses import replace
+
+from . import stable_client
+from .client import Call
+from .session_client import SessionClient
+from .terms import Bind, Contains, DifferentFrom, Kind, Ref, TextIncludes, require, same_pattern
+
+
+SUITE = "session-methods"
+PREFIX = "driver-session_method_"
+PAIR = "client.session_method_pair"
+FOREIGN = "client.session_method_foreign"
+RELEASED = "client.session_method_expired"
+OPTION = Ref("sessionOption", Kind.INT64)
+CRUD = ("find_with_opts", "aggregate", "count_documents", "insert_one", "insert_many",
+        "update_one", "update_many", "replace_one", "delete_one", "delete_many")
+
+
+def application(c, method, index):
+    require(method in CRUD and index in (1, 2), "session collection helper")
+    row = {"_id": index}
+    if method == "find_with_opts":
+        c.find(row)
+    elif method == "aggregate":
+        c.aggregate([{"$match": row}])
+    elif method == "count_documents":
+        c.count(row)
+    elif method.startswith("insert"):
+        c.insert([row, {"_id": index + 2}] if method == "insert_many" else [row], many=method == "insert_many")
+    elif method.startswith("update"):
+        c.update(row, {"$inc": {"n": 1}}, many=method == "update_many")
+    elif method == "replace_one":
+        c.update(row, {**row, "replaced": True}, replace=True)
+    else:
+        c.delete(row, many=method == "delete_many")
+
+
+def rejected(valid, foreign):
+    # The only surviving application value is a copy made by session_append.
+    request = dict(valid.request)
+    require(request.pop("useSession") is True, "explicit operation required")
+    request["opts"] = {**request.get("opts", {}), "sessionId": OPTION}
+    if foreign:
+        request["clientSlot"] = 1
+    error = Contains({"domain": "command", "invalidArgument": True, "message": TextIncludes(("Invalid sessionId",))})
+    fields = {"success": False, "events": [], "error": error}
+    return Call((FOREIGN if foreign else RELEASED,), valid.command, request, Contains(fields))
+
+
+def begin(c):
+    c.method("new", FOREIGN, {"clientSlot": 1})
+    c.start(causalConsistency=False)
+    c.method("session_append", "client.session_identity", {"input": {}},
+             value={"sessionId": Bind(OPTION.name, OPTION.kind)})
+
+
+def mark(step, explicit, owner):
+    event, = step.expect.fields["events"]
+    body = event["command"]
+    fields = dict(body.fields)
+    if not explicit:
+        # The original explicit session stays checked out on the same client.
+        fields["lsid"] = {"id": DifferentFrom(Ref(owner.name, Kind.UUID4))}
+    command = Contains(fields, (*body.absent, "sessionId"))
+    value = {**step.expect.fields, "events": [{**event, "command": command}]}
+    return replace(step, rules=(*step.rules, PAIR), expect=replace(step.expect, fields=value))
+
+
+def history(method):
+    c = SessionClient("session_method_" + method)
+    if not method.startswith("insert"):
+        c.insert([{"_id": 1}, {"_id": 2}], many=True)
+    begin(c)
+    owner = c.active
+    application(c, method, 1)
+    explicit = c.calls[-1] = mark(c.calls[-1], True, owner)
+    # Omit the argument while the session is still alive.
+    c.active = None
+    application(c, method, 2)
+    c.calls[-1] = mark(c.calls[-1], False, owner)
+    c.active = owner
+    require(explicit.request["api"] == "mongoc_collection_" + method, "wrong helper")
+    c.calls.append(rejected(explicit, True))
+    c.end()
+    c.calls.append(rejected(explicit, False))
+    c.find({}, sort={"_id": 1})
+    return next(stable_client.ordinary([c.finish()]))
+
+
+def histories():
+    for method in CRUD:
+        yield history(method)
+
+
+def registered(plan):
+    method = plan.name.removeprefix(PREFIX)
+    return method in CRUD and same_pattern(history(method), plan)

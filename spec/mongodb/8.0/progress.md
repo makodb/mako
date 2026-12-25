@@ -12940,6 +12940,15 @@ pruning comparison matched both and all four differences among
 70 reuse steps. Lifetime and heartbeat suites passed 78 steps,
 with one independent clock dispute. No Mako run.
 
+**Session arguments on ten collection helpers**
+(`dd4b5194e5e0d3b8`, 16,571 histories, 4,759 rules, 2,324 documents).
+Bind the session option before destroying a handle. Require local
+rejection by another client and after disposal. Compare explicit
+and implicit UUIDs and read the resulting data. All 3,369 offline
+tests and 112 new checks passed. Sessions and session options passed
+333 steps with four independent disagreements. Two of 36 fork steps
+differed, both matching C pruning. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

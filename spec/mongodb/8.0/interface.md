@@ -5035,6 +5035,23 @@ endpoint alone cannot establish that the same connection was used.
 An ordinary router has no service ID. No assertion about which shard
 member served a routed read is inferred from the endpoint.
 
+### Per-method session arguments
+
+Run `--suite session-methods` for [tests 4 through 6](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/sessions/tests/README.md#L76-L113).
+Start with ten collection helpers covering find, aggregate,
+countDocuments, insertOne and insertMany, updateOne and updateMany,
+replaceOne, deleteOne and deleteMany. Each program observes both
+the explicit session UUID and the local int64 option obtained
+through `mongoc_client_session_append`.
+
+Keep the explicit handle checked out when omitting the argument on
+the next call. Require a different implicit UUID and check both
+commands and API results. Apply the saved option on a different
+client, then on the original client after destroying the session.
+Require local rejection with no started command in each case.
+Only the copied BSON travels between calls. Never dereference a
+destroyed handle. Check the final data after the two rejections.
+
 ### Session ownership across fork
 
 Run `--suite session-fork` for [tests 12 and 13](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/sessions/tests/README.md#L154-L173).
