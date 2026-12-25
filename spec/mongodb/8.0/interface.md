@@ -4988,6 +4988,25 @@ started command. Check the second reply for a nondecreasing time.
 There are no intervening application calls. This test does not
 use the session's operation time as a substitute for cluster time.
 
+For [session test 20](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/sessions/tests/README.md#L242-L254),
+run `--suite session-heartbeats`. The first client records the ping
+reply clock. A separate C process inserts with a strictly later
+clock on the same primary. A loopback observer forwards the original
+frames and checks for a complete monitoring exchange between the
+insert and the next ping. Ignore initial handshakes. Subsequent
+polls must omit `$clusterTime`. The heartbeat reply must cover the
+write, while the next application ping must still send the first
+reply's entire clock. Check the new reply independently.
+
+Allow one interval before a direct client's next server selection.
+For a pool, wait until the monitoring socket starts its following
+poll to establish that the previous reply was processed. Verify both
+started and succeeded callbacks. The first application ping on a
+fresh pool also carries a separate comparison with test 3. The C
+stream retains the topology from before the application handshake.
+The public case requires a first command clock. Keep that disagreement
+separate from the check for clock changes through monitoring.
+
 ### Cursor sessions with read preferences
 
 Run [session test 11](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/sessions/tests/README.md#L146-L152)

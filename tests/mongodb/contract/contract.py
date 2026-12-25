@@ -228,7 +228,7 @@ from mongo80 import cross_rename, routed_restart, stream_restart, stream_shardin
 from mongo80 import stream_expired, stream_members, stream_routed
 from mongo80 import stream_initial, stream_positions, watch_catalog, watch_changes, watch_resume
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
-from mongo80 import session_buffer, session_gossip, session_preference, session_reuse
+from mongo80 import session_buffer, session_gossip, session_heartbeat, session_preference, session_reuse
 from mongo80 import concerns, replica, retry, retry_client, session_access, session_client, sessions
 from mongo80 import session_store
 from mongo80 import cluster_parameters, expiry, oplog, read_limits, transaction_client, transactions, write_block
@@ -595,7 +595,7 @@ def driver_events(plan, step, seen, drops):
         raise ValueError(f"{plan.name} uses the replica implicit session rule outside its profile")
     events = step.expect.fields["events"]
     gossip = session_gossip.RULE in step.rules
-    clock = "client.clock_reply" in step.rules or gossip
+    clock = "client.clock_reply" in step.rules or gossip or session_heartbeat.ADVANCE in step.rules
     resume = any(k in step.rules for k in ("client.stream_resume", stream_expired.START,
                                            stream_expired.RESUME, stream_members.RESUME))
     stream = resume or bool({stream_positions.PAGE, stream_initial.REOPEN, stream_expired.OPEN, stream_expired.MIDDLE,
@@ -955,6 +955,7 @@ def pooled_clients(profile=None):
     candidates = (*selection_cases(), *topology_events.histories(), *heartbeat_modes.histories(),
                   *topology_snapshots.histories(),
                   *topology_logs.histories(), *monitor_recovery.histories(), *primary_change.histories(),
+                  session_heartbeat.history(True),
                   *(p for p in session_reuse.histories() if type(p) is pool_settings.PoolHistory),
                   *pool_settings.histories(), *(p for p in certificate_users.settings() if p.pooled),
                   *(p for p in socket_timeouts.histories() if p.pooled))
@@ -1507,6 +1508,11 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError(f"invalid callback lifetime in {plan.name}")
             if any(key not in exports for s in plan.steps for key in apm.getters(s)):
                 raise ValueError(f"unknown callback getter in {plan.name}")
+        if layer == "client" and (plan.name.startswith(session_heartbeat.PREFIX) or any(
+                {session_heartbeat.RULE, session_heartbeat.POLL, session_heartbeat.ADVANCE,
+                 session_heartbeat.SNAPSHOT}.intersection(s.rules) or "heartbeat" in getattr(s.expect, "fields", {})
+                for s in plan.steps)):
+            session_heartbeat.pooled(plan)
         if layer == "client" and (plan.name.startswith(session_gossip.PREFIX)
                                   or any(session_gossip.RULE in s.rules for s in plan.steps)):
             if not any(p.name == plan.name and same_pattern(plan, p) for p in session_gossip.histories()):
@@ -3456,6 +3462,8 @@ def _suites():
     clients.extend(session_routers)
     gossip_pairs = list(session_gossip.histories())
     clients.extend(gossip_pairs)
+    session_heartbeats = session_heartbeat.histories()
+    clients.extend(session_heartbeats)
     direct_clients = client_lifetime.histories()
     clients.extend(direct_clients)
     error_clients = client_errors.histories()
@@ -3996,6 +4004,7 @@ def _suites():
             session_preference.SUITE: session_prefs,
             session_preference.ROUTERS: [session_router_init, *session_routers],
             session_gossip.SUITE: gossip_pairs,
+            session_heartbeat.SUITE: session_heartbeats,
             client_lifetime.SUITE: direct_clients,
             client_errors.SUITE: error_clients,
             "transactions": txn + txn_clients + commit_examples + txn_write_examples + txn_fault_cases,

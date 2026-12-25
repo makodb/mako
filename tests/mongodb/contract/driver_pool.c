@@ -367,7 +367,7 @@ static void capture_beats(pool_observer_t *state, const bson_t *req, bson_t *out
         BSON_APPEND_INT32(out, "heartbeatStarts", (int32_t)state->beat_starts);
     }
     /* Published heartbeat expectations allow extra events after the prefix. */
-    const uint32_t limit = positive_option(req, "prefix", 3);
+    const uint32_t limit = positive_option(req, "prefix", 4);
     bson_t prefix = BSON_INITIALIZER;
     bson_iter_t it;
     if (!bson_iter_init(&it, &state->heartbeats)) exit(2);

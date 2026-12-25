@@ -12922,6 +12922,14 @@ whole signed clock, including its binary hash and key ID. All 3,362
 offline tests passed. The clock, causal, routed and direct preference
 selections passed 28, 469, 324 and 477 steps. No Mako run.
 
+**Observe heartbeat clocks after an independent write**
+(`3fbe7e653581dac5`, 16,557 histories, 4,752 rules, 2,324 documents).
+Run session prose 20 with a single client and a pool. Require a
+complete post-write monitoring exchange and compare the original
+application clock on the next ping. All 3,365 offline tests and
+540 focused steps passed. The fresh pool's first ping conflicts
+with one separate public prediction from session test 3. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

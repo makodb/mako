@@ -296,6 +296,10 @@ def invoke_local(binary, plan):
 
 def observe(binary, port, plan):
     from contract import discovery_program
+    from mongo80 import session_heartbeat
+    if plan.name.startswith(session_heartbeat.PREFIX):
+        import session_heartbeat_target
+        return session_heartbeat_target.observe(binary, port, plan)
     if type(plan) is oidc.Program:
         import oidc_target
         return oidc_target.observe(binary, port, plan)
@@ -1094,11 +1098,17 @@ def _bound_calls(binary, port, plan, bindings):
 
 
 @contextmanager
-def _live_calls(binary, uri, plan, request, *, action=None):
+def _live_calls(binary, uri, plan, request, *, action=None, heartbeat_pool=False):
     wait = command_timeout(plan) + 25
+    args = [binary, uri]
+    if heartbeat_pool:
+        from mongo80 import session_heartbeat
+        if not session_heartbeat.pooled(plan):
+            raise ValueError("expected a pooled heartbeat clock program")
+        args.append("--pool")
     channel, peer = socket.socketpair()
     with channel, peer, tempfile.TemporaryFile() as errors, subprocess.Popen(
-            [binary, uri], env=adapter_env(binary), stdin=peer, stdout=peer, stderr=errors) as child:
+            args, env=adapter_env(binary), stdin=peer, stdout=peer, stderr=errors) as child:
         peer.close()
         channel.settimeout(wait)
         sent = 0
