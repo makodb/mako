@@ -123,6 +123,7 @@ from mongo80 import exchange
 from mongo80 import cursor_metrics
 from mongo80 import index_replies
 from mongo80 import arithmetic_plans, calendar_input, epoch_controls, objectid_seconds, renard_cases, scale_controls
+from mongo80 import bucket_chains
 from mongo80 import find_computed, find_remainders, remainder_cases
 from mongo80 import computed_images
 from mongo80 import find_expressions
@@ -338,6 +339,7 @@ OBSERVER_SUITES = (auth_retries.SUITE, auth_monitor.SUITE, lb_programs.SUITE)
 # client suite and a focused suite containing both sets of histories.
 AGGREGATE_FAMILIES = {
     "renard-tables": renard_cases,
+    "bucket-chains": bucket_chains,
     "bucket-scales": scale_controls,
     "hashed-keys": hashed_cases,
     "fusion": fusion_cases,

@@ -9805,6 +9805,36 @@ Use the same selection and monitored command for both readings.
 After each set of forty commands check the original documents
 in ascending identifier order.
 
+#### Adjacent preferred intervals
+
+The [manual](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/bucketAuto/#renard-series)
+describes the number of intervals in a decade. The two rounding
+rules above place some boundaries differently. Test one consequence
+they share, separately from the tests of each exact value.
+
+For each pair of corresponding open intervals take the floor of
+the midpoint of their intersection. Work in thousandths so this
+integer lies strictly inside both intervals, even for E192. Fail
+compilation if a pair has no such integer. Include the wrap to
+the next decade. For R80 also apply this construction to the
+separate additions columns from 2024 and 2026, whose common
+origin is 1,030.
+
+Use a [facet](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/facet/)
+per integer to select its single identifier and apply one bucket
+with the specified granularity. For consecutive probes `x` and `y`
+require the upper boundary for `x` and the lower boundary for `y`
+to be the same BSON value strictly between `x` and `y`. Require
+the origin and ten times the origin at the outer edges. Even
+an unlisted interior cut can satisfy this property. A shared
+bucket for two probes violates it under both readings.
+
+Check the same constraints on the C cursor and require the
+complete pipeline in its command event. All bindings are local
+to the facet result. A final independently addressed read checks
+all original keys in order. See the [construction](mongo80/bucket_chains.py)
+and the [two-reading controls](../../../tests/mongodb/contract/test_bucket_chains.py).
+
 #### Integer coefficients and binary scaling
 
 For each of the other eleven nominal decimal series compare a

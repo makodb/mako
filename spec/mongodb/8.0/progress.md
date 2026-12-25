@@ -13808,6 +13808,17 @@ C event-count prediction still differed. Three reports replayed.
 See the [six-hour comparison](timing.md#two-six-hour-windows-after-changing-the-test-schedule)
 for time spent on broad and targeted runs. No Mako run.
 
+**Consecutive preferred-number intervals**
+(`28e80082377d69c5`, 21,163 histories, 5,136 rules, 2,754 documents).
+Both manifests agreed and 3,694 tests passed. On the [shared
+constraint](interface.md#adjacent-preferred-intervals) 74 of 78 steps
+passed. Both transports returned an R40 upper edge of 3,550 where
+the two readings require a cut strictly between 3,255 and 3,450.
+For the 80-interval R80 reading, the first lower edge was 975 instead
+of 1,000. The separate 40-addition period passed on both transports.
+The exact Renard selection reproduced 24 differences in 1,014 steps
+and the scale controls four in 240. Three reports replayed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

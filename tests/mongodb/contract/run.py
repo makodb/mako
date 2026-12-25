@@ -387,6 +387,20 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
     if base.startswith("epoch_parts_"):
         from mongo80 import epoch_controls
         return epoch_controls.independent(plan, index)
+    if base.startswith("bucket_chain_"):
+        from mongo80 import bucket_chains
+        # Shared cuts are local to the facet result and never supply
+        # arguments to the final read of the input collection.
+        if index != 2 or step.command != "aggregate":
+            return False
+        driver = type(plan) is ClientHistory
+        for grid in bucket_chains.grids():
+            if base == bucket_chains.PREFIX + grid[0]:
+                candidate = bucket_chains.trial(*grid, driver=driver)
+                if driver:
+                    candidate, = stable_client.ordinary([candidate])
+                return same_pattern(plan, candidate)
+        return False
     if base.startswith("bucket_decade_"):
         from mongo80 import scale_controls
         if index != 2 or step.command != "aggregate":
