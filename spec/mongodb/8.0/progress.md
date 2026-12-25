@@ -13420,6 +13420,14 @@ passed. The metadata cases passed 40/40, batch checks 2/2 and
 handshake environment cases 43/44. The mixed provider case still
 missed Vercel. No Mako run.
 
+**Full DNS audit** at `4d3c8b7c04` (contract `008a7b6a645d7dcd`,
+19,262 histories, 4,850 rules). The 71 selections account for all
+148,682 MongoDB steps. Of 846 differences, 695 matched another
+prediction, 52 matched neither and 99 had one prediction. All 528
+additional DNS deployment runs passed. Private C passed 3,233 of
+3,294 programs. Two differences occurred before DNS resolution.
+Regenerated all seven indexes against the frozen audit. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

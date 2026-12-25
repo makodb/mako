@@ -337,6 +337,12 @@ at `8eb51f6c72` covers 19,062 histories and 4,835 rules.
 MongoDB matched 147,838 of 148,682 steps. The private C suites
 passed 3,035 of 3,094 programs.
 
+The [DNS audit](../../spec/mongodb/8.0/validation/README.md#dns-discovery-and-polling)
+at `4d3c8b7c04` covers 19,262 histories. MongoDB passed 147,836
+of 148,682 steps. The 44 private C suites passed 3,233 of 3,294
+programs. See the independent 528-run DNS deployment report for
+the live seed, ping and topology checks.
+
 The [reply conditions](../../spec/mongodb/8.0/README.md#reply-conditions)
 link optional fields and omissions to specific rules. Reconcile the
 confirmed field observations in each new audit. For a missing field

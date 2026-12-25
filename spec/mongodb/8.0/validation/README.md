@@ -2,8 +2,8 @@
 
 ## Latest full audit
 
-See [URI diagnostics and command logging](#uri-diagnostics-and-command-logging)
-at `8eb51f6c72` for the latest complete set of selections.
+See [DNS discovery and polling](#dns-discovery-and-polling)
+at `4d3c8b7c04` for the latest complete set of selections.
 The [progress log](../progress.md) also records focused runs.
 Each audit applies only to its stated source, contract and harness.
 
@@ -1128,6 +1128,55 @@ file=spec/mongodb/8.0/validation/arguments-options.json
 python3 tests/mongodb/contract/reference_findings.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/option_report.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/assertion_evidence.py --revision 7e5c03f0e6 "$file"
+```
+
+## DNS discovery and polling
+
+The [audit](seedlist-options.json) covers 19,262 histories at
+`4d3c8b7c041a4032632c15289611b4cc28671beb`, contract `008a7b6a645d7dcd`.
+All 3,473 offline tests passed. The 71 selections used MongoDB
+Community 8.0.38 and libmongoc 2.6.1.
+
+| Selection | Histories or programs passed | MongoDB steps passed |
+|---|---:|---:|
+| Main | 15,354 / 15,761 | 130,490 / 131,329 |
+| 26 supplemental | 1,595 / 1,602 | 17,346 / 17,353 |
+| 44 private C | 3,233 / 3,294 | Separate driver checks |
+
+All 148,682 MongoDB steps had a verdict. Of the 846 differences in
+the [comparison index](seedlist-findings.md), 695 matched a second
+prediction, 52 matched neither and 99 had one prediction. A previous
+step had failed in 432 cases. Of 4,850 rules, 4,418 passed everywhere,
+257 at some sites and 175 at none.
+
+Two positions that passed in the [earlier audit](#uri-diagnostics-and-command-logging)
+differed here. One lookup transaction reported a single-shard
+commit initiation. One replica member did not report the primary
+as its sync source while chaining was disabled. Both prepared
+transaction fsync waits still exceeded their deadlines.
+
+Of 200 additional private C programs, 198 passed. Two URI-only
+conflicts with a positive SRV host limit were rejected before
+either DNS lookup. The public ordering rule requires resolution
+first. Keep the [private program evidence](seedlist-private.md)
+separate from the [528 live DNS runs](#live-initial-dns-discovery).
+The live runs cover the same contract and harness. They have their
+own report and are excluded from the step counts above.
+
+The [command report](seedlist-commands.md) records passing required
+C events for all 158 active commands and raw successes for 154.
+See the [manual options](seedlist-coverage.md), [strict fields](seedlist-fields.md)
+and [successful fields](seedlist-accepted.md). Of the 6,303
+[assertion sites](seedlist-assertions.json) with a verdict, 6,294
+matched and nine differed. Another 2,400 sites were gated and two
+ignored.
+
+```sh
+file=spec/mongodb/8.0/validation/seedlist-options.json
+for tool in reference_findings option_report assertion_evidence strict_report stable_report command_report private_profiles
+do
+  python3 tests/mongodb/contract/"$tool".py --revision 4d3c8b7c04 "$file"
+done
 ```
 
 ## URI diagnostics and command logging

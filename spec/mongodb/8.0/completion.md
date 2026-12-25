@@ -239,6 +239,12 @@ at `8eb51f6c72` covers 19,062 histories. MongoDB passed 147,838
 of 148,682 steps. The private C suites passed 3,035 of 3,094 programs.
 The two checks that varied in the preceding audit passed again.
 
+The [DNS audit](validation/README.md#dns-discovery-and-polling)
+at `4d3c8b7c04` covers 19,262 histories and 71 selections.
+MongoDB passed 147,836 of 148,682 steps. The private C suites
+passed 3,233 of 3,294 programs. The separate 528 live DNS runs
+passed. Two private programs differed on resolution order.
+
 ## Evidence and decisions
 
 Use the pinned 8.0 manual, driver specifications and public C driver
