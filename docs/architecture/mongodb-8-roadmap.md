@@ -253,6 +253,10 @@ private C programs has a separate passing release control.
 The [command index](../../spec/mongodb/8.0/validation/profiles-commands.md)
 credits required C events for 138 of 158 active command pages.
 
+The [sampling audit](../../spec/mongodb/8.0/validation/README.md#sampling-and-deadline-evidence)
+at `3e1693118e` assigns verdicts to 123,616 MongoDB steps.
+A separate corrected plan check still disagrees at exactly 5 percent.
+
 The [reply conditions](../../spec/mongodb/8.0/README.md#reply-conditions)
 link optional fields and omissions to specific rules. Reconcile the
 confirmed field observations in each new audit. For a missing field

@@ -974,6 +974,52 @@ python3 tests/mongodb/contract/option_report.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/assertion_evidence.py --revision 7e5c03f0e6 "$file"
 ```
 
+## Sampling and deadline evidence
+
+The [frozen audit](sampling-options.json) at
+`3e1693118ee526e36e7c3621992cadf9c662ee94` has digest `9998285406b2c770`.
+It covers 13,119 histories over 58 selections on MongoDB 8.0.38 and
+libmongoc 2.6.1. All 3,158 offline tests passed.
+
+| Selection | Histories or programs passed | MongoDB steps passed |
+|---|---:|---:|
+| Main | 11,900 / 12,283 | 107,429 / 108,244 |
+| 26 supplemental | 1,446 / 1,452 | 15,366 / 15,372 |
+| 31 private C | 665 / 719 | — |
+
+The [comparison index](sampling-findings.md) groups 821 failed steps
+and 54 failed programs into 70 topics. All MongoDB steps have a
+verdict. There were 389 affected history selections and 432 failures
+after an earlier failure. Of 1,821 independent comparisons, 219 matched
+both predictions, 1,039 the primary only, 513 the second only and 52
+neither. Another 256 failed steps lacked a second prediction.
+
+Ten local sampling plan checks rejected the shape of a split pipeline.
+The later check in `2c58f716db` validates the trailing limit against
+the requested sample size. Its separate rerun passed 115/117 steps.
+Both explanations at exactly 5 percent still disagreed. The six view
+plans agreed with a separate prediction about optimization. Keep the
+original scores. The prepared fsync deadlines, a minimum wait and the
+disabled chaining check failed here. Nine of 6,303 executable
+[published assertions](sampling-assertions.json) differed. The
+conditional cases include 292 passing local and 48 passing server
+controls, with 35 cases lacking a separate control.
+
+All 4,499 rules were scheduled. Of these 4,104 passed everywhere,
+227 in part and 168 nowhere. The [command index](sampling-commands.md)
+credits mandatory C events on 138 active pages. See the
+[manual options](sampling-coverage.md), [strict successes](sampling-accepted.md),
+[restricted fields](sampling-fields.md) and [private driver pairs](sampling-private.md).
+Every failed private program has a separate passing release control.
+
+```sh
+file=spec/mongodb/8.0/validation/sampling-options.json
+for tool in reference_findings option_report assertion_evidence strict_report stable_report command_report private_profiles
+do
+  python3 tests/mongodb/contract/"$tool".py --revision 3e1693118e "$file"
+done
+```
+
 ## Private driver profiles and command evidence
 
 The [combined audit](profiles-options.json) covers

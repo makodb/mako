@@ -142,6 +142,12 @@ records 54 program failures, each alongside a passing release control.
 Both wire and C paths have strict successes for 197 local declarations
 and 16 shared arguments.
 
+The [sampling audit](validation/README.md#sampling-and-deadline-evidence)
+at `3e1693118e` covers 13,119 histories. MongoDB passed 122,795 of
+123,616 steps and the private driver passed 665 of 719 programs.
+A separate correction to the split plan check leaves two mismatches
+at exactly 5 percent on the focused sharded run.
+
 ## Evidence and decisions
 
 Use the pinned 8.0 manual, driver specifications and public C driver
