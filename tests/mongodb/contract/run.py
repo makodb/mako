@@ -403,6 +403,9 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
         independent = getattr(cases, "independent", None)
         return (index > 1 and (independent is None or independent(plan, index))
                 and any(p.name == plan.name and same_pattern(p, plan) for p in candidates))
+    if plan.name == "driver-monitor_admin_strict":
+        from mongo80 import monitored_admin
+        return same_pattern(plan, monitored_admin.strict())
     if plan.name.removeprefix("driver-") == "shard_sample_merge":
         from mongo80 import shard_samples
         expected = (next(stable_client.ordinary([shard_samples.client()])) if type(plan) is ClientHistory

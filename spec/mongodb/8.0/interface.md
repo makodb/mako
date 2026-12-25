@@ -10080,6 +10080,22 @@ control commits normally and exposes the row. The prepared controls
 are in the separate `prepared` suite. Their preparation command
 provides no strict v1 acceptance credit.
 
+#### Monitored standalone administration
+
+Use `--suite monitored-admin` for [C database commands](mongo80/monitored_admin.py)
+against a private standalone. Require the started event and its reply.
+Check strict v1 rejection of `getLog`, `setParameter`, `shardingState`
+and `top` with code 323 in both error channels. Each later request
+is independent of the preceding rejection. Run unversioned commands
+in separate C clients.
+
+Check the initial log level, raise it to two, read it back and restore
+zero. Check the available log names before and after reading both logs,
+including a rejected obsolete selector. Track the two cumulative counts
+separately. Require disabled sharding. For `top`, use two fresh namespaces
+and verify exact event and lock count increments on the active namespace.
+The other namespace stays idle until a final read exchanges their roles.
+
 #### Stable shared arguments
 
 Use [explicit strict requests](mongo80/api_stable_shared.py) with each

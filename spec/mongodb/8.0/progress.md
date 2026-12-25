@@ -11964,6 +11964,14 @@ passing event position. At `0f7094c0dbeb0077` all 3,164 offline
 tests passed. Live checks repeated 106/106 shared arguments,
 310/310 transaction and 115/117 sharded sample steps.
 
+**C events on standalone administration**
+(`e0ca32a3a87f3cff`, 13,130 histories, 4,505 rules, 2,200 documents).
+All 3,167 offline checks and all 29 new live steps passed. Require
+strict API rejection and successful unversioned administration for
+getLog, setParameter, shardingState and top. Check the parameter
+restoration and both namespaces. Strict transaction controls passed
+310/310 steps.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

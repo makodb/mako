@@ -169,6 +169,7 @@ from mongo80 import api_stable_session
 from mongo80 import api_stable_txn
 from mongo80 import api_stable_restrictions
 from mongo80 import api_stable_shared
+from mongo80 import monitored_admin
 from mongo80 import applied_defaults, default_admission, default_propagation
 from mongo80.stable import histories as stable_histories
 from mongo80 import capped_option_pairs, catalog_option_pairs, diagnostic_option_pairs
@@ -3382,6 +3383,8 @@ def _suites():
     clients.extend(regions_clients)
     search_clients = list(stable_client.ordinary(search_indexes.clients()))
     clients.extend(search_clients)
+    admin_events = list(monitored_admin.histories())
+    clients.extend(admin_events)
     hosted_clients = list(stable_client.ordinary(search_indexes.stage_clients()))
     clients.extend(hosted_clients)
     service_clients = list(stable_client.ordinary(search_service.clients()))
@@ -3687,6 +3690,7 @@ def _suites():
             admission.SUITE: admission_wire,
             operational_options.SUITE: operational_wire,
             api_exclusions.SUITE: api_exclusion_wire,
+            monitored_admin.SUITE: admin_events,
             result_cases.SUITE: reply_fields,
             "reply-conditions": [p for p in plans + storage
                                  if any(reply_observations.selected(s) for s in p.steps)],
