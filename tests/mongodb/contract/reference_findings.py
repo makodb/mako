@@ -168,6 +168,7 @@ TOPICS = (
     ("Stable hello options", "api.stable_hello api.stable_client_metadata api.stable_marker client.stable_hello"),
     ("Stable aggregation exchange", "api.exchange_external api.exchange_internal api.exchange_unstable "
      "client.stable_exchange"),
+    ("Unused session reuse in the parent process", "client.session_fork_reuse client.session_fork_prune"),
     ("First ping on a pooled connection", "client.session_pool_clock client.session_pool_gossip"),
     ("Unused session identifiers", "client.session_pool_unused client.session_pool_discard"),
     ("Retryable write concern and the original error", "client.fault_retry_original client.fault_retry_unset"),

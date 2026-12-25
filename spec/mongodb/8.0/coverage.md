@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `3fbe7e653581dac5`. Regenerate with `coverage --matrix`.
+Snapshot `c76db21c48b16fc7`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -100,7 +100,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Sampled-que
 | private-shutdown | 7 | 1 | 22 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | queryable-encryption | 300 | 0 | 4 | 0 | 0 | 0 | 6627 | 41 | 214 | 2328 | 0 |
 | rank-fusion | 67 | 0 | 183 | 0 | 0 | 0 | 146 | 0 | 0 | 150 | 0 |
-| replica | 1910 | 8 | 9359 | 0 | 0 | 9 | 7284 | 0 | 769 | 4996 | 22 |
+| replica | 1914 | 8 | 9359 | 0 | 0 | 9 | 7316 | 0 | 769 | 5000 | 22 |
 | replicated-record-ids | 2 | 0 | 27 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | router | 606 | 0 | 6252 | 22 | 0 | 0 | 1501 | 0 | 24 | 1035 | 2 |
 | sampled-queries | 10 | 0 | 96 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
@@ -208,6 +208,7 @@ Of 117 original questions, 117 have [recorded decisions](reviews.json) and 0 rem
 - `client.sample_view_inline` has 3 independent public checks alongside `client.sample_view_scan`. The sampling page says every view scans. The view page permits optimizing the combined pipeline. The release tests show that an empty definition and an empty filter both preserve all rows. Compare the two plans only for those definitions. Keep the selective filter as a separate scan control.
 - `client.schema_strict_first` has 3 independent public checks alongside `client.strict_schema`. Both readings use the same monitored command and differ only in the C server error and reply required for an optional name without the array.
 - `client.search_positions` has 3 independent public checks alongside `client.search_empty`. The release checks a slice equivalence and excludes nonempty matches starting at the upper bound. Compare starts on code points with the closed interval extension on identical empty-needle searches. Neither example directly specifies the final position on a nonempty string.
+- `client.session_fork_prune` has 2 independent public checks alongside `client.session_fork_reuse`. The parent schedules in session tests 12 and 13 expect reuse without using the session. C resets only the child but can discard an unused session on return in either process. Retain the literal parent comparisons and repeat both schedules with a monitored parent ping before the fork.
 - `client.session_pattern` has 1 independent public check alongside `client.session_selector`. The driver sends this command without completing a session identifier inside its payload. Reject an incomplete selector and accept the corresponding complete one. Preserve the independent UUID-only success comparison.
 - `client.session_pool_discard` has 4 independent public checks alongside `client.session_pool_unused`. Session test 2 makes no server calls. Creation sets lastUse in the driver specification. The C release starts with a never-used sentinel and prunes that entry. Its LIFO test updates internal last use before return. Check the literal schedule and compare it with actual use through a session-bound ping.
 - `client.session_pool_gossip` has 1 independent public check alongside `client.session_pool_clock`. Session prose 3 requires a clock on the first command. The C test uses a single client whose initial selection seeds its clock from hello. A fresh pool takes a topology snapshot before the application handshake updates the topology and ignores monitor times. Keep the public first-ping requirement independent of the post-write heartbeat comparison in test 20.
@@ -494,7 +495,7 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 | `hostInfo` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 0 | 4 | 2 | 1 | — |
 | `listCommands` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 3 | 0 | 0 | 0 | 2 | 2 | 2 | 0 | 0 | 9 | 0 | 0 | 0 | 0 | 0 | 19 | 2 | 15 | — |
 | `lockInfo` | partial, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/lockInfo.txt#L22) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 | 8 | 3 | 1 | — |
-| `ping` | partial | 0 | 0 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 8 | 0 | 0 | 0 | 9 | 0 | 0 | 7 | 0 | 11 | 0 | 0 | 0 | 24 | 0 | 0 | 0 | 0 | 70 | 0 | 0 | 0 | 0 | 0 | 237 | 12 | 83 | — |
+| `ping` | partial | 0 | 0 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 8 | 0 | 0 | 0 | 9 | 0 | 0 | 7 | 0 | 11 | 0 | 0 | 0 | 24 | 0 | 0 | 0 | 0 | 70 | 0 | 0 | 0 | 0 | 0 | 237 | 12 | 87 | — |
 | `profile` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 10 | 0 | 0 | 0 | 0 | 0 | 0 | 26 | 0 | 14 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 69 | 0 | 0 | 0 | 0 | 0 | 116 | 9 | 42 | 3/3 |
 | `serverStatus` | partial | 5 | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 30 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 16 | 0 | 141 | 20 | 221 | 8 | 14 | — |
 | `shardConnPoolStats` | removed in 5.0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
@@ -721,7 +722,7 @@ The [failpoint suite](README.md#test-commands) defines 19 separate histories. Th
 
 ## Driver specification sources
 
-The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 6 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 2,595 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
+The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 6 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 2,592 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
 
 Explicit prose test sections appear below. The count is the number of distinct rules citing any line of that section.
 
@@ -753,7 +754,7 @@ Explicit prose test sections appear below. The count is the number of distinct r
 | [retryable-writes/tests/README.md lines 68–516](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/retryable-writes/tests/README.md#L68-L516) | 25 |
 | [server-discovery-and-monitoring/tests/README.md lines 151–239](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-discovery-and-monitoring/tests/README.md#L151-L239) | 0 |
 | [server-selection/server-selection-tests.md lines 199–242](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-selection/server-selection-tests.md#L199-L242) | 0 |
-| [sessions/tests/README.md lines 41–284](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/sessions/tests/README.md#L41-L284) | 15 |
+| [sessions/tests/README.md lines 41–284](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/sessions/tests/README.md#L41-L284) | 19 |
 | [socks5-support/tests/README.md lines 25–54](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/socks5-support/tests/README.md#L25-L54) | 0 |
 | [transactions-convenient-api/tests/README.md lines 14–112](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions-convenient-api/tests/README.md#L14-L112) | 0 |
 | [transactions/tests/README.md lines 13–75](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions/tests/README.md#L13-L75) | 0 |

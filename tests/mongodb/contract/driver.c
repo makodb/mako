@@ -10,6 +10,8 @@ void vault_observe(const bson_t *req, bson_t *out);
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <errno.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 typedef struct {
@@ -936,6 +938,56 @@ static void compare_session_id(actor_t *actor, bson_t *result) {
     bson_destroy(&matches);
 }
 
+/* The adapter is a fresh single-threaded process. Only the child resets its
+ * inherited client. It never issues an application operation after the fork. */
+static void fork_session(actor_t *actor, monitor_t *monitor, const bson_t *req, bson_t *result) {
+    const char *mode = text(req, "forkSession");
+    bool checked = !strcmp(mode, "checked");
+    if (bson_count_keys(req) != 2 || (!checked && strcmp(mode, "returned")) ||
+        checked != (actor->session != NULL) || actor->session_ids != 1 || !monitor->events) exit(2);
+    int pipefd[2];
+    if (pipe(pipefd) < 0) exit(2);
+    pid_t child = fork();
+    if (child < 0) exit(2);
+    if (child == 0) {
+        close(pipefd[0]);
+        mongoc_client_reset(actor->client);
+        bool held = actor->session != NULL;
+        if (held) mongoc_client_session_destroy(actor->session);
+        bson_error_t error = {0};
+        mongoc_client_session_t *next = mongoc_client_start_session(actor->client, NULL, &error);
+        if (!next) _exit(2);
+        bson_t out = BSON_INITIALIZER;
+        BSON_APPEND_BOOL(&out, "destroyedInherited", held);
+        BSON_APPEND_DOCUMENT(&out, "lsid", mongoc_client_session_get_lsid(next));
+        mongoc_client_session_destroy(next);
+        mongoc_client_reset(actor->client);
+        mongoc_client_destroy(actor->client);
+        BSON_APPEND_INT32(&out, "commands", (int32_t)monitor->count);
+        ssize_t written;
+        do {
+            written = write(pipefd[1], bson_get_data(&out), out.len);
+        } while (written < 0 && errno == EINTR);
+        bool ok = written == (ssize_t)out.len;
+        bson_destroy(&out);
+        close(pipefd[1]);
+        _exit(ok ? 0 : 2);
+    }
+    close(pipefd[1]);
+    bson_reader_t *reader = bson_reader_new_from_fd(pipefd[0], true);
+    bool eof = false;
+    const bson_t *out = bson_reader_read(reader, &eof);
+    bool ok = out && BSON_APPEND_DOCUMENT(result, "child", out);
+    if (ok && (bson_reader_read(reader, &eof) || !eof)) ok = false;
+    bson_reader_destroy(reader);
+    int status;
+    pid_t reaped;
+    do {
+        reaped = waitpid(child, &status, 0);
+    } while (reaped < 0 && errno == EINTR);
+    if (!ok || reaped != child || !WIFEXITED(status) || WEXITSTATUS(status) != 0) exit(2);
+}
+
 static void targeted_control(actor_t *actor, const bson_t *req, bson_t *result) {
     bson_t command, reply;
     bson_iter_t mode;
@@ -1051,7 +1103,8 @@ static void invoke_selected(actor_t *actor, const bson_t *req, bson_t *result) {
         actor->saved_time = false;
     } else {
         invoke(actor->client, session, actor->settings, req, result);
-        if (bson_has_field(req, "poolOrder") && !strcmp(text(req, "api"), "mongoc_client_session_get_lsid"))
+        if ((bson_has_field(req, "poolOrder") || bson_has_field(req, "forkIdentity")) &&
+            !strcmp(text(req, "api"), "mongoc_client_session_get_lsid"))
             compare_session_id(actor, result);
     }
     if (bson_has_field(req, "saveSnapshotTime")) {
@@ -1284,7 +1337,8 @@ int main(int argc, char **argv) {
                 return 2;
             }
             if (!strcmp(text(req, "api"), "mongoc_client_reset")) {
-                mongoc_client_reset(actor->client);
+                if (bson_has_field(req, "forkSession")) fork_session(actor, &monitor, req, &result);
+                else mongoc_client_reset(actor->client);
             } else {
                 if (actor->session) return 2;
                 /* Leave the command callbacks installed through endSessions. */

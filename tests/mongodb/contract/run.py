@@ -303,6 +303,9 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
         from mongo80 import retry_sequences
         return (not sync_timeout and not chaining and index == 3 and plan.suite in retry_sequences.SUITES
                 and any(p.name == plan.name and same_pattern(p, plan) for p in retry_sequences.histories()))
+    if not sync_timeout and not chaining and plan.name.startswith("driver-fork_session_"):
+        from mongo80 import session_fork
+        return session_fork.independent(plan, index)
     if not sync_timeout and not chaining and plan.name.startswith("driver-session_order_"):
         # Every id is compared with copies from the same adapter run. The
         # following getter references only the first two successful bindings.

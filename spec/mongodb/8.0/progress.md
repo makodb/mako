@@ -12930,6 +12930,16 @@ application clock on the next ping. All 3,365 offline tests and
 540 focused steps passed. The fresh pool's first ping conflicts
 with one separate public prediction from session test 3. No Mako run.
 
+**Session pool ownership across a real fork**
+(`c76db21c48b16fc7`, 16,561 histories, 4,756 rules, 2,324 documents).
+Fork isolated single-threaded clients with an outstanding or a
+returned session. Require child reset and a new UUID without a
+command. All 3,367 offline tests passed. Of 36 fork steps, 34
+passed. Two parent UUIDs differed on unused sessions. The C
+pruning comparison matched both and all four differences among
+70 reuse steps. Lifetime and heartbeat suites passed 78 steps,
+with one independent clock dispute. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

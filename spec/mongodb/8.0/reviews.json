@@ -364,6 +364,14 @@
       ],
       "reason": "Session prose 3 requires a clock on the first command. The C test uses a single client whose initial selection seeds its clock from hello. A fresh pool takes a topology snapshot before the application handshake updates the topology and ignores monitor times. Keep the public first-ping requirement independent of the post-write heartbeat comparison in test 20."
     },
+    "client.session_fork_prune": {
+      "kind": "driver",
+      "related": [
+        "client.session_fork_reuse",
+        "client.session_pool_discard"
+      ],
+      "reason": "The parent schedules in session tests 12 and 13 expect reuse without using the session. C resets only the child but can discard an unused session on return in either process. Retain the literal parent comparisons and repeat both schedules with a monitored parent ping before the fork."
+    },
     "date.week_invalid": {
       "kind": "interpretation",
       "related": [

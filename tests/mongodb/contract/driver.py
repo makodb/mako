@@ -28,7 +28,7 @@ from mongo80 import certificate_users, client_errors, database_api, descriptions
 from mongo80 import server_discovery, server_faults, server_recovery, server_retries, server_routers
 from mongo80 import grid_retries, monitored_batches, private_logs, transaction_faults, transaction_writes
 from mongo80 import heartbeat_modes, heartbeat_outage, ordinary_connection, selection_logs, topology_events, topology_logs
-from mongo80 import session_preference, session_reuse
+from mongo80 import session_fork, session_preference, session_reuse
 from mongo80 import pool_settings, socket_timeouts, topology_snapshots
 from mongo80 import cursor_outage_client
 from mongo80 import isolation_client, monitored_interrupt, router_cache
@@ -620,6 +620,10 @@ def command_timeout(plan):
 
 def connection_string(port, plan, trust):
     import contract
+    if plan.name.startswith(session_fork.PREFIX) or any(
+            {"forkIdentity", "forkSession"}.intersection(s.request) for s in plan.steps):
+        if type(port) is not int or not 0 < port < 65536 or trust is not None or not session_fork.registered(plan):
+            raise ValueError("invalid forked session schedule")
     if oidc.applies(plan):
         raise ValueError("OIDC callback programs require their private protocol peer")
     if queryable.applies(plan):

@@ -228,7 +228,7 @@ from mongo80 import cross_rename, routed_restart, stream_restart, stream_shardin
 from mongo80 import stream_expired, stream_members, stream_routed
 from mongo80 import stream_initial, stream_positions, watch_catalog, watch_changes, watch_resume
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
-from mongo80 import session_buffer, session_gossip, session_heartbeat, session_preference, session_reuse
+from mongo80 import session_buffer, session_fork, session_gossip, session_heartbeat, session_preference, session_reuse
 from mongo80 import concerns, replica, retry, retry_client, session_access, session_client, sessions
 from mongo80 import session_store
 from mongo80 import cluster_parameters, expiry, oplog, read_limits, transaction_client, transactions, write_block
@@ -1599,7 +1599,11 @@ def validate(plans, rules, layer="wire"):
             or s.request["api"] == client_lifetime.TARGET and "failPointControl" not in s.request
             for s in plan.steps)
         error_program = layer == "client" and client_errors.selected(plan)
-        if direct_client and plan.name.startswith(session_reuse.PREFIX):
+        if layer == "client" and (plan.name.startswith(session_fork.PREFIX) or any(
+                {"forkSession", "forkIdentity"}.intersection(s.request) for s in plan.steps)):
+            if not session_fork.registered(plan):
+                raise ValueError("invalid forked session schedule")
+        elif direct_client and plan.name.startswith(session_reuse.PREFIX):
             check_session_order(plan)
         elif direct_client:
             if not error_program and not discovery and plan not in client_lifetime.histories():
@@ -3464,6 +3468,8 @@ def _suites():
     clients.extend(gossip_pairs)
     session_heartbeats = session_heartbeat.histories()
     clients.extend(session_heartbeats)
+    forked_sessions = list(session_fork.histories())
+    clients.extend(forked_sessions)
     direct_clients = client_lifetime.histories()
     clients.extend(direct_clients)
     error_clients = client_errors.histories()
@@ -4005,6 +4011,7 @@ def _suites():
             session_preference.ROUTERS: [session_router_init, *session_routers],
             session_gossip.SUITE: gossip_pairs,
             session_heartbeat.SUITE: session_heartbeats,
+            session_fork.SUITE: forked_sessions,
             client_lifetime.SUITE: direct_clients,
             client_errors.SUITE: error_clients,
             "transactions": txn + txn_clients + commit_examples + txn_write_examples + txn_fault_cases,

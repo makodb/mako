@@ -5035,6 +5035,23 @@ endpoint alone cannot establish that the same connection was used.
 An ordinary router has no service ID. No assertion about which shard
 member served a routed read is inferred from the endpoint.
 
+### Session ownership across fork
+
+Run `--suite session-fork` for [tests 12 and 13](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/sessions/tests/README.md#L154-L173).
+An isolated single-threaded C process forks with the first handle
+returned or still checked out. Only the child resets the inherited
+client. It destroys any stale handle, starts a new session and sends
+the new UUID and command count to its parent by pipe. Require a
+different UUID and no commands, including endSessions. The parent
+waits for a clean child exit before returning any outstanding handle
+and acquiring another.
+
+Require parent reuse on the literal schedules and on two controls
+that first use the session for a monitored ping. Retain the separate
+C pruning prediction in the unused cases. The exercised parent
+also pings after the fork. The parent and child never issue database
+commands concurrently on an inherited socket.
+
 ### Session return with unread rows
 
 The [session tests 8 and 9](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/sessions/tests/README.md#L124-L139)
