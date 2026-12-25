@@ -82,18 +82,40 @@ class RoutedDraws(unittest.TestCase):
         queue, iterator = {"stage": "QUEUED_DATA"}, {"stage": "MULTI_ITERATOR"}
         winner = {"stage": "OR", "inputStages": [queue, iterator]}
 
-        def shard(plan, stage="$sampleFromRandomCursor"):
+        def shard(plan, stage="$sampleFromRandomCursor", size=1):
             planner = {"namespace": "db.items", "winningPlan": plan, "rejectedPlans": [winner]}
-            return {"stages": [{"$cursor": {"queryPlanner": planner}}, {stage: {"size": 1}}]}
+            return {"stages": [{"$cursor": {"queryPlanner": planner}}, {stage: {"size": size}}]}
 
         success = {"ok": 1.0, "shards": {"east": shard(winner), "config": shard({"queryPlan": winner})}}
         check(optimized, success, {})
-        ordinary = shard({"stage": "COLLSCAN"}, "$sample")
+        ordinary = shard({"stage": "COLLSCAN"}, "$sample", 21)
         check(scan, {"ok": 1.0, "shards": {"config": ordinary, "east": ordinary}}, {})
         for extra in ({}, {"east": shard(queue)}, {"east": shard(iterator)}, {"east": ordinary},
                       {"east": shard({**queue, "filter": iterator})}, {"east": shard(winner), "spare": {}}):
             with self.assertRaises(Violation):
                 check(optimized, {"ok": 1.0, "shards": {"config": shard(winner), **extra}}, {})
+
+    def test_only_one_exact_integer_limit_can_bound_the_local_draw(self):
+        from mongo80.terms import LocalSample, Long
+
+        for expected in (True, False):
+            size = 9 if expected else 15
+            winner = ({"stage": "QUEUED_DATA", "inputStage": {"stage": "MULTI_ITERATOR"}} if expected
+                      else {"stage": "COLLSCAN"})
+            cursor = {"$cursor": {"queryPlanner": {"namespace": "db.input", "winningPlan": winner}}}
+            name = "$sampleFromRandomCursor" if expected else "$sample"
+            stages = [cursor, {name: {"size": Long(size)}}]
+            pattern = LocalSample("db.input", expected, size)
+            for tail in ([], [{"$limit": size}], [{"$limit": Long(size)}]):
+                check(pattern, stages + tail, {})
+            for scalar in (False, 0, size + 1, float(size), str(size), {"size": size}):
+                with self.assertRaises(Violation):
+                    check(pattern, stages + [{"$limit": scalar}], {})
+            bound = {"$limit": size}
+            for malformed in ([cursor, bound, stages[1]], stages + [bound, bound],
+                              stages + [{**bound, "$sample": {}}], [cursor, {name: {"size": size+1}}, bound]):
+                with self.assertRaises(Violation):
+                    check(pattern, malformed, {})
 
     def test_require_rejection_and_both_owner_postconditions(self):
         h = sm.history()

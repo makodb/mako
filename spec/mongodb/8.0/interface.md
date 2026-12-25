@@ -8020,6 +8020,13 @@ stages. A plan difference cannot change the subsequent draws.
 Keep the [release example](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/noPassthrough/optimize_sharded_sample_with_orphaned_docs.js#L136-L147)
 distinct from this layout, which has no orphans.
 
+Check each local sample size as an integer. A [split pipeline](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/pipeline/pipeline_test.cpp#L4089-L4124)
+can push a bound onto each shard. For this [merge of sampled streams](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/sharding/query/agg_mongos_merge.js#L202-L209)
+accept a single trailing [integer limit](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/limit/)
+equal to the requested size or its omission. Reject an internal,
+repeated or conflicting limit. This bounded optimization is specific
+to the local plan check.
+
 #### Sampling from a view
 
 Use `--suite sample-views` for [three definitions](mongo80/sample_views.py)

@@ -950,10 +950,12 @@ class LocalSample:
     """One shard's winning plan, including the local sample document source."""
     namespace: str
     random_cursor: bool
+    size: int
 
     def __post_init__(self):
         require(type(self.namespace) is str and "." in self.namespace and type(self.random_cursor) is bool,
                 "sampling plan on a shard namespace")
+        require(type(self.size) is int and 0 < self.size <= 200, "local draw on 200 rows")
 
 
 @dataclass(frozen=True)
@@ -1159,7 +1161,20 @@ def _match(pattern, value, env, path):
             raise Violation(f"{path} missing recovery document")
         return _match(pattern.nonempty if token else pattern.empty, value, dict(env), path)
     if type(pattern) is LocalSample:
-        _match(SampleExecution(pattern.namespace, pattern.random_cursor), value, env, path)
+        # A merge bound can also appear on each shard. Only a single
+        # trailing limit with the exact requested bound is admissible.
+        stages = value
+        if type(value) is list and value and type(value[-1]) is dict and "$limit" in value[-1]:
+            if [k for k in value[-1] if k.startswith("$")] != ["$limit"] or next(iter(value[-1])) != "$limit":
+                raise Violation(f"{path} ambiguous shard limit")
+            _match(Number(pattern.size, True), value[-1]["$limit"], env, path + "[-1].$limit")
+            stages = value[:-1]
+        _match(SampleExecution(pattern.namespace, pattern.random_cursor), stages, env, path)
+        if any("$limit" in s for s in stages):
+            raise Violation(f"{path} misplaced shard limit")
+        name = "$sampleFromRandomCursor" if pattern.random_cursor else "$sample"
+        draw, = [s[name] for s in stages if name in s]
+        _match(Contains({"size": Number(pattern.size, True)}), draw, env, path + "." + name)
         winner = value[0]["$cursor"]["queryPlanner"]["winningPlan"]
         pending = [winner.get("queryPlan", winner)]
         names = set()

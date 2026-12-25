@@ -33,7 +33,7 @@ def local_plans(db, collection):
         cursor = Contains({"ns": ns, "id": Long(0), "firstBatch": Sample(rows, size)})
         yield Step((*routing.WIRE, RULE), {**command, "$db": db}, ok(cursor=cursor))
         # Each shard draws the requested number locally before the merge.
-        local = LocalSample(ns, 20 * size < 200)
+        local = LocalSample(ns, 20 * size < 200, size)
         shards = {owner: Contains({"stages": local}) for owner in (routing.SHARD, owners.SHARD)}
         request = {"explain": command, "verbosity": "queryPlanner", "$db": db}
         yield Step((*routing.WIRE, "sample.local_plan"), request, ok(shards=shards))

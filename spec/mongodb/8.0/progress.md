@@ -11944,6 +11944,17 @@ C read carried an int32 statement number only in the explicit case
 for every level and both outcomes. All 106 shared-argument checks
 passed.
 
+**Shard sample limits and draw sizes**
+(`0f7094c0dbeb0077`, 13,125 histories, 4,500 rules, 2,200 documents).
+All 3,160 offline checks passed. A split pipeline can carry
+one trailing integer limit. Check it against the size of the
+requested draw and the local sample. The sharded selection passed
+115/117 steps, including 15 of 200 on each shard. Both 10-of-200
+explanations disagreed with the manual's strict threshold. The
+68/70 unsharded results reproduced the same threshold disagreement.
+The view selection again passed 54/60 with all six separate
+predictions matching.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
