@@ -6,10 +6,9 @@
 /* Only the paired timing program uses this test hook from the pinned
  * release's test-mongoc-with-transaction.c. Each invocation has its own
  * process and the callback and jitter source execute on the caller. */
-typedef struct _mongoc_jitter_source_t mongoc_jitter_source_t;
-typedef double (*mongoc_jitter_source_generate_fn_t)(mongoc_jitter_source_t *);
-mongoc_jitter_source_t *_mongoc_jitter_source_new(mongoc_jitter_source_generate_fn_t);
-void _mongoc_client_session_set_jitter_source(mongoc_client_session_t *, mongoc_jitter_source_t *);
+#define MONGOC_COMPILATION
+#include <mongoc/mongoc-client-session-private.h>
+#undef MONGOC_COMPILATION
 static _Thread_local int32_t jitter;
 static _Thread_local int32_t draws;
 
@@ -114,8 +113,18 @@ void invoke_callback(mongoc_client_session_t *session, const mongoc_transaction_
         program.empty_document = true;
         _mongoc_client_session_set_jitter_source(session, _mongoc_jitter_source_new(fixed_jitter));
     }
-    int64_t start = program.empty_document ? bson_get_monotonic_time() : 0;
+    const bool shortened = bson_has_field(request, "shortTransactionLimit");
+    if (shortened) {
+        if (program.empty_document || session->with_txn_timeout_ms != 0) exit(2);
+        session->with_txn_timeout_ms = 10; /* Same fixture as the C driver's timeout tests. */
+    }
+    int64_t start = program.empty_document || shortened ? bson_get_monotonic_time() : 0;
     bool ok = mongoc_client_session_with_transaction(session, body, opts, &program, &reply, &error);
+    if (shortened) {
+        BSON_APPEND_INT64(out, "elapsedMS", (bson_get_monotonic_time() - start) / 1000);
+        BSON_APPEND_INT64(out, "limitMS", session->with_txn_timeout_ms);
+        session->with_txn_timeout_ms = 0;
+    }
     if (program.empty_document) {
         BSON_APPEND_INT64(out, "elapsedMicros", bson_get_monotonic_time() - start);
         BSON_APPEND_INT32(out, "draws", draws);

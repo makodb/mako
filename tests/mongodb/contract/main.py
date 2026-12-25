@@ -90,6 +90,7 @@ def command_line():
                                           "adaptive-retries",
                                           "transaction-pool",
                                           "transaction-backoff",
+                                          "transaction-timeout",
                                           "callback-results",
                                           "retry-routers", "retry-sequences", "retry-members", "retry-pool", "retry-cmap",
                                           "crud-prose", "crud-prose-faults",

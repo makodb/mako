@@ -87,9 +87,15 @@ def compile_adapter(directory, offline, *, encryption=False):
     # The temporary build is private to this invocation. Keep the link
     # order stable even when translation units finish out of order.
     with tempfile.TemporaryDirectory(dir=directory) as work:
+        # Use the tested release's own session layout and jitter prototypes.
+        # Only the callback fixture includes these two private test hooks.
+        source_root = build_driver.driver_source(work, offline) / "src"
+        session_headers = ["-isystem", source_root / "libmongoc/src", "-isystem", source_root / "common/src"]
+
         def compile_unit(source):
             obj = Path(work) / source.with_suffix(".o").name
-            subprocess.run(["cc", *cflags, "-c", source, "-o", obj], check=True, env=env)
+            extra = session_headers if source.name == "driver_callback.c" else ()
+            subprocess.run(["cc", *cflags, *extra, "-c", source, "-o", obj], check=True, env=env)
             return obj
 
         with ThreadPoolExecutor(max_workers=4) as pool:
@@ -715,6 +721,12 @@ def connection_string(port, plan, trust):
         from mongo80.terms import same_pattern
         if not transaction_backoff.selected(plan) or not same_pattern(plan, transaction_backoff.pair()):
             raise ValueError("unreviewed transaction timing program")
+    if any("shortTransactionLimit" in s.request for s in plan.steps):
+        from mongo80 import transaction_timeout
+        from mongo80.terms import same_pattern
+        if not transaction_timeout.selected(plan) or not any(
+                same_pattern(plan, expected) for expected in transaction_timeout.histories()):
+            raise ValueError("unreviewed transaction timeout program")
     if (type(plan) is server_faults.Native or plan.profile in (server_faults.PROFILE, server_routers.PROFILE) or
             any(controls.intersection(s.request)
                 or s.command == "configureFailPoint" for s in plan.steps)):

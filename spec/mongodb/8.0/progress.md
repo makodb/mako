@@ -13117,6 +13117,15 @@ programs separate from additional prose programs in the coverage
 test. All 3,403 offline tests and all 41 paired, 47 adaptive,
 121 callback and 206 commit checks passed. No Mako run.
 
+**Convenient transaction retry deadlines**
+(`1becebf27a6dac3c`, 16,627 histories, 4,792 rules, 2,324 documents).
+Use the pinned session header and the driver's test setting for
+a 10 ms deadline. Real server delays expire one callback and both
+commit retry branches. Require the exact previous errors and labels.
+All 3,405 offline tests, 59 timeout checks, 41 backoff checks and
+121 callback checks passed. Two of 76 retry sequence checks differed
+and matched the independent C release predictions. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

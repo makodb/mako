@@ -4957,6 +4957,29 @@ batch at the C boundary, independently check the second batch in the
 withheld reply, and require a socket error. Destruction can optionally
 send one killCursors for the original cursor on the same session.
 
+### Transaction retry deadlines
+
+Use `--suite transaction-timeout` to check the [three expiry
+cases](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions-convenient-api/tests/README.md#L27-L48).
+The C driver has a fixed 120-second retry limit. The regular checks
+set the [upstream test field](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/tests/test-mongoc-with-transaction.c#L38-L76)
+to 10 ms. The adapter compiles against the verified release header,
+checks the initial value and restores it after the public call.
+A one-shot fault delays a real command by 100 ms.
+
+| Where the error occurs | Required result after expiry |
+|---|---|
+| Callback after a delayed insert | One abort. Return the original application error and transient label. |
+| Commit with an unknown result | One commit. Preserve code 251 and the unknown result label. |
+| Commit with a transient transaction error | One transaction. Preserve code 251 and the transient label. |
+
+Verify all labels on the reply and the exact count of callback
+invocations. The C API has no nested exception object and returns
+the earlier error. Check both the session getter and a separate
+read. A client state of committed after a failed commit records
+the attempted terminal action. An empty read establishes lack of
+visibility at that instant. Neither establishes a server decision.
+
 ### Paired transaction retry delays
 
 Run `--suite transaction-backoff` on the private replica for the
