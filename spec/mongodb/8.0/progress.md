@@ -11641,6 +11641,16 @@ steps and 140 stream and cursor steps. The older hello suite passed
 75/76 with the repeated-metadata error matching its alternative.
 No Mako run.
 
+**Stable exchange declarations**
+(`7b8298f98d0fdc9d`, 12,916 histories, 4,430 rules, 2,176 documents).
+The aggregate IDL marks exchange stable and internal, while its reply
+comment calls it unstable. Both strict producer calls passed the
+explicit field reading. Neither matched the separate exclusion check.
+Both ordinary C and wire requests follow the release test's external
+restriction and project the expected data after omission. All 26 new
+steps and 271 existing steps passed on MongoDB 8.0.38. All 3,075
+offline tests passed. The report flags internal evidence. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

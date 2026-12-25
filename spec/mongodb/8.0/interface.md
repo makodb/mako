@@ -9729,6 +9729,24 @@ Inspect the original application name and connection using unversioned
 diagnostic reads. The configured C path covers the eight ordinary
 option groups on a connection already initialized by the driver.
 
+#### Stable exchange declarations
+
+The aggregate IDL at lines 304–308 labels `exchange` stable and
+identifies its internal use. The reply comment at lines 220–224
+calls the option unstable. [Check both readings](mongo80/api_stable_exchange.py)
+on a private producer connection. Use a single consumer so every
+expected record is in the first batch, even at the uppermost BSON
+key. Test the explicit field declaration as the primary obligation
+and look independently for strict error 323. Repeat the same producer
+request without version parameters on the same connection.
+
+An ordinary application cannot claim that internal capability. Reuse
+the release test's broadcast request with majority concern and also
+omit the concern. Allow its two published rejection codes, 2 and 323.
+Require the same code on the C call and the reply. Remove only the
+exchange field, check the projected records and re-read the source.
+The acceptance table identifies the eight internal declarations.
+
 #### API continuation parameters
 
 Let P be either the empty set of API parameters or version `"1"` with

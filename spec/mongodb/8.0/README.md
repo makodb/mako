@@ -109,6 +109,8 @@ Use `--suite stable-stream-options` for [stable watches and continuation limits]
 on change streams and ordinary sorted cursors.
 Use `--suite stable-hello-options` for [stable hello requests](interface.md#stable-hello-requests)
 on an initial wire connection and through a configured client.
+Use `--suite stable-exchange-options` for [internal and external exchange requests](interface.md#stable-exchange-declarations)
+and independent checks of the two IDL readings.
 
 Use `--suite default-propagation` for [replica set defaults](interface.md#global-concern-defaults)
 across elections and restarts. Use `--module test_default_propagation`

@@ -45,8 +45,8 @@ def configured(plan, rule, config, second=None):
                 require(all(type(r) is Contains and r.fields.get("ok") == Number(1) for r in reply.choices),
                         "successful alternatives for a single event")
             elif reply.fields["ok"] == Number(0):
-                if reply.fields["code"] is Kind.POSITIVE:
-                    # The published test requires failure without assigning a number.
+                if reply.fields["code"] is Kind.POSITIVE or type(reply.fields["code"]) is OneOf:
+                    # The test requires failure without selecting a single number.
                     return operator_trials.server_failure(reply, started, binding="positiveCode" + str(len(calls)))
                 require(type(reply.fields["code"]) is int, "specific error code")
                 return operator_trials.server_failure(reply, started)

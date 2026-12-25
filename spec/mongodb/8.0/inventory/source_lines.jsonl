@@ -1393,6 +1393,7 @@
 {"source": "release/jstests/aggregation/accumulators/percentiles_approx.js", "lines": 223}
 {"source": "release/jstests/aggregation/accumulators/percentiles_syntax.js", "lines": 249}
 {"source": "release/jstests/aggregation/accumulators/top_bottom_top_n_bottom_n.js", "lines": 424}
+{"source": "release/jstests/aggregation/api_version_stage_allowance_checks.js", "lines": 165}
 {"source": "release/jstests/aggregation/bugs/server22580.js", "lines": 44}
 {"source": "release/jstests/aggregation/bugs/server4589.js", "lines": 67}
 {"source": "release/jstests/aggregation/bugs/server533.js", "lines": 34}

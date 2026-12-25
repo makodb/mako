@@ -175,6 +175,10 @@ def markdown(data):
             notes.append(f"unstable ancestor `{f['unstableParent']}`")
         if f["ignored"]:
             notes.append("ignored in IDL")
+        if f["command"] == "aggregate" and f["path"].split(".")[0] == "exchange":
+            notes.append("internal producer only")
+        if f["command"] == "hello" and f["path"].split(".")[0] == "internalClient":
+            notes.append("internal negotiation")
         lines.append(f"| `{f['command']}` | [`{f['path']}`]({ref}) | `{f['symbol']}` | {cells} | {', '.join(notes)} |")
     return "\n".join(lines) + "\n"
 

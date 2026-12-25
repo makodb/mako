@@ -122,6 +122,15 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "api.exchange_unstable": {
+      "kind": "interpretation",
+      "reason": "The response comment calls exchange unstable while the explicit request field and structure are marked stable. Apply the strict exclusion reading separately to the same internal producer result. Ordinary clients still face the external restriction.",
+      "related": [
+        "api.exchange_internal",
+        "api.exchange_external",
+        "exchange.maximum"
+      ]
+    },
     "api.more_admitted": {
       "kind": "interpretation",
       "reason": "The API continuation test expects a successful getMore for matched settings. Extending that to typed replication metadata would admit these requests. Keep the unstable field rejection as the primary prediction and apply the ordinary batch rules independently.",
