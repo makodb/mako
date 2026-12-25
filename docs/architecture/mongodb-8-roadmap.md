@@ -304,6 +304,12 @@ MongoDB passed 141,832 of 142,667 steps. The private C suites passed
 675 of 729 programs. The sync-source wait expired on the primary
 selection test.
 
+The [retry audit](../../spec/mongodb/8.0/validation/README.md#retry-selection-and-pool-events)
+at `2d6370acd0` covers 16,515 histories and all 58 selections.
+MongoDB passed 142,061 of 142,899 steps. The private C suites
+passed 680 of 734 programs. Two delay checks ran short and both
+ten-second prepared transaction fsync waits expired.
+
 The [reply conditions](../../spec/mongodb/8.0/README.md#reply-conditions)
 link optional fields and omissions to specific rules. Reconcile the
 confirmed field observations in each new audit. For a missing field

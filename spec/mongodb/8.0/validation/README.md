@@ -2,8 +2,8 @@
 
 ## Latest full audit
 
-See [numbered change stream scenarios](#numbered-change-stream-scenarios)
-at `5b6dcba277` for the latest complete set of selections.
+See [retry selection and pool events](#retry-selection-and-pool-events)
+at `2d6370acd0` for the latest complete set of selections.
 The [progress log](../progress.md) also records focused runs.
 Each audit applies only to its stated source, contract and harness.
 
@@ -1067,6 +1067,51 @@ file=spec/mongodb/8.0/validation/arguments-options.json
 python3 tests/mongodb/contract/reference_findings.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/option_report.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/assertion_evidence.py --revision 7e5c03f0e6 "$file"
+```
+
+## Retry selection and pool events
+
+The [audit](retries-options.json) covers 16,515 histories at
+`2d6370acd0461749019bf7b212a6186ac49acce5`, contract `56728d67f88d8311`.
+All 3,349 offline tests passed. The 58 selections used MongoDB
+Community 8.0.38 and libmongoc 2.6.1.
+
+| Selection | Histories or programs passed | MongoDB steps passed |
+|---|---:|---:|
+| Main | 15,186 / 15,586 | 124,836 / 125,666 |
+| 26 supplemental | 1,578 / 1,585 | 17,225 / 17,233 |
+| 31 private C | 680 / 734 | Separate peer |
+
+MongoDB passed 142,061 of 142,899 steps. Every scheduled step
+had a verdict. Of 4,736 rules, 4,313 passed everywhere, 249 passed
+at some sites and 174 passed nowhere. The [comparison index](retries-findings.md)
+accounts for 838 failed steps. A second prediction matched on
+687, neither matched on 52 and 99 had one prediction. Of those
+failures, 431 followed an earlier failure in the same history.
+
+Compared with the [change stream run](#numbered-change-stream-scenarios),
+the primary sync-source check passed. Both ten-second fsync waits
+on prepared transactions expired. Two delay checks ran short. The
+ping reply at step 3 took 499,931,089 ns against a 500 ms minimum.
+The insert at step 5 took 79,860,838 ns against 80 ms. These remain
+failed comparisons. Two new retryable write comparisons differed
+on the original error and on bulk results after a concern error.
+Both matched the independent C release predictions.
+
+All 158 active commands have passing required C events in the
+[command report](retries-commands.md). The [manual options](retries-coverage.md),
+[strict fields](retries-fields.md) and [successful fields](retries-accepted.md)
+have separate denominators. Of 6,303 modeled [assertion sites](retries-assertions.json),
+6,294 matched and nine differed. Another 2,400 sites were gated and
+two ignored. The [private C comparison](retries-private.md) retains
+54 failed programs. All 56 paired C release predictions passed.
+
+```sh
+file=spec/mongodb/8.0/validation/retries-options.json
+for tool in reference_findings option_report assertion_evidence strict_report stable_report command_report private_profiles
+do
+  python3 tests/mongodb/contract/"$tool".py --revision 2d6370acd0 "$file"
+done
 ```
 
 ## Numbered change stream scenarios

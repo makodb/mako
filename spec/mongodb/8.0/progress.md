@@ -12977,6 +12977,15 @@ after the overlap check. Keep both short waits as failures.
 All 3,374 offline tests and all 429 namespace, catalog, collection
 and generic command steps passed. No Mako run.
 
+**Full retry audit** (`2d6370acd0`, digest `56728d67f88d8311`).
+All 58 selections and all 16,515 histories were reconciled. All
+3,349 offline tests passed. MongoDB passed 142,061 of 142,899
+steps, with no unchecked tail. Of 838 differences, 687 matched
+a second prediction. Two retryable write comparisons, two short
+delays and two expired fsync waits remain visible. The private
+C driver passed 680 of 734 programs. Independently regenerated
+the seven indexes. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

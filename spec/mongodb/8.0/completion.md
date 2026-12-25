@@ -203,6 +203,13 @@ MongoDB passed 141,832 of 142,667 steps. Each scheduled step and each
 of the 6,303 modeled published assertions has a verdict. The private
 C suites passed 675 of 729 programs.
 
+The [retry audit](validation/README.md#retry-selection-and-pool-events)
+at `2d6370acd0` covers 16,515 histories and 4,736 rules.
+MongoDB passed 142,061 of 142,899 steps. Each scheduled step and
+each of the 6,303 modeled published assertions has a verdict.
+The private C suites passed 680 of 734 programs. Both new
+retryable write differences have matching C predictions.
+
 ## Evidence and decisions
 
 Use the pinned 8.0 manual, driver specifications and public C driver
