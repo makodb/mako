@@ -372,6 +372,15 @@
       ],
       "reason": "The parent schedules in session tests 12 and 13 expect reuse without using the session. C resets only the child but can discard an unused session on return in either process. Retain the literal parent comparisons and repeat both schedules with a monitored parent ping before the fork."
     },
+    "client.session_support_release": {
+      "kind": "driver",
+      "related": [
+        "client.session_support_start",
+        "client.session_support_hello",
+        "client.session_support_implicit"
+      ],
+      "reason": "Session test 19 and the driver specification require successful creation and local errors at first use. The C test and release check the topology timeout during creation. A private relay controls the timeout in hello replies only. No operation result is inferred when no handle is returned."
+    },
     "date.week_invalid": {
       "kind": "interpretation",
       "related": [

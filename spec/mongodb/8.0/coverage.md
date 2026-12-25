@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `162979bb28255bf5`. Regenerate with `coverage --matrix`.
+Snapshot `bf4cb36caf61e755`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -100,7 +100,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Sampled-que
 | private-shutdown | 7 | 1 | 22 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | queryable-encryption | 300 | 0 | 4 | 0 | 0 | 0 | 6627 | 41 | 214 | 2328 | 0 |
 | rank-fusion | 67 | 0 | 183 | 0 | 0 | 0 | 146 | 0 | 0 | 150 | 0 |
-| replica | 1962 | 8 | 9359 | 0 | 0 | 9 | 8034 | 0 | 769 | 5240 | 22 |
+| replica | 1965 | 8 | 9359 | 0 | 0 | 9 | 8052 | 0 | 769 | 5253 | 22 |
 | replicated-record-ids | 2 | 0 | 27 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | router | 606 | 0 | 6252 | 22 | 0 | 0 | 1501 | 0 | 24 | 1035 | 2 |
 | sampled-queries | 10 | 0 | 96 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
@@ -212,6 +212,7 @@ Of 117 original questions, 117 have [recorded decisions](reviews.json) and 0 rem
 - `client.session_pattern` has 1 independent public check alongside `client.session_selector`. The driver sends this command without completing a session identifier inside its payload. Reject an incomplete selector and accept the corresponding complete one. Preserve the independent UUID-only success comparison.
 - `client.session_pool_discard` has 4 independent public checks alongside `client.session_pool_unused`. Session test 2 makes no server calls. Creation sets lastUse in the driver specification. The C release starts with a never-used sentinel and prunes that entry. Its LIFO test updates internal last use before return. Check the literal schedule and compare it with actual use through a session-bound ping.
 - `client.session_pool_gossip` has 1 independent public check alongside `client.session_pool_clock`. Session prose 3 requires a clock on the first command. The C test uses a single client whose initial selection seeds its clock from hello. A fresh pool takes a topology snapshot before the application handshake updates the topology and ignores monitor times. Keep the public first-ping requirement independent of the post-write heartbeat comparison in test 20.
+- `client.session_support_release` has 2 independent public checks alongside `client.session_support_start`. Session test 19 and the driver specification require successful creation and local errors at first use. The C test and release check the topology timeout during creation. A private relay controls the timeout in hello replies only. No operation result is inferred when no handle is returned.
 - `client.signed_shift` has 32 independent public checks alongside `client.parts_shift`. Carry both calendar and signed remainder readings through an ordered aggregate cursor. Both require the same command events and all projected component values.
 - `client.single_deviation` has 1 independent public check alongside `client.removable_zero`. Check the typed removable window vector in a monitored C cursor, including a second batch. Keep the published double comparison as a separate full row check.
 - `client.split_envelope` has 3 independent public checks alongside `client.split_type`. Check the same ErrorReply fields on the returned BSON. The C error domain and code mapping remain obligations even when a server omits an error field.
@@ -526,9 +527,9 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 35 | 0 | 30 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 231 | 0 | 0 | 0 | 0 | 0 | 217 | 81 | 272 | 21/21 |
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 51 | 0 | 175 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 370 | 0 | 0 | 0 | 21 | 6 | 447 | 173 | 513 | 10/10 |
-| `find` | partial | 0 | 54 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 4 | 5 | 8 | 0 | 11 | 1 | 0 | 37 | 1692 | 5 | 1536 | 17 | 2 | 11 | 0 | 0 | 0 | 6 | 0 | 11160 | 0 | 14 | 13 | 5680 | 331 | 19484 | 1231 | 12841 | 22/22 |
+| `find` | partial | 0 | 54 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 4 | 5 | 8 | 0 | 11 | 1 | 0 | 37 | 1692 | 5 | 1536 | 17 | 2 | 11 | 0 | 0 | 0 | 6 | 0 | 11160 | 0 | 14 | 13 | 5680 | 331 | 19484 | 1231 | 12847 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 48 | 0 | 262 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 807 | 0 | 0 | 0 | 19 | 5 | 920 | 221 | 903 | 15/15 |
-| `insert` | partial | 0 | 8 | 0 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 3 | 1 | 0 | 37 | 1341 | 2 | 663 | 10 | 2 | 16 | 0 | 0 | 0 | 1 | 0 | 5839 | 0 | 8 | 24 | 616 | 158 | 8459 | 368 | 7399 | 6/6 |
+| `insert` | partial | 0 | 8 | 0 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 3 | 1 | 0 | 37 | 1341 | 2 | 663 | 10 | 2 | 16 | 0 | 0 | 0 | 1 | 0 | 5839 | 0 | 8 | 24 | 616 | 158 | 8459 | 368 | 7403 | 6/6 |
 | `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 85 | 0 | 181 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 2015 | 0 | 4 | 0 | 506 | 6 | 2614 | 183 | 2259 | 16/16 |
 
 ### Replication Commands
@@ -537,7 +538,7 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `appendOplogNote` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 15 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 12 | 3 | 3 | 1/1 |
 | `applyOps` | partial, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/applyOps.txt#L22) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 41 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 18 | 28 | 1 | — |
-| `hello` | partial | 10 | 6 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | 0 | 1 | 0 | 62 | 0 | 99 | 10 | 4 | 0 | 47 | 2 | 2 | 2 | 43 | 236 | 28 | 3 | 5 | 321 | 94 | 1046 | 45 | 186 | — |
+| `hello` | partial | 10 | 6 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | 0 | 1 | 0 | 62 | 0 | 99 | 10 | 4 | 0 | 47 | 2 | 2 | 2 | 43 | 236 | 28 | 3 | 5 | 321 | 94 | 1046 | 45 | 189 | — |
 | `replSetAbortPrimaryCatchUp` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 1 | 6 | 1 | — |
 | `replSetFreeze` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 9 | 11 | 6 | 2 | — |
 | `replSetGetConfig` | partial | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 1 | 0 | 35 | 0 | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | 2 | 0 | 0 | 1 | 2 | 2 | 27 | 74 | 3 | 19 | 2/2 |
@@ -722,7 +723,7 @@ The [failpoint suite](README.md#test-commands) defines 19 separate histories. Th
 
 ## Driver specification sources
 
-The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 6 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 2,573 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
+The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 6 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 2,563 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
 
 Explicit prose test sections appear below. The count is the number of distinct rules citing any line of that section.
 
@@ -754,7 +755,7 @@ Explicit prose test sections appear below. The count is the number of distinct r
 | [retryable-writes/tests/README.md lines 68–516](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/retryable-writes/tests/README.md#L68-L516) | 25 |
 | [server-discovery-and-monitoring/tests/README.md lines 151–239](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-discovery-and-monitoring/tests/README.md#L151-L239) | 0 |
 | [server-selection/server-selection-tests.md lines 199–242](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-selection/server-selection-tests.md#L199-L242) | 0 |
-| [sessions/tests/README.md lines 41–284](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/sessions/tests/README.md#L41-L284) | 32 |
+| [sessions/tests/README.md lines 41–284](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/sessions/tests/README.md#L41-L284) | 35 |
 | [socks5-support/tests/README.md lines 25–54](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/socks5-support/tests/README.md#L25-L54) | 0 |
 | [transactions-convenient-api/tests/README.md lines 14–112](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions-convenient-api/tests/README.md#L14-L112) | 0 |
 | [transactions/tests/README.md lines 13–75](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions/tests/README.md#L13-L75) | 0 |

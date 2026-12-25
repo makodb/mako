@@ -297,7 +297,10 @@ def invoke_local(binary, plan):
 
 def observe(binary, port, plan):
     from contract import discovery_program
-    from mongo80 import session_heartbeat
+    from mongo80 import session_heartbeat, session_support
+    if plan.name.startswith(session_support.PREFIX) or any("probeUnsupported" in s.request for s in plan.steps):
+        import session_support_target
+        return session_support_target.observe(binary, port, plan)
     if plan.name.startswith(session_heartbeat.PREFIX):
         import session_heartbeat_target
         return session_heartbeat_target.observe(binary, port, plan)

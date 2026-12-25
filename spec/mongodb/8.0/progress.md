@@ -13030,6 +13030,15 @@ All 3,383 offline tests and 10 checkout, 189 pool settings,
 147 bulk and 97 watch checks passed. Four of 70 reuse steps
 differed, all matching C pruning of unused IDs. No Mako run.
 
+**Session support at connection and at first use**
+(`bf4cb36caf61e755`, 16,612 histories, 4,775 rules, 2,324 documents).
+Check the unchanged handshake and two controlled replies with
+missing and null session timeouts. All 3,385 offline tests passed.
+MongoDB passed 20 of 22 support checks. Both startup failures
+matched C and blocked use of an explicit handle. The 10 checkout,
+16 heartbeat, 164 session and 169 option steps passed with five
+independent public differences. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -230,6 +230,7 @@ from mongo80 import stream_initial, stream_positions, watch_catalog, watch_chang
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import session_atomic, session_catalog, session_commands, session_methods, session_namespaces
 from mongo80 import session_bulk, session_checkout, session_gridfs, session_watch
+from mongo80 import session_support
 from mongo80 import session_buffer, session_fork, session_gossip, session_heartbeat, session_preference, session_reuse
 from mongo80 import concerns, replica, retry, retry_client, session_access, session_client, sessions
 from mongo80 import session_store
@@ -1521,6 +1522,10 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError(f"invalid callback lifetime in {plan.name}")
             if any(key not in exports for s in plan.steps for key in apm.getters(s)):
                 raise ValueError(f"unknown callback getter in {plan.name}")
+        if layer == "client" and (plan.name.startswith(session_support.PREFIX) or any(
+                {session_support.PROBE, session_support.IMPLICIT, session_support.PUBLIC}.intersection(s.rules)
+                or "probeUnsupported" in s.request for s in plan.steps)):
+            session_support.condition(plan)
         if layer == "client" and (plan.name.startswith(session_heartbeat.PREFIX) or any(
                 {session_heartbeat.RULE, session_heartbeat.POLL, session_heartbeat.ADVANCE,
                  session_heartbeat.SNAPSHOT}.intersection(s.rules) or "heartbeat" in getattr(s.expect, "fields", {})
@@ -3478,6 +3483,8 @@ def _suites():
     clients.extend(session_orders)
     checkout_sessions = list(session_checkout.histories())
     clients.extend(checkout_sessions)
+    support_sessions = list(session_support.histories())
+    clients.extend(support_sessions)
     session_buffers = list(session_buffer.histories())
     clients.extend(session_buffers)
     session_prefs = list(session_preference.histories())
@@ -4043,6 +4050,7 @@ def _suites():
             "sessions": session_wire + session_clients,
             session_reuse.SUITE: session_orders,
             session_checkout.SUITE: checkout_sessions,
+            session_support.SUITE: support_sessions,
             session_buffer.SUITE: session_buffers,
             session_preference.SUITE: session_prefs,
             session_preference.ROUTERS: [session_router_init, *session_routers],

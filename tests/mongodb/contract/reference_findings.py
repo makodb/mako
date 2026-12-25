@@ -170,6 +170,7 @@ TOPICS = (
      "client.stable_exchange"),
     ("Unused session reuse in the parent process", "client.session_fork_reuse client.session_fork_prune"),
     ("First ping on a pooled connection", "client.session_pool_clock client.session_pool_gossip"),
+    ("Session support checked at creation", "client.session_support_start client.session_support_release"),
     ("Unused session identifiers", "client.session_pool_unused client.session_pool_discard"),
     ("Retryable write concern and the original error", "client.fault_retry_original client.fault_retry_unset"),
     ("Bulk result after a retryable concern", "client.fault_retry_bulk_concern client.fault_retry_bulk_unparsed"),

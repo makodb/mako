@@ -195,6 +195,36 @@ static bool transaction(mongoc_client_session_t *session, const char *api, setti
     return true;
 }
 
+/* The two operations have a handle prerequisite. Preserve an immediate
+ * start failure as-is and never turn it into a pair of operation errors. */
+static void probe_session(mongoc_client_t *client, mongoc_client_session_t *session,
+                          const char *collection, bson_t *output) {
+    mongoc_collection_t *coll = mongoc_client_get_collection(client, "contract", collection);
+    bson_t opts = BSON_INITIALIZER, empty = BSON_INITIALIZER;
+    if (!mongoc_client_session_append(session, &opts, NULL)) exit(2);
+    for (int i = 0; i < 2; ++i) {
+        bson_error_t error = {0};
+        bool ok;
+        if (i == 0) {
+            mongoc_cursor_t *cursor = mongoc_collection_find_with_opts(coll, &empty, &opts, NULL);
+            const bson_t *row;
+            while (mongoc_cursor_next(cursor, &row)) {}
+            ok = !mongoc_cursor_error(cursor, &error);
+            mongoc_cursor_destroy(cursor);
+        } else {
+            ok = mongoc_collection_insert_one(coll, &empty, &opts, NULL, &error);
+        }
+        bson_t observation = BSON_INITIALIZER;
+        BSON_APPEND_BOOL(&observation, "success", ok);
+        if (!ok) command_issue(&observation, &error);
+        BSON_APPEND_DOCUMENT(output, i ? "write" : "read", &observation);
+        bson_destroy(&observation);
+    }
+    bson_destroy(&opts);
+    bson_destroy(&empty);
+    mongoc_collection_destroy(coll);
+}
+
 bool invoke_session(mongoc_client_t *client, mongoc_client_session_t **session,
                     settings_slot_t slots[2], const bson_t *req, bson_t *output) {
     const char *api = text(req, "api");
@@ -204,6 +234,11 @@ bool invoke_session(mongoc_client_t *client, mongoc_client_session_t **session,
         }
         *session = start(client, slots, req, output);
         BSON_APPEND_BOOL(output, "success", *session != NULL);
+        if (*session && bson_has_field(req, "probeUnsupported")) {
+            probe_session(client, *session, text(req, "collection"), output);
+            mongoc_client_session_destroy(*session);
+            *session = NULL;
+        }
         return true;
     }
     if (!*session) {
