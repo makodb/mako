@@ -87,6 +87,7 @@ def command_line():
     primary = run.add_argument("--suite", choices=["wire", "catalog", "bulk", "bulk-options", "bulk-upserts",
                                           "bulk-sizes", "bulk-counts", "bulk-pages", "bulk-faults",
                                           "generated-ids", "insert-validation", "insert-faults",
+                                          "name-validation",
                                           "aggregate", "client", "diagnostics",
                                           "command-directory", "explain",
                                           "storage", "stable", "metadata", "capped", "tail", "reads", "cursors",

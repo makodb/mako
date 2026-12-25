@@ -559,7 +559,21 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
         return;
     }
     const char *db = bson_has_field(req, "database") ? text(req, "database") : "contract";
-    mongoc_collection_t *coll = mongoc_client_get_collection(client, db, text(req, "collection"));
+    mongoc_database_t *parent = NULL;
+    mongoc_collection_t *coll;
+    if (bson_has_field(req, "viaDatabase")) {
+        if (!bson_has_field(req, "checkNames")) exit(2);
+        parent = mongoc_client_get_database(client, db);
+        if (!parent) exit(2);
+        BSON_APPEND_UTF8(output, "databaseName", mongoc_database_get_name(parent));
+        coll = mongoc_database_get_collection(parent, text(req, "collection"));
+    } else {
+        coll = mongoc_client_get_collection(client, db, text(req, "collection"));
+    }
+    if (bson_has_field(req, "checkNames")) {
+        if (!coll) exit(2);
+        BSON_APPEND_UTF8(output, "collectionName", mongoc_collection_get_name(coll));
+    }
     collection_concern(coll, req, output);
     if (bson_has_field(req, "secondaryTag")) {
         bson_t tag;
@@ -707,7 +721,7 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
         BSON_APPEND_UTF8(&issue, "domain", domain);
         BSON_APPEND_INT32(&issue, "code", (int32_t) error.code);
         BSON_APPEND_BOOL(&issue, "invalidArgument", error.code == MONGOC_ERROR_COMMAND_INVALID_ARG);
-        if (!strcmp(api, "mongoc_collection_rename_with_opts")) {
+        if (!strcmp(api, "mongoc_collection_rename_with_opts") || bson_has_field(req, "checkNames")) {
             BSON_APPEND_BOOL(&issue, "invalidNamespace", error.domain == MONGOC_ERROR_NAMESPACE &&
                              error.code == MONGOC_ERROR_NAMESPACE_INVALID);
         }
@@ -738,6 +752,7 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
     bson_destroy(&opts);
     bson_destroy(&filter);
     mongoc_collection_destroy(coll);
+    if (parent) mongoc_database_destroy(parent);
 }
 
 static bool monitor_client(mongoc_client_t *client, monitor_t *monitor, bool set_version) {

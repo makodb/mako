@@ -14826,6 +14826,21 @@ the outer explain. Its nested find has only the collection and
 filter. Check the planner namespace and zero returned rows under
 default verbosity. These are six command paths through the C API.
 
+[Case 17](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/tests/README.md#L682-L703)
+separates [database and collection names](mongo80/name_validation.py).
+For the database `foo.bar` and collection `coll`, both client and
+database collection getters return handles. Require an invalid
+namespace error before dispatch on insert. A count in `foo` must
+find no documents in `bar.coll` after each attempt. Using that
+dotted collection name directly is legal. Check an insert and
+read on each path and a final count of two.
+
+The [C test](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/tests/test-mongoc-crud.c#L1283-L1295)
+identifies four further inputs with an embedded NUL. The collection
+getters and bulk append functions receive null-terminated names.
+Those four complete inputs cannot reach these entry points, so
+they receive no C validation credit.
+
 The [split error schedules](mongo80/bulk_split_errors.py) combine the
 [driver prose cases](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/tests/README.md#L181-L234)
 with two size batches of two inserts. Seed duplicate keys at original

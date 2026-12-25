@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `b0f02270a30d3349`. Regenerate with `coverage --matrix`.
+Snapshot `ff2953ce26873dc7`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -111,7 +111,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Sampled-que
 | secure-router | 4 | 0 | 10 | 0 | 0 | 0 | 130 | 0 | 0 | 126 | 0 |
 | session-store | 16 | 1 | 122 | 0 | 0 | 0 | 36 | 0 | 0 | 16 | 0 |
 | shard-candidate | 10 | 0 | 160 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| standalone | 10965 | 29 | 35112 | 0 | 6 | 1 | 33787 | 0 | 3336 | 28416 | 1 |
+| standalone | 10966 | 29 | 35112 | 0 | 6 | 1 | 33796 | 0 | 3336 | 28423 | 1 |
 | tls-files | 6 | 0 | 39 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | two-routers | 77 | 0 | 90 | 0 | 0 | 0 | 925 | 0 | 86 | 395 | 0 |
 | two-shard-routers | 9 | 0 | 105 | 0 | 0 | 0 | 228 | 0 | 0 | 102 | 0 |
@@ -450,7 +450,7 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 | Command | Status | balanced-routers | certificate-users | columnstore-enabled | compress-disabled | compress-snappy | compress-snappy-zlib | compress-snappy-zstd | compress-zlib | compress-zstd | compress-zstd-zlib | compute | configured | depth-hundred | depth-minimum | historical-series | key-vault-replica | key-vault-write-concern | log-rename | log-reopen | no-scripting | oidc-local-peer | preset-router | private-shutdown | queryable-encryption | rank-fusion | replica | replicated-record-ids | router | sampled-queries | sampling | search-peer | secure | secure-replica | secure-router | session-store | shard-candidate | standalone | tls-files | two-routers | two-shard-routers | two-shards | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `aggregate` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 29 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 6 | 0 | 0 | 72 | 402 | 0 | 351 | 27 | 13 | 51 | 0 | 0 | 0 | 62 | 0 | 6794 | 0 | 0 | 4 | 383 | 41 | 5669 | 2568 | 6252 | 12/12 |
-| `count` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 24 | 0 | 68 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 290 | 0 | 0 | 0 | 43 | 14 | 375 | 64 | 107 | 8/8 |
+| `count` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 24 | 0 | 68 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 290 | 0 | 0 | 0 | 43 | 14 | 375 | 64 | 110 | 8/8 |
 | `distinct` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 27 | 0 | 47 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 209 | 0 | 0 | 0 | 15 | 14 | 276 | 36 | 188 | 7/7 |
 | `mapReduce` | partial, [deprecated 5.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/fact-use-aggregation-not-map-reduce.rst#L1) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 71 | 0 | 0 | 0 | 16 | 0 | 46 | 45 | 49 | 15/15 |
 
@@ -523,9 +523,9 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 35 | 0 | 30 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 231 | 0 | 0 | 0 | 0 | 0 | 217 | 81 | 269 | 21/21 |
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 51 | 0 | 172 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 367 | 0 | 0 | 0 | 21 | 6 | 447 | 167 | 485 | 10/10 |
-| `find` | partial | 0 | 54 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 4 | 5 | 8 | 0 | 11 | 1 | 0 | 37 | 1692 | 5 | 1396 | 17 | 2 | 11 | 0 | 0 | 0 | 6 | 0 | 11026 | 0 | 14 | 13 | 5680 | 331 | 19216 | 1225 | 12461 | 22/22 |
+| `find` | partial | 0 | 54 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 4 | 5 | 8 | 0 | 11 | 1 | 0 | 37 | 1692 | 5 | 1396 | 17 | 2 | 11 | 0 | 0 | 0 | 6 | 0 | 11026 | 0 | 14 | 13 | 5680 | 331 | 19216 | 1225 | 12463 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 48 | 0 | 259 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 804 | 0 | 0 | 0 | 19 | 5 | 920 | 215 | 891 | 15/15 |
-| `insert` | partial | 0 | 8 | 0 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 3 | 1 | 0 | 37 | 1341 | 2 | 614 | 10 | 2 | 16 | 0 | 0 | 0 | 1 | 0 | 5792 | 0 | 8 | 24 | 616 | 158 | 8369 | 362 | 7177 | 6/6 |
+| `insert` | partial | 0 | 8 | 0 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 3 | 1 | 0 | 37 | 1341 | 2 | 614 | 10 | 2 | 16 | 0 | 0 | 0 | 1 | 0 | 5792 | 0 | 8 | 24 | 616 | 158 | 8369 | 362 | 7179 | 6/6 |
 | `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 85 | 0 | 178 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 2012 | 0 | 4 | 0 | 506 | 6 | 2614 | 177 | 2240 | 16/16 |
 
 ### Replication Commands

@@ -208,6 +208,7 @@ from mongo80 import bulk as bulk_model, bulk_client, bulk_failures, bulk_handles
 from mongo80 import bulk_counts, bulk_duplicates, bulk_faults, bulk_oversize, bulk_pages, bulk_sizes
 from mongo80 import bulk_namespace, bulk_payload
 from mongo80 import generated_ids, insert_details
+from mongo80 import name_validation
 from mongo80 import bulk_split_errors, bulk_upserts
 from mongo80 import collated_projections, collated_sets, collation_cases, merge_cases, output, output_client
 from mongo80 import catalog_client, catalog_options, crud_cases, facet_cases, index_cases as index_conditions
@@ -1166,6 +1167,11 @@ def validate(plans, rules, layer="wire"):
             if not same_pattern(plan, constraint_plans(layer).get(plan.name)):
                 raise ValueError(f"invalid operator constraint history {plan.name}")
         discovery = layer == "client" and discovery_program(plan)
+        if layer == "client" and (plan.name.startswith(name_validation.PREFIX) or any(
+                "viaDatabase" in s.request or "checkNames" in s.request or
+                {name_validation.INVALID, name_validation.VALID, name_validation.CHECK}.intersection(s.rules)
+                for s in plan.steps)) and not name_validation.registered(plan):
+            raise ValueError(f"invalid namespace check in {plan.name}")
         if layer == "client" and (plan.name == "driver-insert_validation_info" or any(
                 {insert_details.WRITE, insert_details.SETUP}.intersection(s.rules)
                 for s in plan.steps)) and not insert_details.registered(plan):
@@ -3429,6 +3435,8 @@ def _suites():
     clients.extend(generated_calls)
     insert_validation = [insert_details.validation()]
     clients.extend(insert_validation)
+    name_checks = list(name_validation.histories())
+    clients.extend(name_checks)
     published_batches = published_collection_bulks()
     published_reads = list(stable_client.ordinary(estimated.histories(sources.rows("published_reads"))))
     clients.extend(published_reads)
@@ -3887,6 +3895,7 @@ def _suites():
             "bulk-handles": handle_calls,
             "generated-ids": generated_calls,
             "insert-validation": insert_validation,
+            "name-validation": name_checks,
             "insert-faults": [p for p in native if getattr(p, "suite", None) == insert_details.SUITE],
             "collection-bulk": collection_batches,
             "published-bulk": published_batches,

@@ -12567,6 +12567,16 @@ through six generic command entry points. All 3,287 offline tests,
 passed. All six existing public explain.output comparisons still
 differ on output pipelines. No Mako run.
 
+**Dotted database and collection arguments**
+(`ff2953ce26873dc7`, 16,253 histories, 4,636 rules, 2,209 documents).
+The client and database getters both created handles. Each insert
+against foo.bar failed before dispatch and left foo's bar.coll
+empty. Valid dotted collection controls inserted two rows. All
+3,289 tests, nine namespace, 168 explain, five insert validation
+and 38 identifier steps passed. Retain the six existing output
+explain differences. Four NUL-terminated C name arguments have
+no representation for the full input of case 17. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
