@@ -122,6 +122,40 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "places.manual_width": {
+      "kind": "interpretation",
+      "related": [
+        "places.round_width",
+        "places.widths",
+        "places.negative"
+      ],
+      "reason": "The release widens positive overflow. Extending it to negative overflow is an inference. The manual says the returned type matches the input. The projected type alone cannot establish the correct rounded integer."
+    },
+    "client.manual_width": {
+      "kind": "driver",
+      "related": [
+        "client.round_width",
+        "places.manual_width"
+      ],
+      "reason": "The monitored cursor checks the two rounding interpretations on the same reply. The full event sequence and both numerical controls must pass under either interpretation."
+    },
+    "places.manual_leading": {
+      "kind": "interpretation",
+      "related": [
+        "places.round_leading",
+        "places.widths",
+        "places.negative"
+      ],
+      "reason": "The manual states both nearest rounding and a zero result when the magnitude of a negative place reaches the digit count. The manual example is below halfway. Test both interpretations above and below halfway and on the tie."
+    },
+    "client.manual_leading": {
+      "kind": "driver",
+      "related": [
+        "client.round_leading",
+        "places.manual_leading"
+      ],
+      "reason": "The monitored cursor checks the two rounding interpretations on the same reply. The full event sequence and both numerical controls must pass under either interpretation."
+    },
     "calendar.z_alternative": {
       "kind": "interpretation",
       "related": [

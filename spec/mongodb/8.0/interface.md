@@ -6869,6 +6869,28 @@ decimal scaling. Check the resulting rounded double exactly.
 Unrounded accuracy on general inputs, signed zero, Decimal128,
 overflow and branch cuts remain open.
 
+#### Width and the leading digit
+
+The [rounding projections](mongo80/round_boundaries.py) ask
+for the BSON type of the result separately from the value.
+For the four largest and five smallest int32 inputs round at
+places −1 through −10. Also return the numerical answer on an
+int64 copy and the int32 truncation. The [release example](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/expressions/round_trunc.js#L78-L80)
+widens positive overflow. Predict widening for both signs and
+test the [manual's type rule](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/round/#returned-data-type)
+independently. A type match cannot validate the numerical int32
+result measured in the arithmetic projections.
+
+At place `−k` for a positive or negative integer with `k` digits,
+the manual's zero rule and its nearest rule diverge above half
+of `10^k`. Test the two adjacent integers, the exact tie and the
+largest value with that many digits. Cover one to nine digits in
+int32, fifteen in double and eighteen in int64 and decimal128.
+Use only exactly representable inputs. Return the truncation at
+the same place and round one place farther left as controls.
+Compare the two predictions on the same ordered rows. A full
+readback verifies the original inputs on the raw and C paths.
+
 #### Arithmetic projections by engine
 
 The [projection controls](mongo80/arithmetic_plans.py) store each operand

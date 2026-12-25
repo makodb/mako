@@ -43,6 +43,7 @@ Use `driver-model --offline --suite uri-controls` for [the separate URI handle c
 Use `--suite renard-tables` for [the dated R80 checks](interface.md#dated-r80-tables) and [R40 neighbors](interface.md#r40-neighbor-controls).
 Use `--suite epoch-parts` for [signed epoch shifts](interface.md#subsecond-displacement).
 Use `--suite arithmetic-plans` for [arithmetic projections by engine](interface.md#arithmetic-projections-by-engine).
+Use `--suite round-boundaries` for [width and the leading digit](interface.md#width-and-the-leading-digit).
 Use `--suite calendar-input` for year width and redundant time zone controls.
 Use `--suite zone-arguments` for [time zone names and timestamp suffixes](interface.md#time-zone-names-and-timestamp-suffixes).
 Use `--suite bucket-scales` for [the two-decade partitions](interface.md#integer-coefficients-and-binary-scaling).

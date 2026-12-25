@@ -11387,6 +11387,17 @@ arguments and independent reads passed. Rechecks gave 68/90 on
 `calendar-input`, 82/84 on `date-forms`, 111/122 on `date-math`,
 79/84 on `calendar` and 57/63 on `date-input`. No step lacked a verdict.
 
+**Returned integer width and rounding at the leading digit**
+(`50a1a5abbe980085`, 12,172 histories, 4,347 rules, 2,169 documents).
+All 2,988 offline tests passed. MongoDB gave 58/60 primary steps.
+On each path the upper boundary matched widening. The lower
+boundary retained int32 and matched the manual's separate type
+check. The calculation on a long copy and truncation controls
+passed. All 480 leading-digit inputs on each path matched nearest
+rounding. None of the sixteen corresponding aggregate results
+matched the unconditional zero rule. All reads passed and every
+step has a verdict.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

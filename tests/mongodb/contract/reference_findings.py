@@ -121,6 +121,8 @@ TOPICS = (
     ("Calendar year width", "date.layout_error date.input_year_controls client.input_year_controls"),
     ("Pool recovery entry counts", "client.fault_pool_monitor"),
     ("Time zone argument grammar", "calendar.zone_error calendar.z_option client.zone_arguments client.z_option"),
+    ("Rounding result width", "places.round_width client.round_width"),
+    ("Rounding at the leading digit", "places.round_leading client.round_leading"),
     ("Empty search at a code point boundary", "text.search_empty"),
     ("Empty replacement between Unicode characters", "text.replace_unicode client.replace_unicode"),
     ("Backup timeout type", "backup.field_type backup.syntax_type client.backup_type"),
