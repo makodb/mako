@@ -8,6 +8,7 @@ import input_report
 import matrix
 import reply_evidence
 import sources
+import stable_report
 from mongo80.terms import Contains, OneOf, fail, ok
 
 
@@ -31,6 +32,15 @@ class MatrixTests(unittest.TestCase):
         result = sites.collect()
         self.assertEqual(len(result["strictEvidence"]["sites"]), 208)
         self.assertTrue(all(not site["missed"] for site in result["strictEvidence"]["sites"]))
+        selections = [{"target": "mongodb", "suite": name, "failures": []} for name in suites]
+        stable = stable_report.reconcile(result["stableEvidence"], sources.rows("declarations"), set(sites.programs),
+                                         set(suites), selections)
+        totals = stable_report.summary(stable)
+        self.assertEqual(totals["local"]["declarations"], 232)
+        self.assertEqual(totals["generic"]["declarations"], 20)
+        self.assertGreaterEqual(totals["local"]["both"], 173)
+        self.assertGreaterEqual(totals["local"]["sequence"], 61)
+        self.assertEqual(totals["sites"], totals["passed"])
         inputs = result["inputEvidence"]
         definitions = input_report.inventory(sources.rows("declarations"))
         input_report.reconcile(inputs, definitions, set(sites.programs), set(suites), {})

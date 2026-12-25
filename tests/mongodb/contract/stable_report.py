@@ -1,0 +1,204 @@
+"""Reconcile stable request field occurrences against a complete MongoDB audit."""
+
+import argparse
+from collections import Counter, defaultdict
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+import assertion_evidence
+import reference_findings as refs
+from reference_findings import require
+import stable_fields as stable
+
+
+def reconcile(recorded, rows, names, selections, suites):
+    fields, candidates = stable.inventory(rows)
+    require(set(recorded) == {"inventorySHA256", "sitesSHA256", "sites"}
+            and recorded["inventorySHA256"] == stable.fingerprint(fields), "different declaration inventory")
+    sites = recorded["sites"]
+    require(type(sites) is list and sites and recorded["sitesSHA256"] == stable.fingerprint(sites),
+            "changed stable API evidence")
+    required = {i for i, f in enumerate(fields) if f["command"] == "*" and f["path"] in ("apiVersion", "apiStrict")}
+    missed = {}
+    deployed = set()
+    for suite in suites:
+        if suite["target"] == "mongodb":
+            deployed.add(suite["suite"])
+            for failure in suite["failures"]:
+                k = failure["history"], failure["step"]
+                identity = failure["command"], failure["profile"]
+                require(missed.setdefault(k, identity) == identity, "inconsistent repeated command")
+    require(set(selections) <= deployed, "missing deployment selection")
+    failed = {name for name, _ in missed}
+    previous, origins = None, {}
+    results = []
+    for site in sites:
+        require(set(site) == {"history", "step", "command", "mode", "suite", "profile", "fields", "passed"},
+                "wrong stable API site")
+        name, n, cmd = site["history"], site["step"], site["command"]
+        key = name, n
+        require(name in names and type(n) is int and n > 0 and (previous is None or key > previous)
+                and cmd in candidates and site["suite"] in selections and site["mode"] in stable.KINDS,
+                "invalid, duplicated or unordered stable API position")
+        previous = key
+        origin = site["suite"], site["profile"], site["mode"] == "client"
+        require(type(site["profile"]) is str and site["profile"] and origins.setdefault(name, origin) == origin,
+                "inconsistent stable API history")
+        hits = site["fields"]
+        require(type(hits) is list and all(type(i) is int for i in hits) and sorted(set(hits)) == hits
+                and required <= set(hits) <= set(candidates[cmd]), "invalid stable field attribution")
+        if site["mode"] == "sequence":
+            require(cmd in ("insert", "update", "delete", "bulkWrite"), "non-write sequence")
+        for i in hits:
+            op = fields[i]["operation"]
+            if op:
+                require(any(fields[j]["path"] == "ops[]." + op for j in hits), "missing operation tag")
+        require(site["passed"] is (key not in missed)
+                and missed.get(key, (cmd, site["profile"])) == (cmd, site["profile"]), "wrong acceptance verdict")
+        results.append({**site, "complete": name not in failed})
+    return {"fields": fields, "commands": sorted(candidates), "sites": results}
+
+
+def inspect(report, revision, verify_plans=False):
+    commit, files = refs.revision_files(revision)
+    refs.collect(report, files)
+    names, _, _ = refs.specification(files, report)
+    evidence = report["commandEvidence"]
+    require("stableEvidence" in evidence, "audit predates stable request evidence")
+    rows, = assertion_evidence.read_inventory(commit, files, ("declarations",))
+    data = reconcile(evidence["stableEvidence"], rows, names, evidence["suites"], report["suites"])
+    if verify_plans:
+        verify_current(report, rows)
+    origin = json.loads(files["origins.json"])["release"]
+    data.update(revision=commit, contract=report["specSHA256"],
+                source="https://github.com/{repository}/blob/{revision}/".format(**origin))
+    positions = {line.split("  ", 1)[1]: n for n, line in enumerate(files["histories.sha256"].decode().splitlines(), 1)}
+    for site in data["sites"]:
+        site["line"] = positions[site["history"]]
+    return data
+
+
+def verify_current(report, rows):
+    """Optional full projection check with a trusted, matching local checkout."""
+    import contract
+    import contract_export
+    import sources
+    require(contract.contract_id() == report["specSHA256"] and contract.harness_id() == report["harnessSHA256"],
+            "use the audited checkout to recompile programs")
+    missed = {(f["history"], f["step"]) for s in report["suites"] if s["target"] == "mongodb" for f in s["failures"]}
+    programs = {h.name: (suite, h) for suite in ("all", *contract.PRIVATE_SUITES)
+                for h in contract.compile_plans(suite)}
+    actual = contract_export.hashes((None, h, ()) for _, h in programs.values())
+    expected = contract_export.parse((sources.SPEC / "histories.sha256").read_text())
+    require(all(expected.get(k) == v for k, v in actual.items()), "different program digest")
+    result = stable.collect(programs, rows, missed)
+    require(result == report["commandEvidence"]["stableEvidence"], "different stable API projections")
+
+
+def summary(data):
+    total = {}
+    for kind, generic in (("local", False), ("generic", True)):
+        keys = {i for i, f in enumerate(data["fields"]) if (f["command"] == "*") == generic}
+        by_mode = {mode: {k for s in data["sites"] if s["mode"] == mode and s["passed"] for k in s["fields"]} & keys
+                   for mode in stable.KINDS}
+        covered = set().union(*by_mode.values())
+        planned = {k for s in data["sites"] for k in s["fields"]} & keys
+        complete = {k for s in data["sites"] if s["complete"] for k in s["fields"]} & keys
+        total[kind] = {"declarations": len(keys), "planned": len(planned), "passed": len(covered),
+                       "complete": len(complete), "both": len((by_mode["inline"] | by_mode["sequence"])
+                                                             & by_mode["client"]),
+                       **{mode: len(v) for mode, v in by_mode.items()}}
+    total["sites"] = len(data["sites"])
+    total["passed"] = sum(s["passed"] for s in data["sites"])
+    return total
+
+
+def markdown(data):
+    counts = summary(data)
+    source = data["source"]
+    index = "https://github.com/makodb/mako/blob/" + data["revision"] + "/" + refs.PREFIX + "histories.sha256"
+    grouped, commands = defaultdict(list), Counter()
+    for site in data["sites"]:
+        if site["passed"]:
+            commands[site["command"], site["mode"]] += 1
+        for i in site["fields"]:
+            grouped[i, site["mode"]].append(site)
+    lines = ["# Stable fields in strict API version one", "",
+             f"Revision `{data['revision']}` has contract digest `{data['contract'][:16]}`.",
+             f"The audit SHA-256 is `{data['auditSHA256']}`.", "",
+             f"MongoDB passed {counts['passed']:,}/{counts['sites']:,} selected command steps.",
+             "This index counts required field occurrences on successful strict commands.",
+             "Each step must pass every scheduled copy. Explicit item errors and write",
+             "concern errors receive no credit. A pass proves acceptance of the tested",
+             "value and context. Some fields may be ignored. Full history credit",
+             "requires a step in a history with every primary check passing.", "",
+             "The C column requires a single mandatory command-started event on a",
+             "successful simple command and a positive server reply. Optional fields,",
+             "redacted bodies and unobserved settings receive no C credit. Shared",
+             "generic arguments count once, separately from command-local declarations.",
+             "A local declaration owns an overlapping spelling. Each bulk write variant",
+             "requires a matching operation tag in the same array element.", "",
+             "| Scope | Declarations | Planned | Passed | Complete history | Inline | Sequence | C | Wire and C |",
+             "|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
+    for kind in ("local", "generic"):
+        row = counts[kind]
+        lines.append(f"| {kind} | {row['declarations']} | {row['planned']} | {row['passed']} | {row['complete']} | "
+                     f"{row['inline']} | {row['sequence']} | {row['client']} | {row['both']} |")
+    lines += ["", "## Successful steps per command", "",
+              "| Command | Inline | Sequence | C |", "|---|---:|---:|---:|"]
+    for cmd in data["commands"]:
+        lines.append(f"| `{cmd}` | " + " | ".join(str(commands[cmd, mode]) for mode in stable.KINDS) + " |")
+    lines += ["", "## Declaration evidence", "",
+              "Each linked cell gives passed and planned step counts. Its link points to",
+              "one witness in the manifest, preferring a complete history. A dash means",
+              "no qualifying step. The JSON form lists the exact history and step for",
+              "each occurrence. The first excluded ancestor is shown where applicable.", "",
+              "| Command | Declaration | Symbol | Inline | Sequence | C | Notes |",
+              "|---|---|---|---:|---:|---:|---|"]
+
+    def cell(i, mode):
+        sites = grouped[i, mode]
+        if not sites:
+            return "—"
+        first = max(sites, key=lambda s: (s["complete"], s["passed"]))
+        label = str(sum(s["passed"] for s in sites)) + "/" + str(len(sites))
+        return f"[{label}]({index}#L{first['line']} \"{first['history']} step {first['step']}\")"
+
+    for i, f in enumerate(data["fields"]):
+        ref = f"{source}{f['source'].removeprefix('release/')}#L{f['line']}"
+        cells = " | ".join(cell(i, mode) for mode in stable.KINDS)
+        notes = []
+        if f["unstableParent"]:
+            notes.append(f"unstable ancestor `{f['unstableParent']}`")
+        if f["ignored"]:
+            notes.append("ignored in IDL")
+        lines.append(f"| `{f['command']}` | [`{f['path']}`]({ref}) | `{f['symbol']}` | {cells} | {', '.join(notes)} |")
+    return "\n".join(lines) + "\n"
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--revision", required=True)
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument("--verify-plans", action="store_true",
+                        help="also recompile and hash every public program in the matching local checkout")
+    parser.add_argument("report", type=Path)
+    args = parser.parse_args(argv)
+    try:
+        data = args.report.read_bytes()
+        report = json.loads(data, object_pairs_hook=assertion_evidence.unique)
+        result = inspect(report, args.revision, args.verify_plans)
+        result["auditSHA256"] = hashlib.sha256(data).hexdigest()
+        if args.json:
+            print(json.dumps({**result, "summary": summary(result)}, sort_keys=True, indent=2))
+        else:
+            sys.stdout.write(markdown(result))
+    except (ValueError, KeyError, TypeError, OSError, subprocess.CalledProcessError) as error:
+        parser.error(str(error))
+
+
+if __name__ == "__main__":
+    main()

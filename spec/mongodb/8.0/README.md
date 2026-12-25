@@ -64,6 +64,26 @@ audit file in the two variables below.
 python3 tests/mongodb/contract/strict_report.py --revision "$commit" "$file"
 ```
 
+[Stable request evidence](../../../tests/mongodb/contract/stable_report.py)
+uses a separate positive measure. It joins 232 stable command field
+declarations and 20 shared arguments to explicit strict requests with
+a positive reply. Inline requests, named sequences and required C
+command-started events are separate. The same spelling in update
+and delete operations of a bulk write has two declarations. A generic
+argument overlapping a command field receives no credit on that
+command. This measure does not certify the effect of an accepted
+option. Use the histories to see the postconditions.
+
+```sh
+python3 tests/mongodb/contract/stable_report.py --revision "$commit" "$file"
+```
+
+Use `--json` for all selected steps and `--verify-plans` on the
+matching local checkout to recompile the programs, check manifest
+hashes and compare all projected sites. Default verification reads
+the pinned declarations and reconciles the stored sites against the
+complete audit without executing historical specifications.
+
 There are 90 first unstable paths among 141 unstable declarations.
 Of the 90, 87 admit a trial with one unstable branch. A required
 descendant can still affect the outcome. Three state names require

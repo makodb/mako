@@ -11604,6 +11604,18 @@ All 104 new steps passed on MongoDB 8.0.38, alongside 543 catalog and
 index steps and 97 stable steps with the same four public differences.
 All 3,051 offline tests passed. No Mako run.
 
+**Stable declaration evidence**
+(`703f4c4b529f6772`, 12,872 histories, 4,415 rules, 2,172 documents).
+The new audit records successful strict command candidates separately
+for inline commands, named sequences and required C events. Shared
+generic arguments and overlapping command fields are distinguished.
+Reconciliation checks inventory, repeated failures and operation tags.
+The optional local check recomputes manifest digests and site selections.
+All 3,056 offline tests and 2,028 focused acceptance steps passed.
+The cursor exclusions retain eight failures and eight alternate matches.
+The stable suite passed 97 steps with four public differences.
+This is a structural bound pending a complete deployment audit. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
