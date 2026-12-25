@@ -4957,6 +4957,25 @@ batch at the C boundary, independently check the second batch in the
 withheld reply, and require a socket error. Destruction can optionally
 send one killCursors for the original cursor on the same session.
 
+### Opaque BSON vectors
+
+The [manual](https://www.mongodb.com/docs/v8.0/reference/bson-type-comparison-order/#bindata)
+orders binary values by length, subtype, then unsigned bytes. The
+[vector comparison example](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/bson-binary-vector/tests/README.md#L93-L119)
+compares all bits. The final seven bits of a one-bit vector still
+affect binary equality. A value with payload `10 07 80` matches
+its copy. It differs from `10 07 ff` and from generic binary with
+the same payload.
+
+`--suite vector-storage` inserts the 16 [fixture](inventory/bson_vectors.jsonl)
+values with canonical BSON and these four comparisons. It reads
+back every document, checks both sort directions and queries each
+distinct value with explicit equality. Run the same predictions in
+separate collections over OP_MSG and through a C simple command.
+Seven more fixtures supply only numeric input. The source extractor
+checks all 21 encoding and 16 decoding directions under the strict
+metadata policy. Only raw storage and retrieval receive server credit.
+
 ### Aborting a GridFS upload
 
 Run `--suite grid-prose` for [GridFS prose test 1](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/gridfs/tests/README.md#L30-L58)

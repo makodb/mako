@@ -100,6 +100,7 @@ def command_line():
                                           "stream-positions", "stream-members", "stream-routed",
                                           "aggregate", "client", "diagnostics",
                                           "command-directory", "explain",
+                                          "vector-storage",
                                           "storage", "stable", "metadata", "capped", "tail", "reads", "cursors",
                                           "cursor-replies", "collation", "numeric-collation", "linguistic-collation",
                                           "collation-catalog",

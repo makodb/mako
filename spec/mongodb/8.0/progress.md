@@ -13160,6 +13160,14 @@ separate C prediction. A second router's commit counter differed.
 Both ten-second fsync waits expired on an isolated replay as well.
 Verified the reports and command evidence. No Mako run.
 
+**BSON vector storage and comparison**
+(`64f601493b4bec0a`, 16,630 histories, 4,795 rules, 2,324 documents).
+Extract all 23 libbson fixtures and verify the 21 numeric and 16
+binary inputs independently. MongoDB stored and returned the 16
+canonical binaries and four controls. Compare exact subtype and
+payload, both sort directions and every distinct value. All 3,412
+offline tests and 46 raw and C command steps passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -213,6 +213,7 @@ from mongo80 import move_option_pairs, range_option_pairs, route_option_pairs, s
 from mongo80 import recipient_option_pairs, write_boundaries, write_option_pairs
 from mongo80 import capped, configured, database_hash, diagnostics, explain, logging, metadata, profiling, range_size
 from mongo80 import backup_barriers, command_directory
+from mongo80 import bson_vectors
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
 from mongo80 import bulk as bulk_model, bulk_client, bulk_failures, bulk_handles, collection_bulk
 from mongo80 import bulk_counts, bulk_duplicates, bulk_faults, bulk_oversize, bulk_pages, bulk_sizes
@@ -3057,6 +3058,9 @@ def _suites():
     plans.extend(identity_options_wire)
     directory_wire = list(command_directory.histories())
     plans.extend(directory_wire)
+    vector_rows = sources.rows("bson_vectors")
+    vector_wire = bson_vectors.history(vector_rows)
+    plans.append(vector_wire)
     index_conversion_wire = index_conversion.histories()
     plans.extend(index_conversion_wire)
     restricted_admin_wire = [restricted_admin.anonymous(), restricted_admin.malformed()]
@@ -3458,6 +3462,8 @@ def _suites():
     directory_clients = [*stable_client.ordinary(command_directory.clients()),
                          *(command_directory.anonymous_client(p) for p in command_directory.SECURED)]
     clients.extend(directory_clients)
+    vector_command = bson_vectors.client(vector_rows)
+    clients.append(vector_command)
     index_conversion_clients = list(stable_client.ordinary([index_conversion.client()]))
     clients.extend(index_conversion_clients)
     restricted_admin_clients = [restricted_admin.reader()]
@@ -3960,6 +3966,7 @@ def _suites():
             "status-options": [*status_options_wire, *status_options_clients],
             "identity-options": [*identity_options_wire, *identity_options_clients],
             command_directory.SUITE: [*directory_wire, *directory_clients],
+            bson_vectors.SUITE: [vector_wire, vector_command],
             "index-conversion": [*index_conversion_wire, *index_conversion_clients, converted_restart],
             "restricted-admin": [*restricted_admin_wire, *restricted_admin_clients],
             forwarded_options.SUITE: forwarded_options_wire,
