@@ -8193,6 +8193,16 @@ inputs. Other keys remain outside the evaluator.
 
 ## Server test controls
 
+The `failpoints` selection separates elapsed time from two command
+decisions. For a missing or negative delay, accept the setting,
+require `InvalidOptions` on the affected hello and confirm readiness
+after disabling the point. With a one-second delay and a 100 ms
+insert deadline, require the command error `MaxTimeMSExpired`, verify
+one entry, disable, confirm the empty collection and check a later
+write. The deadline case has no elapsed lower bound. The separate
+ordinary delay and injected-error measurements retain their exact
+lower bounds, including on repeats.
+
 The [test-only specification](mongo80/fail_points.py) uses the
 [server project's documentation](https://github.com/mongodb/mongo/wiki/The-failCommand-fail-point/e21c7d2c7c7fc3327280176518071f1f175b3d8b)
 and the [C runner's administrative call](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/unified/operation.c#L2607-L2643).

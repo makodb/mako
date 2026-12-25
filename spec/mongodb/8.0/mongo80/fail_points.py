@@ -196,12 +196,46 @@ def catalog_build(*, concurrent):
     return History("failpoint_index_" + label, (*steps, *post), PROFILE)
 
 
+def delay_syntax(*, negative):
+    """The test command accepts both settings. The affected hello validates the duration."""
+    require(type(negative) is bool, "duration test")
+    name = "failpoint_block_" + ("negative" if negative else "missing")
+    data = {"failCommands": ["hello"], "blockConnection": True}
+    if negative:
+        data["blockTimeMS"] = -100
+    on = probe("block_options", setting("alwaysOn", data), ok(count=Number(0, True)), lane=CONTROL)
+    greeting = {"hello": 1, "$db": "admin"}
+    bad = Contains({**fail(72).fields, "codeName": "InvalidOptions"}, ("isWritablePrimary",))
+    rejected = probe("block_options", greeting, bad)
+    off = probe("configure", setting("off"), ok(count=Number(1, True)), lane=CONTROL)
+    ready = probe("block_options", greeting, ok(isWritablePrimary=True))
+    return History(name, (on, rejected, off, ready), PROFILE)
+
+
+def shorter_deadline():
+    """An interruptible operation has a shorter server deadline than the requested delay."""
+    point = Point("block_deadline")
+    point.configure({"times": 1}, failCommands=["insert"], blockConnection=True, blockTimeMS=1000)
+    require(point.match("insert", WORKER), "consume the single delayed operation")
+    expired = Contains({**fail(50).fields, "codeName": "MaxTimeMSExpired"}, ("writeErrors", "writeConcernError"))
+    point.steps.append(probe("block_deadline", {**insert(1), "maxTimeMS": 100}, expired))
+    point.wait()
+    point.configure("off")
+    point.read()
+    point.send(insert(2), ok(n=Number(1, True)), rule="readback")
+    point.read(2)
+    return point.finish()
+
+
 def histories():
     disabled = probe("startup", setting("alwaysOn", {"failCommands": ["ping"], "errorCode": 2}),
                      fail(59), lane=CONTROL)
     yield History("failpoint_default", (listed(False), disabled, probe("selection", ping(), ok())))
     yield catalog_build(concurrent=False)
     yield catalog_build(concurrent=True)
+    yield delay_syntax(negative=False)
+    yield delay_syntax(negative=True)
+    yield shorter_deadline()
     p = Point("finite")
     p.steps.append(listed(True))
     p.configure({"times": 2}, failCommands=["find", "insert"], errorCode=2)

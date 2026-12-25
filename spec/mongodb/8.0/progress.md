@@ -12094,6 +12094,16 @@ checks passed. MongoDB matched all 906 projection, 42 modification,
 25 computed cursor and 32 remainder steps. One representative per
 name supplies no general operand-domain guarantee.
 
+**Block options and server deadlines**
+(`3e1fb5afec0ebfbe`, 13,457 histories, 4,524 rules, 2,202 documents).
+Pin two release tests for connection blocks. The affected hello rejects
+both missing and negative block times. An insert with a shorter server
+deadline returns code 50, leaves the collection empty and permits a
+later insert. All three new histories pass. The private suite checked
+113/114 steps successfully. An older injected insert measured 79.730700
+ms against its 80 ms minimum. Retain that violation. Both projection
+selections pass 906/906 and 42/42. All 3,191 offline tests pass.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

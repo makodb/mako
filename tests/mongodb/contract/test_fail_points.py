@@ -16,7 +16,7 @@ class ServerFaultTests(unittest.TestCase):
     def test_controls_are_absent_from_ordinary_deployments(self):
         cases = contract.compile_plans(model.SUITE)
         self.assertEqual(cases, list(model.histories()))
-        self.assertEqual(len(cases), 16)
+        self.assertEqual(len(cases), 19)
         for profile, group in run.deployments(cases):
             plan, = group
             self.assertEqual(profile, "standalone" if plan.name == "failpoint_default" else model.PROFILE)
@@ -31,6 +31,41 @@ class ServerFaultTests(unittest.TestCase):
             for program in (replace(cases[-1], profile="standalone"), replace(cases[-1], steps=cases[-1].steps[:1])):
                 with self.assertRaises(ValueError):
                     failpoint_target.Connections(stack, 27017, program)
+
+    def test_invalid_duration_fails_the_worker_then_is_disabled(self):
+        for negative in (False, True):
+            plan = model.delay_syntax(negative=negative)
+            on, worker, off, hello = plan.steps
+            self.assertEqual([s.lane for s in plan.steps], ["control", "worker", "control", "worker"])
+            data = on.request["data"]
+            self.assertEqual(data["failCommands"], ["hello"])
+            self.assertEqual("blockTimeMS" in data, negative)
+            if negative:
+                self.assertEqual(data["blockTimeMS"], -100)
+            check(on.expect, {"ok": 1, "count": Long(0)}, {})
+            check(worker.expect, {"ok": 0, "code": 72, "codeName": "InvalidOptions", "errmsg": "delay"}, {})
+            check(off.expect, {"ok": 1, "count": Long(1)}, {})
+            self.assertEqual(worker.request, hello.request)
+            ready = {"ok": 1, "isWritablePrimary": True}
+            check(hello.expect, ready, {})
+            with self.assertRaises(Violation):
+                check(worker.expect, ready, {})
+
+    def test_insert_deadline_is_a_command_error_and_preserves_storage(self):
+        plan = model.shorter_deadline()
+        config, worker, entered, off, empty, written, final = plan.steps
+        self.assertEqual(config.request["data"]["blockTimeMS"], 1000)
+        self.assertEqual(worker.request["maxTimeMS"], 100)
+        self.assertIsNone(worker.elapsed)
+        self.assertEqual(entered.request["timesEntered"], 1)
+        self.assertEqual(off.request["mode"], "off")
+        self.assertEqual(empty.expect, model.rows())
+        self.assertEqual(written.request, model.insert(2))
+        self.assertEqual(final.expect, model.rows(2))
+        check(worker.expect, {"ok": 0, "code": 50, "codeName": "MaxTimeMSExpired", "errmsg": "time"}, {})
+        for bad in ({"ok": 1, "n": 1}, {"ok": 1, "n": 0, "writeErrors": [{"index": 0, "code": 50}]}):
+            with self.assertRaises(Violation):
+                check(worker.expect, bad, {})
 
     def test_test_command_authority_cannot_leak_to_an_ordinary_command(self):
         rules = contract.rulebook()

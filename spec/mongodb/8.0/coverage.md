@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `a4f0e623e0305246`. Regenerate with `coverage --matrix`.
+Snapshot `3e1fb5afec0ebfbe`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -696,7 +696,7 @@ Include every page with a scope or deprecation notice and every page lacking rul
 
 ## Server test commands
 
-The [failpoint suite](README.md#test-commands) defines 16 separate histories. The public command table excludes this opt-in test interface.
+The [failpoint suite](README.md#test-commands) defines 19 separate histories. The public command table excludes this opt-in test interface.
 
 ## Published C driver tests
 
