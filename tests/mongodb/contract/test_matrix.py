@@ -285,9 +285,11 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(sum(p["clientCalls"] + p["shellCalls"] + p["wireSteps"] + p["legacyHandshakes"]
                              + p["transactionPreparations"] + p["linkedCalls"]
                              for p in profiles.values()), total["steps"])
-        self.assertEqual(sum(p["linkedCalls"] for p in profiles.values()), 21)
+        # Three classification cases and two states per data-key and key lookup fixture.
+        self.assertEqual(sum(p["linkedCalls"] for p in profiles.values()), 3 + 2 * 9 + 2 * 10)
         self.assertEqual(total["linkedEncryptionCalls"], ["mongocrypt_ctx_datakey_init",
-                                                           "mongocrypt_ctx_encrypt_init"])
+                                                           "mongocrypt_ctx_encrypt_init",
+                                                           "mongocrypt_ctx_explicit_encrypt_init"])
         self.assertEqual(sum(p["transactionPreparations"] for p in profiles.values()),
                          total["transactionPreparations"])
         self.assertGreater(total["transactionPreparations"], 0)

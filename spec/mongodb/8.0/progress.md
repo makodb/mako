@@ -12242,6 +12242,18 @@ and 48 have 39 server controls. Ten lack either. All 3,214 offline
 tests, 1,905 key vault steps and 70 array collation steps passed
 on MongoDB 8.0.38 with libmongoc 2.6.1. No Mako run.
 
+**Looking up keys before field encryption**
+(`1d8418ad0b25db2d`, 14,686 histories, 4,555 rules, 2,207 documents).
+All 375 conditional cases have a separate control. 327 cases
+link to 171 explicit histories and 48 cases use 39 server histories.
+The last ten compare the requested selector in a direct library
+context and the same predicate in two independent MongoDB reads.
+One read is empty and the other must select the original key. Stop
+at the pending provider. No remote or automatic analysis credit.
+All 3,217 offline tests, 7,809 queryable steps and 1,905 key vault
+steps passed. The four separate base-name predictions still differ
+on named providers. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

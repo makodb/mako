@@ -20,7 +20,8 @@ class ConditionalInventory(unittest.TestCase):
         rows, sites = sources.rows("unified"), sources.rows("assertions")
         summary = conditional.summarize(rows, sites, self.cases, self.inputs, self.vault)
         self.assertEqual((summary["cases"], summary["sites"], summary["remaining"]), (375, 1616, 0))
-        self.assertEqual((sum(summary["explicit"].values()), summary["explicitHistories"]), (317, 161))
+        self.assertEqual((sum(summary["explicit"].values()), summary["explicitHistories"]), (327, 171))
+        self.assertEqual(summary["explicit"]["providerLookup"], 10)
         self.assertEqual(summary["explicit"]["rotationFailure"], 3)
         self.assertEqual(summary["explicit"]["rotationSelection"], 12)
         self.assertEqual(summary["explicit"]["dataKeyProvider"], 9)
@@ -76,7 +77,8 @@ class ConditionalInventory(unittest.TestCase):
 
     def test_cloud_requirements_and_fixture_integrity(self):
         rows = list(cloud.cases(self.inputs))
-        self.assertFalse(any("explicitHistory" in r or "controlHistory" in r for r in rows))
+        self.assertTrue(all(r["explicitCheck"] == "providerLookup" and "controlHistory" not in r for r in rows))
+        self.assertTrue(all(("explicitHistory" in r) != ("controlHistory" in r) for r in self.cases))
         self.assertEqual(sum("automaticQueryAnalysis" in r["requires"] for r in rows), 8)
         for provider in cloud.CLOUDS:
             auto, explicit = [r for r in rows if r["suite"].endswith(cloud.ACCESS + provider + ".json")]

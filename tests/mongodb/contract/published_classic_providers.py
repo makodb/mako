@@ -3,7 +3,7 @@
 import hashlib
 import json
 
-from mongo80 import classic as c, qe_validator, queryable as q
+from mongo80 import classic as c, provider_lookup, qe_validator, queryable as q
 import published_classic as base
 
 
@@ -121,4 +121,10 @@ def cases(inputs, root=None):
         for i, test in enumerate(model["tests"]):
             explicit = test["operations"][0]["name"] == "encrypt"
             need = [provider] if explicit else ["automaticQueryAnalysis", provider]
-            yield base.entry(model, i, "classic_provider", need)
+            selection = provider_lookup.Selection(model["description"], i)
+            base.qe.v.exact(selection.provider, provider)
+            base.qe.v.exact(selection.alias, explicit)
+            docs = model["initialData"][1]["documents"]
+            if q.vault.decoded(docs) != selection.documents(inputs[0]):
+                raise ValueError("changed provider lookup input")
+            yield base.entry(model, i, "classic_provider", need, selection.label, "providerLookup")

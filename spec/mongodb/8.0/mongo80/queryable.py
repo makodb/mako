@@ -159,7 +159,7 @@ def applies(plan):
 
 
 def histories(inputs):
-    from . import crypt_commands, key_contexts
+    from . import crypt_commands, key_contexts, provider_lookup
     from . import classic, classic_controls, classic_live, classic_predicates, classic_special, classic_types
     from . import classic_storage
     from . import kms_configuration, kms_master
@@ -176,4 +176,5 @@ def histories(inputs):
             *classic_storage.histories(inputs),
             *kms_configuration.histories(), *kms_master.histories(), *kms_master.token_histories(),
             *qe_generated.histories(inputs), *qe_credentials.histories(inputs), *qe_pools.histories(inputs),
-            *qe_connect.histories(inputs), crypt_commands.history(), *key_contexts.histories()]
+            *qe_connect.histories(inputs), crypt_commands.history(), *key_contexts.histories(),
+            *provider_lookup.histories(inputs)]

@@ -11894,6 +11894,26 @@ read, a stream error with the callback reason, no update or bulk
 result and the unchanged original vault document. A provider's
 remote refusal of the published invalid master key remains gated.
 
+#### Lookup by UUID and alias before a provider request
+
+The [lookup histories](mongo80/provider_lookup.py) retain all ten
+published classic provider cases' key documents, selectors and value.
+Use explicit deterministic encryption for the lookup. Select by
+alternate name in the two explicit token examples and by UUID in
+the eight schema examples. Load the two KMIP rows together and
+require only the selected one. Check the full filter with both
+branches, including the empty list, before and after seeding.
+
+The direct library call receives a pinned document or no document.
+The private MongoDB majority read independently checks that the same
+predicate selects exactly those rows. No database output becomes a
+library input. A missing key must fail before KMS. With a key present
+stop at the first pending provider. Use synthetic AWS credentials with
+a sample session token or the published invalid token, fixed token
+labels for Azure and GCP and a local endpoint for KMIP. This covers
+selection and dispatch preparation only. Leave remote authentication,
+key service responses and automatic analysis gated.
+
 #### Plain commands on encrypted fields
 
 Use a separate client without query analysis or decryption to

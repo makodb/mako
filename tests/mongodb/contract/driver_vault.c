@@ -438,6 +438,20 @@ static mongocrypt_binary_t *context_input(const bson_t *doc) {
     return input;
 }
 
+static void append_pending(mongocrypt_ctx_t *ctx, bson_t *out) {
+    mongocrypt_kms_ctx_t *pending = mongocrypt_ctx_next_kms_ctx(ctx);
+    if (pending) {
+        const char *endpoint = NULL;
+        uint32_t length = 0;
+        const char *name = mongocrypt_kms_ctx_get_kms_provider(pending, &length);
+        if (name) BSON_APPEND_UTF8(out, "provider", name);
+        BSON_APPEND_INT32(out, "providerLength", (int32_t)length);
+        if (mongocrypt_kms_ctx_endpoint(pending, &endpoint) && endpoint) BSON_APPEND_UTF8(out, "endpoint", endpoint);
+        BSON_APPEND_INT64(out, "needed", mongocrypt_kms_ctx_bytes_needed(pending));
+        BSON_APPEND_BOOL(out, "more", mongocrypt_ctx_next_kms_ctx(ctx) != NULL);
+    }
+}
+
 /* Observe only the pending provider. Never obtain its message or service a KMS context. */
 static void classify_provider(const bson_t *req, bson_t *out) {
     bson_t providers, master;
@@ -459,23 +473,74 @@ static void classify_provider(const bson_t *req, bson_t *out) {
     if (!ok) {
         append_context_error(ctx, out);
     } else if (mongocrypt_ctx_state(ctx) == MONGOCRYPT_CTX_NEED_KMS) {
-        mongocrypt_kms_ctx_t *pending = mongocrypt_ctx_next_kms_ctx(ctx);
-        if (pending) {
-            const char *endpoint = NULL;
-            uint32_t length = 0;
-            const char *name = mongocrypt_kms_ctx_get_kms_provider(pending, &length);
-            if (name) BSON_APPEND_UTF8(out, "provider", name);
-            BSON_APPEND_INT32(out, "providerLength", (int32_t)length);
-            if (mongocrypt_kms_ctx_endpoint(pending, &endpoint) && endpoint) BSON_APPEND_UTF8(out, "endpoint", endpoint);
-            BSON_APPEND_INT64(out, "needed", mongocrypt_kms_ctx_bytes_needed(pending));
-            BSON_APPEND_BOOL(out, "more", mongocrypt_ctx_next_kms_ctx(ctx) != NULL);
-        }
+        append_pending(ctx, out);
     }
     mongocrypt_ctx_destroy(ctx);
     mongocrypt_binary_destroy(input);
     mongocrypt_binary_destroy(configuration);
     mongocrypt_destroy(crypt);
     bson_destroy(&master);
+    bson_destroy(&providers);
+}
+
+/* Ask for one explicit-encryption lookup. Supply a pinned fixture or no
+ * result at all, never an observed reply. Stop before servicing any KMS. */
+static void explicit_lookup(const bson_t *req, bson_t *out) {
+    bson_t providers, message;
+    mongocrypt_t *crypt = mongocrypt_new();
+    subdoc(req, "providers", &providers);
+    mongocrypt_binary_t *config = context_input(&providers);
+    if (!crypt || !mongocrypt_setopt_kms_providers(crypt, config) || !mongocrypt_init(crypt)) exit(2);
+    mongocrypt_ctx_t *ctx = mongocrypt_ctx_new(crypt);
+    if (!ctx || !mongocrypt_ctx_setopt_algorithm(ctx, text(req, "algorithm"), -1) ||
+        bson_has_field(req, "alias") == bson_has_field(req, "id")) exit(2);
+    if (bson_has_field(req, "alias")) {
+        bson_t alias;
+        subdoc(req, "alias", &alias);
+        mongocrypt_binary_t *binary = context_input(&alias);
+        if (!mongocrypt_ctx_setopt_key_alt_name(ctx, binary)) exit(2);
+        mongocrypt_binary_destroy(binary);
+        bson_destroy(&alias);
+    } else {
+        bson_iter_t it;
+        const bson_value_t *id = argument(&it, req, "id");
+        if (id->value_type != BSON_TYPE_BINARY || id->value.v_binary.subtype != BSON_SUBTYPE_UUID ||
+            id->value.v_binary.data_len != 16) exit(2);
+        mongocrypt_binary_t *binary = mongocrypt_binary_new_from_data(id->value.v_binary.data, 16);
+        if (!binary || !mongocrypt_ctx_setopt_key_id(ctx, binary)) exit(2);
+        mongocrypt_binary_destroy(binary);
+    }
+    subdoc(req, "message", &message);
+    mongocrypt_binary_t *input = context_input(&message);
+    bool ok = mongocrypt_ctx_explicit_encrypt_init(ctx, input);
+    BSON_APPEND_INT32(out, "initialState", mongocrypt_ctx_state(ctx));
+    if (ok && mongocrypt_ctx_state(ctx) == MONGOCRYPT_CTX_NEED_MONGO_KEYS) {
+        mongocrypt_binary_t *op = mongocrypt_binary_new();
+        bson_t filter;
+        if (!op || !mongocrypt_ctx_mongo_op(ctx, op) ||
+            !bson_init_static(&filter, mongocrypt_binary_data(op), mongocrypt_binary_len(op))) exit(2);
+        BSON_APPEND_DOCUMENT(out, "filter", &filter);
+        bson_destroy(&filter);
+        mongocrypt_binary_destroy(op);
+        if (bson_has_field(req, "key")) {
+            bson_t key;
+            subdoc(req, "key", &key);
+            mongocrypt_binary_t *fixture = context_input(&key);
+            ok = mongocrypt_ctx_mongo_feed(ctx, fixture);
+            mongocrypt_binary_destroy(fixture);
+            bson_destroy(&key);
+        }
+        if (ok) ok = mongocrypt_ctx_mongo_done(ctx);
+    }
+    BSON_APPEND_BOOL(out, "success", ok);
+    BSON_APPEND_INT32(out, "state", mongocrypt_ctx_state(ctx));
+    if (!ok) append_context_error(ctx, out);
+    else if (mongocrypt_ctx_state(ctx) == MONGOCRYPT_CTX_NEED_KMS) append_pending(ctx, out);
+    mongocrypt_ctx_destroy(ctx);
+    mongocrypt_binary_destroy(input);
+    mongocrypt_binary_destroy(config);
+    mongocrypt_destroy(crypt);
+    bson_destroy(&message);
     bson_destroy(&providers);
 }
 
@@ -805,6 +870,11 @@ static bool create_encrypted(mongoc_client_t *client, const bson_t *req, bson_t 
 }
 
 void invoke_vault(mongoc_client_t *client, mongoc_client_t *vault, void *monitor, const bson_t *req, bson_t *out) {
+    if (!strcmp(text(req, "api"), "mongocrypt_ctx_explicit_encrypt_init")) {
+        if (bson_has_field(req, "command") || !bson_has_field(req, "queryable") || !vault_closed()) exit(2);
+        explicit_lookup(req, out);
+        return;
+    }
     if (!strcmp(text(req, "api"), "mongocrypt_ctx_datakey_init")) {
         if (bson_has_field(req, "command") || !bson_has_field(req, "queryable") || !vault_closed()) exit(2);
         classify_provider(req, out);

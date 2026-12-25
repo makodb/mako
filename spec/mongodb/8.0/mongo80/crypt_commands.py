@@ -6,7 +6,7 @@ from .terms import Contains, TextIncludes
 
 
 API = "mongocrypt_ctx_encrypt_init"
-CONTEXTS = frozenset({API, "mongocrypt_ctx_datakey_init"})
+CONTEXTS = frozenset({API, "mongocrypt_ctx_datakey_init", "mongocrypt_ctx_explicit_encrypt_init"})
 RULE = "client.command_classification"
 NAME = "command-classification"
 ERROR = "command not supported for auto encryption: killOp"
