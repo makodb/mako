@@ -220,7 +220,7 @@ from mongo80 import causal, causal_client, causal_programs, snapshot, snapshot_c
 from mongo80 import snapshot_errors, snapshot_programs
 from mongo80 import stream_catalog, stream_client, streams, watch_failures, watch_programs, watch_scope
 from mongo80 import cross_rename, routed_restart, stream_restart, stream_sharding
-from mongo80 import stream_expired, stream_members
+from mongo80 import stream_expired, stream_members, stream_routed
 from mongo80 import stream_initial, stream_positions, watch_catalog, watch_changes, watch_resume
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import concerns, replica, retry, retry_client, session_access, session_client, sessions
@@ -592,9 +592,10 @@ def driver_events(plan, step, seen, drops):
     resume = any(k in step.rules for k in ("client.stream_resume", stream_expired.START,
                                            stream_expired.RESUME, stream_members.RESUME))
     stream = resume or bool({stream_positions.PAGE, stream_initial.REOPEN, stream_expired.OPEN, stream_expired.MIDDLE,
-                             "client.stream_watch", "client.database_watch", "client.cluster_watch",
+                             stream_routed.PAGE, "client.stream_watch", "client.database_watch", "client.cluster_watch",
                              "client.stream_event", "client.stream_empty"}.intersection(step.rules))
-    routed_watch = plan.profile == replica.ROUTER and watch_catalog.SHARD in step.rules
+    routed_watch = plan.profile == replica.ROUTER and (
+        watch_catalog.SHARD in step.rules or plan.name.startswith(stream_routed.PREFIX))
     member_watch = plan.profile == replica.VOTERS and plan.name.startswith(stream_members.PREFIX)
     cursor = "client.series_cursor" in step.rules
     if (cursor != ("observeCursor" in step.request) or cursor and (
@@ -1193,7 +1194,11 @@ def validate(plans, rules, layer="wire"):
                 or set(stream_members.RULES).intersection(s.rules) for s in plan.steps)
                 ) and not stream_members.registered(plan):
             raise ValueError(f"invalid watch server selection in {plan.name}")
-        if layer == "client" and (plan.name.startswith(stream_expired.PREFIX) or any(
+        routed_stream = layer == "client" and (plan.name.startswith(stream_routed.PREFIX) or any(
+            "awaitRoutedEvent" in s.request or set(stream_routed.RULES).intersection(s.rules) for s in plan.steps))
+        if routed_stream and not stream_routed.registered(plan):
+            raise ValueError(f"invalid routed change stream in {plan.name}")
+        if layer == "client" and not routed_stream and (plan.name.startswith(stream_expired.PREFIX) or any(
                 set(stream_expired.RULES).intersection(s.rules) for s in plan.steps)
                 ) and not stream_expired.registered(plan):
             raise ValueError(f"invalid interrupted change stream batch in {plan.name}")
@@ -1201,7 +1206,7 @@ def validate(plans, rules, layer="wire"):
                 set(stream_initial.RULES).intersection(s.rules) for s in plan.steps)
                 ) and not stream_initial.registered(plan):
             raise ValueError(f"invalid initial change stream batch in {plan.name}")
-        if layer == "client" and (plan.name.startswith(stream_positions.PREFIX) or any(
+        if layer == "client" and not routed_stream and (plan.name.startswith(stream_positions.PREFIX) or any(
                 set(stream_positions.RULES).intersection(s.rules) for s in plan.steps)
                 ) and not stream_positions.registered(plan):
             raise ValueError(f"invalid change stream batch in {plan.name}")
@@ -3433,6 +3438,8 @@ def _suites():
     position_clients.extend(stream_initial.histories())
     position_clients.extend(stream_expired.histories())
     event_clients.extend(position_clients)
+    routed_streams = list(stream_routed.histories())
+    event_clients.extend(routed_streams)
     split_clients = list(stable_client.ordinary(stream_split.clients()))
     event_clients.extend(split_clients)
     published_streams = watch_cases()
@@ -3936,6 +3943,7 @@ def _suites():
             "streams": events + event_clients,
             "stream-positions": [rs[0], *position_clients],
             "stream-members": [voter_wire[0], *member_clients],
+            "stream-routed": [routing.bootstrap(), *routed_streams],
             "stream-restart": restarts,
             "cross-rename": cross_db,
             "watch-programs": published_streams,

@@ -12712,6 +12712,15 @@ Match the replacement cursor's continuation and cleanup with
 that member. All 3,319 offline tests, 30 member, 144 position
 and 56 recovery steps passed. No Mako run.
 
+**Change stream batches through mongos**
+(`1d04ae8a93ab0aa3`, 16,479 histories, 4,693 rules, 2,209 documents).
+Pair every clean empty continuation with its cached token and
+the next command. Require delivery within the bounded watch.
+Check buffered and split events, lost tokens and recovery after
+a cursor kill. All 3,321 offline tests, 106 routed steps, 1,974
+stream steps, 30 member steps and 56 recovery steps passed.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

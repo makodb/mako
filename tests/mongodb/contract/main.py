@@ -91,7 +91,7 @@ def command_line():
                                           "generated-ids", "insert-validation", "insert-faults",
                                           "name-validation", "namespace-errors", "namespace-router",
                                           "vault-names",
-                                          "stream-positions", "stream-members",
+                                          "stream-positions", "stream-members", "stream-routed",
                                           "aggregate", "client", "diagnostics",
                                           "command-directory", "explain",
                                           "storage", "stable", "metadata", "capped", "tail", "reads", "cursors",

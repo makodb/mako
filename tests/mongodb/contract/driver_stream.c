@@ -41,11 +41,20 @@ bool invoke_stream(mongoc_client_t *client, mongoc_change_stream_t **stream,
         return false;
     } else if (!strcmp(api, "mongoc_change_stream_next")) {
         const bson_t *event = NULL;
-        const int limit = (bson_has_field(req, "iterateWatch") || bson_has_field(req, "observeResume")) ? 64 : 1;
+        const bool routed = bson_has_field(req, "awaitRoutedEvent");
+        const int limit = (routed || bson_has_field(req, "iterateWatch") || bson_has_field(req, "observeResume")) ? 64 : 1;
+        bson_t tokens = BSON_INITIALIZER;
         for (int i = 0; i < limit; i++) {
             ok = mongoc_change_stream_next(*stream, &event);
             if (ok || i + 1 == limit || mongoc_change_stream_error_document(*stream, NULL, NULL)) break;
+            if (routed) {
+                const bson_t *cached = mongoc_change_stream_get_resume_token(*stream);
+                if (cached) append_doc(&tokens, (uint32_t)i, cached);
+                else break;
+            }
         }
+        if (routed) BSON_APPEND_ARRAY(output, "pendingTokens", &tokens);
+        bson_destroy(&tokens);
         if (ok) {
             BSON_APPEND_DOCUMENT(output, "event", event);
         }

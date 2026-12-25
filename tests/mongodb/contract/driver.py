@@ -16,7 +16,7 @@ from urllib.parse import quote
 import bsoncodec
 import build_driver
 import vault_build
-from mongo80 import stream_members
+from mongo80 import stream_members, stream_routed
 from mongo80 import key_vault, maintenance, oidc, queryable, stream_expired, stream_initial
 import client_frames
 import loss
@@ -648,6 +648,8 @@ def connection_string(port, plan, trust):
             raise ValueError("one private router port required")
         return (f"mongodb://127.0.0.1:{port}/?directConnection=false&retryWrites=false&retryReads=false"
                 f"&serverSelectionTimeoutMS=5000&socketTimeoutMS={command_timeout(plan) * 1000}")
+    if any("awaitRoutedEvent" in s.request for s in plan.steps) and not stream_routed.registered(plan):
+        raise ValueError("unregistered routed change stream")
     if any("drainRemaining" in s.request for s in plan.steps):
         raise ValueError("unregistered C cursor drain")
     if (plan.name.startswith(stream_members.PREFIX) or any(
@@ -1014,13 +1016,17 @@ def live_cursor_command(binary, port, plan, bindings):
     return _bound_calls(binary, port, plan, bindings)
 
 
-WATCH_POSITIONS = (stream_initial.PREFIX, stream_expired.PREFIX, stream_members.PREFIX)
+WATCH_POSITIONS = (stream_initial.PREFIX, stream_expired.PREFIX, stream_members.PREFIX, stream_routed.PREFIX)
 
 
 def live_watch_constraint(binary, port, plan, bindings):
     """Delay each C call until the preceding reply has passed and bound its handles."""
     from mongo80 import operator_trials, stable_client, stream_constraints
     from mongo80.terms import same_pattern
+    if plan.name.startswith(stream_routed.PREFIX):
+        if not stream_routed.registered(plan):
+            raise ValueError("unregistered routed change stream")
+        return _bound_calls(binary, port, plan, bindings)
     if plan.name.startswith(stream_members.PREFIX):
         if not stream_members.registered(plan):
             raise ValueError("unregistered watch server selection")
@@ -1278,6 +1284,22 @@ def decode_results(data, count, *, shard_maps=()):
     return observations
 
 
+def routed_batches(result):
+    """Pair each clean empty batch with the cached token and the following command."""
+    cached = result.pop("pendingTokens")
+    n = len(cached)
+    starts, batches = result["events"], result["batches"]
+    if n > 63 or n >= len(starts) or n >= len(batches):
+        raise ValueError("unmatched routed change stream observation")
+    waiting = []
+    for token, batch, command in zip(cached, batches[-n-1:-1], starts[len(starts)-n:], strict=True):
+        post = batch.get("postBatchResumeToken")
+        same = type(post) is dict and bsoncodec.encode(token) == bsoncodec.encode(post)
+        waiting.append({"batch": batch, "cached": token, "sameToken": same, "continuation": command})
+    result.update(events=starts[:len(starts)-n], batches=[*batches[:-n-1], batches[-1]],
+                  pendingBatches=waiting)
+
+
 def project_observations(plan, steps, observations):
     terminal = []
     for step, result in zip(steps, observations, strict=True):
@@ -1291,6 +1313,8 @@ def project_observations(plan, steps, observations):
         if "observeCleanup" in step.request:
             native = {k: result.pop(k) for k in ("success", "error") if k in result}
             result["native"] = native
+        if "awaitRoutedEvent" in step.request:
+            routed_batches(result)
         if "watchUntilInvalidation" in step.request:
             terminal.append(result)
     if terminal:
