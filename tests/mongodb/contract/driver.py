@@ -16,7 +16,7 @@ from urllib.parse import quote
 import bsoncodec
 import build_driver
 import vault_build
-from mongo80 import retry_members, router_retries
+from mongo80 import adaptive_retries, retry_members, router_retries
 from mongo80 import stream_members, stream_routed, stream_router_faults
 from mongo80 import key_vault, maintenance, oidc, queryable, stream_expired, stream_initial
 import client_frames
@@ -784,6 +784,8 @@ def connection_string(port, plan, trust):
             uri += "&maxPoolSize=1"
         uri += (f"&connectTimeoutMS={plan.connect_ms}&heartbeatFrequencyMS={plan.heartbeat_ms}"
                 "&appName=" + quote(plan.application, safe=""))
+    if adaptive_retries.selected(plan):
+        uri += adaptive_retries.options(plan)
     if plan.profile == replica.VOTERS:
         uri += f"&replicaSet={replica.SET_NAME}"
         if retry_members.selected(plan):

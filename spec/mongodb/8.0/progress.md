@@ -12848,6 +12848,16 @@ write-error cases. The live checks passed 180 of 182 steps with both
 independent comparisons satisfied. The removed engine remains unavailable
 in 8.0. No Mako run.
 
+**Numbered client backpressure tests**
+(`56728d67f88d8311`, 16,515 histories, 4,736 rules, 2,210 documents).
+Bind generated identifiers over repeated insert attempts. Verify the
+default, one and zero adaptive retries through command events, server
+entry counts and cursor labels. Mark the removed and MongoDB 9.0
+cases separately. All 3,349 offline tests and 47 adaptive checks
+passed. The two separate retry discrepancies reproduced in the 76-step
+selection and the 2,603-step control suite. Both independent source
+predictions matched in each. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

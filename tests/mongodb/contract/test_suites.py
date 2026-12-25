@@ -49,11 +49,12 @@ class SuiteTests(unittest.TestCase):
         controls = {h.name: h for h in fail_points.histories()}
         self.assertTrue((full.keys() | observers.keys()).isdisjoint(controls))
         self.assertCountEqual(controls.keys(), [p.name for p in suites[fail_points.SUITE]])
+        from mongo80 import adaptive_retries
         from mongo80 import bulk_faults, insert_details, maintenance, retry_members, retry_sequences, stream_recovery
         native = {p.name: p for p in [server_faults.bootstrap(), *native_links.registered().values(),
                                     *maintenance.controlled(), *bulk_faults.histories(), insert_details.native(),
                                     *stream_recovery.histories(), *retry_sequences.histories(),
-                                    *retry_members.histories()]}
+                                    *retry_members.histories(), *adaptive_retries.histories()]}
         self.assertTrue((full.keys() | observers.keys() | controls.keys()).isdisjoint(native))
         self.assertCountEqual(native.keys(), [p.name for p in suites[server_faults.SUITE]])
         from mongo80 import router_retries, stream_router_faults
@@ -110,6 +111,7 @@ class SuiteTests(unittest.TestCase):
                             "retry-routers": routers,
                             "retry-sequences": native,
                             "retry-members": native,
+                            "adaptive-retries": native,
                             "retry-pool": discovery,
                             "retry-cmap": helpers,
                             "insert-faults": native,

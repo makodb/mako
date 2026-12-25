@@ -13,7 +13,7 @@ import run
 import sources
 from mongo80 import concern_errors, fail_points, server_commit, server_crud, server_faults as model, server_writes
 from mongo80 import bulk_faults, insert_details, maintenance, server_log_controls, stream_recovery
-from mongo80 import retry_members, retry_sequences
+from mongo80 import adaptive_retries, retry_members, retry_sequences
 from mongo80.terms import Long, Violation, check
 
 
@@ -23,7 +23,7 @@ class ServerFaultTests(unittest.TestCase):
         all_plans = contract.compile_plans(model.SUITE)[1:]
         cls.plans = [p for p in all_plans if p.suite not in
                      (maintenance.CONTROL_SUITE, bulk_faults.SUITE, insert_details.SUITE, stream_recovery.SUITE,
-                      *retry_sequences.SUITES, retry_members.SUITE)]
+                      *retry_sequences.SUITES, retry_members.SUITE, adaptive_retries.SUITE)]
         cls.watch = [p for p in all_plans if p.suite == stream_recovery.SUITE]
         cls.prose = [p for p in all_plans if p.suite == bulk_faults.SUITE]
         cls.compaction = [p for p in all_plans if p.suite == maintenance.CONTROL_SUITE]

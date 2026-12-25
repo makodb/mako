@@ -4805,6 +4805,32 @@ a partial result or item errors in this pre-dispatch fault profile.
 
 ## Client backpressure
 
+The [numbered tests](inventory/adaptive_prose.jsonl) have distinct
+conditions. Run `--suite adaptive-retries` on a private replica with
+test commands enabled. This uses the published
+[driver stimuli](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/client-backpressure/tests/README.md#L13-L178)
+and [C test functions](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/test-client-backpressure.c#L481-L911).
+Injected labels let the 8.0 server exercise a client policy. They
+give no evidence for a server generating overload responses on its own.
+
+1. On two consecutive insertOne calls use a persistent code 2 error
+   with both overload labels. Bind the generated key, session and
+   write number across each set of three attempts. Require six
+   server entries and an empty read after cleanup. A separate timed
+   check must fix the jitter source to zero for the first call and
+   one for the second. In microseconds, require
+   `abs((second - first) - 600000) < 600000`. Command counts alone
+   cannot establish this timing requirement.
+2. Removed by the source.
+3. A code 462 find failure with both labels exhausts the default
+   two retries. Require exactly three failed attempts.
+4. Restrict the same input to one adaptive retry. Require two failed
+   attempts. The C release adds a zero-budget control with one attempt.
+   In each case retain both labels through cursor error inspection and
+   require a successful read after disabling the failure.
+5. The baseBackoffMS server override case requires MongoDB 9.0 or
+   newer. It carries no 8.0 execution credit.
+
 The [driver retry policy](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/client-backpressure/client-backpressure.md)
 and [C command loop](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-retryable-cmd.c)
 give a separate retry budget to a command with both `RetryableError` and

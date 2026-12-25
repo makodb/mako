@@ -17,6 +17,7 @@ import sources
 import crud_prose
 import stream_prose
 import retry_prose
+import adaptive_prose
 import unified
 
 sys.path.insert(0, str(sources.SPEC))
@@ -210,7 +211,7 @@ from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_
 from mongo80 import bulk as bulk_model, bulk_client, bulk_failures, bulk_handles, collection_bulk
 from mongo80 import bulk_counts, bulk_duplicates, bulk_faults, bulk_oversize, bulk_pages, bulk_sizes
 from mongo80 import bulk_namespace, bulk_payload, bulk_silent
-from mongo80 import retry_members, retry_pool, retry_sequences, router_retries
+from mongo80 import adaptive_retries, retry_members, retry_pool, retry_sequences, router_retries
 from mongo80 import generated_ids, insert_details, stream_recovery, stream_router_faults
 from mongo80 import name_calls, name_validation, namespace_errors
 from mongo80 import bulk_split_errors, bulk_upserts
@@ -2486,6 +2487,7 @@ def native_programs(rules, rows, model=server_faults):
         result.extend(stream_recovery.histories())
         result.extend(retry_sequences.histories())
         result.extend(retry_members.histories())
+        result.extend(adaptive_retries.histories())
     elif model is server_routers:
         result.extend(stream_router_faults.histories())
         result.extend(router_retries.histories())
@@ -4003,6 +4005,8 @@ def _suites():
             "stream-recovery": watch_faults,
             "stream-router-faults": watch_router_faults,
             **retry_suites,
+            "adaptive-retries": adaptive_prose.validate(sources.rows("adaptive_prose"),
+                                                       [p for p in native if adaptive_retries.selected(p)], rules),
             "bulk-handles": handle_calls,
             "generated-ids": generated_calls,
             "insert-validation": insert_validation,
