@@ -9562,6 +9562,33 @@ case, [repeat the request after closure](https://github.com/mongodb/mongo/blob/1
 using the original ID. Require `CursorNotFound` 43 and no cursor.
 Finish with an independent sorted read of all three rows.
 
+#### Stable read and listing options
+
+Under strict version one, [compare 42 read fields](mongo80/api_stable_reads.py)
+one at a time. The control can omit an optional field. For a required
+pipeline or cursor, replace an empty value with a populated one. Keep
+database filters restricted to names reserved for the trial. Check
+both raw replies and the C started commands and results.
+
+* The four source rows have identifiers 1 through 4 and tags
+  `k`, `K`, `b` and `a`. Equality with `k` returns one row under simple
+  comparison and two under English collation with strength two.
+  Preserve multiplicity without imposing an order on unsorted reads.
+* Apply a variable lower bound of 2, sort by identifier, skip one row,
+  take two and project out the tag. Both find and aggregate must
+  return exactly identifiers 3 and 4 in order.
+* Use an output pipeline for explicit write concern and the validation
+  flag. Inspect all output rows, remove them and confirm the collection
+  is empty before repeating the pipeline. Check the source again.
+* For listings, distinguish detailed and name-only results. Check
+  exact names under an explicit authorization flag, verify the
+  identity index and relate database size totals to the listed entry.
+
+Explicit false or an unused variable tests admission. It does not
+exercise every effect of an option. Exchange requires a separate
+protocol. Stable children of excluded runtime constants still have
+an unstable parent.
+
 #### API continuation parameters
 
 Let P be either the empty set of API parameters or version `"1"` with

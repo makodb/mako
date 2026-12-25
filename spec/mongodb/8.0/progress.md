@@ -11555,6 +11555,16 @@ both calls on both paths. The five field selections repeated their
 234 control steps and 97 stable primary steps passed. The four
 separate differences in the stable selection remain.
 
+**Stable read and listing options**
+(`6bfb3a425265898f`, 12,553 histories, 4,397 rules, 2,171 documents).
+The exports agreed and 3,038 tests passed. The 42 single-option
+cases and two combined reads passed in both raw and C form, for
+408/408 steps in 88 histories. The output cases confirmed the empty
+destination before the second copy. Cursor controls passed all
+234 steps. The existing read and cursor trials repeated their
+16 differences and ten independent matches. The stable selection
+passed 97/97 primary steps with four separate differences.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

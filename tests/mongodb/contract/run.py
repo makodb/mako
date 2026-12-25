@@ -365,7 +365,7 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
             return False
         candidates = stable_client.ordinary(bucket_cases.clients()) if client else bucket_cases.histories()
         return any(p.name == plan.name and same_pattern(p, plan) for p in candidates)
-    for cases in contract.STRICT_FIELDS:
+    for cases in contract.API_OPTIONS:
         if plan.name.removeprefix("driver-").startswith(cases.PREFIX):
             candidates = cases.histories(driver=type(plan) is ClientHistory)
             return cases.independent(plan, index) and any(

@@ -73,6 +73,9 @@ command declarations in this release. Generic arguments are counted
 once, separately from command fields. Stable and internal counts do
 not imply acceptance or rejection of those fields.
 
+Use `--suite stable-read-options` for [stable read and listing options](interface.md#stable-read-and-listing-options)
+under strict version one, including the output collection checks.
+
 Use `--suite default-propagation` for [replica set defaults](interface.md#global-concern-defaults)
 across elections and restarts. Use `--module test_default_propagation`
 for offline checks of the same revision boundaries. The

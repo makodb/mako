@@ -157,7 +157,7 @@ from mongo80.aggregate_cases import histories as aggregate_histories
 from mongo80.atomic_client import histories as atomic_client_histories
 from mongo80 import api_continuations, api_exclusions, read_admission, result_cases
 from mongo80 import api_catalog_fields, api_cursor_fields, api_encrypted_fields, api_read_fields, api_write_fields
-from mongo80 import api_cursor_controls
+from mongo80 import api_cursor_controls, api_stable_reads
 from mongo80 import applied_defaults, default_admission, default_propagation
 from mongo80.stable import histories as stable_histories
 from mongo80 import capped_option_pairs, catalog_option_pairs, diagnostic_option_pairs
@@ -206,8 +206,8 @@ VOTER_CONTROLS = (primary_catchup, record_replication, member_discovery, initial
                   retry_timeouts, sync_chaining, await_commit, partition_source, routed_isolation)
 PRIVATE_SUITES = (*(m.SUITE for m in VOTER_CONTROLS), resharding_fields.CONTROL,
                   balanced.SUITE, balanced_logs.SUITE, key_vault.SUITE, oidc.SUITE, queryable.SUITE)
-STRICT_FIELDS = (api_read_fields, api_write_fields, api_catalog_fields, api_encrypted_fields, api_cursor_fields,
-                 api_cursor_controls)
+STRICT_FIELDS = (api_read_fields, api_write_fields, api_catalog_fields, api_encrypted_fields, api_cursor_fields)
+API_OPTIONS = (*STRICT_FIELDS, api_cursor_controls, api_stable_reads)
 
 OPTION_TYPES = {"read_type_": option_pairs, "write_type_": write_option_pairs,
                 "write_boundary_": write_boundaries, "index_type_": index_option_pairs,
@@ -2513,7 +2513,7 @@ def _suites():
     profiler = list(profiling.histories())
     runtime.extend(profiler)
     option_suites = {m.SUITE: list(m.histories(driver=False)) for m in OPTION_TYPES.values()}
-    option_suites.update({m.SUITE: list(m.histories(driver=False)) for m in STRICT_FIELDS})
+    option_suites.update({m.SUITE: list(m.histories(driver=False)) for m in API_OPTIONS})
     topology_options = {replica.ROUTER: [], replica.SHARDS: [], replica.VOTERS: []}
     for group in option_suites.values():
         for p in group:
@@ -3245,7 +3245,7 @@ def _suites():
     clients.extend(diag_clients)
     profile_clients = list(stable_client.ordinary(profiling.clients()))
     clients.extend(profile_clients)
-    for module in STRICT_FIELDS:
+    for module in API_OPTIONS:
         strict_calls = list(module.histories(driver=True))
         clients.extend(strict_calls)
         option_suites[module.SUITE].extend(strict_calls)
