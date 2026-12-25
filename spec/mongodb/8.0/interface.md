@@ -9611,6 +9611,28 @@ Repeat inline commands through a configured strict C client. In
 addition, use the named OP_MSG sequences for the four batched
 commands. Require `ops` and `nsInfo` together for bulk writes.
 
+#### Stable catalog options
+
+The [strict catalog programs](mongo80/api_stable_catalog.py) keep
+version one strict throughout each state change and inspection.
+
+* Start with a nonnegative score requirement. Compare strict and
+  moderate schema validation, each with error and warning actions.
+  Insert a negative score, using an explicit bypass if the insert
+  was rejected. Only strict validation with error action rejects
+  the update that leaves that score negative. Tighten the threshold
+  to 20 under strict validation and error action. Check the stored
+  policy, the rejected change, the successful repair and all final
+  scores. A failed item in a successful command remains an item
+  error through the C simple command API.
+* Create a filtered view, change only the pipeline and then only the
+  underlying source. Inspect the definition and the single matching
+  row at each stage. Read back both original collections.
+* Check the identity index on an uncapped collection. In separate
+  English collation cases, omit the unstable version field from
+  the request. Require it in the complete effective collation in
+  the catalog and on the identity and secondary indexes.
+
 #### API continuation parameters
 
 Let P be either the empty set of API parameters or version `"1"` with

@@ -147,6 +147,7 @@ TOPICS = (
     ("Matched API settings and exhausted cursors", "api.cursor_batches api.cursor_exhausted client.cursor_batches"),
     ("Stable read and listing options", "api.stable_read api.stable_listing api.stable_out client.stable_read"),
     ("Stable write options", "api.stable_write api.stable_bulk api.stable_images client.stable_write"),
+    ("Stable catalog options", "api.stable_validator api.stable_views api.stable_collation client.stable_catalog"),
     ("Authentication error on checkout", "client.fault_auth_checkout"),
     ("Cursor checkout behind the load balancer", "client.fault_lb_cursor"),
     ("C cursor connection behind the load balancer",

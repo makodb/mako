@@ -11575,6 +11575,16 @@ operation. All 408 stable read steps and all 332 write exclusion
 steps passed. The 97 primary stable checks passed with the same
 four separate differences.
 
+**Stable catalog options**
+(`cc6977d9d00641a5`, 12,842 histories, 4,405 rules, 2,171 documents).
+Strict version one now covers validator levels and actions, repairs,
+view changes and stored collation including inheritance by an index.
+The 33 wire histories and 33 C histories passed 373/373 steps on
+MongoDB 8.0.38. The accompanying read, write and catalog rejection
+suites passed 1,677/1,677. The stable suite passed its 97 release
+steps and retained all four differences with public requirements.
+All 3,045 offline tests passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

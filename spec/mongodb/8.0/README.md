@@ -77,6 +77,8 @@ Use `--suite stable-read-options` for [stable read and listing options](interfac
 under strict version one, including the output collection checks.
 Use `--suite stable-write-options` for [stable write options](interface.md#stable-write-options)
 and operation-specific bulk variants.
+Use `--suite stable-catalog-options` for [stable catalog options](interface.md#stable-catalog-options)
+and their effects on validation, views and inherited index collation.
 
 Use `--suite default-propagation` for [replica set defaults](interface.md#global-concern-defaults)
 across elections and restarts. Use `--module test_default_propagation`
