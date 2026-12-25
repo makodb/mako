@@ -289,6 +289,17 @@ def invoke_log_settings(binary, plan):
     return _invoke_direct(binary, expected, "--log-settings", "C log settings", env=env)
 
 
+def invoke_uri_disclosure(binary, plan):
+    import sources
+    from contract_export import canonical, term
+    from mongo80 import uri_disclosure
+    programs = uri_disclosure.histories(sources.rows("uri_disclosure"))
+    expected = next((p for p in programs if p.name == plan.name), None)
+    if expected is None or canonical(term(plan)) != canonical(term(expected)):
+        raise ValueError("unregistered URI disclosure program")
+    return _invoke_direct(binary, expected, "--uri-disclosure", "URI disclosure observer")
+
+
 def invoke_uri_prose(binary, plan):
     from contract_export import canonical, term
     from mongo80 import uri_prose

@@ -683,6 +683,16 @@ class ShardErrorMessages:
 
 
 @dataclass(frozen=True)
+class Diagnostic:
+    """Deny the registered ASCII spellings in every case variant."""
+    excluded: tuple[str, ...]
+
+    def __post_init__(self):
+        require(type(self.excluded) is tuple and self.excluded
+                and all(type(s) is str and s and s.isascii() for s in self.excluded), "diagnostic exclusions")
+
+
+@dataclass(frozen=True)
 class MessageWording:
     """A diagnostic must contain the selected phrase and omit the other."""
     required: str
@@ -1643,6 +1653,10 @@ def _match(pattern, value, env, path):
     elif type(pattern) is ShardErrorMessages:
         if pattern.accepts(value):
             return
+    elif type(pattern) is Diagnostic:
+        if type(value) is str and value and all(f.lower() not in value.lower() for f in pattern.excluded):
+            return
+        raise Violation(f"{path} empty diagnostic or prohibited input")
     elif type(pattern) is MessageWording:
         if type(value) is str and pattern.required in value and pattern.excluded not in value:
             return

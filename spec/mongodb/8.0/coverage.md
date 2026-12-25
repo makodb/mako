@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `4451736397e3eb71`. Regenerate with `coverage --matrix`.
+Snapshot `e2169b4d7ad1c9a9`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -723,7 +723,7 @@ The [failpoint suite](README.md#test-commands) defines 19 separate histories. Th
 
 ## Driver specification sources
 
-The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 16 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 2,483 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
+The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 16 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 2,478 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
 
 Explicit prose test sections appear below. The count is the number of distinct rules citing any line of that section.
 
@@ -873,6 +873,7 @@ Local C programs select 134 additional libmongoc entry points and 34 libbson fun
 | socket-calls | 10 | 250 | 27 |
 | tls-streams | 8 | 286 | 24 |
 | uri-controls | 34 | 157 | 16 |
+| uri-disclosure | 124 | 496 | 4 |
 | uri-parser | 313 | 1057 | 21 |
 | uri-prose | 14 | 32 | 7 |
 | uri-release | 60 | 153 | 9 |

@@ -61,6 +61,46 @@ def departures(case):
     return issues
 
 
+def disclosure(root):
+    """The C disclosure suite has no published accept/reject column."""
+    file = "src/libmongoc/tests/json/credential_disclosure/credential-disclosure.json"
+    source = (root / file).read_text()
+    corpus = json.loads(source)
+    runner = (root / RUNNER).read_text()
+    if set(corpus) != {"tests"} or len(corpus["tests"]) != 102:
+        raise ValueError("review disclosure fixture count")
+    sentinels = re.findall(r'check_uri_disclosure\(uri_string, "([^"]+)"\);', runner)
+    if len(sentinels) != 2 or sentinels[1] != "".join(f"%{b:02X}" for b in sentinels[0].encode()):
+        raise ValueError("review disclosure literal and encoded markers")
+    offset = source.index("[") + 1
+    for i, entry in enumerate(corpus["tests"]):
+        start = source.index("{", offset)
+        decoded, offset = json.JSONDecoder().raw_decode(source, start)
+        if (entry != decoded or set(entry) != {"uri", "description"}
+                or not any(s.lower() in entry["uri"].lower() for s in sentinels)):
+            raise ValueError(f"review disclosure fixture {i}")
+        yield {"kind": "sentinel", "index": i, "uri": entry["uri"], "exclude": sentinels,
+               "source": file, "first": 1 + source.count("\n", 0, start), "last": 1 + source.count("\n", 0, offset)}
+
+    # Keep repeated inputs with different exclusions as distinct tests.
+    for kind, begin, end, pattern, total in (
+            ("input", "test_diagnostic_input_disclosure(void)", "test_diagnostic_typed_values(void)",
+             r'\{"([^"]+)",\s*"([^"]+)"\}', 16),
+            ("argument", "test_diagnostic_typed_values(void)", "test_diagnostic_positions(void)",
+             r'check_uri_disclosure\(\s*"([^"]+)",\s*"([^"]+)"\);', 6)):
+        a, b = runner.index(begin), runner.index(end)
+        found = list(re.finditer(pattern, runner[a:b]))
+        if len(found) != total:
+            raise ValueError(f"review {kind} diagnostic exclusions")
+        for i, match in enumerate(found):
+            uri, exclude = match.groups()
+            if exclude not in uri or "\\" in uri:
+                raise ValueError("nonliteral diagnostic input")
+            yield {"kind": kind, "index": i, "uri": uri, "exclude": [exclude], "source": RUNNER,
+                   "first": 1 + runner.count("\n", 0, a + match.start()),
+                   "last": 1 + runner.count("\n", 0, a + match.end())}
+
+
 def cases(path):
     raw = path.read_text()
     parsed = json.loads(raw)

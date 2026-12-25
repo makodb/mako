@@ -240,7 +240,49 @@ static bool prose_call(prose_t *state, parser_t *parser, const bson_t *req, bson
     return parse_call(parser, req, out);
 }
 
-int driver_uri_main(bool prose) {
+/* Run both constructors in isolation. A rejected parser input can
+ * exercise the client's warning wrapper without starting a connection. */
+static void disclosure_call(parser_t *parser, const bson_t *req, bson_t *out) {
+    const char *api = text(req, "api");
+    if (!strcmp(api, "mongoc_log_trace_enable") || !strcmp(api, "mongoc_log_trace_disable")) {
+        if (!strcmp(api, "mongoc_log_trace_enable")) mongoc_log_trace_enable();
+        else mongoc_log_trace_disable();
+        BSON_APPEND_BOOL(out, "success", true);
+        return;
+    }
+    bson_t records = BSON_INITIALIZER;
+    bson_t result;
+    BSON_APPEND_DOCUMENT_BEGIN(out, "result", &result);
+    parser->diagnostics = &records;
+    parser->count = 0;
+    const char *input = text(req, "uri");
+    mongoc_uri_t *uri;
+    if (!strcmp(api, "mongoc_uri_new_with_error")) {
+        bson_error_t error = {0};
+        uri = mongoc_uri_new_with_error(input, &error);
+        if (!uri) {
+            BSON_APPEND_BOOL(&result, "hasError", error.domain != 0 && error.code != 0);
+            BSON_APPEND_UTF8(&result, "message", error.message);
+            mongoc_client_t *client = mongoc_client_new(input);
+            BSON_APPEND_BOOL(&result, "clientAccepted", client != NULL);
+            if (client) mongoc_client_destroy(client);
+        }
+    } else if (!strcmp(api, "mongoc_uri_new")) {
+        uri = mongoc_uri_new(input);
+    } else {
+        exit(2);
+    }
+    BSON_APPEND_BOOL(&result, "accepted", uri != NULL);
+    mongoc_uri_destroy(uri);
+    parser->diagnostics = NULL;
+    BSON_APPEND_ARRAY(&result, "diagnostics", &records);
+    bson_destroy(&records);
+    bson_append_document_end(out, &result);
+}
+
+int driver_uri_main(const char *mode) {
+    const bool prose = !strcmp(mode, "--uri-prose");
+    const bool disclosure = !strcmp(mode, "--uri-disclosure");
     prose_t state = {0};
     parser_t parser = {0};
     mongoc_log_set_handler(parser_log, &parser);
@@ -250,17 +292,21 @@ int driver_uri_main(bool prose) {
     while ((req = bson_reader_read(reader, &eof))) {
         bson_t result = BSON_INITIALIZER;
         bson_t empty = BSON_INITIALIZER;
-        parser.warned = false;
-        /* Diagnostics are requested only for registered synthetic strings. */
-        bson_t records = BSON_INITIALIZER;
-        parser.diagnostics = bson_has_field(req, "inspectDiagnostics") ? &records : NULL;
-        parser.count = 0;
-        bool success = prose ? prose_call(&state, &parser, req, &result) : parse_call(&parser, req, &result);
-        if (parser.diagnostics) BSON_APPEND_ARRAY(&result, "diagnostics", &records);
-        parser.diagnostics = NULL;
-        bson_destroy(&records);
-        BSON_APPEND_BOOL(&result, "warned", parser.warned);
-        BSON_APPEND_BOOL(&result, "success", success);
+        if (disclosure) {
+            disclosure_call(&parser, req, &result);
+        } else {
+            parser.warned = false;
+            /* Diagnostics are requested only for registered synthetic strings. */
+            bson_t records = BSON_INITIALIZER;
+            parser.diagnostics = bson_has_field(req, "inspectDiagnostics") ? &records : NULL;
+            parser.count = 0;
+            bool success = prose ? prose_call(&state, &parser, req, &result) : parse_call(&parser, req, &result);
+            if (parser.diagnostics) BSON_APPEND_ARRAY(&result, "diagnostics", &records);
+            parser.diagnostics = NULL;
+            bson_destroy(&records);
+            BSON_APPEND_BOOL(&result, "warned", parser.warned);
+            BSON_APPEND_BOOL(&result, "success", success);
+        }
         BSON_APPEND_ARRAY(&result, "events", &empty);
         if (fwrite(bson_get_data(&result), 1, result.len, stdout) != result.len) exit(2);
         bson_destroy(&empty);

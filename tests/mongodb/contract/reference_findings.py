@@ -483,7 +483,8 @@ def collect(report, files):
     if "client.uri_control_context" in rules:
         expected.add(("driver-model", "uri-controls"))
     for rule, key in (("client.vector_const_view", "bson-vectors"), ("client.bson_duplicates", "bson-prose"),
-                      ("client.corpus_canonical", "bson-corpus"), ("client.uri_sentinel", "uri-prose")):
+                      ("client.corpus_canonical", "bson-corpus"), ("client.uri_sentinel", "uri-prose"),
+                      ("client.uri_disclosure", "uri-disclosure")):
         if rule in rules:
             expected.add(("driver-model", key))
     require(expected <= groups, "incomplete selection")

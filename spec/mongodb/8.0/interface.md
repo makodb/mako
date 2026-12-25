@@ -6008,6 +6008,30 @@ limit concerns logging in the pinned library. No document of that
 size is allocated. These checks make no claim about warning delivery
 or server-side logs.
 
+### Disclosure corpus
+
+The [input ledger](inventory/uri_disclosure.jsonl) retains source
+positions for the 102 published sentinel URIs and 22 C exclusion
+examples. Use `driver-model --offline --suite uri-disclosure`. Each
+program enables tracing, runs both URI constructors independently
+and disables tracing. Check all messages delivered by the configured
+log handler, including warnings on successful parses. Runtime tracing
+is limited to levels compiled into libmongoc.
+
+Follow the [C runner](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/test-mongoc-connection-uri.c#L489-L579)
+for both permitted outcomes. A rejected parse with explicit error
+storage must report an error. Only then exercise the client constructor
+on the same invalid input and require a null result. Its warnings
+are included in that observation. No accepted URI enters client
+construction in this mode. No network operation is requested.
+
+For each corpus URI exclude both the plain and fully percent-encoded
+marker, ignoring ASCII case. For each additional C example exclude
+the specified ordinary input fragment. These assertions cover the
+listed spellings. The broader [diagnostic restriction](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/connection-string/connection-string-spec.md#L333-L346)
+includes other transformations. Neither parser acceptance nor a
+complete absence of information disclosure follows from these tests.
+
 ### URI disclosure and diagnostics
 
 Use `driver-model --offline --suite uri-prose` for the

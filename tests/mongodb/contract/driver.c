@@ -1221,8 +1221,9 @@ int main(int argc, char **argv) {
         mongoc_cleanup();
         return status;
     }
-    if (argc == 2 && (!strcmp(argv[1], "--parse-uri") || !strcmp(argv[1], "--uri-prose"))) {
-        int status = driver_uri_main(!strcmp(argv[1], "--uri-prose"));
+    if (argc == 2 && (!strcmp(argv[1], "--parse-uri") || !strcmp(argv[1], "--uri-prose") ||
+                      !strcmp(argv[1], "--uri-disclosure"))) {
+        int status = driver_uri_main(argv[1]);
         mongoc_cleanup();
         return status;
     }

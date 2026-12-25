@@ -119,7 +119,7 @@ const char *text(const bson_t *req, const char *name);
 void oidc_collect(bson_t *events, const bson_t *req);
 bool oidc_closed(void);
 void invoke_oidc(mongoc_client_t *client, const bson_t *req, bson_t *out);
-int driver_uri_main(bool prose);
+int driver_uri_main(const char *mode);
 int driver_runtime_main(const char *mode);
 bool library_query(const char *api, const bson_t *req, bson_t *out);
 bool library_closed(void);

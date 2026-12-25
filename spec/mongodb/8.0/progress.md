@@ -13243,6 +13243,14 @@ the documented raw getter without serializing its return value.
 The method name omits the disclosure warning. All 3,442 offline
 tests, 32 local calls and 3,176 MongoDB log steps passed. No Mako run.
 
+**URI disclosure examples**
+(`e2169b4d7ad1c9a9`, 19,022 histories, 4,829 rules, 2,327 documents).
+Extract 102 public sentinel and 22 C input exclusions. All 496
+local calls passed. Both URI constructors accepted 34 inputs and
+rejected 90. Check the client's warning wrapper on rejection only.
+All 3,445 offline tests and 145 MongoDB command-log steps passed.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
