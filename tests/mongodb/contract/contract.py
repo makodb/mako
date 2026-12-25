@@ -206,7 +206,7 @@ from mongo80 import concerns, replica, retry, retry_client, session_access, sess
 from mongo80 import session_store
 from mongo80 import cluster_parameters, expiry, oplog, read_limits, transaction_client, transactions, write_block
 from mongo80.terms import Bind, CatalogPage, Contains, Elements, FreshPassword, IfPresent, Kind, Number, OneOf, Ref
-from mongo80.terms import RecoveryResult
+from mongo80.terms import RecoveryResult, SamplePage
 from mongo80.terms import InterruptCommit, Long, ProcessExit
 import ledger
 import matrix
@@ -359,6 +359,9 @@ def handles(pattern, *, allow_agreement=False):
     elif isinstance(pattern, (list, tuple)):
         for child in pattern:
             yield from handles(child)
+    elif isinstance(pattern, SamplePage):
+        if list(handles(pattern.members.population)):
+            raise ValueError("sample page entries must be ground")
     elif isinstance(pattern, CatalogPage):
         if list(handles(pattern.members)):
             raise ValueError("catalog page entries must be ground")
@@ -1101,11 +1104,20 @@ def validate(plans, rules, layer="wire"):
     rejections = None
     api_cases = None
     analysis_cases = None
+    paged_samples = None
     exports = {name for h in sources.rows("client") if h["via"] is not None for name in h["exports"]}
     for plan in plans:
         if not plan.steps or plan.name in names:
             raise ValueError(f"duplicate or empty history {plan.name}")
         names.add(plan.name)
+        if any("sample.page" in s.rules or "client.sample_batches" in s.rules for s in plan.steps):
+            from mongo80.terms import same_pattern
+            if paged_samples is None:
+                samples = (stable_client.ordinary(sampling_cases.clients()) if layer == "client"
+                           else sampling_cases.histories())
+                paged_samples = {p.name: p for p in samples}
+            if not same_pattern(plan, paged_samples.get(plan.name)):
+                raise ValueError(f"invalid sample batch history {plan.name}")
         if (plan.name.removeprefix("driver-").startswith(operator_trials.PREFIX)
                 or any(isinstance(s, (operator_trials.Rejection, operator_trials.RejectedCall))
                        or any(k.startswith("limits.") or k in (operator_trials.CLIENT, operator_trials.DIRECT)

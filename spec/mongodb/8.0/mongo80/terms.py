@@ -997,11 +997,28 @@ class Sample:
 
     def __post_init__(self):
         rows = self.population
-        require(type(rows) is list and len(rows) <= 100 and
-                all(type(row) is dict and type(row.get("_id")) is int for row in rows)
+        require(type(rows) is list and len(rows) <= 1000 and
+                all(type(row) is dict and type(row.get("_id")) is int and -(2**31) <= row["_id"] < 2**31
+                    for row in rows)
                 and len({row["_id"] for row in rows}) == len(rows), "distinct small-population IDs")
         require(self.count is None or type(self.count) is int and 0 <= self.count <= len(rows),
                 "sample size within population")
+
+
+@dataclass(frozen=True)
+class SamplePage:
+    """A cursor interval of one fixed-size draw, in arbitrary sample order."""
+    label: str
+    members: Sample
+    offset: int
+    size: int
+
+    def __post_init__(self):
+        require(type(self.label) is str and self.label and type(self.members) is Sample
+                and self.members.count is not None and self.members.count > 0, "fixed-size named draw")
+        require(type(self.offset) is int and type(self.size) is int and self.offset >= 0
+                and (self.size > 0 or self.size == self.offset == 0)
+                and self.offset + self.size <= self.members.count, "valid draw interval")
 
 
 @dataclass(frozen=True)
@@ -1599,18 +1616,33 @@ def _match(pattern, value, env, path):
         if source:
             raise Violation(f"{path} missing {len(source)} original fill rows")
         return
-    elif type(pattern) is Sample and type(value) is list:
-        if pattern.count is not None and len(value) != pattern.count:
-            raise Violation(f"{path} expected {pattern.count} sampled documents")
-        available = {row["_id"]: row for row in pattern.population}
+    elif type(pattern) in (Sample, SamplePage) and type(value) is list:
+        page = type(pattern) is SamplePage
+        sample = pattern.members if page else pattern
+        count = pattern.size if page else sample.count
+        if count is not None and len(value) != count:
+            raise Violation(f"{path} expected {count} sampled documents")
+        available = {row["_id"]: i for i, row in enumerate(sample.population)}
+        seen = set()
+        if page:
+            # Keep indices into the frozen population. These are private
+            # predicate state and cannot become request values.
+            label = ("sample", pattern.label, sample.count, tuple(available))
+            seen.update(env.get(label, ()))
+            if len(seen) != pattern.offset:
+                raise Violation(f"{path} expected draw offset {pattern.offset}")
         for index, doc in enumerate(value):
             key = doc.get("_id") if type(doc) is dict else None
-            if type(key) is not int or key not in available:
+            if type(key) is not int or key not in available or available[key] in seen:
                 raise Violation(f"{path}[{index}] invalid or repeated sample ID")
             trial = dict(env)
-            _match(available.pop(key), doc, trial, f"{path}[{index}]")
+            position = available[key]
+            _match(sample.population[position], doc, trial, f"{path}[{index}]")
             if trial != env:
                 raise Violation(f"{path} sample cannot bind a handle")
+            seen.add(position)
+        if page:
+            env[label] = tuple(sorted(seen))
         return
     elif type(pattern) is IndexSpecs:
         _match(pattern.expected, value, env, path)

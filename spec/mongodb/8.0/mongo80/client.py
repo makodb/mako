@@ -262,8 +262,13 @@ class Client:
                                     sources=sources, indexes=self.catalog.indexes)
         commands = [command]
         if size := opts.get("batchSize"):
-            require(type(rows) not in (CarryRows, Sample), "single default batch for unordered carry or samples")
-            length = len(rows.members) if type(rows) is Bag else len(rows)
+            require(type(rows) is not CarryRows, "single default batch for unordered carry")
+            if type(rows) is Sample:
+                require(rows.count is not None, "fixed draw size for monitored batches")
+                length = rows.count
+                rules.append("client.sample_batches")
+            else:
+                length = len(rows.members) if type(rows) is Bag else len(rows)
             require(not length or length % size, "undetermined final getMore")
             command["cursor"]["batchSize"] = size
             rules.append("client.agg_batches")

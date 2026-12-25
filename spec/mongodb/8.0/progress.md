@@ -11866,6 +11866,21 @@ histories and 714 steps. All 34 invalid inputs failed before transport.
 Each of the eight complete inputs produced exactly four callbacks.
 No keys were written and no external provider was used. No Mako validation.
 
+**Fixed-size sampling across multiple batches**
+(`1a551f54447a5ed8`, 13,097 histories, 4,479 rules, 2,193 documents).
+Check membership, size and uniqueness across cursor pages. Track
+indices in the ground input per draw, including interleaved cursors
+on the same collection with an empty initial batch. Check monitored
+getMore events and drained results on the C path. Share continuation
+scheduling with catalog enumeration while preserving its predicate.
+
+All 3,141 offline tests passed. After correcting the selection name
+to index-options, MongoDB 8.0.38 passed all 97 index option steps and
+137/138 sample steps. All 21 new draws passed. Positive fractional
+size still disagrees with the integer requirement. The separate
+minimum-one rule disagrees with the release zero example. No unchecked
+steps. No Mako validation.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

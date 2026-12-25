@@ -8,7 +8,7 @@ from .catalog import Catalog
 from .expressions import ExpressionFailure, selector as expression_selector
 from .query import fields, nat, simple
 from .terms import Bag, Bind, CatalogPage, Contains, History, Kind, Long, NamespaceIn, Number, Ref, Sample, Step
-from .terms import CarryRows, OneOf, Scores, fail, ok, require
+from .terms import CarryRows, OneOf, SamplePage, Scores, fail, ok, require
 
 
 @dataclass
@@ -101,7 +101,7 @@ class Model:
             handle = None
             if size is not None:
                 members = tuple(expect.fields["cursor"].fields["firstBatch"].members)
-                expect, handle = self._index_page(state, members, size, rules)
+                expect, handle = self._unordered_page(state, members, size, rules)
             state.durable = False
         elif command == "fsync":
             require(source == {"fsync": 1, "lock": False} and type(source["lock"]) is bool
@@ -164,8 +164,8 @@ class Model:
             require(argument.name in state.live, "unbound cursor")
             rows = state.live.pop(argument.name)
             rules.add("cursor.more")
-            if type(rows) is CatalogPage:
-                return self._index_page(state, rows.members, size, rules, rows, argument)
+            if type(rows) in (CatalogPage, SamplePage):
+                return self._unordered_page(state, rows.members, size, rules, rows, argument)
             return self._batch(state, rows, size, False, "nextBatch", rules, argument)
         if command == "aggregate" and type(argument) is int and argument == 1:
             fields(request, ["aggregate", "pipeline", "cursor"], ["let"])
@@ -297,13 +297,18 @@ class Model:
             return ok(values=Bag(query.distinct(rows, request["key"], mode, rules))), None
         require(False, f"unmodeled command {command}")
 
-    def _index_page(self, state, members, size, rules, previous=None, old_handle=None):
+    def _unordered_page(self, state, members, size, rules, previous=None, old_handle=None):
         offset = 0 if previous is None else previous.offset + previous.size
-        remaining = len(members) - offset
+        sampled = type(members) is Sample
+        remaining = (members.count if sampled else len(members)) - offset
         require(size != remaining, "ambiguous exact batch boundary")
-        label = previous.label if previous else f"indexes{state.handles + 1}"
-        batch = CatalogPage(label, members, offset, min(size, remaining))
-        rules.add("catalog.page")
+        prefix = "sample" if sampled else "indexes"
+        label = previous.label if previous else f"{prefix}{state.handles + 1}"
+        term = SamplePage if sampled else CatalogPage
+        batch = term(label, members, offset, min(size, remaining))
+        rules.add("sample.page" if sampled else "catalog.page")
+        if sampled:
+            rules.add("cursor.reply")
         if size < remaining:
             state.handles += 1
             handle = Ref(f"cursor{state.handles}")
@@ -324,7 +329,13 @@ class Model:
 
     def _batch(self, state, rows, size, single, field_name, rules, previous=None):
         if type(rows) in (Bag, CarryRows, Sample, Scores):
-            maximum = len(rows.population) if type(rows) is Sample else len(rows.members)
+            if type(rows) is Sample:
+                maximum = len(rows.population) if rows.count is None else rows.count
+                if rows.count is not None and size < rows.count:
+                    require(not single, "fixed-size sample cursor")
+                    return self._unordered_page(state, rows, size, rules)
+            else:
+                maximum = len(rows.members)
             require(size > maximum, "unordered result must fit one batch")
             rules.update(("cursor.reply", "cursor.end"))
             return ok(cursor=Contains({"id": Long(0), "ns": f"{self.database}.{self.collection}",

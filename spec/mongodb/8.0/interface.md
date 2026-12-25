@@ -7922,7 +7922,7 @@ dotted array paths and collations remain open.
 ### Random selection
 
 For [`$sample`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/sample/)
-on at most 100 distinct input documents, accept any permutation
+on at most 1,000 distinct input documents, accept any permutation
 of a subset of the prescribed size. Require unmodified documents.
 Each input ID can occur only once. The [selection predicate](mongo80/sampling.py)
 uses the population after any preceding filter. For consecutive draws,
@@ -7938,9 +7938,23 @@ Retain rejection of 1.5 because the public type is integer. The release
 cases do not specify an alternative conversion. Distinguish malformed
 requests with error codes 28745 through 28749.
 
-The [histories](mongo80/sampling_cases.py) use terminal stages in
-a single batch. Distribution quality, multi-batch samples, random
-cursors and sharded sampling remain open.
+The [batch histories](mongo80/sampling_cases.py) use a quiescent
+collection. Check draws with 100 and 101 inputs and sample sizes
+below, at and above five percent of 120. Include a ten-row draw
+from 1,000 inputs. For fixed cardinalities that leave a short last
+batch, check the first batch, each continuation and the exhausted
+cursor. Two interleaved cursors may draw the same members. One
+starts with batch size zero. Each positive page must contain
+previously unseen input rows on that cursor, as in the
+[release uniqueness test](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/aggregation/bugs/server21632.js#L65-L88).
+Retain only positions in the input for this predicate. No selected
+document supplies a later request. A failed reply changes no state.
+On the C path check the monitored requests and the entire drained
+cursor. Recheck all original documents on both paths.
+
+Interior sample rates have variable cardinality and require a single
+batch here. A correct draw alone establishes neither distribution
+quality nor cursor selection. Sharded sampling remains open.
 
 ### Reciprocal rank fusion
 
