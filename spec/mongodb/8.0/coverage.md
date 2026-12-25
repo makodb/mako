@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `e2169b4d7ad1c9a9`. Regenerate with `coverage --matrix`.
+Snapshot `ed81eac60a82fcd2`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -740,7 +740,7 @@ Explicit prose test sections appear below. The count is the number of distinct r
 | [client-side-operations-timeout/tests/README.md lines 19–648](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/client-side-operations-timeout/tests/README.md#L19-L648) | 0 |
 | [command-logging-and-monitoring/tests/README.md lines 15–59](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/command-logging-and-monitoring/tests/README.md#L15-L59) | 4 |
 | [connection-monitoring-and-pooling/tests/README.md lines 13–23](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/connection-monitoring-and-pooling/tests/README.md#L13-L23) | 3 |
-| [connection-string/tests/README.md lines 108–143](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/connection-string/tests/README.md#L108-L143) | 4 |
+| [connection-string/tests/README.md lines 108–143](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/connection-string/tests/README.md#L108-L143) | 6 |
 | [crud/tests/README.md lines 11–1028](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/tests/README.md#L11-L1028) | 37 |
 | [gridfs/tests/README.md lines 30–58](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/gridfs/tests/README.md#L30-L58) | 1 |
 | [initial-dns-seedlist-discovery/initial-dns-seedlist-discovery.md lines 345–348](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/initial-dns-seedlist-discovery/initial-dns-seedlist-discovery.md#L345-L348) | 0 |
@@ -878,6 +878,7 @@ Local C programs select 134 additional libmongoc entry points and 34 libbson fun
 | uri-prose | 14 | 32 | 7 |
 | uri-release | 60 | 153 | 9 |
 | uri-settings | 98 | 901 | 43 |
+| uri-typed | 25 | 49 | 4 |
 
 
 The separate `driver-model` check has 159 cases covering 61 rules against a synthetic peer. They are excluded from deployment, command and call totals.

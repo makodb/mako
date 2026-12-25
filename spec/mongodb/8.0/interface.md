@@ -6008,6 +6008,23 @@ limit concerns logging in the pinned library. No document of that
 size is allocated. These checks make no claim about warning delivery
 or server-side logs.
 
+### Typed URI messages and query positions
+
+Use `driver-model --offline --suite uri-typed` for the
+[C diagnostic tables](inventory/uri_typed.jsonl). Compare each
+of 13 constructor errors to the corresponding warning. Require
+the published canonical mechanism or formatted number and exclude
+the original spelling from every message. Two successful parses
+also have required numeric warnings. A successful mixed-case
+mechanism retains its spelling when retrieved through the getter.
+
+For the [position examples](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/test-mongoc-connection-uri.c#L652-L677)
+check the query offset using code points. The examples include
+a composed letter, a combining mark, a euro sign followed by an
+emoji and a percent-encoded letter. A missing
+equals sign must report its query position. The obsolete SSL key
+in conflict with TLS must identify the canonical TLS key.
+
 ### Disclosure corpus
 
 The [input ledger](inventory/uri_disclosure.jsonl) retains source

@@ -693,6 +693,15 @@ class Diagnostic:
 
 
 @dataclass(frozen=True)
+class OmitSpelling:
+    """Exclude an input spelling without excluding its canonical case variant."""
+    text: str
+
+    def __post_init__(self):
+        require(type(self.text) is str and self.text, "diagnostic spelling")
+
+
+@dataclass(frozen=True)
 class MessageWording:
     """A diagnostic must contain the selected phrase and omit the other."""
     required: str
@@ -1657,6 +1666,9 @@ def _match(pattern, value, env, path):
         if type(value) is str and value and all(f.lower() not in value.lower() for f in pattern.excluded):
             return
         raise Violation(f"{path} empty diagnostic or prohibited input")
+    elif type(pattern) is OmitSpelling:
+        if type(value) is str and value and pattern.text not in value:
+            return
     elif type(pattern) is MessageWording:
         if type(value) is str and pattern.required in value and pattern.excluded not in value:
             return

@@ -13251,6 +13251,14 @@ rejected 90. Check the client's warning wrapper on rejection only.
 All 3,445 offline tests and 145 MongoDB command-log steps passed.
 No Mako run.
 
+**Typed URI diagnostics**
+(`ed81eac60a82fcd2`, 19,047 histories, 4,832 rules, 2,327 documents).
+Extract 23 typed and position fixtures. Check every warning and
+error, query-relative code point offsets, the missing equals sign
+and preservation of a mixed-case mechanism on success. All 3,447
+offline tests, 49 local calls and 3,176 MongoDB log steps passed.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

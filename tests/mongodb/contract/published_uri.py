@@ -61,6 +61,32 @@ def departures(case):
     return issues
 
 
+def typed_diagnostics(root):
+    """Read literal C fixture arrays, preserving escape and position semantics."""
+    import ast
+
+    source = (root / RUNNER).read_text()
+    literal = r'("(?:[^"\\]|\\.)*")'
+    for kind, scope, name, count, keys in (
+            ("typed", "typed_values", "cases", 13, ("uri", "fragment", "exclude")),
+            ("integer", "typed_values", "warnings", 2, ("uri", "fragment")),
+            ("position", "positions", "cases", 8, ("uri", "fragment"))):
+        begin = source.index("test_diagnostic_" + scope + "(void)")
+        first = source.index("} " + name + "[] = {", begin)
+        start = source.index("\n", first) + 1
+        end = source.index("};", start)
+        pattern = r"\{" + r",\s*".join([literal] * len(keys)) + r"\},"
+        table = source[start:end]
+        matches = list(re.finditer(pattern, table))
+        if len(matches) != count or re.sub(pattern, "", table).strip():
+            raise ValueError(f"review typed URI test {kind}")
+        for index, match in enumerate(matches):
+            values = [ast.literal_eval("b" + raw).decode("utf-8") for raw in match.groups()]
+            yield {"kind": kind, "index": index, "source": RUNNER,
+                   "first": 1 + source.count("\n", 0, start + match.start()),
+                   "last": 1 + source.count("\n", 0, start + match.end()), **dict(zip(keys, values, strict=True))}
+
+
 def disclosure(root):
     """The C disclosure suite has no published accept/reject column."""
     file = "src/libmongoc/tests/json/credential_disclosure/credential-disclosure.json"
