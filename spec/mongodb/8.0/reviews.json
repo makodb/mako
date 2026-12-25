@@ -465,6 +465,13 @@
       ],
       "reason": "The server-selection document requires code 160 below 90. The release parser tests accept zero and require rejection of minus one without an exact code. Check both positions independently of the connection-string sentinel."
     },
+    "client.generic_sequences": {
+      "kind": "interpretation",
+      "related": [
+        "client.generic_body"
+      ],
+      "reason": "OP_MSG requires document sequences for multi-entry bulk writes. RunCommand describes forwarding a caller's command without inspecting its fields. Test whether the batch rule extends to explicit write arrays submitted through the generic command API. Both readings preserve the caller's BSON."
+    },
     "client.codec_ping_example": {
       "kind": "interpretation",
       "related": [

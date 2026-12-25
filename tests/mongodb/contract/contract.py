@@ -81,7 +81,7 @@ from mongo80 import implicit_reads, retry_errors
 from mongo80 import commit_programs, transaction_catalog, transaction_faults, transaction_writes
 from mongo80 import legacy_hello
 from mongo80 import bson_time, client_compression, driver_runtime, library, socket_calls, tls_streams
-from mongo80 import message_sections
+from mongo80 import message_inputs, message_sections
 from mongo80 import compression_ping
 from mongo80 import uri_parser, uri_settings, wire_compression
 from mongo80 import uri_constraints
@@ -741,7 +741,7 @@ def compressor_cases(layer):
     module = {"wire": wire_compression, "client": client_compression}[layer]
     plans = (*module.histories(), *module.extended())
     if layer == "client":
-        plans = (*plans, *message_sections.histories(), *compression_ping.histories())
+        plans = (*plans, *message_sections.histories(), *message_inputs.histories(), *compression_ping.histories())
     if layer == "wire":
         control, = (p for p in declared_hello.histories(driver=False) if "compression" in p.steps[0].request)
         plans = (*plans, control, api_stable_hello.ordinary("compression", driver=False))
@@ -3609,6 +3609,8 @@ def _suites():
     clients.extend(compression_pings)
     section_clients = message_sections.histories()
     clients.extend(section_clients)
+    input_clients = message_inputs.histories()
+    clients.extend(input_clients)
     clients.extend(compression_clients)
     codec_clients = list(client_compression.extended())
     clients.extend(codec_clients)
@@ -4156,6 +4158,7 @@ def _suites():
             "compression-client": compression_clients,
             compression_ping.SUITE: compression_pings,
             message_sections.SUITE: section_clients,
+            message_inputs.SUITE: input_clients,
             wire_compression.SUITE: [*compression_wire, *codec_wire, *compression_clients, *codec_clients],
             "status-options": [*status_options_wire, *status_options_clients],
             "identity-options": [*identity_options_wire, *identity_options_clients],

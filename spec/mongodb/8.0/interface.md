@@ -5956,6 +5956,34 @@ events during session cleanup. Require none for a plain message. Discard
 log text and identifiers after the [check](../../../tests/mongodb/contract/compression_target.py).
 The observer uses the diagnostic event number for the pinned server.
 
+### Caller-owned command bytes
+
+The [OP_MSG ownership requirement](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/message/OP_MSG.md#user-originating-commands)
+applies even when adding the database or API declaration, monitoring
+commands, forming document sequences or compressing a message. Give
+the [C database method](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/doc/mongoc_database_command_simple.rst)
+a writable copy. Compare its BSON bytes with the untouched original
+on return, including on command failure. This test cannot observe a
+temporary change undone before return.
+
+In [eight histories](mongo80/message_inputs.py), cross both greetings
+with plain OP_MSG, snappy, zlib and zstd. Insert three nested documents,
+update two and delete two. Reject a string batch size with the same
+error code in the rejected query's reply and the C error. Change the
+batch size to three and check the surviving row including its int64
+value. Require the user's explicit read and write concerns to reach
+both command monitoring and the wire.
+
+The [generic command specification](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/run-command/run-command.md#runcommand-implementation-details)
+calls for forwarding the user's command without inspecting the fields.
+The C command builder [initializes no sequences](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-cmd.c#L33-L64)
+for this path. Expect all three write arrays to remain inside type zero.
+Separately apply the multi-entry bulk rule below to the same capture.
+Require only the write arrays to move into type one, with the same
+order and content. Both predictions include the first command key,
+database, API declaration when configured, flags and negotiated codec.
+The independent check does not change the command or its caller.
+
 ### OP_MSG write sections
 
 For a multi-entry write the [OP_MSG rules](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/message/OP_MSG.md#sections)

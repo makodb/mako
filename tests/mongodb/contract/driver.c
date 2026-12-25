@@ -646,8 +646,16 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
         bool ok;
         if (database) {
             mongoc_database_t *db = mongoc_client_get_database(client, text(req, "database"));
-            ok = database_write ? mongoc_database_write_command_with_opts(db, &cmd, NULL, &reply, &error)
-                                : mongoc_database_command_simple(db, &cmd, NULL, &reply, &error);
+            if (!database_write && bson_has_field(req, "compareInput")) {
+                /* A writable caller-owned copy and an untouched baseline from the request. */
+                bson_t *body = bson_copy(&cmd);
+                ok = mongoc_database_command_simple(db, body, NULL, &reply, &error);
+                BSON_APPEND_BOOL(output, "unchanged", bson_equal(body, &cmd));
+                bson_destroy(body);
+            } else {
+                ok = database_write ? mongoc_database_write_command_with_opts(db, &cmd, NULL, &reply, &error)
+                                    : mongoc_database_command_simple(db, &cmd, NULL, &reply, &error);
+            }
             mongoc_database_destroy(db);
         } else if (bson_has_field(req, "failPointControl")) {
             const char *point = text(&cmd, "configureFailPoint");

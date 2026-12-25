@@ -65,7 +65,11 @@ class CompressorSelections(unittest.TestCase):
         self.assertEqual(sizes, {"driver-message-one", "driver-message-two", "driver-message-large"})
         pings = {name for name in registered if name.startswith(("driver-ping-both-", "driver-ping-snappy-"))}
         self.assertEqual(len(pings), 5)
-        self.assertEqual(len(registered.keys() - sizes - pings), 6 + 8 + 2 * 128)
+        inputs = {name for name in registered if name.startswith("driver-input-")}
+        self.assertEqual(inputs, {"driver-input-" + greeting + codec_name
+                                  for greeting in ("api_", "legacy_")
+                                  for codec_name in ("snappy", "zstd", "zlib", "plain")})
+        self.assertEqual(len(registered.keys() - sizes - pings - inputs), 6 + 8 + 2 * 128)
         cases = set()
         for p in client.extended():
             transport = p.steps[-1].expect.fields["transport"]

@@ -270,6 +270,7 @@ def command_line():
                                           "compression-ping",
                                           "compression-negotiation",
                                           "message-sections",
+                                          "message-inputs",
                                           "status-options",
                                           "identity-options",
                                           "index-conversion",

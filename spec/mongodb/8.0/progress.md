@@ -13830,6 +13830,17 @@ The server ObjectId and calendar selections reproduced 12 of 36 and
 5 of 84 differences, respectively. All 17 separate signed readings
 matched. Three reports replayed. No Mako run.
 
+**Caller-owned BSON after generic database commands**
+(`89ac488d4bcf2d84`, 21,177 histories, 5,143 rules, 2,754 documents).
+Both manifests agreed. After registering the new selection in the
+CLI and checking all eight names in the compression inventory,
+3,700 tests passed. [Generic commands](interface.md#caller-owned-command-bytes)
+passed 148 steps, including 40 byte comparisons after success or
+failure. All eight traces used embedded arrays. The separate
+multi-entry sequence prediction differed on each. The bulk section
+and compression controls passed 458 and 93 steps. Three reports
+replayed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
