@@ -2,9 +2,10 @@
 
 from dataclasses import replace
 
-from . import retry_writes, server_faults, stable_client
+from . import bulk_client, retry_writes, server_faults, stable_client
+from .atomic_client import AtomicClient
 from .client import Client, ComparedCall
-from .terms import Bind, Contains, Kind, Labels, Metric, Number, Ref, ok, require
+from .terms import Bind, Contains, Kind, Labels, Long, Metric, Number, Ref, ok, require
 
 WRITES = "retryable-writes/prose/errors"
 READS = "retryable-reads/prose/errors"
@@ -18,6 +19,10 @@ FIRST = "client.fault_retry_first"
 MIXED = "client.fault_retry_mixed"
 WRITE_LIMIT = "client.fault_retry_write_limit"
 READ_LIMIT = "client.fault_retry_read_limit"
+ATOMIC = "client.fault_retry_modify"
+GENERAL = "client.fault_retry_general"
+BULK = "client.fault_retry_bulk_concern"
+UNPARSED = "client.fault_retry_bulk_unparsed"
 
 NO_WRITE = "NoWritesPerformed"
 WRITE = "RetryableWriteError"
@@ -114,10 +119,77 @@ def program(suffix, rule, suite, index, case, first, later, *, acknowledgment=Fa
     return server_faults.with_control(plan, suite, index, case, initial, 0, 1, count, shared=False, owner="client")
 
 
+def concern_api(rule, suffix, position):
+    """Apply the C driver's message-bearing schedule to three more write interfaces."""
+    c = AtomicClient("retry_concern_" + suffix)
+    doc = {"_id": 1, "x": 1}
+    if rule == ATOMIC:
+        c.modify("findOneAndUpdate", {"filter": {"x": "1"}, "update": {"$inc": {"x": 1}}})
+        step = c.calls.pop()
+        fields = {"lastErrorObject": Contains({"n": Number(0, True), "updatedExisting": False}), "value": None}
+    elif rule == GENERAL:
+        c.insert([doc])
+        step = c.calls.pop()
+        command = {"insert": c.collection, "documents": [doc]}
+        step = replace(step, request={"api": "mongoc_client_write_command_with_opts", "database": "contract",
+                                      "command": command})
+        fields = {"n": Number(1, True)}
+    else:
+        require(rule == BULK, "unknown original error test")
+        ns = "contract." + c.collection
+        models = [{"insertOne": {"namespace": ns, "document": doc}}]
+        step, after = bulk_client.execute({ns: c.data}, {"models": models})
+        c.data = after[ns]
+        fields = {"nInserted": Number(1, True), "nErrors": Number(0, True),
+                  "cursor": Contains({"id": Long(0), "firstBatch": []})}
+
+    name = step.command
+    first, later = (91, (WRITE,)), (10107, (WRITE, NO_WRITE))
+    initial = point(name, *first, acknowledgment=True, message=True)
+    concern = initial["data"]["writeConcernError"]
+    change = {"phase": "succeeded", "commandName": name, "command": point(name, *later)}
+    request = {**step.request, "observeAttempts": True, "observeServerReplies": True, "afterAttempt": change}
+    # A basic insert via the command helper cannot be marked retryable by libmongoc.
+    sequence = (first,) if rule == GENERAL else (first, later)
+    start, = step.expect.fields["events"]
+    events = [retry_writes.attempt(start, i > 0, numbered=rule != GENERAL) for i in range(len(sequence))]
+    callbacks = notifications(name, sequence, concern)
+    original = Contains({"ok": Number(1), **fields, "writeConcernError": Contains(concern),
+                         "errorLabels": labels((WRITE,))}, ("writeErrors",))
+    callbacks[1]["reply"] = original
+    result = {"success": False, "events": events, "attemptEvents": callbacks}
+    if rule == BULK:
+        issue = {"code": 91, "message": concern["errmsg"], "details": {}}
+        result.update(result=step.expect.fields["result"],
+                      exception=Contains({"topLevelError": False, "writeErrors": {}, "errorReply": original,
+                                          "writeConcernErrors": {"0": issue}}, ("code", "domain")))
+    else:
+        result.update(error=Contains({"code": 91, "writeConcern": True, "message": Kind.NONEMPTY}), reply=original)
+    call = replace(step, request=request, rules=(rule, "client.monitor"), expect=Contains(result))
+    if rule == BULK:
+        # The C implementation jumps to batch failure on the unsuccessful retry
+        # before parsing the retained first reply into per-write results.
+        alternate = [dict(event) for event in callbacks]
+        alternate[1]["controlReply"] = ok(count=Kind.NONNEGATIVE)
+        exception = Contains({"topLevelError": False, "writeErrors": {}, "errorReply": original,
+                              "writeConcernErrors": {}}, ("code", "domain"))
+        release = Contains({"success": False, "events": events, "attemptEvents": alternate,
+                            "exception": exception}, ("result", "error"))
+        call = ComparedCall.alongside(call, UNPARSED, release)
+    c.calls.append(call)
+    c.find({})
+    plan, = stable_client.ordinary([replace(c.finish(), profile="replica", retry_writes=True)])
+    return server_faults.with_control(plan, WRITES, 3, position, initial, 0, 1, len(sequence),
+                                      shared=False, owner="client")
+
+
 def histories():
     for i, (suffix, rule) in enumerate((("original", ORIGINAL), ("message", RELEASE))):
         yield program(suffix, rule, WRITES, 3, i, (91, (WRITE,)), (10107, (WRITE, NO_WRITE)),
                       acknowledgment=True, message=bool(i))
+    yield concern_api(ATOMIC, "modify", 2)
+    yield concern_api(GENERAL, "general", 3)
+    yield concern_api(BULK, "bulk", 4)
     plain = (91, OVERLOAD)
     none = (*OVERLOAD, NO_WRITE)
     yield program("latest", LATEST, WRITES, 6, 1, plain, (10107, OVERLOAD))

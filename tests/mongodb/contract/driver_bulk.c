@@ -206,6 +206,8 @@ void invoke_bulk(mongoc_client_t *client, mongoc_client_session_t *session,
             BSON_APPEND_UTF8(&exc, "message", error.message);
             BSON_APPEND_BOOL(&exc, "invalidArgument", error.domain == MONGOC_ERROR_COMMAND &&
                                                        error.code == MONGOC_ERROR_COMMAND_INVALID_ARG);
+        }
+        if (failed || bson_has_field(req, "afterAttempt")) {
             BSON_APPEND_DOCUMENT(&exc, "errorReply", mongoc_bulkwriteexception_errorreply(ret.exc));
         }
         BSON_APPEND_DOCUMENT(&exc, "writeErrors", mongoc_bulkwriteexception_writeerrors(ret.exc));

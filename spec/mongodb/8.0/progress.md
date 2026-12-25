@@ -12781,6 +12781,17 @@ document the C error code was zero instead of 91. The release
 predicate matched, as did the separate case with a message.
 No Mako run.
 
+**Write concern errors across C interfaces**
+(`bd87461f1dbbd592`, 16,498 histories, 4,720 rules, 2,210 documents).
+Check the find-and-modify, command helper and client bulk variants
+of write prose test 3. The command helper issued one unnumbered
+insert despite the second armed error. The bulk exception retained
+the original reply but lacked the result and concern entry required
+by the public specification. That and the earlier message-less
+discrepancy matched separate C source predictions. All 3,335 offline
+tests and 63 router steps passed. The controls passed 2,540 of
+2,542 steps including 74 of 76 focused retry steps. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

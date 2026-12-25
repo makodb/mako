@@ -341,6 +341,13 @@
       ],
       "reason": "Write prose 3 supplies only a code. The C release test adds an errmsg and its error constructor requires a nonempty compound message. Preserve the published code requirement and compare the message-less release path independently. The control with an explicit message still requires a write concern error."
     },
+    "client.fault_retry_bulk_unparsed": {
+      "kind": "driver",
+      "related": [
+        "client.fault_retry_bulk_concern"
+      ],
+      "reason": "The public bulk specification requires counts when the original ordered reply shows no write errors and one insert. The release test checks the original concern reply and absence of a top-level error. The failed-retry branch in C skips result parsing, so test its empty maps and missing result separately."
+    },
     "date.week_invalid": {
       "kind": "interpretation",
       "related": [

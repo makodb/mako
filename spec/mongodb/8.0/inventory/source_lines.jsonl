@@ -2278,6 +2278,7 @@
 {"source": "libmongoc/src/libmongoc/doc/mongoc_bulkwrite_set_session.rst", "lines": 17}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_bulkwrite_t.rst", "lines": 59}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_bulkwriteexception_errorreply.rst", "lines": 17}
+{"source": "libmongoc/src/libmongoc/doc/mongoc_bulkwriteexception_writeconcernerrors.rst", "lines": 26}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_bulkwriteopts_set_extra.rst", "lines": 18}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_bulkwriteopts_set_serverid.rst", "lines": 18}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_bulkwriteopts_set_writeconcern.rst", "lines": 18}

@@ -504,6 +504,27 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
         configure_api(client, req, output);
         return;
     }
+    if (!strcmp(api, "mongoc_client_write_command_with_opts") && bson_has_field(req, "afterAttempt")) {
+        bson_t command, reply;
+        bson_error_t error = {0};
+        subdoc(req, "command", &command);
+        if (bson_has_field(req, "w") || !bson_has_field(&command, "insert")) exit(2);
+        bool ok = mongoc_client_write_command_with_opts(client, text(req, "database"), &command, NULL,
+                                                        &reply, &error);
+        BSON_APPEND_BOOL(output, "success", ok);
+        BSON_APPEND_DOCUMENT(output, "reply", &reply);
+        if (!ok) {
+            bson_t issue = BSON_INITIALIZER;
+            BSON_APPEND_INT32(&issue, "code", (int32_t) error.code);
+            BSON_APPEND_BOOL(&issue, "writeConcern", error.domain == MONGOC_ERROR_WRITE_CONCERN);
+            BSON_APPEND_UTF8(&issue, "message", error.message);
+            BSON_APPEND_DOCUMENT(output, "error", &issue);
+            bson_destroy(&issue);
+        }
+        bson_destroy(&reply);
+        bson_destroy(&command);
+        return;
+    }
     if (!strcmp(api, "mongoc_client_set_write_concern") ||
         !strcmp(api, "mongoc_write_concern_append") ||
         !strcmp(api, "mongoc_client_write_command_with_opts")) {

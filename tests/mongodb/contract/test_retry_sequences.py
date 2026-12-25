@@ -27,6 +27,30 @@ class RetrySequences(unittest.TestCase):
                 check(other, error, {})
         self.assertIsNone(getattr(release.steps[2], "review", None))
 
+    def test_command_helper_arms_the_second_failure_without_consuming_it(self):
+        _, _, modify, general, bulk, *_ = model.histories()
+        for p, name, count in ((modify, "findAndModify", 2), (general, "insert", 1), (bulk, "bulkWrite", 2)):
+            step = p.steps[2]
+            self.assertEqual(step.command, name)
+            self.assertEqual(step.request["afterAttempt"]["command"]["data"]["failCommands"], [name])
+            events = step.expect.fields["events"]
+            self.assertEqual(len(events), count)
+            for e in events:
+                self.assertEqual("txnNumber" in e["command"].absent, count == 1)
+            self.assertEqual(p.steps[3].expect.fields["reply"].fields["count"].delta, count)
+
+    def test_original_bulk_reply_is_required_in_both_projections(self):
+        p = model.concern_api(model.BULK, "bulk", 4)
+        step = p.steps[2]
+        self.assertEqual(step.review.rule, model.UNPARSED)
+        left, right = step.expect.fields["exception"].fields, step.review.expect.fields["exception"].fields
+        self.assertEqual(left["errorReply"], right["errorReply"])
+        self.assertFalse(left["topLevelError"] or right["topLevelError"])
+        self.assertIn("result", step.expect.fields)
+        self.assertIn("result", step.review.expect.absent)
+        self.assertEqual(left["writeConcernErrors"]["0"]["code"], 91)
+        self.assertEqual(right["writeConcernErrors"], {})
+
     def test_error_selection_depends_on_each_attempt(self):
         first, last = (91, ()), (10107, ())
         none = (91, (model.NO_WRITE,))
