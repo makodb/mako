@@ -13219,6 +13219,14 @@ second prediction. All new histories passed. The private C suites
 passed 680 of 734 programs. Verified the 58 selections, command
 evidence and published indexes. No Mako run.
 
+**Command log lengths**
+(`59c33e8ce915ec2d`, 18,881 histories, 4,820 rules, 2,327 documents).
+Exercise the three command logging prose tests. Verify the default
+and explicit limits, both sides of a successful Unicode read and
+each of the 113 published error-command prefixes. Account for the
+114 unknown-command controls separately. All 3,437 offline tests,
+3,176 log-limit and 145 prior command-log steps passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

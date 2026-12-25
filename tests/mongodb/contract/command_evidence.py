@@ -2,7 +2,7 @@
 
 from collections import Counter, defaultdict
 
-from mongo80 import apm, crypt_commands, fields, legacy_hello, prepared, shard_analysis, syntax
+from mongo80 import apm, crypt_commands, fields, legacy_hello, log_limits, prepared, shard_analysis, syntax
 from mongo80.terms import IfPresent
 import c_headers
 import declaration_coverage as declarations
@@ -129,6 +129,10 @@ class Sites:
                 for ordinal, event in enumerate(step.expect.fields["events"], 1):
                     optional = isinstance(event, IfPresent)
                     name = (event.pattern if optional else event)["name"]
+                    if log_limits.control(step, name):
+                        counts["negativeEvents"] += 1
+                        passed["negativeEvents"] += int(verified)
+                        continue
                     if step.command == "hello" and name in ("isMaster", "ismaster"):
                         name = "hello"
                     if optional:

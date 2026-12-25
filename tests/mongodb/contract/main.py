@@ -118,6 +118,7 @@ def command_line():
                                           "monitored-writes",
                                           "monitored-batches",
                                           "command-logs",
+                                          "log-limits",
                                           "discovery-logs", "discovery-callbacks",
                                           "selection-logs",
                                           "ordinary-connection",

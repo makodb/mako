@@ -2,7 +2,7 @@
 
 from collections import Counter, defaultdict
 
-from mongo80 import apm, crypt_commands, legacy_hello, prepared, shard_analysis
+from mongo80 import apm, crypt_commands, legacy_hello, log_limits, prepared, shard_analysis
 
 from mongo80.terms import CommandList, Contains, IfPresent, InterruptCommit, Number, OneOf, ProcessExit
 import c_headers
@@ -119,6 +119,9 @@ def collect(plans, fields, local):
                 for event in step.expect.fields["events"]:
                     optional = isinstance(event, IfPresent)
                     name = (event.pattern if optional else event)["name"]
+                    if log_limits.control(step, name):
+                        counts["negativeEvents"] += 1
+                        continue
                     if name in ("isMaster", "ismaster") and step.command == "hello":
                         name = step.command
                     group = "optionalEvents" if optional else "events"
@@ -362,10 +365,10 @@ def markdown(report):
     yield ""
     yield from table(["Profile", "Histories", "With recovery", "Public OP_MSG steps", "Prepare steps",
                       "OP_QUERY handshakes", "Shell calls", "C calls", "libmongocrypt contexts",
-                      "Callback getters", "Required C events", "Optional C events"],
+                      "Callback getters", "Required C events", "Optional C events", "Unknown command controls"],
                      ([key, c["histories"], c["recoveryHistories"], c["wireSteps"], c["transactionPreparations"],
                        c["legacyHandshakes"], c["shellCalls"], c["clientCalls"], c["linkedCalls"], c["callbackCalls"],
-                       c["events"], c["optionalEvents"]]
+                       c["events"], c["optionalEvents"], c["negativeEvents"]]
                       for key, c in sorted(data["profiles"].items())))
     yield "### Source questions"
     yield ""

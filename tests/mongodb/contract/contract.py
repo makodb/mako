@@ -71,6 +71,7 @@ from mongo80 import callback_client, client_commit, estimated, stored_keys, upda
 from mongo80 import api_peer, api_programs, crud_programs, preferred_output, silent_hints, write_responses
 from mongo80 import apm, client_metadata, monitored_concern, monitored_reads, monitored_writes, private_events
 from mongo80 import command_logs, discovery_callbacks, discovery_logs, monitored_batches, private_logs, selection_logs
+from mongo80 import log_limits
 from mongo80 import heartbeat_modes, heartbeat_outage, ordinary_connection, selection_outage, topology_events, topology_logs
 from mongo80 import monitor_recovery, pool_events, pool_faults, primary_change, runner_callbacks, runner_cases, runner_retries
 from mongo80 import pool_settings, socket_timeouts, topology_snapshots
@@ -1535,6 +1536,7 @@ def validate(plans, rules, layer="wire"):
                 or "observeLogs" in s.request or "logs" in s.expect.fields
                 or "observeDiscovery" in s.request or "discovery" in s.expect.fields
                 or command_logs.RULES.intersection(s.rules)
+                or log_limits.FAILURE in s.rules or s.command == log_limits.INVALID
                 or "observeApm" in s.request or any(k.startswith("client.apm_") for k in s.rules)
                 for s in plan.steps)):
             if monitored is None:
@@ -1542,7 +1544,7 @@ def validate(plans, rules, layer="wire"):
                                                  balanced.client(), *monitored_cases(),
                                                  *balanced_logs.histories(), *oidc.histories(),
                                                  *monitored_write_cases(), *monitored_batch_cases(),
-                                                 *command_log_cases(), *discovery_log_cases(),
+                                                 *command_log_cases(), *log_limits.histories(), *discovery_log_cases(),
                                                  *discovery_callbacks.histories(), *pooled_clients(),
                                                  *runner_cases.histories(), *runner_sensitive.histories())}
             if not snapshot_error and plan != monitored.get(plan.name):
@@ -3359,6 +3361,8 @@ def _suites():
     clients.extend(observed_batches)
     logged_commands = command_log_cases()
     clients.extend(logged_commands)
+    limits = log_limits.histories()
+    clients.extend(limits)
     discovery_messages = discovery_log_cases()
     clients.extend(discovery_messages)
     discovery_calls = discovery_callbacks.histories()
@@ -4223,6 +4227,7 @@ def _suites():
             "monitored-writes": observed_writes,
             "monitored-batches": observed_batches,
             "command-logs": logged_commands,
+            log_limits.SUITE: limits,
             "discovery-logs": discovery_messages,
             discovery_callbacks.SUITE: discovery_calls,
             "selection-logs": selection_messages,

@@ -9588,6 +9588,35 @@ requires that the two possible write orders have the same effect
 before checking this particular readback. Unacknowledged dispatch
 alone establishes no such guarantee.
 
+### Command log document limits
+
+Run `--suite log-limits` against a standalone MongoDB. The
+[logging examples](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/command-logging-and-monitoring/tests/README.md#prose-tests)
+leave the unit of length to each driver. The
+[C setter](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/doc/mongoc_structured_log_opts_set_max_document_length.rst#L14-L28)
+counts UTF-8 bytes and rounds down to a complete character. The
+three dots do not consume any of this budget. Enable debug command
+logging on a private client with no length override for the 100-row
+insert and find. Set the limit to five for a hello command.
+
+For a successful read with two-, three- and four-byte characters,
+first require a full rendering containing the literal characters
+and check its parsed command and reply. Then check every limit from
+zero through 200 against that rendering. The expected prefix follows
+from the length rule even if the driver changes its whitespace.
+This relation requires a stable single-batch reply without a clock
+or session. Check the original BSON cursor id as int64 on each read.
+Relaxed Extended JSON preserves its value while allowing a narrower
+integer after parsing.
+
+The [C failure examples](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/tests/test-mongoc-command-logging-and-monitoring.c#L210-L343)
+also invoke `notARealCommand`. Count these as negative controls only.
+Require error code 59 and the full non-sensitive failure document in
+the log, including every field of the original reply. Check the
+command text at five bytes and at all 113 byte limits through the
+database field in the Unicode case. The six limits inside a character
+must stop at the preceding boundary.
+
 ### Structured command logs
 
 The [logging specification](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/logging/logging.md)

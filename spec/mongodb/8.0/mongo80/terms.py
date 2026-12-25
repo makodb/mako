@@ -557,7 +557,7 @@ class RecordAt:
 class Bind:
     name: str
     kind: ("Kind | TimeFloor | WallFloor | NamespaceIn | Metric | Advanced | WriteNumber | DifferentFrom "
-           "| RecordMean | RecordBatch | OneOf | Bag | Contains | dict")
+           "| RecordMean | RecordBatch | OneOf | Bag | Contains | TextIncludes | dict")
     fresh: bool = False
 
 
@@ -601,6 +601,28 @@ class Distance:
 
     def __post_init__(self):
         require(0 <= self.low <= self.high and isfinite(self.high), "finite distance interval")
+
+
+@dataclass(frozen=True)
+class AsciiLog:
+    """Truncated or complete ASCII log document with a fixed byte budget."""
+    limit: int
+    truncated: bool
+    prefix: str = ""
+
+    def __post_init__(self):
+        require(type(self.limit) is int and self.limit >= 0 and type(self.prefix) is str
+                and type(self.truncated) is bool and len(self.prefix) <= self.limit and self.prefix.isascii(), "log byte limit")
+
+
+@dataclass(frozen=True)
+class LogPrefix:
+    """Longest UTF-8 prefix of an earlier fully checked rendering, plus ellipsis on truncation."""
+    full: Ref
+    limit: int
+
+    def __post_init__(self):
+        require(type(self.full) is Ref and type(self.limit) is int and self.limit >= 0, "log prefix")
 
 
 @dataclass(frozen=True)
@@ -1624,6 +1646,23 @@ def _match(pattern, value, env, path):
     elif type(pattern) is MessageWording:
         if type(value) is str and pattern.required in value and pattern.excluded not in value:
             return
+    elif type(pattern) is AsciiLog:
+        if type(value) is str and value.isascii() and value.startswith(pattern.prefix):
+            if pattern.truncated and len(value) == pattern.limit + 3 and value.endswith("..."):
+                return
+            if not pattern.truncated and 0 < len(value) <= pattern.limit and not value.endswith("..."):
+                return
+    elif type(pattern) is LogPrefix:
+        full = resolve(pattern.full, env)
+        if type(full) is not str:
+            raise Violation(f"{path} expected a full log string")
+        raw = full.encode("utf-8")
+        # A prefix of a valid string can only contain an incomplete
+        # sequence at the very end.
+        expected = (raw[:pattern.limit].decode("utf-8", "ignore") + "..."
+                    if len(raw) > pattern.limit else full)
+        _match(expected, value, env, path)
+        return
     elif type(pattern) is TextIncludes:
         if (type(value) is str and pattern.fragments and
                 all(type(f) is str and f and f in value for f in pattern.fragments)):
