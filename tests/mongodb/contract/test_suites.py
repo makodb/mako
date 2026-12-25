@@ -95,7 +95,7 @@ class SuiteTests(unittest.TestCase):
         auth = contract.auth_retries
         separate[auth.SUITE] = {p.name: p for p in (auth.bootstrap(), *auth.histories())}
         monitor = contract.auth_monitor
-        separate[monitor.SUITE] = {p.name: p for p in monitor.histories()}
+        separate[monitor.SUITE] = {p.name: p for p in contract.monitoring_programs()}
         proxied = contract.lb_programs
         separate[proxied.SUITE] = {p.name: p for p in (proxied.bootstrap(), *proxied.histories())}
         for label, schedules in separate.items():
@@ -125,6 +125,7 @@ class SuiteTests(unittest.TestCase):
                             "router-selection": helpers,
                             "heartbeat-prose": helpers,
                             "timeout-batches": helpers,
+                            "timeout-handshakes": separate[monitor.SUITE],
                             "retry-cmap": helpers,
                             "insert-faults": native,
                             "crud-prose-faults": native,

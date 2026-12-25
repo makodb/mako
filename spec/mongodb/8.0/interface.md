@@ -6204,6 +6204,19 @@ no item or concern errors. Save the wrapper's own timeout flag as
 a separate observation in `timeoutSamples`. No assertion about
 the server's final handling of the interrupted batch follows.
 
+The `timeout-handshakes` selection adds
+[background connections](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/client-side-operations-timeout/tests/README.md#L178-L238)
+and [connection setup during selection](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/client-side-operations-timeout/tests/README.md#L474-L523).
+Every program uses a separate TLS standalone with a disposable
+account. A private control client has no `timeoutMS` setting.
+The background test observes creation and the required close or
+ready event for the same connection before teardown. The application
+tests switch the 10 and 20 ms limits between selection and operation.
+Require the requested control to fire and the insert to report a
+timeout within 15 ms. Preserve timing failures even under load.
+The report limits `handshakeDeadlines` to history names, fixed
+event names, elapsed microseconds, booleans and control counts.
+
 ### Initial DNS discovery
 
 Run `driver-model --offline --suite dns-seeds` and the separate

@@ -794,7 +794,12 @@ def execute(target, plans, deployment, report, adapter):
                 import auth_target
                 index = 1
                 observer = auth_target if plan.profile == replica.AUTH_REPLICA else auth_monitor_target
+                if plan.suite == contract.timeout_auth.SUITE:
+                    import timeout_auth_target
+                    observer = timeout_auth_target
                 observed = observer.observe(deployment.port, deployment.trust, plan)
+                if plan.suite == contract.timeout_auth.SUITE:
+                    report["handshakeDeadlines"].append(observer.measurement(plan, observed))
                 if plan.profile == replica.AUTH_SINGLE:
                     auth_monitor_target.verify(plan, observed)
                 else:
@@ -1324,7 +1329,7 @@ def deployment_groups(plans):
                 yield profile, [plan]
             continue
         if profile == replica.AUTH_SINGLE:
-            allowed = {p.name: p for p in auth_monitor.histories()}
+            allowed = {p.name: p for p in contract.monitoring_programs()}
             if any(p.name not in allowed or not same_pattern(p, allowed[p.name]) for p in group):
                 raise ValueError("invalid authenticated monitoring schedule")
             for p in group:
@@ -1576,7 +1581,8 @@ def empty_counts():
             "failures": [], "sourceReviews": [], "blocked": [], "responseStreams": [],
             "interruptedCommits": [], "publishedExamples": [], "historyTimes": [], "optionalReplies": [],
             "recoveryCounts": [], "awaitData": [], "partitions": [], "compactionAttempts": [],
-            "transactionOutcomes": [], "routerSelections": [], "heartbeatSamples": [], "timeoutSamples": []}
+            "transactionOutcomes": [], "routerSelections": [], "heartbeatSamples": [], "timeoutSamples": [],
+            "handshakeDeadlines": []}
 
 
 def private_replacement(plan):
@@ -1686,7 +1692,7 @@ def evaluate_groups(target, binary, groups, adapter):
         for field in ("passedHistories", "passedSteps", "failures", "sourceReviews", "blocked", "responseStreams",
                       "interruptedCommits", "publishedExamples", "optionalReplies", "recoveryCounts", "awaitData",
                       "partitions", "compactionAttempts", "transactionOutcomes", "routerSelections",
-                      "heartbeatSamples", "timeoutSamples"):
+                      "heartbeatSamples", "timeoutSamples", "handshakeDeadlines"):
             summary[field] += result[field]
         witnesses.update(result["passingWitnesses"])
     summary["passingWitnesses"] = dict(witnesses)
@@ -1798,7 +1804,7 @@ def evaluate(args, checked=None):
             adapter = Adapters(adapter, shell, rust, legacy)
         start = time.monotonic()
         with ExitStack() as guards:
-            if args.suite == auth_monitor.SUITE:
+            if args.suite in (auth_monitor.SUITE, contract.timeout_auth.SUITE):
                 import logging
                 from auth_monitor_target import protect_background_log
                 logger = logging.getLogger("pymongo.client")

@@ -13402,6 +13402,15 @@ Command budgets decreased from 1,995 to 745 ms on insert and
 nested timeout and two confirmed inserts with its own timeout
 flag false. Both delay counters increased by two. No Mako run.
 
+**Authenticated handshake deadlines**
+(`fcf4ec47be10553f`, 19,409 histories, 4,880 rules, 2,394 documents).
+All 3,508 offline tests passed. In the four new private TLS cases the
+background refresh reached readiness. The ten millisecond pool case recorded
+creation without the required close. Both fresh inserts timed out in
+19.500–20.464 ms, beyond the 15 ms ceiling. All controls fired and were
+removed. Preserve the three differences and compare only event names,
+durations and counts without persisting account data. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

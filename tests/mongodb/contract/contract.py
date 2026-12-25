@@ -230,6 +230,7 @@ from mongo80 import plain_validation
 from mongo80 import selection_prose
 from mongo80 import heartbeat_prose
 from mongo80 import timeout_prose
+from mongo80 import timeout_auth
 from mongo80 import handshake_mechanisms
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
 from mongo80 import bulk as bulk_model, bulk_client, bulk_failures, bulk_handles, collection_bulk
@@ -2664,6 +2665,10 @@ def pool_programs(rules, suite="pool-events"):
     return public_programs(rules, suite, programs)
 
 
+def monitoring_programs():
+    return [*auth_monitor.histories(), *timeout_auth.histories()]
+
+
 def helper_programs():
     return [*driver_helpers.histories(), vector_helpers.program(sources.rows("bson_vectors")),
             *handshake_helpers.histories(), *metadata_updates.histories(sources.rows("handshake_updates")),
@@ -3880,7 +3885,7 @@ def _suites():
     controlled = pool_programs(rules, pool_faults.SUITE)
     helpers = public_programs(rules, driver_helpers.SUITE, helper_programs())
     authenticated = [auth_retries.bootstrap(), *public_programs(rules, auth_retries.SUITE, auth_retries.histories())]
-    monitored = public_programs(rules, auth_monitor.SUITE, auth_monitor.histories())
+    monitored = public_programs(rules, auth_monitor.SUITE, monitoring_programs())
     proxied = [lb_programs.bootstrap(), *public_programs(rules, lb_programs.SUITE, lb_programs.histories())]
     native = native_programs(rules, programs)
     prose, prose_faults = crud_prose.validate(sources.rows("crud_prose"), clients, native, rules)
@@ -3947,6 +3952,7 @@ def _suites():
             **transaction_suites,
             auth_retries.SUITE: authenticated,
             auth_monitor.SUITE: monitored,
+            timeout_auth.SUITE: [p for p in monitored if p.suite == timeout_auth.SUITE],
             lb_programs.SUITE: proxied,
             "schema": schema_wire + schema_clients + [schema_restart],
             "text-search": text_wire + text_clients + [text_restart],
