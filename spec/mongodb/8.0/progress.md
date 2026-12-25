@@ -12183,6 +12183,19 @@ histories passed 70/70 steps. The projected collation and existing
 controls passed 200/200 and 2,996/2,996. The offline gate passed
 all 3,205 tests.
 
+**Classifying commands before query analysis**
+(`118a99f9ffedf73c`, 14,652 histories, 4,543 rules, 2,206 documents).
+A pinned libmongocrypt 1.21.3 context passes ping through unchanged,
+rejects killOp at initialization and accepts another ping. A separate
+listener saw no database connection. Count these calls separately
+from public C driver operations, events and MongoDB commands.
+293 conditional cases now have 137 explicit controls. The 48 server
+controls use 39 histories. 34 cases have neither. Keep the original
+provider and query analysis gates.
+All 3,207 offline tests and all focused steps passed on MongoDB
+8.0.38 and libmongoc 2.6.1 (7,645 queryable, 714 key vault and
+70 array collation). No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -2,7 +2,7 @@
 
 from collections import Counter, defaultdict
 
-from mongo80 import apm, legacy_hello, prepared, shard_analysis
+from mongo80 import apm, crypt_commands, legacy_hello, prepared, shard_analysis
 
 from mongo80.terms import CommandList, Contains, IfPresent, InterruptCommit, Number, OneOf, ProcessExit
 import c_headers
@@ -105,6 +105,11 @@ def collect(plans, fields, local):
             for key in step.rules:
                 rules[key][profile] += 1
             if "api" in step.request:
+                if step.request["api"] == crypt_commands.API:
+                    if step.command or step.expect.fields["events"]:
+                        raise ValueError("library context with command evidence")
+                    counts["linkedCalls"] += 1
+                    continue
                 counts["clientCalls"] += 1
                 functions[step.request["api"]]["calls"][profile] += 1
                 for getter in apm.getters(step):
@@ -355,10 +360,10 @@ def markdown(report):
            "See responseStreams in a target report for actual stream request and reply counts.")
     yield ""
     yield from table(["Profile", "Histories", "With recovery", "Public OP_MSG steps", "Prepare steps",
-                      "OP_QUERY handshakes", "Shell calls", "C calls",
+                      "OP_QUERY handshakes", "Shell calls", "C calls", "libmongocrypt contexts",
                       "Callback getters", "Required C events", "Optional C events"],
                      ([key, c["histories"], c["recoveryHistories"], c["wireSteps"], c["transactionPreparations"],
-                       c["legacyHandshakes"], c["shellCalls"], c["clientCalls"], c["callbackCalls"],
+                       c["legacyHandshakes"], c["shellCalls"], c["clientCalls"], c["linkedCalls"], c["callbackCalls"],
                        c["events"], c["optionalEvents"]]
                       for key, c in sorted(data["profiles"].items())))
     yield "### Source questions"

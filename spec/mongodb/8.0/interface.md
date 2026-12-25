@@ -11832,6 +11832,22 @@ operation identifier for `killOp` stays out of live commands.
 The [owned interruption history](mongo80/interrupt.py) checks the
 database restriction with a handle identifying its own blocked write.
 
+The [command classification control](mongo80/crypt_commands.py)
+passes two published command documents directly to the local
+`mongocrypt_ctx_encrypt_init` function used by libmongoc. Start
+and finish with a fresh context for `ping`. Expect the ready
+state, successful finalization, the original command and the done
+state. Between them require the published client error for
+`killOp`, an error state, no finalization and no output. No step
+may produce a command event. The adapter has no database handle
+in this function. It never services requests for external analysis,
+collection information, keys or providers.
+
+Run the control through `--suite queryable`. Count three library
+contexts separately from libmongoc methods and database commands.
+Keep the original automatic encryption and AWS case gated. This
+control covers local command classification only.
+
 #### Plain commands on encrypted fields
 
 Use a separate client without query analysis or decryption to

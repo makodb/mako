@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `2d576c3a783e6946`. Regenerate with `coverage --matrix`.
+Snapshot `118a99f9ffedf73c`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -73,50 +73,50 @@ The manual cites a missing `.txt` fragment for `abortMoveCollection`, `abortUnsh
 
 Standalone uses defaults. Configured uses explicit startup settings. Sampled-queries collects statistics on a private standalone with full sampling. Search-peer validates MongoDB with a loopback service returning scripted index receipts and hits. It provides no evidence for real index construction or ranking. Log-rename and log-reopen observe distinct private file destinations. TLS-files checks private loopback certificate replacement with no users or data. Certificate-users checks a local X.509 identity and read-only grants. Private-shutdown owns one process and its storage directory. Historical-series disables the TTL worker only for the published historical driver inputs. No-scripting disables server-side JavaScript. Replica uses one voting member. Voters uses three private data-bearing processes and needs persistent storage. The optional member-discovery history adds an arbiter to its own group. Await-commit uses five data members with one electable primary. Initial-sync uses two established members and one new nonvoting member. Preset-router enables test commands only on the private config shard and its router. Session-store shortens the logical session refresh period. Sampling uses a private replica with shorter sample refresh, write and retention intervals. Router adds a query router and one config shard. Two-shards uses a separate replica set and process for a second shard. Two-routers provides two routing addresses on a single config shard. Two-shard-routers combines two routing addresses and two voting shards. Shard-candidate restarts a private replica set in shard mode before admission. Secure requires TLS and access control. Recovery histories require persistent storage and are included in the totals. Shell calls exercise a published collection method. They receive no raw command, option or C event credit. The 8.0 OP_QUERY handshake exception is counted separately from OP_MSG operations. The private prepareTransaction fixture receives no public command credit. OP_MSG steps and C events count logical refreshes even when a server pushes a batch. See responseStreams in a target report for actual stream request and reply counts.
 
-| Profile | Histories | With recovery | Public OP_MSG steps | Prepare steps | OP_QUERY handshakes | Shell calls | C calls | Callback getters | Required C events | Optional C events |
-|---|---|---|---|---|---|---|---|---|---|---|
-| balanced-routers | 17 | 0 | 21 | 0 | 0 | 0 | 355 | 1028 | 55 | 0 |
-| certificate-users | 30 | 0 | 150 | 0 | 0 | 0 | 114 | 0 | 77 | 0 |
-| columnstore-enabled | 1 | 0 | 12 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| compress-disabled | 48 | 0 | 112 | 0 | 0 | 0 | 496 | 0 | 96 | 0 |
-| compress-snappy | 48 | 0 | 112 | 0 | 0 | 0 | 496 | 0 | 96 | 0 |
-| compress-snappy-zlib | 48 | 0 | 112 | 0 | 0 | 0 | 496 | 0 | 96 | 0 |
-| compress-snappy-zstd | 48 | 0 | 112 | 0 | 0 | 0 | 496 | 0 | 96 | 0 |
-| compress-zlib | 48 | 0 | 112 | 0 | 0 | 0 | 496 | 0 | 96 | 0 |
-| compress-zstd | 48 | 0 | 112 | 0 | 0 | 0 | 496 | 0 | 96 | 0 |
-| compress-zstd-zlib | 48 | 0 | 112 | 0 | 0 | 0 | 496 | 0 | 96 | 0 |
-| compute | 23 | 0 | 36 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| configured | 2 | 1 | 30 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| depth-hundred | 8 | 0 | 38 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| depth-minimum | 4 | 0 | 12 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| historical-series | 1 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 6 | 0 |
-| key-vault-replica | 38 | 0 | 4 | 0 | 0 | 0 | 462 | 0 | 139 | 0 |
-| key-vault-write-concern | 6 | 0 | 4 | 0 | 0 | 0 | 84 | 0 | 36 | 0 |
-| log-rename | 9 | 0 | 36 | 0 | 0 | 0 | 1 | 0 | 1 | 0 |
-| log-reopen | 8 | 0 | 37 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| no-scripting | 7 | 0 | 19 | 0 | 0 | 0 | 6 | 0 | 6 | 0 |
-| oidc-local-peer | 9 | 0 | 0 | 0 | 0 | 0 | 80 | 60 | 9 | 0 |
-| preset-router | 2 | 0 | 50 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| private-shutdown | 7 | 1 | 22 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| queryable-encryption | 275 | 0 | 4 | 0 | 0 | 0 | 6542 | 214 | 2288 | 0 |
-| rank-fusion | 67 | 0 | 183 | 0 | 0 | 0 | 146 | 0 | 150 | 0 |
-| replica | 1884 | 8 | 9359 | 0 | 0 | 9 | 6804 | 765 | 4879 | 20 |
-| replicated-record-ids | 2 | 0 | 27 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| router | 504 | 0 | 5932 | 22 | 0 | 0 | 1075 | 24 | 653 | 0 |
-| sampled-queries | 10 | 0 | 96 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| sampling | 3 | 0 | 35 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| search-peer | 43 | 0 | 208 | 0 | 0 | 0 | 119 | 0 | 119 | 0 |
-| secure | 45 | 0 | 99 | 0 | 0 | 0 | 293 | 0 | 233 | 0 |
-| secure-replica | 49 | 0 | 10 | 0 | 0 | 0 | 1553 | 0 | 1172 | 0 |
-| secure-router | 4 | 0 | 10 | 0 | 0 | 0 | 130 | 0 | 126 | 0 |
-| session-store | 16 | 1 | 122 | 0 | 0 | 0 | 36 | 0 | 16 | 0 |
-| shard-candidate | 10 | 0 | 160 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| standalone | 9416 | 29 | 30956 | 0 | 6 | 1 | 29459 | 3230 | 24127 | 0 |
-| tls-files | 6 | 0 | 39 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| two-routers | 77 | 0 | 90 | 0 | 0 | 0 | 925 | 86 | 395 | 0 |
-| two-shard-routers | 9 | 0 | 105 | 0 | 0 | 0 | 228 | 0 | 102 | 0 |
-| two-shards | 389 | 47 | 12166 | 0 | 0 | 0 | 1375 | 0 | 1000 | 0 |
-| voters | 45 | 2 | 1074 | 7 | 0 | 0 | 134 | 158 | 37 | 0 |
+| Profile | Histories | With recovery | Public OP_MSG steps | Prepare steps | OP_QUERY handshakes | Shell calls | C calls | libmongocrypt contexts | Callback getters | Required C events | Optional C events |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| balanced-routers | 17 | 0 | 21 | 0 | 0 | 0 | 355 | 0 | 1028 | 55 | 0 |
+| certificate-users | 30 | 0 | 150 | 0 | 0 | 0 | 114 | 0 | 0 | 77 | 0 |
+| columnstore-enabled | 1 | 0 | 12 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| compress-disabled | 48 | 0 | 112 | 0 | 0 | 0 | 496 | 0 | 0 | 96 | 0 |
+| compress-snappy | 48 | 0 | 112 | 0 | 0 | 0 | 496 | 0 | 0 | 96 | 0 |
+| compress-snappy-zlib | 48 | 0 | 112 | 0 | 0 | 0 | 496 | 0 | 0 | 96 | 0 |
+| compress-snappy-zstd | 48 | 0 | 112 | 0 | 0 | 0 | 496 | 0 | 0 | 96 | 0 |
+| compress-zlib | 48 | 0 | 112 | 0 | 0 | 0 | 496 | 0 | 0 | 96 | 0 |
+| compress-zstd | 48 | 0 | 112 | 0 | 0 | 0 | 496 | 0 | 0 | 96 | 0 |
+| compress-zstd-zlib | 48 | 0 | 112 | 0 | 0 | 0 | 496 | 0 | 0 | 96 | 0 |
+| compute | 23 | 0 | 36 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| configured | 2 | 1 | 30 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| depth-hundred | 8 | 0 | 38 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| depth-minimum | 4 | 0 | 12 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| historical-series | 1 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 6 | 0 |
+| key-vault-replica | 38 | 0 | 4 | 0 | 0 | 0 | 462 | 0 | 0 | 139 | 0 |
+| key-vault-write-concern | 6 | 0 | 4 | 0 | 0 | 0 | 84 | 0 | 0 | 36 | 0 |
+| log-rename | 9 | 0 | 36 | 0 | 0 | 0 | 1 | 0 | 0 | 1 | 0 |
+| log-reopen | 8 | 0 | 37 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| no-scripting | 7 | 0 | 19 | 0 | 0 | 0 | 6 | 0 | 0 | 6 | 0 |
+| oidc-local-peer | 9 | 0 | 0 | 0 | 0 | 0 | 80 | 0 | 60 | 9 | 0 |
+| preset-router | 2 | 0 | 50 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| private-shutdown | 7 | 1 | 22 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| queryable-encryption | 276 | 0 | 4 | 0 | 0 | 0 | 6542 | 3 | 214 | 2288 | 0 |
+| rank-fusion | 67 | 0 | 183 | 0 | 0 | 0 | 146 | 0 | 0 | 150 | 0 |
+| replica | 1884 | 8 | 9359 | 0 | 0 | 9 | 6804 | 0 | 765 | 4879 | 20 |
+| replicated-record-ids | 2 | 0 | 27 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| router | 504 | 0 | 5932 | 22 | 0 | 0 | 1075 | 0 | 24 | 653 | 0 |
+| sampled-queries | 10 | 0 | 96 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| sampling | 3 | 0 | 35 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| search-peer | 43 | 0 | 208 | 0 | 0 | 0 | 119 | 0 | 0 | 119 | 0 |
+| secure | 45 | 0 | 99 | 0 | 0 | 0 | 293 | 0 | 0 | 233 | 0 |
+| secure-replica | 49 | 0 | 10 | 0 | 0 | 0 | 1553 | 0 | 0 | 1172 | 0 |
+| secure-router | 4 | 0 | 10 | 0 | 0 | 0 | 130 | 0 | 0 | 126 | 0 |
+| session-store | 16 | 1 | 122 | 0 | 0 | 0 | 36 | 0 | 0 | 16 | 0 |
+| shard-candidate | 10 | 0 | 160 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| standalone | 9416 | 29 | 30956 | 0 | 6 | 1 | 29459 | 0 | 3230 | 24127 | 0 |
+| tls-files | 6 | 0 | 39 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| two-routers | 77 | 0 | 90 | 0 | 0 | 0 | 925 | 0 | 86 | 395 | 0 |
+| two-shard-routers | 9 | 0 | 105 | 0 | 0 | 0 | 228 | 0 | 0 | 102 | 0 |
+| two-shards | 389 | 47 | 12166 | 0 | 0 | 0 | 1375 | 0 | 0 | 1000 | 0 |
+| voters | 45 | 2 | 1074 | 7 | 0 | 0 | 134 | 0 | 158 | 37 | 0 |
 
 ### Source questions
 
@@ -791,7 +791,7 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 | versioned_api | 145 | 145 | 0 | 0 | 0 | 0 |
 | Total | 8705 | 6303 | 0 | 0 | 2400 | 2 |
 
-The [conditional contracts](inventory/conditional.jsonl) cover the remaining 375 conditional cases and 1,616 gated assertion sites. 292 cases link to 136 distinct local histories for separate checks. 39 server controls cover 61 operations in 48 other cases. The original prerequisites stay in effect. A successful control leaves the published case gated.
+The [conditional contracts](inventory/conditional.jsonl) cover the remaining 375 conditional cases and 1,616 gated assertion sites. 293 cases link to 137 distinct local histories for separate checks. 39 server controls cover 61 operations in 48 other cases. The original prerequisites stay in effect. A successful control leaves the published case gated.
 
 ## C driver entry points
 

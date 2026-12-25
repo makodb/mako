@@ -2,7 +2,7 @@
 
 from collections import Counter, defaultdict
 
-from mongo80 import apm, fields, legacy_hello, prepared, shard_analysis, syntax
+from mongo80 import apm, crypt_commands, fields, legacy_hello, prepared, shard_analysis, syntax
 from mongo80.terms import IfPresent
 import c_headers
 import declaration_coverage as declarations
@@ -69,6 +69,11 @@ class Sites:
         expected, confirmed = defaultdict(set), defaultdict(set)
         for step, verified, _ in self.entries():
             if "api" in step.request:
+                if step.request["api"] == crypt_commands.API:
+                    expected["linked"].add(crypt_commands.API)
+                    if verified:
+                        confirmed["linked"].add(crypt_commands.API)
+                    continue
                 expected["deployment"].add(step.request["api"])
                 expected["callbacks"].update(apm.getters(step))
                 if verified:
@@ -97,7 +102,8 @@ class Sites:
                 "callbackGetters": group(expected["callbacks"], confirmed["callbacks"]),
                 "localOnly": group((expected["local"] & installed) - deployed, confirmed["local"]),
                 "callable": group(installed, passed | confirmed["local"]),
-                "libbsonTime": group(bson, confirmed["local"])}
+                "libbsonTime": group(bson, confirmed["local"]),
+                "libmongocrypt": group(expected["linked"], confirmed["linked"])}
 
     def outcomes(self):
         """Compile per-command evidence before joining individual fields."""

@@ -2,6 +2,7 @@
  * Key operations use local providers or an always-refused loopback fixture.
  * Nonlocal sample documents can only be constructed and destroyed. */
 #include "driver.h"
+#include <mongocrypt.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -404,6 +405,56 @@ static void pool_operation(mongoc_client_t *client, void *monitor, const bson_t 
     if (!ok) BSON_APPEND_INT32(out, "error", (int32_t)error.code);
 }
 
+/* No client handle and no state-machine loop. Never dispatch the input,
+ * obtain collection metadata, issue a key request or connect to an analyzer. */
+static void classify_command(const bson_t *req, bson_t *out) {
+    bson_t command, result, error;
+    uint8_t key[96] = {0};
+    mongocrypt_t *crypt = mongocrypt_new();
+    mongocrypt_binary_t *local = mongocrypt_binary_new_from_data(key, sizeof key);
+    mongocrypt_binary_t *input, *output;
+    mongocrypt_ctx_t *ctx;
+    mongocrypt_status_t *status;
+    bool ok;
+
+    subdoc(req, "contextInput", &command);
+    if (strcmp(text(req, "database"), "default") || !crypt || !local ||
+        !mongocrypt_setopt_kms_provider_local(crypt, local) || !mongocrypt_init(crypt)) exit(2);
+    BSON_APPEND_BOOL(out, "shared", mongocrypt_crypt_shared_lib_version(crypt) != 0);
+    input = mongocrypt_binary_new_from_data((uint8_t *)bson_get_data(&command), command.len);
+    ctx = mongocrypt_ctx_new(crypt);
+    if (!input || !ctx) exit(2);
+    ok = mongocrypt_ctx_encrypt_init(ctx, text(req, "database"), -1, input);
+    BSON_APPEND_BOOL(out, "success", ok);
+    BSON_APPEND_INT32(out, "state", mongocrypt_ctx_state(ctx));
+    if (!ok) {
+        status = mongocrypt_status_new();
+        if (!status || mongocrypt_ctx_status(ctx, status)) exit(2);
+        BSON_APPEND_DOCUMENT_BEGIN(out, "error", &error);
+        BSON_APPEND_INT32(&error, "type", mongocrypt_status_type(status));
+        BSON_APPEND_UTF8(&error, "message", mongocrypt_status_message(status, NULL));
+        bson_append_document_end(out, &error);
+        mongocrypt_status_destroy(status);
+    } else if (mongocrypt_ctx_state(ctx) == MONGOCRYPT_CTX_READY) {
+        output = mongocrypt_binary_new();
+        if (!output) exit(2);
+        ok = mongocrypt_ctx_finalize(ctx, output);
+        BSON_APPEND_BOOL(out, "finalized", ok);
+        BSON_APPEND_INT32(out, "terminal", mongocrypt_ctx_state(ctx));
+        if (ok) {
+            if (!bson_init_static(&result, mongocrypt_binary_data(output), mongocrypt_binary_len(output))) exit(2);
+            BSON_APPEND_DOCUMENT(out, "output", &result);
+            bson_destroy(&result);
+        }
+        mongocrypt_binary_destroy(output);
+    }
+    mongocrypt_ctx_destroy(ctx);
+    mongocrypt_binary_destroy(input);
+    mongocrypt_binary_destroy(local);
+    mongocrypt_destroy(crypt);
+    bson_destroy(&command);
+}
+
 static void invoke_queryable(mongoc_client_t *client, mongoc_client_t *vault, const bson_t *req, bson_t *out) {
     const char *api = text(req, "api");
     bson_error_t error = {0};
@@ -672,6 +723,11 @@ static bool create_encrypted(mongoc_client_t *client, const bson_t *req, bson_t 
 }
 
 void invoke_vault(mongoc_client_t *client, mongoc_client_t *vault, void *monitor, const bson_t *req, bson_t *out) {
+    if (!strcmp(text(req, "api"), "mongocrypt_ctx_encrypt_init")) {
+        if (bson_has_field(req, "command") || !bson_has_field(req, "queryable") || !vault_closed()) exit(2);
+        classify_command(req, out);
+        return;
+    }
     if (connection.constructor_only) {
         const char *action = text(req, "api");
         if (strcmp(action, "mongoc_client_encryption_new") &&

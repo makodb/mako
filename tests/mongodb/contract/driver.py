@@ -53,9 +53,13 @@ def compile_adapter(directory, offline, *, encryption=False):
     build.build(offline)
     env = build.env()
 
+    packages = [build_driver.PKG]
+    if encryption:
+        packages.append("libmongocrypt")
+
     def flags(option):
         return shlex.split(subprocess.check_output(
-            ["pkg-config", option, build_driver.PKG], env=env, text=True))
+            ["pkg-config", option, *packages], env=env, text=True))
 
     cflags = ["-std=c11", "-D_POSIX_C_SOURCE=200809L", "-Wall", "-Wextra", "-Werror",
               "-pthread", *flags("--cflags")]

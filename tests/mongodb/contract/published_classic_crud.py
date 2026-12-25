@@ -229,6 +229,13 @@ def cases(inputs, root=None):
             history = local.label(case) if local.supported(case) else None
             model = {**metadata, "tests": tests}
             item = base.entry(model, case.index, "classic_crud", requirements, history, "classicCRUD")
+            if file == m.COMMAND and case.index == 1:
+                from mongo80 import crypt_commands
+                probe = crypt_commands.history()
+                command = item["operations"][0]
+                base.qe.v.exact(command["arguments"]["command"], probe.steps[1].request["contextInput"])
+                base.qe.v.exact(command["expectError"]["errorContains"], crypt_commands.ERROR)
+                item.update(explicitHistory=probe.name, explicitCheck="commandClassification")
             if history is None and file != m.COMMAND:
                 label = "qe-control-" + case.label
                 if case.file == m.UPDATE and case.index == 5:

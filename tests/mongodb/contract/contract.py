@@ -128,7 +128,7 @@ from mongo80 import catalog_storage, declared_storage
 from mongo80 import encrypted_crud
 from mongo80 import encrypted_catalog
 from mongo80 import auth_monitor, auth_retries, balanced, balanced_logs, key_vault, lb_programs, primary_catchup
-from mongo80 import oidc, queryable
+from mongo80 import crypt_commands, oidc, queryable
 from mongo80 import record_replication
 from mongo80 import await_commit, initial_sync, member_discovery, replica_options
 from mongo80 import forced_stepdown, partition_source, reshard_recovery, retry_timeouts, sync_chaining
@@ -2086,7 +2086,11 @@ def validate(plans, rules, layer="wire"):
                     raise ValueError(f"{plan.name} inconsistent acknowledgment flags")
                 if silent and (step.review or step.request.get("writeConcern", {}).get("w") != 0):
                     raise ValueError(f"{plan.name} invalid silent request")
-            if layer == "client" and step.request["api"] not in exports:
+            if layer == "client" and step.request["api"] == crypt_commands.API:
+                # The full program was checked against its registered inputs above.
+                if not qe or not same_pattern(plan, crypt_commands.history()):
+                    raise ValueError("unregistered library context")
+            elif layer == "client" and step.request["api"] not in exports:
                 raise ValueError(f"unknown C entry point {step.request['api']}")
             if layer == "client":
                 drops = driver_events(plan, step, seen_commands, drops)
@@ -3896,7 +3900,8 @@ def coverage(details=False, command=None):
                     and step.command != prepared.SETUP
                     and type(step) not in (shard_analysis.Analyze, legacy_hello.Greeting))
     getters = {name for step in steps if "api" in step.request for name in apm.getters(step)}
-    apis = sorted({step.request["api"] for step in steps if "api" in step.request} | getters)
+    called = {step.request["api"] for step in steps if "api" in step.request}
+    apis = sorted((called - {crypt_commands.API}) | getters)
     ids = Counter(key for step in steps for key in step.rules)
     reviews = Counter(step.review.rule for step in steps if getattr(step, "review", None))
     registry = rulebook()
@@ -3931,6 +3936,7 @@ def coverage(details=False, command=None):
                             "transactionPreparations": sum(s.command == prepared.SETUP for s in steps),
                             "ruleCount": len(ids), "partialCommands": sorted(usage),
                             "partialClientCalls": apis,
+                            "linkedEncryptionCalls": sorted(called & {crypt_commands.API}),
                             "callbackGetters": sorted(getters),
                             "withoutHistory": len(commands) - len(usage)}}
     if details:

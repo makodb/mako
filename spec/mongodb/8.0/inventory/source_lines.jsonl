@@ -79,6 +79,7 @@
 {"source": "libmongocrypt/src/mongocrypt-kms-ctx-private.h", "lines": 167}
 {"source": "libmongocrypt/src/mongocrypt-kms-ctx.c", "lines": 2038}
 {"source": "libmongocrypt/src/mongocrypt-opts.c", "lines": 1002}
+{"source": "libmongocrypt/src/mongocrypt.h", "lines": 1613}
 {"source": "libmongocrypt/test/test-mongocrypt-ctx-encrypt.c", "lines": 7020}
 {"source": "manual/changeStreams.txt", "lines": 1553}
 {"source": "manual/code-examples/tested", "lines": 1}

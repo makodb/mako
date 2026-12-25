@@ -24,7 +24,8 @@ MONGOC = "src/libmongoc/src/mongoc"
 CACHE = Path(os.environ.get("CARGO_TARGET_DIR", "/mako-target")) / "mongodb-spec"
 VALIDATION = "ietf/draft-fge-json-schema-validation-00.txt"
 FAIL_COMMAND = "wiki/The-failCommand-fail-point.md"
-CRYPT_SOURCES = ("libmongocrypt/src/mongocrypt-ctx-datakey.c",
+CRYPT_SOURCES = ("libmongocrypt/src/mongocrypt.h",
+                 "libmongocrypt/src/mongocrypt-ctx-datakey.c",
                  "libmongocrypt/src/mongocrypt-ctx-decrypt.c",
                  "libmongocrypt/src/mongocrypt-ctx-encrypt.c",
                  "libmongocrypt/src/mongocrypt-ctx.c",
