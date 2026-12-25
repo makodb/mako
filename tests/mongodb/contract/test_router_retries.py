@@ -15,14 +15,30 @@ class RetryRouters(unittest.TestCase):
         for plan in plans:
             self.assertEqual(run.selected("retry-routers", plan.name), [server_routers.bootstrap(), plan])
             uri = driver.connection_string((23141, 23142), plan, None)
-            self.assertIn("retryWrites=true", uri)
+            reads = plan.suite == model.READS
+            self.assertIn("retryWrites=" + str(not reads).lower(), uri)
+            self.assertIn("retryReads=" + str(reads).lower(), uri)
             self.assertIn("directConnection=false", uri)
             self.assertEqual("127.0.0.1:23142" in uri, not model.one_seed(plan))
-            for altered in (replace(plan, retry_writes=False), replace(plan, steps=plan.steps[:-1])):
+            for altered in (replace(plan, retry_writes=reads), replace(plan, steps=plan.steps[:-1])):
                 with self.assertRaisesRegex(ValueError, "unreviewed server fault"):
                     driver.connection_string((23141, 23142), altered, None)
             with self.assertRaisesRegex(ValueError, "distinct private router"):
                 driver.connection_string((23141, 23141), plan, None)
+
+    def test_read_callbacks_and_identical_unnumbered_commands(self):
+        for single in (True, False):
+            plan = model.read(single)
+            step, = (s for s in plan.steps if s.request.get("observeAttemptPorts"))
+            self.assertEqual(step.command, "find")
+            events = step.expect.fields["events"]
+            self.assertEqual(len(events), 2)
+            self.assertEqual(step.expect.fields["success"], single)
+            for e in events:
+                self.assertIn("txnNumber", e["command"].absent)
+            for s in plan.steps:
+                if s.command == "configureFailPoint" and s.request["command"]["mode"] != "off":
+                    self.assertEqual(s.request["command"]["data"], {"failCommands": ["find"], "errorCode": 6})
 
     def test_both_disable_replies_are_required_to_reuse_the_deployment(self):
         plan = model.history(False)

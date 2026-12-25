@@ -12758,6 +12758,15 @@ Check cleanup separately on each router. All 3,328 offline tests,
 steps passed. Endpoint observations alone cannot prove why the
 driver chose the alternate router. No Mako run.
 
+**Retryable reads through one or two routers**
+(`9a5896abdc9512fd`, 16,488 histories, 4,707 rules, 2,210 documents).
+Pin the retryable read prose plan. Require paired find failure events
+on different mongos ports for two seeds. For one seed, require a
+successful retry on the same port and the seeded document in the
+first batch and C cursor. No read attempt may have a transaction
+number. All 3,329 offline tests, 63 retry steps, 1,039 router fault
+steps and 50 stream router recovery steps passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

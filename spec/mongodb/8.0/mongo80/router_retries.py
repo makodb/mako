@@ -1,12 +1,16 @@
-"""Retryable write prose 4 and 5 on an isolated pair of real routers."""
+"""Retryable read prose 2 and write prose 4 and 5 on an isolated pair of real routers."""
 
 from dataclasses import replace
 
 from . import bulk_client, retry_writes, server_faults, server_routers, stable_client
 from .client import Call, Client
-from .terms import Bind, Contains, DifferentFrom, Kind, Labels, Metric, Number, OneOf, Ref, ok
+from .terms import Bind, Contains, DifferentFrom, Kind, Labels, Long, Metric, Number, OneOf, Ref, ok
 
 SUITE = "retryable-writes/prose/mongos"
+READS = "retryable-reads/prose/mongos"
+READ_OTHER = "client.fault_read_router_other"
+READ_SAME = "client.fault_read_router_same"
+DOC = {"_id": 1, "x": 1}
 ACTOR = "client.fault_retry_router_actor"
 CONTROL = "client.fault_retry_router_control"
 SAME = "client.fault_retry_router_same"
@@ -42,10 +46,13 @@ def attempts(command, order, *, single=False, close=False):
         callbacks.append({**base, "phase": "started", "requestId": Bind(request, Kind.INT64)})
         event = {**base, "requestId": Ref(request)}
         if single and i == 1:
-            event.update(phase="succeeded", reply=ok(n=Number(1, True)))
+            reply = (ok(cursor=Contains({"firstBatch": [DOC], "id": Long(0)}))
+                     if command == "find" else ok(n=Number(1, True)))
+            event.update(phase="succeeded", reply=reply)
         else:
-            error = {} if close else {"ok": Number(0), "code": 6, "errmsg": Kind.NONEMPTY,
-                                       "errorLabels": Labels((LABEL,))}
+            error = {} if close else {"ok": Number(0), "code": 6, "errmsg": Kind.NONEMPTY}
+            if not close and command != "find":
+                error["errorLabels"] = Labels((LABEL,))
             event.update(phase="failed", streamSocket=close, failure=Contains(error))
         callbacks.append(event)
     return callbacks
@@ -58,7 +65,7 @@ def callbacks(command, single, close=False):
 
 
 def application(c, single, bulk, close):
-    doc = {"_id": 1, "x": 1}
+    doc = dict(DOC)
     if bulk:
         ns = "contract." + c.collection
         models = [{"insertOne": {"namespace": ns, "document": doc}}]
@@ -93,8 +100,18 @@ def history(single, *, bulk=False, close=False):
     suffix = ("same" if close else "labelled") if single else ("bulk" if bulk else "other")
     c = Client("retry_router_" + suffix)
     call = application(c, single, bulk, close)
+    controlled(c, call, single, close)
+    c.find({}, sort={"_id": 1})
+    plan, = stable_client.ordinary([c.finish()])
+    return server_faults.Native("native-" + plan.name, plan.steps, server_routers.PROFILE, True, False,
+                                SUITE, 5 if single else 4, int(bulk or close), "client")
+
+
+def controlled(c, call, single, close):
     slots = (1,) if single else (1, 2)
-    data = {"failCommands": [call.command], "errorCode": 6, "errorLabels": [LABEL]}
+    data = {"failCommands": [call.command], "errorCode": 6}
+    if call.command != "find":
+        data["errorLabels"] = [LABEL]
     if close:
         data["closeConnection"] = True
     point = {"configureFailPoint": "failCommand", "mode": {"times": 1}, "data": data}
@@ -102,10 +119,28 @@ def history(single, *, bulk=False, close=False):
     c.calls.extend(control(i, point) for i in slots)
     c.calls.append(call)
     c.calls.extend(control(i, None) for i in slots)
-    c.find({}, sort={"_id": 1})
+
+
+def read(single):
+    c = Client("retry_find_router_" + ("same" if single else "other"))
+    c.insert([dict(DOC)])
+    c.find({})
+    call = c.calls.pop()
+    start, = call.expect.fields["events"]
+    events = [retry_writes.attempt(start, again, numbered=False) for again in (False, True)]
+    fields = {"events": events, "success": single, "attemptEvents": callbacks("find", single),
+              "rows": call.expect.fields["rows"] if single else []}
+    if not single:
+        fields.update(error=Contains({"domain": "server", "code": 6, "message": Kind.NONEMPTY}),
+                      errorReply=Contains({"ok": Number(0), "code": 6, "errmsg": Kind.NONEMPTY}))
+    observed = replace(call, rules=(READ_SAME if single else READ_OTHER, "client.monitor"),
+                       request={**call.request, **OBSERVE},
+                       expect=Contains(fields, ("error", "errorReply") if single else ()))
+    controlled(c, observed, single, False)
+    c.find({})
     plan, = stable_client.ordinary([c.finish()])
-    return server_faults.Native("native-" + plan.name, plan.steps, server_routers.PROFILE, True, False,
-                                SUITE, 5 if single else 4, int(bulk or close), "client")
+    return server_faults.Native("native-" + plan.name, plan.steps, server_routers.PROFILE, False, True,
+                                READS, 2, 2 if single else 1, "client")
 
 
 def histories():
@@ -113,11 +148,13 @@ def histories():
     yield history(False, bulk=True)
     yield history(True, close=True)
     yield history(True)
+    yield read(False)
+    yield read(True)
 
 
 def selected(plan):
-    return type(plan) is server_faults.Native and plan.suite == SUITE
+    return type(plan) is server_faults.Native and plan.suite in (SUITE, READS)
 
 
 def one_seed(plan):
-    return selected(plan) and plan.index == 5
+    return selected(plan) and (plan.index == 5 or (plan.suite == READS and plan.position == 2))
