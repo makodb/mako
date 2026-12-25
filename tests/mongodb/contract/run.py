@@ -80,7 +80,7 @@ def selected(suite, case):
         if (any(p.profile == model.PROFILE for p in plans)
                 and (suite in (model.SUITE, server_discovery.SUITE, pool_faults.SUITE, driver_helpers.SUITE,
                                "retry-cmap", "transaction-pool", contract.selection_prose.SUITE,
-                               contract.heartbeat_prose.SUITE)
+                               contract.heartbeat_prose.SUITE, contract.timeout_transactions.SUITE)
                      or any(type(p) is server_faults.Native for p in plans))
                 and not any(p.name == model.INIT for p in plans)):
             plans = [model.bootstrap(), *plans]
@@ -770,9 +770,20 @@ def execute(target, plans, deployment, report, adapter):
                 port = deployment.router_ports if plan.profile == server_routers.PROFILE else deployment.port
                 tools = adapter if isinstance(adapter, Adapters) else Adapters(adapter)
                 actual = helper_target.observe(port, plan, tools.rust, tools.legacy)
+                if plan.suite == contract.timeout_transactions.SUITE:
+                    report["transactionDeadlines"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.timeout_prose.SELECTION:
                     report["selectionDeadlines"].append({"history": plan.name, "sample": actual})
-                check(step.expect, actual, env, "helper")
+                if type(step) is ComparedCall:
+                    report["sourceReviews"].append({"history": plan.name, "step": index, "rule": step.review.rule,
+                                                    "matched": wire.comparison(step.review, actual)})
+                try:
+                    check(step.expect, actual, env, "helper")
+                except Violation as error:
+                    if type(step) is not ComparedCall:
+                        raise
+                    record_failure(target, failures, plan, index, step, error, terminal=True)
+                    continue
                 if plan.suite == contract.selection_prose.SUITE:
                     import selection_target
                     report["routerSelections"].append(selection_target.measurement(plan, actual))
@@ -1584,7 +1595,7 @@ def empty_counts():
             "interruptedCommits": [], "publishedExamples": [], "historyTimes": [], "optionalReplies": [],
             "recoveryCounts": [], "awaitData": [], "partitions": [], "compactionAttempts": [],
             "transactionOutcomes": [], "routerSelections": [], "heartbeatSamples": [], "timeoutSamples": [],
-            "handshakeDeadlines": [], "selectionDeadlines": []}
+            "handshakeDeadlines": [], "selectionDeadlines": [], "transactionDeadlines": []}
 
 
 def private_replacement(plan):
@@ -1694,7 +1705,8 @@ def evaluate_groups(target, binary, groups, adapter):
         for field in ("passedHistories", "passedSteps", "failures", "sourceReviews", "blocked", "responseStreams",
                       "interruptedCommits", "publishedExamples", "optionalReplies", "recoveryCounts", "awaitData",
                       "partitions", "compactionAttempts", "transactionOutcomes", "routerSelections",
-                      "heartbeatSamples", "timeoutSamples", "handshakeDeadlines", "selectionDeadlines"):
+                      "heartbeatSamples", "timeoutSamples", "handshakeDeadlines", "selectionDeadlines",
+                      "transactionDeadlines"):
             summary[field] += result[field]
         witnesses.update(result["passingWitnesses"])
     summary["passingWitnesses"] = dict(witnesses)

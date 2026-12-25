@@ -13428,6 +13428,16 @@ additional DNS deployment runs passed. Private C passed 3,233 of
 3,294 programs. Two differences occurred before DNS resolution.
 Regenerated all seven indexes against the frozen audit. No Mako run.
 
+**Session deadlines and abort suppression**
+(`53996838170f65f2`, 19,419 histories, 4,884 rules, 2,394 documents).
+All 3,515 offline tests passed. The two topologies passed 144 of
+150 steps including their independent setup. Four endSession
+calls returned normally after a delayed abort failed. This matched
+the separate transactions prediction in every case and missed
+the published timeout prediction. Both callback transactions retried
+the insert and succeeded. The Python session has no independent
+defaultTimeoutMS setter. Keep that variant open. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

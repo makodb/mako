@@ -23,6 +23,7 @@ import rule_evidence
 import selection_target
 import heartbeat_target
 import timeout_target
+import timeout_transaction_target
 import timeout_auth_target
 import run
 import sources
@@ -404,6 +405,8 @@ def server_summary(plans, report, registry, sites=None, credits=None):
             "timeoutSamples": timeout_target.summarize(report.get("timeoutSamples", []), observed),
             "handshakeDeadlines": timeout_auth_target.summarize(report.get("handshakeDeadlines", []), tasks, observed),
             "selectionDeadlines": timeout_target.selection_summary(report.get("selectionDeadlines", []), tasks, observed),
+            "transactionDeadlines": timeout_transaction_target.summarize(
+                report.get("transactionDeadlines", []), tasks, observed, report.get("publishedChecks", [])),
             "awaitData": await_window(report.get("awaitData", []), observed),
             "partitions": partition_window(report.get("partitions", []), observed),
             "compactionAttempts": compaction_attempts(report.get("compactionAttempts", []), observed),

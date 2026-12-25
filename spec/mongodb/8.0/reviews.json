@@ -395,6 +395,13 @@
       ],
       "reason": "The public agent identification table requires the first populated match. The C release serializes only provider and container fields. Evaluate both expectations on the initial handshake."
     },
+    "client.timeout_end_suppress": {
+      "kind": "interpretation",
+      "related": [
+        "client.timeout_end_session"
+      ],
+      "reason": "The CSOT endSession test expects a public timeout. The transactions spec requires drivers to ignore errors from the implicit abort when ending a session. Check both predictions against one delayed abort without crediting a normal return as a timeout."
+    },
     "date.week_invalid": {
       "kind": "interpretation",
       "related": [

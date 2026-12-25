@@ -102,6 +102,7 @@ def command_line():
                                           "router-selection",
                                           "heartbeat-prose",
                                           "timeout-batches",
+                                          "timeout-transactions",
                                           "timeout-selection",
                                           "timeout-handshakes",
                                           "retry-routers", "retry-sequences", "retry-members", "retry-pool", "retry-cmap",

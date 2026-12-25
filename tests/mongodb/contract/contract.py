@@ -230,6 +230,7 @@ from mongo80 import plain_validation
 from mongo80 import selection_prose
 from mongo80 import heartbeat_prose
 from mongo80 import timeout_prose
+from mongo80 import timeout_transactions
 from mongo80 import timeout_auth
 from mongo80 import handshake_mechanisms
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
@@ -2679,7 +2680,14 @@ def public_programs(rules, suite, programs):
     active = set()
     for program in programs:
         step, = program.steps
-        for key in step.rules:
+        review = getattr(step, "review", None)
+        if review and (suite != driver_helpers.SUITE or type(step) is not ComparedCall
+                       or review.rule in step.rules or not independent_review(step)
+                       or rules[review.rule].get("publishedAgainst") not in step.rules):
+            raise ValueError("unbound supplemental driver comparison")
+        for key in (*step.rules, *((review.rule,) if review else ())):
+            if bool(rules[key].get("publishedAgainst")) != bool(review and review.rule == key):
+                raise ValueError("unregistered supplemental driver comparison " + key)
             if rules[key].get("witness") != suite or step.command not in rules[key]["commands"]:
                 raise ValueError("unregistered supplemental driver rule " + key)
             active.add(key)
@@ -3949,6 +3957,7 @@ def _suites():
             selection_prose.SUITE: [p for p in helpers if p.suite == selection_prose.SUITE],
             heartbeat_prose.SUITE: [p for p in helpers if p.suite == heartbeat_prose.SUITE],
             timeout_prose.BATCHES: [p for p in helpers if p.suite == timeout_prose.BATCHES],
+            timeout_transactions.SUITE: [p for p in helpers if p.suite == timeout_transactions.SUITE],
             timeout_prose.SELECTION: [p for p in helpers if p.suite == timeout_prose.SELECTION],
             **transaction_suites,
             auth_retries.SUITE: authenticated,

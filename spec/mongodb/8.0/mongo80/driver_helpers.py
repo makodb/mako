@@ -325,7 +325,7 @@ def unified():
 
 
 def histories():
-    from . import heartbeat_prose, selection_prose, timeout_prose
+    from . import heartbeat_prose, selection_prose, timeout_prose, timeout_transactions
     return [*unified(), pool_retry(True), pool_retry(False), queued_read(True), queued_read(False),
             callback(True), callback(False), selection_prose.program(), *heartbeat_prose.histories(),
-            *timeout_prose.histories()]
+            *timeout_prose.histories(), *timeout_transactions.histories()]

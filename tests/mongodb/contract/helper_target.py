@@ -407,6 +407,9 @@ def observe(port, plan, rust=None, legacy=None):
         req = step.request
         if plan.suite == plain.SUITE:
             return plain_validation(port, req)
+        if plan.suite == contract.timeout_transactions.SUITE:
+            import timeout_transaction_target
+            return timeout_transaction_target.observe(ports, req)
         if plan.suite == contract.timeout_prose.BATCHES:
             import timeout_target
             return timeout_target.batches(port, req)
