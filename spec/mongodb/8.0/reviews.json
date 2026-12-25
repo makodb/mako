@@ -122,6 +122,20 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "api.exchange_precedence": {
+      "kind": "interpretation",
+      "reason": "The release test accepts codes 2 and 323 on a strict external exchange. Its explanation says the BadValue check runs first. Retain the allowed set and check that narrower claim independently for the two producer shapes.",
+      "related": [
+        "api.exchange_external"
+      ]
+    },
+    "client.exchange_precedence": {
+      "kind": "interpretation",
+      "reason": "The release assertion allows two codes. Its explanation predicts BadValue first. Apply both checks separately to the command reply and public C error.",
+      "related": [
+        "client.stable_exchange"
+      ]
+    },
     "client.key_context_base": {
       "kind": "interpretation",
       "reason": "The public libmongocrypt header lists the four base names for the KMS provider getter. The linked release returns the provider identifier including its configured name. Check both readings on the same pending context for each named provider, before any network request.",

@@ -12272,6 +12272,16 @@ login event and visible version options on the other commands.
 All 3,220 offline tests and all focused steps passed (156 X.509,
 61 strict greetings, 82 sessions and 310 transactions). No Mako run.
 
+**External and internal exchange behavior**
+(`7f286f6e9a64677a`, 14,695 histories, 4,561 rules, 2,207 documents).
+Compare external range requests to the exact internal producers.
+Omit exchange to check the resulting data and preserve the original
+source. All eight external calls matched the narrower BadValue
+prediction. The two separate internal rejection predictions still
+differ. All 3,222 offline tests and 571 primary steps passed,
+including 44 exchange steps, 61 greeting steps, 310 transaction
+steps and 156 X.509 steps. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

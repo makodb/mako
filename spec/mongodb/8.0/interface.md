@@ -10040,6 +10040,19 @@ Require the same code on the C call and the reply. Remove only the
 exchange field, check the projected records and re-read the source.
 The acceptance table identifies the eight internal declarations.
 
+Repeat the producer's two key range requests over ordinary wire
+and C connections. Keep the projection to MaxKey, one consumer,
+both endpoint sentinels, the batch size and empty concerns. Apply
+the release rejection set to each complete producer request.
+Then remove only `exchange`, require all six projected values in
+one cursor and confirm the six original source documents. Keep
+the external rejections separate from internal field acceptance.
+
+The [release test](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/aggregation/api_version_stage_allowance_checks.js#L92-L103)
+accepts both error codes. Its explanation predicts that BadValue
+precedes the API restriction. Independently check code 2 alone
+for the broadcast and key range cases, including the C error.
+
 #### Stable session selectors
 
 In [each owner history](mongo80/api_stable_session.py), use an
