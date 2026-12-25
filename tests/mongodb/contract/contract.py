@@ -18,6 +18,7 @@ import crud_prose
 import stream_prose
 import retry_prose
 import adaptive_prose
+import driver_scope
 import unified
 
 sys.path.insert(0, str(sources.SPEC))
@@ -4116,6 +4117,7 @@ def coverage(details=False, command=None):
     result = {"specSHA256": contract_id(), "inventory": sources.summary(), "fieldLedger": field_stats,
               "prerequisites": reserved,
               "driverModel": driver_cases(registry),
+              "driverSources": driver_scope.summarize(sources.rows("driver_scope"), registry),
               "driverLocal": local_inventory(registry),
               "poolEvents": {p.name: p.profile for p in compile_plans("pool-events")},
               "poolFaults": {p.name: p.profile for p in compile_plans(pool_faults.SUITE)},

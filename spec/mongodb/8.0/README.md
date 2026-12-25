@@ -787,6 +787,46 @@ uses a dedicated test process for each failed heartbeat example.
 The observer filters records by the public opening event's topology
 identifier. These observations do not change the C driver's skip list.
 
+### Driver specification sources
+
+The [inventory](inventory/driver_scope.jsonl) includes every Markdown,
+reStructuredText and plain text file under
+[`source/`](https://github.com/mongodb/specifications/tree/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source).
+The extractor checks the sorted relative path list against the pinned
+Git tree. The [source lock](sources.sha256) also checks each file's
+contents. To reproduce the path digest with the specifications Git
+repository available locally, use this command in that repository.
+
+```sh
+git ls-tree -r --name-only 49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d:source |
+  grep -E '\.(md|rst|txt)$' | LC_ALL=C sort | sha256sum
+```
+
+Of 163 files, 54 are conversion notices. The original DBRef notice
+points to a missing directory. Its resolved target is the pinned
+[`dbref/dbref.md`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/dbref/dbref.md).
+The deprecated bulk API in `driver-bulk-update.rst` remains separate
+from the current CRUD bulk write requirements. The path categories
+distinguish 55 specification files and 43 test documents from the
+indexes, build requirements, benchmarks, infrastructure and guidance.
+
+Use the [source table](coverage.md#driver-specification-sources) for
+sections whose heading explicitly names prose tests. Inspect
+`driverSources.files` in the JSON `coverage` output for section
+boundaries, intersecting rule IDs and candidate lines for review.
+The line scan counts uppercase MUST, SHALL, SHOULD, MAY, REQUIRED,
+RECOMMENDED and OPTIONAL outside Markdown headings, fenced code and
+change logs. It also checks the deprecated reStructuredText file for
+those terms. Each line contributes at most once. The inventory skips
+conversion notices and dependency metadata for this scan.
+
+The counts are a way to locate source text. One requirement may span
+several lines or lack a modal keyword. A single line may describe more
+than one rule. A rule using another authority may cover a case without
+citing that line. Test lists with other headings need separate review.
+Keep individual executable links and verified results independent of
+the count of overlapping source ranges.
+
 ### Published driver cases
 
 Inspect a unified JSON file from the pinned C driver. Append a

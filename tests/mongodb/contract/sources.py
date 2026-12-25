@@ -1137,6 +1137,7 @@ def inventory(offline, write):
         import stream_prose
         import retry_prose
         import adaptive_prose
+        import driver_scope
         import published_updates
         import published_responses
         import unified
@@ -1318,6 +1319,7 @@ def inventory(offline, write):
                    "stream_prose": stream_prose.extract(docs[stream_prose.PROSE], (root / stream_prose.TEST).read_text()),
                    "retry_prose": retry_prose.extract(docs, root),
                    "adaptive_prose": adaptive_prose.extract(docs, root),
+                   "driver_scope": driver_scope.inventory(docs, ORIGINS["drivers"]),
                    "api_programs": api_inputs,
                    "api_transactions": api_transactions,
                    "monitored_reads": monitored,

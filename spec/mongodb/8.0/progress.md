@@ -12864,6 +12864,15 @@ C test hook. All 320 steps passed. The added time ranged from
 599,794 to 600,473 microseconds. Recheck the strict thresholds and
 reject 60 altered measurements. No Mako run.
 
+**Driver specifications source inventory**
+(`29736bdeb2b8bb72`, 16,515 histories, 4,736 rules, 2,324 documents).
+Audit all 163 Markdown, reStructuredText and text files in the
+pinned driver source tree. Identify 54 redirects, the deprecated
+bulk specification, 32 prose test sections and 3,611 candidate lines
+with modal terms. Preserve direct citations as a navigation aid.
+All 3,353 offline tests passed. Four focused selections passed 213 of
+215 steps with both separate C predictions satisfied. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

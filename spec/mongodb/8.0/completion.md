@@ -250,6 +250,18 @@ history before running the corresponding live check.
    prerequisites carry no passing credit. Any unresolved in-scope
    semantics keep the completion claim open.
 
+### Driver prose and source review
+
+The [source inventory](README.md#driver-specification-sources) covers
+163 documents at the pinned driver specifications revision. Use the
+32 headings that explicitly identify prose tests as starting points.
+For each source family, check numbered cases and removals, C functions
+and capability limits. Test eligible behaviors on the declared
+topologies. Keep private peer responses, timing measurements and
+claims that require an unavailable feature separately identified.
+Audit obligations outside named test sections as well. A missing
+citation needs review even if a related operation already passes.
+
 ## Iteration
 
 Work on one source family at a time. Start with the missing raw command

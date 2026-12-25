@@ -6,6 +6,7 @@ from mongo80 import apm, crypt_commands, legacy_hello, prepared, shard_analysis
 
 from mongo80.terms import CommandList, Contains, IfPresent, InterruptCommit, Number, OneOf, ProcessExit
 import c_headers
+import driver_scope
 import sources
 
 
@@ -604,6 +605,7 @@ def markdown(report):
     yield (f"The [failpoint suite](README.md#test-commands) defines {len(report['testCommands'])} "
            "separate histories. The public command table excludes this opt-in test interface.")
     yield ""
+    yield from driver_scope.markdown(report["driverSources"])
     yield "## Published C driver tests"
     yield ""
     yield (f"The [server fault suite](README.md#server-faults) exercises {len(report['serverFaults'])} "
