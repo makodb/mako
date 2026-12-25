@@ -298,6 +298,12 @@ at `69d06f9ee4` covers 16,468 histories. MongoDB passed 141,653 of
 142,489 steps. A pool count and an interim replication source
 differed again. The private C suites passed 675 of 729 programs.
 
+The [change stream audit](../../spec/mongodb/8.0/validation/README.md#numbered-change-stream-scenarios)
+at `5b6dcba277` covers 16,482 histories and all 58 selections.
+MongoDB passed 141,832 of 142,667 steps. The private C suites passed
+675 of 729 programs. The sync-source wait expired on the primary
+selection test.
+
 The [reply conditions](../../spec/mongodb/8.0/README.md#reply-conditions)
 link optional fields and omissions to specific rules. Reconcile the
 confirmed field observations in each new audit. For a missing field

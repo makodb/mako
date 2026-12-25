@@ -2,8 +2,8 @@
 
 ## Latest full audit
 
-See [cursor recovery and namespace validation](#cursor-recovery-and-namespace-validation)
-at `69d06f9ee4` for the latest complete set of selections.
+See [numbered change stream scenarios](#numbered-change-stream-scenarios)
+at `5b6dcba277` for the latest complete set of selections.
 The [progress log](../progress.md) also records focused runs.
 Each audit applies only to its stated source, contract and harness.
 
@@ -1067,6 +1067,48 @@ file=spec/mongodb/8.0/validation/arguments-options.json
 python3 tests/mongodb/contract/reference_findings.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/option_report.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/assertion_evidence.py --revision 7e5c03f0e6 "$file"
+```
+
+## Numbered change stream scenarios
+
+The [audit](streams-options.json) covers 16,482 histories at
+`5b6dcba277ffed3d09a3d28476b679d86c89a411`, contract `5455b1caa14cead5`.
+All 3,325 offline tests passed. The 58 selections used MongoDB
+Community 8.0.38 and libmongoc 2.6.1.
+
+| Selection | Histories or programs passed | MongoDB steps passed |
+|---|---:|---:|
+| Main | 15,185 / 15,586 | 124,835 / 125,666 |
+| 26 supplemental | 1,550 / 1,554 | 16,997 / 17,001 |
+| 31 private C | 675 / 729 | Separate peer |
+
+MongoDB passed 141,832 of 142,667 steps. Every scheduled step
+had a verdict. Of 4,699 rules, 4,279 passed everywhere, 249 passed at
+some sites and 171 passed nowhere. The [comparison index](streams-findings.md)
+accounts for 835 failures. A second prediction matched on 685,
+neither matched on 52 and 98 had one prediction. Of those failures,
+430 followed an earlier failure in the same history.
+
+Compared with the [cursor recovery run](#cursor-recovery-and-namespace-validation),
+the pool count and interim disabled-chaining observation passed.
+In `voter_sync_primary` the status check at step 12 failed to converge
+within 30 seconds. Both ten-second waits for fsync on a prepared
+transaction expired again. No newly added change stream step failed.
+
+All 158 active commands have passing required C events in the
+[command report](streams-commands.md). The [manual options](streams-coverage.md),
+[strict fields](streams-fields.md) and [successful fields](streams-accepted.md)
+have separate denominators. Of 6,303 modeled [assertion sites](streams-assertions.json),
+6,294 matched and nine differed. Another 2,400 sites were gated and
+two ignored. The [private C comparison](streams-private.md) retains
+54 failed programs. All 56 paired C release predictions passed.
+
+```sh
+file=spec/mongodb/8.0/validation/streams-options.json
+for tool in reference_findings option_report assertion_evidence strict_report stable_report command_report private_profiles
+do
+  python3 tests/mongodb/contract/"$tool".py --revision 5b6dcba277 "$file"
+done
 ```
 
 ## Cursor recovery and namespace validation

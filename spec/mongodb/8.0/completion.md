@@ -197,6 +197,12 @@ MongoDB passed 141,653 of 142,489 steps. No scheduled steps were
 skipped. One pool observation left a published assertion unconfirmed.
 The private C suites passed 675 of 729 programs.
 
+The [change stream audit](validation/README.md#numbered-change-stream-scenarios)
+at `5b6dcba277` covers 16,482 histories and 4,699 rules.
+MongoDB passed 141,832 of 142,667 steps. Each scheduled step and each
+of the 6,303 modeled published assertions has a verdict. The private
+C suites passed 675 of 729 programs.
+
 ## Evidence and decisions
 
 Use the pinned 8.0 manual, driver specifications and public C driver

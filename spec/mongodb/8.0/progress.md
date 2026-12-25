@@ -12873,6 +12873,12 @@ with modal terms. Preserve direct citations as a navigation aid.
 All 3,353 offline tests passed. Four focused selections passed 213 of
 215 steps with both separate C predictions satisfied. No Mako run.
 
+**Numbered change stream scenario audit**
+Reconcile all 58 selections at `5b6dcba277`. MongoDB passed 141,832
+of 142,667 steps and the private C driver passed 675 of 729 programs.
+Of the 6,303 modeled assertion sites, 6,294 matched and nine differed.
+No scheduled step or modeled assertion lacked a verdict. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
