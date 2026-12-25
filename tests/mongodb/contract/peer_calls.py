@@ -71,6 +71,8 @@ def programs(suite):
     model, active, cleanup = FAMILIES[suite]
     result = {}
     for case in model.CASES:
+        if case is grid_removal.DIAGNOSTIC:
+            continue  # separate private inspection of noncanonical output
         plan, script = case.compile()
         n = len(plan.steps) - len(cleanup)
         tail = tuple(s.request["api"] for s in plan.steps[n:])

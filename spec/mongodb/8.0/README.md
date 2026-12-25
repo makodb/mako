@@ -1098,6 +1098,10 @@ Use `driver-model --offline --suite grid-removal` for the
 The peer supplies zero, one or three projected ids. Both unordered
 deletes must contain canonical arrays. The three-match case
 rejects the driver's repeated zero index.
+The separate release observer checks all three index strings and
+ObjectIds on both requests and both command events. It preserves
+the public requirement and does not assign an ordinary array value
+to the repeated indices.
 
 Use `driver-model --offline --suite grid-status` for the
 [GridFS flush and close status](interface.md#streams-on-open-gridfs-files)

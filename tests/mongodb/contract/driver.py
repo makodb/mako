@@ -1113,7 +1113,10 @@ def live_router_cache(binary, ports, plan, trust):
         yield advance
 
 
-def invoke(binary, port, plan, *, trust=None, rtt=None):
+def invoke(binary, port, plan, *, trust=None, rtt=None, removal_peer=None):
+    if removal_peer is not None:
+        import grid_indices
+        grid_indices.private(removal_peer, port, plan)
     if router_cache.registered(plan):
         raise ValueError("router cache reads require two interactive C clients")
     if isinstance(plan, isolation_client.Program) or any(isinstance(s, isolation_client.Controlled) for s in plan.steps):
@@ -1168,7 +1171,10 @@ def invoke(binary, port, plan, *, trust=None, rtt=None):
         raise ValueError(f"libmongoc adapter exited {result.returncode} {detail}")
     shard_maps = {i for i, step in enumerate(steps, 1)
                   if step.command == "getShardMap" and "client.router_addresses" in step.rules}
-    observations = decode_results(result.stdout, len(steps), shard_maps=shard_maps)
+    if removal_peer is not None:
+        observations = grid_indices.results(plan, result.stdout)
+    else:
+        observations = decode_results(result.stdout, len(steps), shard_maps=shard_maps)
     return project_observations(plan, steps, observations)
 
 

@@ -11733,6 +11733,19 @@ All 3,099 offline tests passed. MongoDB 8.0.38 and libmongoc 2.6.1
 matched all 196 transaction, 106 shared argument, 82 session and 61
 restriction steps. No Mako validation.
 
+**GridFS array indices in the private C model**
+(`24df54eede7f5b08`, 12,981 histories, 4,452 rules, 2,181 documents).
+Use the same three projected file ids and peer script for the public
+requirement and the C release prediction. A loopback observer checks
+all three ObjectIds and their repeated index zero in both delete
+requests and both monitoring events. It cannot encode or repair a
+message. The ordinary BSON check still rejects the duplicate indices.
+
+All 3,102 offline tests passed. The private libmongoc 2.6.1 run passed
+665/719 programs across 31 groups. The new prediction passed with one
+handshake and seven requests. The 54 public differences remain in the
+result. No MongoDB or Mako server is part of this private check.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -15,6 +15,7 @@ import contract
 import contract_export
 import driver
 import driver_tail
+import grid_indices
 import loss
 import peer_calls
 from mongo80 import bulk_failures, bulk_handles, client_batches, client_commit, client_exhaust, collection_bulk, estimated
@@ -71,8 +72,10 @@ def verify_bulk(message, event, limits, bindings):
     verify_sequences(message, event, limits, bindings, "bulkWrite", {"ops", "nsInfo"})
 
 
-def verify_sequences(message, event, limits, bindings, verb, names, *, flags_required=0):
+def verify_sequences(message, event, limits, bindings, verb, names, *, flags_required=0, inspect_indices=False):
     """Check the section boundary before reconstructing the started event."""
+    if inspect_indices and (verb != "delete" or names != {"deletes"} or flags_required):
+        raise ValueError("index observation requires acknowledged GridFS deletes")
     if not message or len(message) < 26 or len(message) > limits["maxMessageSizeBytes"]:
         raise Violation("invalid write request size")
     reader = bsoncodec.Reader(message)
@@ -86,7 +89,8 @@ def verify_sequences(message, event, limits, bindings, verb, names, *, flags_req
             body = reader.document()
         elif kind == 1:
             length = reader.number("i")
-            section = bsoncodec.Reader(reader.take(length - 4))
+            decode = grid_indices.RevisionReader if inspect_indices else bsoncodec.Reader
+            section = decode(reader.take(length - 4))
             name = section.cstring("sequence")
             if name not in names or name in sequences:
                 raise Violation("unexpected write sequence")
@@ -96,6 +100,8 @@ def verify_sequences(message, event, limits, bindings, verb, names, *, flags_req
                 rows.append(section.document())
                 if section.pos - start > limits["maxBsonObjectSize"] or len(rows) > limits["maxWriteBatchSize"]:
                     raise Violation("write document or batch too large")
+            if inspect_indices:
+                section.verify(1)
         else:
             raise Violation("expected one write body and named sequences")
     if (not body or next(iter(body)) != verb or event["name"] != verb
@@ -242,7 +248,8 @@ class Peer(socketserver.BaseRequestHandler):
                         verify_bulk(message, event, limits, peer.bindings)
                     elif peer.grid:
                         if event["name"] == "delete":
-                            verify_sequences(message, event, limits, peer.bindings, "delete", {"deletes"})
+                            verify_sequences(message, event, limits, peer.bindings, "delete", {"deletes"},
+                                             inspect_indices=peer.inspect_indices)
                         elif event["name"] == "insert":
                             verify_sequences(message, event, limits, peer.bindings, "insert", {"documents"})
                         else:
@@ -366,7 +373,11 @@ def exercise(binary, case, plan, replies):
         peer.handshake = client_batches.greeting(case)
         peer.reconnect = case.reconnect() if hasattr(case, "reconnect") else None
         peer.estimate = isinstance(case, estimated.Case)
-        peer.grid = isinstance(case, (grid_removal.Case, grid_streams.Case, grid_partial.Case, grid_rejection.Case))
+        peer.inspect_indices = case is grid_removal.DIAGNOSTIC
+        if peer.inspect_indices:
+            grid_indices.registered(plan, replies)
+        peer.grid = peer.inspect_indices or isinstance(
+            case, (grid_removal.Case, grid_streams.Case, grid_partial.Case, grid_rejection.Case))
         peer.bulk = isinstance(case, bulk_failures.Case)
         peer.write_error = isinstance(case, (write_responses.Case, client_errors.Case))
         peer.silent_hint = isinstance(case, silent_hints.Case)
@@ -382,7 +393,9 @@ def exercise(binary, case, plan, replies):
         server.start()
         try:
             try:
-                if scope is None:
+                if peer.inspect_indices:
+                    observations = driver.invoke(binary, peer.server_address[1], plan, removal_peer=peer)
+                elif scope is None:
                     observations = driver.invoke(binary, peer.server_address[1], plan)
                 else:
                     observations = peer_calls.invoke(binary, peer, plan, scope)

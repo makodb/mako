@@ -11817,6 +11817,19 @@ incrementing it. Reject repeated keys at the BSON boundary.
 Neither the peer nor the callback decoder repairs the array. The
 separate direct commands establish only the server's data effects.
 
+In a separate private 2.6.1 program require exactly the same
+three projected revisions, API inputs and peer replies. Under
+each `$in` in the two delete sequences and two started events,
+the [release loop](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-gridfs.c#L378-L404)
+predicts three ObjectIds in projection order under the strings
+`0`, `0`, `0`. The [private observer](../../../tests/mongodb/contract/grid_indices.py)
+represents this invalid array as three ordered pairs. A canonical
+array, a missing command, another index, a different file id or
+an out-of-order event fails that prediction. The program can only
+use its registered loopback peer. No invalid array is re-encoded
+or sent to a database. An observer pass supplies no credit for
+the ordinary BSON requirement.
+
 ### Random access to a saved GridFS file
 
 The [edit model](mongo80/grid_edits.py) starts with five or eight

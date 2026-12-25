@@ -111,7 +111,7 @@ class FilesTests(unittest.TestCase):
                     check(step.expect.fields["rows"], [], {})
 
     def test_private_peer_requires_canonical_delete_arrays(self):
-        for case in grid_removal.CASES:
+        for case in grid_removal.PUBLIC:
             plan, replies = case.compile()
             self.assertEqual(len(replies), 7)
             self.assertEqual(len(replies[4]["cursor"]["firstBatch"]), case.count)

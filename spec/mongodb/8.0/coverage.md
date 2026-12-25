@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `ed25e98113ae2f5b`. Regenerate with `coverage --matrix`.
+Snapshot `24df54eede7f5b08`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -806,7 +806,7 @@ Local C programs select 134 additional libmongoc entry points and 6 [libbson tim
 | uri-settings | 88 | 881 | 42 |
 
 
-The separate `driver-model` check has 153 cases covering 58 rules against a synthetic peer. They are excluded from deployment, command and call totals.
+The separate `driver-model` check has 154 cases covering 59 rules against a synthetic peer. They are excluded from deployment, command and call totals.
 
 | Driver suite | C entry point | Cases |
 |---|---|---|
@@ -818,7 +818,7 @@ The separate `driver-model` check has 153 cases covering 58 rules against a synt
 | error-api | `mongoc_client_set_error_api, mongoc_collection_insert_one` | 3 |
 | exhaust | `mongoc_collection_find_with_opts` | 10 |
 | grid-reject | `mongoc_gridfs_bucket_new, mongoc_stream_file_new, mongoc_stream_file_get_fd, mongoc_gridfs_bucket_upload_from_stream_with_id, mongoc_stream_close, mongoc_stream_destroy, mongoc_gridfs_bucket_destroy` | 7 |
-| grid-removal | `mongoc_client_get_gridfs, mongoc_gridfs_remove_by_filename, mongoc_gridfs_destroy` | 3 |
+| grid-removal | `mongoc_client_get_gridfs, mongoc_gridfs_remove_by_filename, mongoc_gridfs_destroy` | 4 |
 | grid-status | `mongoc_client_get_gridfs, mongoc_gridfs_find_one_by_filename, mongoc_stream_gridfs_new, mongoc_stream_flush, mongoc_stream_close, mongoc_stream_destroy, mongoc_gridfs_file_get_id, mongoc_gridfs_file_destroy, mongoc_gridfs_destroy` | 4 |
 | grid-write | `mongoc_gridfs_bucket_new, mongoc_gridfs_bucket_download_to_stream, mongoc_gridfs_bucket_destroy` | 7 |
 | heartbeat-outage | `mongoc_client_pool_new_with_error, mongoc_client_pool_set_error_api, mongoc_client_pool_set_apm_callbacks, mongoc_client_pool_set_structured_log_opts, mongoc_client_pool_pop, mongoc_client_pool_push, mongoc_client_pool_destroy, mongoc_structured_log_get_level_name, mongoc_structured_log_get_component_name, mongoc_structured_log_entry_get_message_string, mongoc_structured_log_entry_message_as_bson, mongoc_structured_log_entry_get_level, mongoc_structured_log_entry_get_component, mongoc_apm_server_heartbeat_failed_get_awaited` | 3 |
