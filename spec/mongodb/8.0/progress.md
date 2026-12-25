@@ -12703,6 +12703,15 @@ Keep prose controls separate from the 272 linked programs. Add
 the private setup to focused replica selections. All 3,317 offline
 tests, 56 recovery and four insert fault steps passed. No Mako run.
 
+**Change-stream selection on three members**
+(`79621c934552942c`, 16,473 histories, 4,687 rules, 2,209 documents).
+Bind the command host and ID to the discovered replica roles.
+Interrupt the cursor on its actual owner. Require a primary
+or an eligible secondary according to the initial preference.
+Match the replacement cursor's continuation and cleanup with
+that member. All 3,319 offline tests, 30 member, 144 position
+and 56 recovery steps passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

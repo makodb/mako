@@ -17,6 +17,14 @@ bool invoke_stream(mongoc_client_t *client, mongoc_change_stream_t **stream,
         subdoc(req, "opts", &opts);
         if (!strcmp(api, "mongoc_collection_watch")) {
             mongoc_collection_t *coll = mongoc_client_get_collection(client, "contract", text(req, "collection"));
+            if (bson_has_field(req, "watchPreference")) {
+                const char *mode = text(req, "watchPreference");
+                if (strcmp(mode, "primary") && strcmp(mode, "secondary")) exit(2);
+                mongoc_read_prefs_t *prefs = mongoc_read_prefs_new(
+                    !strcmp(mode, "primary") ? MONGOC_READ_PRIMARY : MONGOC_READ_SECONDARY);
+                mongoc_collection_set_read_prefs(coll, prefs);
+                mongoc_read_prefs_destroy(prefs);
+            }
             *stream = mongoc_collection_watch(coll, &pipeline, &opts);
             mongoc_collection_destroy(coll);
         } else if (!strcmp(api, "mongoc_database_watch")) {

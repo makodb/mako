@@ -786,7 +786,8 @@ def execute(target, plans, deployment, report, adapter):
                     open_calls = driver.live_cursor_command
                 else:
                     open_calls = driver.live_watch_constraint
-                with open_calls(native, deployment.port, plan, env) as advance:
+                port = deployment.ports if multi else deployment.port
+                with open_calls(native, port, plan, env) as advance:
                     for index, step in enumerate(plan.steps, 1):
                         with deployment.search.constraint(step, env) if search else nullcontext():
                             actual = advance()

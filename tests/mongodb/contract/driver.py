@@ -16,6 +16,7 @@ from urllib.parse import quote
 import bsoncodec
 import build_driver
 import vault_build
+from mongo80 import stream_members
 from mongo80 import key_vault, maintenance, oidc, queryable, stream_expired, stream_initial
 import client_frames
 import loss
@@ -649,6 +650,10 @@ def connection_string(port, plan, trust):
                 f"&serverSelectionTimeoutMS=5000&socketTimeoutMS={command_timeout(plan) * 1000}")
     if any("drainRemaining" in s.request for s in plan.steps):
         raise ValueError("unregistered C cursor drain")
+    if (plan.name.startswith(stream_members.PREFIX) or any(
+            {"watchPreference", "observeWatchTarget"}.intersection(s.request)
+            for s in plan.steps)) and not stream_members.registered(plan):
+        raise ValueError("unregistered watch server selection")
     contract.check_socket_timeouts(plan)
     contract.check_topology_snapshots(plan)
     if type(plan) is socket_timeouts.Program and (type(port) is not int or not 0 < port < 65536 or trust is not None):
@@ -1009,13 +1014,17 @@ def live_cursor_command(binary, port, plan, bindings):
     return _bound_calls(binary, port, plan, bindings)
 
 
-WATCH_POSITIONS = (stream_initial.PREFIX, stream_expired.PREFIX)
+WATCH_POSITIONS = (stream_initial.PREFIX, stream_expired.PREFIX, stream_members.PREFIX)
 
 
 def live_watch_constraint(binary, port, plan, bindings):
     """Delay each C call until the preceding reply has passed and bound its handles."""
     from mongo80 import operator_trials, stable_client, stream_constraints
     from mongo80.terms import same_pattern
+    if plan.name.startswith(stream_members.PREFIX):
+        if not stream_members.registered(plan):
+            raise ValueError("unregistered watch server selection")
+        return _bound_calls(binary, port, plan, bindings)
     if plan.name.startswith(stream_expired.PREFIX):
         if not stream_expired.registered(plan):
             raise ValueError("unregistered interrupted change stream batch")

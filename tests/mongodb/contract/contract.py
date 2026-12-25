@@ -220,7 +220,7 @@ from mongo80 import causal, causal_client, causal_programs, snapshot, snapshot_c
 from mongo80 import snapshot_errors, snapshot_programs
 from mongo80 import stream_catalog, stream_client, streams, watch_failures, watch_programs, watch_scope
 from mongo80 import cross_rename, routed_restart, stream_restart, stream_sharding
-from mongo80 import stream_expired
+from mongo80 import stream_expired, stream_members
 from mongo80 import stream_initial, stream_positions, watch_catalog, watch_changes, watch_resume
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import concerns, replica, retry, retry_client, session_access, session_client, sessions
@@ -589,11 +589,13 @@ def driver_events(plan, step, seen, drops):
         raise ValueError(f"{plan.name} uses the replica implicit session rule outside its profile")
     events = step.expect.fields["events"]
     clock = "client.clock_reply" in step.rules
-    resume = any(k in step.rules for k in ("client.stream_resume", stream_expired.START, stream_expired.RESUME))
+    resume = any(k in step.rules for k in ("client.stream_resume", stream_expired.START,
+                                           stream_expired.RESUME, stream_members.RESUME))
     stream = resume or bool({stream_positions.PAGE, stream_initial.REOPEN, stream_expired.OPEN, stream_expired.MIDDLE,
                              "client.stream_watch", "client.database_watch", "client.cluster_watch",
                              "client.stream_event", "client.stream_empty"}.intersection(step.rules))
     routed_watch = plan.profile == replica.ROUTER and watch_catalog.SHARD in step.rules
+    member_watch = plan.profile == replica.VOTERS and plan.name.startswith(stream_members.PREFIX)
     cursor = "client.series_cursor" in step.rules
     if (cursor != ("observeCursor" in step.request) or cursor and (
             stream or clock or step.request["observeCursor"] is not True
@@ -603,7 +605,7 @@ def driver_events(plan, step, seen, drops):
         raise ValueError(f"{plan.name} incomplete measurement cursor observations")
     if ((stream or cursor) != ("batches" in step.expect.fields) or stream != ("observeStream" in step.request)
             or stream and (len(step.expect.fields["batches"]) != (2 if resume else 1)
-                           or plan.profile != "replica" and not routed_watch or clock)):
+                           or plan.profile != "replica" and not (routed_watch or member_watch) or clock)):
         raise ValueError(f"{plan.name} incomplete change stream observations")
     seed = plan.profile == replica.SHARD_ROUTERS and shard_transactions.SEED in step.rules and step.command == "find"
     lag = type(plan) is isolation_client.Program and isolation_client.WRITE in step.rules and step.command == "insert"
@@ -1186,6 +1188,11 @@ def validate(plans, rules, layer="wire"):
                                    for p in namespace_errors.selected(layer == "client", routed)}
             if not same_pattern(plan, namespace_cases.get(plan.name)):
                 raise ValueError(f"invalid namespace rejection in {plan.name}")
+        if layer == "client" and (plan.name.startswith(stream_members.PREFIX) or any(
+                {"watchPreference", "observeWatchTarget"}.intersection(s.request)
+                or set(stream_members.RULES).intersection(s.rules) for s in plan.steps)
+                ) and not stream_members.registered(plan):
+            raise ValueError(f"invalid watch server selection in {plan.name}")
         if layer == "client" and (plan.name.startswith(stream_expired.PREFIX) or any(
                 set(stream_expired.RULES).intersection(s.rules) for s in plan.steps)
                 ) and not stream_expired.registered(plan):
@@ -1872,7 +1879,8 @@ def validate(plans, rules, layer="wire"):
                        replica_options.exercise(), replica_options.quorum(), *operation_option_pairs.builds(),
                        bson_option_values.quorum(),
                        *(p for m in VOTER_CONTROLS for p in voter_cases(m))) if layer == "wire" else (
-                *stable_client.ordinary([voters.client()]), *pooled_clients(replica.VOTERS), *isolation_client.histories())
+                *stable_client.ordinary([voters.client()]), *stream_members.histories(),
+                *pooled_clients(replica.VOTERS), *isolation_client.histories())
             from mongo80.terms import same_pattern
             if not any(p.name == plan.name and same_pattern(p, plan) for p in allowed):
                 if plan.name == member_discovery.NAME:
@@ -3545,6 +3553,8 @@ def _suites():
     quorum_clients = list(stable_client.ordinary([index_quorum.client()]))
     clients.extend(quorum_clients)
     voter_clients = list(stable_client.ordinary([voters.client()]))
+    member_clients = list(stream_members.histories())
+    voter_clients.extend(member_clients)
     clients.extend(voter_clients)
     disabled_clients = list(stable_client.ordinary(scripting_cases.disabled_clients()))
     clients.extend(disabled_clients)
@@ -3925,6 +3935,7 @@ def _suites():
             "causal-programs": causal_examples,
             "streams": events + event_clients,
             "stream-positions": [rs[0], *position_clients],
+            "stream-members": [voter_wire[0], *member_clients],
             "stream-restart": restarts,
             "cross-rename": cross_db,
             "watch-programs": published_streams,
