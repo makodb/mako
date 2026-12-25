@@ -7973,8 +7973,8 @@ Use an independent explanation before the transactional aggregate on
 a replica set. Check the selection, abort, then read every original
 row. On the standalone use the C database command for the plan and
 drain a collection cursor with the same stages. A plan discrepancy
-does not supply any value for these later calls. Sharded sampling
-and custom cutoffs remain open.
+does not supply any value for these later calls. Custom cutoffs
+remain open.
 
 The [repeated draws](mongo80/sample_series.py) in `--suite sampling`
 check the [release regression](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/aggregation/bugs/server21632.js#L50-L94)
@@ -7987,6 +7987,26 @@ This is a probabilistic test. It gives no uniformity guarantee.
 The final draw must return all 1,000 rows once. No ID from this
 last draw contributes to the 250. Use separate series for raw
 commands and C cursors. Never compare their random selections.
+
+#### Sampling across two shards
+
+Run the [routed draws](mongo80/shard_samples.py) with
+`--suite shard-samples`. Use the same four half-open ranges as the
+routed percentile cases. Check the catalog and both sets of 200
+resident rows before the first draw. Sample three rows on each
+[direct shard connection](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/sharding/sample_direct_connection.js#L1-L20).
+Each result must belong to the member being queried.
+
+For a [routed selection](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/sample/#behavior-on-a-sharded-cluster)
+check membership and cardinality on the union of eligible documents.
+A draw of 205 must reach both owners, and a request for 403 returns
+all 400 rows exactly once. Also draw seven with and without an
+identifier filter targeting one owner. Check seven rows after a
+first draw of 19. Require distinct IDs across every continuation.
+Check the negative-size error and verify that the ranges and original
+documents are unchanged. The C path independently checks the routed
+commands, cursors and sorted readback. These checks leave migration
+and orphan filtering during the draw open.
 
 ### Reciprocal rank fusion
 

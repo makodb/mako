@@ -11891,6 +11891,13 @@ Sampling passed 341/342 including both 100-draw series and their
 independent coverage checks. The fractional size disagreement remains.
 All 97 index option controls passed.
 
+**Sampling across two shards**
+(`4a86338aff5c17fd`, 13,113 histories, 4,491 rules, 2,197 documents).
+All 3,152 offline tests passed. The two-shard sample selection passed
+97/97 steps including direct observations, cross-owner and exhaustive
+draws, cursor continuations and an invalid request. The independent
+percentile controls passed all 296 steps on the same layout.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

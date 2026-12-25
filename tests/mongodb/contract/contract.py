@@ -85,7 +85,7 @@ from mongo80 import snapshot_cursors
 from mongo80 import analysis_orphans, analysis_workload
 from mongo80 import database_sizes
 from mongo80 import shared_arguments
-from mongo80 import participant_lookup, participant_options, shard_admission, shard_quantiles
+from mongo80 import participant_lookup, participant_options, shard_admission, shard_quantiles, shard_samples
 from mongo80 import placement_versions
 from mongo80 import split_aggregates
 from mongo80 import bucket_rewrites
@@ -749,6 +749,7 @@ def paired_schedules(layer):
                 *permitted_transactions(layer, True),
                 *partitions.histories(), *partition_batches.histories(), *metadata_indexes.histories(),
                 *shard_quantiles.histories(),
+                shard_samples.history(),
                 *partition_moves.histories(), partition_moves.recovery(),
                 *move_option_pairs.histories(driver=False),
                 *declared_routing_booleans.paired(driver=False),
@@ -780,6 +781,7 @@ def paired_schedules(layer):
                *recipient_option_pairs.histories(driver=True),
                *registration_option_pairs.paired(driver=True),
                collection_move.client(), *shard_quantiles.clients(),
+               shard_samples.client(),
                *partition_batches.clients(), interval_moves.client(), partition_growth.client(),
                partition_atomic.client(), partition_reduce.client(), owner_indexes.client(), index_removal.client()]
     return (*transfer_cases(), *cursor_outage_client.histories(), *stable_client.ordinary(regular))
@@ -1110,8 +1112,8 @@ def validate(plans, rules, layer="wire"):
         if not plan.steps or plan.name in names:
             raise ValueError(f"duplicate or empty history {plan.name}")
         names.add(plan.name)
-        if (plan.name.removeprefix("driver-") == "sample_repeat_series" or
-                any("sample.page" in s.rules or "client.sample_batches" in s.rules for s in plan.steps)):
+        if (plan.profile != replica.SHARDS and (plan.name.removeprefix("driver-") == "sample_repeat_series"
+                or any("sample.page" in s.rules or "client.sample_batches" in s.rules for s in plan.steps))):
             from mongo80.terms import same_pattern
             if paged_samples is None:
                 samples = (stable_client.ordinary(sampling_cases.clients()) if layer == "client"
@@ -2723,6 +2725,8 @@ def _suites():
     plans.extend(enlisted)
     rank_merges = shard_quantiles.histories()
     plans.extend(rank_merges)
+    merged_draws = shard_samples.history()
+    plans.append(merged_draws)
     moves = [collection_move.move(cancel=True), collection_move.move()]
     plans.extend(moves)
     admission_wire = list(admission.histories())
@@ -3148,6 +3152,8 @@ def _suites():
     clients.extend(enlisted_clients)
     rank_clients = list(stable_client.ordinary(shard_quantiles.clients()))
     clients.extend(rank_clients)
+    merged_draw_client = next(stable_client.ordinary([shard_samples.client()]))
+    clients.append(merged_draw_client)
     move_client, = stable_client.ordinary([collection_move.client()])
     clients.append(move_client)
     mixed_clients = list(stable_client.ordinary(partition_batches.clients()))
@@ -3537,6 +3543,7 @@ def _suites():
             shard_statistics.SUITE: [owners.bootstrap(), *shard_counters],
             participant_lookup.SUITE: [owners.bootstrap(), *enlisted, *enlisted_clients],
             shard_quantiles.SUITE: [owners.bootstrap(), *rank_merges, *rank_clients],
+            shard_samples.SUITE: [owners.bootstrap(), merged_draws, merged_draw_client],
             shard_admission.SUITE: prospective,
             transfer_loss.SUITE: [owners.bootstrap(), *interrupted_transfers],
             transfer_handoff.SUITE: [two_routers, *handoff_clients],
