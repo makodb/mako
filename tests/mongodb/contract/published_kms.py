@@ -122,6 +122,13 @@ def cases(inputs, root=None):
             if config:
                 mode = {LITERAL: "literal", MIXED: "mixed", TEMPLATE: "marked"}[file]
                 case.update(explicitHistory="qe-kms-constructor-" + mode, explicitCheck="configuration")
+            if file == INVALID and i == 0:
+                case.update(explicitHistory="qe-aws-default-empty", explicitCheck="emptyAWSMasterKey")
+            if file == INVALID and i == 2:
+                # Keep the region and the error assertions. The public key
+                # identifier never enters a request. A local callback refuses
+                # the connection so this cannot establish a provider response.
+                case.update(explicitHistory="qe-aws-default-region-text", explicitCheck="refusedAWSRegion")
             if file == INVALID and i == 1:
                 case.update(explicitHistory="vault-invalid-local-master-0", explicitCheck="masterKey")
             yield case

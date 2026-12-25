@@ -2637,7 +2637,10 @@ Two published create examples omit it. The projection records the C
 path that still constructs a document containing the provider, while
 the documented precondition remains independently testable.
 
-The private key vault accepts local providers only. Additional histories
+Key creation that requires a successful KMS result uses the local provider.
+The [failure experiments](interface.md#master-key-validation-before-transport)
+use synthetic labels and a callback that always declines before transport.
+Additional histories
 check invalid master key options, retaining each current provider during
 a two-key rotation, and the absence of partial writes on a missing
 provider. The update matcher identifies each statement by its UUID,

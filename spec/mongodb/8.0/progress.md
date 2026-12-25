@@ -11760,6 +11760,23 @@ excluded fixtures, 32 handle controls and two context controls. It left
 the public three-file GridFS failure unpaired. The current compiler
 also binds its new counterpart. No Mako validation.
 
+**Master key field checks and callback retries**
+(`dda5fb4a3157a48d`, 12,997 histories, 4,455 rules, 2,183 documents).
+Use the AWS provider parser with the default and a named provider,
+fixed labels, a private replica and a callback which always refuses
+transport. Test the empty master key, both missing fields, both wrong
+types and an extra field. Require no callback during a parse failure.
+Two well-typed controls per provider use the C fixture key and a
+loopback endpoint. Require one invocation and three retries. Check the
+error source, command silence, absent id and empty majority readback.
+
+All 3,111 offline tests passed. MongoDB 8.0.38 with libmongoc 2.6.1
+matched all 6,756 steps in 464 queryable encryption histories and
+714 steps in 84 key vault histories. Two more published examples have
+separate controls. The region control changes the key and endpoint.
+The source cases retain their prerequisites. No real credentials,
+external KMS, query analysis service or Mako validation.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

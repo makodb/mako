@@ -7958,6 +7958,38 @@ explicit positive one. Drain it and check for a cursor error before
 reading the destination separately. The [published let example](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/crud/unified/aggregate-let.json#L207-L293)
 constrains the started command and the output collection's contents.
 
+## Master key validation before transport
+
+The [AWS error programs](mongo80/kms_master.py) run with an explicit C
+handle and a new, empty key vault on a private replica set. Use both
+the default AWS provider name and a named instance. Bind the two
+credential fields to fixed labels and install the refusing callback
+before giving the handle its provider options. Destroy the original
+callback object before creating the handle. No environment credentials,
+provider connections or query analysis service are needed.
+
+The [C master key contract](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/doc/mongoc_client_encryption_datakey_opts_set_masterkey.rst#L26-L38)
+requires two strings for AWS. Test the empty document, omit each
+required field separately and replace each string with an integer.
+The [pinned parser](https://github.com/mongodb/libmongocrypt/blob/1.21.3/src/mongocrypt-kek.c#L95-L112)
+also limits the field names. Test an extra Boolean field. Require
+an encryption error with no callback invocation on these six inputs.
+
+For the two parseable inputs use the C [retry test's placeholder key](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/tests/test-mongoc-client-side-encryption.c#L7950-L7978)
+and the fixed endpoint `127.0.0.1:1`. Check the first connection
+request and [three retries](https://github.com/mongodb/libmongocrypt/blob/1.21.3/src/mongocrypt-kms-ctx-private.h#L61-L65)
+on the OpenSSL profile. Each time check the host, port, user data
+and error setter. Require the stream connection error with the
+callback's message. In every case require no returned key id, no
+command event during creation and an empty majority read from
+the independent client after cleanup.
+
+The [published error examples](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/tests/json/client_side_encryption/unified/createDataKey-kms_providers-invalid.json#L42-L117)
+retain their original prerequisites. The empty input is identical.
+The region control keeps the string `invalid`, changes the key and
+adds the loopback endpoint. It checks local handling of that string.
+It gives no evidence of what AWS would return for the public input.
+
 ## Hashed index keys
 
 The [index-key histories](mongo80/hashed_cases.py) specify two

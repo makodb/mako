@@ -23,7 +23,8 @@ static mongoc_client_t *borrowed[2];
 static struct {
     mongoc_kms_connect_callback_t *handle;
     enum { DETAIL, DEFAULT_MESSAGE, NO_ERROR } mode;
-    bool installed, configured, constructor_only;
+    bool installed, configured, constructor_only, aws_master;
+    const char *aws;
     uint32_t count;
     bson_t *calls;
 } connection;
@@ -87,6 +88,56 @@ static void declined_kmip(const bson_t *req) {
     connection.configured = true;
     bson_destroy(&kmip);
     bson_destroy(&providers);
+}
+
+/* These labels cannot be replaced with external credentials. The installed
+ * callback returns NULL before any stream can be opened, including on retry. */
+static void declined_aws(const bson_t *req) {
+    if (!options || automatic || encryption || !connection.installed || connection.configured ||
+        connection.handle || !connection.calls || connection.mode != DETAIL) exit(2);
+    bson_t providers, settings;
+    subdoc(req, "providers", &providers);
+    const char *label = bson_has_field(&providers, "aws") ? "aws" : "aws:name1";
+    subdoc(&providers, label, &settings);
+    if (bson_count_keys(&providers) != 1 || bson_count_keys(&settings) != 2 ||
+        strcmp(text(&settings, "accessKeyId"), "fixture-accessKeyId") ||
+        strcmp(text(&settings, "secretAccessKey"), "fixture-secretAccessKey")) exit(2);
+    mongoc_client_encryption_opts_set_kms_providers(options, &providers);
+    connection.aws = label;
+    connection.configured = true;
+    bson_destroy(&settings);
+    bson_destroy(&providers);
+}
+
+static void check_aws_master(const bson_t *master) {
+    if (connection.aws_master || !connection.calls) exit(2);
+    bson_iter_t field;
+    if (!bson_iter_init(&field, master)) exit(2);
+    unsigned seen = 0;
+    while (bson_iter_next(&field)) {
+        const char *key = bson_iter_key(&field);
+        unsigned bit;
+        if (!strcmp(key, "region") || !strcmp(key, "key")) {
+            bit = !strcmp(key, "key") ? 1 : 2;
+            if (BSON_ITER_HOLDS_INT32(&field)) {
+                if (bson_iter_int32(&field) != 1) exit(2);
+            } else {
+                const char *value = text(master, key);
+                if (bit == 1 ? strcmp(value, "k") : (strcmp(value, "r") && strcmp(value, "invalid"))) exit(2);
+            }
+        } else if (!strcmp(key, "endpoint")) {
+            bit = 4;
+            if (strcmp(text(master, key), "127.0.0.1:1")) exit(2);
+        } else if (!strcmp(key, "invalid")) {
+            bit = 8;
+            if (!BSON_ITER_HOLDS_BOOL(&field) || !bson_iter_bool(&field)) exit(2);
+        } else {
+            exit(2);
+        }
+        if (seen & bit) exit(2);
+        seen |= bit;
+    }
+    connection.aws_master = true;
 }
 
 /* The registered constructor programs supply only fixed string fields.
@@ -610,6 +661,7 @@ void invoke_vault(mongoc_client_t *client, mongoc_client_t *vault, void *monitor
             mongoc_client_encryption_opts_set_keyvault_namespace(options, text(req, "database"), text(req, "collection"));
         } else if (!strcmp(method, "opts_set_kms_providers")) {
             if (bson_has_field(req, "constructorOnly")) constructor_providers(req);
+            else if (bson_has_field(req, "declineAWS")) declined_aws(req);
             else providers_option(req);
         } else if (!strcmp(method, "opts_set_kms_credential_provider_callback")) {
             install_provider(req);
@@ -643,7 +695,8 @@ void invoke_vault(mongoc_client_t *client, mongoc_client_t *vault, void *monitor
         if (!strcmp(method, "datakey_opts_set_masterkey")) {
             bson_t master;
             subdoc(req, "masterKey", &master);
-            if (connection.configured && (bson_count_keys(&master) != 1 || strcmp(text(&master, "keyId"), "1"))) exit(2);
+            if (connection.aws) check_aws_master(&master);
+            else if (connection.configured && (bson_count_keys(&master) != 1 || strcmp(text(&master, "keyId"), "1"))) exit(2);
             mongoc_client_encryption_datakey_opts_set_masterkey(datakey, &master);
             bson_destroy(&master);
         } else if (!strcmp(method, "datakey_opts_set_keyaltnames")) {
@@ -656,7 +709,10 @@ void invoke_vault(mongoc_client_t *client, mongoc_client_t *vault, void *monitor
                                                                   value->value.v_binary.data_len);
         } else if (!strcmp(method, "create_datakey")) {
             const char *label = text(req, "provider");
-            if (connection.configured ? strcmp(label, "kmip") != 0 : !local_name(label)) exit(2);
+            if (connection.aws) {
+                if (!connection.aws_master || !connection.calls || strcmp(label, connection.aws) ||
+                    !bson_has_field(req, "observeConnection")) exit(2);
+            } else if (connection.configured ? strcmp(label, "kmip") != 0 : !local_name(label)) exit(2);
             bson_value_t id = {0};
             ok = mongoc_client_encryption_create_datakey(encryption, label, datakey, &id, &error);
             if (ok) BSON_APPEND_VALUE(out, "id", &id);
