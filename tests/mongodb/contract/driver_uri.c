@@ -154,6 +154,10 @@ static bool parse_call(parser_t *parser, const bson_t *req, bson_t *out) {
         return parser->prefs != NULL;
     } else if (!strcmp(api, "mongoc_read_prefs_get_tags") && parser->prefs) {
         BSON_APPEND_ARRAY(out, "value", mongoc_read_prefs_get_tags(parser->prefs));
+    } else if (!strcmp(api, "mongoc_read_prefs_get_mode") && parser->prefs) {
+        BSON_APPEND_INT32(out, "value", mongoc_read_prefs_get_mode(parser->prefs));
+    } else if (!strcmp(api, "mongoc_read_prefs_get_max_staleness_seconds") && parser->prefs) {
+        BSON_APPEND_INT64(out, "value", mongoc_read_prefs_get_max_staleness_seconds(parser->prefs));
     } else if (!strcmp(api, "mongoc_uri_get_read_concern")) {
         parser->concern = mongoc_uri_get_read_concern(uri);
         return parser->concern != NULL;

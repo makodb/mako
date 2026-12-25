@@ -44,8 +44,14 @@ class RequestConditions(unittest.TestCase):
 
     def test_command_age_and_read_mode_are_separate(self):
         check = constraints.CALLBACKS[constraints.STALENESS].check
-        for value in (Long(2**31), 0.0, True, "90"):
+        from mongo80 import decimal128
+        for value in (Long(2**31), 120.5, float("inf"), float("nan"), True, "90",
+                      decimal128.parse("90.0000000000000000000001"), decimal128.parse("NaN")):
             self.assertIsNone(check(value, {}, "maxStalenessSeconds"))
+        for value in (0.0, 90.0, 120.0, decimal128.parse("120.00")):
+            self.assertTrue(check(value, {}, "maxStalenessSeconds"))
+        for value in (89.0, -1.0, decimal128.parse("89.00")):
+            self.assertFalse(check(value, {}, "maxStalenessSeconds"))
         self.assertFalse(check(Long(2**63 - 1), {}, "maxStalenessSeconds"))
         modes = set()
         for plan in request_metadata.wire_staleness():

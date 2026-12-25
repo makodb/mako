@@ -79,8 +79,10 @@ def command_line():
     actions.add_parser("dns-discovery", help="exercise live initial discovery in a loopback-only container")
     model = actions.add_parser("driver-model", help="exercise libmongoc against a local specification peer")
     model.add_argument("--offline", action="store_true")
-    model.add_argument("--suite", choices=(*contract.DRIVER_SUITES, *contract.LOCAL_SUITES, "local", "all"),
-                       default="insert_many")
+    private = (*contract.DRIVER_SUITES, *contract.LOCAL_SUITES, "local")
+    model.add_argument("--suite", choices=(*private, "all"), default="insert_many")
+    model.add_argument("--also-suite", choices=private, action="append", default=[],
+                       help="check another complete private suite with the same adapter build")
     model.add_argument("--case", help="one driver-model case")
     audit = actions.add_parser("reference-report", help="verify complete MongoDB and private driver reports")
     timing = actions.add_parser("timings", help="account for overlapping intervals in saved local reports")
@@ -120,6 +122,7 @@ def command_line():
                                           "generic-commands",
                                           "dbrefs",
                                           "selection-samples",
+                                          "max-staleness",
                                           "socks-client",
                                           "timeout-selection",
                                           "timeout-handshakes",

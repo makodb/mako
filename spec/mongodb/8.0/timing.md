@@ -66,3 +66,24 @@ Time spent writing or debugging can overlap a measured interval.
 Unrecorded setup, interrupted runs, source research and idle time cannot
 be separated from these reports. The table cannot establish total
 labor or time spent waiting.
+
+## Focused C driver checks
+
+On December 25 two runs of the same 174 library programs used
+contract `c256282651a73fd1`. Both retained the same adapter digest,
+program digests, calls, reviews and verdicts. The first run used
+the full contract preparation, the second prepared the private
+driver checks only.
+
+| Seconds | Full preparation | Private preparation |
+| --- | ---: | ---: |
+| Shared preparation | 75.533 | 8.788 |
+| Library run including preparation | 77.992 | 11.827 |
+| Whole shell invocation | 86.47 | 15.44 |
+
+Report IDs are `e77a3ad25e214f21a3f99b675d5a1dce` and
+`c6ca771b72564d31a9bfdd5fe9b22ebb`. This measures one pair on
+the same host. Use `driver-model --suite library` for that scope.
+Named private suites can share one preparation with `--also-suite`.
+Full runs still compile the server histories. These savings apply
+to private C development and do not reduce server replay time.

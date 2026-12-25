@@ -9,6 +9,36 @@ from mongo80.terms import Violation
 
 
 class DriverGroups(unittest.TestCase):
+    def test_preparation_validates_both_private_registries_and_all_live_dependencies(self):
+        with (patch.object(contract, "compile_plans") as full,
+              patch.object(driver_model.sources, "verify_inventory") as inventory,
+              patch.object(contract, "isolated") as isolated,
+              patch.object(contract, "driver_cases") as peers,
+              patch.object(contract, "local_inventory") as local):
+            self.assertEqual(driver_model.prepare("library", ["uri-settings", "count"]), "private")
+            full.assert_not_called()
+            inventory.assert_called_once()
+            isolated.assert_called_once()
+            peers.assert_called_once_with(contract.rulebook())
+            local.assert_called_once_with(contract.rulebook())
+            for suite, extra in (("all", []), ("local", []), ("count", ["local"])):
+                self.assertEqual(driver_model.prepare(suite, extra), "full")
+                full.assert_called_once_with("all")
+                full.reset_mock()
+
+    def test_multiple_named_groups_keep_order_and_independent_cases(self):
+        import main
+        args = main.command_line().parse_args(["driver-model", "--suite", "uri-settings",
+                                               "--also-suite", "uri-disclosure", "--also-suite", "count"])
+        groups = driver_model.select_suites(args.suite, args.case, args.also_suite)
+        self.assertEqual(list(groups), ["uri-settings", "uri-disclosure", "count"])
+        for key, cases in groups.items():
+            self.assertEqual(driver_model.select_suites(key)[key], cases)
+        for suite, case, extra in (("all", None, ["count"]), ("local", "one", ["count"]),
+                                   ("count", None, ["local", "count"]), ("local", None, ["all"])):
+            with self.assertRaises(ValueError):
+                driver_model.select_suites(suite, case, extra)
+
     def test_all_suites_are_disjoint_and_subsets_are_stable(self):
         groups = driver_model.select_suites("all")
         self.assertEqual(set(groups), {"local", *contract.LOCAL_SUITES, *contract.DRIVER_SUITES})

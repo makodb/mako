@@ -6,7 +6,7 @@ from . import replica
 from .placement import cursor
 from .routing import admin
 from .terms import Binary, Bind, Contains, History, Kind, Long, NamespaceIn, Number, Ref, Step, TimeFloor
-from .terms import OneOf, fail, ok
+from .terms import OneOf, SourceReview, fail, ok
 
 SUITE = "request-metadata"
 ROWS = [{"_id": i, "x": i} for i in range(3)]
@@ -92,10 +92,33 @@ def wire_staleness():
                 pref = {"mode": mode, "maxStalenessSeconds": width(seconds)}
                 count = {"count": COLL, "query": {"x": {"$gt": 0}}, "$readPreference": pref}
                 expected = fail(None) if seconds < 0 else fail(160) if 0 < seconds < 90 else ok(n=Number(2, True))
-                steps.append(wire(db, "shared.seconds", count, expected))
+                attempt = wire(db, "shared.seconds", count, expected)
+                if seconds <= 0:
+                    attempt = replace(attempt, review=SourceReview("shared.lag_positive", fail(160)))
+                steps.append(attempt)
                 if seconds == 0 or seconds >= 90:
-                    steps.append(wire(db, "shared.seconds", {**cmd, "$readPreference": pref}, rows))
+                    read = wire(db, "shared.seconds", {**cmd, "$readPreference": pref}, rows)
+                    if seconds == 0:
+                        read = replace(read, review=SourceReview("shared.lag_positive", fail(160)))
+                    steps.append(read)
             yield History(db, tuple(steps), replica.ROUTER)
+
+
+def lag_formats():
+    from . import decimal128
+    for tag, mode, seconds, code in (
+            ("primary_int", "primary", 120, None), ("primary_long", "primary", Long(120), None),
+            ("secondary_int", "secondary", 89, 160), ("secondary_long", "secondary", Long(89), 160),
+            ("logical", "nearest", True, None), ("text", "nearest", "120", None),
+            ("double", "nearest", 120.0, 0), ("decimal", "nearest", decimal128.parse("120"), 0)):
+        db = "pref_lag_" + tag
+        pref = {"mode": mode, "maxStalenessSeconds": seconds}
+        cmd, rows = reading(db)
+        rule = "shared.lag_value" if code == 0 else "shared.lag_reject"
+        attempt = wire(db, rule, {**cmd, "$readPreference": pref}, rows if code == 0 else fail(code))
+        if code == 0:
+            attempt = replace(attempt, review=SourceReview("shared.lag_width", fail()))
+        yield History(db, (seed(db), attempt), replica.ROUTER)
 
 
 def clocks(profile, *, db=None):
@@ -194,6 +217,7 @@ def histories():
     from . import declared_shared as types
     yield from read_modes()
     yield from wire_staleness()
+    yield from lag_formats()
     for profile in ("replica", replica.ROUTER):
         yield clocks(profile)
         yield key(profile)

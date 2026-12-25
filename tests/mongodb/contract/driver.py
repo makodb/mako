@@ -372,7 +372,7 @@ def invoke_uri_disclosure(binary, plan):
     import sources
     from contract_export import canonical, term
     from mongo80 import uri_disclosure
-    programs = uri_disclosure.histories(sources.rows("uri_disclosure"))
+    programs = uri_disclosure.registered(sources.rows("uri_disclosure"))
     expected = next((p for p in programs if p.name == plan.name), None)
     if expected is None or canonical(term(plan)) != canonical(term(expected)):
         raise ValueError("unregistered URI disclosure program")

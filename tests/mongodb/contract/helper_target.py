@@ -449,6 +449,9 @@ def observe(port, plan, rust=None, legacy=None, node=None, java=None, *, trust=N
         if plan.suite == contract.server_choice.SUITE:
             import window_target
             return window_target.observe(ports, req)
+        if plan.suite == contract.lag_prose.SUITE:
+            import lag_target
+            return lag_target.observe(ports, step)
         if routed:
             return interrupted(ports, req)
         if step.rules[0] in (driver_helpers.DOWNLOAD, driver_helpers.DISABLED):

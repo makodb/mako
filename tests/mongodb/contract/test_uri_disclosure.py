@@ -18,7 +18,7 @@ class Disclosure(unittest.TestCase):
 
     def test_release_inputs_and_no_external_uri(self):
         self.assertEqual(Counter(r["kind"] for r in self.rows), {"sentinel": 102, "input": 16, "argument": 6})
-        self.assertEqual(self.plans, contract.local_cases()[model.SUITE])
+        self.assertEqual([*self.plans, *model.sensitive()], contract.local_cases()[model.SUITE])
         self.assertEqual(len(set(p.name for p in self.plans)), 124)
         for row, p in zip(self.rows, self.plans, strict=True):
             on, explicit, implicit, off = p.steps

@@ -22,6 +22,7 @@ import transaction_observations
 import rule_evidence
 import selection_target
 import window_target
+import lag_target
 import heartbeat_target
 import timeout_target
 import timeout_vault_target
@@ -407,6 +408,7 @@ def server_summary(plans, report, registry, sites=None, credits=None):
             "transactionOutcomes": transaction_observations.summarize(report.get("transactionOutcomes", []), observed),
             "routerSelections": selection_target.summarize(report.get("routerSelections", []), observed),
             "selectionSamples": window_target.summarize(report.get("selectionSamples", []), tasks, observed),
+            "stalenessSamples": lag_target.summarize(report.get("stalenessSamples", []), observed),
             "heartbeatSamples": heartbeat_target.summarize(report.get("heartbeatSamples", []), observed),
             "timeoutSamples": timeout_target.summarize(report.get("timeoutSamples", []), observed),
             "handshakeDeadlines": timeout_auth_target.summarize(report.get("handshakeDeadlines", []), tasks, observed),

@@ -25,6 +25,7 @@ from mongo80 import grid_rejection
 from mongo80 import implicit_reads, retry_errors, runner_cases
 from mongo80.terms import Contains, Violation, check
 import run as deployments
+import sources
 import targets
 from wire import answer as reply
 
@@ -513,9 +514,14 @@ def exercise_local(binary, plan):
     check_calls(plan, values)
 
 
-def select_suites(suite, name=None):
+def select_suites(suite, name=None, additional=()):
     """Compile every selected program before the adapter or its peer starts."""
-    keys = ("local", *contract.LOCAL_SUITES, *contract.DRIVER_SUITES) if suite == "all" else (suite,)
+    known = ("local", *contract.LOCAL_SUITES, *contract.DRIVER_SUITES)
+    if additional and (name is not None or suite == "all"):
+        raise ValueError("--also-suite requires complete named driver suites")
+    keys = known if suite == "all" else (suite, *additional)
+    if len(set(keys)) != len(keys) or set(keys) - set(known):
+        raise ValueError("duplicate or unknown driver suite")
     groups = {}
     for key in keys:
         if key == "local":
@@ -560,12 +566,27 @@ def evaluate(binary, compiled, report):
             print(f"{plan.name} failed, {str(error)[:256]}")
 
 
+def prepare(suite, additional):
+    # "local" includes a subset of live programs. Every dedicated private
+    # selection comes exclusively from driver_cases and local_inventory.
+    if suite in ("all", "local") or "local" in additional:
+        contract.compile_plans("all")
+        return "full"
+    sources.verify_inventory()
+    contract.isolated()
+    rules = contract.rulebook()
+    contract.driver_cases(rules)
+    contract.local_inventory(rules)
+    return "private"
+
+
 def run(args):
     prepared = datetime.now(timezone.utc).isoformat()
     start = time.monotonic()
     version, harness = contract.contract_id(), contract.harness_id()
-    contract.compile_plans("all")
-    groups = select_suites(args.suite, args.case)
+    additional = getattr(args, "also_suite", ())
+    scope = prepare(args.suite, additional)
+    groups = select_suites(args.suite, args.case, additional)
     hashes = contract_export.verify([case for cases in groups.values() for case in cases])
     registry = contract.rulebook()
     reports = []
@@ -589,6 +610,7 @@ def run(args):
             evaluate(binary, compiled, report)
             report["secondsIncludingStartup"] = round(preparation + time.monotonic() - began, 3)
             report["sharedPreparationSeconds"] = round(preparation, 3)
+            report["preparationScope"] = scope
             report["sharedPreparationUTC"] = prepared
             report["verdict"] = "failed" if report["failures"] else "source-review" if reviews else "passed"
             reports.append(report)

@@ -13572,6 +13572,20 @@ original averages and 22,100 in-memory choices across eight fixed
 distributions. Both reports replayed with no unchecked steps.
 No Mako run.
 
+**URI conflicts, staleness and private C preparation**
+(`efee816ef08ba071`, 20,029 histories, 5,059 rules, 2,532 documents).
+Both manifest generations matched. All 3,607 offline tests passed.
+[Maximum lag](interface.md#maximum-lag-across-uri-driver-and-router)
+passed 97/97 MongoDB steps. Request metadata passed 176/177.
+The existing oplog read matched the published alternative. All 14
+new lag alternatives differed, including numeric width and minimum
+checks. The URI parser accepted the four same-key TLS conflicts
+that the driver rules reject. The other 232 URI programs, all 140
+disclosure checks, 174 library programs and two count cases passed.
+All six reports replayed without unchecked positions.
+[Private C preparation](timing.md#focused-c-driver-checks) cut a
+174-program repeat from 86.47 to 15.44 seconds. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

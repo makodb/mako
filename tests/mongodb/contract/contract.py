@@ -82,6 +82,7 @@ from mongo80 import commit_programs, transaction_catalog, transaction_faults, tr
 from mongo80 import legacy_hello
 from mongo80 import bson_time, client_compression, driver_runtime, library, socket_calls, tls_streams
 from mongo80 import uri_parser, uri_settings, wire_compression
+from mongo80 import uri_constraints
 from mongo80 import uri_controls, uri_disclosure, uri_prose, uri_release
 from mongo80 import uri_typed
 from mongo80 import dns_srv, dns_txt, public_suffix
@@ -240,6 +241,7 @@ from mongo80 import trace_prose
 from mongo80 import generic_commands
 from mongo80 import dbrefs
 from mongo80 import server_choice
+from mongo80 import lag_prose
 from mongo80 import socks_prose
 from mongo80 import timeout_auth
 from mongo80 import handshake_mechanisms
@@ -2485,9 +2487,10 @@ def local_cases():
             uri_parser.SUITE: uri_parser.histories(sources.rows("uri_cases")),
             uri_release.SUITE: uri_release.histories(sources.rows("uri_cases")),
             uri_controls.SUITE: uri_controls.histories(sources.rows("uri_cases")),
-            uri_settings.SUITE: uri_settings.histories(sources.rows("uri_option_types")),
+            uri_settings.SUITE: [*uri_settings.histories(sources.rows("uri_option_types")),
+                                 *uri_constraints.histories()],
             uri_prose.SUITE: uri_prose.histories(),
-            uri_disclosure.SUITE: uri_disclosure.histories(sources.rows("uri_disclosure")),
+            uri_disclosure.SUITE: uri_disclosure.registered(sources.rows("uri_disclosure")),
             uri_typed.SUITE: uri_typed.histories(sources.rows("uri_typed")),
             dns_txt.SUITE: dns_txt.histories(),
             dns_srv.SUITE: dns_srv.histories(sources.rows("srv_hosts")),
@@ -3998,6 +4001,7 @@ def _suites():
             generic_commands.SUITE: [p for p in helpers if p.suite == generic_commands.SUITE],
             dbrefs.SUITE: [p for p in helpers if p.suite == dbrefs.SUITE],
             server_choice.SUITE: [p for p in helpers if p.suite == server_choice.SUITE],
+            lag_prose.SUITE: [p for p in helpers if p.suite == lag_prose.SUITE],
             socks_prose.SUITE: [p for p in helpers if p.suite == socks_prose.SUITE],
             timeout_prose.SELECTION: [p for p in helpers if p.suite == timeout_prose.SELECTION],
             **transaction_suites,

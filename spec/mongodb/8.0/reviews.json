@@ -409,6 +409,20 @@
       ],
       "reason": "The prose test drops the collection and inserts a document before requesting tailable iteration. The manual specifies capped collections. Preserve the original procedure and check rejection independently. Test the required iteration again on an explicitly capped collection."
     },
+    "shared.lag_width": {
+      "kind": "interpretation",
+      "related": [
+        "shared.lag_value"
+      ],
+      "reason": "The prose test limits the wire field to int32 or int64. Score its rejection against the 8.0 declaration accepting numeric values representable as int64. Both predictions see the same find response."
+    },
+    "shared.lag_positive": {
+      "kind": "interpretation",
+      "related": [
+        "shared.seconds"
+      ],
+      "reason": "The server-selection document requires code 160 below 90. The release parser tests accept zero and require rejection of minus one without an exact code. Check both positions independently of the connection-string sentinel."
+    },
     "date.week_invalid": {
       "kind": "interpretation",
       "related": [

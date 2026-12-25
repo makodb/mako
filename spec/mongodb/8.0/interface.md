@@ -6134,6 +6134,42 @@ without the NUL must construct successfully. A separate client pings
 the private MongoDB deployment without credentials. This measures
 driver validation only and does not exercise LDAP authentication.
 
+### Maximum lag across URI, driver and router
+
+The [prose schedules](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/max-staleness/max-staleness-tests.md)
+exercise different boundaries.
+
+1. In the C URI parser, primary (also the default) excludes a
+   positive lag bound. Both omission and the URI sentinel `-1`
+   read back as the disabled int64 value. With secondary mode the
+   parser accepts 1 and 89 as well as 90 and 120. Replica-set
+   validation occurs during [selection](#server-choice-from-fixed-topology-descriptions).
+   Zero and minus two produce a warning and disable the limit in
+   the C release. A fractional value fails its integer parser.
+2. `max-staleness` uses the URI heartbeat setting of 500 ms. On a
+   standby connection to a standalone, observe two consecutive
+   awaited monitor intervals in the same band as the
+   [streaming checks](#streaming-heartbeat-observations).
+   On a replica member, issue two inserts, wait one second after
+   each and leave an extra second before the second insert. Read
+   the last write date from the driver description in milliseconds.
+   It must be positive and advance by 1 to 9,999 ms. Reconcile
+   the difference with the saved pair in `stalenessSamples`.
+3. A single mongos seed must receive the secondary preference
+   in an observed PyMongo find. When specified, 120 seconds is
+   an integer. Both omission and the disabled URI sentinel leave
+   the field out of the request.
+4. `request-metadata` bypasses client option parsing with raw
+   requests. The [8.0 parser tests](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/client/read_preference_test.cpp#L80-L88)
+   accept zero. The [driver server-selection specification](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-selection/server-selection.md#maxstalenessseconds)
+   requires rejection below 90 with code 160. Preserve both
+   readings on zero and the specific code check for minus one.
+   The prose tests also limit wire types to int32 and int64,
+   whereas the [wire declaration](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/client/read_preference.idl#L80-L85)
+   names a [numeric type](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/basic_types.idl#L71-L79)
+   that includes double and decimal. Test both predictions at
+   exactly 120, with string and boolean rejections as controls.
+
 ### Server choice from fixed topology descriptions
 
 The [model](mongo80/server_choice.py) predicts both the suitable
@@ -6851,6 +6887,32 @@ applicable getter, and destruction of the handle. The 32 controls
 include calls corresponding to all 91 positions that depend on the
 original handles. Compare API names and arguments in order even
 when an extra getter is required to inspect the corrected field.
+
+### URI option conflicts
+
+The [option matrix](mongo80/uri_constraints.py) tests
+[the seven presence conflicts](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/uri-options/uri-options.md#conflicting-tls-options)
+with both boolean values for both keys, in either order. The
+reverse cases vary key capitalization. The three remaining
+pairings and ten individual options check the parsed settings.
+The six direct-connection cases vary standard and SRV schemes,
+seed count and the boolean, all before discovery.
+
+Across two `tls` or `ssl` fields, require equal values and check
+the dedicated getter. The public rule also rejects a repeated
+key with conflicting values. For each of those four inputs the
+C parser's separate [duplicate handling](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-uri.c#L1091-L1130)
+predicts a warning and the later setting. Check each contract in
+a separate program on the identical URI. These checks use no
+connections or keys.
+
+The `uri-disclosure` suite extends the diagnostic tests with
+literal and percent-encoded sentinel values for the proxy username,
+proxy password, certificate key password and C alias for the last
+option. Each is tested alone and with a malformed trailing option.
+Check diagnostics for both spellings in either case. These inputs
+only test disclosure. They do not establish support for the
+corresponding proxy or certificate configuration.
 
 ### URI settings and copies
 

@@ -107,6 +107,14 @@ def parent_selector(value, scope, field):
 
 
 def staleness(value, scope, field):
+    if type(value) in (float, t.Decimal128):
+        from .numeric_order import key
+        ordered, exact = key(value)
+        # safeInt64 admits all numeric BSON types. Restrict this callback
+        # witness to integral seconds in the same range as the integer cases.
+        if not ordered or not -(2**31) <= exact < 2**31 or exact != int(exact):
+            return None
+        value = int(exact)
     if type(value) in (int, t.Long):
         if value == 0 or 90 <= value <= 2**31 - 1:
             return True
@@ -129,8 +137,9 @@ CALLBACKS = {
         "release/jstests/sharding/internal_txns/kill_sessions.js#L87-L104",
         "manual/reference/command/killAllSessionsByPattern.txt#L53-L76",
     )),
-    STALENESS: Constraint(staleness, "Wire seconds, zero or at least 90 in the signed int32 interval", (
+    STALENESS: Constraint(staleness, "Integral wire seconds, zero or at least 90 in the signed int32 interval", (
         "release/src/mongo/client/read_preference.idl#L80-L85",
+        "release/src/mongo/db/basic_types.idl#L71-L79",
         "release/src/mongo/client/read_preference_test.cpp#L80-L88",
         "release/src/mongo/client/read_preference_test.cpp#L251-L277",
         "drivers/server-selection/server-selection.md#L297-L299",

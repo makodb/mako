@@ -1089,6 +1089,20 @@ The check does not require a particular number of pushed messages.
 
 ### Driver tests without a database
 
+For focused checks, use one private build for several named suites.
+
+```sh
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh driver-model --offline \
+  --suite uri-settings --also-suite uri-disclosure --also-suite library
+```
+
+Each report records `preparationScope`. Private preparation verifies
+the inventory, model imports, rulebook, all private registrations
+and selected history hashes. The `local` selection also draws from
+live histories, so `local` and `all` always compile the full contract.
+Use `--case` with one suite. The MongoDB runs and full reference
+audit keep their complete checks.
+
 Use `scripts/mongodb_container.sh bash scripts/test_mongodb.sh driver-model --offline --suite driver-runtime`
 to check the [loaded C library](interface.md#c-driver-runtime-and-release)
 and its process lifetime. Deployment runs that use the C adapter also
@@ -1130,6 +1144,9 @@ zero-based index and C runner exclusions for each case. All credentials
 in these inputs are public test literals. Do not supply application URIs.
 Run the same command with `--suite uri-settings` for the
 [option types and state transitions](interface.md#uri-settings-and-copies).
+It includes the [option conflict matrix](interface.md#uri-option-conflicts).
+For [staleness](interface.md#maximum-lag-across-uri-driver-and-router),
+use `run mongodb --offline --suite max-staleness --also-suite request-metadata`.
 Both suites work offline without a server or DNS resolution.
 
 Use `--suite socket-calls` to check [socket and stream calls](interface.md#private-socket-and-stream-calls)

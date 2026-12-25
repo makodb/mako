@@ -7,7 +7,7 @@ import driver
 import driver_model
 import sources
 from mongo80 import client_owners, uri_settings
-from mongo80.terms import Long, MessageWording, TextIncludes, Violation, check
+from mongo80.terms import Contains, Long, MessageWording, Number, TextIncludes, Violation, check
 
 
 class UriSettingsTests(unittest.TestCase):
@@ -44,6 +44,10 @@ class UriSettingsTests(unittest.TestCase):
 
     def test_plans_use_parser_mode_and_no_event(self):
         def example(value):
+            if type(value) is Contains:
+                return example(value.fields)
+            if type(value) is Number:
+                return value.value
             if isinstance(value, MessageWording):
                 return value.required
             if isinstance(value, TextIncludes):
@@ -55,7 +59,8 @@ class UriSettingsTests(unittest.TestCase):
             return value
 
         self.assertEqual(len(self.plans), len(self.by_name))
-        self.assertEqual(len(self.plans), 98)
+        self.assertEqual(len(self.plans), 236)
+        self.assertEqual(sum(p.name.startswith("uri_constraints_") for p in self.plans), 138)
         for plan in self.plans:
             self.assertEqual(len(list(driver.inputs(plan))), len(plan.steps))
             self.assertTrue(all(s.command is None and s.expect.fields["events"] == [] for s in plan.steps))

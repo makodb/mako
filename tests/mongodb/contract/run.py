@@ -85,7 +85,8 @@ def selected(suite, case):
                                contract.heartbeat_prose.SUITE, contract.timeout_transactions.SUITE,
                                contract.timeout_gridfs.SUITE, contract.timeout_streams.SUITE,
                                contract.timeout_tailable.SUITE, contract.timeout_vault.SUITE,
-                               contract.trace_prose.SUITE, contract.generic_commands.SUITE, contract.server_choice.SUITE)
+                               contract.trace_prose.SUITE, contract.generic_commands.SUITE,
+                               contract.server_choice.SUITE, contract.lag_prose.SUITE)
                      or any(type(p) is server_faults.Native for p in plans))
                 and not any(p.name == model.INIT for p in plans)):
             plans = [model.bootstrap(), *plans]
@@ -806,6 +807,8 @@ def execute(target, plans, deployment, report, adapter):
                 if plan.suite == contract.selection_prose.SUITE:
                     import selection_target
                     report["routerSelections"].append(selection_target.measurement(plan, actual))
+                if plan.suite == contract.lag_prose.SUITE and step.command in ("ping", "insert"):
+                    report["stalenessSamples"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.heartbeat_prose.SUITE:
                     import heartbeat_target
                     report["heartbeatSamples"].append(heartbeat_target.measurement(plan, actual))
@@ -1618,7 +1621,8 @@ def empty_counts():
             "recoveryCounts": [], "awaitData": [], "partitions": [], "compactionAttempts": [],
             "transactionOutcomes": [], "routerSelections": [], "heartbeatSamples": [], "timeoutSamples": [],
             "handshakeDeadlines": [], "selectionDeadlines": [], "transactionDeadlines": [], "gridfsDeadlines": [],
-            "streamDeadlines": [], "tailDeadlines": [], "vaultDeadlines": [], "selectionSamples": []}
+            "streamDeadlines": [], "tailDeadlines": [], "vaultDeadlines": [], "selectionSamples": [],
+            "stalenessSamples": []}
 
 
 def private_replacement(plan):
@@ -1738,7 +1742,7 @@ def evaluate_groups(target, binary, groups, adapter):
                       "partitions", "compactionAttempts", "transactionOutcomes", "routerSelections",
                       "heartbeatSamples", "timeoutSamples", "handshakeDeadlines", "selectionDeadlines",
                       "transactionDeadlines", "gridfsDeadlines", "streamDeadlines", "tailDeadlines", "vaultDeadlines",
-                      "selectionSamples"):
+                      "selectionSamples", "stalenessSamples"):
             summary[field] += result[field]
         witnesses.update(result["passingWitnesses"])
     summary["passingWitnesses"] = dict(witnesses)
