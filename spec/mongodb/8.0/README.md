@@ -778,7 +778,7 @@ the archive digest and runs the pure Python files from the zip in a
 separate interpreter with site packages disabled. This adds a single
 archive to the offline cache. No package installation is required.
 
-### Java trace observer
+### Java observers
 
 Use `run mongodb --suite trace-client` for the
 [trace relationships](interface.md#opentelemetry-client-examples).
@@ -792,6 +792,11 @@ the verified runtime into a temporary directory and compiles the
 reviewed source there with annotation processing disabled. No system
 JDK or external collector is needed. Subsequent runs accept `--offline`.
 The report records each archive identity and the executable digest.
+
+The [SOCKS5 examples](interface.md#socks5-client-examples) use the
+same runtime. Run `run mongodb --suite socks-client` once to cache
+the additional verified test fixture. Its digest is checked again
+before each private listener starts and when auditing a report.
 
 ### Pool events
 

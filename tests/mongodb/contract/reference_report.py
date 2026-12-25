@@ -455,6 +455,10 @@ def audit_one(key, plans, report, registry, hashes, sites=None, credits=None):
             import java_observer
             require(report.get("javaObserver") == java_observer.identity()
                     and SHA.fullmatch(report.get("javaRuntimeSHA256", "")), "wrong Java observer identity")
+            if any(getattr(p, "suite", None) == contract.socks_prose.SUITE for p in plans):
+                import socks_target
+                require(report.get("socksFixtureSHA256") == socks_target.FIXTURE["sha256"],
+                        "wrong proxy test fixture identity")
         if any(type(p) is contract.driver_helpers.Program and p.steps[0].request.get("observer") == "node"
                for p in plans):
             import node_observer

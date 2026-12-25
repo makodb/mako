@@ -775,7 +775,8 @@ def execute(target, plans, deployment, report, adapter):
                 index = 1
                 port = deployment.router_ports if plan.profile == server_routers.PROFILE else deployment.port
                 tools = adapter if isinstance(adapter, Adapters) else Adapters(adapter)
-                actual = helper_target.observe(port, plan, tools.rust, tools.legacy, tools.node, tools.java)
+                actual = helper_target.observe(port, plan, tools.rust, tools.legacy, tools.node, tools.java,
+                                               trust=deployment.trust if secure else None)
                 if plan.suite == contract.timeout_vault.SUITE:
                     report["vaultDeadlines"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.timeout_tailable.SUITE:
@@ -1844,6 +1845,9 @@ def evaluate(args, checked=None):
             java = java_observer.prepare(tools, args.offline)
             report["javaObserver"] = java_observer.identity()
             report["javaRuntimeSHA256"] = targets.binary_id(java)
+            if any(getattr(h, "suite", None) == contract.socks_prose.SUITE for h in plans):
+                import socks_target
+                report["socksFixtureSHA256"] = socks_target.prepare(java, args.offline)
         if shell or rust or legacy or node or java:
             adapter = Adapters(adapter, shell, rust, legacy, node, java)
         start = time.monotonic()

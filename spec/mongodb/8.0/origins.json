@@ -131,6 +131,10 @@
       "sha256": "d6310bebde67d65c1519696728d8604005315ed08ab14071956fc0826fd71815"
     }
   ],
+  "socksFixture": {
+    "url": "https://raw.githubusercontent.com/mongodb-labs/drivers-evergreen-tools/c40ac50523a4500871bcce93ddacc1c708275339/.evergreen/socks5srv.py",
+    "sha256": "4ee68439358b434e47fb6e6213b6895d86c1c0ca48d1b6f732e5fc923d3dbd8f"
+  },
   "nodeEncryption": [
     {
       "name": "mongodb-client-encryption",

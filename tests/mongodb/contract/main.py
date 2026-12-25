@@ -110,6 +110,7 @@ def command_line():
                                           "timeout-key-vault",
                                           "oidc-human",
                                           "trace-client",
+                                          "socks-client",
                                           "timeout-selection",
                                           "timeout-handshakes",
                                           "retry-routers", "retry-sequences", "retry-members", "retry-pool", "retry-cmap",

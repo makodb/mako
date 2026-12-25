@@ -6267,6 +6267,36 @@ directory and runs the observer against loopback endpoints. Archive
 installation scripts never run. The first online run of a Node.js
 selection populates the cache for subsequent offline use.
 
+### SOCKS5 client examples
+
+Run `--suite socks-client` on the MongoDB reference target. The
+[case table](inventory/socks_prose.jsonl) preserves all 11
+[published rows](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/socks5-support/tests/README.md#prose-tests),
+including the repetitions at 9 and 11. Each row has four independent
+programs. Supply proxy options through a connection string or a client
+builder, with TLS enabled or disabled. Check construction before the
+application `hello`. A refusal on the protected endpoint must stop
+before any application command or upstream connection. A successful
+reply identifies the writable member. Both command events must identify
+the destination address. Two separate programs check the offered
+authentication methods and that the client sends the hostname.
+
+The [local adapter](../../../tests/mongodb/contract/socks_target.py)
+uses the [Evergreen fixture](https://raw.githubusercontent.com/mongodb-labs/drivers-evergreen-tools/c40ac50523a4500871bcce93ddacc1c708275339/.evergreen/socks5srv.py) with an isolated
+one-voter set. Each program starts just the listener required by that
+row. It substitutes ephemeral ports for the fixed addresses in the
+Evergreen recipe and fresh private values for its credential pairs.
+The mapped address is reserved and has no listener. Only the selected
+local member can receive forwarded bytes. The synchronous Java client
+uses the temporary CA in an SSL context with hostname verification.
+There is no dependency on a system trust store or external proxy.
+
+The [C release](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/tests/test-mongoc-connection-uri.c#L398-L419)
+skips proxy support. Its existing parser-only histories, the Java
+connection examples, and any future KMS or spawned-process transport
+checks have distinct scope. These examples do not establish KMS
+routing or the automatic encryption process exception.
+
 ### OpenTelemetry client examples
 
 The [numbered index](inventory/trace_prose.jsonl) tracks the 15

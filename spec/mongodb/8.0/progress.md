@@ -13517,6 +13517,17 @@ for registration, payload capture and the outgoing command cursor ID
 passed. All 15 numbered sections have [source links](inventory/trace_prose.jsonl).
 The server exporter cases require 9.0 or later. No Mako validation ran.
 
+**SOCKS5 connection examples**
+(`0cebd0a0765fda8b`, 19,578 histories, 4,964 rules, 2,394 documents).
+All 3,564 offline tests passed. The private [table exercise](inventory/socks_prose.jsonl)
+passed 186 steps. Each of the eleven rows ran with and without
+TLS using both configuration APIs. Both additional greeting checks
+passed. The 46 serial deployments took 136 seconds. Repeating the
+trace selection produced the same six differences. All 32 explicit
+prose headings now intersect a rule. Of 3,611 candidate source lines,
+2,105 still need direct citation review. These counts do not measure
+behavioral completeness. No Mako validation ran.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
