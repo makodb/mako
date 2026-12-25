@@ -227,6 +227,12 @@ separates steps with and without an independent prediction. The
 [repeat record](../../spec/mongodb/8.0/validation/boundaries-repeats.json)
 preserves the initial pool failure and the separate recovery checks.
 
+The [calendar and arithmetic audit](../../spec/mongodb/8.0/validation/README.md#calendar-and-arithmetic)
+at `b794b63688` gives verdicts for 116,799 MongoDB steps and 718
+private C programs. The [index](../../spec/mongodb/8.0/validation/calendar-findings.md)
+distinguishes 468 failed steps matching an independent prediction,
+52 matching neither and 242 without another prediction.
+
 The [reply conditions](../../spec/mongodb/8.0/README.md#reply-conditions)
 link optional fields and omissions to specific rules. Reconcile the
 confirmed field observations in each new audit. For a missing field

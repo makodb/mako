@@ -11489,6 +11489,13 @@ the control write. The read selection repeated its eight count
 differences in 342 steps. The stable selection passed 97/97 primary
 steps with the same four separate differences.
 
+**Calendar and arithmetic audit**
+The [full audit](validation/README.md#calendar-and-arithmetic) at
+`b794b63688` gives a verdict for every step. MongoDB passed 116,037 of
+116,799 steps. Of 762 failed steps, 468 matched another prediction,
+52 matched neither and 242 had one prediction. The private C suites
+passed 664/718 programs. Later focused runs remain separate.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

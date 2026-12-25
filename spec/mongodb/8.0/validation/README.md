@@ -974,6 +974,68 @@ python3 tests/mongodb/contract/option_report.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/assertion_evidence.py --revision 7e5c03f0e6 "$file"
 ```
 
+## Calendar and arithmetic
+
+The [combined audit](calendar-options.json) covers
+`b794b63688471d4905d4e59cf824c80dfeddb1cc`, contract digest
+`50a1a5abbe980085`. All 58 selections used this revision with
+MongoDB 8.0.38 and libmongoc 2.6.1. There were 12,172 distinct
+histories. The MongoDB selections passed 2,990 offline tests each.
+See the [milestone log](../progress.md) for later targeted runs.
+
+| Selection | Histories or programs passed | MongoDB steps passed |
+|---|---:|---:|
+| Main | 11,077 / 11,422 | 102,338 / 103,095 |
+| 26 supplemental | 1,265 / 1,270 | 13,699 / 13,704 |
+| 31 private C | 664 / 718 | — |
+
+All 116,799 MongoDB steps had verdicts. The [comparison index](calendar-findings.md)
+groups 762 failed steps and 54 failed private programs into 61 topics.
+Among the failed steps, 468 matched a second prediction, 52 matched
+neither and 242 had no second comparison. In 350 affected history
+selections, 412 failures followed an earlier failure. This distinction
+does not establish causation. Across 1,775 separate comparisons, both
+predictions matched at 218 positions and only the primary matched at
+1,037. All ten literal examples passed.
+
+Of 464 previous failed positions, 462 failed again. The two exceptions
+were the primary sync check and the single-shard recovery counter,
+both of which also passed in the [separate repeats](boundaries-repeats.json).
+The 300 new failed positions break down as follows.
+
+| Trial family | Second matched | Neither | No comparison |
+|---|---:|---:|---:|
+| Arithmetic plans | 75 | 0 | 123 |
+| Shifts across the epoch | 64 | 0 | 0 |
+| Calendar input | 20 | 2 | 0 |
+| ObjectId seconds | 12 | 0 | 0 |
+| Time zone argument | 2 | 0 | 0 |
+| Rounding boundary | 2 | 0 | 0 |
+
+Of 4,347 scheduled rules, 3,977 passed everywhere, 206 in part
+and 164 nowhere. The [option report](calendar-coverage.md) records
+455 passing manual options and 373 passing single-field pairs.
+Of 748 declaration paths, 701 have passing synchronous pairs,
+20 more have complete writer or overlap controls and 12 require
+omission. Six have passing examples for every tag, two are ignored,
+one has a competing declaration and six lack a passing scheduled pair.
+
+Of 4,710 private calls, 4,565 passed and 44 failed. A peer rejection
+interrupted ten calls and a missing URI handle blocked 91. Of 6,303
+executable assertion sites, 6,294 passed. Another 2,400 are gated
+and two explicitly ignored. Separate controls passed for 286
+conditional cases locally and 16 on the server. The other 73 had
+no separate witness on this revision.
+
+Reproduce the indexes with
+
+```sh
+file=spec/mongodb/8.0/validation/calendar-options.json
+python3 tests/mongodb/contract/reference_findings.py --revision b794b63688 "$file"
+python3 tests/mongodb/contract/option_report.py --revision b794b63688 "$file"
+python3 tests/mongodb/contract/assertion_evidence.py --revision b794b63688 "$file"
+```
+
 ## Boundary and driver controls
 
 The [combined audit](boundaries-options.json) covers

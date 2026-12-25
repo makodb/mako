@@ -112,6 +112,14 @@ without another prediction. The [repeat record](validation/boundaries-repeats.js
 preserves three differing observations. The 54 private C program
 failures remain after all 34 additional URI control programs passed.
 
+The [calendar and arithmetic audit](validation/README.md#calendar-and-arithmetic)
+at `b794b63688` accounts for 12,172 histories and 4,347 rules.
+MongoDB passed 116,037 of 116,799 steps. The [comparison index](validation/calendar-findings.md)
+groups all 762 failed steps and 54 failed private programs. The
+300 newly failing positions include 175 second matches, two calendar
+inputs where neither prediction matched and 123 arithmetic trials
+without a separate comparison.
+
 ## Evidence and decisions
 
 Use the pinned 8.0 manual, driver specifications and public C driver
