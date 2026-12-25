@@ -10217,6 +10217,22 @@ the updated row with the same binding. Verify the full collection
 after each step. The C collection helper must supply the expected
 fields and command variables in the monitored operation.
 
+#### Expression operators inside find projections
+
+Use `--suite find-expressions` to exercise 151 expression names
+through [computed find fields](mongo80/find_expressions.py). Take the
+first positive input for each name from the paired expression tests.
+Compile the projection against the input row before dispatch. Check
+the selected fields and a second read of the original row. Repeat
+with the C collection helper, including its projected command event.
+
+Nest array `$slice` inside `$let` because a direct `$slice` field has
+projection syntax. Use a published vector for the computed hashed
+key. Keep `$sampleRate` in the match context and `$meta` in the index
+metadata cases. The separate `$vectorSearch` spelling in the expression
+inventory has rejection cases only. Each projection checks one use of
+the operator. Operand restrictions remain in the focused operator tests.
+
 #### Stable shared arguments
 
 Use [explicit strict requests](mongo80/api_stable_shared.py) with each

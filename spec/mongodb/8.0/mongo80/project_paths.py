@@ -7,7 +7,29 @@ from .query import simple
 from .terms import require
 
 
-COMPUTED = {"$literal", "$mod", "$concat", "$cond", "$dateToString", "$switch", "$sum", "$add", "$let"}
+# Root operators exercised in find's expression position. The projection
+# operators, $meta and match-only syntax have other entry points.
+COMPUTED = frozenset({
+    "$abs", "$acos", "$acosh", "$add", "$allElementsTrue", "$and", "$anyElementTrue", "$arrayElemAt",
+    "$arrayToObject", "$asin", "$asinh", "$atan", "$atan2", "$atanh", "$avg", "$binarySize", "$bitAnd",
+    "$bitNot", "$bitOr", "$bitXor", "$bsonSize", "$ceil", "$cmp", "$concat", "$concatArrays", "$cond",
+    "$convert", "$cos", "$cosh", "$dateAdd", "$dateDiff", "$dateFromParts", "$dateFromString",
+    "$dateSubtract", "$dateToParts", "$dateToString", "$dateTrunc", "$dayOfMonth", "$dayOfWeek",
+    "$dayOfYear", "$degreesToRadians", "$divide", "$eq", "$exp", "$filter", "$first", "$firstN",
+    "$floor", "$function", "$getField", "$gt", "$gte", "$hour", "$ifNull", "$in", "$indexOfArray",
+    "$indexOfBytes", "$indexOfCP", "$isArray", "$isNumber", "$isoDayOfWeek", "$isoWeek", "$isoWeekYear",
+    "$last", "$lastN", "$let", "$literal", "$ln", "$log", "$log10", "$lt", "$lte", "$ltrim", "$map",
+    "$max", "$maxN", "$median", "$mergeObjects", "$millisecond", "$min", "$minN", "$minute", "$mod",
+    "$month", "$multiply", "$ne", "$not", "$objectToArray", "$or", "$percentile", "$pow",
+    "$radiansToDegrees", "$rand", "$range", "$reduce", "$regexFind", "$regexFindAll", "$regexMatch",
+    "$replaceAll", "$replaceOne", "$reverseArray", "$round", "$rtrim", "$second", "$setDifference",
+    "$setEquals", "$setField", "$setIntersection", "$setIsSubset", "$setUnion", "$sin", "$sinh",
+    "$size", "$sortArray", "$split", "$sqrt", "$stdDevPop", "$stdDevSamp", "$strLenBytes", "$strLenCP",
+    "$strcasecmp", "$substr", "$substrBytes", "$substrCP", "$subtract", "$sum", "$switch", "$tan",
+    "$tanh", "$toBool", "$toDate", "$toDecimal", "$toDouble", "$toHashedIndexKey", "$toInt", "$toLong",
+    "$toLower", "$toObjectId", "$toString", "$toUUID", "$toUpper", "$trim", "$trunc", "$tsIncrement",
+    "$tsSecond", "$type", "$unsetField", "$week", "$year", "$zip",
+})
 
 
 def nested(expr):

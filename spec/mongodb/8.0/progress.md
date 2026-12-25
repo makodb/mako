@@ -12083,6 +12083,17 @@ with the different required status and stored state.
 All 3,186 offline tests passed. MongoDB passed 42/42 modification,
 25/25 computed find, 32/32 remainder and 193/193 path steps.
 
+**Find projections across expression names**
+(`a4f0e623e0305246`, 13,454 histories, 4,522 rules, 2,200 documents).
+Exercise 151 expression names as computed fields, including a
+nested array slice and a published hashed vector. The C collection
+helper and raw request each check the projected value and unmodified
+input. The remaining names need match syntax, index metadata or
+the separate vector search spelling decision. All 3,189 offline
+checks passed. MongoDB matched all 906 projection, 42 modification,
+25 computed cursor and 32 remainder steps. One representative per
+name supplies no general operand-domain guarantee.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
