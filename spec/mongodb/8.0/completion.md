@@ -228,6 +228,12 @@ had a verdict. Of 844 differences, 695 matched a second prediction.
 All new histories passed. The 31 private C selections passed 680
 of 734 programs.
 
+The [BSON corpus and storage audit](validation/README.md#bson-corpus-and-storage)
+at `7d2ad5d45b` covers 18,877 histories. Of 145,503 MongoDB
+steps, 144,657 passed, including all new storage checks. The 34
+private C selections passed 2,857 of 2,916 programs. Five corpus
+differences also appear in the C release's exclusion list.
+
 ## Evidence and decisions
 
 Use the pinned 8.0 manual, driver specifications and public C driver

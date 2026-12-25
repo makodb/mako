@@ -327,6 +327,11 @@ at `d5a4cd660b` covers 16,628 histories and 4,793 rules. MongoDB
 matched 144,476 of 145,320 steps. Two previous discrepancies
 passed on this run. The private C suites passed 680 of 734 programs.
 
+The [BSON corpus and storage audit](../../spec/mongodb/8.0/validation/README.md#bson-corpus-and-storage)
+at `7d2ad5d45b` covers 18,877 histories and 4,816 rules.
+MongoDB matched 144,657 of 145,503 steps. All the new storage
+checks passed. The private C suites passed 2,857 of 2,916 programs.
+
 The [reply conditions](../../spec/mongodb/8.0/README.md#reply-conditions)
 link optional fields and omissions to specific rules. Reconcile the
 confirmed field observations in each new audit. For a missing field

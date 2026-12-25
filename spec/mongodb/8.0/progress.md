@@ -13283,6 +13283,14 @@ the separate C label-count behavior on the same inputs. All
 3,457 offline tests, 33 local calls and 145 MongoDB command
 logging steps passed. No Mako run.
 
+**Full BSON corpus and storage audit** at `7d2ad5d45b`.
+All 145,503 MongoDB steps received a verdict. Of the 846
+differences, 695 matched another prediction, 52 matched neither
+and 99 had no second prediction. All storage checks passed.
+The private C suites passed 2,857 of 2,916 programs. Five
+corpus differences are also C release exclusions. Verified all
+seven reports and reconstructed command evidence. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

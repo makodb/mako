@@ -2,8 +2,8 @@
 
 ## Latest full audit
 
-See [transaction and GridFS prose](#transaction-and-gridfs-prose)
-at `d5a4cd660b` for the latest complete set of selections.
+See [BSON corpus and storage](#bson-corpus-and-storage)
+at `7d2ad5d45b` for the latest complete set of selections.
 The [progress log](../progress.md) also records focused runs.
 Each audit applies only to its stated source, contract and harness.
 
@@ -1112,6 +1112,54 @@ file=spec/mongodb/8.0/validation/arguments-options.json
 python3 tests/mongodb/contract/reference_findings.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/option_report.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/assertion_evidence.py --revision 7e5c03f0e6 "$file"
+```
+
+## BSON corpus and storage
+
+The [audit](corpus-options.json) covers 18,877 histories at
+`7d2ad5d45bdae0898abb3cf3ac3e55d8c9284a3d`, contract `5c71b0e2211ba7da`.
+All 3,432 offline tests passed. The 61 selections used MongoDB
+Community 8.0.38 and libmongoc 2.6.1.
+
+| Selection | Histories or programs passed | MongoDB steps passed |
+|---|---:|---:|
+| Main | 15,350 / 15,757 | 127,314 / 128,153 |
+| 26 supplemental | 1,592 / 1,599 | 17,343 / 17,350 |
+| 34 private C | 2,857 / 2,916 | Separate driver checks |
+
+All 145,503 MongoDB steps had a verdict. Of the 846 differences in
+the [comparison index](corpus-findings.md), 695 matched a second
+prediction, 52 matched neither and 99 had one prediction. An earlier
+step had already failed in 432 cases. Of 4,816 rules, 4,385 passed
+everywhere, 256 at some sites and 175 at none.
+
+Two steps that passed in the [previous audit](#transaction-and-gridfs-prose)
+differed here. One router reported a different single-shard commit
+counter during recovery. One replica set member had no sync source
+at the observation with chaining disabled. Both prepared transaction
+fsync waits exceeded the deadline again.
+
+All the new MongoDB vector and corpus storage checks passed.
+The [private driver report](corpus-private.md) lists 59 differences.
+The five new ones cover two JavaScript string inputs with embedded
+NUL, two quoted double spellings and a numeric date at the top level.
+All five are among the C release's excluded corpus cases. Keep their
+public expectations separate from the storage results.
+
+The [command report](corpus-commands.md) records passing required
+C events for all 158 active commands and raw successes for 154.
+See the [manual options](corpus-coverage.md), [strict fields](corpus-fields.md)
+and [successful fields](corpus-accepted.md) for their individual
+denominators. Of 6,303 [assertion sites](corpus-assertions.json)
+with a verdict, 6,294 matched and nine differed. Another 2,400
+sites were gated and two ignored.
+
+```sh
+file=spec/mongodb/8.0/validation/corpus-options.json
+for tool in reference_findings option_report assertion_evidence strict_report stable_report command_report private_profiles
+do
+  python3 tests/mongodb/contract/"$tool".py --revision 7d2ad5d45b "$file"
+done
 ```
 
 ## Transaction and GridFS prose
