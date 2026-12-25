@@ -116,9 +116,9 @@ def controlled(family, engine, shape="key"):
     set_mode = Step((*WIRE, "arithmetic.mode"), {"setParameter": 1, MODE: engine, "$db": "admin"}, ok())
     confirm = Step((*WIRE, "arithmetic.mode"), {"getParameter": 1, MODE: 1, "$db": "admin"}, ok(**{MODE: engine}))
     queries = plan.steps[1:-1]
-    if family == "round":
+    if family in ("round", "directed"):
         rows = plan.steps[0].request["documents"]
-        queries = [round_types.compare(q, rows) for q in queries]
+        queries = [round_types.compare(q, rows, directed=family == "directed") for q in queries]
     pairs = [s for query in queries for s in (explain(query, engine, shape), query)]
     return zero_rejections(replace(plan, steps=(plan.steps[0], set_mode, confirm, *pairs, plan.steps[-1])))
 
@@ -139,8 +139,8 @@ def monitored(family):
             expect = Contains({"events": [started], "success": True, "reply": step.expect}, ("error",))
         rules = ("client.monitor", "client.arithmetic_" + family)
         call = Call(rules, step.command, req, expect)
-        if family == "round" and step.command == "aggregate":
-            call = round_types.monitored(call, plan.steps[0].request["documents"])
+        if family in ("round", "directed") and step.command == "aggregate":
+            call = round_types.monitored(call, plan.steps[0].request["documents"], directed=family == "directed")
         if "modulus.zero" in step.rules:
             rejected = operator_trials.server_failure(operator_trials.failure(None), started)
             call = ComparedCall.alongside(call, "client.modulus_rejection", rejected)

@@ -114,6 +114,8 @@ def histories():
         query = replace(query, expect=predicate, rules=(*query.rules, rule))
         if name in ("lower", "widths"):
             query = round_types.compare(query, rows)
+        elif rule == "directed.infinite":
+            query = round_types.compare(query, rows, directed=True)
         yield replace(h, steps=(insert, query, read))
     for op in ("$round", "$trunc"):
         def attempt(*args):
@@ -148,4 +150,6 @@ def clients():
         query = replace(query, expect=replace(query.expect, fields=expected))
         if name in ("lower", "widths"):
             query = round_types.monitored(query, rows)
+        elif rule == "directed.infinite":
+            query = round_types.monitored(query, rows, directed=True)
         yield replace(h, steps=(insert, query, read))

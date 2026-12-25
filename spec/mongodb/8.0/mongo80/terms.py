@@ -151,6 +151,8 @@ class Kind(Enum):
     CONVERSION = "lock conversion mode or NONE"
     INTEGER = "integer"
     INT32 = "int32"
+    DOUBLE = "BSON double"
+    DECIMAL128 = "BSON Decimal128"
     POSITIVE = "positive integer"
     NONNEGATIVE = "nonnegative integer"
     NONNEGATIVE_INT32 = "nonnegative int32"
@@ -226,6 +228,10 @@ class Kind(Enum):
             return type(value) is int and 0 <= value < 2 ** 31
         if self is Kind.INT32:
             return type(value) is int and -(2 ** 31) <= value < 2 ** 31
+        if self is Kind.DOUBLE:
+            return type(value) is float
+        if self is Kind.DECIMAL128:
+            return type(value) is Decimal128
         if self is Kind.FAILED_STATUS:
             return type(value) is str and bool(value) and value != "OK"
         if self is Kind.OBJECT_ID:

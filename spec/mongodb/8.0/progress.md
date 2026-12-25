@@ -12352,6 +12352,16 @@ step. All 3,239 offline tests passed. The rerun had no missed
 steps. Arithmetic plans passed 855 of 1,053, numeric 270 of 284
 and rounding boundaries 58 of 60. No Mako run.
 
+**BSON tags on directed rounding**
+(`31e6ea60decdb5aa`, 16,157 histories, 4,579 rules, 2,208 documents).
+Apply the public tag checks separately to each ceiling and floor
+projection. The 124 wire and 24 C results all have their expected
+tag. The 36 exact value predictions for decimal infinity still
+differ. All 3,241 offline tests passed. The first run missed five
+operand reads. On repeating with the registered independent reads
+the three suites passed 855 of 1,053, 270 of 284 and 58 of 60 steps
+with no missed steps. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

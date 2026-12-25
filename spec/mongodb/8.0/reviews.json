@@ -316,6 +316,23 @@
       ],
       "reason": "The C command makes the same distinction between a successful UTC result and failure with server code 40485. Preserve the required monitored event on both readings."
     },
+    "directed.returned_type": {
+      "kind": "interpretation",
+      "related": [
+        "directed.returned_value",
+        "directed.infinite",
+        "directed.edge"
+      ],
+      "reason": "The public built-in tests check BSON tags and values independently on finite operands. Apply the tag assertion also to decimal and binary nonfinite inputs. It does not decide the value returned for decimal infinity."
+    },
+    "client.directed_type": {
+      "kind": "driver",
+      "related": [
+        "client.directed_value",
+        "directed.returned_type"
+      ],
+      "reason": "BSON distinguishes a Decimal128 result from a double in both database replies and drained collection cursors. Require the same requests and complete success on the type and value comparisons."
+    },
     "places.overflow_type": {
       "kind": "interpretation",
       "related": [

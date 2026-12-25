@@ -7065,6 +7065,16 @@ server code reported in that reply. The separate check uses a fresh
 binding for each call. A failure of the original code requirement
 still fails the step.
 
+For ceiling and floor, score the [release type
+assertions](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/exec/sbe/sbe_math_builtins_test.cpp#L144-L215)
+separately from the exact numbers. Extend the finite examples to
+the same projections of both signs of infinity and NaN. The tag
+comes from the operand. A decimal and a double are distinct even
+when they represent the same number. A wrong value in the expected
+type still fails the numerical check. Apply this distinction to
+the raw and C database commands and to the decimal infinity
+collection cursor cases.
+
 ### Numeric reductions
 
 The [reduction rules](mongo80/reductions.py) use a single array's
