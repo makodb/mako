@@ -12986,6 +12986,14 @@ delays and two expired fsync waits remain visible. The private
 C driver passed 680 of 734 programs. Independently regenerated
 the seven indexes. No Mako run.
 
+**Session options on findAndModify**
+(`0738126a7380288c`, 16,600 histories, 4,764 rules, 2,324 documents).
+Exercise update, replacement and deletion with the session
+appended to the find-and-modify options. Check returned images,
+local rejection by another client and after disposal, and final
+data. All 3,375 offline tests and all 466 session checks passed.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

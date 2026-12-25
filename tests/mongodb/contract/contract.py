@@ -228,7 +228,7 @@ from mongo80 import cross_rename, routed_restart, stream_restart, stream_shardin
 from mongo80 import stream_expired, stream_members, stream_routed
 from mongo80 import stream_initial, stream_positions, watch_catalog, watch_changes, watch_resume
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
-from mongo80 import session_catalog, session_commands, session_methods, session_namespaces
+from mongo80 import session_atomic, session_catalog, session_commands, session_methods, session_namespaces
 from mongo80 import session_buffer, session_fork, session_gossip, session_heartbeat, session_preference, session_reuse
 from mongo80 import concerns, replica, retry, retry_client, session_access, session_client, sessions
 from mongo80 import session_store
@@ -3487,6 +3487,8 @@ def _suites():
     clients.extend(catalog_sessions)
     namespace_sessions = list(session_namespaces.histories())
     clients.extend(namespace_sessions)
+    atomic_sessions = list(session_atomic.histories())
+    clients.extend(atomic_sessions)
     direct_clients = client_lifetime.histories()
     clients.extend(direct_clients)
     error_clients = client_errors.histories()
@@ -4033,6 +4035,7 @@ def _suites():
             session_commands.SUITE: command_sessions,
             session_catalog.SUITE: catalog_sessions,
             session_namespaces.SUITE: namespace_sessions,
+            session_atomic.SUITE: atomic_sessions,
             client_lifetime.SUITE: direct_clients,
             client_errors.SUITE: error_clients,
             "transactions": txn + txn_clients + commit_examples + txn_write_examples + txn_fault_cases,

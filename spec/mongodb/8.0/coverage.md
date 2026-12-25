@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `a8a3fb4c1842c0b0`. Regenerate with `coverage --matrix`.
+Snapshot `0738126a7380288c`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -100,7 +100,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Sampled-que
 | private-shutdown | 7 | 1 | 22 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | queryable-encryption | 300 | 0 | 4 | 0 | 0 | 0 | 6627 | 41 | 214 | 2328 | 0 |
 | rank-fusion | 67 | 0 | 183 | 0 | 0 | 0 | 146 | 0 | 0 | 150 | 0 |
-| replica | 1950 | 8 | 9359 | 0 | 0 | 9 | 7729 | 0 | 769 | 5163 | 22 |
+| replica | 1953 | 8 | 9359 | 0 | 0 | 9 | 7762 | 0 | 769 | 5175 | 22 |
 | replicated-record-ids | 2 | 0 | 27 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | router | 606 | 0 | 6252 | 22 | 0 | 0 | 1501 | 0 | 24 | 1035 | 2 |
 | sampled-queries | 10 | 0 | 96 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
@@ -526,9 +526,9 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 35 | 0 | 30 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 231 | 0 | 0 | 0 | 0 | 0 | 217 | 81 | 272 | 21/21 |
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 51 | 0 | 175 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 370 | 0 | 0 | 0 | 21 | 6 | 447 | 173 | 507 | 10/10 |
-| `find` | partial | 0 | 54 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 4 | 5 | 8 | 0 | 11 | 1 | 0 | 37 | 1692 | 5 | 1536 | 17 | 2 | 11 | 0 | 0 | 0 | 6 | 0 | 11160 | 0 | 14 | 13 | 5680 | 331 | 19484 | 1231 | 12828 | 22/22 |
-| `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 48 | 0 | 262 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 807 | 0 | 0 | 0 | 19 | 5 | 920 | 221 | 897 | 15/15 |
-| `insert` | partial | 0 | 8 | 0 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 3 | 1 | 0 | 37 | 1341 | 2 | 663 | 10 | 2 | 16 | 0 | 0 | 0 | 1 | 0 | 5839 | 0 | 8 | 24 | 616 | 158 | 8459 | 368 | 7383 | 6/6 |
+| `find` | partial | 0 | 54 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 4 | 5 | 8 | 0 | 11 | 1 | 0 | 37 | 1692 | 5 | 1536 | 17 | 2 | 11 | 0 | 0 | 0 | 6 | 0 | 11160 | 0 | 14 | 13 | 5680 | 331 | 19484 | 1231 | 12831 | 22/22 |
+| `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 48 | 0 | 262 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 807 | 0 | 0 | 0 | 19 | 5 | 920 | 221 | 903 | 15/15 |
+| `insert` | partial | 0 | 8 | 0 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 3 | 1 | 0 | 37 | 1341 | 2 | 663 | 10 | 2 | 16 | 0 | 0 | 0 | 1 | 0 | 5839 | 0 | 8 | 24 | 616 | 158 | 8459 | 368 | 7386 | 6/6 |
 | `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 85 | 0 | 181 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 2015 | 0 | 4 | 0 | 506 | 6 | 2614 | 183 | 2253 | 16/16 |
 
 ### Replication Commands
@@ -754,7 +754,7 @@ Explicit prose test sections appear below. The count is the number of distinct r
 | [retryable-writes/tests/README.md lines 68–516](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/retryable-writes/tests/README.md#L68-L516) | 25 |
 | [server-discovery-and-monitoring/tests/README.md lines 151–239](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-discovery-and-monitoring/tests/README.md#L151-L239) | 0 |
 | [server-selection/server-selection-tests.md lines 199–242](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-selection/server-selection-tests.md#L199-L242) | 0 |
-| [sessions/tests/README.md lines 41–284](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/sessions/tests/README.md#L41-L284) | 25 |
+| [sessions/tests/README.md lines 41–284](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/sessions/tests/README.md#L41-L284) | 26 |
 | [socks5-support/tests/README.md lines 25–54](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/socks5-support/tests/README.md#L25-L54) | 0 |
 | [transactions-convenient-api/tests/README.md lines 14–112](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions-convenient-api/tests/README.md#L14-L112) | 0 |
 | [transactions/tests/README.md lines 13–75](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions/tests/README.md#L13-L75) | 0 |

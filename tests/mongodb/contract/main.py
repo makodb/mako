@@ -140,7 +140,7 @@ def command_line():
                                           "session-reuse", "session-buffer", "session-read-prefs",
                                           "session-routers", "session-gossip", "session-heartbeats",
                                           "session-fork", "session-methods", "session-commands",
-                                          "session-catalog", "session-namespaces",
+                                          "session-catalog", "session-namespaces", "session-atomic",
                                           "topology", "forced-stepdown", "oplog", "sessions", "session-access",
                                           "write-block", "profiling", *(m.SUITE for m in contract.OPTION_TYPES.values()),
                                           *(m.SUITE for m in contract.API_OPTIONS),

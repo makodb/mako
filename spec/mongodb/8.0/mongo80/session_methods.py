@@ -57,7 +57,7 @@ def begin(c):
              value={"sessionId": Bind(OPTION.name, OPTION.kind)})
 
 
-def mark(step, explicit, owner):
+def mark(step, explicit, owner, rule=PAIR):
     event, = step.expect.fields["events"]
     body = event["command"]
     fields = dict(body.fields)
@@ -66,26 +66,31 @@ def mark(step, explicit, owner):
         fields["lsid"] = {"id": DifferentFrom(Ref(owner.name, Kind.UUID4))}
     command = Contains(fields, (*body.absent, "sessionId"))
     value = {**step.expect.fields, "events": [{**event, "command": command}]}
-    return replace(step, rules=(*step.rules, PAIR), expect=replace(step.expect, fields=value))
+    return replace(step, rules=(*step.rules, rule), expect=replace(step.expect, fields=value))
+
+
+def exercise(c, apply, api, rule):
+    """Exercise one helper on two inputs, then reject a foreign and a stale option."""
+    begin(c)
+    owner = c.active
+    apply(1)
+    explicit = c.calls[-1] = mark(c.calls[-1], True, owner, rule)
+    # Omit the argument while the session is still alive.
+    c.active = None
+    apply(2)
+    c.calls[-1] = mark(c.calls[-1], False, owner, rule)
+    c.active = owner
+    require(explicit.request["api"] == c.calls[-1].request["api"] == api, "wrong helper")
+    c.calls.append(rejected(explicit, True))
+    c.end()
+    c.calls.append(rejected(explicit, False))
 
 
 def history(method):
     c = SessionClient("session_method_" + method)
     if not method.startswith("insert"):
         c.insert([{"_id": 1}, {"_id": 2}], many=True)
-    begin(c)
-    owner = c.active
-    application(c, method, 1)
-    explicit = c.calls[-1] = mark(c.calls[-1], True, owner)
-    # Omit the argument while the session is still alive.
-    c.active = None
-    application(c, method, 2)
-    c.calls[-1] = mark(c.calls[-1], False, owner)
-    c.active = owner
-    require(explicit.request["api"] == "mongoc_collection_" + method, "wrong helper")
-    c.calls.append(rejected(explicit, True))
-    c.end()
-    c.calls.append(rejected(explicit, False))
+    exercise(c, lambda index: application(c, method, index), "mongoc_collection_" + method, PAIR)
     c.find({}, sort={"_id": 1})
     return next(stable_client.ordinary([c.finish()]))
 
@@ -100,21 +105,22 @@ def registered(plan):
     return method in CRUD and same_pattern(history(method), plan)
 
 
+def families():
+    from . import session_atomic, session_catalog, session_commands, session_namespaces
+    return session_atomic, session_catalog, session_commands, session_namespaces
+
+
 def prefixes():
-    from . import session_catalog, session_commands, session_namespaces
-    return PREFIX, session_commands.PREFIX, session_catalog.PREFIX, session_namespaces.PREFIX
+    return (PREFIX, *(m.PREFIX for m in families()))
 
 
 def selected(plan):
-    from . import session_catalog, session_commands, session_namespaces
-    tags = {PAIR, FOREIGN, RELEASED, session_commands.PAIR, session_catalog.PAIR,
-            session_namespaces.FIXTURE, session_namespaces.PAIR}
+    from . import session_namespaces
+    tags = {PAIR, FOREIGN, RELEASED, session_namespaces.FIXTURE, *(m.PAIR for m in families())}
     return plan.name.startswith(prefixes()) or any(
         tags.intersection(s.rules) or {"methodCommand", "sessionDatabase"}.intersection(s.request)
         for s in plan.steps)
 
 
 def approved(plan):
-    from . import session_catalog, session_commands, session_namespaces
-    return (registered(plan) or session_commands.registered(plan) or session_catalog.registered(plan)
-            or session_namespaces.registered(plan))
+    return registered(plan) or any(m.registered(plan) for m in families())
