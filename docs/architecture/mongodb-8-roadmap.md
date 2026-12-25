@@ -316,6 +316,12 @@ MongoDB passed 143,044 of 143,887 steps and the private C suites
 passed 680 of 734 programs. Six unused UUID differences matched the
 independent C predictions. The first pooled ping omitted the clock.
 
+The [session method audit](../../spec/mongodb/8.0/validation/README.md#session-method-coverage)
+at `b9506ce05b` covers 16,615 histories. MongoDB matched 143,847 of
+144,693 steps across 27 selections. Two support checks matched the
+C release prediction of immediate failure. The private C suites
+passed 680 of 734 programs.
+
 The [reply conditions](../../spec/mongodb/8.0/README.md#reply-conditions)
 link optional fields and omissions to specific rules. Reconcile the
 confirmed field observations in each new audit. For a missing field

@@ -216,6 +216,12 @@ MongoDB passed 143,044 of 143,887 steps. Every scheduled step had a
 verdict. Six comparisons of unused UUIDs matched independent C
 predictions. The private C suites passed 680 of 734 programs.
 
+The [session method audit](validation/README.md#session-method-coverage)
+at `b9506ce05b` covers 16,615 histories. All 144,693 MongoDB steps
+had a verdict. Of 846 differences, 695 matched the second prediction.
+All 47 method pairs check the exact sessions returned on cleanup.
+The private C programs passed 680 of 734 cases.
+
 ## Evidence and decisions
 
 Use the pinned 8.0 manual, driver specifications and public C driver

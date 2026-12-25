@@ -2,8 +2,8 @@
 
 ## Latest full audit
 
-See [session reuse and clock propagation](#session-reuse-and-clock-propagation)
-at `3c90d0cda3` for the latest complete set of selections.
+See [session method coverage](#session-method-coverage)
+at `b9506ce05b` for the latest complete set of selections.
 The [progress log](../progress.md) also records focused runs.
 Each audit applies only to its stated source, contract and harness.
 
@@ -1112,6 +1112,51 @@ file=spec/mongodb/8.0/validation/arguments-options.json
 python3 tests/mongodb/contract/reference_findings.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/option_report.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/assertion_evidence.py --revision 7e5c03f0e6 "$file"
+```
+
+## Session method coverage
+
+The [audit](methods-options.json) covers 16,615 histories at
+`b9506ce05bc3c33290f03ec37e4c6f8e6faf92a0`, contract `14f8133467dcfe12`.
+All 3,390 offline tests passed. The 58 selections used MongoDB
+Community 8.0.38 and libmongoc 2.6.1.
+
+| Selection | Histories or programs passed | MongoDB steps passed |
+|---|---:|---:|
+| Main | 15,279 / 15,686 | 126,621 / 127,460 |
+| 26 supplemental | 1,578 / 1,585 | 17,226 / 17,233 |
+| 31 private C | 680 / 734 | Separate peer |
+
+Every scheduled MongoDB step had a verdict. The [comparison index](methods-findings.md)
+counts 143,847 of 144,693 steps passed and 846 failed. A second
+prediction matched on 695 failures. Neither matched on 52. The
+remaining 99 had one prediction. An earlier step had already failed
+in 432 cases. Of the 4,779 rules, 4,351 passed everywhere, 253 at
+some sites and 175 at none.
+
+The [previous run](#session-reuse-and-clock-propagation) had three
+fewer differences. On a client missing a logical session timeout
+or advertising a null timeout, session creation returned an error
+immediately. This matched the independent C prediction in each
+case. The recovery test on the second router observed an unexpected
+increase in the single-shard commit counter. The delayed insert took
+79,875,939 ns against an 80 ms minimum. Both prepared transaction
+fsync waits expired again, including in a separate replay.
+
+The [command report](methods-commands.md) records passing required
+C events for all 158 active commands. The [manual options](methods-coverage.md),
+[strict fields](methods-fields.md) and [successful fields](methods-accepted.md)
+use distinct denominators. Of 6,303 modeled [assertion sites](methods-assertions.json),
+6,294 matched and nine differed. Another 2,400 sites were gated and
+two ignored. The [private C report](methods-private.md) accounts
+for 54 failed programs.
+
+```sh
+file=spec/mongodb/8.0/validation/methods-options.json
+for tool in reference_findings option_report assertion_evidence strict_report stable_report command_report private_profiles
+do
+  python3 tests/mongodb/contract/"$tool".py --revision b9506ce05b "$file"
+done
 ```
 
 ## Session reuse and clock propagation
