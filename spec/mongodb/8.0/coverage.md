@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `b9533f9e41f64c1e`. Regenerate with `coverage --matrix`.
+Snapshot `2f140fc421a9de1c`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -727,7 +727,7 @@ The [failpoint suite](README.md#test-commands) defines 19 separate histories. Th
 
 ## Driver specification sources
 
-The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 32 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 1,903 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
+The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 32 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 1,901 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
 
 Explicit prose test sections appear below. The count is the number of distinct rules citing any line of that section.
 
@@ -879,7 +879,7 @@ Local C programs select 133 additional libmongoc entry points and 35 libbson fun
 | dns-srv | 34 | 173 | 5 |
 | dns-txt | 15 | 50 | 6 |
 | driver-runtime | 1 | 13 | 7 |
-| library | 616 | 2013 | 77 |
+| library | 971 | 4252 | 83 |
 | log-settings | 9 | 208 | 12 |
 | socket-calls | 10 | 250 | 27 |
 | tls-streams | 8 | 286 | 24 |

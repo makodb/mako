@@ -3682,6 +3682,7 @@
 {"source": "libmongoc/src/libmongoc/tests/test-mongoc-socket.c", "lines": 420}
 {"source": "libmongoc/src/libmongoc/tests/test-mongoc-stream-tls-error.c", "lines": 384}
 {"source": "libmongoc/src/libmongoc/tests/test-mongoc-structured-log.c", "lines": 849}
+{"source": "libmongoc/src/libmongoc/tests/test-mongoc-topology-description.c", "lines": 426}
 {"source": "libmongoc/src/libmongoc/tests/test-mongoc-uri.c", "lines": 3685}
 {"source": "libmongoc/src/libmongoc/tests/test-mongoc-usleep.c", "lines": 94}
 {"source": "libmongoc/src/libmongoc/tests/test-mongoc-version.c", "lines": 22}

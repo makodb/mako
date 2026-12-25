@@ -13611,6 +13611,18 @@ selection passed 573/616 programs, with 43 cleanup calls after
 failed comparisons left uncredited. The live selection checks
 passed 23/23 steps. Both reports replayed. No Mako run.
 
+**Availability and wire compatibility**
+(`2f140fc421a9de1c`, 20,826 histories, 5,080 rules, 2,754 documents).
+Both manifests matched and all 3,625 offline checks passed. Live
+pool snapshots and topology events passed 45/45 and 36/36 MongoDB
+steps respectively. Private C passed 835 of 971 library programs.
+All [135 paired C predicates](interface.md#token-and-diagnostic-differences)
+matched. The public programs retained 92 differences on incompatible
+servers, 28 network tokens and 15 diagnostics. Correctly modeling the
+empty hello as a network failure exposed another retained token in
+a sixth monitor phase. One cleanup call remained unchecked. All three
+reports replayed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

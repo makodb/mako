@@ -6200,6 +6200,10 @@ uses the server description for wire version. Default to the current
 connection generation when the input omits it. Ignore a response or
 error for a server already removed. The adapter uses local description
 updates, with no socket transport or live deployment.
+An empty response document denotes a transport failure. Invalidate
+that address with a null hello. Passing an empty BSON document as a
+received reply would incorrectly mark a direct connection as having
+received a handshake.
 
 At the end of the selected phase, check one of two outputs.
 
@@ -6223,6 +6227,67 @@ At the end of the selected phase, check one of two outputs.
 
 These inputs check individual driver transitions. They cannot
 establish concurrent monitor ordering or real network deadlines.
+
+#### Known, readable and writable servers
+
+The [availability programs](mongo80/discovery_roles.py) select one
+prefix for each distinct topology type, multiset of server roles,
+published compatibility field (including omission) and effective
+C compatibility. The first three dimensions give 51 groups. Adding
+the wire version check splits four, giving 55. Prefer an upstream
+example and then the shortest prefix. Ties use the inventory name.
+
+Copy the resulting topology. Release the client before inspecting the
+copy. A [known server](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-topology-description.c#L2674-L2693)
+has any role other than Unknown. Require the complete unordered
+array of addresses and types. Dispose of the topology copy and
+the server array separately.
+
+The [monitoring table](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-discovery-and-monitoring/server-discovery-and-monitoring-logging-and-monitoring.md#L364-L377)
+and [selection definitions](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-selection/server-selection.md#L57-L61)
+give the following role predicates. Check writes, default reads,
+all five explicit read modes and four modes with a tag absent
+from every member. The default must agree with primary.
+
+| Topology | Reads | Writes |
+| --- | --- | --- |
+| Unknown | False | False |
+| Single | An available server | Same |
+| Sharded | An available router | Same |
+| LoadBalanced | True | True |
+| Replica set | Apply the mode to primary and secondary roles | A primary |
+
+Unknown and PossiblePrimary are unavailable. When the tag is
+present in the request, both secondary and nearest have no candidates.
+The two preferred modes may still use a primary. Only a replica set
+applies tag filtering here.
+
+In eleven groups the C driver has a separate
+[wire compatibility condition](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-topology-description.c#L2581-L2617).
+For an available server the declared wire range must overlap
+9 through 29. The release initializes absent endpoints to zero.
+An incompatible description precludes both read and write selection.
+Isolate the eleven method calls for each such topology. When the
+table would answer true, record that prediction and the C prediction
+in separate programs with identical inputs. There are 92 such pairs.
+
+#### Token and diagnostic differences
+
+Two additional C predictions preserve every other published field.
+
+* The [invalidation path](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-server-description.c#L527-L540)
+  returns before clearing the last topology token. Check the exact
+  token from the preceding hello in 28 network error phases.
+* The [release](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-topology-description.c#L1940-L1971)
+  uses its own stale tuple message and clears the prior primary's
+  error on replacement. Check the precise string, including an
+  empty one on replacement, in 15 phases.
+
+For all 135 pairs the observed value on the original call can
+authorize checking later disposal only when the independently
+registered C predicate matches. Require the exact program and
+all call inputs, a single changed predicate and a suffix consisting
+solely of destruction or cleanup. The public failure stands.
 
 ### Server choice from fixed topology descriptions
 

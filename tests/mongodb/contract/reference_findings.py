@@ -158,6 +158,7 @@ TOPICS = (
     ("Lock request metadata at a router", "locks.parity"),
     ("Server version after a network failure", "client.sdam_network"),
     ("Stale primary diagnostics", "client.sdam_stale_primary"),
+    ("Server availability and wire compatibility", "client.sdam_write client.sdam_read client.sdam_read_tagged"),
     ("Lookup participant counters", "enlist.counters"),
     ("First attempt to change background compaction", "maint.stop maint.restart maint.immediate_stop"),
     ("Strict API admission of movePrimary", "api.primary"),

@@ -17,6 +17,27 @@ class Condition:
     missing_uri: bool
 
 
+def description_difference(original, release):
+    """An owned snapshot, identical calls and one differing response predicate."""
+    from mongo80.terms import same_pattern
+    if not (original.name.startswith(("driver-library-discovery-", "driver-library-availability-"))
+            and release.name == original.name + "_261"
+            and same_pattern(replace(original, name=release.name, steps=release.steps), release)):
+        raise ValueError("different topology programs")
+    changes = [i for i, (s, t) in enumerate(zip(original.steps, release.steps, strict=True), 1)
+               if not same_pattern(s, t)]
+    n, = changes
+    left, right = original.steps[n - 1], release.steps[n - 1]
+    if not (1 < n < len(original.steps) and right.rules in (
+            ("client.sdam_diagnostic_261",), ("client.sdam_version_261",), ("client.sdam_incompatible",))
+            and same_pattern(replace(left, rules=right.rules, expect=right.expect), right)
+            and not same_pattern(left.expect, right.expect)
+            and all(s.request["api"] in ("mongoc_cleanup", "mongoc_topology_description_destroy")
+                    for s in original.steps[n:])):
+        raise ValueError("topology continuation requires identical inputs followed only by disposal")
+    return n
+
+
 @cache
 def conditions():
     """Register the reviewed public calls and their precompiled release counterparts."""
@@ -31,6 +52,12 @@ def conditions():
     # Each accepted public fixture requires a handle. When the release
     # rejects it, the adapter has no object on which to run the getters.
     local = contract.local_cases()
+    descriptions = {p.name: p for p in local[contract.library.SUITE]}
+    for name, release in descriptions.items():
+        if name.startswith(("driver-library-discovery-", "driver-library-availability-")) and name.endswith("_261"):
+            base = descriptions[name.removesuffix("_261")]
+            n = description_difference(base, release)
+            register(base, n, release.name, release.steps[n - 1].expect)
     published = {(p.source, p.index): p for p in local[uri_parser.SUITE]}
     for release in local[uri_release.SUITE]:
         plan = published.get((release.source, release.index))

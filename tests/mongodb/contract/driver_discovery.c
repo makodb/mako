@@ -27,8 +27,15 @@ static void reply(mongoc_topology_t *topology, const bson_t *input) {
     mc_tpld_modification change = mc_tpld_modify_begin(topology);
     const mongoc_server_description_t *sd = find_server(change.new_td, text(input, "from"));
     if (sd) {
-        mongoc_topology_description_handle_hello(change.new_td, &topology->log_and_monitor,
-            sd->id, &hello, 1, MONGOC_TOPOLOGY_DESCRIPTION_HELLO_CLUSTER_TIME_IGNORE, NULL);
+        if (bson_empty(&hello)) {
+            // In the upstream fixture syntax an empty reply is a network error.
+            bson_error_t error = {0};
+            bson_set_error(&error, MONGOC_ERROR_STREAM, MONGOC_ERROR_STREAM_SOCKET, "synthetic disconnect");
+            mongoc_topology_description_invalidate_server(change.new_td, &topology->log_and_monitor, sd->id, &error);
+        } else {
+            mongoc_topology_description_handle_hello(change.new_td, &topology->log_and_monitor,
+                sd->id, &hello, 1, MONGOC_TOPOLOGY_DESCRIPTION_HELLO_CLUSTER_TIME_IGNORE, NULL);
+        }
         mc_tpld_modify_commit(change);
     } else {
         mc_tpld_modify_drop(change);
@@ -238,9 +245,74 @@ static void replay(mongoc_topology_t *topology, const bson_t *phase) {
     }
 }
 
+/* A description and its server array have separate lifetimes. */
+static mongoc_topology_description_t *copy;
+static mongoc_server_description_t **members;
+static size_t count;
+static bool have_members;
+
+bool discovery_handles_closed(void) {
+    return !copy && !have_members;
+}
+
+static bool readable(const bson_t *req) {
+    if (!strcmp(text(req, "mode"), "default"))
+        return mongoc_topology_description_has_readable_server(copy, NULL);
+    bson_iter_t it;
+    if (!bson_iter_init_find(&it, req, "tagged") || !BSON_ITER_HOLDS_BOOL(&it)) exit(2);
+    mongoc_read_prefs_t *prefs = mongoc_read_prefs_new(read_mode(req));
+    if (bson_iter_bool(&it)) {
+        bson_t tag = BSON_INITIALIZER;
+        BSON_APPEND_UTF8(&tag, "makoAbsent", "unmatched");
+        mongoc_read_prefs_add_tag(prefs, &tag);
+        bson_destroy(&tag);
+    }
+    bool ok = mongoc_topology_description_has_readable_server(copy, prefs);
+    mongoc_read_prefs_destroy(prefs);
+    return ok;
+}
+
+static bool topology_query(const char *api, const bson_t *req, bson_t *out) {
+    if (!strcmp(api, "mongoc_server_descriptions_destroy_all") && have_members) {
+        mongoc_server_descriptions_destroy_all(members, count);
+        members = NULL;
+        count = 0;
+        have_members = false;
+        return true;
+    }
+    if (!copy) return false;
+    if (!strcmp(api, "mongoc_topology_description_type")) {
+        BSON_APPEND_UTF8(out, "value", mongoc_topology_description_type(copy));
+    } else if (!strcmp(api, "mongoc_topology_description_has_readable_server")) {
+        BSON_APPEND_BOOL(out, "value", readable(req));
+    } else if (!strcmp(api, "mongoc_topology_description_has_writable_server")) {
+        BSON_APPEND_BOOL(out, "value", mongoc_topology_description_has_writable_server(copy));
+    } else if (!strcmp(api, "mongoc_topology_description_get_servers") && !have_members) {
+        members = mongoc_topology_description_get_servers(copy, &count);
+        have_members = true;
+        bson_t rows = BSON_INITIALIZER;
+        for (size_t i = 0; i < count; ++i) {
+            bson_t row = BSON_INITIALIZER;
+            BSON_APPEND_UTF8(&row, "address", mongoc_server_description_host(members[i])->host_and_port);
+            BSON_APPEND_UTF8(&row, "type", mongoc_server_description_type(members[i]));
+            append_doc(&rows, (uint32_t)i, &row);
+            bson_destroy(&row);
+        }
+        BSON_APPEND_ARRAY(out, "value", &rows);
+        bson_destroy(&rows);
+    } else if (!strcmp(api, "mongoc_topology_description_destroy")) {
+        mongoc_topology_description_destroy(copy);
+        copy = NULL;
+    } else return false;
+    return true;
+}
+
 bool discovery_query(const char *api, const bson_t *req, bson_t *out) {
+    if (bson_has_field(req, "topologyProbe")) return topology_query(api, req, out);
+    if (!discovery_handles_closed()) return false;
+    bool owned = !strcmp(api, "mongoc_topology_description_new_copy");
     bool watching = !strcmp(api, "mongoc_client_set_apm_callbacks");
-    if (!watching && strcmp(api, "mongoc_topology_description_type")) return false;
+    if (!watching && !owned && strcmp(api, "mongoc_topology_description_type")) return false;
     bson_t fixture;
     subdoc(req, "discoveryFixture", &fixture);
     mongoc_log_set_handler(NULL, NULL);
@@ -271,7 +343,12 @@ bool discovery_query(const char *api, const bson_t *req, bson_t *out) {
         BSON_APPEND_ARRAY(out, "changes", &seen.rows);
     } else {
         mc_shared_tpld snapshot = mc_tpld_take_ref(client->topology);
-        observation(out, snapshot.ptr);
+        if (owned) {
+            copy = mongoc_topology_description_new_copy(snapshot.ptr);
+            BSON_APPEND_BOOL(out, "value", copy != NULL);
+        } else {
+            observation(out, snapshot.ptr);
+        }
         mc_tpld_drop_ref(&snapshot);
     }
     mongoc_client_destroy(client);

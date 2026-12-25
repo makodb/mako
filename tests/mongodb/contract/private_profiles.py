@@ -161,6 +161,12 @@ def comparisons(entries, failed):
                 continue
             require(name not in skipped, "excluded parser has a public verdict")
             relation = parser_relation(entries[base], release)
+        elif suite == "library" and name.endswith("_261"):
+            from driver_tail import description_difference
+            base = name.removesuffix("_261")
+            require(base in entries and entries[base][0] == suite, "missing public topology program")
+            description_difference(entries[base][2], plan)
+            relation = "same topology input and calls"
         elif case is not None and name.endswith("_261"):
             base = name.removesuffix("_261")
             require(base in entries, "missing public program " + base)

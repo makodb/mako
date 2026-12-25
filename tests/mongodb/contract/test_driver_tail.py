@@ -36,7 +36,9 @@ class PrivateTail(unittest.TestCase):
     def test_only_pinned_full_plans_can_continue(self):
         guards = driver_tail.conditions()
         self.assertEqual(sum(g.missing_uri for g in guards.values()), 32)
-        self.assertEqual(sum(not g.missing_uri for g in guards.values()), 11)
+        topology = {key for key in guards if key[0].startswith("driver-library-")}
+        self.assertEqual(len(topology), 135)
+        self.assertEqual(sum(not g.missing_uri for key, g in guards.items() if key not in topology), 11)
         plan, values = self.uri()
         self.assertIsNone(driver_tail.condition(plan, 2))
         bad = replace(plan.steps[0], expect=replace(plan.steps[0].expect,
