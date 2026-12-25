@@ -159,7 +159,7 @@ def applies(plan):
 
 
 def histories(inputs):
-    from . import classic, classic_live, classic_predicates, classic_special, classic_types
+    from . import classic, classic_controls, classic_live, classic_predicates, classic_special, classic_types
     from . import qe_connect, qe_credentials, qe_generated, qe_plain, qe_pools
     from . import qe_bulk, qe_catalog, qe_compact, qe_crud, qe_equality, qe_explicit, qe_fields, qe_prose, qe_validator
     return [bypass(inputs), *qe_explicit.histories(inputs), *qe_prose.histories(inputs),
@@ -169,5 +169,6 @@ def histories(inputs):
             *qe_plain.histories(inputs),
             *qe_compact.histories(inputs), *classic.histories(inputs), *classic_types.histories(inputs),
             *classic_predicates.histories(inputs), *classic_live.histories(inputs), *classic_special.histories(inputs),
+            *classic_controls.histories(inputs),
             *qe_generated.histories(inputs), *qe_credentials.histories(inputs), *qe_pools.histories(inputs),
             *qe_connect.histories(inputs)]

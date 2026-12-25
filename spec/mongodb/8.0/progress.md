@@ -11439,6 +11439,17 @@ declared BSON type. The unindexed value was present in binary storage
 and in the decrypted read by identifier. Its plain string comparison
 matched nothing. All five automatic analysis cases remain gated.
 
+**Classic CRUD without provider access**
+(`7f8948958dfc36b4`, 12,202 histories, 4,362 rules, 2,170 documents).
+Both manifest exports agreed and 3,003 tests passed. The queryable
+selection passed 6,258 steps in 402 histories. The plain C client
+rejected the operator-free update locally. Eight other operations
+reached MongoDB. In particular the rename preserved the entire
+stored binary value, and the literal upsert failed validation with
+code 121. The fixed killOp identifier is never used in a live call.
+No automatic rejection or provider behavior gains a pass from these
+controls.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

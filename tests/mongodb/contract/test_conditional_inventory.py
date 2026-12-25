@@ -20,9 +20,9 @@ class ConditionalInventory(unittest.TestCase):
         rows, sites = sources.rows("unified"), sources.rows("assertions")
         summary = conditional.summarize(rows, sites, self.cases, self.inputs, self.vault)
         self.assertEqual((summary["cases"], summary["sites"], summary["remaining"]), (375, 1616, 0))
-        self.assertEqual((sum(summary["explicit"].values()), summary["explicitHistories"]), (286, 130))
+        self.assertEqual((sum(summary["explicit"].values()), summary["explicitHistories"]), (287, 131))
         self.assertEqual((summary["controlCases"], summary["controlOperations"], summary["controlHistories"]),
-                         (27, 40, 22))
+                         (35, 48, 30))
         for model, module, size in (("classic_provider", cloud, (10, 37)), ("classic_schema", schemas, (6, 16))):
             group = [r for r in self.cases if r["model"] == model]
             self.assertTrue(conditional.identical(group, list(module.cases(self.inputs))))

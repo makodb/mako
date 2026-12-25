@@ -10812,6 +10812,31 @@ Apply the valid request, check the new grants, drop the role and require
 absence. The C simple command exercises a separate set of role names
 with the same comparisons. No role is assigned to an account.
 
+#### Ordinary operations on encrypted documents
+
+Use the public stored BSON and the published validator in an
+isolated replica. Run the [C controls](mongo80/classic_controls.py)
+on a plain client. No operation reads keys or connects to a provider.
+
+* A literal string equality on the randomized path matches neither
+  a binary value nor an absent field. Require zero count, no distinct
+  values, no find results and no matched, changed or upserted rows.
+* For an upsert of a literal string on the alternate-name path,
+  require validation code 121, no identifier and an empty collection.
+  For a rename of the encrypted string to the randomized path,
+  infer from the [subtype checks](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/json_schema/encrypt.js#L10-L18)
+  that the existing encrypted string satisfies validation. Require
+  the same bytes at the new name and absence at the old name.
+* Require the C update method to reject a document without operators
+  before sending any command. A database aggregate starting with
+  `$currentOp` must reach the server and fail outside `admin`.
+
+Read back all stored rows. Keep the automatic examples, provider
+requirements and rejection texts separate. The published fixed
+operation identifier for `killOp` stays out of live commands.
+The [owned interruption history](mongo80/interrupt.py) checks the
+database restriction with a handle identifying its own blocked write.
+
 #### Plain commands on encrypted fields
 
 Use a separate client without query analysis or decryption to

@@ -239,7 +239,7 @@ checks select 633 and isolated checks select the other 134. Two
 deprecated hints remain in the headers without symbols. Track
 argument forms and results separately from those counts.
 
-On contract `e3144d5a2adaf192`, all 910 ordinary 8.0 candidates and 148 conditional
+On contract `7f8948958dfc36b4`, all 910 ordinary 8.0 candidates and 148 conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server
@@ -253,7 +253,7 @@ use a local identity fixture. MongoDB supplies application replies and
 actual one-shot errors. Enterprise authentication remains unvalidated.
 [Source contracts](../../spec/mongodb/8.0/README.md#conditional-case-audit)
 account for the other 375 conditional cases and their 1,616 assertion
-sites. Of these cases, 286 have local counterparts and 27 others
+sites. Of these cases, 287 have local counterparts and 35 others
 have separate controls for specific operations. The original provider
 and automatic analysis prerequisites remain in force.
 Of 8,705 individual assertion sites, 6,303 map to executable histories,

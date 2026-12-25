@@ -2550,6 +2550,12 @@ corresponding stored BSON through a separate client. The source
 contracts preserve automatic analysis and the original provider where
 required.
 
+Nine [ordinary controls](interface.md#ordinary-operations-on-encrypted-documents)
+cover the C argument check and eight server operations from the
+remaining classic CRUD cases. Each compares the entire stored result.
+The fixed operation identifier in the published interruption example
+has no live counterpart.
+
 [Collection creation](mongo80/qe_generated.py) models the observable
 order of key creation, catalog changes and index creation. It checks
 the returned options and the original options independently. In the

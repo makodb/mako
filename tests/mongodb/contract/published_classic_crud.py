@@ -228,4 +228,11 @@ def cases(inputs, root=None):
             requirements = ["aws"] if file == m.BYPASS else ["automaticQueryAnalysis", "aws"]
             history = local.label(case) if local.supported(case) else None
             model = {**metadata, "tests": tests}
-            yield base.entry(model, case.index, "classic_crud", requirements, history, "classicCRUD")
+            item = base.entry(model, case.index, "classic_crud", requirements, history, "classicCRUD")
+            if history is None and file != m.COMMAND:
+                label = "qe-control-" + case.label
+                if case.file == m.UPDATE and case.index == 5:
+                    item.update(explicitHistory=label, explicitCheck="clientArgument")
+                else:
+                    item.update(controlHistory=label, controlOperations=[0])
+            yield item

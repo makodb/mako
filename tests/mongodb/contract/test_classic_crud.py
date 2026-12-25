@@ -17,7 +17,7 @@ class ClassicCRUD(unittest.TestCase):
         self.assertEqual(rows, list(audit.cases(self.inputs)))
         self.assertEqual(len(rows), 36)
         self.assertEqual(sum(len(list(conditional.operation_sites(row))) for row in rows), 169)
-        links = [row["explicitHistory"] for row in rows if "explicitHistory" in row]
+        links = [row["explicitHistory"] for row in rows if row.get("explicitCheck") == "classicCRUD"]
         plans = {plan.name: plan for plan in local.histories(self.inputs)}
         self.assertEqual((len(links), len(plans)), (26, 26))
         bypass = "qe-" + m.Case(m.BYPASS).label
