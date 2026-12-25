@@ -167,6 +167,7 @@ from mongo80 import api_stable_exchange
 from mongo80 import api_stable_session
 from mongo80 import api_stable_txn
 from mongo80 import api_stable_restrictions
+from mongo80 import api_stable_shared
 from mongo80 import applied_defaults, default_admission, default_propagation
 from mongo80.stable import histories as stable_histories
 from mongo80 import capped_option_pairs, catalog_option_pairs, diagnostic_option_pairs
@@ -218,7 +219,7 @@ PRIVATE_SUITES = (*(m.SUITE for m in VOTER_CONTROLS), resharding_fields.CONTROL,
 STRICT_FIELDS = (api_read_fields, api_write_fields, api_catalog_fields, api_encrypted_fields, api_cursor_fields)
 API_OPTIONS = (*STRICT_FIELDS, api_cursor_controls, api_stable_reads, api_stable_writes, api_stable_catalog,
                api_stable_indexes, api_stable_storage, api_stable_cursor, api_stable_stream, api_stable_hello,
-               api_stable_exchange, api_stable_session, api_stable_txn, api_stable_restrictions)
+               api_stable_exchange, api_stable_session, api_stable_txn, api_stable_restrictions, api_stable_shared)
 
 OPTION_TYPES = {"read_type_": option_pairs, "write_type_": write_option_pairs,
                 "write_boundary_": write_boundaries, "index_type_": index_option_pairs,

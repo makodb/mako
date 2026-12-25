@@ -118,6 +118,8 @@ on one private router. The stable field audit separates the matched
 router event pairs from simple C commands.
 Use `--suite stable-restrictions` for [stable fields with restricted use](interface.md#stable-fields-with-restricted-use)
 on an ordinary create and unprepared transaction completion.
+Use `--suite stable-shared-options` for [stable shared arguments](interface.md#stable-shared-arguments)
+including signed clocks, statement retries, preferences and transaction read concern.
 
 Use `--suite default-propagation` for [replica set defaults](interface.md#global-concern-defaults)
 across elections and restarts. Use `--module test_default_propagation`

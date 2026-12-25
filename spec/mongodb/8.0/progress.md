@@ -11680,6 +11680,17 @@ MongoDB passed all 61 restriction steps, 240 prepared transaction steps,
 The two separate exchange interpretations remain unresolved. All 3,081
 offline checks passed. No Mako validation ran.
 
+**Shared stable arguments**
+(`afd4467aeb48ec8b`, 12,965 histories, 4,442 rules, 2,177 documents).
+Covered the strict API envelope, operation identifiers, comments, limits,
+read preference, logical clocks, read and write concerns, retry receipts
+and transaction statement identifiers. The shared identifier has its own
+read and commit cases, separate from the local find-and-modify field.
+All 3,086 offline checks passed. MongoDB passed the new 106 steps and
+all 341 restriction, routed transaction and retry receipt steps. It
+passed 160 of 161 metadata steps. The existing replication argument
+case matched the separate prediction. No Mako validation ran.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

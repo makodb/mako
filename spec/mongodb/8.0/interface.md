@@ -9801,6 +9801,30 @@ control commits normally and exposes the row. The prepared controls
 are in the separate `prepared` suite. Their preparation command
 provides no strict v1 acceptance credit.
 
+#### Stable shared arguments
+
+Use [explicit strict requests](mongo80/api_stable_shared.py) with each
+deprecation setting, a positive insert time limit, a document comment
+and a UUID operation key. Test four read preferences on the private
+standalone and repeat the query without the preference or key.
+The C client must carry the options in its monitored events.
+
+On a replica member and through a router, propagate the signed cluster
+time from an acknowledged majority write to a majority read after its
+operation time. Require nondecreasing clock values and the original
+rows. On each deployment issue an upserting increment twice with
+the same session, transaction number and statement identifier.
+Require the original upsert result twice. Only the second execution
+reports the retried statement. Check the stored value for exactly
+one increment.
+
+Supply local, majority or snapshot read concern on the first
+transactional insert. Omit it on continuation. Require private
+visibility before commit, a majority commit and public visibility
+afterward. Use statement IDs 0, 1 and 2 on the transactional insert,
+read and commit. The read and commit use the shared declaration.
+The insert and the separate retry test have command-local declarations.
+
 #### API continuation parameters
 
 Let P be either the empty set of API parameters or version `"1"` with

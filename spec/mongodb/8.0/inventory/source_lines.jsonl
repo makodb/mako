@@ -1636,6 +1636,7 @@
 {"source": "release/jstests/core/txns/libs/prepare_helpers.js", "lines": 165}
 {"source": "release/jstests/core/txns/multi_statement_transaction_command_args.js", "lines": 367}
 {"source": "release/jstests/core/txns/read_concern.js", "lines": 117}
+{"source": "release/jstests/core/txns/statement_ids_accepted.js", "lines": 234}
 {"source": "release/jstests/core/txns/write_conflicts_with_non_txns.js", "lines": 147}
 {"source": "release/jstests/core/version_api_list_commands_verification.js", "lines": 18}
 {"source": "release/jstests/core/version_api_v1_command_coverage.js", "lines": 83}
