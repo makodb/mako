@@ -105,4 +105,6 @@ def cases(inputs, root=None):
                     item["explicitCheck"] = "results"
             elif domain.bounded and not case.inputs and any(p.wrong_type for p in case.queries):
                 item.update(explicitHistory="qe-range-bound-" + domain.name.lower(), explicitCheck="reject")
+            elif not domain.bounded and (case.insert_error == r.WRONG or any(p.wrong_type for p in case.queries)):
+                item.update(controlHistory="qe-control-range-" + domain.name.lower(), controlOperations=[0])
             yield item

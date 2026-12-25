@@ -10812,6 +10812,25 @@ Apply the valid request, check the new grants, drop the role and require
 absence. The C simple command exercises a separate set of role names
 with the same comparisons. No role is assigned to an account.
 
+#### Plain commands on encrypted fields
+
+Use a separate client without query analysis or decryption to
+send the original integer zero to a field declared for unbounded
+double or decimal ranges. On insertion require validation error
+121 for item zero, no inserted identifier and an empty collection.
+On a sorted range lookup require no match. Repeat the lookup after
+inserting a valid zero with the explicit C API. The plain client's
+numeric predicate still cannot match the stored BSON binary value
+under [type bracketing](https://www.mongodb.com/docs/v8.0/reference/bson-type-comparison-order/).
+An unrestricted read with automatic decryption must recover exactly
+one zero in the declared BSON type.
+
+For an unindexed string insert the published value using explicit
+encryption. Send the original string equality on the plain client.
+Require an empty result, the original value after decryption by
+identifier and exactly one binary field value in storage. All five
+automatic query analysis errors remain gated.
+
 #### Validator and partial index controls
 
 For a local schema and for an encrypted field map, the published C

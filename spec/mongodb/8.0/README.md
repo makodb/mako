@@ -2410,6 +2410,11 @@ a source obligation. Schema-specific wrong-type cases without an
 explicit counterpart have no such link. All automatic cases remain
 gated in the published assertion counts.
 
+The two unbounded range schemas have four [server controls](interface.md#plain-commands-on-encrypted-fields)
+on the original literal int32 operands. The unindexed equality case
+has a separate control for the find operation alone. None substitutes
+for the automatic client rejection.
+
 Five bounded schemas supply a type through explicit minimum and
 maximum values. Insert one valid value and check a rejected bound
 of another BSON type at the same numeric position. A correctly

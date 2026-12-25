@@ -188,4 +188,6 @@ def cases(inputs, root=None):
                     "createEntities": model["createEntities"], "initialData": model["initialData"], **test}
             if not (file == e.UNINDEXED and i):
                 item.update(explicitHistory="qe-" + case.label, explicitCheck="equality")
+            else:
+                item.update(controlHistory="qe-control-unindexed", controlOperations=[1])
             yield item

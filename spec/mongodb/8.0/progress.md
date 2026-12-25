@@ -11428,6 +11428,17 @@ passed 6,072/6,072 steps in 378 histories, including six additional
 validator and partial index controls. The automatic analysis errors
 remain gated.
 
+**Plain commands on range and unindexed fields**
+(`e3144d5a2adaf192`, 12,193 histories, 4,356 rules, 2,169 documents).
+Both manifest exports agreed. The offline checks passed 2,999 tests.
+The queryable suite passed 6,178 steps in 384 histories. Literal
+int32 inserts failed validation on each unbounded fractional range
+field. The plain range lookups still returned no rows after a valid
+explicit write, and the configured reads returned zero with the
+declared BSON type. The unindexed value was present in binary storage
+and in the decrypted read by identifier. Its plain string comparison
+matched nothing. All five automatic analysis cases remain gated.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
