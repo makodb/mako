@@ -14841,6 +14841,15 @@ getters and bulk append functions receive null-terminated names.
 Those four complete inputs cannot reach these entry points, so
 they receive no C validation credit.
 
+The [GridFS test](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/tests/test-mongoc-ns-validation.c#L189-L211)
+uses a BSON option with an explicit byte length. Require an invalid
+namespace for a six-byte bucket name containing a NUL and allow
+`fs.dotted`. Separately check libmongoc 2.6.1's 128-byte buffer.
+The `.chunks` suffix and terminator consume eight bytes. A prefix
+of 121 bytes is an invalid argument. At 120 bytes, check the full
+prefix in a find against the files collection. Exercise the boundary
+with ASCII and multibyte UTF-8 names.
+
 The [split error schedules](mongo80/bulk_split_errors.py) combine the
 [driver prose cases](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/tests/README.md#L181-L234)
 with two size batches of two inserts. Seed duplicate keys at original

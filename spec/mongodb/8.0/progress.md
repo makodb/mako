@@ -12577,6 +12577,14 @@ and 38 identifier steps passed. Retain the six existing output
 explain differences. Four NUL-terminated C name arguments have
 no representation for the full input of case 17. No Mako run.
 
+**GridFS names with byte lengths**
+(`872ba72cd9701d77`, 16,256 histories, 4,639 rules, 2,209 documents).
+Reject an embedded NUL inside a BSON bucketName and preserve the
+dotted name in the files lookup. Verify the 120-byte boundary
+with ASCII and multibyte UTF-8. All 3,291 offline tests, 21 name,
+4,693 GridFS and five insert validation steps passed. Of the 58
+separate public GridFS comparisons 15 matched. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

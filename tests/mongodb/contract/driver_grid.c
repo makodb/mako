@@ -140,6 +140,12 @@ bool invoke_grid(mongoc_client_t *client, grid_state_t *grid, const bson_t *req,
         mongoc_database_t *db = mongoc_client_get_database(client, "contract");
         subdoc(req, "opts", &opts);
         grid->bucket = mongoc_gridfs_bucket_new(db, &opts, NULL, &err);
+        if (bson_has_field(req, "checkBucketName")) {
+            BSON_APPEND_BOOL(output, "invalidNamespace", err.domain == MONGOC_ERROR_NAMESPACE &&
+                             err.code == MONGOC_ERROR_NAMESPACE_INVALID);
+            BSON_APPEND_BOOL(output, "invalidArgument", err.domain == MONGOC_ERROR_COMMAND &&
+                             err.code == MONGOC_ERROR_COMMAND_INVALID_ARG);
+        }
         bson_destroy(&opts);
         mongoc_database_destroy(db);
         ok = grid->bucket != NULL;

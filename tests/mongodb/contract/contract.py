@@ -1168,8 +1168,9 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError(f"invalid operator constraint history {plan.name}")
         discovery = layer == "client" and discovery_program(plan)
         if layer == "client" and (plan.name.startswith(name_validation.PREFIX) or any(
-                "viaDatabase" in s.request or "checkNames" in s.request or
-                {name_validation.INVALID, name_validation.VALID, name_validation.CHECK}.intersection(s.rules)
+                {"viaDatabase", "checkNames", "checkBucketName"}.intersection(s.request) or
+                {name_validation.INVALID, name_validation.VALID, name_validation.CHECK,
+                 name_validation.BUCKET_NAME, name_validation.BUCKET_SIZE, name_validation.BUCKET_FILE}.intersection(s.rules)
                 for s in plan.steps)) and not name_validation.registered(plan):
             raise ValueError(f"invalid namespace check in {plan.name}")
         if layer == "client" and (plan.name == "driver-insert_validation_info" or any(
