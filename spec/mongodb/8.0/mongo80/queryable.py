@@ -153,12 +153,18 @@ def bypass(inputs):
 
 
 def applies(plan):
+    # The decryption event tests use automatic decryption on the key vault
+    # fixture. They have a separate, exact registration in vault_programs.
+    if type(plan) is vault.Program and plan.profile == replica.VAULT_FAULTS:
+        return False
     return plan.profile == PROFILE or isinstance(plan, Program) or any(
         "queryable" in s.request or s.request.get("api") == ENABLE or s.request.get("api", "").startswith(OPTS)
         for s in plan.steps)
 
 
 def histories(inputs):
+    from . import qe_prose_creation
+    from . import qe_prose_equality
     from . import crypt_commands, key_contexts, provider_lookup
     from . import classic, classic_controls, classic_live, classic_predicates, classic_special, classic_types
     from . import classic_storage
@@ -166,6 +172,7 @@ def histories(inputs):
     from . import qe_connect, qe_credentials, qe_generated, qe_plain, qe_pools
     from . import qe_bulk, qe_catalog, qe_compact, qe_crud, qe_equality, qe_explicit, qe_fields, qe_prose, qe_validator
     return [bypass(inputs), *qe_explicit.histories(inputs), *qe_prose.histories(inputs),
+            *qe_prose_equality.histories(inputs), *qe_prose_creation.histories(inputs),
             *qe_crud.histories(inputs), *qe_fields.histories(inputs), *qe_catalog.histories(inputs),
             *qe_validator.histories(inputs), *qe_equality.histories(inputs), *qe_bulk.histories(inputs),
             *qe_validator.server_controls(inputs),

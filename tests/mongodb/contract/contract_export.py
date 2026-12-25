@@ -6,6 +6,7 @@ from enum import Enum
 from functools import cache
 import hashlib
 import json
+from pathlib import Path
 import re
 import struct
 
@@ -131,6 +132,24 @@ def hashes(compiled):
 
 def manifest(rows):
     return "".join(f"{rows[name]}  {name}\n" for name in sorted(rows))
+
+
+def bundle(destination):
+    """Compile once, leaving the checked-in inputs and the live runner untouched."""
+    output = Path(destination)
+    if output.exists():
+        raise ValueError("export bundle needs a new directory")
+    before = contract.contract_id()
+    runner = contract.harness_id()
+    data = manifest(hashes(models())).encode("ascii")
+    report = contract.coverage(details=True)
+    report["specSHA256"] = contract.contract_id_with_manifest(data)
+    markdown = "\n".join(contract.matrix.markdown(report)).rstrip() + "\n"
+    if before != contract.contract_id() or runner != contract.harness_id():
+        raise ValueError("source files changed during export")
+    output.mkdir()
+    (output / "histories.sha256").write_bytes(data)
+    (output / "coverage.md").write_text(markdown, encoding="utf-8")
 
 
 def parse(data):

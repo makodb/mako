@@ -24,6 +24,7 @@ typedef struct {
     bool cursor;
     bool write_result;
     bool server_replies;
+    bool decryption_events;
     bool snapshot;
     bool attempts;
     bool attempt_errors;
@@ -126,6 +127,19 @@ static void attempt(monitor_t *monitor, const char *phase, const char *name, int
 
 static void failed(const mongoc_apm_command_failed_t *event) {
     monitor_t *monitor = mongoc_apm_command_failed_get_context(event);
+    if (monitor->decryption_events && monitor->metadata &&
+        !strcmp(mongoc_apm_command_failed_get_command_name(event), "aggregate")) {
+        bson_t row = BSON_INITIALIZER;
+        bson_error_t error = {0};
+        mongoc_apm_command_failed_get_error(event, &error);
+        BSON_APPEND_UTF8(&row, "phase", "failed");
+        BSON_APPEND_BOOL(&row, "server", error.domain == MONGOC_ERROR_SERVER);
+        BSON_APPEND_BOOL(&row, "streamSocket", error.domain == MONGOC_ERROR_STREAM &&
+                         error.code == MONGOC_ERROR_STREAM_SOCKET);
+        BSON_APPEND_INT32(&row, "code", (int32_t)error.code);
+        append_doc(monitor->metadata, monitor->metadata_count++, &row);
+        bson_destroy(&row);
+    }
     if (monitor->checkout_failures && !strcmp(mongoc_apm_command_failed_get_command_name(event), "getMore")) {
         bson_t row = BSON_INITIALIZER;
         const bson_t *reply = mongoc_apm_command_failed_get_reply(event);
@@ -235,6 +249,17 @@ static void succeeded(const mongoc_apm_command_succeeded_t *event) {
         return;
     }
     if (!monitor->metadata) {
+        return;
+    }
+    if (monitor->decryption_events) {
+        /* Only retain the aggregate completion. Key vault replies are never part of this observation. */
+        if (!strcmp(mongoc_apm_command_succeeded_get_command_name(event), "aggregate")) {
+            bson_t row = BSON_INITIALIZER;
+            BSON_APPEND_UTF8(&row, "phase", "succeeded");
+            BSON_APPEND_DOCUMENT(&row, "reply", mongoc_apm_command_succeeded_get_reply(event));
+            append_doc(monitor->metadata, monitor->metadata_count++, &row);
+            bson_destroy(&row);
+        }
         return;
     }
     if (monitor->cursor && !strcmp(mongoc_apm_command_succeeded_get_command_name(event), "killCursors")) {
@@ -1273,6 +1298,7 @@ int main(int argc, char **argv) {
                          bson_has_field(req, "observeAttemptCursor");
         monitor.write_result = bson_has_field(req, "observeWriteResult");
         monitor.server_replies = bson_has_field(req, "observeServerReplies");
+        monitor.decryption_events = bson_has_field(req, "observeDecryptionEvents");
         monitor.snapshot = bson_has_field(req, "observeSnapshot");
         bool oidc = bson_has_field(req, "oidcCheck");
         bson_t callbacks = BSON_INITIALIZER;
@@ -1300,7 +1326,7 @@ int main(int argc, char **argv) {
         monitor.cursor_service = bson_has_field(req, "observeCursorService");
         monitor.operation = bson_has_field(req, "observeOperation");
         monitor.metadata = monitor.cursor || monitor.write_result || monitor.snapshot || monitor.attempts ||
-                           monitor.server_replies ||
+                           monitor.server_replies || monitor.decryption_events ||
                            monitor.router || bson_has_field(req, "observeTimes")
                                ? &metadata : NULL;
         monitor.metadata_count = 0;
@@ -1494,6 +1520,7 @@ int main(int argc, char **argv) {
         bson_destroy(&callbacks);
         if (monitor.metadata) {
             const char *key = oidc ? "oidcAttempts" : monitor.router ? "routerEvents" : monitor.attempts ? "attemptEvents" :
+                              monitor.decryption_events ? "aggregateCompletions" :
                               monitor.server_replies ? "serverReplies" :
                               monitor.cursor ? "batches" : monitor.write_result ? "succeeded" :
                               monitor.snapshot ? "snapshotReplies" : "clocks";

@@ -325,6 +325,22 @@ unexecuted profile, omitting an observation or broadening a predicate
 without a controlling source cannot close a gap. Re-run the relevant
 checks after every change to their source or adapter.
 
+Batch related changes after checking the affected programs in
+isolation. For example, [regenerate the manifest and matrix](README.md)
+and stage the reviewed files. Exercise the local encryption examples
+and vault deadlines in one invocation.
+
+```sh
+scripts/mongodb_container.sh --staged bash scripts/test_mongodb.sh run mongodb --offline \
+  --suite encryption-prose --also-suite timeout-key-vault
+```
+
+Each selection starts its own process, runs its own deployments
+and writes a separate report. The selections share the compilation
+and offline checks. Run the full inventory when a milestone is
+ready for publication or a shared change needs broad coverage.
+Keep failures, interruptions and any subsequent retries distinct.
+
 The MongoDB runner checks the container's cgroup v2 process quota
 before starting independent deployments. For a limit of 2,048 tasks,
 it uses at most three background groups and one foreground group.
@@ -339,12 +355,14 @@ the frozen tree. An interrupted job without a report counts for nothing.
 
 ```sh
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh sources --offline
-scripts/mongodb_container.sh bash scripts/test_mongodb.sh check
-scripts/mongodb_container.sh --staged bash scripts/test_mongodb.sh run mongodb --offline
+(
+set -- --suite all
 for suite in failpoints server-faults router-faults discovery-faults pool-faults pool-events driver-helpers primary-catchup record-replication member-discovery initial-sync reshard-recovery retry-timeouts sync-chaining routed-lag await-commit partition-source preset-resharding authenticated-retries authentication-monitoring balanced-endpoints balanced-pools balanced-logging key-vault oidc-protocol queryable
 do
-  scripts/mongodb_container.sh --staged bash scripts/test_mongodb.sh run mongodb --offline --suite "$suite"
+  set -- "$@" --also-suite "$suite"
 done
+scripts/mongodb_container.sh --staged bash scripts/test_mongodb.sh run mongodb --offline "$@"
+)
 scripts/mongodb_container.sh --staged bash scripts/test_mongodb.sh driver-model --offline --suite all
 scripts/mongodb_container.sh --staged bash scripts/test_mongodb.sh reference-report >reference.json
 ```

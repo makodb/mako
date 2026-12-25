@@ -325,16 +325,28 @@ the adapter. A matching history digest alone cannot attest to those.
   int32 and null use JSON primitives. Unknown term types stop export.
 
 After editing a source-derived rule or generator, review the affected
-case exports and the changes in the manifest. Rebuild into a temporary
-file to avoid replacing a valid manifest if generation fails.
+case exports and the changes in the manifest. The bundle command
+compiles once for both the manifest and the coverage matrix. It
+requires a new directory and computes the snapshot digest with the
+candidate manifest. The live runner always hashes the installed files.
+Check an independent export before copying either file.
 
 ```sh
-next=$(mktemp)
-scripts/mongodb_container.sh bash scripts/test_mongodb.sh export --manifest >"$next" &&
-  cp "$next" spec/mongodb/8.0/histories.sha256
-rm -f "$next"
-git diff -- spec/mongodb/8.0/histories.sha256
-scripts/mongodb_container.sh bash scripts/test_mongodb.sh check
+(
+  set -eu
+  next=$(mktemp -d ./.mongodb-export.XXXXXXXX)
+  trap 'rm -r -- "$next"' EXIT
+  scripts/mongodb_container.sh bash scripts/test_mongodb.sh export --bundle "$next/proposal" &
+  bundle=$!
+  status=0
+  scripts/mongodb_container.sh bash scripts/test_mongodb.sh export --manifest >"$next/second" || status=$?
+  wait "$bundle"
+  test "$status" = 0
+  cmp "$next/second" "$next/proposal/histories.sha256"
+  cp "$next/proposal/histories.sha256" "$next/proposal/coverage.md" spec/mongodb/8.0/
+  git diff -- spec/mongodb/8.0/histories.sha256 spec/mongodb/8.0/coverage.md
+  scripts/mongodb_container.sh bash scripts/test_mongodb.sh check
+)
 ```
 
 The offline check requires the full name set and all digests to

@@ -13480,6 +13480,18 @@ Seven of nine vault operations met every check. On standalone, one
 expired before the find and one during setup. Neither demonstrated
 the intended server delay. No Mako run.
 
+**Local encryption examples and faster source export**
+(`64d6158aa540734f`, 19,485 histories, 4,924 rules, 2,394 documents).
+The [numbered inventory](inventory/encryption_prose.jsonl) names 27 programs
+in nine of 28 sections. All 3,542 offline checks passed. The C driver
+passed 2,215 key-vault and 8,146 queryable encryption steps. Four separate
+predictions about named providers still differed. The deadline selection
+passed 152 of 153 steps. One replica setup expired before the intended
+delay. The two earlier standalone differences did not recur.
+The new bundle matched a separate manifest generated under another
+hash seed and an independently compiled coverage matrix byte for byte.
+Use `encryption-prose` for focused checks. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

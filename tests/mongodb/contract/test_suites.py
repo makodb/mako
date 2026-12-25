@@ -135,6 +135,7 @@ class SuiteTests(unittest.TestCase):
                             "retry-cmap": helpers,
                             "insert-faults": native,
                             "crud-prose-faults": native,
+                            "encryption-prose": {**separate[vault.SUITE], **separate[qe.SUITE]},
                             "vault-names": separate[qe.SUITE],
                             server_discovery.SUITE: discovery, pool_faults.SUITE: controlled,
                             **separate}.get(name, full)

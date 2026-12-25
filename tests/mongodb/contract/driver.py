@@ -1259,7 +1259,11 @@ def _bound_calls(binary, port, plan, bindings):
     uri = connection_string(port, plan, None)
 
     def request(index):
-        return bsoncodec.encode(resolve(plan.steps[index].request, bindings))
+        doc = resolve(plan.steps[index].request, bindings)
+        if type(plan) is key_vault.Program and "invalidLocalFixture" in doc:
+            from mongo80 import decrypt_events
+            doc = decrypt_events.invalid_fixture(doc)
+        return bsoncodec.encode(doc)
 
     return _live_calls(binary, uri, plan, request)
 

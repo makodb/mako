@@ -37,7 +37,7 @@ def prepared(ids):
     return supplied, final, events, keys
 
 
-def make(case, initial, fields, writes):
+def make(case, initial, fields, writes, *, collection=q.COLL):
     missing = case == "missing"
     bad = case in ("bad-id", "partial")
     output = case != "no-output"
@@ -45,17 +45,18 @@ def make(case, initial, fields, writes):
     completed = {"encryptedFields": {"fields": fields}}
     events = list(writes)
     if not missing:
-        events.extend(q.event({"create": name, "clusteredIndex": qe_catalog.CLUSTER}) for name in OWNERS)
-        events.append(q.event({"create": q.COLL, **completed}))
+        events.extend(q.event({"create": name, "clusteredIndex": qe_catalog.CLUSTER})
+                      for name in q.state(collection).values())
+        events.append(q.event({"create": collection, **completed}))
         if not bad:
-            events.append(q.event({"createIndexes": q.COLL, "indexes": [q.INDEX]}))
+            events.append(q.event({"createIndexes": collection, "indexes": [q.INDEX]}))
     values = {"input": options}
     if output:
         values["output"] = {} if missing else completed
     rule = REJECT if bad or missing else MAKE
     result = q.call(rule, v.PREFIX + "create_encrypted_collection", plain=True, vault=True,
-                    database=q.DB, collection=q.COLL, opts=options, returnOptions=output, provider="local",
-                    events=events, result={**values, "name": q.COLL})
+                    database=q.DB, collection=collection, opts=options, returnOptions=output, provider="local",
+                    events=events, result={**values, "name": collection})
     if bad or missing:
         detail = "No 'encryptedFields' are defined" if missing else "create.encryptedFields.fields.keyId"
         error = {"success": False, "error": Kind.POSITIVE if missing else 14, "serverError": bad,

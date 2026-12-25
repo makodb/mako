@@ -53,6 +53,7 @@ def command_line():
     selection = export.add_mutually_exclusive_group(required=True)
     selection.add_argument("--case", help="canonical JSON for one named history")
     selection.add_argument("--manifest", action="store_true", help="SHA-256 of each canonical history")
+    selection.add_argument("--bundle", metavar="DIR", help="write a candidate manifest and matrix in a new directory")
     selection.add_argument("--prerequisites", action="store_true",
                            help="publish separate contracts requiring unavailable deployment preconditions")
     coverage = actions.add_parser("coverage", help="report the source inventory and open work")
@@ -113,6 +114,7 @@ def command_line():
                                           "crud-prose", "crud-prose-faults",
                                           "generated-ids", "insert-validation", "insert-faults",
                                           "name-validation", "namespace-errors", "namespace-router",
+                                          "encryption-prose",
                                           "vault-names",
                                           "stream-positions", "stream-members", "stream-routed",
                                           "aggregate", "client", "diagnostics",
@@ -364,6 +366,8 @@ def main():
             sys.stdout.buffer.write(prerequisites.export())
         elif args.manifest:
             sys.stdout.write(contract_export.manifest(contract_export.hashes(contract_export.models())))
+        elif args.bundle is not None:
+            contract_export.bundle(args.bundle)
         else:
             sys.stdout.buffer.write(contract_export.line(contract_export.selected(args.case)))
     elif args.action == "coverage":

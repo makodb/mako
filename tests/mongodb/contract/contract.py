@@ -382,12 +382,21 @@ AGGREGATE_FAMILIES = {
 
 
 def contract_id():
+    return contract_id_with_manifest(None)
+
+
+def contract_id_with_manifest(candidate):
+    """Preview a generated manifest without replacing the reviewed file."""
     sha = hashlib.sha256()
     files = [*sources.SPEC.glob("*.json"), *sources.SPEC.glob("*.sha256"),
              *sources.SPEC.glob("mongo80/*.py")]
+    history = sources.SPEC / "histories.sha256"
+    if candidate is not None and history not in files:
+        files.append(history)
     for path in sorted(files):
         sha.update(path.relative_to(sources.SPEC).as_posix().encode() + b"\0")
-        sha.update(path.read_bytes() + b"\0")
+        data = candidate if path == history and candidate is not None else path.read_bytes()
+        sha.update(data + b"\0")
     return sha.hexdigest()
 
 
@@ -537,7 +546,7 @@ def validate_rules(data, commands, files, reviews, *, limits=None, docs=None, dr
             admitted = names | {prepared.SETUP}
         if native:
             admitted = names.union([fail_points.CONFIGURE])
-        if key in ("client.vault_control", "client.balance_control"):
+        if key in ("client.vault_control", "client.vault_event_control", "client.balance_control"):
             if (rule["layer"] != "client" or rule["commands"] != [fail_points.CONFIGURE]
                     or not any(ref.startswith(sources.FAIL_COMMAND + "#") for ref in rule["evidence"])):
                 raise ValueError("unregistered private test control")
@@ -1159,15 +1168,19 @@ def encryption_required(plans):
 
 
 def queryable_programs():
-    return queryable.histories(sources.rows("qe_inputs"))
+    from mongo80 import vault_prose
+    return [*queryable.histories(sources.rows("qe_inputs")),
+            vault_prose.application(vault_prose.fixture(sources.rows("vault_prose")))]
 
 
 def vault_programs():
-    from mongo80 import kms, rotation_failure, rotation_filters, vault_explicit, vault_rotation, vault_writes
+    from mongo80 import decrypt_events, kms, rotation_failure, rotation_filters
+    from mongo80 import vault_explicit, vault_prose, vault_rotation, vault_writes
     rows = sources.rows("vault_keys")
+    examples = sources.rows("vault_prose")
     return [*key_vault.histories(rows), *vault_explicit.histories(rows), kms.invalid_local(rows),
             *vault_rotation.histories(rows), *rotation_filters.histories(rows), *rotation_failure.histories(rows),
-            *vault_writes.histories(rows)]
+            *vault_prose.histories(examples), *vault_writes.histories(rows), *decrypt_events.histories(examples)]
 
 
 def voter_cases(model):
@@ -1361,7 +1374,8 @@ def validate(plans, rules, layer="wire"):
                                               or {"iterateWatch", "watchFault", "observeResume",
                                                   "watchSeries", "observeCleanup",
                                                   "watchUntilInvalidation"}.intersection(s.request)
-                                              or s.request.get("api") == "mongoc_client_new" for s in plan.steps))
+                                              or (s.request.get("api") == "mongoc_client_new"
+                                                  and type(plan) is not key_vault.Program) for s in plan.steps))
         if watch:
             if published_watches is None:
                 published_watches = {p.name: p for p in watch_cases()}
@@ -2167,9 +2181,9 @@ def validate(plans, rules, layer="wire"):
                               session_bulk.INVALID}
                     if type(slot) is not int or slot != 1 or not second.intersection(step.rules):
                         raise ValueError("invalid second session client")
-                elif qe:
+                elif qe or type(plan) is key_vault.Program:
                     if type(slot) is not int or slot != 1:
-                        raise ValueError("invalid QE storage client")
+                        raise ValueError("invalid encryption client slot")
                 elif catalog_txn:
                     if type(slot) is not int or slot != 1 or runner_transactions.OBSERVER not in step.rules:
                         raise ValueError(f"invalid catalog observer in {plan.name}")
@@ -3885,6 +3899,10 @@ def _suites():
     machine = oidc.histories()
     private_controls[oidc.SUITE] = machine
     qe_clients = queryable_programs()
+    example_names = {name for row in sources.rows("encryption_prose") for name in row["histories"]}
+    encryption_examples = [p for p in (*key_clients, *qe_clients) if p.name in example_names]
+    if len(encryption_examples) != len(example_names) or not encryption_examples:
+        raise ValueError("unregistered client encryption example")
     import conditional
     conditional.validate_references(sources.rows("conditional"), [*key_clients, *qe_clients])
     private_controls[queryable.SUITE].extend(qe_clients)
@@ -4133,6 +4151,7 @@ def _suites():
             "series-routing": routed_series + routed_series_clients,
             "voters": voter_wire + voter_clients + pooled_clients(replica.VOTERS),
             **private_controls,
+            "encryption-prose": [*key_vault.bootstraps(), queryable.bootstrap(), *encryption_examples],
             "vault-names": [queryable.bootstrap(), *(p for p in qe_clients if p.name.startswith("qe-vault-namespace-"))],
             "no-scripting": disabled_wire + disabled_clients,
             "proximity": proximity_wire + proximity_clients + [proximity_restart],

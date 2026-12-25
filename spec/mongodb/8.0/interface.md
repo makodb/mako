@@ -6267,6 +6267,26 @@ directory and runs the observer against loopback endpoints. Archive
 installation scripts never run. The first online run of a Node.js
 selection populates the cache for subsequent offline use.
 
+### C driver encryption examples
+
+The [numbered inventory](inventory/encryption_prose.jsonl) retains the
+28 sections of the [driver tests](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/client-side-encryption/tests/README.md#prose-tests).
+Run `--suite encryption-prose` for the 27 linked programs in nine
+sections. Each uses a private replica, the C driver, libmongocrypt and
+the published local provider. The [C test](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/tests/test-mongoc-client-side-encryption.c)
+provides additional constraints. The inventory lists untested
+providers, external services and prerequisites separately.
+
+| Sections | Predicates |
+|---|---|
+| 1, 2 | [Custom material and alternate names](mongo80/vault_prose.py) check the exact published value with a fixed UUID, the equality of deterministic values addressed by ID and name, and automatic decryption of an explicitly encrypted field. The double-encryption rejection still needs automatic query analysis. |
+| 12 | [Explicit encryption](mongo80/qe_prose_equality.py) checks both published schemas, one or ten indexed documents, unindexed data and independent decryption. Each indexed insert gets its own payload. |
+| 13 | Check the unique partial keyAltNames index, conflicting creates and assignments, repeated assignments to the original owner and the contents of both keys. |
+| 14 | [Aggregate completions](mongo80/decrypt_events.py) distinguish a command failure from a network failure. In each data case the success event carries the inserted BSON binary. The cursor separately yields the plaintext or reports an authentication failure for the invalid example. Retryable reads and automatic encryption are disabled. Automatic decryption stays enabled. |
+| 16 | Require one modified key and successful decryption on both live handles after local rewrap. The cache prediction uses the published one-minute lifetime. Open a new handle and require a key lookup and successful decryption again, so a warm cache cannot conceal a storage error. A master key without a provider must fail before dispatch. |
+| 21 | [Generated keys](mongo80/qe_prose_creation.py) distinguish a null placeholder from an omitted definition and a boolean keyId. With error API version 2 check validation code 121 for plaintext and accept the explicitly encrypted unindexed value. |
+| 22, 23 | [Range operations](mongo80/qe_prose.py) cover seven types, applicable bounds, expression predicates and invalid inputs. For integer 123 in the range 0 to 1000 compare only the subtype and size. Explicit sparsity 2 and trim factor 6 must match the default length. Setting trim factor 0 must increase it. |
+
 ### Explicit encryption deadlines
 
 The [timeout inventory](inventory/timeout_prose.jsonl) links

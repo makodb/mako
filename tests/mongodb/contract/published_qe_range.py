@@ -87,6 +87,11 @@ def cases(inputs, root=None):
             key = json.loads((prose / "key1-document.json").read_bytes())
             published.v.exact(fields, typed(domain.fields()))
             published.v.exact([key], inputs[0]["documents"])
+            if domain.name == r.TYPES[0]:
+                from mongo80 import qe_prose_equality
+                for n, suffix in ((0, ""), (10, "-c10")):
+                    source = json.loads((prose / f"encryptedFields{suffix}.json").read_bytes())
+                    published.v.exact(source, typed(qe_prose_equality.schema(n)))
             actual = json.loads((root / "src/libmongoc/tests/json" / domain.source).read_bytes())
             if json.dumps(expected, sort_keys=True) != json.dumps(actual, sort_keys=True):
                 raise ValueError(f"published range source changed for {domain.name}")

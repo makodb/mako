@@ -10,6 +10,7 @@ static mongoc_client_encryption_opts_t *options;
 static mongoc_auto_encryption_opts_t *automatic;
 static bool bypass;
 static mongoc_client_encryption_t *encryption;
+static mongoc_client_encryption_t *second_encryption;
 static mongoc_client_encryption_datakey_opts_t *datakey;
 static mongoc_client_encryption_encrypt_opts_t *encrypt_opts;
 static mongoc_client_encryption_encrypt_range_opts_t *range_opts;
@@ -244,7 +245,7 @@ static bool options_closed(void) {
 }
 
 bool vault_closed(void) {
-    return options_closed() && !application_pool && !key_pool && !borrowed[0] && !borrowed[1];
+    return options_closed() && !second_encryption && !application_pool && !key_pool && !borrowed[0] && !borrowed[1];
 }
 
 static bool local_name(const char *name) {
@@ -795,7 +796,14 @@ static bool explicit_operation(const char *method, const bson_t *req, bson_t *ou
     } else {
         exit(2);
     }
-    if (ok) BSON_APPEND_VALUE(out, "value", &value);
+    if (ok && bson_has_field(req, "observePayloadSize")) {
+        if (strcmp(method, "encrypt") || value.value_type != BSON_TYPE_BINARY ||
+            value.value.v_binary.data_len > INT32_MAX) exit(2);
+        BSON_APPEND_INT32(out, "payloadSize", (int32_t)value.value.v_binary.data_len);
+        BSON_APPEND_INT32(out, "subtype", (int32_t)value.value.v_binary.subtype);
+    } else if (ok) {
+        BSON_APPEND_VALUE(out, "value", &value);
+    }
     bson_value_destroy(&value);
     return ok;
 }
@@ -822,10 +830,19 @@ static bool rewrap_operation(const char *method, const bson_t *req, bson_t *out,
             else if (!strcmp(provider, "azure") || !strcmp(provider, "gcp")) check_token_master(&master);
             else exit(2);
             target = &master;
+        } else if (!provider && bson_has_field(req, "missingProvider") && bson_empty(&filter)) {
+            subdoc(req, "masterKey", &master);
+            if (!bson_empty(&master)) exit(2);
+            target = &master;
         } else if (bson_has_field(req, "masterKey") || (provider && !local_name(provider))) {
             exit(2);
         }
         bool ok = mongoc_client_encryption_rewrap_many_datakey(encryption, &filter, provider, target, rewrap, error);
+        if (bson_has_field(req, "missingProvider")) {
+            BSON_APPEND_BOOL(out, "invalidEncryptionArgument", error->domain == MONGOC_ERROR_CLIENT &&
+                             error->code == MONGOC_ERROR_CLIENT_INVALID_ENCRYPTION_ARG);
+            BSON_APPEND_BOOL(out, "missingProvider", strstr(error->message, "expected 'provider' to be set") != NULL);
+        }
         if (target) bson_destroy(&master);
         bson_destroy(&filter);
         return ok;
@@ -873,7 +890,8 @@ static bool create_encrypted(mongoc_client_t *client, const bson_t *req, bson_t 
     return ok;
 }
 
-void invoke_vault(mongoc_client_t *client, mongoc_client_t *vault, void *monitor, const bson_t *req, bson_t *out) {
+static void invoke_selected(mongoc_client_t *client, mongoc_client_t *vault, void *monitor,
+                            const bson_t *req, bson_t *out) {
     if (!strcmp(text(req, "api"), "mongocrypt_ctx_explicit_encrypt_init")) {
         if (bson_has_field(req, "command") || !bson_has_field(req, "queryable") || !vault_closed()) exit(2);
         explicit_lookup(req, out);
@@ -1026,4 +1044,21 @@ void invoke_vault(mongoc_client_t *client, mongoc_client_t *vault, void *monitor
                                                    error.code == MONGOC_ERROR_STREAM_CONNECT);
         }
     }
+}
+
+void invoke_vault(mongoc_client_t *client, mongoc_client_t *vault, void *monitor, const bson_t *req, bson_t *out) {
+    if (!bson_has_field(req, "secondEncryption")) {
+        invoke_selected(client, vault, monitor, req, out);
+        return;
+    }
+    /* Keep both handles alive across rewrap. Only the second uses the new vault client.
+     * Each sequence releases its temporary options and result before switching handles. */
+    if (!client || client != vault || !encryption || !bson_has_field(req, "vault") ||
+        bson_has_field(req, "queryable") || integer(req, "clientSlot") != 1) exit(2);
+    mongoc_client_encryption_t *first = encryption;
+    encryption = second_encryption;
+    second_encryption = NULL;
+    invoke_selected(client, vault, monitor, req, out);
+    second_encryption = encryption;
+    encryption = first;
 }
