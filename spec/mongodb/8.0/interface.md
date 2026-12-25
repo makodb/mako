@@ -10243,6 +10243,23 @@ metadata cases. The separate `$vectorSearch` spelling in the expression
 inventory has rejection cases only. Each projection checks one use of
 the operator. Operand restrictions remain in the focused operator tests.
 
+#### Invalid operands in find projections
+
+Run `--suite find-constraints` for the [paired operand checks](mongo80/find_constraints.py).
+The same expression restrictions that apply to an aggregation
+projection also apply inside the ordinary find projection. Use
+each source input on its own collection. Issue the valid projection,
+then change only the projection and require a command failure.
+Check the same operator in both requests and preserve any published
+error number or finite set. For the C database API check the
+started event and match the C error to the specific BSON reply.
+
+Repeat the read without a projection. The pair earns credit only
+when setup, control, rejection and readback pass on both paths.
+Sibling-field tests exercise document grammar. The array slice
+expression stays inside a lexical expression in both variants.
+The independent aggregation controls retain their own scores.
+
 #### Stable shared arguments
 
 Use [explicit strict requests](mongo80/api_stable_shared.py) with each

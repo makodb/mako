@@ -202,8 +202,8 @@ CLIENT_CASES = (
     (r"place_(ceil|floor)_(plus|minus)", "client.aggregate", "directed.infinite"),
     (r"date_input_sunday", "client.aggregate", "date.parse_sunday"),
     (r"date_input_incomplete_week(day)?", "client.aggregate", "date.input_week_label"),
-    (r"constraint_expression_dateFromString_(zero|zone)", "client.constraint", "date.double_zone"),
-    (r"constraint_expression_dateFromString_digits_year", "client.constraint", "date.layout_error"),
+    (r"constraint_(?:find_)?expression_dateFromString_(zero|zone)", "client.constraint", "date.double_zone"),
+    (r"constraint_(?:find_)?expression_dateFromString_digits_year", "client.constraint", "date.layout_error"),
     (r"indexOfCP_(end|zero|equal)", "client.aggregate", "text.search_empty"),
 )
 

@@ -158,7 +158,11 @@ def monitored(plan):
             require(step.command == "update" and step.expect.fields["ok"] == Number(1), "item failure envelope")
             calls.append(RejectedCall(*args, Contains(fields, ("error",)), subject=step.subject))
         elif type(step) is Rejection:
-            calls.append(RejectedCall(*args, server_failure(step.expect, started), subject=step.subject))
+            from . import find_constraints
+            call = RejectedCall(*args, server_failure(step.expect, started), subject=step.subject)
+            if type(step.subject) is find_constraints.Subject:
+                call = replace(call, rules=(*call.rules, find_constraints.CLIENT))
+            calls.append(call)
         elif type(step) is Exchange:
             require(step.command == "aggregate" and step.peer and not step.review, "one scripted search control")
             rules = (*args[0], "client.constraint_search")
@@ -175,6 +179,7 @@ def monitored(plan):
 
 
 def programs(*, driver):
+    from . import find_constraints
     from . import diagnostic_constraints, expression_constraints, expression_domains, group_constraints
     from . import filter_constraints, query_constraints, rank_constraints, search_constraints, stage_constraints
     from . import stream_constraints
@@ -183,6 +188,7 @@ def programs(*, driver):
     yield from group_constraints.cases(driver=driver)
     yield from expression_constraints.cases(driver=driver)
     yield from expression_domains.cases(driver=driver)
+    yield from find_constraints.cases(driver=driver)
     yield from update_constraints.cases(driver=driver)
     yield from filter_constraints.cases(driver=driver)
     yield from query_constraints.cases(driver=driver)

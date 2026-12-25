@@ -114,7 +114,7 @@ def command_line():
                                           "output", "merge", "crud-options", "index-options", "index-conditions",
                                           "collection-api",
                                           "views", "facet", "buckets", "array-expressions", "joins",
-                                          *contract.AGGREGATE_FAMILIES, "windows", "operator-constraints",
+                                          *contract.AGGREGATE_FAMILIES, "windows", "operator-constraints", "find-constraints",
                                           "roles", "users", "secure", "locks", "backup-barriers",
                                           "interrupt", "cache", "query-settings", "concern", "write-concern-options",
                                           "named-concerns", "routed-concerns",

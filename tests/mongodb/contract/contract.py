@@ -108,6 +108,7 @@ from mongo80 import arithmetic_plans, calendar_input, epoch_controls, objectid_s
 from mongo80 import find_computed, find_remainders, remainder_cases
 from mongo80 import computed_images
 from mongo80 import find_expressions
+from mongo80 import find_constraints
 from mongo80 import date_directives, round_boundaries, zone_arguments
 from mongo80 import request_metadata
 from mongo80 import hello_fields
@@ -3843,6 +3844,8 @@ def _suites():
             "bitwise": bit_filters + bit_expressions + bit_clients,
             "windows": window_stages + window_clients,
             operator_trials.SUITE: constraints + constraint_clients,
+            find_constraints.SUITE: [p for p in (*constraints, *constraint_clients)
+                                     if p.name.removeprefix("driver-").startswith(find_constraints.PREFIX)],
             "joins": joins + join_clients,
             "settings": runtime + resets,
             "all": plans + clients + storage}

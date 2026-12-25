@@ -12104,6 +12104,18 @@ later insert. All three new histories pass. The private suite checked
 ms against its 80 ms minimum. Retain that violation. Both projection
 selections pass 906/906 and 42/42. All 3,191 offline tests pass.
 
+**Invalid expression operands in find**
+(`cd83d5de3658f00a`, 14,315 histories, 4,526 rules, 2,202 documents).
+Apply 429 paired restrictions in ordinary projections. Of those,
+185 have a single error number, 44 permit a finite set and 200 need
+a command error with a positive code. Require the C error to equal
+the reply code. MongoDB passed 3,426/3,432 steps and both paths passed
+426 pairs. The same zone, zero and year-width inputs to `$dateFromString`
+produced results on both paths. All reads after those comparisons
+passed. Combined operator checks pass 12,772/12,784 steps with four
+independent mismatches. The separate ordinary expression and computed
+image controls pass 906/906 and 42/42. All 3,193 offline tests pass.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
