@@ -6085,6 +6085,14 @@ The client must also complete an explicit hello. The public
 [Vercel precedence requirement](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/mongodb-handshake/handshake.md#L309-L311)
 has its own verdict when both AWS and Vercel signals are present.
 
+Run `driver-model --offline --suite handshake-mechanisms` for
+the separate [arbitrary mechanism test](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/mongodb-handshake/tests/README.md#L77-L84).
+The private peer supplies a `saslSupportedMechs` array in its
+initial reply. One arbitrary string, two, and mixtures with a
+recognized name in both orders must allow an ordinary ping.
+Empty and recognized lists are controls. The program checks a
+connection without credentials. It makes no authentication claim.
+
 ### Initial DNS discovery
 
 Run `driver-model --offline --suite dns-seeds` and the separate

@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `0d94e72a372f02ed`. Regenerate with `coverage --matrix`.
+Snapshot `b479f6a91badd975`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -725,7 +725,7 @@ The [failpoint suite](README.md#test-commands) defines 19 separate histories. Th
 
 ## Driver specification sources
 
-The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 21 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 2,314 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
+The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 21 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 2,311 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
 
 Explicit prose test sections appear below. The count is the number of distinct rules citing any line of that section.
 
@@ -747,7 +747,7 @@ Explicit prose test sections appear below. The count is the number of distinct r
 | [gridfs/tests/README.md lines 30–58](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/gridfs/tests/README.md#L30-L58) | 1 |
 | [initial-dns-seedlist-discovery/initial-dns-seedlist-discovery.md lines 345–348](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/initial-dns-seedlist-discovery/initial-dns-seedlist-discovery.md#L345-L348) | 1 |
 | [initial-dns-seedlist-discovery/tests/README.md lines 19–206](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/initial-dns-seedlist-discovery/tests/README.md#L19-L206) | 2 |
-| [mongodb-handshake/tests/README.md lines 3–158](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/mongodb-handshake/tests/README.md#L3-L158) | 9 |
+| [mongodb-handshake/tests/README.md lines 3–158](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/mongodb-handshake/tests/README.md#L3-L158) | 10 |
 | [mongodb-handshake/tests/README.md lines 159–671](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/mongodb-handshake/tests/README.md#L159-L671) | 0 |
 | [open-telemetry/open-telemetry.md lines 777–782](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/open-telemetry/open-telemetry.md#L777-L782) | 0 |
 | [open-telemetry/tests/README.md lines 36–332](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/open-telemetry/tests/README.md#L36-L332) | 0 |
@@ -890,7 +890,7 @@ Local C programs select 134 additional libmongoc entry points and 34 libbson fun
 | uri-typed | 25 | 49 | 4 |
 
 
-The separate `driver-model` check has 159 cases covering 61 rules against a synthetic peer. They are excluded from deployment, command and call totals.
+The separate `driver-model` check has 165 cases covering 62 rules against a synthetic peer. They are excluded from deployment, command and call totals.
 
 | Driver suite | C entry point | Cases |
 |---|---|---|
@@ -905,6 +905,7 @@ The separate `driver-model` check has 159 cases covering 61 rules against a synt
 | grid-removal | `mongoc_client_get_gridfs, mongoc_gridfs_remove_by_filename, mongoc_gridfs_destroy` | 4 |
 | grid-status | `mongoc_client_get_gridfs, mongoc_gridfs_find_one_by_filename, mongoc_stream_gridfs_new, mongoc_stream_flush, mongoc_stream_close, mongoc_stream_destroy, mongoc_gridfs_file_get_id, mongoc_gridfs_file_destroy, mongoc_gridfs_destroy` | 4 |
 | grid-write | `mongoc_gridfs_bucket_new, mongoc_gridfs_bucket_download_to_stream, mongoc_gridfs_bucket_destroy` | 7 |
+| handshake-mechanisms | `mongoc_client_append_metadata, mongoc_client_set_appname, mongoc_database_command_simple, mongoc_apm_callbacks_new, mongoc_apm_set_command_started_cb, mongoc_apm_set_command_succeeded_cb, mongoc_apm_set_command_failed_cb, mongoc_client_set_apm_callbacks, mongoc_apm_callbacks_destroy` | 6 |
 | heartbeat-outage | `mongoc_client_pool_new_with_error, mongoc_client_pool_set_error_api, mongoc_client_pool_set_apm_callbacks, mongoc_client_pool_set_structured_log_opts, mongoc_client_pool_pop, mongoc_client_pool_push, mongoc_client_pool_destroy, mongoc_structured_log_get_level_name, mongoc_structured_log_get_component_name, mongoc_structured_log_entry_get_message_string, mongoc_structured_log_entry_message_as_bson, mongoc_structured_log_entry_get_level, mongoc_structured_log_entry_get_component, mongoc_apm_server_heartbeat_failed_get_awaited` | 3 |
 | implicit-reads | `mongoc_collection_find_with_opts` | 5 |
 | insert_many | `mongoc_collection_insert_many` | 15 |

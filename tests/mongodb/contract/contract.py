@@ -225,6 +225,7 @@ from mongo80 import bson_corpus
 from mongo80 import corpus_storage
 from mongo80 import vector_helpers
 from mongo80 import handshake_helpers
+from mongo80 import handshake_mechanisms
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
 from mongo80 import bulk as bulk_model, bulk_client, bulk_failures, bulk_handles, collection_bulk
 from mongo80 import bulk_counts, bulk_duplicates, bulk_faults, bulk_oversize, bulk_pages, bulk_sizes
@@ -2413,6 +2414,7 @@ def validate(plans, rules, layer="wire"):
 DRIVER_SUITES = {"insert_many": (client_batches, {"insert"}), "exhaust": (client_exhaust, {"find", "getMore"}),
                  "api": (api_peer, {"hello", "ping"}),
                  "metadata": (client_metadata, {"hello", "ping"}),
+                 handshake_mechanisms.SUITE: (handshake_mechanisms, {"hello", "ping"}),
                  "visibility": (private_events, {"authenticate", "createUser", "updateUser", "hello"}),
                  "log-redaction": (private_logs, {"authenticate", "createUser", "updateUser", "hello"}),
                  "selection-outage": (selection_outage, {"hello", "insert", "bulkWrite"}),

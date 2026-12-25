@@ -13357,6 +13357,13 @@ AWS and Vercel case omitted the required Vercel identification.
 Each program checks the initial handshakes on both connections and
 a successful explicit hello. No Mako run.
 
+**Arbitrary authentication names in handshake replies**
+(`b479f6a91badd975`, 19,356 histories, 4,863 rules, 2,394 documents).
+All 3,486 offline tests passed. Six private C programs passed all
+48 calls with unknown, mixed, recognized and empty lists. Each
+connection completed its ping. The live handshake observer repeated
+43 of 44 public matches with the same Vercel difference. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
