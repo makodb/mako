@@ -6075,6 +6075,34 @@ decoding, ping, TLS and eventual topology convergence for separate
 validation. Reports with these programs include the additional
 observer digest.
 
+### Periodic SRV discovery
+
+Run `driver-model --offline --suite dns-poll`. The
+[roster model](mongo80/dns_poll.py) uses all changes in cases 1–13
+from the [polling tests](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/polling-srv-records-for-mongos-discovery/tests/README.md#prose-tests).
+It checks exact subsets, surviving server IDs, unknown additions,
+custom service names, retry at the configured heartbeat after an
+empty or unsuccessful lookup and restoration of the TTL interval.
+Case 13 starts from the two seeds specified by its replacement
+instruction. Cases 14 and 15 are retained in the
+[inventory](inventory/dns_polling.jsonl) for drivers with a host
+validator callback.
+
+The single-threaded C probe marks an unscanned topology as
+sharded for the mock changes. For the load-balanced and replica
+controls it leaves the driver's initial topology untouched.
+Explicit `directConnection=false` with `replicaSet` initializes
+ReplicaSetNoPrimary. Omitting `directConnection` exercises the
+[C release's Unknown branch](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-topology.c#L608-L619).
+Only the latter of those two cases polls. The public description
+getter reports no known servers before connection. The private
+topology includes the unscanned addresses.
+
+The probe changes elapsed time before calling the driver's rescan
+routine. The resolver supplies the minimum TTL. These checks do
+not measure scheduling latency, background monitors, DNS packet
+decoding, random selection frequency or closure of live connections.
+
 ### Public suffix lookup
 
 The [six direct examples](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/public-suffix-list/tests/README.md#prose-tests)

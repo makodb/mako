@@ -1,4 +1,4 @@
-/* Dedicated, single-threaded initial discovery observer. No server
+/* Dedicated, single-threaded SRV observer. No server
  * selection, socket creation or native resource-record resolution. */
 #include <mongoc/mongoc.h>
 #define MONGOC_COMPILATION
@@ -48,6 +48,18 @@ bool _mongoc_client_get_rr(const char *name, mongoc_rr_type_t type, mongoc_rr_da
         bson_iter_t it = children(answer, "records");
         data->count = 0;
         data->min_ttl = 86400;
+        if (bson_has_field(answer, "mode")) {
+            const char *mode = string(answer, "mode");
+            if (!strcmp(mode, "timeout") || !strcmp(mode, "notFound")) {
+                bson_set_error(error, MONGOC_ERROR_STREAM, MONGOC_ERROR_STREAM_NAME_RESOLUTION,
+                               "%s", !strcmp(mode, "timeout") ? "Timeout" : "Name not found");
+                return false;
+            }
+            bson_iter_t ttl;
+            if (strcmp(mode, "answer") || !bson_iter_init_find(&ttl, answer, "ttl") ||
+                !BSON_ITER_HOLDS_INT32(&ttl) || bson_iter_int32(&ttl) < 0) exit(2);
+            data->min_ttl = (uint32_t)bson_iter_int32(&ttl);
+        }
         while (bson_iter_next(&it)) {
             bson_t record;
             bson_iter_t port;
@@ -63,7 +75,7 @@ bool _mongoc_client_get_rr(const char *name, mongoc_rr_type_t type, mongoc_rr_da
             _mongoc_host_list_upsert(&data->hosts, &host);
             ++data->count;
         }
-        if (data->count) return true;
+        if (data->count || bson_has_field(answer, "mode")) return true;
     } else if (type == MONGOC_RR_TXT) {
         if (strcmp(name, string(answer, "host"))) exit(2);
         bson_iter_t it = children(answer, "text");
@@ -95,6 +107,65 @@ static void seeds(mongoc_client_t *client, bson_t *out) {
     BSON_APPEND_ARRAY(out, "seeds", &array);
     bson_destroy(&array);
     mc_tpld_drop_ref(&ref);
+}
+
+static void advance(mongoc_client_t *client, const bson_t *req, bson_t *out) {
+    mongoc_topology_t *top = client->topology;
+    bson_iter_t it;
+    if (!bson_iter_init_find(&it, req, "sharded") || !BSON_ITER_HOLDS_BOOL(&it)) exit(2);
+    if (bson_iter_bool(&it)) {
+        /* The single-threaded test starts with a sharded topology and
+         * no scanned descriptions. Do not modify a shared reference. */
+        mongoc_topology_description_t *td = mc_tpld_unsafe_get_mutable(top);
+        if (td->type != MONGOC_TOPOLOGY_UNKNOWN && td->type != MONGOC_TOPOLOGY_SHARDED) exit(2);
+        td->type = MONGOC_TOPOLOGY_SHARDED;
+    }
+    mc_shared_tpld before = mc_tpld_take_ref(top);
+    const mongoc_set_t *old = mc_tpld_servers_const(before.ptr);
+    BSON_APPEND_UTF8(out, "topology", mongoc_topology_description_type(before.ptr));
+    bool enabled = mongoc_topology_should_rescan_srv(top);
+    bson_t log = BSON_INITIALIZER;
+    if (!bson_iter_init_find(&it, req, "due") || !BSON_ITER_HOLDS_BOOL(&it)) exit(2);
+    if (enabled) {
+        /* Change only the elapsed time. The C driver checks the interval,
+         * runs the resolver if due, and computes the new interval. */
+        int64_t elapsed = bson_iter_bool(&it) ? 2 * _mongoc_topology_get_srv_polling_rescan_interval_ms(top) : 0;
+        top->srv_polling_last_scan_ms = bson_get_monotonic_time() / 1000 - elapsed;
+        answer = req;
+        requests = &log;
+        count = 0;
+        mongoc_topology_rescan_srv(top);
+        answer = NULL;
+        requests = NULL;
+    }
+    BSON_APPEND_ARRAY(out, "lookups", &log);
+    bson_destroy(&log);
+    BSON_APPEND_BOOL(out, "enabled", enabled);
+    BSON_APPEND_INT32(out, "interval", (int32_t)_mongoc_topology_get_srv_polling_rescan_interval_ms(top));
+    seeds(client, out);
+    mc_shared_tpld after = mc_tpld_take_ref(top);
+    const mongoc_set_t *all = mc_tpld_servers_const(after.ptr);
+    bool retained = true, unknown = true;
+    for (size_t i = 0; i < all->items_len; ++i) {
+        const mongoc_server_description_t *now = mongoc_set_get_item_const(all, i);
+        bool added = true;
+        for (size_t j = 0; j < old->items_len; ++j) {
+            const mongoc_server_description_t *then = mongoc_set_get_item_const(old, j);
+            if (!strcmp(now->host.host_and_port, then->host.host_and_port)) {
+                added = false;
+                if (now->id != then->id) retained = false;
+            }
+        }
+        if (added && now->type != MONGOC_SERVER_UNKNOWN) unknown = false;
+    }
+    mc_tpld_drop_ref(&after);
+    mc_tpld_drop_ref(&before);
+    BSON_APPEND_BOOL(out, "retained", retained);
+    BSON_APPEND_BOOL(out, "addedUnknown", unknown);
+    size_t known;
+    mongoc_server_description_t **sds = mongoc_client_get_server_descriptions(client, &known);
+    BSON_APPEND_INT32(out, "known", (int32_t)known);
+    mongoc_server_descriptions_destroy_all(sds, known);
 }
 
 static void inspect(mongoc_client_t *client, const bson_t *req, bson_t *out) {
@@ -151,6 +222,8 @@ int main(int argc, char **argv) {
             bson_destroy(&lookups);
             success = client != NULL;
             if (client) seeds(client, &out);
+        } else if (client && !strcmp(api, "mongoc_client_get_server_descriptions")) {
+            advance(client, req, &out);
         } else if (client && !strcmp(api, "mongoc_client_get_uri")) {
             inspect(client, req, &out);
         } else if (client && !strcmp(api, "mongoc_client_destroy")) {

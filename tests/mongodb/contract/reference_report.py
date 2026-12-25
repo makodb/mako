@@ -435,8 +435,7 @@ def audit_one(key, plans, report, registry, hashes, sites=None, credits=None):
         different = any(not item["matched"] for item in report.get("publishedChecks", []))
     else:
         require(target == "driver-model" and "driverSHA256" in report, "wrong driver target")
-        if any("client.uri_dns_seeds" in s.rules or "client.uri_dns_order" in s.rules
-               or "client.uri_dns_reject" in s.rules for p in plans for s in p.steps):
+        if any(k.startswith("client.uri_dns_") for p in plans for s in p.steps for k in s.rules):
             require(SHA.fullmatch(report.get("dnsAdapterSHA256", "")), "missing DNS observer identity")
         result = driver_summary(plans, report)
         if credits is not None:

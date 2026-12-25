@@ -307,7 +307,7 @@ def invoke_log_settings(binary, plan):
 
 def dns_programs():
     import contract
-    return (p for key in (contract.dns_seeds.SUITE, contract.dns_seeds.ORDER)
+    return (p for key in (contract.dns_seeds.SUITE, contract.dns_seeds.ORDER, contract.dns_poll.SUITE)
             for p in contract.local_cases()[key])
 
 

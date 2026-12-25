@@ -13300,6 +13300,15 @@ the driver rejected two URI-only conflicts before both required
 lookups. All 3,462 offline tests and 145 MongoDB command logging
 steps passed. No Mako run.
 
+**SRV polling against mock changes**
+(`1ed13d0e3e09d624`, 19,195 histories, 4,849 rules, 2,328 documents).
+Exercise polling cases 1–13, retained identities, random subsets,
+heartbeat recovery, TTL limits and the initial SRV topology with
+and without directConnection. All 3,466 offline tests, 58 calls
+in 17 driver programs and 145 MongoDB command logging steps
+passed. The two validator cases remain outside the C surface.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

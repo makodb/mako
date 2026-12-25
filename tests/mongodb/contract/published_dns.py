@@ -46,3 +46,30 @@ def extract(root):
         case = json.loads(data)
         yield {"source": str(path.relative_to(root)), "first": 1, "last": len(data.splitlines()),
                "group": path.parent.name, "name": path.stem, "skip": case["uri"] in skipped, "test": case}
+
+
+POLLING = "drivers/polling-srv-records-for-mongos-discovery/tests/README.md"
+
+
+def polling(source):
+    """Capture the published SRV changes before applying the prose operations."""
+    headings = list(re.finditer(r"^#### (\d+)\. (.+)$", source, re.M))
+    if [int(h[1]) for h in headings] != list(range(1, 16)):
+        raise ValueError("review polling cases")
+    for n, h in enumerate(headings, 1):
+        first = source.count("\n", 0, h.start()) + 1
+        end = headings[n].start() if n < len(headings) else len(source)
+        body = source[h.start():end]
+        changes = []
+        for line, text in enumerate(body.splitlines(), first):
+            if not text.startswith("_"):
+                continue
+            name, ttl, cls, kind, port, target = text.split()
+            if (ttl, cls, kind) != ("86400", "IN", "SRV") or not target.endswith("."):
+                raise ValueError(f"review polling SRV line {line}")
+            changes.append({"service": name.removesuffix("."), "line": line, "ttl": int(ttl),
+                            "target": target[:-1], "port": int(port)})
+        if len(changes) != (1, 1, 2, 1, 2, 0, 0, 0, 1, 3, 2, 3, 2, 1, 1)[n - 1]:
+            raise ValueError(f"review polling changes {n}")
+        yield {"source": POLLING, "first": first, "last": first + len(body.rstrip().splitlines()) - 1,
+               "case": n, "changes": changes}
