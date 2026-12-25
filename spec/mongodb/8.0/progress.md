@@ -12340,6 +12340,18 @@ offline tests and 22 remainder steps passed. Arithmetic plans
 passed 855 of 1,053 and numeric checks passed 270 of 284. Every
 step ran. No Mako run.
 
+**Value and type at int32 overflow**
+(`2e56d320efdd7fa1`, 16,157 histories, 4,575 rules, 2,208 documents).
+Use integer quotient and remainder to determine overflow before
+checking any reply. For the 37 positive cases the exact widened
+result passed and the manual input width differed. For all 37
+negative cases only the width prediction passed. Leave those value
+failures in the primary results. Recover the operand read only for
+the registered fixed projection after the first run skipped one
+step. All 3,239 offline tests passed. The rerun had no missed
+steps. Arithmetic plans passed 855 of 1,053, numeric 270 of 284
+and rounding boundaries 58 of 60. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

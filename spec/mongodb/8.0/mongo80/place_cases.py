@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 
+from . import round_types
 from .aggregate_cases import published, run
 from .array_cases import project
 from .client import Client
@@ -110,7 +111,10 @@ def histories():
         batch = list(results(cursor.fields["firstBatch"]))
         cursor = replace(cursor, fields={**cursor.fields, "firstBatch": batch})
         predicate = replace(query.expect, fields={**query.expect.fields, "cursor": cursor})
-        yield replace(h, steps=(insert, replace(query, expect=predicate, rules=(*query.rules, rule)), read))
+        query = replace(query, expect=predicate, rules=(*query.rules, rule))
+        if name in ("lower", "widths"):
+            query = round_types.compare(query, rows)
+        yield replace(h, steps=(insert, query, read))
     for op in ("$round", "$trunc"):
         def attempt(*args):
             return project(result={op: list(args)})
@@ -141,4 +145,7 @@ def clients():
         h = c.finish()
         insert, query, read = h.steps
         expected = {**query.expect.fields, "rows": list(results(query.expect.fields["rows"]))}
-        yield replace(h, steps=(insert, replace(query, expect=replace(query.expect, fields=expected)), read))
+        query = replace(query, expect=replace(query.expect, fields=expected))
+        if name in ("lower", "widths"):
+            query = round_types.monitored(query, rows)
+        yield replace(h, steps=(insert, query, read))

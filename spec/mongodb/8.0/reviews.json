@@ -316,6 +316,23 @@
       ],
       "reason": "The C command makes the same distinction between a successful UTC result and failure with server code 40485. Preserve the required monitored event on both readings."
     },
+    "places.overflow_type": {
+      "kind": "interpretation",
+      "related": [
+        "places.overflow_value",
+        "places.manual_width",
+        "expr.round"
+      ],
+      "reason": "The manual preserves input type. The release example promotes positive int32 overflow. Score the type sentence on the actual projected value for both signs, keeping the exact nearest number and widening on the original comparison. Type evidence alone gives no credit for sign or magnitude."
+    },
+    "client.overflow_type": {
+      "kind": "driver",
+      "related": [
+        "client.overflow_value",
+        "places.overflow_type"
+      ],
+      "reason": "The BSON width can be checked directly in the aggregate cursor rows or database command result. Retain the monitored events and verify the truncation and every other result in each comparison."
+    },
     "modulus.rejection": {
       "kind": "release",
       "related": [

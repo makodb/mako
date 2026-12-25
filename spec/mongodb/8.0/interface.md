@@ -6993,6 +6993,17 @@ test the [manual's type rule](https://www.mongodb.com/docs/v8.0/reference/operat
 independently. A type match cannot validate the numerical int32
 result measured in the arithmetic projections.
 
+For the [actual returned number](mongo80/round_types.py), determine
+int32 overflow by exact integer quotient and remainder on the input.
+On each overflow compare two predictions against the same reply.
+The numerical prediction requires the widened signed result. The
+type prediction checks for a BSON int32, without inferring any
+particular replacement value. Both require exact truncation and all
+unaffected fields. A same-width value with the wrong sign fails the
+numerical prediction. A correct widened result fails the type check.
+Apply both checks on the wire, on the raw C database command and
+when the C aggregate helper drains its cursor.
+
 At place `−k` for a positive or negative integer with `k` digits,
 the manual's zero rule and its nearest rule diverge above half
 of `10^k`. Test the two adjacent integers, the exact tie and the

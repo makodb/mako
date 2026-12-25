@@ -560,6 +560,12 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
                 and any(same_pattern(plan, p) for p in routed_txn.recoveries()))
     if plan.profile != "standalone" or step.command != "aggregate":
         return False
+    if plan.name.startswith("aggregate-place_") and step.review:
+        # The registered single projection has an independent read
+        # of the original operands and no reply-dependent command.
+        return (index == 2 and len(plan.steps) == 3 and plan.steps[-1].command == "find"
+                and step.review.rule in ("places.overflow_type", "directed.returned_type")
+                and any(same_pattern(p, plan) for p in place_cases.histories() if p.name == plan.name))
     if plan.name in ("aggregate-modulus_zero", "aggregate-modulus_decimal_zero"):
         # Each divisor is a literal in its own read-only pipeline. No
         # cursor, value or binding from a previous error feeds the next.
