@@ -13599,6 +13599,18 @@ indexes withhold missed positions and reproduced byte for byte.
 [Timings](timing.md#a-complete-mongodb-batch) separate the overlapping
 groups from the 97-minute MongoDB invocation. No Mako run.
 
+**Server discovery and monitoring phases**
+(`b9533f9e41f64c1e`, 20,471 histories, 5,071 rules, 2,754 documents).
+Both manifests matched. All 3,618 offline tests passed. The
+[phase inventory](interface.md#discovery-and-monitoring-phases)
+contributed 442 C programs. Of those, 399 passed. In 28 network
+error phases the old topology version remained visible. In 15
+replica set phases the required stale-primary message was missing.
+All nine callback sequences passed. The full private library
+selection passed 573/616 programs, with 43 cleanup calls after
+failed comparisons left uncredited. The live selection checks
+passed 23/23 steps. Both reports replayed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

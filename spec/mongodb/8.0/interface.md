@@ -6170,6 +6170,60 @@ exercise different boundaries.
    that includes double and decimal. Test both predictions at
    exactly 120, with string and boolean rejections as controls.
 
+### Discovery and monitoring phases
+
+The [upstream format](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-discovery-and-monitoring/tests/README.md)
+defines a sequence of inputs and observations.
+The [fixture inventory](inventory/discovery_fixtures.jsonl)
+retains provenance, path equality and the distinct phase data from
+the specifications and [C release](https://github.com/mongodb/mongo-c-driver/tree/2.6.1/src/libmongoc/tests/json/server_discovery_and_monitoring).
+
+| Input files | Scope |
+| --- | --- |
+| 186 upstream phase files | Includes 175 with equal C content |
+| 11 other C editions | Different supported wire versions or omitted stale-primary diagnostics |
+| 3 additional C files | Learning a replica set name, including from a secondary |
+| 8 C files for pre-4.2 errors | [Skipped by the release](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/tests/test-mongoc-sdam.c#L159-L170) |
+| 36 upstream unified files | 54 tests in the separate unified inventory. One edition changes the schema and disallows a direct shard connection |
+| 10 older C integration files | 14 cases inventoried separately from the phase checks |
+
+The [phase compiler](mongo80/discovery_phases.py) emits one
+program per active prefix. There are 442 in total. Given a URI
+and ordered phases, start a new single-threaded C client. Open the
+initial topology. Apply the first through the selected phase in
+order. Pass only the URI, hello responses and application errors to
+the [private adapter](../../../tests/mongodb/contract/driver_discovery.c).
+Each application error specifies an address, handshake state, kind
+and wire version. Command errors also carry a response. The C
+[test hook](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/tests/json-test.c#L254-L340)
+uses the server description for wire version. Default to the current
+connection generation when the input omits it. Ignore a response or
+error for a server already removed. The adapter uses local description
+updates, with no socket transport or live deployment.
+
+At the end of the selected phase, check one of two outputs.
+
+* **State.** The topology type and entire address set must agree.
+  Require every specified server role, election identifier, set
+  version, logical session timeout, topology version, compatibility
+  flag, pool generation and error substring. Keep omitted fields
+  unconstrained. An explicit null version requires absence of a
+  token, even if the release's own matcher accepts a subset.
+  Decode a topology counter as a signed 64-bit BSON value and a
+  process or election identifier as a BSON ObjectId. For the load
+  balancer the release represents unset wire versions by zero.
+* **Monitoring.** After successful callback installation, require
+  exactly the ordered events for this phase. Initial opening events
+  belong to phase one. Clear previous events between phases while
+  retaining topology state. The fixture's `42` represents a shared
+  opaque topology identifier within the event list. Match membership
+  in each old and new topology as an unordered multiset. Retain event
+  order and the reported host, arbiter and passive arrays. Observe
+  the sequence before client destruction.
+
+These inputs check individual driver transitions. They cannot
+establish concurrent monitor ordering or real network deadlines.
+
 ### Server choice from fixed topology descriptions
 
 The [model](mongo80/server_choice.py) predicts both the suitable

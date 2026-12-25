@@ -241,6 +241,7 @@ from mongo80 import trace_prose
 from mongo80 import generic_commands
 from mongo80 import dbrefs
 from mongo80 import server_choice
+from mongo80 import discovery_phases
 from mongo80 import lag_prose
 from mongo80 import socks_prose
 from mongo80 import timeout_auth
@@ -2478,7 +2479,8 @@ LOCAL_SUITES = (driver_runtime.SUITE, log_settings.SUITE, uri_parser.SUITE, uri_
 def local_cases():
     zone = {r["owner"]: r["answers"] for r in sources.rows("dns_zone")}
     return {driver_runtime.SUITE: [driver_runtime.program(sources.C_DRIVER["version"])],
-            library.SUITE: [*library.histories(), *server_choice.histories(sources.rows("selection_fixtures"))],
+            library.SUITE: [*library.histories(), *server_choice.histories(sources.rows("selection_fixtures")),
+                            *discovery_phases.histories(sources.rows("discovery_fixtures"))],
             bson_time.SUITE: bson_time.histories(sources.rows("oid_times")),
             vector_views.SUITE: vector_views.histories(sources.rows("bson_vectors")),
             bson_prose.SUITE: [*bson_prose.histories(), *dbrefs.validations(sources.rows("dbref_validation"))],

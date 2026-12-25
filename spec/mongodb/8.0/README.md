@@ -738,6 +738,7 @@ Reports go under
 
 Use `driver-model --offline --suite library` for the
 [fixed topology and round-trip cases](interface.md#server-choice-from-fixed-topology-descriptions).
+The same driver suite includes the [SDAM phase checks](interface.md#discovery-and-monitoring-phases).
 Use `run mongodb --offline --suite selection-samples` for PyMongo's
 in-memory distributions, original fractional samples and a live
 nearest read. The existing `router-selection` suite measures live load.

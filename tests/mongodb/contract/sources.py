@@ -1322,6 +1322,7 @@ def inventory(offline, write):
         import dbref_cases
         import extended_cases
         import selection_cases
+        import discovery_cases
         vault_examples = vault_cases.fixtures(docs, root)
         import release_idl
         if (root / "VERSION_CURRENT").read_text().strip() != C_DRIVER["version"]:
@@ -1363,6 +1364,7 @@ def inventory(offline, write):
                    "dbref_validation": dbref_cases.validations(root),
                    "extended_binary": extended_cases.examples(docs),
                    "selection_fixtures": selection_cases.rows(docs, root),
+                   "discovery_fixtures": discovery_cases.rows(docs, root),
                    "dns_polling": published_dns.polling(docs[published_dns.POLLING]),
                    "dns_zone": ({"owner": owner, "answers": records}
                                 for owner, records in published_dns.zone(docs[published_dns.PROSE]).items()),

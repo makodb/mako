@@ -98,6 +98,7 @@ def compile_adapter(directory, offline, *, encryption=False, trace=False, dns=Fa
         HOME / "driver_description.c", HOME / "driver_settings.c", HOME / "driver_policy.c",
         HOME / "driver_owner.c", HOME / "driver_modify.c", HOME / "driver_txn_opts.c", HOME / "driver_callback.c",
         HOME / "driver_command.c", HOME / "driver_selection.c",
+        HOME / "driver_discovery.c",
     ]
     if encryption:
         cflags.append("-DMONGODB_ENCRYPTION_ADAPTER")
@@ -114,7 +115,7 @@ def compile_adapter(directory, offline, *, encryption=False, trace=False, dns=Fa
         def compile_unit(source):
             obj = Path(work) / source.with_suffix(".o").name
             extra = test_headers if source.name in ("driver_callback.c", "driver_uri.c") else ()
-            if source.name == "driver_selection.c":
+            if source.name in ("driver_selection.c", "driver_discovery.c"):
                 extra = [*test_headers, "-isystem", work]
             subprocess.run(["cc", *cflags, *extra, "-c", source, "-o", obj], check=True, env=env)
             return obj
@@ -243,9 +244,10 @@ def invoke_runtime(binary, plan):
 @cache
 def _library_inputs():
     from contract_export import canonical, term
-    from mongo80 import library, server_choice
+    from mongo80 import discovery_phases, library, server_choice
     import sources
-    programs = [*library.histories(), *server_choice.histories(sources.rows("selection_fixtures"))]
+    programs = [*library.histories(), *server_choice.histories(sources.rows("selection_fixtures")),
+                *discovery_phases.histories(sources.rows("discovery_fixtures"))]
     return {p.name: (p, canonical(term(p))) for p in programs}
 
 
