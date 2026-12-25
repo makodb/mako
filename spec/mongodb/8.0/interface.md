@@ -14815,6 +14815,17 @@ concern, timeout and provenance in both the event and the C reply.
 Require a failed call with a positive insert count. Disable the fault
 and read back that row.
 
+[Case 14](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/tests/README.md#L612-L627)
+uses the generic command interface documented for the C driver's
+[find explanation](mongo80/explain.py). Create the collection in
+`explain-test`, then issue the specified equality through simple
+client, database and collection commands. Repeat using database
+and collection command options and the collection read-command
+options. Each started event must carry `maxTimeMS` of 2,000 on
+the outer explain. Its nested find has only the collection and
+filter. Check the planner namespace and zero returned rows under
+default verbosity. These are six command paths through the C API.
+
 The [split error schedules](mongo80/bulk_split_errors.py) combine the
 [driver prose cases](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/tests/README.md#L181-L234)
 with two size batches of two inserts. Seed duplicate keys at original

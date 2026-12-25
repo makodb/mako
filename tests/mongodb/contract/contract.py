@@ -1377,8 +1377,13 @@ def validate(plans, rules, layer="wire"):
                 commits = {p.name: p for p in [*commit_cases(), *transaction_write_cases()]}
             if plan != commits.get(plan.name):
                 raise ValueError(f"invalid commit program in {plan.name}")
+        if layer == "client" and (plan.name == "driver-timed_explain" or any(
+                {"client.explain_target", "client.explain_time"}.intersection(s.rules)
+                for s in plan.steps)) and not explain.registered_timed(plan):
+            raise ValueError(f"invalid timed explain in {plan.name}")
         snapshot_error = layer == "client" and not paired and any(snapshot_errors.RULE in s.rules
                                                    or (s.request["api"] == "mongoc_database_command_with_opts"
+                                                       and "client.explain_time" not in s.rules
                                                        and overload.RUN not in s.rules
                                                        and not (watch and {watch_catalog.CATALOG,
                                                                           watch_catalog.SHARD}.intersection(s.rules)))

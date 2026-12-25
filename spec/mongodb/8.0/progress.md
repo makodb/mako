@@ -12559,6 +12559,14 @@ write failure separately. All 3,286 tests, five validation steps,
 four concern steps, 38 generated-ID checks and the full 2,462-step
 server fault suite passed. No Mako run.
 
+**Command-level time limit on a find explanation**
+(`b0f02270a30d3349`, 16,252 histories, 4,633 rules, 2,209 documents).
+Check the nested predicate, outer maxTimeMS and empty result
+through six generic command entry points. All 3,287 offline tests,
+168 explain steps, five insert validation and 38 identifier checks
+passed. All six existing public explain.output comparisons still
+differ on output pipelines. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

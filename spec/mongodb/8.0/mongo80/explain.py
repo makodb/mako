@@ -139,8 +139,47 @@ def histories():
         yield m.finish()
 
 
+def timed():
+    """CRUD prose 14, issued through generic C command entry points."""
+    from . import bulk_counts
+    from .client import Call, ClientHistory
+
+    db, coll = "explain-test", "collection"
+    setup = bulk_counts.command("client.explain_target", db, {"create": coll}, ok())
+    inner = {"find": coll, "filter": {"name": "john doe"}}
+    opts = {"maxTimeMS": 2000}
+    body = {"explain": inner}
+    sent = {"name": "explain", "database": db, "command": Contains({**body, **opts})}
+    expected = Contains({"success": True, "events": [sent], "reply": reply(db + "." + coll, None, Number(0, True))},
+                        ("error",))
+    calls = [setup]
+    for owner in ("client", "database", "collection"):
+        for suffix in ("command_simple", "command_with_opts", "read_command_with_opts"):
+            if suffix != "command_simple" and (owner == "client" or
+                                               owner == "database" and suffix.startswith("read_")):
+                continue
+            api = "mongoc_" + owner + "_" + suffix
+            request = {"api": api, "database": db}
+            if owner == "collection" or suffix.endswith("_opts"):
+                request["collection"] = coll
+            if suffix == "command_simple":
+                request["command"] = {**body, **opts}
+            else:
+                request.update(command=body, opts=opts)
+            calls.append(Call(("client.explain_time", "client.monitor"), "explain", request, expected))
+    return ClientHistory("driver-timed_explain", tuple(calls))
+
+
+def registered_timed(plan):
+    from . import stable_client
+    from .terms import same_pattern
+    expected, = stable_client.ordinary([timed()])
+    return same_pattern(plan, expected)
+
+
 def clients():
     yield from aggregate_clients()
+    yield timed()
     c = Client("explain")
     c.insert(seed(), many=True)
     m = Model("driver_explain", c.collection)
