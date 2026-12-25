@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `7f8948958dfc36b4`. Regenerate with `coverage --matrix`.
+Snapshot `793063af8f596c9a`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -98,7 +98,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Sampled-que
 | oidc-local-peer | 9 | 0 | 0 | 0 | 0 | 0 | 80 | 60 | 9 | 0 |
 | preset-router | 2 | 0 | 50 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | private-shutdown | 7 | 1 | 22 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| queryable-encryption | 202 | 0 | 4 | 0 | 0 | 0 | 5454 | 22 | 2136 | 0 |
+| queryable-encryption | 211 | 0 | 4 | 0 | 0 | 0 | 5499 | 22 | 2172 | 0 |
 | rank-fusion | 67 | 0 | 183 | 0 | 0 | 0 | 146 | 0 | 150 | 0 |
 | replica | 1845 | 8 | 9151 | 0 | 0 | 9 | 6698 | 765 | 4779 | 20 |
 | replicated-record-ids | 2 | 0 | 27 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
@@ -379,7 +379,7 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 | `compact` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 15 | 0 | 0 | 0 | 0 | 0 | 11 | 9 | 13 | 4/4 |
 | `compactStructuredEncryptionData` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 23 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 12 | 12 | 14 | 1/1 |
 | `convertToCapped` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 18 | 0 | 0 | 0 | 0 | 0 | 22 | 10 | 11 | 3/3 |
-| `create` | partial | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 647 | 4 | 240 | 0 | 4 | 16 | 0 | 0 | 0 | 0 | 0 | 538 | 0 | 0 | 4 | 43 | 6 | 1227 | 277 | 1617 | 22/22 |
+| `create` | partial | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 647 | 4 | 240 | 0 | 4 | 16 | 0 | 0 | 0 | 0 | 0 | 538 | 0 | 0 | 4 | 43 | 6 | 1227 | 277 | 1627 | 22/22 |
 | `createIndexes` | partial | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 245 | 0 | 111 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 607 | 0 | 0 | 4 | 131 | 11 | 1007 | 105 | 711 | 24/24 |
 | `currentOp` | partial, [deprecated 6.2](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/currentOp.txt#L21) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 55 | 0 | 0 | 0 | 14 | 0 | 63 | 6 | 16 | 4/4 |
 | `drop` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 26 | 0 | 13 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 30 | 0 | 0 | 0 | 16 | 0 | 80 | 5 | 126 | 2/2 |
@@ -419,7 +419,7 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `aggregate` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 29 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 6 | 0 | 0 | 72 | 393 | 0 | 345 | 21 | 13 | 51 | 0 | 0 | 0 | 62 | 0 | 6064 | 0 | 0 | 4 | 369 | 41 | 5261 | 2211 | 5495 | 12/12 |
 | `count` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 24 | 0 | 68 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 266 | 0 | 0 | 0 | 42 | 14 | 354 | 60 | 69 | 8/8 |
-| `distinct` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 27 | 0 | 47 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 209 | 0 | 0 | 0 | 15 | 14 | 276 | 36 | 187 | 7/7 |
+| `distinct` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 27 | 0 | 47 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 209 | 0 | 0 | 0 | 15 | 14 | 276 | 36 | 188 | 7/7 |
 | `mapReduce` | partial, [deprecated 5.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/fact-use-aggregation-not-map-reduce.rst#L1) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 71 | 0 | 0 | 0 | 16 | 0 | 46 | 45 | 49 | 15/15 |
 
 ### Atlas Search
@@ -491,10 +491,10 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 35 | 0 | 30 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 145 | 0 | 0 | 0 | 0 | 0 | 139 | 73 | 178 | 21/21 |
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 51 | 0 | 172 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 174 | 0 | 0 | 0 | 21 | 6 | 264 | 157 | 312 | 10/10 |
-| `find` | partial | 0 | 52 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 4 | 5 | 8 | 0 | 11 | 1 | 0 | 37 | 1643 | 5 | 1382 | 5 | 2 | 11 | 0 | 0 | 0 | 6 | 0 | 6793 | 0 | 14 | 13 | 5641 | 307 | 15294 | 774 | 7999 | 22/22 |
+| `find` | partial | 0 | 52 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 4 | 5 | 8 | 0 | 11 | 1 | 0 | 37 | 1643 | 5 | 1382 | 5 | 2 | 11 | 0 | 0 | 0 | 6 | 0 | 6793 | 0 | 14 | 13 | 5641 | 307 | 15294 | 774 | 8011 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 46 | 0 | 257 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 245 | 0 | 0 | 0 | 19 | 5 | 365 | 207 | 332 | 15/15 |
-| `insert` | partial | 0 | 8 | 0 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 3 | 1 | 0 | 37 | 1310 | 2 | 598 | 4 | 2 | 16 | 0 | 0 | 0 | 1 | 0 | 3887 | 0 | 8 | 24 | 613 | 148 | 6404 | 356 | 5208 | 6/6 |
-| `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 85 | 0 | 178 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 627 | 0 | 4 | 0 | 505 | 6 | 1240 | 165 | 873 | 16/16 |
+| `insert` | partial | 0 | 8 | 0 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 3 | 1 | 0 | 37 | 1310 | 2 | 598 | 4 | 2 | 16 | 0 | 0 | 0 | 1 | 0 | 3887 | 0 | 8 | 24 | 613 | 148 | 6404 | 356 | 5220 | 6/6 |
+| `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 85 | 0 | 178 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 627 | 0 | 4 | 0 | 505 | 6 | 1240 | 165 | 874 | 16/16 |
 
 ### Replication Commands
 
@@ -679,7 +679,7 @@ Include every page with a scope or deprecation notice and every page lacking rul
 | `aggregation/shardedDataDistribution.txt` | [mongos only](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/operator/aggregation/shardedDataDistribution.txt#L27) | 8 |
 | `aggregation/substr.txt` | [deprecated 3.4](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/operator/aggregation/substr.txt#L21) | 4 |
 | `aggregation/vectorSearch.txt` | [Atlas only](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/operator/aggregation/vectorSearch.txt#L15) | 9 |
-| `query/where.txt` | [deprecated 8.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/server-side-js-deprecated.rst#L1) | 5 |
+| `query/where.txt` | [deprecated 8.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/server-side-js-deprecated.rst#L1) | 6 |
 
 ## Server test commands
 
@@ -778,7 +778,7 @@ The [assertion index](README.md#published-assertions) records 8,705 source locat
 | versioned_api | 145 | 145 | 0 | 0 | 0 | 0 |
 | Total | 8705 | 6303 | 0 | 0 | 2400 | 2 |
 
-The [conditional contracts](inventory/conditional.jsonl) cover the remaining 375 conditional cases and 1,616 gated assertion sites. 287 cases link to 131 distinct local histories for separate checks. 30 server controls cover 48 operations in 35 other cases. The original prerequisites stay in effect. A successful control leaves the published case gated.
+The [conditional contracts](inventory/conditional.jsonl) cover the remaining 375 conditional cases and 1,616 gated assertion sites. 287 cases link to 131 distinct local histories for separate checks. 39 server controls cover 61 operations in 48 other cases. The original prerequisites stay in effect. A successful control leaves the published case gated.
 
 ## C driver entry points
 

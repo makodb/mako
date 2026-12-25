@@ -2648,6 +2648,7 @@
 {"source": "libmongoc/src/libmongoc/tests/json/client_side_encryption/unified/addKeyAltName.json", "lines": 609}
 {"source": "libmongoc/src/libmongoc/tests/json/client_side_encryption/unified/aggregate.json", "lines": 433}
 {"source": "libmongoc/src/libmongoc/tests/json/client_side_encryption/unified/badQueries.json", "lines": 1393}
+{"source": "libmongoc/src/libmongoc/tests/json/client_side_encryption/unified/badSchema.json", "lines": 393}
 {"source": "libmongoc/src/libmongoc/tests/json/client_side_encryption/unified/bulk.json", "lines": 407}
 {"source": "libmongoc/src/libmongoc/tests/json/client_side_encryption/unified/bypassAutoEncryption.json", "lines": 403}
 {"source": "libmongoc/src/libmongoc/tests/json/client_side_encryption/unified/bypassedCommand.json", "lines": 147}

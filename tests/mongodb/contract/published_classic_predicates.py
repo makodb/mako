@@ -96,6 +96,7 @@ def query_projection(inputs):
 
 
 def cases(inputs, root=None):
+    from mongo80 import classic_storage
     for file, project in ((QUERIES, query_projection), (SCHEMAS, schema_projection)):
         model = project(inputs)
         if root is not None:
@@ -110,4 +111,9 @@ def cases(inputs, root=None):
                     op = (*predicates.MODIFIERS, "array", "$")[i - 6]
                     label, ops = predicates.name(op), [0]
                 item.update(controlHistory="qe-" + label, controlOperations=ops)
+            elif file == QUERIES:
+                item.update(controlHistory="qe-control-restriction-" + classic_storage.SELECTION[i],
+                            controlOperations=[0])
+            else:
+                item.update(controlHistory="qe-control-schema-string", controlOperations=[0])
             yield item

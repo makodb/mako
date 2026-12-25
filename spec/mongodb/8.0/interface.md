@@ -10812,6 +10812,29 @@ Apply the valid request, check the new grants, drop the role and require
 absence. The C simple command exercises a separate set of role names
 with the same comparisons. No role is assigned to an account.
 
+#### Local schemas and stored BSON
+
+For a schema supplied only to the automatic client, start with an
+ordinary empty collection. Five published cases share one literal
+string insertion. The case named null actually inserts Boolean true.
+Require each distinct literal document, identifier and type on an
+unfiltered storage read. Keep all six client errors and each original
+outcome in the conditional inventory.
+
+For the server-side validators use the two published encrypted
+documents. Test an array assignment, an insert with an integer
+identifier under the separate encrypted identifier schema, an array
+insert and an insert with timestamp zero. Require error 121 for item
+zero and in the C error. An omitted identifier must reach the command
+as an ObjectId. Read the empty identifier collection after its failure
+and the original documents after every operation.
+
+On those documents require the text lookup to fail without a text
+index, the published constant true function to return both records
+and the distinct operation on the absent path to return no values.
+These [storage programs](mongo80/classic_storage.py) never run the
+original automatic analysis or use its error as a server prediction.
+
 #### Ordinary operations on encrypted documents
 
 Use the public stored BSON and the published validator in an

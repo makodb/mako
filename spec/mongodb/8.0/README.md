@@ -2536,10 +2536,10 @@ Classic encryption examples cover deterministic and randomized values,
 named providers, type admissibility, invalid schemas and query restrictions.
 For the source case labeled null the supplied value is Boolean true.
 Keep that literal and the source error intact. The explicit programs pass
-actual null and Boolean values separately and claim no equivalent for
-that source row. An additional 29 control operations on previously
-encrypted documents check only the server's part of 16 cases. They do
-not cover automatic query analysis. The non-array update checks BadValue
+actual null and Boolean values separately. A [plain storage control](interface.md#local-schemas-and-stored-bson)
+checks the literal Boolean without a client schema. The 27 query and
+schema restriction cases have 40 selected server operations. They
+give no evidence of automatic rejection. The non-array update checks BadValue
 against the 8.0 update unit test. The automatic test keeps its own text.
 
 The [classic encryption CRUD model](mongo80/classic_crud.py) defines

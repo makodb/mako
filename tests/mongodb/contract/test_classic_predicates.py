@@ -1,6 +1,6 @@
 import unittest
 
-from mongo80 import classic as c, classic_predicates as p, queryable as q
+from mongo80 import classic as c, classic_predicates as p, classic_storage as storage, queryable as q
 from mongo80.terms import Long, Violation, check
 import conditional
 import published_classic_predicates as audit
@@ -17,9 +17,11 @@ class EncryptionRestrictions(unittest.TestCase):
         self.assertEqual(len(rows), 27)
         self.assertEqual(sum(len(list(conditional.operation_sites(row))) for row in rows), 72)
         plans = {program.name for program in p.histories(self.inputs)}
-        self.assertEqual({row["controlHistory"] for row in rows if "controlHistory" in row}, plans)
+        plans.update(storage.program(i, self.inputs).name for i in storage.SELECTION)
+        plans.add(storage.schema_control(False).name)
+        self.assertEqual({row["controlHistory"] for row in rows}, plans)
         self.assertFalse(any("explicitHistory" in row for row in rows))
-        self.assertEqual(sum(len(row.get("controlOperations", [])) for row in rows), 29)
+        self.assertEqual(sum(len(row["controlOperations"]) for row in rows), 40)
         for row in rows:
             if row["suite"].endswith("badSchema.json"):
                 self.assertEqual(row["outcome"][0]["documents"], [])

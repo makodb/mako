@@ -94,5 +94,6 @@ def cases(inputs, root=None):
         if name != "null":
             item.update(explicitHistory="qe-" + t.label(False), explicitCheck="type", valueType=name)
         else:
-            item.update(sourceDiscrepancy="declared-null-input-boolean")
+            item.update(sourceDiscrepancy="declared-null-input-boolean",
+                        controlHistory="qe-control-schema-boolean", controlOperations=[0])
         yield item

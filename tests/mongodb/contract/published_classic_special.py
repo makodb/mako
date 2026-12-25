@@ -94,4 +94,7 @@ def cases(inputs, root=None):
         for i in range(len(model["tests"])):
             label = None if file == m.LOCAL and i else m.label(file, i)
             need = ["automaticQueryAnalysis", "aws"]
-            yield base.entry(model, i, "classic_schema", need, label, "classicSchema")
+            item = base.entry(model, i, "classic_schema", need, label, "classicSchema")
+            if label is None:
+                item.update(controlHistory="qe-control-schema-string", controlOperations=[0])
+            yield item

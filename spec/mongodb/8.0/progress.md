@@ -11450,6 +11450,15 @@ code 121. The fixed killOp identifier is never used in a live call.
 No automatic rejection or provider behavior gains a pass from these
 controls.
 
+**Local schemas and storage restrictions**
+(`793063af8f596c9a`, 12,211 histories, 4,365 rules, 2,170 documents).
+The two exports agreed and 3,006 tests passed. The queryable suite
+passed 6,339/6,339 steps across 420 histories. Thirteen conditional
+cases gained storage controls. Five share the same ordinary string
+insert. The input labeled null was stored as Boolean true. The
+four validator failures returned code 121 in the reply and C error.
+All original client errors and provider requirements remain gated.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

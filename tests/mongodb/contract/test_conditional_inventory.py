@@ -22,7 +22,7 @@ class ConditionalInventory(unittest.TestCase):
         self.assertEqual((summary["cases"], summary["sites"], summary["remaining"]), (375, 1616, 0))
         self.assertEqual((sum(summary["explicit"].values()), summary["explicitHistories"]), (287, 131))
         self.assertEqual((summary["controlCases"], summary["controlOperations"], summary["controlHistories"]),
-                         (35, 48, 30))
+                         (48, 61, 39))
         for model, module, size in (("classic_provider", cloud, (10, 37)), ("classic_schema", schemas, (6, 16))):
             group = [r for r in self.cases if r["model"] == model]
             self.assertTrue(conditional.identical(group, list(module.cases(self.inputs))))
