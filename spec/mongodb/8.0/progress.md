@@ -13068,6 +13068,15 @@ driver passed 680 of 734 programs. Corrected the source attribution
 of the first pooled ping in the focused session report above.
 No Mako run.
 
+**Transaction router selection after commit**
+(`50ef99ffa9fb68f9`, 16,617 histories, 4,783 rules, 2,324 documents).
+Check 50 fresh transactions and 50 plain reads on the original
+session after commit. Both samples used both discovered routers.
+Each in-transaction commit retained the statement's address and
+server id. All 3,393 offline tests, 486 sample checks, 46 two-router
+checks, 877 pinning checks and ten checkout checks passed.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

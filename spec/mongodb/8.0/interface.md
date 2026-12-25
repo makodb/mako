@@ -4957,6 +4957,21 @@ batch at the C boundary, independently check the second batch in the
 withheld reply, and require a socket error. Destruction can optionally
 send one killCursors for the original cursor on the same session.
 
+### Router choice after commit
+
+Run `--suite transaction-selection` for the two 50-read cases in the
+[transaction tests](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions/tests/README.md#L13-L75).
+Discover two distinct mongos addresses and set the latency window to
+1,000 ms on this local deployment. Insert a second row in a transaction
+and require the commit on the same host and server ID as the write.
+Record each subsequent find, its session ID, the preceding operation
+time and both resulting rows. In one history start a new transaction
+per read and commit it on the selected host. In the other use the
+same session with no transaction fields. Check the public pin getter
+separately. Only find starts count towards the required two-address
+set. Either host can occur first. This finite sample checks reachability
+of both routers and makes no assertion about equal probabilities.
+
 ### Numbered session prose tests
 
 The [source index](inventory/session_prose.jsonl) records 237 links

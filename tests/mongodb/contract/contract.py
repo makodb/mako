@@ -30,6 +30,7 @@ from mongo80 import client_errors, client_lifetime, database_api, refinement
 from mongo80 import dedicated, dedicated_auto, dedicated_load, dedicated_ranges, dedicated_writes
 from mongo80 import drain_last, jumbo, metadata_indexes, redistribution
 from mongo80 import commit_counts, pin_statements, pinning, routed_txn, routing_admin
+from mongo80 import transaction_selection
 from mongo80 import schema_cases
 from mongo80 import fulltext_cases
 from mongo80 import map_reduce
@@ -1386,6 +1387,13 @@ def validate(plans, rules, layer="wire"):
                        same_pattern(plan, transfer_handoff.bootstrap()) or same_pattern(plan, router_watches().get(plan.name)))
             if not allowed:
                 raise ValueError(f"invalid transfer handoff in {plan.name}")
+        elif layer == "client" and (plan.name.startswith(transaction_selection.PREFIX) or any(
+                {"sampleRouters", "observeTxnHost"}.intersection(s.request)
+                or {transaction_selection.DISCOVER, transaction_selection.NEW,
+                    transaction_selection.OUTSIDE, "client.transaction_seed_router"}.intersection(s.rules)
+                for s in plan.steps)):
+            if not transaction_selection.registered(plan):
+                raise ValueError("invalid two-router sample")
         elif paired or plan.name == replica.ROUTERS_INIT or any(
                 isinstance(s, routed_txn.SecondRouter) or "route.second" in s.rules or "routerFault" in s.request
                 for s in plan.steps):
@@ -1647,7 +1655,8 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError(f"invalid collection bulk lifetime in {plan.name}")
         elif layer == "client" and (type(plan) is descriptions.View
                                     or any(s.request["api"] in descriptions.APIS.values() for s in plan.steps)):
-            if (plan not in descriptions.clients() and plan not in stable_client.ordinary(cursor_client.affinity())
+            if (not plan.name.startswith(transaction_selection.PREFIX)
+                    and plan not in descriptions.clients() and plan not in stable_client.ordinary(cursor_client.affinity())
                     and plan not in discovery_log_cases()):
                 raise ValueError(f"invalid description lifetime in {plan.name}")
         if layer == "client" and not callback_example and any(
@@ -3738,6 +3747,8 @@ def _suites():
     clients.extend(router_transaction_clients)
     paired_router_clients = list(routed_txn.clients(True))
     clients.extend(paired_router_clients)
+    transaction_samples = transaction_selection.histories()
+    clients.extend(transaction_samples)
     pins = pinning_cases()
     clients.extend(pins)
     placement_clients = list(stable_client.ordinary(placement_cases.clients()))
@@ -3996,6 +4007,7 @@ def _suites():
             "router": routed + route_clients,
             "router-transactions": router_transactions + router_transaction_clients,
             "two-routers": [routed_txn.bootstrap(), *paired_router_clients],
+            transaction_selection.SUITE: [routed_txn.bootstrap(), *transaction_samples],
             routed_txn.HANDOFF: [routed_txn.bootstrap(), *router_recovery],
             "pinning": [routed_txn.bootstrap(), *pins],
             "routing-admin": routing_admin_wire + routing_admin_clients,

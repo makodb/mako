@@ -29,6 +29,7 @@ from mongo80 import server_discovery, server_faults, server_recovery, server_ret
 from mongo80 import grid_retries, monitored_batches, private_logs, transaction_faults, transaction_writes
 from mongo80 import heartbeat_modes, heartbeat_outage, ordinary_connection, selection_logs, topology_events, topology_logs
 from mongo80 import session_methods
+from mongo80 import transaction_selection
 from mongo80 import session_fork, session_preference, session_reuse
 from mongo80 import pool_settings, socket_timeouts, topology_snapshots
 from mongo80 import cursor_outage_client
@@ -784,6 +785,11 @@ def connection_string(port, plan, trust):
     timeout = plan.selection_timeout_ms if pooled else plan.selection_ms if election else 5000
     socket_ms = (plan.socket_ms if type(plan) is monitor_recovery.Recovery and plan.socket_ms else wait * 1000)
     uri = f"mongodb://{seeds}/?directConnection={direct}&retryWrites={retry}&retryReads={reads}"
+    if plan.name.startswith(transaction_selection.PREFIX) or any(
+            {"sampleRouters", "observeTxnHost"}.intersection(s.request) for s in plan.steps):
+        if not transaction_selection.registered(plan):
+            raise ValueError("unregistered transaction selection")
+        uri += "&localThresholdMS=1000"
     if type(plan) is not server_faults.Native:
         uri += f"&serverSelectionTimeoutMS={timeout}&socketTimeoutMS={socket_ms}{balance}"
     if pooled:
@@ -1383,4 +1389,9 @@ def project_observations(plan, steps, observations):
             terminal.append(result)
     if terminal:
         catalog_batches(terminal)
+    if plan.name.startswith(transaction_selection.PREFIX):
+        hosts = [e["host"] for step, out in zip(steps, observations, strict=True)
+                 if step.command == "find" and step.request.get("observeTxnHost")
+                 for e in out.get("events", []) if e.get("name") == "find" and "host" in e]
+        observations[-1].update(readHosts=sorted(set(hosts)), reads=len(hosts))
     return observations
