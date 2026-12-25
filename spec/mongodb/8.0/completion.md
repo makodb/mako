@@ -103,6 +103,15 @@ field rules. The [index](validation/arguments-findings.md) records
 The [release details](validation/arguments-coverage.md#release-input-declarations)
 separate multiple occurrences from single-field contrasts.
 
+The [boundary audit](validation/README.md#boundary-and-driver-controls)
+at `58faffa59b` covers 11,972 histories and 4,308 rules. All 114,204
+MongoDB steps have verdicts. The original selection had 465 failures
+and the latest matching reports have 464. The [index](validation/boundaries-findings.md)
+separates 282 second matches, 50 double failures and 132 failures
+without another prediction. The [repeat record](validation/boundaries-repeats.json)
+preserves three differing observations. The 54 private C program
+failures remain after all 34 additional URI control programs passed.
+
 ## Evidence and decisions
 
 Use the pinned 8.0 manual, driver specifications and public C driver

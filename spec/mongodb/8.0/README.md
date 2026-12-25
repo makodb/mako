@@ -20,6 +20,15 @@ which need an environment unavailable to the current audit. They have
 their own canonical export, evidence, rejected examples and digest.
 They contribute no live verdict or ordinary history coverage.
 
+The [boundary audit](validation/README.md#boundary-and-driver-controls)
+at `58faffa59b` records 113,739/114,204 MongoDB steps in the initial
+selection and 113,740 with the latest pool repeat. The [comparison
+index](validation/boundaries-findings.md) groups failures by topic,
+including failed positions without another prediction. The [repeat
+record](validation/boundaries-repeats.json) retains the original
+observation. The [option evidence](validation/boundaries-coverage.md)
+and [progress log](progress.md) identify the relevant revisions.
+
 The [option audit](validation/README.md#isolated-option-controls)
 at `88f61e67f` records 95,006/95,147 MongoDB steps and 629/683
 private C programs passing. The [comparison index](validation/option-findings.md)

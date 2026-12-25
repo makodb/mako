@@ -11408,6 +11408,14 @@ failure. The original set has 282 second matches, 50 double
 differences and 133 unpaired steps. Using the latest pool repeat
 reduces the unpaired count by one. The new full run is separate.
 
+**Boundary and recovery audit**
+The [combined report](validation/README.md#boundary-and-driver-controls) for
+`58faffa59b` gives 114,204 MongoDB verdicts. The latest pool repeat
+passed one more step than the initial run. The [repeat record](validation/boundaries-repeats.json)
+retains both selections and the two focused recovery passes. The
+[index](validation/boundaries-findings.md) separates the 464 failed
+steps by type of comparison and includes 54 private C program failures.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

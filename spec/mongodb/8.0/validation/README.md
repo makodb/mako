@@ -974,6 +974,77 @@ python3 tests/mongodb/contract/option_report.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/assertion_evidence.py --revision 7e5c03f0e6 "$file"
 ```
 
+## Boundary and driver controls
+
+The [combined audit](boundaries-options.json) covers
+`58faffa59bec6a207cdbc0e17e11a9ab4e50540d`, contract digest
+`82953c5f41ef05db`. It records 11,972 distinct histories across 58
+selections with MongoDB 8.0.38 and libmongoc 2.6.1. The MongoDB
+selections each passed 2,960 offline tests. The [milestone log](../progress.md)
+distinguishes later date and arithmetic checks.
+
+| Selection | Histories or programs passed | MongoDB steps passed |
+|---|---:|---:|
+| Main | 10,997 / 11,223 | 100,041 / 100,500 |
+| 26 supplemental, initial | 1,264 / 1,270 | 13,698 / 13,704 |
+| 26 supplemental, latest | 1,265 / 1,270 | 13,699 / 13,704 |
+| 31 private C | 663 / 717 | — |
+
+Every MongoDB step has a verdict. The initial run gave 113,739
+passes in 114,204 steps. The default selection by latest complete
+report gives 113,740. The [repeat record](boundaries-repeats.json)
+preserves the initial pool selection and both audit digests. The other
+57 report hashes are identical. The initial network recovery counter
+went from zero to five and the repeat from zero to four. Both observed
+one pool clear at the wait. Only the repeat met the counter requirement.
+
+The [comparison index](boundaries-findings.md) groups 464 failed
+MongoDB steps and 54 failed private programs into 60 topics. Of
+the failing steps, 282 matched a second prediction, 50 matched
+neither and 132 had no second comparison. There were 231 affected
+history selections and 233 failures after an earlier failed step.
+An earlier failure need not explain a later one. Across all 1,527
+independent comparisons, both predictions matched at 219 positions
+and only the primary matched at 976. All ten literal examples passed.
+
+All 424 failed positions from the [command argument audit](#command-arguments-and-encrypted-fields)
+failed again. The 40 additional positions comprise
+
+* Ten multi-document updates of null array locations. Each matched
+  the separate prediction based on presence of the addressed element.
+* Twenty-four isolated R40 intervals and four R40 cases at two scales.
+  The integer-coefficient and formula readings remain distinct.
+* One secondary still reporting the other secondary as its sync source
+  after 30 seconds and one additional single-shard commit initiation
+  reported during second-router recovery. The original failures remain.
+  The same histories passed in separate `voter-sync` (21/21) and
+  `router-recovery` (98/98) selections. These add no main-suite credit.
+
+Of 4,308 rules, 3,968 passed everywhere, 180 in part and 160 nowhere.
+The [option report](boundaries-coverage.md) records 455 accepted
+manual paths and 373 passing single-field pairs. Of 748 declaration
+paths, 701 have passing synchronous pairs, 20 more have complete
+writer or overlap controls and 12 require omission. Of the rest, six
+have passing examples for every tag, two are ignored and one has a
+competing declaration. Six have scheduled pairs without a pass.
+
+Of 4,706 private calls, 4,561 passed and 44 failed. A peer rejection
+interrupted ten calls and a missing URI handle blocked 91. The
+separate URI controls passed 157 calls in 34 programs. They do not
+replace the blocked calls. Of 6,303 executable assertion sites, 6,294
+passed. Another 2,400 are gated and two explicitly ignored. Separate
+controls passed for 286 conditional cases locally and 16 on the server,
+leaving 73 without a separate witness.
+
+Reproduce the indexes with
+
+```sh
+file=spec/mongodb/8.0/validation/boundaries-options.json
+python3 tests/mongodb/contract/reference_findings.py --revision 58faffa59b "$file"
+python3 tests/mongodb/contract/option_report.py --revision 58faffa59b "$file"
+python3 tests/mongodb/contract/assertion_evidence.py --revision 58faffa59b "$file"
+```
+
 ## Reading command evidence
 
 New reports include `commandEvidence`. Compare `planned` with

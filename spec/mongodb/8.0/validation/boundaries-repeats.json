@@ -1,0 +1,146 @@
+{
+  "harnessSHA256": "1c7526ee1ab4f4678a159cfe1c2b98f133d54b5ffa436f1ae38cf6c94bb52bf7",
+  "independentRepeats": [
+    {
+      "histories": 2,
+      "history": "voter_sync_primary",
+      "historySHA256": "d2c69eb08f56f54e80ac4f1c40e9e486298b91d1d30e0dc3f171d327192012cb",
+      "original": {
+        "command": "replSetGetStatus",
+        "continued": true,
+        "history": "voter_sync_primary",
+        "obligations": [
+          "wire.frame",
+          "wire.body",
+          "voter.status",
+          "voter.sync_status"
+        ],
+        "profile": "voters",
+        "step": 12,
+        "syncSourceWindow": {
+          "elapsedMS": 30007,
+          "last": "other secondary",
+          "polls": 580
+        },
+        "type": "sync-source-timeout"
+      },
+      "passed": 21,
+      "reportSHA256": "1b59d4a20ab6dcecae59c2b87315e2c69fe79d156a82749b12ed22c0281b51d1",
+      "steps": 21,
+      "suite": "voter-sync",
+      "timeUTC": "2026-12-25T00:07:03.995807+00:00"
+    },
+    {
+      "histories": 8,
+      "history": "transactions-route_recover_second_publish_read",
+      "historySHA256": "2a8622b6bfd2c73dc1c05aedac3a75b6443ec40cc49329de3a310f457d6d5511",
+      "original": {
+        "command": "serverStatus",
+        "continued": true,
+        "history": "transactions-route_recover_second_publish_read",
+        "obligations": [
+          "wire.body",
+          "wire.frame",
+          "route.recovered_count"
+        ],
+        "profile": "two-routers",
+        "step": 14,
+        "type": "violation"
+      },
+      "passed": 98,
+      "reportSHA256": "d10c95a3ff898cb763dad453d3b5a3d1fc68b8097477d4b30e63d44cd4d55bd4",
+      "steps": 98,
+      "suite": "router-recovery",
+      "timeUTC": "2026-12-25T00:07:55.179890+00:00"
+    }
+  ],
+  "initialAuditSHA256": "8da76ff4178514119b7d22c5e6c4deb98213129d9bd71f4880c23e4912f69bf3",
+  "initialPool": {
+    "awaitData": [],
+    "blocked": [],
+    "compactionAttempts": [],
+    "failed": 1,
+    "failures": [
+      {
+        "command": "insert",
+        "history": "pool-recovery-hello-network-error-1",
+        "obligations": [
+          "client.fault_pool_monitor"
+        ],
+        "profile": "test-commands",
+        "recoveryCounts": {
+          "end": 5,
+          "history": "pool-recovery-hello-network-error-1",
+          "start": 0,
+          "waitCount": 1
+        },
+        "step": 1,
+        "type": "pool-counter-mismatch"
+      }
+    ],
+    "mandatoryReviews": [],
+    "offlineTests": 2960,
+    "optionalReplies": [],
+    "partitions": [],
+    "passed": 23,
+    "probes": {
+      "publishedChecks": {
+        "checked": 0,
+        "matched": 0
+      },
+      "publishedExamples": {
+        "checked": 0,
+        "matched": 0
+      },
+      "sourceReviews": {
+        "checked": 0,
+        "matched": 0
+      }
+    },
+    "programs": 19,
+    "recoveryCounts": [
+      {
+        "end": 2,
+        "finalCount": 0,
+        "history": "pool-recovery-connectTimeoutMS-0",
+        "start": 0
+      },
+      {
+        "end": 2,
+        "finalCount": 1,
+        "history": "pool-recovery-hello-command-error-1",
+        "start": 0,
+        "waitCount": 1
+      },
+      {
+        "end": 4,
+        "history": "pool-recovery-hello-timeout-1",
+        "start": 0,
+        "waitCount": 1
+      }
+    ],
+    "reportSHA256": "eb4be4079f39031a2de929cda9c4670433f1f1a2c61050ff3dbbd5be6329d2a7",
+    "scheduled": 24,
+    "steps": {
+      "blocked": 0,
+      "failed": 1,
+      "passed": 194,
+      "total": 195,
+      "uncheckedAfterFailure": 0,
+      "unconfirmed": 0
+    },
+    "suite": "pool-faults",
+    "target": "mongodb",
+    "timeUTC": "2026-12-24T23:31:25.273265+00:00",
+    "transactionOutcomes": {
+      "decisions": {},
+      "observations": []
+    },
+    "verdict": "failed"
+  },
+  "latestAuditSHA256": "d6dfa4e8672e4be4a2eff7eb85fbb0ea041f9d987f112edd370cf30fe4de6525",
+  "manifestSHA256": "a42b0e45d1f5d2cfb27e48036ecf27781976f47acc8b516cddc876f0d7f2083a",
+  "replacementPoolReportSHA256": "dd37aaef72e96a59ed6cab3977f907fcc6615a2e29d0684f4411a85683b5bc4f",
+  "revision": "58faffa59bec6a207cdbc0e17e11a9ab4e50540d",
+  "specSHA256": "82953c5f41ef05db9380261896c83f17c442c218c75c885e45525a5cb2c4801f"
+}

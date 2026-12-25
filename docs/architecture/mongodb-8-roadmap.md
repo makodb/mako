@@ -220,6 +220,13 @@ The [index](../../spec/mongodb/8.0/validation/arguments-findings.md)
 groups 424 failed steps and 54 private program failures into 56 topics.
 All 64 additional failures have a passing independent comparison.
 
+The [boundary audit](../../spec/mongodb/8.0/validation/README.md#boundary-and-driver-controls)
+at `58faffa59b` accounts for 114,204 MongoDB steps and 717 private
+C programs. The [index](../../spec/mongodb/8.0/validation/boundaries-findings.md)
+separates steps with and without an independent prediction. The
+[repeat record](../../spec/mongodb/8.0/validation/boundaries-repeats.json)
+preserves the initial pool failure and the separate recovery checks.
+
 The [reply conditions](../../spec/mongodb/8.0/README.md#reply-conditions)
 link optional fields and omissions to specific rules. Reconcile the
 confirmed field observations in each new audit. For a missing field
