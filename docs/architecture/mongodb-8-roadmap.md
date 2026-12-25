@@ -233,6 +233,13 @@ private C programs. The [index](../../spec/mongodb/8.0/validation/calendar-findi
 distinguishes 468 failed steps matching an independent prediction,
 52 matching neither and 242 without another prediction.
 
+The [strict field audit](../../spec/mongodb/8.0/validation/README.md#strict-version-one-fields)
+at `445b660fe1` covers 118,612 MongoDB steps and 718 private C
+programs. The [field report](../../spec/mongodb/8.0/validation/strict-fields.md)
+distinguishes 87 isolated first unstable paths from three that require
+an unstable sibling. There were 22 failed steps in the strict trials
+and their controls.
+
 The [reply conditions](../../spec/mongodb/8.0/README.md#reply-conditions)
 link optional fields and omissions to specific rules. Reconcile the
 confirmed field observations in each new audit. For a missing field

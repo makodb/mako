@@ -120,6 +120,14 @@ groups all 762 failed steps and 54 failed private programs. The
 inputs where neither prediction matched and 123 arithmetic trials
 without a separate comparison.
 
+The [strict field audit](validation/README.md#strict-version-one-fields)
+at `445b660fe1` covers 12,425 histories and 4,387 rules. MongoDB
+passed 117,809 of 118,612 steps. The [index](validation/strict-findings.md)
+accounts for all 803 failed steps and 54 failed private programs.
+Of 90 first unstable field paths, 87 have isolated trials and 81
+passed every associated history. Two interrupted selections are
+preserved separately.
+
 ## Evidence and decisions
 
 Use the pinned 8.0 manual, driver specifications and public C driver

@@ -974,6 +974,75 @@ python3 tests/mongodb/contract/option_report.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/assertion_evidence.py --revision 7e5c03f0e6 "$file"
 ```
 
+## Strict version one fields
+
+The [combined audit](strict-options.json) covers
+`445b660fe1ddb4bd387b4d8f5b29afa1f3333e92`, digest `7cff709293e26ea1`.
+MongoDB 8.0.38 and libmongoc 2.6.1 ran 58 selections with 12,425
+distinct histories. Each MongoDB selection passed 3,029 offline tests.
+
+| Selection | Histories or programs passed | MongoDB steps passed |
+|---|---:|---:|
+| Main | 11,269 / 11,642 | 103,659 / 104,458 |
+| 26 supplemental | 1,332 / 1,336 | 14,150 / 14,154 |
+| 31 private C | 664 / 718 | — |
+
+The [field report](strict-fields.md) distinguishes declaration counts
+from isolated tests. Of 90 paths where instability first appears, 87
+can be tested without an unstable sibling and 81 passed all associated
+histories. Three require a sibling. Of 208 controls, 204 passed.
+Of 208 trials, 190 passed. Eight independent readings matched.
+The full strict field selection passed 1,069 of 1,091 steps.
+
+Every MongoDB step had a verdict. The [index](strict-findings.md)
+groups 803 failed steps and 54 failed private C programs into 66
+topics. Of 377 affected history selections, some have several failed
+steps. In total 426 failures followed a prior failure. Among the
+803, a second predicate matched in 492 cases and neither matched
+in 52. The remaining 259 had no second comparison. Of all 1,799
+comparisons, both predicates matched in 219 cases and only the primary
+matched in 1,036. The ten literal examples all passed.
+
+Of the 762 previously failed positions, 761 failed again. The
+disabled chaining check passed. The 42 additional failures comprise
+16 Sunday week and weekday directive comparisons, 22 strict field
+checks, two background compaction calls and two lookup transaction
+counter checks. The independent readings matched all 16 directive
+comparisons and eight strict field checks. The prior and later
+checkpoints provide separate observations for the last four failures.
+Two prepared transaction tests received no fsync reply within their
+ten-second observation periods. These count as failed steps.
+
+All 4,387 rules were scheduled. Of these 4,007 passed everywhere,
+215 in part and 165 nowhere. The [option report](strict-coverage.md)
+records 455 passing manual paths and 373 passing single-field pairs.
+Of 748 declaration paths, 701 have passing pairs and 20 have passing
+writer or overlap schedules. Of 4,710 private calls, 4,565 passed,
+44 failed, ten were interrupted at a peer rejection and 91 lacked
+a URI handle. Of 6,303 executable published assertion sites, nine
+differed. Of the conditional cases, 290 passed a separate local check
+and 48 a server control. Another 37 had no separate control.
+
+A router startup failure left three histories blocked in an earlier
+attempt. Two subsequent full selections left tails after
+[resharding decisions](strict-interrupted.json) and
+[range cleanup](strict-delayed.json). These have 21 and 34
+unchecked steps respectively. The complete main selection was
+repeated on the same frozen revision. No verdicts were spliced.
+
+Reproduce the indexes using the reporting tools with the directive
+and lookup classifications. The frozen runner's directive index
+assigned two topics to one format check. The current index retains
+both rules and counts the position once.
+
+```sh
+file=spec/mongodb/8.0/validation/strict-options.json
+for tool in reference_findings option_report assertion_evidence strict_report
+do
+  python3 tests/mongodb/contract/"$tool".py --revision 445b660fe1 "$file"
+done
+```
+
 ## Calendar and arithmetic
 
 The [combined audit](calendar-options.json) covers
