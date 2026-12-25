@@ -2,7 +2,7 @@ import unittest
 
 import contract
 from mongo80 import session_catalog as model, session_methods as methods
-from mongo80.terms import DifferentFrom, Ref
+from mongo80.terms import Bind, Ref
 
 
 class SessionCatalog(unittest.TestCase):
@@ -15,7 +15,7 @@ class SessionCatalog(unittest.TestCase):
             self.assertTrue(methods.selected(plan) and methods.approved(plan))
             self.assertEqual(a.request["opts"]["sessionId"], methods.OPTION)
             self.assertNotIn("sessionId", b.request["opts"])
-            for call, kind in ((a, Ref), (b, DifferentFrom)):
+            for call, kind in ((a, Ref), (b, Bind)):
                 event, = call.expect.fields["events"]
                 self.assertIsInstance(event["command"].fields["lsid"]["id"], kind)
             foreign, expired = [s for s in plan.steps if s.command and
@@ -25,5 +25,5 @@ class SessionCatalog(unittest.TestCase):
                 self.assertEqual(rejected.request["api"], a.request["api"])
                 self.assertEqual(rejected.expect.fields["events"], [])
             if a.command in ("listIndexes", "createIndexes", "dropIndexes"):
-                self.assertEqual(plan.steps[-2].command, "listIndexes")
-            self.assertEqual(plan.steps[-1].command, "find")
+                self.assertEqual(plan.steps[-3].command, "listIndexes")
+            self.assertEqual(plan.steps[-2].command, "find")

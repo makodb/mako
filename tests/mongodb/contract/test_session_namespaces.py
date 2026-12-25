@@ -4,7 +4,7 @@ import unittest
 import contract
 import driver
 from mongo80 import session_methods as methods, session_namespaces as model
-from mongo80.terms import DifferentFrom, Ref
+from mongo80.terms import Bind, Ref
 
 
 class SessionNamespaces(unittest.TestCase):
@@ -16,14 +16,14 @@ class SessionNamespaces(unittest.TestCase):
             a, b = [s for s in plan.steps if model.PAIR in s.rules]
             self.assertEqual(a.request["opts"]["sessionId"], methods.OPTION)
             self.assertNotIn("sessionId", b.request.get("opts", {}))
-            for item, kind in ((a, Ref), (b, DifferentFrom)):
+            for item, kind in ((a, Ref), (b, Bind)):
                 starts = item.expect.fields["events"]
                 self.assertIsInstance(starts[0]["command"].fields["lsid"]["id"], kind)
                 if item.command == "renameCollection":
                     self.assertEqual([e["name"] for e in starts], ["renameCollection", "find"])
                     self.assertEqual(starts[1]["command"].fields["find"], item.request["newName"])
             released = next(i for i, step in enumerate(plan.steps) if methods.RELEASED in step.rules)
-            after = plan.steps[released + 1:]
+            after = plan.steps[released + 1:-1]
             self.assertEqual(len(after), 4 if a.command == "renameCollection" else 2)
             for call in after:
                 self.assertIn(model.FIXTURE, call.rules)

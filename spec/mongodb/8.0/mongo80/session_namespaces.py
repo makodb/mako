@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from . import session_catalog, session_methods, stable_client
+from . import session_catalog, session_methods
 from .client import event
 from .terms import DifferentFrom, Kind, Ref, require, same_pattern
 
@@ -84,7 +84,7 @@ def history(method):
             check_name(c, name, method == CREATE)
             if method == RENAME:
                 check_name(c, name + "_renamed", True)
-    return next(stable_client.ordinary([c.finish()]))
+    return session_methods.finish(c.finish(), PAIR)
 
 
 def histories():

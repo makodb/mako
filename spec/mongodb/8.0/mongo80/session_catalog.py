@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from . import session_methods, stable_client
+from . import session_methods
 from .catalog_client import CatalogClient
 from .session_client import SessionClient
 from .terms import Contains, Kind, Ref, require, same_pattern
@@ -68,7 +68,7 @@ def history(method):
     if method in INDEXES:
         c.indexes()
     c.find({}, sort={"_id": 1})
-    return next(stable_client.ordinary([c.finish()]))
+    return session_methods.finish(c.finish(), PAIR)
 
 
 def histories():

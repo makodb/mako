@@ -142,7 +142,7 @@ def command_line():
                                           "session-fork", "session-methods", "session-commands",
                                           "session-catalog", "session-namespaces", "session-atomic",
                                           "session-gridfs", "session-watch", "session-bulk", "session-checkout",
-                                          "session-support",
+                                          "session-support", "session-cleanup",
                                           "topology", "forced-stepdown", "oplog", "sessions", "session-access",
                                           "write-block", "profiling", *(m.SUITE for m in contract.OPTION_TYPES.values()),
                                           *(m.SUITE for m in contract.API_OPTIONS),

@@ -4,7 +4,7 @@ import unittest
 import contract
 import driver
 from mongo80 import session_commands as model, session_methods as methods
-from mongo80.terms import DifferentFrom, Ref
+from mongo80.terms import Bind, Ref
 
 
 class SessionCommands(unittest.TestCase):
@@ -21,7 +21,7 @@ class SessionCommands(unittest.TestCase):
             apis.add(a.request["api"])
             self.assertEqual(a.request["opts"], {"sessionId": methods.OPTION})
             self.assertNotIn("opts", b.request)
-            for step, kind in ((a, Ref), (b, DifferentFrom)):
+            for step, kind in ((a, Ref), (b, Bind)):
                 cmd = step.expect.fields["events"][0]["command"]
                 self.assertIsInstance(cmd.fields["lsid"]["id"], kind)
                 self.assertIn("sessionId", cmd.absent)
@@ -33,7 +33,7 @@ class SessionCommands(unittest.TestCase):
                 self.assertEqual(step.expect.fields["events"], [])
             if a.command == "aggregate":
                 written = [s.request["command"]["pipeline"][0]["$out"] for s in (a, b)]
-                self.assertEqual(written, [s.request["collection"] for s in plan.steps[-2:]])
+                self.assertEqual(written, [s.request["collection"] for s in plan.steps[-3:-1]])
                 outputs += len(written)
         self.assertEqual(len(apis), 12)
         self.assertEqual(outputs, 6)

@@ -4058,6 +4058,8 @@ def _suites():
             session_heartbeat.SUITE: session_heartbeats,
             session_fork.SUITE: forked_sessions,
             session_methods.SUITE: method_sessions,
+            session_methods.CLEANUP: [*method_sessions, *command_sessions, *catalog_sessions, *namespace_sessions,
+                                      *atomic_sessions, *gridfs_sessions, *watch_sessions, *bulk_sessions],
             session_commands.SUITE: command_sessions,
             session_catalog.SUITE: catalog_sessions,
             session_namespaces.SUITE: namespace_sessions,

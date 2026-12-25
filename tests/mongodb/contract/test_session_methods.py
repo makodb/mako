@@ -4,7 +4,7 @@ import unittest
 import contract
 import driver
 from mongo80 import session_methods as model
-from mongo80.terms import DifferentFrom, Ref
+from mongo80.terms import Bind, Ref
 
 
 class SessionMethods(unittest.TestCase):
@@ -22,7 +22,7 @@ class SessionMethods(unittest.TestCase):
                 self.assertTrue(a.request["useSession"])
                 self.assertNotIn("useSession", b.request)
                 self.assertEqual(api, b.request["api"])
-                for step, kind in ((a, Ref), (b, DifferentFrom)):
+                for step, kind in ((a, Ref), (b, Bind)):
                     cmd = step.expect.fields["events"][0]["command"]
                     self.assertIsInstance(cmd.fields["lsid"]["id"], kind)
                     self.assertIn("sessionId", cmd.absent)
@@ -35,7 +35,7 @@ class SessionMethods(unittest.TestCase):
                     self.assertEqual(step.request.get("clientSlot", 0), slot)
                     self.assertEqual(step.expect.fields["events"], [])
                     self.assertIs(step.expect.fields["success"], False)
-                self.assertEqual(p.steps[-1].command, "find")
+                self.assertEqual(p.steps[-2].command, "find")
         self.assertEqual(tested, {"mongoc_collection_" + method for method in model.CRUD})
 
     def test_bound_session_requires_a_registered_program(self):

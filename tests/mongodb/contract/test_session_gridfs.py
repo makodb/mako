@@ -3,7 +3,7 @@ import unittest
 
 import contract
 from mongo80 import grid_retries, session_gridfs as model, session_methods as methods
-from mongo80.terms import DifferentFrom, Ref
+from mongo80.terms import Bind, Ref
 
 
 class GridFSSessions(unittest.TestCase):
@@ -17,7 +17,7 @@ class GridFSSessions(unittest.TestCase):
             self.assertEqual([e["name"] for e in opens[1].expect.fields["events"]], ["listIndexes"] * 2)
             calls = [s for s in plan.steps if s.request.get("sessionLookup")]
             self.assertEqual(len(calls), 4)
-            for index, kind in enumerate((Ref, DifferentFrom)):
+            for index, kind in enumerate((Ref, Bind)):
                 call = calls[index]
                 self.assertIn(model.PAIR, call.rules)
                 self.assertEqual(call.expect.fields["id"], grid_retries.FILES[index][0].id)

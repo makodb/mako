@@ -13039,6 +13039,14 @@ matched C and blocked use of an explicit handle. The 10 checkout,
 16 heartbeat, 164 session and 169 option steps passed with five
 independent public differences. No Mako run.
 
+**End-of-test session ownership**
+(`3a29e1eb68360d52`, 16,612 histories, 4,776 rules, 2,324 documents).
+Compare the two used UUIDs from each of 47 healthy method
+histories with the complete endSessions list at client destruction.
+All 3,387 offline tests and 763 cleanup, 62 lifetime and 10 checkout
+checks passed. Of 22 support checks the two immediate creation
+errors differed from the public rule and matched C. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

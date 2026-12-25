@@ -1,6 +1,6 @@
 """Session options appended to atomic update, replacement and removal calls."""
 
-from . import session_methods as methods, stable_client
+from . import session_methods as methods
 from .atomic_client import AtomicClient
 from .session_client import SessionClient
 from .terms import same_pattern
@@ -29,7 +29,7 @@ def history(method):
 
     methods.exercise(c, change, "mongoc_collection_find_and_modify_with_opts", PAIR)
     c.find({}, sort={"_id": 1})
-    return next(stable_client.ordinary([c.finish()]))
+    return methods.finish(c.finish(), PAIR)
 
 
 def histories():

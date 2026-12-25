@@ -5,10 +5,12 @@ from dataclasses import replace
 from . import stable_client
 from .client import Call
 from .session_client import SessionClient
-from .terms import Bind, Contains, DifferentFrom, Kind, Ref, TextIncludes, require, same_pattern
+from .terms import Bag, Bind, Contains, DifferentFrom, Kind, Ref, TextIncludes, require, same_pattern
 
 
 SUITE = "session-methods"
+CLEANUP = "session-cleanup"
+RETURNED = "client.session_method_returned"
 PREFIX = "driver-session_method_"
 PAIR = "client.session_method_pair"
 FOREIGN = "client.session_method_foreign"
@@ -64,7 +66,7 @@ def mark(step, explicit, owner, rule=PAIR, *, bind_implicit=None):
     if not explicit:
         # The original explicit session stays checked out on the same client.
         other = DifferentFrom(Ref(owner.name, Kind.UUID4))
-        fields["lsid"] = {"id": Bind(bind_implicit, other) if bind_implicit else other}
+        fields["lsid"] = {"id": Bind(bind_implicit or "methodImplicit", other)}
     command = Contains(fields, (*body.absent, "sessionId"))
     value = {**step.expect.fields, "events": [{**event, "command": command}]}
     return replace(step, rules=(*step.rules, rule), expect=replace(step.expect, fields=value))
@@ -93,7 +95,7 @@ def history(method):
         c.insert([{"_id": 1}, {"_id": 2}], many=True)
     exercise(c, lambda index: application(c, method, index), "mongoc_collection_" + method, PAIR)
     c.find({}, sort={"_id": 1})
-    return next(stable_client.ordinary([c.finish()]))
+    return finish(c.finish(), PAIR)
 
 
 def histories():
@@ -104,6 +106,21 @@ def histories():
 def registered(plan):
     method = plan.name.removeprefix(PREFIX)
     return method in CRUD and same_pattern(history(method), plan)
+
+
+def finish(plan, rule):
+    """Both used sessions must be back in this healthy client's pool."""
+    identifiers = [step.expect.fields["events"][0]["command"].fields["lsid"]["id"]
+                   for step in plan.steps if rule in step.rules]
+    owner, other = identifiers
+    require(type(owner) is Ref and type(other) is Bind
+            and other.kind == DifferentFrom(Ref(owner.name, Kind.UUID4)), "two different sessions required")
+    ids = Bag([{"id": Ref(owner.name)}, {"id": Ref(other.name)}])
+    cmd = Contains({"endSessions": ids}, ("lsid", "txnNumber", "sessionId"))
+    event = {"name": "endSessions", "database": "admin", "command": cmd}
+    result = Contains({"events": [event], "success": True}, ("error", "reply"))
+    close = Call((RETURNED, "client.monitor"), "endSessions", {"api": "mongoc_client_destroy"}, result)
+    return next(stable_client.ordinary([replace(plan, steps=(*plan.steps, close))]))
 
 
 def families():
@@ -119,7 +136,7 @@ def prefixes():
 
 def selected(plan):
     from . import session_bulk, session_gridfs, session_namespaces, session_watch
-    tags = {PAIR, FOREIGN, RELEASED, session_namespaces.FIXTURE, session_gridfs.HANDLES,
+    tags = {PAIR, FOREIGN, RELEASED, RETURNED, session_namespaces.FIXTURE, session_gridfs.HANDLES,
             session_watch.INVALID, session_bulk.INVALID, *(m.PAIR for m in families())}
     options = {"methodCommand", "sessionDatabase", "sessionLookup", "sessionWatch"}
     return plan.name.startswith(prefixes()) or any(

@@ -1,9 +1,9 @@
 """Session tests 4 through 6 on client, database and collection commands."""
 
-from . import session_methods, stable_client
+from . import session_methods
 from .client import Call
 from .session_client import SessionClient
-from .terms import Contains, DifferentFrom, Kind, Long, Number, Ref, ok, require, same_pattern
+from .terms import Bind, Contains, DifferentFrom, Kind, Long, Number, Ref, ok, require, same_pattern
 
 
 SUITE = "session-commands"
@@ -41,7 +41,7 @@ def submit(c, owner, method, index):
     handle = Ref(c.active.name, Kind.UUID4)
     if index == 1:
         request["opts"] = {"sessionId": session_methods.OPTION}
-    value = handle if index == 1 else DifferentFrom(handle)
+    value = handle if index == 1 else Bind("methodImplicit", DifferentFrom(handle))
     args = Contains({**command, "lsid": {"id": value}}, ("sessionId", "txnNumber", "autocommit"))
     name = next(iter(command))
     event = {"name": name, "database": DB, "command": args}
@@ -66,7 +66,7 @@ def history(owner, method):
         for i in (1, 2):
             c.collection = original + "_out_" + str(i)
             c.find({}, sort={"_id": 1})
-    return next(stable_client.ordinary([c.finish()]))
+    return session_methods.finish(c.finish(), PAIR)
 
 
 def histories():

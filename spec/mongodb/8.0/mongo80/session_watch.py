@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from . import session_catalog, session_methods, stable_client
+from . import session_catalog, session_methods
 from .client import Call
 from .session_client import SessionClient
 from .stream_client import WatchClient
@@ -58,7 +58,7 @@ def history(scope):
     c.end()
     c.invalid(explicit, False)
     c.find({}, sort={"_id": 1})
-    return next(stable_client.ordinary([SessionClient.finish(c)]))
+    return session_methods.finish(SessionClient.finish(c), PAIR)
 
 
 def histories():

@@ -3,7 +3,7 @@ import unittest
 
 import contract
 from mongo80 import session_atomic as model, session_methods as methods
-from mongo80.terms import DifferentFrom, Ref
+from mongo80.terms import Bind, Ref
 
 
 class AtomicSessionTests(unittest.TestCase):
@@ -15,7 +15,7 @@ class AtomicSessionTests(unittest.TestCase):
             a, b = [s for s in plan.steps if model.PAIR in s.rules]
             self.assertTrue(a.request["useSession"])
             self.assertNotIn("useSession", b.request)
-            for index, (step, kind) in enumerate(((a, Ref), (b, DifferentFrom)), 1):
+            for index, (step, kind) in enumerate(((a, Ref), (b, Bind)), 1):
                 command = step.expect.fields["events"][0]["command"]
                 self.assertIsInstance(command.fields["lsid"]["id"], kind)
                 self.assertIn("sessionId", command.absent)

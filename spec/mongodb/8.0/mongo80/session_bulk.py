@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from . import collection_bulk as bulk, descriptions, session_methods, stable_client
+from . import collection_bulk as bulk, descriptions, session_methods
 from .client import Call
 from .session_client import SessionClient
 from .terms import Bind, Contains, DifferentFrom, Kind, Long, Ref, TextIncludes, require, same_pattern
@@ -105,7 +105,7 @@ def history(method):
     if method == "constructor":
         invalid(c, False)
     c.find({}, sort={"_id": 1})
-    return next(stable_client.ordinary([c.finish()]))
+    return session_methods.finish(c.finish(), PAIR)
 
 
 def histories():

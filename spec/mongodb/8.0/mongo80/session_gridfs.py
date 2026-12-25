@@ -1,6 +1,6 @@
 """Bind the saved session option on both legacy GridFS lookup methods."""
 
-from . import grid_retries, session_catalog, session_methods, stable_client
+from . import grid_retries, session_catalog, session_methods
 from .session_client import SessionClient
 from .terms import require, same_pattern
 
@@ -42,7 +42,7 @@ def history(method):
     bucket.call("gridfs_destroy", "session_handles", clientSlot=1)
     bucket.call("gridfs_destroy", "session_handles")
     c.calls.extend(bucket.calls)
-    return next(stable_client.ordinary([c.finish()]))
+    return session_methods.finish(c.finish(), PAIR)
 
 
 def histories():
