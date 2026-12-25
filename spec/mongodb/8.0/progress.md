@@ -12452,6 +12452,16 @@ predictions. MongoDB passed all 38 page and transaction steps,
 6 count steps and 101 multi-upsert steps. All 3,263 offline tests
 passed. No Mako run.
 
+**Errors on the bulk result cursor**
+(`c23bbc30c67e376a`, 16,229 histories, 4,607 rules, 2,209 documents).
+Cover CRUD prose cases 9, 22 and 23. Inject a command error on
+getMore, require the driver to close the same cursor, and check
+the surviving verbose results. A command error in the first batch
+must prevent sending the last model. Correct the supplemental
+suite registry after its first offline check failed. All 3,266
+tests, 30 bulk fault, 38 page and 2,443 server fault steps passed.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

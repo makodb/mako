@@ -25,8 +25,8 @@ def hello():
     return command(CHECK, "admin", {"hello": 1}, reply)
 
 
-def event(ns, ops, first):
-    fields = {"bulkWrite": 1, "ordered": True, "errorsOnly": True, "ops": ops, "nsInfo": [{"ns": ns}]}
+def event(ns, ops, first, *, ordered=True):
+    fields = {"bulkWrite": 1, "ordered": ordered, "errorsOnly": True, "ops": ops, "nsInfo": [{"ns": ns}]}
     operation = Bind("logicalWrite", Kind.INT64) if first else Ref("logicalWrite", Kind.INT64)
     return {"name": "bulkWrite", "database": "admin", "command": Contains(fields), "operationId": operation}
 

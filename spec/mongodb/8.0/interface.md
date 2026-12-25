@@ -14784,6 +14784,25 @@ for each large transaction. This provides room for the large index keys
 and the transaction's writes. A [cache pressure abort](https://www.mongodb.com/docs/v8.0/core/transactions-production-consideration/#wiredtiger-cache)
 is a different outcome from a successful commit.
 
+#### Top-level errors in client bulk writes
+
+Run the [prose controls](mongo80/bulk_faults.py) on private test
+servers. Install one published command failure and verify its entry
+count and removal. [Cases 9](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/tests/README.md#L318-L369)
+and [23](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/tests/README.md#L969-L1028)
+fail the first continuation of two or three large upserts. Require
+the top-level code, a single getMore, a successful killCursors
+using the same cursor and a partial result. Its totals include every
+write but its verbose map contains only the first page. In unordered
+mode permit any first item, requiring the map to agree with the
+monitored item by index and complete identifier. Count each affected
+document after cleanup.
+
+[Case 22](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/tests/README.md#L924-L967)
+fails the opening command with error 2 before any result. Require
+one monitored 100,000-operation command, no second batch, no result,
+no item errors and an empty collection for either ordering choice.
+
 #### Client bulk handle lifetime
 
 The [handle model](mongo80/bulk_handles.py) expands a bulk into
