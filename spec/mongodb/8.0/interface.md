@@ -4957,6 +4957,19 @@ batch at the C boundary, independently check the second batch in the
 withheld reply, and require a socket error. Destruction can optionally
 send one killCursors for the original cursor on the same session.
 
+### Aborting a GridFS upload
+
+Run `--suite grid-prose` for [GridFS prose test 1](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/gridfs/tests/README.md#L30-L58)
+and its [C test](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/tests/test-mongoc-gridfs-bucket.c#L1321-L1387).
+Clear the two collections of a private bucket, upload a small file
+and retain the generated ObjectId. Write four bytes to the second
+stream in one call, observe two complete chunks, then abort. Its
+document-valued ID must be compared with literal equality. Download
+the original bytes using the saved handle and require a file-not-found
+error for the other ID. Read both collections without a filter.
+Only the original metadata and chunk may remain. Compare the file
+ID, upload time and chunk ID with their values at insertion.
+
 ### Transaction prose tests
 
 The [transaction index](inventory/transaction_prose.jsonl) records

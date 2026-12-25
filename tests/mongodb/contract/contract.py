@@ -46,6 +46,7 @@ from mongo80 import live_quorum
 from mongo80 import concern_catalog, concern_errors, concern_files, gridfs, grid_retries
 from mongo80 import driver_helpers
 from mongo80 import overload, overload_txn, retry_batches, retry_client_bulk, retry_writes
+from mongo80 import grid_abort
 from mongo80 import grid_client, grid_copy, grid_edits, grid_files, grid_ids, grid_partial, grid_removal, grid_streams
 from mongo80 import grid_rejection
 from mongo80 import runner_grid
@@ -1315,9 +1316,13 @@ def validate(plans, rules, layer="wire"):
             if layer == "client" and any(key not in exports for s in plan.steps for key in apm.getters(s)):
                 raise ValueError(f"unknown encryption callback call in {plan.name}")
         session_method = layer == "client" and session_methods.selected(plan)
+        aborted_upload = layer == "client" and (plan.name == grid_abort.NAME or any(
+            {"keepUploadId", "useUploadId"}.intersection(s.request) or grid_abort.RULE in s.rules for s in plan.steps))
+        if aborted_upload and not grid_abort.registered(plan):
+            raise ValueError("invalid GridFS abort schedule")
         if session_method and not session_methods.approved(plan):
             raise ValueError("invalid session method schedule")
-        watch = layer == "client" and not (catalog_txn or count_view or qe or session_method) and (
+        watch = layer == "client" and not (catalog_txn or count_view or qe or session_method or aborted_upload) and (
                                        plan.name.startswith("driver-stream_published_")
                                        or any(watch_rules.intersection(s.rules)
                                               or {"iterateWatch", "watchFault", "observeResume",
@@ -1458,7 +1463,8 @@ def validate(plans, rules, layer="wire"):
                                   or any(runner_grid.RULES.intersection(s.rules) for s in plan.steps)):
             if plan not in runner_grid.histories():
                 raise ValueError(f"invalid runner bucket program in {plan.name}")
-        elif layer == "client" and any((concern_errors.RULES | concern_catalog.RULES | concern_files.RULES).intersection(s.rules)
+        elif layer == "client" and not aborted_upload and any(
+                                     (concern_errors.RULES | concern_catalog.RULES | concern_files.RULES).intersection(s.rules)
                                      or "injectConcern" in s.request or "beforeConcern" in s.expect.fields
                                      or "concernEvent" in s.request
                                      or s.request["api"] == "mongoc_gridfs_bucket_open_upload_stream"
@@ -3302,6 +3308,8 @@ def _suites():
     file_clients.extend(rejected_uploads)
     copy_aborts = list(grid_rejection.abort_histories())
     file_clients.extend(copy_aborts)
+    aborted_files = grid_abort.histories()
+    file_clients.extend(aborted_files)
     clients.extend(file_clients)
     file_ids = list(stable_client.ordinary(grid_ids.histories()))
     clients.extend(file_ids)
@@ -3871,6 +3879,7 @@ def _suites():
             index_progress.SUITE: [voters.bootstrap(), build_progress],
             "voter-maintenance": [voters.bootstrap(), voters.maintenance()],
             "voter-sync": [voters.bootstrap(), voters.sync_primary()],
+            grid_abort.SUITE: aborted_files,
             "gridfs": [legacy_file, file_errors, *file_clients, *file_ids, grid_restart, *retry_downloads],
             grid_copy.SUITE: file_transfers,
             grid_files.SUITE: file_handles,

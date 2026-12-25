@@ -13142,6 +13142,15 @@ the Rust observer and PyMongo. Check the callback return contract
 and C test registrations. All 3,407 offline tests and 791 checks
 across the seven MongoDB selections passed. No Mako run.
 
+**GridFS abort and original file identity**
+(`a7e8f29e1aa64af9`, 16,628 histories, 4,793 rules, 2,324 documents).
+The GridFS prose case observes two second-file chunks, aborts the
+upload and checks both downloads and collections. All 3,409 offline
+tests passed. MongoDB matched 23 new steps and 550 existing abort
+steps, 4,716 GridFS steps, 48 file ID steps and 130 copy steps in
+overlapping selections. Independent public checks matched 5 of 22
+in grid-abort and 15 of 58 in gridfs. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

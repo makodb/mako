@@ -183,6 +183,7 @@ def command_line():
                                           "index-progress",
                                           "voter-maintenance", "replica-options",
                                           "voter-sync",
+                                          "grid-prose",
                                           "gridfs", "grid-ids", "grid-retries", "grid-copy", "grid-files", "grid-edits",
                                           "grid-streams", "grid-saves", "grid-partial", "grid-blocks",
                                           "grid-rejection", "grid-abort",

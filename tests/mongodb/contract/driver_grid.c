@@ -209,6 +209,10 @@ bool invoke_grid(mongoc_client_t *client, grid_state_t *grid, const bson_t *req,
         ok = grid->stream != NULL;
         if (ok) {
             BSON_APPEND_VALUE(output, "id", &generated);
+            if (bson_has_field(req, "keepUploadId")) {
+                if (grid->generated_id.value_type != BSON_TYPE_EOD || generated.value_type != BSON_TYPE_OID) exit(2);
+                bson_value_copy(&generated, &grid->generated_id);
+            }
             bson_value_destroy(&generated);
         }
         bson_destroy(&opts);
@@ -220,7 +224,14 @@ bool invoke_grid(mongoc_client_t *client, grid_state_t *grid, const bson_t *req,
         ok = grid->stream != NULL;
         bson_destroy(&opts);
     } else if (!strcmp(api, "mongoc_gridfs_bucket_open_download_stream") && !grid->stream) {
-        grid->stream = mongoc_gridfs_bucket_open_download_stream(grid->bucket, file_id(req, &it), &err);
+        const bson_value_t *id;
+        if (bson_has_field(req, "useUploadId")) {
+            if (grid->generated_id.value_type != BSON_TYPE_OID || bson_has_field(req, "id")) exit(2);
+            id = &grid->generated_id;
+        } else {
+            id = file_id(req, &it);
+        }
+        grid->stream = mongoc_gridfs_bucket_open_download_stream(grid->bucket, id, &err);
         grid->upload = false;
         ok = grid->stream != NULL;
     } else if (!strcmp(api, "mongoc_gridfs_bucket_find")) {
