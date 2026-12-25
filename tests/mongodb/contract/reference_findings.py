@@ -196,6 +196,9 @@ TOPICS = (
     ("Socket accept deadline", "client.socket_accept_ms"),
     ("Ordered writes after the first error", "client.split_stop"),
     ("Exhaust request", "client.exhaust_flag"),
+    ("Client metadata updates", "client.helper_metadata_initial client.helper_metadata_successive "
+     "client.helper_metadata_duplicate client.helper_metadata_empty client.helper_metadata_pressure "
+     "client.helper_metadata_alignment client.helper_metadata_delimiter"),
     ("Driver helper cloud precedence", "client.helper_environment_priority"),
     ("Driver helper cloud metadata", "client.helper_environment"),
     ("Driver helper agent metadata", "client.helper_agent"),

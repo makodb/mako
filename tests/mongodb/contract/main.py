@@ -97,6 +97,7 @@ def command_line():
                                           "callback-results",
                                           "vector-helpers",
                                           "handshake-helpers",
+                                          "metadata-updates",
                                           "retry-routers", "retry-sequences", "retry-members", "retry-pool", "retry-cmap",
                                           "crud-prose", "crud-prose-faults",
                                           "generated-ids", "insert-validation", "insert-faults",

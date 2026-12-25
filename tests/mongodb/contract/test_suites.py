@@ -120,6 +120,7 @@ class SuiteTests(unittest.TestCase):
                             "callback-results": helpers,
                             "vector-helpers": helpers,
                             "handshake-helpers": helpers,
+                            "metadata-updates": helpers,
                             "retry-cmap": helpers,
                             "insert-faults": native,
                             "crud-prose-faults": native,

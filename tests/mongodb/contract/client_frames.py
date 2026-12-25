@@ -20,7 +20,7 @@ from mongo80.wire_compression import IDS
 import wire
 
 
-def greeting(msg, *, metadata=False, balance=False, oidc=False, environment=False):
+def greeting(msg, *, metadata=False, balance=False, oidc=False, environment=False, updates=False):
     reader = Reader(msg)
     length, _, previous, opcode, flags = struct.unpack("<iiiiI", reader.take(20))
     if length != len(msg) or previous != 0:
@@ -46,12 +46,18 @@ def greeting(msg, *, metadata=False, balance=False, oidc=False, environment=Fals
         extra["loadBalanced"] = doc["loadBalanced"]
     if oidc and "speculativeAuthenticate" in doc:
         extra["speculative"] = doc["speculativeAuthenticate"]
-    if metadata or environment:
+    if metadata or environment or updates:
         client = doc.get("client")
         if type(client) is not dict:
             raise Violation("missing client metadata")
-        # The caller checks this transient projection on a private peer.
+        # The caller checks this transient projection on a private peer or relay.
         extra["clientBytes"] = len(encode(client))
+        if updates:
+            # Keep the remaining metadata in memory only for an exact
+            # BSON comparison within the same isolated process.
+            other = {k: v for k, v in client.items() if k != "platform"}
+            other["driver"] = {k: v for k, v in client["driver"].items() if k not in ("name", "version")}
+            extra["unchanged"] = encode(other)
         if environment:
             extra["environment"] = {"docker": Path("/.dockerenv").is_file()}
             if "env" in client:
@@ -86,12 +92,16 @@ class Connection(socketserver.BaseRequestHandler):
                 while (request := loss.frame(self.request)) is not None:
                     initial = first
                     if first:
-                        hello = greeting(request, balance=server.balance, environment=server.environment)
+                        hello = greeting(request, balance=server.balance, environment=server.environment,
+                                         updates=server.updates)
                         with server.lock:
                             server.handshakes.append(hello)
                         first = False
                     else:
                         item = summary(request)
+                        if server.updates and item["name"] == "ping":
+                            with server.lock:
+                                server.pings.append(hello)
                         names = ("ping",) if server.balance else ("insert", "find", "getMore")
                         if item["name"] in names:
                             with server.lock:
@@ -112,7 +122,7 @@ class Connection(socketserver.BaseRequestHandler):
 
 
 @contextmanager
-def observe(port, *, balance=False, service=False, environment=False):
+def observe(port, *, balance=False, service=False, environment=False, updates=False):
     if type(port) is not int or not 0 < port < 65536:
         raise ValueError("one private observer port required")
     with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Connection) as server:
@@ -120,6 +130,8 @@ def observe(port, *, balance=False, service=False, environment=False):
         server.balance = balance
         server.service = service
         server.environment = environment
+        server.updates = updates
+        server.pings = []
         server.handshakes = []
         server.requests = []
         server.errors = []

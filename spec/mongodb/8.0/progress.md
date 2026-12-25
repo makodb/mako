@@ -13364,6 +13364,13 @@ All 3,486 offline tests passed. Six private C programs passed all
 connection completed its ping. The live handshake observer repeated
 43 of 44 public matches with the same Vercel difference. No Mako run.
 
+**Metadata updates on fresh connections**
+(`678576b548eefa83`, 19,396 histories, 4,870 rules, 2,394 documents).
+All 3,491 offline tests and 40 MongoDB metadata programs passed.
+The eleven numbered tests include two struck-out cases retained
+as extra controls. The isolated handshake observer again matched
+43 of 44 public cases. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

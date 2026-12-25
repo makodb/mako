@@ -6093,6 +6093,31 @@ recognized name in both orders must allow an ordinary ping.
 Empty and recognized lists are controls. The program checks a
 connection without credentials. It makes no authentication claim.
 
+### Client metadata on a new connection
+
+Run `run mongodb --offline --suite metadata-updates` in the
+reference container. The [inventory](inventory/handshake_updates.jsonl)
+records 40 inputs across the eleven
+[metadata update tests](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/mongodb-handshake/tests/README.md#client-metadata-update-prose-tests).
+Two rows with a null name in tests 7 and 8 are struck through in
+the source. Keep them as additional controls for this driver.
+The [model](mongo80/metadata_updates.py) distinguishes constructor
+options from later updates, normalizes empty entries, rejects the
+delimiter in any field and eliminates only duplicate tuples. The
+twelve alignment examples also check the model against the literal
+published names and versions. The underlying driver identity does
+not count as an appended tuple.
+
+The pinned Python client uses a one millisecond idle limit and
+waits five milliseconds between pings. A local relay associates
+each ping with its own initial handshake and checks that a fresh
+connection was used. It compares the BSON of fields outside the
+updated names, versions and platform within the same process.
+The base platform stays bound across calls. Every observed initial
+handshake, including the monitor, must advertise backpressure
+version `"2"`. The existing private C connection test separately
+checks that an established connection keeps its original metadata.
+
 ### Initial DNS discovery
 
 Run `driver-model --offline --suite dns-seeds` and the separate
