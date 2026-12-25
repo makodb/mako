@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 import json
 
-from mongo80 import key_vault as v, kms, vault_explicit as local, vault_writes as w
+from mongo80 import key_vault as v, kms, rotation_filters, vault_explicit as local, vault_writes as w
 from mongo80.terms import require
 import published_explicit as explicit
 import published_kms as create
@@ -181,4 +181,10 @@ def cases(inputs, root=None):
                     "createEntities": head["createEntities"], **model}
             if target == CURRENT or name == DECRYPT:
                 item.update(explicitHistory="vault-rotation-" + str(int(name == DECRYPT)), explicitCheck="rewrap")
+            elif name != ENCRYPT:
+                labels = rotation_filters.aliases(docs)
+                indices = rotation_filters.matches(case.query(), labels)
+                vault.exact([docs[i] for i in indices], case.selected(docs))
+                label = rotation_filters.name(case.query())
+                item.update(explicitHistory=f"vault-{label}-0", explicitCheck="rotationSelection")
             yield item

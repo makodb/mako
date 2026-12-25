@@ -796,7 +796,7 @@ def execute(target, plans, deployment, report, adapter):
                             deployment.transition(step)
                         check_public_result(plan, index, step, advance(), env, report, passed)
                         report["passedSteps"] += 1
-            elif type(plan) is queryable.Program:
+            elif type(plan) in (queryable.Program, key_vault.Program):
                 native = adapter.driver if isinstance(adapter, Adapters) else adapter
                 with driver.live_encryption(native, deployment.port, plan, env) as advance:
                     for index, step in enumerate(plan.steps, 1):

@@ -2,7 +2,7 @@ from copy import deepcopy
 import unittest
 
 import conditional
-from mongo80 import classic_special as m, kms, queryable as q, vault_rotation
+from mongo80 import classic_special as m, kms, queryable as q, rotation_filters, vault_rotation
 from mongo80.terms import Violation, check
 import published_classic_providers as cloud
 import published_classic_special as schemas
@@ -20,7 +20,8 @@ class ConditionalInventory(unittest.TestCase):
         rows, sites = sources.rows("unified"), sources.rows("assertions")
         summary = conditional.summarize(rows, sites, self.cases, self.inputs, self.vault)
         self.assertEqual((summary["cases"], summary["sites"], summary["remaining"]), (375, 1616, 0))
-        self.assertEqual((sum(summary["explicit"].values()), summary["explicitHistories"]), (302, 146))
+        self.assertEqual((sum(summary["explicit"].values()), summary["explicitHistories"]), (314, 158))
+        self.assertEqual(summary["explicit"]["rotationSelection"], 12)
         self.assertEqual(summary["explicit"]["dataKeyProvider"], 9)
         self.assertEqual(summary["explicit"]["commandClassification"], 1)
         self.assertEqual((summary["controlCases"], summary["controlOperations"], summary["controlHistories"]),
@@ -35,7 +36,8 @@ class ConditionalInventory(unittest.TestCase):
             conditional.summarize([*rows, extra], [*sites, {}], self.cases, self.inputs, self.vault)
 
     def test_local_references_require_unique_programs(self):
-        programs = [*q.histories(self.inputs), kms.invalid_local(self.vault), *vault_rotation.histories(self.vault)]
+        programs = [*q.histories(self.inputs), kms.invalid_local(self.vault),
+                    *vault_rotation.histories(self.vault), *rotation_filters.histories(self.vault)]
         conditional.validate_references(self.cases, programs)
         for attr in ("explicitHistory", "controlHistory"):
             item = next(r for r in self.cases if attr in r)

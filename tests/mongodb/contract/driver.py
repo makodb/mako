@@ -1006,8 +1006,8 @@ def live_watch_constraint(binary, port, plan, bindings):
 
 def live_encryption(binary, port, plan, bindings):
     """Resolve only values already bound by a successful call in this history."""
-    if type(plan) is not queryable.Program:
-        raise ValueError("a registered QE program is required")
+    if type(plan) not in (queryable.Program, key_vault.Program):
+        raise ValueError("a registered encryption program is required")
     return _bound_calls(binary, port, plan, bindings)
 
 

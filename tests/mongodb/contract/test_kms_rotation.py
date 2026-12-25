@@ -17,7 +17,7 @@ class RotationTests(unittest.TestCase):
         self.assertEqual(len(rows), 17)
         self.assertEqual(sum(len(list(conditional.operation_sites(row))) for row in rows), 66)
         self.assertCountEqual([p.name for p in r.histories(self.inputs)],
-                              [item["explicitHistory"] for item in rows if "explicitHistory" in item])
+                              [item["explicitHistory"] for item in rows if item.get("explicitCheck") == "rewrap"])
         for row in rows:
             op = row["operations"][0]
             events = row["expectEvents"][0]["events"]

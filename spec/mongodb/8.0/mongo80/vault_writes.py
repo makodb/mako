@@ -4,7 +4,7 @@ from dataclasses import replace
 
 from . import key_vault as v, replica, server_faults as faults, vault_explicit as local
 from .client import Call
-from .terms import Bag, Bind, Contains, DateInterval, IfPresent, Kind, Metric, Number, OneOf, Ref, ok, require
+from .terms import Bag, Bind, Contains, DateInterval, IfPresent, Kind, Metric, Number, OneOf, Ref, WallFloor, ok, require
 
 
 REWRAP = "rewrapManyDataKey"
@@ -29,13 +29,15 @@ COUNTS = {"nInserted": 0, "nMatched": 1, "nModified": 1, "nRemoved": 0, "nUpsert
 def rewrite(key, provider, *, slot="newMaterial"):
     ref = Ref(slot, Kind.BINARY)
     master = {"provider": provider}
-    fields = {"masterKey": master, "keyMaterial": Bind(ref.name, ref.kind)}
+    previous = key["updateDate"]
+    generated = type(previous) is Ref
+    fields = {"masterKey": master, "keyMaterial": Bind(ref.name, ref.kind, fresh=generated)}
     update = {"$set": fields, "$currentDate": {"updateDate": True}}
     row = Contains({"q": {"_id": key["_id"]}, "u": update,
                     "multi": IfPresent(False), "upsert": IfPresent(False)})
     cmd = {"update": v.COLL, "updates": [row], "ordered": True, **v.WC}
     after = dict(key, masterKey=master, keyMaterial=ref,
-                 updateDate=DateInterval(key["updateDate"].value, 2**63))
+                 updateDate=WallFloor((previous,)) if generated else DateInterval(previous.value, 2**63))
     return cmd, after
 
 

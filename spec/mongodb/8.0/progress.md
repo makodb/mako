@@ -12219,6 +12219,18 @@ independent results. 302 conditional cases have 146 explicit
 controls. Another 48 have 39 server controls. 25 lack either.
 No external KMS, automatic analysis or Mako run.
 
+**Rotating generated keys by alias**
+(`7c68474a7686f92b`, 14,673 histories, 4,549 rules, 2,206 documents).
+Replay the twelve published nonempty filters on generated local
+keys. Correlate each unordered bulk statement with its UUID, read
+the full vault and reopen the encryption handle to decrypt data
+from every key. Preserve the remote operation gates. 314 cases
+have 158 explicit controls, 48 have 39 server controls and 13
+lack either. Group the new histories before the dedicated write
+concern profile to keep the existing deployment ordering invariant.
+All 3,212 offline tests, 1,842 key vault steps and 70 array collation
+steps passed on MongoDB 8.0.38 with libmongoc 2.6.1. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

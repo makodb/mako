@@ -11869,6 +11869,22 @@ message, opens a connection, feeds a response, returns a data key
 or writes to the vault in these histories. Keep every original
 successful provider operation and insertion assertion gated.
 
+#### Rotation predicates and preserved data
+
+The [rotation histories](mongo80/rotation_filters.py) use every
+published nonempty multi-provider filter, including the delegated
+alias and the named provider equality test. Keep the alias arrays
+and use newly created local keys. Check the selected rows before
+rotation. Match unordered writes by the UUID bound at creation.
+Require exactly one fresh wrapped value per match and inspect the
+bulk counts. Compare the full vault, including all untouched keys.
+
+Use independent handles to create keys, encrypt by alias, rotate
+to `local:name2`, and decrypt by UUID. This prevents a cached key
+from satisfying the final check. These controls test predicates,
+write semantics and preservation of the original data under local
+providers. The source fixtures' remote operations stay gated.
+
 #### Plain commands on encrypted fields
 
 Use a separate client without query analysis or decryption to

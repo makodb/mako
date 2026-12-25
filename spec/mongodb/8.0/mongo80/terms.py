@@ -934,7 +934,10 @@ class KeyUpdates:
 
     def __post_init__(self):
         selectors = [s.fields["q"] for s in self.statements]
-        require(selectors and all(set(q) == {"_id"} and Kind.UUID.accepts(q["_id"]) for q in selectors)
+        def uuid(value):
+            return Kind.UUID.accepts(value) or type(value) is Ref and value.kind is Kind.UUID
+
+        require(selectors and all(set(q) == {"_id"} and uuid(q["_id"]) for q in selectors)
                 and len({q["_id"] for q in selectors}) == len(selectors), "distinct key selectors")
 
 
@@ -1818,8 +1821,8 @@ def _match(pattern, value, env, path):
                     or not Kind.UUID.accepts(selector["_id"]) or selector["_id"] in by_id):
                 raise Violation(f"{path} missing or duplicate key selector")
             by_id[selector["_id"]] = row
-        keys = [s.fields["q"]["_id"] for s in pattern.statements]
-        if set(keys) != set(by_id):
+        keys = [resolve(s.fields["q"]["_id"], env) for s in pattern.statements]
+        if len(set(keys)) != len(keys) or set(keys) != set(by_id):
             raise Violation(f"{path} wrong key selection")
         return _match(pattern.statements, [by_id[key] for key in keys], env, path)
     elif type(pattern) is PreferredPartition:
