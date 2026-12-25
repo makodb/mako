@@ -144,6 +144,7 @@ TOPICS = (
     ("Strict version one encrypted fields",
      "api.unstable_schema api.schema_required api.strict_schema client.strict_schema"),
     ("Strict version one cursor fields", "api.unstable_more api.strict_more client.strict_cursor"),
+    ("Matched API settings and exhausted cursors", "api.cursor_batches api.cursor_exhausted client.cursor_batches"),
     ("Authentication error on checkout", "client.fault_auth_checkout"),
     ("Cursor checkout behind the load balancer", "client.fault_lb_cursor"),
     ("C cursor connection behind the load balancer",

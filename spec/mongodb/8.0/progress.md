@@ -11533,6 +11533,17 @@ do not change the 22 primary failures. The stable selection passed
 checks trial and control positions against the declaration inventory
 and tracks 51 descendants separately.
 
+**Matched API settings and exhausted cursors**
+(`ed8da94590d88c25`, 12,465 histories, 4,390 rules, 2,171 documents).
+The exports agreed. An offline total initially included the extra
+control family in the strict field subset. After separating those
+positions all 3,032 offline tests passed. All 234 control steps passed
+in 40 histories. Both single-row and larger batches produced the
+required cursor identities and exact results under matched API
+settings. Reuse after closure returned 43. The strict metadata
+selection still had eight differences in 22 steps. The stable
+selection passed 97 primary steps with four separate differences.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

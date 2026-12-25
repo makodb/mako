@@ -50,8 +50,10 @@ Use `--suite strict-encrypted-fields` for [strict API encrypted fields](interfac
 and the priority of a missing required array.
 Use `--suite strict-cursor-fields` for [strict API cursor fields](interface.md#strict-api-cursor-fields)
 and reuse of the original cursor after a rejected continuation.
+Use `--suite cursor-field-controls` for [matched cursor settings and exhaustion](interface.md#matched-cursor-settings-and-exhaustion)
+with and without replication metadata.
 
-The reference audit joins these five selections to the main raw and
+The reference audit joins the five strict field selections to the main raw and
 C histories. [Strict field evidence](../../../tests/mongodb/contract/strict_report.py)
 reconstructs the expected witness positions using the pinned release
 declarations and manifest. It verifies the recorded results against the

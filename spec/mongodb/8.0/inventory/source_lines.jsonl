@@ -1584,6 +1584,7 @@
 {"source": "release/jstests/core/query/double_decimal_compare.js", "lines": 34}
 {"source": "release/jstests/core/query/expr/expr.js", "lines": 323}
 {"source": "release/jstests/core/query/expr/expr_valid_positions.js", "lines": 19}
+{"source": "release/jstests/core/query/find/find_getmore_cmd.js", "lines": 91}
 {"source": "release/jstests/core/query/idhack.js", "lines": 184}
 {"source": "release/jstests/core/query/in/in_with_mixed_values.js", "lines": 113}
 {"source": "release/jstests/core/query/index_key_expression.js", "lines": 1163}

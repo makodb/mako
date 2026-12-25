@@ -24,14 +24,19 @@ def excluded(rule, db, body, *, ignored=None):
 
 
 def monitored(plan, rule, second=None):
+    return configured(plan, rule, CONFIG, second)
+
+
+def configured(plan, rule, config, second=None):
     require(plan.profile == "standalone", "standalone application commands")
-    calls = [stable_client.configure(CONFIG)]
+    params = stable_client.api_fields(config).fields
+    calls = [stable_client.configure(config)] if config is not None else []
     for step in plan.steps:
         # The API is selected on the client. Copy no API options into
         # the application command. Check them on every started event.
         body = {k: v for k, v in step.request.items() if k not in stable.API_KEYS}
-        require(dict(body, **stable.STRICT) == step.request and step.sequence is None,
-                "strict v1 inline request")
+        require(dict(body, **params) == step.request and step.sequence is None,
+                "matched API settings on inline request")
         req, started = operator_trials.simple_command(replace(step, request=body), plan.profile)
 
         def result(reply):
@@ -44,5 +49,5 @@ def monitored(plan, rule, second=None):
         if step.review:
             require(second, "independent client interpretation")
             call = ComparedCall.alongside(call, second, result(step.review.expect))
-        calls.append(stable_client.annotate(call, CONFIG))
+        calls.append(stable_client.annotate(call, config))
     return ClientHistory("driver-" + plan.name, tuple(calls))

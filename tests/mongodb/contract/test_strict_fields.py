@@ -14,7 +14,8 @@ class StrictEvidence(unittest.TestCase):
     def setUpClass(cls):
         cls.rows = sources.rows("declarations")
         cls.cases = {h.name: ("all", h) for family in contract.STRICT_FIELDS
-                     for mode in (False, True) for h in family.histories(driver=mode)}
+                     for mode in (False, True) for h in family.histories(driver=mode)
+                     if h.name.removeprefix("driver-").startswith(strict.PREFIXES)}
         cls.name = "api_read_field_count_fields"
         cls.missed = {(cls.name, 2), ("driver-api_cursor_field_term", 5)}
         cls.audit = strict.validate(cls.cases, cls.rows, cls.missed)

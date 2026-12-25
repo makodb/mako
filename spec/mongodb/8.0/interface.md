@@ -9527,6 +9527,25 @@ The replication metadata here consists of fixed BSON inputs for a
 strict rejection on a standalone. The separate replica set trials
 with observed terms and committed times check actual await behavior.
 
+#### Matched cursor settings and exhaustion
+
+The [continuation controls](mongo80/api_cursor_controls.py) keep the
+opening API settings for every subsequent command. Use an unversioned
+client, version one with strictness omitted, and version one with
+strictness explicitly false. In each configuration compare ordinary
+continuation with a single term or committed optime. The expectation
+that the metadata leaves an ordinary sorted result unchanged is an
+inference from the release declarations and the absence of replication
+or await behavior on this standalone. Under strict version one use
+an ordinary continuation as the control.
+
+Retrieve the first of three rows. A one-row continuation must return
+the second row and retain the same ID. A larger continuation must
+return the entire remaining suffix and close the cursor. In either
+case, [repeat the request after closure](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/query/find/find_getmore_cmd.js#L29-L39)
+using the original ID. Require `CursorNotFound` 43 and no cursor.
+Finish with an independent sorted read of all three rows.
+
 #### API continuation parameters
 
 Let P be either the empty set of API parameters or version `"1"` with
