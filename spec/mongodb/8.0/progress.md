@@ -13725,6 +13725,15 @@ in the client offer, both the wire and the server log showed Snappy
 on the Snappy-only server and zlib on the two-codec control. The
 report replayed and retained the public difference. No Mako run.
 
+**Replay live evidence against the checked parent specification**
+(`c6b5c59250a4437b`, 20,907 histories, 5,103 rules, 2,754 documents).
+The manifest was unchanged and verified in full. All 3,659 offline
+checks passed. [Immediate audits](timing.md#immediate-report-audit)
+of the three saved reports preserved all 509 step results, the eight
+collection differences and one disputed example. A separate process
+confirmed all three verdicts in 85 seconds. Complete release audits
+remain independent of this development option. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

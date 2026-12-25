@@ -2137,6 +2137,19 @@ Any comparison failure gives exit status 1, otherwise a pending
 review or public difference gives 3. A broken run or a changed
 file stops the batch. Single-case runs keep their own offline gate.
 
+Add `--audit-report` to validate the saved evidence immediately for
+one or more complete MongoDB suites. For example, use
+`run mongodb --offline --suite compression-ping --audit-report`.
+The parent verifies the complete manifest before creating any worker.
+Each suite runs in a fresh child. When it exits, the parent reads that
+child's report from disk, rejects duplicate JSON keys and checks the
+specification, harness, offline invocation, planned histories and
+verdict with the same suite audit used by `reference-report`. The
+child cannot change the parent's in-memory plans. The audit preserves
+the original exit status including a failed or disputed prediction.
+An invalid report stops the batch. Keep the separate release audit
+for checks that combine multiple reports, targets and observers.
+
 During plan generation and digest calculation, Python defers cyclic
 garbage collection for the bounded trees and restores the prior
 setting even on an exception. Each short-lived worker

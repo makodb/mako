@@ -148,6 +148,26 @@ Reproduce the comparison at `bb647fc275` and `a141c08e7f` with
 `failures` and `publishedChecks` from the two fresh reports. Ignore
 execution order across deployments.
 
+## Immediate report audit
+
+For a development batch on contract `c6b5c59250a4437b` the following
+command took 244.4 seconds, including compilation, 3,659 offline tests,
+three live deployments or groups of deployments, and three audits.
+
+```sh
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run mongodb --offline \
+  --suite compression-ping --also-suite enumerate-collections \
+  --also-suite message-sections --audit-report
+```
+
+The command returned status 1. It reproduced the independent
+compression disagreement, the eight collection differences and a clean
+wire suite. The additional check of the same three files in a fresh
+process took 85 seconds and produced the same verdicts. This is the
+cost of an extra verification pass. The new path still verifies the
+full manifest in its parent process. Use the separate release audit for
+combined findings across suites and different observers.
+
 ## A complete MongoDB batch
 
 The [driver prose audit](validation/README.md#driver-prose-and-dns-deployments)

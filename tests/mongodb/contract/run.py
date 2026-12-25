@@ -66,6 +66,7 @@ def record(report):
         json.dump(report, f, indent=2, sort_keys=True)
         f.write("\n")
     print(f"Report {path}", flush=True)
+    return path
 
 
 def selected(suite, case):
@@ -1803,7 +1804,7 @@ def run(args):
         raise SystemExit(code)
 
 
-def evaluate(args, checked=None):
+def evaluate(args, checked=None, *, return_path=False):
     scheduled_at = datetime.now(timezone.utc).isoformat()
     version = contract.contract_id()
     harness = contract.harness_id()
@@ -1946,7 +1947,6 @@ def evaluate(args, checked=None):
         checks = [entry for entry in reviews if entry["rule"] == rule]
         n = sum(entry["matched"] for entry in checks)
         print(f"Unresolved source rule {rule} matched {n}/{len(checks)} checks. No clean verdict.")
-    record(report)
-    if report["failures"]:
-        return 1
-    return 3 if report["verdict"] in ("source-review", "public-difference") else 0
+    path = record(report)
+    code = 1 if report["failures"] else 3 if report["verdict"] != "passed" else 0
+    return (code, path) if return_path else code

@@ -498,6 +498,22 @@ def audit_one(key, plans, report, registry, hashes, sites=None, credits=None):
             "mandatoryReviews": sorted(reviews), **result}
 
 
+def replay(path, suite, checked, offline, hashes, code):
+    """Audit the exact file returned by a child against the parent's unchanged inputs."""
+    require(checked == (contract.contract_id(), contract.harness_id()), "stale contract before replay")
+    report = json.loads(path.read_bytes(), object_pairs_hook=unique)
+    require((report.get("specSHA256"), report.get("harnessSHA256")) == checked, "stale report identity")
+    require(report.get("wholeSuite") is True and report.get("offlineChecks") == offline,
+            "incomplete selection or unrelated check")
+    plans = run.selected(suite, None)
+    result = audit_one(("mongodb", suite), plans, report, contract.rulebook(), hashes)
+    verdict = result["verdict"]
+    require({"passed": 0, "failed": 1, "source-review": 3, "public-difference": 3}.get(verdict) == code,
+            "inconsistent replay exit code")
+    require(checked == (contract.contract_id(), contract.harness_id()), "stale contract after replay")
+    return verdict
+
+
 def summarize(groups, reports, version, harness, registry, hashes, binaries, sites=None):
     require(set(groups) == set(reports), "incomplete reference evidence")
     results, scheduled_names, identities = [], Counter(), {}

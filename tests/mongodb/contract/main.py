@@ -346,12 +346,16 @@ def command_line():
     run.add_argument("--also-suite", choices=primary.choices, action="append", default=[],
                      help="another complete MongoDB suite after the same offline checks, repeatable")
     run.add_argument("--case", help="run one named history")
+    run.add_argument("--audit-report", action="store_true",
+                     help="replay each complete MongoDB report against the parent's checked specification")
     run.add_argument("--offline", action="store_true")
     return parser
 
 
 def selections(args):
     names = [args.suite, *args.also_suite]
+    if args.audit_report and (args.case is not None or args.target != "mongodb"):
+        raise ValueError("--audit-report requires complete MongoDB suites")
     if args.also_suite and (args.case is not None or args.target != "mongodb"):
         raise ValueError("--also-suite requires complete MongoDB suites")
     if len(set(names)) != len(names):
@@ -362,6 +366,9 @@ def selections(args):
 def run_selections(args, names, checked):
     """Reuse only the frozen compilation and offline checks, never a live target or a report."""
     import run
+    if args.audit_report:
+        import reference_report
+        hashes = contract_export.verify(contract_export.models(), complete=True)
     status = 0
     for name in names:
         current = argparse.Namespace(**{**vars(args), "suite": name, "also_suite": []})
@@ -369,9 +376,15 @@ def run_selections(args, names, checked):
         # exception interrupts the batch. Only recorded verdicts may continue.
         print(f"Running MongoDB suite {name}", flush=True)
         with ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("fork")) as worker:
-            code = worker.submit(run.evaluate, current, checked).result()
+            if args.audit_report:
+                code, path = worker.submit(run.evaluate, current, checked, return_path=True).result()
+            else:
+                code = worker.submit(run.evaluate, current, checked).result()
         if code not in (0, 1, 3):
             raise RuntimeError("missing MongoDB suite verdict")
+        if args.audit_report:
+            verdict = reference_report.replay(path, name, checked, args.offline_checks, hashes, code)
+            print(f"Replayed {name} ({verdict})", flush=True)
         if code == 1 or not status:
             status = code
     if status:
@@ -454,7 +467,7 @@ def main():
         args.offline_checks = check(args.check_jobs)
         if before != (contract.contract_id(), contract.harness_id()):
             raise RuntimeError("specification or harness changed during the offline check")
-        if len(names) > 1:
+        if len(names) > 1 or (names and args.audit_report):
             return run_selections(args, names, before)
         if args.action == "commit-boundaries":
             import commit_boundaries as runner
