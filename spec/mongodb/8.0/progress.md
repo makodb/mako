@@ -12595,6 +12595,15 @@ authority after the first source check. All 3,293 tests, 224
 namespace, 21 name and 168 explain steps passed. Six existing
 public output explain checks still differ. No Mako run.
 
+**Catalog and administrative namespace inputs**
+(`a595d642b55d4363`, 16,344 histories, 4,649 rules, 2,209 documents).
+Cover 44 collection name positions on a standalone, including
+catalog and index commands, renames, cleanupOrphaned, mapReduce
+and filemd5. Reject empty or NUL-containing names and preserve
+the prefix contents. All 3,294 tests, 612 namespace, 21 name
+and 4,693 GridFS steps passed. GridFS still matches 15 of 58
+independent public checks. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -14861,6 +14861,14 @@ forms. Repeat in separate databases with the C simple command API.
 The event must preserve the complete string. Bind the server code
 and require that exact integer in the C error.
 
+Extend that [rejection matrix](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/core/commands_namespace_parsing.js#L189-L333)
+to cache commands, collection and index catalog operations, dataSize,
+both operands of a capped copy and rename, cleanupOrphaned, output
+stages and map-reduce input and output. Fully qualified operands
+include the database of the populated collection. Use the admin
+database for rename and cleanup commands. For `filemd5.root`, test
+the two strings containing NUL and require code 73 specifically.
+
 The [split error schedules](mongo80/bulk_split_errors.py) combine the
 [driver prose cases](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/tests/README.md#L181-L234)
 with two size batches of two inserts. Seed duplicate keys at original

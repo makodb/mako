@@ -23,6 +23,25 @@ class NamespaceErrors(unittest.TestCase):
                     with self.assertRaises(Violation):
                         check(step.expect, bad, {})
 
+    def test_qualified_names_use_the_database_with_the_checked_rows(self):
+        plans = list(n.extended(False))
+        self.assertEqual(len(plans), 28)
+        for plan in plans:
+            db = plan.steps[0].request["$db"]
+            self.assertEqual(len(plan.steps), 5 if plan.name.endswith("_filemd5") else 7)
+            for step, read in zip(plan.steps[1::2], plan.steps[2::2], strict=True):
+                self.assertEqual(read.request["$db"], db)
+                if n.ROOT in step.rules:
+                    self.assertEqual(step.expect.fields["code"], 73)
+                    self.assertIn("\0", step.request["root"])
+                    with self.assertRaises(Violation):
+                        check(step.expect, {"ok": 0, "code": 26, "errmsg": "missing"}, {})
+                if n.ADMIN in step.rules:
+                    self.assertEqual(step.request["$db"], "admin")
+                    self.assertTrue(step.request[step.command].startswith(db + "."))
+                    if step.command == "renameCollection":
+                        self.assertTrue(step.request["to"].startswith(db + "."))
+
     def test_server_and_driver_codes_must_match(self):
         p = next(p for p in n.selected(True) if p.name.endswith("_insert"))
         for name, call in zip(n.NAMES, p.steps[1::2], strict=True):
