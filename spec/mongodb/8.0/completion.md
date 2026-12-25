@@ -245,6 +245,12 @@ MongoDB passed 147,836 of 148,682 steps. The private C suites
 passed 3,233 of 3,294 programs. The separate 528 live DNS runs
 passed. Two private programs differed on resolution order.
 
+The [monitoring audit](validation/README.md#handshake-and-server-monitoring)
+at `3707dd9325` covers 19,403 histories and 72 selections.
+MongoDB passed 148,013 of 148,887 steps and the private C driver
+passed 3,239 of 3,300 programs. The audit retains the original
+replica timeout and the separate run covering the 23 missed steps.
+
 ## Evidence and decisions
 
 Use the pinned 8.0 manual, driver specifications and public C driver

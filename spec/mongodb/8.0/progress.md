@@ -13454,6 +13454,16 @@ the driver sent file commands after 225 ms of caller idle time and
 completed successfully despite a 150 ms limit. Preserve the three
 differences, with 153 of 156 steps passing overall. No Mako run.
 
+**Handshake and server monitoring audit** at `3707dd9325`
+(`21f5cc6c5c5f977e`, 19,403 histories, 4,875 rules).
+All 3,501 offline checks passed. The [72 selections](validation/README.md#handshake-and-server-monitoring)
+account for 148,887 MongoDB steps and 3,300 private C programs.
+Retain the first replica timeout and the complete sync-chaining retry.
+In the reconciled audit MongoDB matched 148,013 steps. Of 874 differences,
+723 matched another source, 52 missed both and 99 had one prediction.
+One pool recovery counter remains unconfirmed. The private C driver
+passed 3,239 programs. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

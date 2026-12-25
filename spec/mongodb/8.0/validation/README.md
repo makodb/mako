@@ -2,8 +2,8 @@
 
 ## Latest full audit
 
-See [DNS discovery and polling](#dns-discovery-and-polling)
-at `4d3c8b7c04` for the latest complete set of selections.
+See [Handshake and server monitoring](#handshake-and-server-monitoring)
+at `3707dd9325` for the latest complete set of selections.
 The [progress log](../progress.md) also records focused runs.
 Each audit applies only to its stated source, contract and harness.
 
@@ -1128,6 +1128,64 @@ file=spec/mongodb/8.0/validation/arguments-options.json
 python3 tests/mongodb/contract/reference_findings.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/option_report.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/assertion_evidence.py --revision 7e5c03f0e6 "$file"
+```
+
+## Handshake and server monitoring
+
+The [audit](monitoring-options.json) covers 19,403 histories at
+`3707dd93257c2bb823e6c63af06f21a3f4e32e86`, contract `21f5cc6c5c5f977e`.
+The 72 selections used MongoDB Community 8.0.38 and libmongoc 2.6.1.
+All 3,501 offline checks passed.
+
+| Selection | Histories or programs passed | MongoDB steps passed |
+|---|---:|---:|
+| Main | 15,371 / 15,805 | 130,507 / 131,373 |
+| 26 supplemental | 1,688 / 1,696 | 17,506 / 17,514 |
+| 45 private C | 3,239 / 3,300 | Separate driver checks |
+
+MongoDB passed 148,013 of 148,887 steps. Of the 874 differences
+in the [comparison index](monitoring-findings.md), 723 matched
+a second predicate, 52 matched neither and 99 had one prediction.
+In 432 cases a previous step in the same history had already failed.
+Of 4,875 scheduled rules, 4,443 passed everywhere, 254 at some sites
+and 178 at none.
+
+The [first pass](monitoring-initial.json) records 147,989 matched,
+875 failed and 23 unchecked steps. A replica did not converge on
+the required upstream member within 30 seconds. The separate
+`sync-chaining` selection on the same revision passed 503 of 503
+steps. It supplies the latest result used in the audit. The other
+71 selections are identical in both reports.
+
+Compared with the [DNS audit](#dns-discovery-and-polling),
+the C driver omitted agent metadata in 27 cases and missed one
+function environment. Each result matched the separate C release
+prediction. The Python observer differed on a mixed provider
+case. The pool recovery count also differed. The earlier lookup
+counter and disabled-chaining differences did not recur.
+The [private C report](monitoring-private.md) records 51 failed
+calls, 10 interrupted by peer checks and 91 blocked by missing
+URI handles. Its verdicts are separate from the live step counts.
+
+The [command report](monitoring-commands.md) records required C
+events and rejection evidence for all 158 active commands and
+raw success for 154. See the [manual options](monitoring-coverage.md),
+[strict fields](monitoring-fields.md) and [accepted fields](monitoring-accepted.md).
+Of 6,302 [assertion sites](monitoring-assertions.json) with verdicts,
+6,293 matched and nine differed. One recovery assertion remains
+unconfirmed, 2,400 gated and two ignored.
+
+The main run took 2,412 seconds after 66 seconds of preparation
+and 127 seconds of offline tests. The 23 sharding groups that each
+took at least five minutes accounted for 10,127 of 15,978 combined
+deployment seconds across 1,224 groups. These durations overlap.
+
+```sh
+file=spec/mongodb/8.0/validation/monitoring-options.json
+for tool in reference_findings option_report assertion_evidence strict_report stable_report command_report private_profiles
+do
+  python3 tests/mongodb/contract/"$tool".py --revision 3707dd9325 "$file"
+done
 ```
 
 ## DNS discovery and polling

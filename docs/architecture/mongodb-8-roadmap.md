@@ -343,6 +343,12 @@ of 148,682 steps. The 44 private C suites passed 3,233 of 3,294
 programs. See the independent 528-run DNS deployment report for
 the live seed, ping and topology checks.
 
+The [monitoring audit](../../spec/mongodb/8.0/validation/README.md#handshake-and-server-monitoring)
+at `3707dd9325` covers 19,403 histories. MongoDB passed 148,013
+of 148,887 steps. The 45 private C selections passed 3,239 of
+3,300 programs. Preserve both the initial and repeated sync-source
+observations when reviewing the evidence.
+
 The [reply conditions](../../spec/mongodb/8.0/README.md#reply-conditions)
 link optional fields and omissions to specific rules. Reconcile the
 confirmed field observations in each new audit. For a missing field
