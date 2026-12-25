@@ -105,7 +105,11 @@ class TopologyTests(unittest.TestCase):
 
     def test_private_admin_requests_cannot_change_another_history(self):
         groups = list(run.deployments(run.selected("topology", None)))
-        self.assertEqual(len(groups), 6)
+        self.assertEqual(len(groups), 8)
+        repeats = [group for _, group in groups if any("topology_repeat_primary_" in h.name for h in group)]
+        self.assertEqual(len(repeats), 2)
+        self.assertEqual({group[-1].name for group in repeats},
+                         {"topology_repeat_primary_wire", "driver-topology_repeat_primary_client"})
         for _, group in groups:
             self.assertEqual(group[0].name, replica.BOOTSTRAP)
             if any(s.command in replica.PRIVATE_COMMANDS for h in group for s in h.steps):

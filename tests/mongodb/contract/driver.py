@@ -919,6 +919,7 @@ BOUND_CURSORS = ("driver-capped_type_getMore_", "driver-capped_type_killCursors_
 
 
 ADMIN_CONFIGS = ("driver-admin_type_config", "driver-admin_type_config_force")
+PRIMARY_CONTROL = "driver-topology_repeat_primary_client"
 
 
 IDENTITY_PREFIX = "driver-typed_identity_"
@@ -945,6 +946,15 @@ def live_identity(binary, port, plan, bindings):
     expected = stable_client.ordinary(declared_identity.histories(driver=True))
     if not plan.name.startswith(IDENTITY_PREFIX) or not any(same_pattern(plan, p) for p in expected):
         raise ValueError("expected a registered collection identity history")
+    return _bound_calls(binary, port, plan, bindings)
+
+
+def live_primary_control(binary, port, plan, bindings):
+    """Resolve only the private deployment address in the registered repeat-init control."""
+    from mongo80 import monitored_replica
+    from mongo80.terms import same_pattern
+    if not same_pattern(plan, monitored_replica.history(driver=True)):
+        raise ValueError("expected the initialized primary control")
     return _bound_calls(binary, port, plan, bindings)
 
 

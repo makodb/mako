@@ -169,7 +169,7 @@ from mongo80 import api_stable_session
 from mongo80 import api_stable_txn
 from mongo80 import api_stable_restrictions
 from mongo80 import api_stable_shared
-from mongo80 import monitored_admin
+from mongo80 import monitored_admin, monitored_replica
 from mongo80 import applied_defaults, default_admission, default_propagation
 from mongo80.stable import histories as stable_histories
 from mongo80 import capped_option_pairs, catalog_option_pairs, diagnostic_option_pairs
@@ -2517,6 +2517,8 @@ def _suites():
     default_errors = default_admission.invalid()
     rs.append(default_errors)
     members = list(topology.histories())
+    replica_controls = monitored_replica.history(driver=False)
+    members.append(replica_controls)
     forced = forced_stepdown.histories()
     rs.extend(members)
     log_admin = list(oplog.histories())
@@ -3385,6 +3387,8 @@ def _suites():
     clients.extend(search_clients)
     admin_events = list(monitored_admin.histories())
     clients.extend(admin_events)
+    replica_events = monitored_replica.history(driver=True)
+    clients.append(replica_events)
     hosted_clients = list(stable_client.ordinary(search_indexes.stage_clients()))
     clients.extend(hosted_clients)
     service_clients = list(stable_client.ordinary(search_service.clients()))
@@ -3691,6 +3695,7 @@ def _suites():
             operational_options.SUITE: operational_wire,
             api_exclusions.SUITE: api_exclusion_wire,
             monitored_admin.SUITE: admin_events,
+            monitored_replica.SUITE: [replica.bootstrap(), replica_controls, replica_events],
             result_cases.SUITE: reply_fields,
             "reply-conditions": [p for p in plans + storage
                                  if any(reply_observations.selected(s) for s in p.steps)],
@@ -3703,7 +3708,7 @@ def _suites():
             "defaults": global_defaults + default_clients,
             default_propagation.SUITE: [default_restart, propagated],
             default_admission.SUITE: [default_errors, *default_endpoints, *default_rejections],
-            "topology": members + topology_clients,
+            "topology": members + topology_clients + [replica_events],
             forced_stepdown.SUITE: forced,
             "oplog": log_admin + log_clients + log_restarts,
             "roles": roles + role_clients + [role_restart],

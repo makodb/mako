@@ -403,6 +403,10 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
         independent = getattr(cases, "independent", None)
         return (index > 1 and (independent is None or independent(plan, index))
                 and any(p.name == plan.name and same_pattern(p, plan) for p in candidates))
+    if plan.name.removeprefix("driver-").startswith("topology_repeat_primary_"):
+        from mongo80 import monitored_replica
+        return (step.command in monitored_replica.COMMANDS
+                and same_pattern(plan, monitored_replica.history(driver=type(plan) is ClientHistory)))
     if plan.name == "driver-monitor_admin_strict":
         from mongo80 import monitored_admin
         return same_pattern(plan, monitored_admin.strict())
@@ -731,6 +735,7 @@ def execute(target, plans, deployment, report, adapter):
                         report["passedSteps"] += 1
             elif type(plan) is ClientHistory and (plan.profile == search_service.PROFILE
                                                   or plan.name in driver.ADMIN_CONFIGS
+                                                  or plan.name == driver.PRIMARY_CONTROL
                                                   or plan.name.startswith(driver.IDENTITY_PREFIX)
                                                   or plan.name.startswith(driver.SESSION_PREFIX)
                                                   or plan.name.startswith(driver.BOUND_CURSORS)
@@ -741,6 +746,8 @@ def execute(target, plans, deployment, report, adapter):
                     open_calls = driver.live_search_constraint
                 elif plan.name in driver.ADMIN_CONFIGS:
                     open_calls = driver.live_admin_config
+                elif plan.name == driver.PRIMARY_CONTROL:
+                    open_calls = driver.live_primary_control
                 elif plan.name.startswith(driver.IDENTITY_PREFIX):
                     open_calls = driver.live_identity
                 elif plan.name.startswith(driver.SESSION_PREFIX):

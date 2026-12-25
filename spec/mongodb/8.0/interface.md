@@ -10096,6 +10096,21 @@ separately. Require disabled sharding. For `top`, use two fresh namespaces
 and verify exact event and lock count increments on the active namespace.
 The other namespace stays idle until a final read exchanges their roles.
 
+#### Administrative calls on the active primary
+
+With `--suite monitored-replica`, use the original one-voter
+configuration as the [second initialization request](mongo80/monitored_replica.py)
+after a confirmed majority write. Require [AlreadyInitialized](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/repl/replication_coordinator_impl_test.cpp#L411-L430)
+(23). Also reject an idle primary catch-up abort, enabling or
+disabling secondary maintenance on the primary and a request
+to replicate from itself. On the C path require the same server
+code in the command reply and driver error for each request.
+
+After every rejection, verify the original committed configuration,
+healthy sole primary with no upstream, writable greeting and another
+majority insert. Check all six documents in order. Keep each wire
+and C sequence in an isolated replica set.
+
 #### Stable shared arguments
 
 Use [explicit strict requests](mongo80/api_stable_shared.py) with each

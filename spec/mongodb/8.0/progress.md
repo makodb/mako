@@ -11972,6 +11972,19 @@ getLog, setParameter, shardingState and top. Check the parameter
 restoration and both namespaces. Strict transaction controls passed
 310/310 steps.
 
+**C commands on the initialized replica member**
+(`4726f05b6dacd70f`, 13,132 histories, 4,507 rules, 2,200 documents).
+The public repeated-initialization test pins 23 / AlreadyInitialized.
+Both paths also cover idle catch-up, maintenance on and off, and
+synchronization from self. Check configuration, member state, hello
+and a majority write after each, then all six rows. The adapter
+resolves the two deployment addresses only on the registered client
+schedule. Initial offline grouping and unresolved-address failures
+were corrected before crediting any client result. The rebuilt run
+passed 3,170 offline tests. MongoDB passed 64/64 monitored replica,
+135/135 topology (including both controls) and 29/29 monitored
+administration steps. The selections overlap.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
