@@ -13047,6 +13047,18 @@ All 3,387 offline tests and 763 cleanup, 62 lifetime and 10 checkout
 checks passed. Of 22 support checks the two immediate creation
 errors differed from the public rule and matched C. No Mako run.
 
+**Numbered driver session tests**
+(`14f8133467dcfe12`, 16,615 histories, 4,779 rules, 2,324 documents).
+Mapped 23 entries, 33 C helper registrations and 237 rule links.
+Eighteen entries have executable cases, with all five exclusions
+accounted for in the index. All 3,390 offline tests passed. The
+MongoDB session-prose selection passed 1,806 of 1,814 checks.
+Six unused UUID differences and two creation errors matched C
+predictions. One pooled clock prediction from C differed from the
+recorded start. All 192 session option and 763 cleanup checks
+passed. The separate support run repeated both creation errors.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

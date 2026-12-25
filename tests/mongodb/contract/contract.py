@@ -16,6 +16,7 @@ import sys
 import sources
 import crud_prose
 import stream_prose
+import session_prose
 import retry_prose
 import adaptive_prose
 import driver_scope
@@ -4058,6 +4059,7 @@ def _suites():
             session_heartbeat.SUITE: session_heartbeats,
             session_fork.SUITE: forked_sessions,
             session_methods.SUITE: method_sessions,
+            "session-prose": session_prose.validate(sources.rows("session_prose"), clients, rules),
             session_methods.CLEANUP: [*method_sessions, *command_sessions, *catalog_sessions, *namespace_sessions,
                                       *atomic_sessions, *gridfs_sessions, *watch_sessions, *bulk_sessions],
             session_commands.SUITE: command_sessions,

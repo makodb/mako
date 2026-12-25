@@ -1135,6 +1135,7 @@ def inventory(offline, write):
         import published_crud
         import crud_prose
         import stream_prose
+        import session_prose
         import retry_prose
         import adaptive_prose
         import driver_scope
@@ -1317,6 +1318,9 @@ def inventory(offline, write):
                    "crud_programs": crud_inputs,
                    "crud_prose": crud_prose.extract(docs[crud_prose.PROSE], (root / crud_prose.TEST).read_text()),
                    "stream_prose": stream_prose.extract(docs[stream_prose.PROSE], (root / stream_prose.TEST).read_text()),
+                   "session_prose": session_prose.extract(docs[session_prose.PROSE],
+                                                          (root / session_prose.TEST).read_text(),
+                                                          (root / session_prose.HEADER).read_text()),
                    "retry_prose": retry_prose.extract(docs, root),
                    "adaptive_prose": adaptive_prose.extract(docs, root),
                    "driver_scope": driver_scope.inventory(docs, ORIGINS["drivers"]),

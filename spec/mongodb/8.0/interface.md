@@ -4957,6 +4957,30 @@ batch at the C boundary, independently check the second batch in the
 withheld reply, and require a socket error. Destruction can optionally
 send one killCursors for the original cursor on the same session.
 
+### Numbered session prose tests
+
+The [source index](inventory/session_prose.jsonl) records 237 links
+to 98 histories for 18 of the 23 [numbered entries](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/sessions/tests/README.md#L41-L283).
+Use `--suite session-prose` to run these plus a positive handshake
+control. Each link identifies the expected rule and deployment.
+The compiler rejects a missing named method, topology or citation.
+Matching the registration establishes a source link. It does not
+mean that the upstream test harness ran.
+
+| Entries | Required observation or disposition |
+|---|---|
+| 1, 21, 22 | Supply the exact causal and snapshot flags and timestamp inputs from the C tests. Check the local error category and message. No time may be reported by a non-snapshot getter. |
+| 2, 12, 13 | Compare unused sessions with controls that first issue a ping. Preserve the distinct public and C predictions for unused session reuse. |
+| 3, 20 | Compare full application clocks and separately observe the requests and replies used in server monitoring. |
+| 4, 5, 6 | Check 47 explicit and implicit pairs. On 45, reject the saved option from a different client and after the handle was destroyed. The two bulk pointer setters require a live session from the same client. |
+| 7, 16, 17 | The C client cannot add an authenticated user or change identities on a live connection. The multi-user preconditions do not apply. |
+| 8, 9, 11 | Check return of a session with rows still buffered. Continue the same cursor across five read preferences on each of five deployment modes. |
+| 10 | Observe return of the two used IDs in every paired method test. This public observation covers those primary clients only. |
+| 14 | Observe eight concurrent workers at a one-client pool for five trials. |
+| 15 | Removed upstream. |
+| 18, 19 | Check absence and null independently with a real member behind a controlled relay. |
+| 23 | The public header exposes only a getter on the live session. The setter belongs to options. The source test permits omission. |
+
 ### Session pool order
 
 Apply [session prose test 2](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/sessions/tests/README.md#L50-L58)
@@ -5073,6 +5097,48 @@ through the updated handle immediately after each rename. Check all
 source and target names after testing the wrong client and the
 disposed session. The database-drop program accepts just two fixed
 fixture databases and requires its complete registered schedule.
+
+Use `--suite session-atomic` for all three find-and-modify forms.
+Check before and after images, foreign and expired options and a
+final read. The two `--suite session-gridfs` cases open the same
+bucket on independent clients, then look up files by id through
+the list or single-file API. Read the list error after advancing.
+The three `--suite session-watch` cases bind the opening UUID
+through continuation and cleanup. When a saved session id is invalid
+the returned stream exposes an error and an empty server reply.
+The error remains available after an unsuccessful next call.
+
+Run `--suite session-bulk` to check insert, update and remove
+commands in one ordered operation. Set the session at construction,
+before setting the client or after setting it. Only the constructor
+takes a copied option. A bad option yields a handle whose three
+appends and execution fail locally without starting a command.
+
+Use `--suite session-cleanup` for all 47 pairs. On a healthy
+primary client, exhaust cursors or close them, end the explicit
+session and then destroy the client. Compare the two used UUIDs
+to the entire endSessions array without assuming order. This checks
+the command start. The destructor offers no server acknowledgment.
+
+### Concurrent checkout and session support
+
+For `--suite session-checkout`, start eight threads at a barrier.
+Each borrows, uses and releases its own client from the same pool
+limited to one. Enable retryable writes. Record command-started
+events by worker, including each UUID. Require five complete rounds,
+one successful command per worker, fewer than eight distinct UUIDs
+in every round and exactly one in at least one round.
+
+For `--suite session-support`, keep the real replica member and
+each application's separate hello probe. Pass replies unchanged
+for the control. The other connections remove or null only
+`logicalSessionTimeoutMinutes` in hello replies. Both conditions
+require untagged implicit reads and writes. Preserve the public
+prediction of successful explicit session creation followed by
+two local operation errors. The C release predicts an error during
+creation. Without a handle, neither dependent operation is exercised.
+These controlled handshakes represent a missing capability and
+cannot certify a different server product.
 
 ### Session ownership across fork
 

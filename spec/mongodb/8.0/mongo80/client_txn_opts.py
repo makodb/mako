@@ -6,7 +6,7 @@ from .client import Call
 from .client_settings import Settings, local
 from .session_client import SessionClient
 from .stable_client import annotate
-from .terms import Bind, Contains, Kind, Long, Ref, Timestamp, require
+from .terms import Bind, Contains, Kind, Long, Ref, TextIncludes, Timestamp, require
 from .transaction_client import TransactionClient
 
 
@@ -254,5 +254,36 @@ def inheritance():
     return finish(c)
 
 
+def snapshot_error(number):
+    """Literal inputs and client errors for the three applicable snapshot prose tests."""
+    require(number in (1, 21, 22), "snapshot prose case")
+    c = SessionClient("session_prose_" + str(number))
+    opts = Session(c.calls)
+    if number == 1:
+        opts.configure("causal_consistency", True)
+    opts.configure("snapshot", number == 1)
+    if number == 21:
+        opts.configure("snapshot_time", Timestamp(1 << 32))
+    method = "start_session"
+    args = {"sessionSlot": opts.slot}
+    if number == 22:
+        opts.start(c)
+        method = "session_get_snapshot_time"
+        args = {}
+    messages = {
+        1: "Only one of causal consistency and snapshot can be enabled.",
+        21: "Cannot set snapshotTime unless snapshot is enabled.",
+        22: "Cannot get snapshotTime on a non-snapshot session",
+    }
+    error = Contains({"sessionFailure": True, "message": TextIncludes((messages[number],))})
+    c.method(method, "client.session_prose_" + str(number), args, success=False, error=error)
+    if number == 22:
+        last = c.calls[-1]
+        c.calls[-1] = replace(last, expect=replace(last.expect, absent=("time",)))
+        c.end()
+    opts.destroy()
+    return finish(c)
+
+
 def histories():
-    return [transactions(), sessions(), snapshot(), inheritance()]
+    return [transactions(), sessions(), snapshot(), inheritance(), *(snapshot_error(n) for n in (1, 21, 22))]
