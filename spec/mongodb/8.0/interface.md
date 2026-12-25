@@ -3737,6 +3737,20 @@ instead starts after the original event. In each case consume
 the whole first batch without starting a continuation and finish
 at the corresponding post-batch token.
 
+[Cases 17 and 18](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/change-streams/tests/README.md#L231-L236)
+start with `startAfter` and an insert filter. In two
+[live histories](mongo80/stream_expired.py) use `killCursors` to
+retire a server cursor while retaining the C stream handle.
+Match the next failed `getMore` to its started request and
+require `CursorNotFound` (43). Require one replacement aggregate
+with the previous filter and zero batch size. Before delivery
+its change stage must carry only `startAfter`. After a result it
+must carry only `resumeAfter`. In each case compare the actual
+value with the last cached token. Check the queued insert,
+replacement cursor, status, new position, cleanup and final rows.
+An optional cleanup attempt for the old cursor receives no credit
+as a test of a failing cleanup command.
+
 The [change log](mongo80/streams.py) on one voting member records each
 committed data change. It excludes rejected inserts and unmatched deletes.
 Open a collection stream with [the first pipeline stage](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/changeStream/)

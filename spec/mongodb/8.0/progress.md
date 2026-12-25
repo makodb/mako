@@ -12685,6 +12685,15 @@ Verify the time includes the prior change and each token skips
 it. All 3,312 offline tests, 102 position steps and 1,834 stream
 steps passed. No Mako run.
 
+**Resume from an acknowledged cursor kill**
+(`f86b4a3f01b4757f`, 16,468 histories, 4,678 rules, 2,209 documents).
+Match the request ID and server error 43 on the interrupted
+continuation. Resume once from startAfter before delivery and
+from resumeAfter after delivery. Keep the session, filter and
+batch settings, then verify the queued change. All 3,314
+offline tests, 144 position, 1,876 stream and 46 cursor reply
+steps passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
