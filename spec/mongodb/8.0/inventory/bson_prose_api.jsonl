@@ -1,0 +1,13 @@
+{"name": "bson_append_int32", "return": "bool", "arguments": "bson_t *bson, const char *key, int key_length, int32_t value", "path": "src/libbson/src/bson/bson.h", "line": 879}
+{"name": "bson_append_document_begin", "return": "bool", "arguments": "bson_t *bson, const char *key, int key_length, bson_t *child", "path": "src/libbson/src/bson/bson.h", "line": 798}
+{"name": "bson_append_document_end", "return": "bool", "arguments": "bson_t *bson, bson_t *child", "path": "src/libbson/src/bson/bson.h", "line": 816}
+{"name": "bson_append_regex_w_len", "return": "bool", "arguments": "bson_t *bson, const char *key, int key_length, const char *regex, int regex_length, const char *options", "path": "src/libbson/src/bson/bson.h", "line": 1075}
+{"name": "bson_append_iter", "return": "bool", "arguments": "bson_t *bson, const char *key, int key_length, const bson_iter_t *iter", "path": "src/libbson/src/bson/bson.h", "line": 935}
+{"name": "bson_validate_with_error", "return": "bool", "arguments": "const bson_t *bson, bson_validate_flags_t flags, bson_error_t *error", "path": "src/libbson/src/bson/bson.h", "line": 431}
+{"name": "bson_as_relaxed_extended_json", "return": "char *", "arguments": "const bson_t *bson, size_t *length", "path": "src/libbson/src/bson/bson.h", "line": 535}
+{"name": "bson_init_from_json", "return": "bool", "arguments": "bson_t *bson, const char *data, ssize_t len, bson_error_t *error", "path": "src/libbson/src/bson/bson.h", "line": 171}
+{"name": "bson_iter_next", "return": "bool", "arguments": "bson_iter_t *iter", "path": "src/libbson/src/bson/bson-iter.h", "line": 296}
+{"name": "bson_iter_find", "return": "bool", "arguments": "bson_iter_t *iter, const char *key", "path": "src/libbson/src/bson/bson-iter.h", "line": 280}
+{"name": "bson_iter_find_w_len", "return": "bool", "arguments": "bson_iter_t *iter, const char *key, int keylen", "path": "src/libbson/src/bson/bson-iter.h", "line": 284}
+{"name": "bson_iter_find_case", "return": "bool", "arguments": "bson_iter_t *iter, const char *key", "path": "src/libbson/src/bson/bson-iter.h", "line": 288}
+{"name": "bson_iter_find_descendant", "return": "bool", "arguments": "bson_iter_t *iter, const char *dotkey, bson_iter_t *descendant", "path": "src/libbson/src/bson/bson-iter.h", "line": 292}

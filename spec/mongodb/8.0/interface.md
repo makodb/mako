@@ -4957,6 +4957,28 @@ batch at the C boundary, independently check the second batch in the
 withheld reply, and require a socket error. Destruction can optionally
 send one killCursors for the original cursor on the same session.
 
+### Key and regular expression boundaries
+
+Use `driver-model --offline --suite bson-prose` for the
+[two BSON corpus prose tests](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/bson-corpus/bson-corpus.md#L233-L368).
+Pass explicit byte lengths for keys at the root and in a nested
+document and for a regular expression pattern. Reject embedded
+null bytes without changing the destination. The C options argument
+is a null-terminated string, so pass an escaped null through both
+legacy and canonical Extended JSON for that component. Preserve a
+null inside an ordinary, length-delimited string.
+
+The [libbson test](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libbson/tests/test-bson.c#L2558-L2613)
+defines the C choices for repeated keys. Keep the published
+23-byte document with two `foo` fields as raw bytes. The builder,
+iterator, reconstruction from iterator elements, relaxed Extended
+JSON rendering and JSON parser preserve 1 followed by 2. Each of
+four lookup functions finds 1 on a fresh iterator. Validation
+rejects the repeated key when the duplicate flag is enabled.
+The C document has no separate native map conversion. Our command
+decoder rejects duplicate keys before constructing a map. None of
+these local results asserts support for storing duplicate fields.
+
 ### Numeric vector constructor and ignored bits
 
 Use `--suite vector-helpers` for the [three driver examples](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/bson-binary-vector/tests/README.md#L58-L119).

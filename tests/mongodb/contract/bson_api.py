@@ -1,0 +1,24 @@
+"""Read public libbson declarations for the BSON corpus witnesses."""
+
+import re
+
+
+PROSE = {
+    "bson.h": ("append_int32", "append_document_begin", "append_document_end", "append_regex_w_len",
+               "append_iter", "validate_with_error", "as_relaxed_extended_json", "init_from_json"),
+    "bson-iter.h": ("iter_next", "iter_find", "iter_find_w_len", "iter_find_case", "iter_find_descendant"),
+}
+
+
+def declarations(root, symbols):
+    for header, functions in symbols.items():
+        path = "src/libbson/src/bson/" + header
+        text = (root / path).read_text()
+        for api in functions:
+            name = "bson_" + api
+            matches = list(re.finditer(r"^BSON_EXPORT\(([^)]+)\)\s+" + name + r"\(([^;]+?)\);", text, re.M))
+            if len(matches) != 1:
+                raise ValueError("missing or repeated libbson declaration " + name)
+            item, = matches
+            yield {"name": name, "return": item[1], "arguments": " ".join(item[2].split()),
+                   "path": path, "line": text.count("\n", 0, item.start()) + 1}

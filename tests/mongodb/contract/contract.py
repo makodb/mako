@@ -215,6 +215,7 @@ from mongo80 import capped, configured, database_hash, diagnostics, explain, log
 from mongo80 import backup_barriers, command_directory
 from mongo80 import bson_vectors
 from mongo80 import vector_views
+from mongo80 import bson_prose
 from mongo80 import vector_helpers
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
 from mongo80 import bulk as bulk_model, bulk_client, bulk_failures, bulk_handles, collection_bulk
@@ -2410,7 +2411,8 @@ DRIVER_SUITES = {"insert_many": (client_batches, {"insert"}), "exhaust": (client
 
 LOCAL_SUITES = (driver_runtime.SUITE, log_settings.SUITE, uri_parser.SUITE, uri_release.SUITE,
                 uri_controls.SUITE, uri_settings.SUITE,
-                socket_calls.SUITE, tls_streams.SUITE, bson_time.SUITE, vector_views.SUITE, library.SUITE)
+                socket_calls.SUITE, tls_streams.SUITE, bson_time.SUITE, vector_views.SUITE,
+                bson_prose.SUITE, library.SUITE)
 
 
 @cache
@@ -2419,6 +2421,7 @@ def local_cases():
             library.SUITE: library.histories(),
             bson_time.SUITE: bson_time.histories(sources.rows("oid_times")),
             vector_views.SUITE: vector_views.histories(sources.rows("bson_vectors")),
+            bson_prose.SUITE: bson_prose.histories(),
             log_settings.SUITE: log_settings.histories(),
             uri_parser.SUITE: uri_parser.histories(sources.rows("uri_cases")),
             uri_release.SUITE: uri_release.histories(sources.rows("uri_cases")),
@@ -2430,7 +2433,8 @@ def local_cases():
 def local_inventory(rules):
     exports = {name for h in sources.rows("client") if h["via"] is not None for name in h["exports"]}
     bson_apis = {suite: {row["name"] for row in sources.rows(key)} for suite, key in (
-        (bson_time.SUITE, "bson_time"), (vector_views.SUITE, "bson_vector_api"))}
+        (bson_time.SUITE, "bson_time"), (vector_views.SUITE, "bson_vector_api"),
+        (bson_prose.SUITE, "bson_prose_api"))}
     bson_exports = set().union(*bson_apis.values())
     active = set()
     names = set()

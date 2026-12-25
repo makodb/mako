@@ -13187,6 +13187,14 @@ All 3,419 offline tests, five focused steps, 46 storage checks and
 892 driver-helper steps passed across overlapping selections.
 No Mako run.
 
+**BSON corpus prose**
+(`52d63a84521334cc`, 16,665 histories, 4,805 rules, 2,324 documents).
+Cover both numbered sections. Preserve duplicate fields in raw
+bytes, iterator order, reconstruction and Extended JSON. Distinguish
+first-value lookup from duplicate validation. Reject embedded nulls
+in root and nested keys and both regex components. All 3,423 offline
+tests, 29 local calls and 46 storage checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

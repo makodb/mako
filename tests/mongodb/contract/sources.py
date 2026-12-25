@@ -1158,6 +1158,7 @@ def inventory(offline, write):
         import session_prose
         import transaction_prose
         import vector_cases
+        import bson_api
         import retry_prose
         import adaptive_prose
         import driver_scope
@@ -1392,6 +1393,7 @@ def inventory(offline, write):
                    "bson_time": bson_time_declarations(root),
                    "bson_vectors": vector_cases.extract(root),
                    "bson_vector_api": vector_declarations(root),
+                   "bson_prose_api": bson_api.declarations(root, bson_api.PROSE),
                    "scores": score_examples(docs), "schema": schema_rows(docs)}
         output = {key: "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in records)
                   for key, records in entries.items()}
@@ -1488,6 +1490,7 @@ def summary():
         "bsonTimeFunctions": len(rows("bson_time")),
         "bsonVectorCases": len(rows("bson_vectors")),
         "bsonVectorFunctions": len(rows("bson_vector_api")),
+        "bsonProseFunctions": len(rows("bson_prose_api")),
         "hourlyDerivativeExamples": len(rows("derivative")),
         "scoreExamples": len(rows("scores")),
         "auditedDriverExamples": sum(t["status"] == "checked" for t in rows("examples")),
