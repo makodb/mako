@@ -137,7 +137,7 @@ class SuiteTests(unittest.TestCase):
         omitted.add(default_admission.PAIR)
         # The compaction history in replica-options still runs in the fast suite.
         omitted.update(("voter_admission", "voter_quorum_api"))
-        for suite in ("operation-option-types", "bson-option-values", "session-read-prefs"):
+        for suite in ("operation-option-types", "bson-option-values", "session-read-prefs", "session-routers"):
             omitted.update(h.name for h in contract.compile_plans(suite) if h.profile == replica.VOTERS)
         omitted.update(h.name for h in contract.compile_plans("live-quorum"))
         omitted.update(h.name for h in contract.compile_plans("index-progress"))

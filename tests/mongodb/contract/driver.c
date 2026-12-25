@@ -32,6 +32,7 @@ typedef struct {
     bool router;
     bool selected;
     bool watch_target;
+    bool cursor_service;
     bool operation;
 } monitor_t;
 
@@ -160,6 +161,12 @@ static void record_started(const mongoc_apm_command_started_t *event, const char
             if (monitor->selected || !host || server > INT32_MAX) exit(2);
             BSON_APPEND_UTF8(&row, "host", host->host_and_port);
             BSON_APPEND_INT32(&row, "server", (int32_t)server);
+            if (monitor->cursor_service) {
+                const bson_oid_t *service = mongoc_apm_command_started_get_service_id(event);
+                if (service) BSON_APPEND_OID(&row, "service", service);
+                else BSON_APPEND_NULL(&row, "service");
+                BSON_APPEND_INT64(&row, "connection", mongoc_apm_command_started_get_server_connection_id_int64(event));
+            }
         }
         if (monitor->checkout_failures && !monitor->checkout_count &&
             !strcmp(mongoc_apm_command_started_get_command_name(event), "getMore")) {
@@ -1206,6 +1213,7 @@ int main(int argc, char **argv) {
         monitor.router = bson_has_field(req, "observeRouter");
         monitor.selected = bson_has_field(req, "observeSelected");
         monitor.watch_target = bson_has_field(req, "observeWatchTarget") || bson_has_field(req, "observeCursorTarget");
+        monitor.cursor_service = bson_has_field(req, "observeCursorService");
         monitor.operation = bson_has_field(req, "observeOperation");
         monitor.metadata = monitor.cursor || monitor.write_result || monitor.snapshot || monitor.attempts ||
                            monitor.server_replies ||

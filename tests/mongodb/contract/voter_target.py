@@ -10,7 +10,7 @@ import time
 
 from mongo80 import catalog_storage, index_progress, live_quorum, primary_catchup, record_replication, replica, voters
 from mongo80 import await_commit, initial_sync, isolation_client, member_discovery, sync_chaining
-from mongo80 import partition_source, retry_members, routed_isolation
+from mongo80 import partition_source, retry_members, routed_isolation, session_preference
 from mongo80 import reshard_recovery as recovery
 from mongo80 import retry_timeouts as deadlines
 from mongo80.terms import Step, Violation, check, ok, same_pattern
@@ -120,7 +120,19 @@ def partition_selection(group):
     return True
 
 
+def require_session_group(group):
+    if (not group or len({p.name for p in group}) != len(group)
+            or not same_pattern(group[0], session_preference.bootstrap())
+            or not all(session_preference.routed(p) and session_preference.registered(p) for p in group[1:])):
+        raise ValueError("invalid session router group")
+
+
 def deployment(target, binary, data, group):
+    if any(p.name == session_preference.INIT or session_preference.routed(p) for p in group):
+        require_session_group(group)
+        if target != "mongodb":
+            raise ValueError("routed cursor sessions require a private MongoDB group")
+        return SessionGroup(target, binary, data)
     if any(retry_members.selected(p) for p in group):
         names = {p.name for p in group}
         if (target != "mongodb" or len(names) != len(group) or not same_pattern(group[0], voters.bootstrap())
@@ -583,6 +595,41 @@ def config_router(group):
         manager = targets.mongos(group.binary.with_name("mongos"), group.data, seed)
         group.router = group.stack.enter_context(manager)
     return group.router
+
+
+class SessionGroup(Group):
+    config_server = True
+
+    def __init__(self, target, binary, data):
+        super().__init__(target, binary, data)
+        self.router = None
+        self.stack = ExitStack()
+
+    def select(self, step, env):
+        if step.via != "router":
+            return super().select(step, env)
+        if self.router is None:
+            if self.roles is None:
+                raise ValueError("session router requires a primary")
+            import balance_proxy
+            i = self.roles["primary"]
+            seed = targets.Endpoint(self.nodes[i], self.ports[i])
+            proxy = targets.available_port()
+            child = targets.mongos(self.binary.with_name("mongos"), self.data, seed, controls=True, proxy=proxy)
+            self.router = self.stack.enter_context(child)
+            self.balanced = self.stack.enter_context(balance_proxy.listener((proxy,)))
+        return self.router
+
+    def session_port(self, plan):
+        if self.router is None or not session_preference.routed(plan) or not session_preference.registered(plan):
+            raise ValueError("uninitialized or invalid session router selection")
+        return self.balanced if session_preference.balanced(plan) else self.router
+
+    def close(self):
+        try:
+            self.stack.close()
+        finally:
+            super().close()
 
 
 class RoutedLagGroup(TimeoutGroup):

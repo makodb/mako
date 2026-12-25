@@ -34,6 +34,7 @@ from mongo80 import await_commit, isolation_client, participant_lookup, partitio
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
 from mongo80 import driver_helpers, index_cleanup, retention, transfer_handoff, transfer_restart
 from mongo80 import api_exclusions, cursor_outage_client, forced_stepdown, initial_sync, oplog
+from mongo80 import session_preference
 from mongo80 import named_concerns, reshard_recovery, retry_timeouts, routed_concerns, routed_isolation, shard_transactions
 from mongo80 import maintenance, numeric_fold_cases, place_cases, session_store, stable_client, sync_chaining, voters
 from mongo80 import monitored_interrupt, resharding_fields, router_cache, text_cases
@@ -87,7 +88,14 @@ def selected(suite, case):
         setups = [certificate_users.registration(scope) for scope, name in certificate_users.REGISTRATIONS.items()
                   if name in missing]
         plans = [*setups, *plans]
+    if any(session_preference.routed(p) for p in plans) and not any(
+            p.name == session_preference.INIT for p in plans):
+        plans = [session_preference.bootstrap(), *plans]
     for profile, name in replica.SETUPS.items():
+        if profile == replica.VOTERS and not any(
+                p.profile == profile and p.name != session_preference.INIT and not session_preference.routed(p)
+                for p in plans):
+            continue
         if any(p.profile == profile for p in plans) and not any(p.name == name for p in plans):
             own = (replica.PRESET, replica.AUTH_REPLICA, *replica.VAULT_PROFILES, replica.QUERYABLE)
             origin = suite if profile in own else "wire"
@@ -880,6 +888,8 @@ def execute(target, plans, deployment, report, adapter):
                 if logging:
                     before = log_target.prepare(deployment, step)
                 port = deployment.ports if multi else deployment.router_port if routed else deployment.port
+                if session_preference.routed(plan):
+                    port = deployment.session_port(plan)
                 if plan.profile in server_routers.PAIRS:
                     port = deployment.router_ports
                 if plan.profile == replica.BALANCED:
@@ -1258,6 +1268,13 @@ def deployment_groups(plans):
                 yield profile, [*setup, *(p for p in cases if p.name != name)]
             continue
         if profile == replica.VOTERS:
+            routed = [p for p in group if p.name == session_preference.INIT or session_preference.routed(p)]
+            if routed:
+                voter_target.require_session_group(routed)
+                yield profile, routed
+                group = [p for p in group if p.name != session_preference.INIT and not session_preference.routed(p)]
+                if not group:
+                    continue
             if voter_target.partition_selection(group):
                 for plan in group:
                     yield profile, [plan]
@@ -1720,7 +1737,8 @@ def evaluate(args, checked=None):
         if args.target != "mongodb":
             binary = targets.freeze_executable(binary, Path(tools))
         report["binarySHA256"] = targets.binary_id(binary)
-        if any(plan.profile in server_routers.ROUTED or plan.name in (reshard_recovery.NAME, routed_isolation.NAME)
+        if any(plan.profile in server_routers.ROUTED or plan.name in (
+                reshard_recovery.NAME, routed_isolation.NAME, session_preference.INIT)
                for plan in plans):
             router = targets.mongodb_binary(args.offline, "mongos") if args.target == "mongodb" else binary
             report["routerBinarySHA256"] = targets.binary_id(router)

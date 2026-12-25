@@ -12905,6 +12905,15 @@ All 3,358 offline tests passed. All 477 preference, 77 buffer and
 552 cursor steps passed. Four of 70 reuse checks still differed
 and all four matched the C source prediction. No Mako run.
 
+**Cursor session continuity through mongos and a load balancer**
+(`5034a77647ecb5d8`, 16,547 histories, 4,746 rules, 2,324 documents).
+Extend session prose 11 to ten routed combinations with a private
+three-voter config shard. Match the service ObjectId and server
+connection ID on load-balanced continuations. All 3,360 offline
+tests and 324 routed checks passed. All 477 preference, 313 voter
+and 77 buffer steps passed. Six independent voter comparisons
+still differ. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

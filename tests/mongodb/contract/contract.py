@@ -1507,7 +1507,7 @@ def validate(plans, rules, layer="wire"):
             if any(key not in exports for s in plan.steps for key in apm.getters(s)):
                 raise ValueError(f"unknown callback getter in {plan.name}")
         if layer == "client" and (plan.name.startswith(session_preference.PREFIX)
-                or any({"cursorPreference", "observeCursorTarget"}.intersection(s.request)
+                or any({"cursorPreference", "observeCursorTarget", "observeCursorService"}.intersection(s.request)
                        or session_preference.RULE in s.rules for s in plan.steps)):
             if not session_preference.registered(plan):
                 raise ValueError("unregistered session read preference")
@@ -1910,10 +1910,10 @@ def validate(plans, rules, layer="wire"):
         if plan.profile == replica.VOTERS:
             allowed = (*voters.wire(), default_propagation.propagation(), *live_quorum.histories(), index_progress.history(),
                        replica_options.exercise(), replica_options.quorum(), *operation_option_pairs.builds(),
-                       bson_option_values.quorum(),
+                       bson_option_values.quorum(), session_preference.bootstrap(),
                        *(p for m in VOTER_CONTROLS for p in voter_cases(m))) if layer == "wire" else (
                 *stable_client.ordinary([voters.client()]), *stream_members.histories(),
-                *session_preference.histories(),
+                *session_preference.histories(), *session_preference.routers(),
                 *pooled_clients(replica.VOTERS), *isolation_client.histories())
             from mongo80.terms import same_pattern
             if not any(p.name == plan.name and same_pattern(p, plan) for p in allowed):
@@ -2801,6 +2801,8 @@ def _suites():
     propagated = default_propagation.propagation()
     voter_wire = [*voters.wire(), propagated]
     plans.extend(voter_wire)
+    session_router_init = session_preference.bootstrap()
+    plans.append(session_router_init)
     plans.extend(topology_options[replica.VOTERS])
     plans.extend(forced)
     replica_options_wire = [replica_options.exercise(), replica_options.quorum(), replica_options.compact()]
@@ -3445,6 +3447,8 @@ def _suites():
     clients.extend(session_buffers)
     session_prefs = list(session_preference.histories())
     clients.extend(session_prefs)
+    session_routers = list(session_preference.routers())
+    clients.extend(session_routers)
     direct_clients = client_lifetime.histories()
     clients.extend(direct_clients)
     error_clients = client_errors.histories()
@@ -3983,6 +3987,7 @@ def _suites():
             session_reuse.SUITE: session_orders,
             session_buffer.SUITE: session_buffers,
             session_preference.SUITE: session_prefs,
+            session_preference.ROUTERS: [session_router_init, *session_routers],
             client_lifetime.SUITE: direct_clients,
             client_errors.SUITE: error_clients,
             "transactions": txn + txn_clients + commit_examples + txn_write_examples + txn_fault_cases,

@@ -4992,6 +4992,18 @@ Bind the find UUID, cursor ID, host and driver server ID. Require
 the matching getMore on the same member and session. Check all rows
 and the exhausted handle before closing. Use `--suite session-read-prefs`.
 
+Repeat all five modes through an ordinary mongos listener and a
+private load balancer in `--suite session-routers`. One isolated
+three-member config shard acknowledges the seed on all members.
+Check both OP_MSG command events. Omit `$readPreference` for primary
+and require the requested mode alone for each other preference.
+The selected driver server now represents the router endpoint.
+Behind the load balancer additionally require the service ObjectId
+and the 64-bit server connection ID to stay equal. A matching client
+endpoint alone cannot establish that the same connection was used.
+An ordinary router has no service ID. No assertion about which shard
+member served a routed read is inferred from the endpoint.
+
 ### Session return with unread rows
 
 The [session tests 8 and 9](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/sessions/tests/README.md#L124-L139)

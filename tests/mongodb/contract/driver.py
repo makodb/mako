@@ -666,9 +666,16 @@ def connection_string(port, plan, trust):
     if settings and (type(port) is not int or not 0 < port < 65536 or trust is None or Path(trust).name != "ca.pem"):
         raise ValueError("private certificate settings require one loopback port and test CA")
     if (plan.name.startswith(session_preference.PREFIX) or any(
-            {"cursorPreference", "observeCursorTarget"}.intersection(s.request) for s in plan.steps)):
+            {"cursorPreference", "observeCursorTarget", "observeCursorService"}.intersection(s.request)
+            for s in plan.steps)):
         if not session_preference.registered(plan):
             raise ValueError("unregistered session read preference")
+        if session_preference.routed(plan):
+            if type(port) is not int or not 0 < port < 65536 or trust is not None:
+                raise ValueError("expected one owned session router")
+            option = "loadBalanced=true" if session_preference.balanced(plan) else "directConnection=false"
+            return (f"mongodb://127.0.0.1:{port}/?{option}&retryReads=false&retryWrites=false"
+                    "&serverSelectionTimeoutMS=5000&socketTimeoutMS=15000")
     if plan.name.startswith(session_reuse.PREFIX) or any("poolOrder" in s.request for s in plan.steps):
         contract.check_session_order(plan)
     if type(plan) is pool_settings.PoolHistory or any("poolSlot" in s.request for s in plan.steps):
