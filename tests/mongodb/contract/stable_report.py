@@ -12,6 +12,8 @@ import assertion_evidence
 import reference_findings as refs
 from reference_findings import require
 import stable_fields as stable
+import stable_restrictions
+import strict_report
 
 
 def reconcile(recorded, rows, names, selections, suites):
@@ -67,11 +69,17 @@ def reconcile(recorded, rows, names, selections, suites):
 def inspect(report, revision, verify_plans=False):
     commit, files = refs.revision_files(revision)
     refs.collect(report, files)
-    names, _, _ = refs.specification(files, report)
+    names, rules, _ = refs.specification(files, report)
     evidence = report["commandEvidence"]
+    require("api.stable_arguments" not in rules or "stableRestrictions" in evidence, "missing stable restrictions")
     require("stableEvidence" in evidence, "audit predates stable request evidence")
     rows, = assertion_evidence.read_inventory(commit, files, ("declarations",))
     data = reconcile(evidence["stableEvidence"], rows, names, evidence["suites"], report["suites"])
+    if "stableRestrictions" in evidence:
+        strict_report.reconcile(evidence["strictEvidence"], rows, names, report["suites"], cursor=True)
+        missed = {(f["history"], f["step"]) for s in report["suites"] if s["target"] == "mongodb"
+                  for f in s["failures"]}
+        data.update(stable_restrictions.reconcile(evidence["stableRestrictions"], rows, data["sites"], names, missed))
     if verify_plans:
         verify_current(report, rows)
     origin = json.loads(files["origins.json"])["release"]
@@ -80,6 +88,12 @@ def inspect(report, revision, verify_plans=False):
     positions = {line.split("  ", 1)[1]: n for n, line in enumerate(files["histories.sha256"].decode().splitlines(), 1)}
     for site in data["sites"]:
         site["line"] = positions[site["history"]]
+    for item in data.get("restrictions", []):
+        for probe in item["probes"]:
+            probe["line"] = positions[probe["history"]]
+            probe["controlLine"] = positions[probe["control"]]
+    if "prepared" in data:
+        data["prepared"]["line"] = positions[data["prepared"]["history"]]
     return data
 
 
@@ -98,6 +112,9 @@ def verify_current(report, rows):
     require(all(expected.get(k) == v for k, v in actual.items()), "different program digest")
     result = stable.collect(programs, rows, missed)
     require(result == report["commandEvidence"]["stableEvidence"], "different stable API projections")
+    if "stableRestrictions" in report["commandEvidence"]:
+        checks = stable_restrictions.validate(programs, rows, result["sites"], missed)
+        require(checks == report["commandEvidence"]["stableRestrictions"], "different stable restrictions")
 
 
 def summary(data):
@@ -115,6 +132,15 @@ def summary(data):
                        **{mode: len(v) for mode, v in by_mode.items()}}
     total["sites"] = len(data["sites"])
     total["passed"] = sum(s["passed"] for s in data["sites"])
+    if "restrictions" in data:
+        limits = data["restrictions"]
+        probes = {(p["history"], p["step"]): p for item in limits for p in item["probes"]}
+        total["restricted"] = {"fields": len(limits),
+                               "ancestors": sum(r["reason"] == "unstable ancestor" for r in limits),
+                               "uniqueProbes": len(probes),
+                               "trials": sum(p["trialPassed"] for p in probes.values()),
+                               "controls": sum(p["controlPassed"] for p in probes.values()),
+                               "complete": sum(p["complete"] for p in probes.values())}
     return total
 
 
@@ -155,6 +181,8 @@ def markdown(data):
               "| Command | Inline | Sequence | Simple C | Routed C |", "|---|---:|---:|---:|---:|"]
     for cmd in data["commands"]:
         lines.append(f"| `{cmd}` | " + " | ".join(str(commands[cmd, mode]) for mode in stable.KINDS) + " |")
+    if "restrictions" in data:
+        lines.extend(restriction_table(data, counts["restricted"], index))
     lines += ["", "## Declaration evidence", "",
               "Each linked cell gives passed and planned step counts. Its link points to",
               "one witness in the manifest, preferring a complete history. A dash means",
@@ -185,6 +213,34 @@ def markdown(data):
             notes.append("internal negotiation")
         lines.append(f"| `{f['command']}` | [`{f['path']}`]({ref}) | `{f['symbol']}` | {cells} | {', '.join(notes)} |")
     return "\n".join(lines) + "\n"
+
+
+def restriction_table(data, limits, index):
+    prepared = data["prepared"]
+    complete = "successful" if prepared["complete"] else "incomplete or unsuccessful"
+    lines = ["", "## Stable declarations with restricted use", "",
+             f"{limits['fields']} local declarations have no planned strict success. For {limits['ancestors']},",
+             "a rejection occurs at an unstable ancestor and cannot test the descendant in isolation.",
+             "The encrypted schema requires an excluded array. Session termination requires a parent.",
+             "The temporary flag serves internal output commands. An unprepared commit disallows",
+             f"a timestamp. The [unversioned prepared transaction]({index}#L{prepared['line']})",
+             f"was {complete} and supplies no strict credit.", "",
+             f"Across {limits['uniqueProbes']} distinct trials, {limits['trials']} rejection checks and",
+             f"{limits['controls']} paired controls passed. {limits['complete']} pairs passed both entire histories.",
+             "Some trials cover a shared ancestor. Each row links the trial and its control",
+             "by step number. See the strict field audit for the separate interpretations.", "",
+             "| Command | Field | Condition | Role | Code | Trial | Control | Both histories |",
+             "|---|---|---|---|---|---|---|---|"]
+    for rule in data["restrictions"]:
+        field = data["fields"][rule["field"]]
+        for probe in rule["probes"]:
+            trial = "pass" if probe["trialPassed"] else "fail"
+            control = "pass" if probe["controlPassed"] else "fail"
+            paired = "pass" if probe["complete"] else "fail"
+            lines.append(f"| `{field['command']}` | `{field['path']}` | {rule['reason']} | {probe['role']} | "
+                         f"{probe['code']} | [{trial} {probe['step']}]({index}#L{probe['line']}) | "
+                         f"[{control} {probe['controlStep']}]({index}#L{probe['controlLine']}) | {paired} |")
+    return lines
 
 
 def main(argv=None):

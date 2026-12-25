@@ -11691,6 +11691,18 @@ all 341 restriction, routed transaction and retry receipt steps. It
 passed 160 of 161 metadata steps. The existing replication argument
 case matched the separate prediction. No Mako validation ran.
 
+**Stable declaration dispositions**
+(`afd4467aeb48ec8b`, 12,965 histories, 4,442 rules, 2,177 documents).
+Reconcile each of 232 command-local fields and 20 generic arguments
+against the frozen programs. Require a planned strict success for
+212 local and 20 generic declarations. The remaining 20 local
+declarations have explicit restrictions with trial, paired control
+and full history verdicts. A prepared control supplies no strict
+credit. All 3,090 offline checks passed. MongoDB passed all 331 steps
+for shared options, restrictions, sessions and routed transactions.
+Of 99 encrypted-field steps, 93 passed. All six failures matched
+the separate error ordering. No Mako validation ran.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

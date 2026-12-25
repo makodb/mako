@@ -84,6 +84,16 @@ hashes and compare all projected sites. Default verification reads
 the pinned declarations and reconciles the stored sites against the
 complete audit without executing historical specifications.
 
+The [restriction audit](../../../tests/mongodb/contract/stable_restrictions.py)
+checks that every stable declaration has either a strict acceptance
+trial or a specific reason for lacking one. It distinguishes 15
+descendants of excluded fields, the required encrypted array, an
+internal temporary option, two child session fields during termination
+and the prepared commit timestamp. Rejections earn no acceptance
+credit. The report separates the trial, omission control and entire
+history verdicts. The unversioned prepared transaction is identified
+separately.
+
 There are 90 first unstable paths among 141 unstable declarations.
 Of the 90, 87 admit a trial with one unstable branch. A required
 descendant can still affect the outcome. Three state names require

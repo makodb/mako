@@ -9,6 +9,7 @@ import matrix
 import reply_evidence
 import sources
 import stable_report
+import stable_restrictions
 from mongo80.terms import Contains, OneOf, fail, ok
 
 
@@ -35,7 +36,12 @@ class MatrixTests(unittest.TestCase):
         selections = [{"target": "mongodb", "suite": name, "failures": []} for name in suites]
         stable = stable_report.reconcile(result["stableEvidence"], sources.rows("declarations"), set(sites.programs),
                                          set(suites), selections)
+        stable.update(stable_restrictions.reconcile(result["stableRestrictions"], sources.rows("declarations"),
+                                                     stable["sites"], set(sites.programs), set()))
         totals = stable_report.summary(stable)
+        self.assertEqual(totals["local"]["planned"], 212)
+        self.assertEqual(totals["generic"]["planned"], 20)
+        self.assertEqual(totals["restricted"]["fields"], 20)
         self.assertEqual(totals["local"]["declarations"], 232)
         self.assertEqual(totals["generic"]["declarations"], 20)
         self.assertGreaterEqual(totals["local"]["both"], 173)
