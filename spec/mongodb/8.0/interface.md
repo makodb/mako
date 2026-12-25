@@ -14700,8 +14700,8 @@ change and upsert totals. The item reports |M| and |C| and omits
 Contribute (0, 0, 1) and report one affected row, zero changes and its
 key. Reuse a key across namespaces and check mixed hits and misses,
 then repeats, ordered continuations and suppressed successes. Read
-both collections after each batch. Size splitting, generated upsert
-identifiers and live encrypted client bulks remain separate questions.
+both collections after each batch. Generated upsert identifiers and
+live encrypted client bulks remain separate questions.
 
 The [C bulk transition](mongo80/bulk_client.py) compiles a list of public
 models to operations with a first-use namespace table. Its defaults are
@@ -14713,6 +14713,27 @@ Replacement writes contribute to the update map. A summary omits all three.
 Write errors populate an independent exception map. A partial success
 produces both a result and an exception. The [C adapter](../../../tests/mongodb/contract/driver_bulk.c)
 observes the return structure using public getters.
+
+#### Splitting unencrypted client bulk writes by size
+
+The [message model](mongo80/bulk_sizes.py) uses the
+[driver batching rule](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/bulk-write.md#L657-L727).
+Charge 1,000 reserved bytes, the BSON command body with both boolean
+options, each operation document and each distinct namespace document
+in the current message. Document sequences have no array indexes.
+On this profile the sum may equal 48,000,000 bytes. Split before the
+first excess. Restart the namespace table in first-use order, preserving
+the original input indexes in the caller's detailed results.
+
+The [2.6.1 guard](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-bulkwrite.c#L1754-L1833)
+counts accumulated operation bytes and the candidate's new namespace
+entry. Check that reading independently. Use three inserts into A, B, B,
+each document below 16 MiB. At the public budget require one event.
+One byte above it the specification predicts two and the C guard predicts
+one. At 512 bytes above it both require two with B reindexed to zero.
+Check each monitored payload, merged counts, verbose indexes or summary
+omissions and the stored identifier sets. These are client batching
+thresholds within the protocol envelope. No oversized document is needed.
 
 #### Client bulk handle lifetime
 

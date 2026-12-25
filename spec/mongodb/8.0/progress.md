@@ -12402,6 +12402,16 @@ suite name. With it registered all 3,251 offline tests passed. MongoDB
 passed all 101 new steps, all 35 bulk option steps and all 93 wire bulk
 steps. No Mako run.
 
+**Bulk insert message budgets**
+(`492739c76fb4b098`, 16,211 histories, 4,596 rules, 2,208 documents).
+Freeze combined BSON byte accounting and the pinned C guard
+separately. The 1-byte excess case fits one C command where the
+driver specification requires two. The equality and larger excess
+controls, both namespace readbacks and global results passed. The
+size suite passed 11/12 primary steps and all four C comparisons.
+All 101 upsert and 35 option steps and 3,254 offline tests passed.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

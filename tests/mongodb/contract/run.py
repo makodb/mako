@@ -286,6 +286,9 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
     """
     if type(index) is not int or not 0 < index < len(plan.steps):
         return False
+    if not sync_timeout and not chaining and plan.name.startswith("driver-bulk-size-"):
+        from mongo80 import bulk_sizes
+        return bulk_sizes.independent(plan, index)
     if chaining:
         # These five checks parse no data from the rejected source sample.
         return (not sync_timeout and plan.name == sync_chaining.DISABLED and index == len(plan.steps) - 5

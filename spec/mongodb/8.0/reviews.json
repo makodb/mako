@@ -207,6 +207,15 @@
         "api.more_admitted"
       ]
     },
+    "client.bulk_size_261": {
+      "kind": "driver",
+      "related": [
+        "client.bulk_size",
+        "client.bulk_models",
+        "client.bulk_verbose"
+      ],
+      "reason": "The batching specification retains the accumulated namespace size. The pinned driver guard adds only a new namespace for the current candidate. Check both sequences of monitored commands on the same call and require the same global result."
+    },
     "client.more_admitted": {
       "kind": "driver",
       "reason": "The corresponding C predicates require the same replies and a server error on the request after exhaustion. A secondary observation checks the int64 ID type locally. The primary observation retains exact identity against the opening result.",

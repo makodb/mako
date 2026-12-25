@@ -85,7 +85,7 @@ def command_line():
         action.add_argument("--check-jobs", type=int, choices=range(1, 9), default=offline_checks.DEFAULT_JOBS,
                             help="workers for offline tests, use 1 for serial diagnostics")
     primary = run.add_argument("--suite", choices=["wire", "catalog", "bulk", "bulk-options", "bulk-upserts",
-                                                   "aggregate", "client", "diagnostics",
+                                                   "bulk-sizes", "aggregate", "client", "diagnostics",
                                           "command-directory", "explain",
                                           "storage", "stable", "metadata", "capped", "tail", "reads", "cursors",
                                           "cursor-replies", "collation", "numeric-collation", "linguistic-collation",
