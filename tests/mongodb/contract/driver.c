@@ -26,6 +26,8 @@ typedef struct {
     bool attempts;
     bool attempt_errors;
     bool attempt_ports;
+    mongoc_client_t *retry_control;
+    const bson_t *after_attempt;
     bool router;
     bool selected;
     bool watch_target;
@@ -57,6 +59,29 @@ void append_doc(bson_t *array, uint32_t index, const bson_t *doc) {
 
 static void cursor_metadata(const bson_t *reply, bson_t *fields);
 
+/* Public retry prose requires a different one-shot or persistent failure
+ * between attempts. Never reenter the application client from a callback. */
+static void retry_control(monitor_t *monitor, const char *phase, const char *name, const bson_t *reply,
+                          bson_t *row) {
+    if (!monitor->after_attempt || !reply || monitor->metadata_count != 1) return;
+    bson_t change, command;
+    subdoc(monitor->after_attempt, "afterAttempt", &change);
+    if (strcmp(phase, text(&change, "phase")) || strcmp(name, text(&change, "commandName"))) return;
+    const char *key = !strcmp(phase, "succeeded") ? "writeConcernError.code" : "code";
+    bson_iter_t it, code;
+    if (!bson_iter_init(&it, reply) || !bson_iter_find_descendant(&it, key, &code) ||
+        !BSON_ITER_HOLDS_INT32(&code) || bson_iter_int32(&code) != 91) return;
+    subdoc(&change, "command", &command);
+    if (strcmp(text(&command, "configureFailPoint"), "failCommand")) exit(2);
+    monitor->after_attempt = NULL;
+    bson_error_t error = {0};
+    bson_t result;
+    bool ok = mongoc_client_command_simple(monitor->retry_control, "admin", &command, NULL, &result, &error);
+    BSON_APPEND_BOOL(row, "configured", ok);
+    BSON_APPEND_DOCUMENT(row, "controlReply", &result);
+    bson_destroy(&result);
+}
+
 static void attempt(monitor_t *monitor, const char *phase, const char *name, int64_t request_id,
                     uint32_t server_id, const bson_t *reply, const mongoc_apm_command_failed_t *failure,
                     const mongoc_host_list_t *host) {
@@ -85,6 +110,7 @@ static void attempt(monitor_t *monitor, const char *phase, const char *name, int
     if (reply && !strcmp(phase, "failed")) BSON_APPEND_DOCUMENT(&row, "failure", reply);
     else if (reply && monitor->server_replies) BSON_APPEND_DOCUMENT(&row, "reply", reply);
     else if (reply && monitor->cursor) cursor_metadata(reply, &row);
+    retry_control(monitor, phase, name, reply, &row);
     append_doc(monitor->metadata, monitor->metadata_count++, &row);
     bson_destroy(&row);
 }
@@ -1112,6 +1138,15 @@ int main(int argc, char **argv) {
         monitor.attempts = oidc || bson_has_field(req, "observeAttempts");
         monitor.attempt_errors = oidc || bson_has_field(req, "observeAttemptErrors");
         monitor.attempt_ports = bson_has_field(req, "observeAttemptPorts");
+        if (bson_has_field(req, "afterAttempt")) {
+            if (pooled || actor != actors || !monitor.attempts || !actors[1].client || monitor.retry_control) return 2;
+            const mongoc_uri_t *uri = mongoc_client_get_uri(actors[1].client);
+            const mongoc_host_list_t *host = mongoc_uri_get_hosts(uri);
+            if (!host || host->next || strcmp(host->host, "127.0.0.1")) return 2;
+            monitor.retry_control = mongoc_client_new_from_uri(uri);
+            if (!monitor.retry_control) return 2;
+            monitor.after_attempt = req;
+        }
         monitor.router = bson_has_field(req, "observeRouter");
         monitor.selected = bson_has_field(req, "observeSelected");
         monitor.watch_target = bson_has_field(req, "observeWatchTarget");
@@ -1315,6 +1350,11 @@ int main(int argc, char **argv) {
                               monitor.snapshot ? "snapshotReplies" : "clocks";
             BSON_APPEND_ARRAY(&result, key, &metadata);
             monitor.metadata = NULL;
+        }
+        if (monitor.retry_control) {
+            monitor.after_attempt = NULL;
+            mongoc_client_destroy(monitor.retry_control);
+            monitor.retry_control = NULL;
         }
         bson_destroy(&metadata);
         if (monitor.checkout_failures) {

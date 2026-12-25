@@ -333,6 +333,14 @@
       ],
       "reason": "The C command makes the same distinction between a successful UTC result and failure with server code 40485. Preserve the required monitored event on both readings."
     },
+    "client.fault_retry_unset": {
+      "kind": "driver",
+      "related": [
+        "client.fault_retry_original",
+        "client.fault_retry_message"
+      ],
+      "reason": "Write prose 3 supplies only a code. The C release test adds an errmsg and its error constructor requires a nonempty compound message. Preserve the published code requirement and compare the message-less release path independently. The control with an explicit message still requires a write concern error."
+    },
     "date.week_invalid": {
       "kind": "interpretation",
       "related": [

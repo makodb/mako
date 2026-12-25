@@ -12767,6 +12767,20 @@ first batch and C cursor. No read attempt may have a transaction
 number. All 3,329 offline tests, 63 retry steps, 1,039 router fault
 steps and 50 stream router recovery steps passed. No Mako run.
 
+**Retry error selection and adaptive attempts**
+(`5a45391b4e011bf1`, 16,495 histories, 4,716 rules, 2,210 documents).
+Change failCommand from a separate control connection during
+the first callback. Cover the first, last and last possibly
+executed write, and the shared overload retry limit for reads
+and writes. Extend independent comparisons to bounded native
+calls with separately checked cleanup and readback. All 3,333
+offline tests and 63 router steps passed. Of 61 retry steps,
+60 passed. The same discrepancy occurred in the full control
+suite (2,526/2,527). With no errmsg in the write concern
+document the C error code was zero instead of 91. The release
+predicate matched, as did the separate case with a message.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

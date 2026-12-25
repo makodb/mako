@@ -253,7 +253,7 @@ def terminal_review(plan, index):
 
 def failed_call(target, plan, index, step, actual, report, error):
     terminal = terminal_review(plan, index)
-    if type(plan) is not ClientHistory or not (terminal or independent_tail(plan, index)):
+    if type(plan) not in (ClientHistory, server_faults.Native) or not (terminal or independent_tail(plan, index)):
         raise error
     if isinstance(step, ComparedCall):
         report["sourceReviews"].append({"history": plan.name, "step": index, "rule": step.review.rule,
@@ -287,6 +287,12 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
     """
     if type(index) is not int or not 0 < index < len(plan.steps):
         return False
+    if type(plan) is server_faults.Native:
+        # The complete native batch was decoded before checking this step. The
+        # disable uses the original baseline. The readback needs no call output.
+        from mongo80 import retry_sequences
+        return (not sync_timeout and not chaining and index == 3 and plan.suite in retry_sequences.SUITES
+                and any(p.name == plan.name and same_pattern(p, plan) for p in retry_sequences.histories()))
     if not sync_timeout and not chaining and plan.name.startswith("driver-bulk-count-"):
         from mongo80 import bulk_counts
         return index == 2 and bulk_counts.registered(plan)

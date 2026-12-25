@@ -39,7 +39,8 @@ def audit(rules, ledger=None):
                       or key in resolved.get(anchor, {}).get("related", []))
             if (not linked or anchor not in rules or anchor in outstanding or "publishedAgainst" in rules[anchor]
                     or rule["layer"] not in ("client", "server") or rules[anchor]["layer"] != rule["layer"]
-                    or "witness" in rule or "witness" in rules[anchor]
+                    or rule.get("witness") != rules[anchor].get("witness")
+                    or rule.get("witness") not in (None, "server-faults")
                     or not set(rule["commands"]) <= set(rules[anchor]["commands"])):
                 raise ValueError(f"unbound published comparison {key}")
     return {"opened": len(initial), "remaining": sorted(set(initial) & outstanding),
