@@ -88,6 +88,7 @@ def command_line():
                                           "bulk-sizes", "bulk-counts", "bulk-pages", "bulk-faults",
                                           "stream-prose", "stream-recovery", "stream-router-faults",
                                           "adaptive-retries",
+                                          "transaction-pool",
                                           "retry-routers", "retry-sequences", "retry-members", "retry-pool", "retry-cmap",
                                           "crud-prose", "crud-prose-faults",
                                           "generated-ids", "insert-validation", "insert-faults",

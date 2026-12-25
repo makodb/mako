@@ -13087,6 +13087,16 @@ checks, 192 session option checks and 1,189 primary transaction
 checks passed. Two of twelve separate published predictions matched
 in the transaction suite. No Mako run.
 
+**Pool-cleared transaction labels**
+(`8771c501f0d328c9`, 16,621 histories, 4,786 rules, 2,324 documents).
+In the public Rust observer, use the first find start to release
+an explicit session waiting behind a one-connection pool. Observe
+the second checkout before the clear, one failed command, the
+specific checkout error and the presence of TransientTransactionError
+only inside a transaction. All 3,398 offline tests, 54 transaction
+pool checks, 54 retry pool checks and 877 helper checks passed.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -4957,6 +4957,22 @@ batch at the C boundary, independently check the second batch in the
 withheld reply, and require a socket error. Destruction can optionally
 send one killCursors for the original cursor on the same session.
 
+### Pool clear during a transaction
+
+Use `--suite transaction-pool` for the
+[pool-cleared error test](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions/tests/README.md#L76-L79).
+The Rust observer uses its public session, error and pool event
+APIs. The C client pool does not expose this checkout failure.
+Disable read retries. A blocked find holds the only connection.
+Its command-started event releases a second reader on the same
+client, using an explicit session. Require the second checkout to
+start before the pool clears. The holder receives code 91. The
+waiting reader receives a pool-cleared error with no command start.
+Require `TransientTransactionError` inside a transaction and forbid
+it on the control without a transaction. Each uses an independent
+replica set. Compare both documents and the fault entry count after
+the observer exits.
+
 ### Collection defaults inside a transaction
 
 For `--suite transaction-defaults` create the collection before

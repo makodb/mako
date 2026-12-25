@@ -14,7 +14,7 @@ use mongodb::{
 };
 use std::{
     io::{self, Read},
-    sync::{Arc, Barrier, Mutex},
+    sync::{Arc, Barrier, Mutex, mpsc},
     thread,
     time::Duration,
 };
@@ -28,6 +28,9 @@ fn error_details(error: &Error) -> Document {
         ErrorKind::Command(command) => doc! {
             "domain": "server", "code": command.code, "labels": labels,
         },
+        ErrorKind::ConnectionPoolCleared { .. } => {
+            doc! { "domain": "poolCleared", "labels": labels }
+        }
         _ => doc! { "domain": "other", "labels": labels },
     }
 }
@@ -127,32 +130,70 @@ fn concurrent(
     Ok(doc! { "workers": results.to_vec() })
 }
 
+// Hold the only connection with an ordinary read. A command-started
+// notification lets the session operation queue behind it. The parent
+// validates the checkout events independently of both method results.
+fn waiting_read(
+    client: &Client,
+    collection: &Collection<Document>,
+    args: &Document,
+    started: mpsc::Receiver<()>,
+) -> Result<Document> {
+    let filter = args.get_document("first")?.clone();
+    let queued = args.get_document("waiting")?.clone();
+    let mut session = client.start_session().run()?;
+    if args.get_bool("inTransaction")? {
+        session.start_transaction().run()?;
+    }
+    thread::scope(|scope| {
+        let holder = scope.spawn(move || collection.find_one(filter).run());
+        started.recv_timeout(Duration::from_secs(15))?;
+        let second = collection.find_one(queued).session(&mut session).run();
+        let first = holder.join().map_err(|_| "read worker panicked")?;
+        let workers = [first, second].map(|outcome| match outcome {
+            Ok(value) => doc! { "success": true, "value": value },
+            Err(error) => doc! { "success": false, "error": error_details(&error) },
+        });
+        Ok(doc! { "workers": workers.to_vec() })
+    })
+}
+
 fn observe(request: Document) -> Result<Document> {
     let mut options = settings(&request)?;
     let pooled = options.max_pool_size == Some(1);
+    let waiting = request.get_str("operation")? == "queuedFind";
     let cmap = Arc::new(Mutex::new(Vec::new()));
     if pooled {
         let observer = Arc::clone(&cmap);
         options.cmap_event_handler = Some(EventHandler::callback(move |event| {
-            if let Some(name) = pool_event(event) {
+            if waiting && matches!(event, CmapEvent::ConnectionCheckoutStarted(_)) {
+                observer.lock().unwrap().push("checkoutStarted");
+            } else if let Some(name) = pool_event(event) {
                 observer.lock().unwrap().push(name);
             }
         }));
     }
     let events = Arc::new(Mutex::new(Vec::new()));
     let listener = Arc::clone(&events);
+    let (signal, started) = mpsc::channel();
     options.command_event_handler = Some(EventHandler::callback(move |event| {
+        let notify =
+            waiting && matches!(&event, CommandEvent::Started(e) if e.command_name == "find");
         listener.lock().unwrap().push(observation(event));
+        if notify {
+            let _ = signal.send(());
+        }
     }));
     let client = Client::with_options(options)?;
     let db = client.database(request.get_str("database")?);
     let collection = db.collection::<Document>(request.get_str("collection")?);
     if pooled {
-        let mut output = concurrent(
-            &collection,
-            request.get_str("operation")?,
-            request.get_document("arguments")?,
-        )?;
+        let args = request.get_document("arguments")?;
+        let mut output = if waiting {
+            waiting_read(&client, &collection, args, started)?
+        } else {
+            concurrent(&collection, request.get_str("operation")?, args)?
+        };
         output.insert("events", events.lock().unwrap().clone());
         output.insert("cmap", cmap.lock().unwrap().clone());
         drop((collection, db));

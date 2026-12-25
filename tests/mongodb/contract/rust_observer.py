@@ -54,7 +54,15 @@ def invoke(binary, port, request):
         raise ValueError("missing observer or invalid private port")
     # Send application fields only. Omit fault commands and expectations.
     payload = {k: request[k] for k in ("database", "collection", "operation", "arguments", "options")}
-    if "maxPoolSize" in payload["options"] or "workers" in payload["arguments"]:
+    if payload["operation"] == "queuedFind":
+        opts = payload["options"]
+        args = payload["arguments"]
+        if (opts != {"maxPoolSize": 1, "retryReads": False}
+                or type(opts["maxPoolSize"]) is not int or opts["retryReads"] is not False
+                or type(args.get("inTransaction")) is not bool or set(args) != {"inTransaction", "first", "waiting"}
+                or any(type(args[k]) is not dict for k in ("first", "waiting"))):
+            raise ValueError("invalid waiting read")
+    elif "maxPoolSize" in payload["options"] or "workers" in payload["arguments"]:
         if (payload["operation"] not in ("findOne", "insertOne")
                 or type(payload["options"].get("maxPoolSize")) is not int
                 or payload["options"]["maxPoolSize"] != 1

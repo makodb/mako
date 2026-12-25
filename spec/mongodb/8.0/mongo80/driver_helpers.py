@@ -19,7 +19,9 @@ CAUSAL = "client.helper_causal_drop"
 PRESSURE = "client.helper_pressure"
 RETRY_READ = "client.helper_retry_pool_read"
 RETRY_WRITE = "client.helper_retry_pool_write"
-RUST = frozenset((PRESSURE, RETRY_READ, RETRY_WRITE))
+TRANSACTION_POOL = "client.helper_transaction_pool"
+POOL_CONTROL = "client.helper_pool_control"
+RUST = frozenset((PRESSURE, RETRY_READ, RETRY_WRITE, TRANSACTION_POOL, POOL_CONTROL))
 INTERRUPTED = "client.helper_interrupted"
 MAP_CONCERN = "client.helper_map_concern"
 EQUALITY = "gridfs/unified/queries-use-eq"
@@ -205,6 +207,32 @@ def pool_retry(read):
     return Program("helper-retry-pool-" + command, (step,), server_faults.PROFILE, source.suite, source.index)
 
 
+def queued_read(transaction):
+    """One connection, two checkouts and a failed read before the second dispatch."""
+    require(type(transaction) is bool, "transaction or ordinary explicit session")
+    held = pool_retry(True).steps[0].request
+    docs = [{"_id": 1}, {"_id": 2}]
+    req = {"database": "transaction_pool", "collection": "queued_read", "documents": docs,
+           "install": held["install"], "off": held["off"], "operation": "queuedFind",
+           "options": {"maxPoolSize": 1, "retryReads": False},
+           "arguments": {"inTransaction": transaction, "first": docs[0], "waiting": docs[1]}}
+    error = Contains({"domain": "server", "code": 91})
+    wanted = ("TransientTransactionError",)
+    labels = Labels(wanted) if transaction else Labels((), wanted)
+    workers = [{"success": False, "error": error},
+               {"success": False, "error": {"domain": "poolCleared", "labels": labels}}]
+    events = [{"phase": "started", "commandName": "find", "requestId": Bind("read", Kind.INTEGER)},
+              {"phase": "failed", "commandName": "find", "requestId": Ref("read"), "error": error}]
+    cmap = ["checkoutStarted", "checkedOut", "checkoutStarted", "cleared", "failedConnection"]
+    start = Bind("entries", Kind.NONNEGATIVE)
+    expect = {"install": ok(count=start), "off": ok(count=Metric(Ref(start.name, start.kind), 1)),
+              "operation": {"workers": workers, "events": events, "cmap": cmap},
+              "indexes": ["_id_"], "documents": docs}
+    step = Check("find", req, (TRANSACTION_POOL if transaction else POOL_CONTROL,), expect)
+    name = "helper-cleared-" + ("transaction" if transaction else "ordinary")
+    return Program(name, (step,), server_faults.PROFILE, "transactions/prose/pool", 0 if transaction else 1)
+
+
 def interruption_input():
     return {"suite": pin_statements.SUITE, "testIndex": 0, "documents": pin_statements.SEED,
             "steps": [{"name": "startTransaction", "arguments": {}},
@@ -275,4 +303,4 @@ def unified():
 
 
 def histories():
-    return [*unified(), pool_retry(True), pool_retry(False)]
+    return [*unified(), pool_retry(True), pool_retry(False), queued_read(True), queued_read(False)]

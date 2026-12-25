@@ -78,7 +78,8 @@ def selected(suite, case):
         return plans
     for model in (server_faults, server_routers):
         if (any(p.profile == model.PROFILE for p in plans)
-                and (suite in (model.SUITE, server_discovery.SUITE, pool_faults.SUITE, driver_helpers.SUITE, "retry-cmap")
+                and (suite in (model.SUITE, server_discovery.SUITE, pool_faults.SUITE, driver_helpers.SUITE,
+                               "retry-cmap", "transaction-pool")
                      or any(type(p) is server_faults.Native for p in plans))
                 and not any(p.name == model.INIT for p in plans)):
             plans = [model.bootstrap(), *plans]
