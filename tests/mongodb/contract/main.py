@@ -89,6 +89,7 @@ def command_line():
                                           "crud-prose", "crud-prose-faults",
                                           "generated-ids", "insert-validation", "insert-faults",
                                           "name-validation", "namespace-errors", "namespace-router",
+                                          "vault-names",
                                           "aggregate", "client", "diagnostics",
                                           "command-directory", "explain",
                                           "storage", "stable", "metadata", "capped", "tail", "reads", "cursors",

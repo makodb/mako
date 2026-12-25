@@ -1702,7 +1702,7 @@ def evaluate(args, checked=None):
             report[identity] = pool_target.prepare(args.offline)
         adapter = None
         if any("api" in h.steps[0].request for h in plans):
-            encryption = any(isinstance(h, (key_vault.Program, queryable.Program)) for h in plans)
+            encryption = contract.encryption_required(plans)
             if encryption:
                 import vault_build
                 adapter = driver.compile_adapter(tools, args.offline, encryption=True)

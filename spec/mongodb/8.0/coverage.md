@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `8e15104696164362`. Regenerate with `coverage --matrix`.
+Snapshot `d5904c17c06d8b0f`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -98,7 +98,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Sampled-que
 | oidc-local-peer | 9 | 0 | 0 | 0 | 0 | 0 | 80 | 0 | 60 | 9 | 0 |
 | preset-router | 2 | 0 | 50 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | private-shutdown | 7 | 1 | 22 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| queryable-encryption | 295 | 0 | 4 | 0 | 0 | 0 | 6592 | 41 | 214 | 2328 | 0 |
+| queryable-encryption | 300 | 0 | 4 | 0 | 0 | 0 | 6627 | 41 | 214 | 2328 | 0 |
 | rank-fusion | 67 | 0 | 183 | 0 | 0 | 0 | 146 | 0 | 0 | 150 | 0 |
 | replica | 1886 | 8 | 9359 | 0 | 0 | 9 | 6830 | 0 | 765 | 4891 | 20 |
 | replicated-record-ids | 2 | 0 | 27 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |

@@ -14906,6 +14906,17 @@ getters and bulk append functions receive null-terminated names.
 Those four complete inputs cannot reach these entry points, so
 they receive no C validation credit.
 
+For the [key vault namespace](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/tests/test-mongoc-ns-validation.c#L295-L332),
+check that assigning `keyvault.bad` and `datakeys` succeeds on
+the option handle. Require a namespace error at construction
+of explicit client encryption or at enablement on the client.
+Also check [pooled enablement](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-client-side-encryption.c#L2450-L2495).
+Use the published local test value and a private replica.
+The [five programs](mongo80/vault_names.py) require zero
+application command events. The client and pool cases each
+run once with query analysis bypassed and once with automatic
+encryption bypassed. Use `--suite vault-names` to isolate them.
+
 The [C namespace tests](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/tests/test-mongoc-ns-validation.c#L36-L186)
 also specify error timing. Record the database and collection
 getters and query five cursors with `mongoc_cursor_error` before

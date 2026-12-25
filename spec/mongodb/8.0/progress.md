@@ -12660,6 +12660,14 @@ steps and 49 fault steps passed. All 98 URI settings programs
 passed. Private C programs passed 675 of 729 overall, retaining
 the 54 existing differences. No Mako run.
 
+**Key vault namespace before enablement**
+(`d5904c17c06d8b0f`, 16,461 histories, 4,666 rules, 2,209 documents).
+Check a dotted key vault database at explicit construction and at
+single and pooled automatic enablement with both bypass settings.
+Use the local test provider and verify the absence of application
+commands. All 3,308 offline tests, 55 vault name, 1,905 key vault
+and 34 namespace steps passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

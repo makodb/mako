@@ -666,6 +666,10 @@ static void invoke_queryable(mongoc_client_t *client, mongoc_client_t *vault, co
                                            error.code == MONGOC_ERROR_CLIENT_INVALID_ENCRYPTION_ARG);
         BSON_APPEND_BOOL(out, "invalidState", error.domain == MONGOC_ERROR_CLIENT &&
                                              error.code == MONGOC_ERROR_CLIENT_INVALID_ENCRYPTION_STATE);
+        if (bson_has_field(req, "observeVaultName")) {
+            BSON_APPEND_BOOL(out, "invalidNamespace", error.domain == MONGOC_ERROR_NAMESPACE &&
+                             error.code == MONGOC_ERROR_NAMESPACE_INVALID);
+        }
         BSON_APPEND_UTF8(out, "message", error.message);
     }
 }
@@ -944,6 +948,10 @@ void invoke_vault(mongoc_client_t *client, mongoc_client_t *vault, void *monitor
             encryption = mongoc_client_encryption_new(options, &error);
             ok = encryption != NULL;
             if (!ok && bson_has_field(req, "observeConstructorError")) {
+                if (bson_has_field(req, "observeVaultName")) {
+                    BSON_APPEND_BOOL(out, "invalidNamespace", error.domain == MONGOC_ERROR_NAMESPACE &&
+                                     error.code == MONGOC_ERROR_NAMESPACE_INVALID);
+                }
                 BSON_APPEND_BOOL(out, "invalidEncryptionArgument", error.domain == MONGOC_ERROR_CLIENT &&
                                  error.code == MONGOC_ERROR_CLIENT_INVALID_ENCRYPTION_ARG);
                 BSON_APPEND_UTF8(out, "message", error.message);

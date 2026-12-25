@@ -102,6 +102,7 @@ class SuiteTests(unittest.TestCase):
                             server_faults.SUITE: native, "bulk-faults": native, server_routers.SUITE: routers,
                             "insert-faults": native,
                             "crud-prose-faults": native,
+                            "vault-names": separate[qe.SUITE],
                             server_discovery.SUITE: discovery, pool_faults.SUITE: controlled,
                             **separate}.get(name, full)
                 for h in plans:

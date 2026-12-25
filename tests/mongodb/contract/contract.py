@@ -1083,6 +1083,11 @@ def discovery_program(plan):
     return True
 
 
+def encryption_required(plans):
+    """Select the C adapter from actual programs, including focused suites."""
+    return any(isinstance(p, (key_vault.Program, queryable.Program)) for p in plans)
+
+
 def queryable_programs():
     return queryable.histories(sources.rows("qe_inputs"))
 
@@ -3813,6 +3818,7 @@ def _suites():
             "series-routing": routed_series + routed_series_clients,
             "voters": voter_wire + voter_clients + pooled_clients(replica.VOTERS),
             **private_controls,
+            "vault-names": [queryable.bootstrap(), *(p for p in qe_clients if p.name.startswith("qe-vault-namespace-"))],
             "no-scripting": disabled_wire + disabled_clients,
             "proximity": proximity_wire + proximity_clients + [proximity_restart],
             "regions": regions_wire + regions_clients + [regions_restart],
