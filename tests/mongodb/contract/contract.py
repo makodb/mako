@@ -17,6 +17,7 @@ import sources
 import crud_prose
 import stream_prose
 import session_prose
+import transaction_prose
 import retry_prose
 import adaptive_prose
 import driver_scope
@@ -3804,6 +3805,17 @@ def _suites():
     watches, watch_faults, watch_router_faults = stream_prose.validate(
         sources.rows("stream_prose"), clients, native, targets, rules)
     discovery = native_programs(rules, programs, server_discovery)
+    transaction_suites = transaction_prose.validate(sources.rows("transaction_prose"), {
+        transaction_selection.SUITE: [routed_txn.bootstrap(), *transaction_samples],
+        transaction_defaults.SUITE: [replica.bootstrap(), *txn_defaults],
+        "callbacks": callbacks,
+        "transaction-backoff": [p for p in native if transaction_backoff.selected(p)],
+        "transaction-timeout": [p for p in native if transaction_timeout.selected(p)],
+        "callback-results": [h for h in helpers if set(h.steps[0].rules) &
+                             {driver_helpers.CUSTOM_ERROR, driver_helpers.CUSTOM_VALUE}],
+        "transaction-pool": [h for h in helpers if set(h.steps[0].rules) &
+                             {driver_helpers.TRANSACTION_POOL, driver_helpers.POOL_CONTROL}],
+    }, rules)
     retry_suites = retry_prose.validate(sources.rows("retry_prose"), {
         "retry-routers": [p for p in targets if router_retries.selected(p)],
         "retry-sequences": [p for p in native if getattr(p, "suite", None) in retry_sequences.SUITES],
@@ -3842,12 +3854,7 @@ def _suites():
             server_discovery.SUITE: discovery,
             pool_faults.SUITE: controlled,
             driver_helpers.SUITE: helpers,
-            "transaction-backoff": [p for p in native if transaction_backoff.selected(p)],
-            "transaction-timeout": [p for p in native if transaction_timeout.selected(p)],
-            "callback-results": [h for h in helpers if set(h.steps[0].rules) &
-                                 {driver_helpers.CUSTOM_ERROR, driver_helpers.CUSTOM_VALUE}],
-            "transaction-pool": [h for h in helpers if set(h.steps[0].rules) &
-                                 {driver_helpers.TRANSACTION_POOL, driver_helpers.POOL_CONTROL}],
+            **transaction_suites,
             auth_retries.SUITE: authenticated,
             auth_monitor.SUITE: monitored,
             lb_programs.SUITE: proxied,
@@ -4022,7 +4029,6 @@ def _suites():
             "router": routed + route_clients,
             "router-transactions": router_transactions + router_transaction_clients,
             "two-routers": [routed_txn.bootstrap(), *paired_router_clients],
-            transaction_selection.SUITE: [routed_txn.bootstrap(), *transaction_samples],
             routed_txn.HANDOFF: [routed_txn.bootstrap(), *router_recovery],
             "pinning": [routed_txn.bootstrap(), *pins],
             "routing-admin": routing_admin_wire + routing_admin_clients,
@@ -4099,7 +4105,6 @@ def _suites():
             client_lifetime.SUITE: direct_clients,
             client_errors.SUITE: error_clients,
             "transactions": txn + txn_clients + commit_examples + txn_write_examples + txn_fault_cases,
-            transaction_defaults.SUITE: [replica.bootstrap(), *txn_defaults],
             "sample-plans": sample_transactions + sample_clients,
             "transaction-faults": txn_fault_cases,
             "transaction-catalog": catalog_wire + catalog_transactions,
@@ -4109,7 +4114,6 @@ def _suites():
             "transaction-overload": txn_overload,
             "commit-programs": commit_examples,
             "transaction-writes": txn_write_examples,
-            "callbacks": callbacks,
             "session-store": store_wire + store_limits + store_clients + [store_restart],
             "retry": retry_wire + retry_clients,
             "snapshot": snapshot_wire + snapshot_clients + snapshot_examples + snapshot_failures,

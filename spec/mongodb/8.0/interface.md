@@ -4957,6 +4957,30 @@ batch at the C boundary, independently check the second batch in the
 withheld reply, and require a socket error. Destruction can optionally
 send one killCursors for the original cursor on the same session.
 
+### Transaction prose tests
+
+The [transaction index](inventory/transaction_prose.jsonl) records
+each of four transaction and six convenient API cases separately.
+The compiler checks the cited source lines, witness, deployment and
+rule for each linked history. The upstream C test registrations cover
+the three expiry paths and the timing pair. The harness runs its own
+programs derived from the public scenarios.
+
+| Selection | Checks |
+|---|---|
+| `transaction-selection` | Sample 50 reads per case after commit on two mongoses. |
+| `transaction-pool` | Compare an interrupted checkout with a control outside a transaction through Rust. |
+| `transaction-defaults` | Isolate the collection default from ordinary and majority transaction options. |
+| `callbacks` | Inspect exact C error information and the Boolean success result. |
+| `callback-results` | Check PyMongo exception identity and a custom value. |
+| `transaction-timeout` | Expire a callback, an uncertain commit and a transient commit. |
+| `transaction-backoff` | Run consecutive C sessions with fixed jitter values. |
+
+Run the first selection with `--suite` and append each other
+selection with `--also-suite`. The session, router and pool
+deployments are provisioned separately. The Rust observation
+requires the pinned Cargo cache.
+
 ### Transaction retry deadlines
 
 Use `--suite transaction-timeout` to check the [three expiry

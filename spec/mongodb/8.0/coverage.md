@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `1becebf27a6dac3c`. Regenerate with `coverage --matrix`.
+Snapshot `9ce15ab9093cf211`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -757,7 +757,7 @@ Explicit prose test sections appear below. The count is the number of distinct r
 | [server-selection/server-selection-tests.md lines 199–242](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-selection/server-selection-tests.md#L199-L242) | 0 |
 | [sessions/tests/README.md lines 41–284](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/sessions/tests/README.md#L41-L284) | 39 |
 | [socks5-support/tests/README.md lines 25–54](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/socks5-support/tests/README.md#L25-L54) | 0 |
-| [transactions-convenient-api/tests/README.md lines 14–112](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions-convenient-api/tests/README.md#L14-L112) | 7 |
+| [transactions-convenient-api/tests/README.md lines 14–112](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions-convenient-api/tests/README.md#L14-L112) | 8 |
 | [transactions/tests/README.md lines 13–75](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions/tests/README.md#L13-L75) | 4 |
 | [transactions/tests/README.md lines 76–80](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions/tests/README.md#L76-L80) | 2 |
 | [transactions/tests/README.md lines 81–97](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions/tests/README.md#L81-L97) | 1 |

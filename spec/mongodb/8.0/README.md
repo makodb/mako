@@ -31,6 +31,10 @@ and ten write scenarios to C test registrations and the five
 Check the [instrumented runs](validation/README.md#retry-selection-and-backoff)
 for branches that command monitoring alone cannot identify.
 
+The [transaction index](inventory/transaction_prose.jsonl) maps ten
+test cases to 14 distinct histories. The [transaction prose tests](interface.md#transaction-prose-tests)
+list the seven selections, C test fixtures and supplemental drivers.
+
 The [session index](inventory/session_prose.jsonl) maps 23 numbered
 entries and 33 C helper registrations. See [session prose tests](interface.md#numbered-session-prose-tests)
 for the 99 executable histories, conditional exclusions and controlled

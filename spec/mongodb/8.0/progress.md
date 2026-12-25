@@ -13135,6 +13135,13 @@ passed, and the verifier rejected seven altered records. See the
 [measurements](validation/README.md#public-transaction-deadline-and-measured-backoff)
 for the exact values and replay instructions. No Mako run.
 
+**Transaction prose source trace**
+(`9ce15ab9093cf211`, 16,627 histories, 4,792 rules, 2,324 documents).
+Link all ten transaction scenarios to 14 histories across libmongoc,
+the Rust observer and PyMongo. Check the callback return contract
+and C test registrations. All 3,407 offline tests and 791 checks
+across the seven MongoDB selections passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
