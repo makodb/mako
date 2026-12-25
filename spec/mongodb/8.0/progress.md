@@ -13012,6 +13012,15 @@ All 3,378 offline tests and 97 new checks passed, along with
 1,974 stream, 695 watch, 34 GridFS and 86 catalog steps.
 No Mako run.
 
+**Session options and setter order on collection bulks**
+(`27f936e9d65dc2a3`, 16,608 histories, 4,770 rules, 2,324 documents).
+Check all three groups on a mixed ordered bulk. Exercise the
+constructor and both client and session setter orders, using live
+same-client pointers. Observe local errors through append and
+execution on foreign and expired options. All 3,380 offline
+tests and 875 bulk, watch, GridFS and collection steps passed.
+Both published collection bulk examples matched. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

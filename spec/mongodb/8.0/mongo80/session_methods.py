@@ -107,8 +107,10 @@ def registered(plan):
 
 
 def families():
-    from . import session_atomic, session_catalog, session_commands, session_gridfs, session_namespaces, session_watch
-    return session_atomic, session_catalog, session_commands, session_gridfs, session_namespaces, session_watch
+    from . import session_atomic, session_bulk, session_catalog, session_commands
+    from . import session_gridfs, session_namespaces, session_watch
+    return (session_atomic, session_bulk, session_catalog, session_commands,
+            session_gridfs, session_namespaces, session_watch)
 
 
 def prefixes():
@@ -116,9 +118,9 @@ def prefixes():
 
 
 def selected(plan):
-    from . import session_gridfs, session_namespaces, session_watch
+    from . import session_bulk, session_gridfs, session_namespaces, session_watch
     tags = {PAIR, FOREIGN, RELEASED, session_namespaces.FIXTURE, session_gridfs.HANDLES,
-            session_watch.INVALID, *(m.PAIR for m in families())}
+            session_watch.INVALID, session_bulk.INVALID, *(m.PAIR for m in families())}
     options = {"methodCommand", "sessionDatabase", "sessionLookup", "sessionWatch"}
     return plan.name.startswith(prefixes()) or any(
         tags.intersection(s.rules) or options.intersection(s.request)
