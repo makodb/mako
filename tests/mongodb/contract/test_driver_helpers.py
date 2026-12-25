@@ -80,8 +80,14 @@ class DriverHelpers(unittest.TestCase):
     def test_independent_private_process_per_download(self):
         plans = contract.compile_plans(model.SUITE)
         groups = list(run.deployments(run.selected(model.SUITE, None)))
-        self.assertEqual(len(groups), len(plans))
-        self.assertCountEqual([g[-1].name for _, g in groups], [h.name for h in plans])
+        observed = []
+        for _, group in groups:
+            calls = [p for p in group if type(p) is model.Program]
+            self.assertTrue(calls)
+            if len(calls) != 1:
+                self.assertTrue(all(p.suite in contract.catalog_enumeration.SUITES for p in calls))
+            observed.extend(p.name for p in calls)
+        self.assertCountEqual(observed, [h.name for h in plans])
         downloads = [p for p in plans if p.suite.startswith(grid_retries.SUITE)]
         self.assertEqual(len(downloads), 19)
         for profile, group in groups:

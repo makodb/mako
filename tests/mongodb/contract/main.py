@@ -124,6 +124,7 @@ def command_line():
                                           "dbrefs",
                                           "uuid-binary",
                                           "enumerate-collections",
+                                          "enumerate-catalog",
                                           "selection-samples",
                                           "max-staleness",
                                           "socks-client",

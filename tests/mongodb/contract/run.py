@@ -86,7 +86,8 @@ def selected(suite, case):
                                contract.timeout_gridfs.SUITE, contract.timeout_streams.SUITE,
                                contract.timeout_tailable.SUITE, contract.timeout_vault.SUITE,
                                contract.trace_prose.SUITE, contract.generic_commands.SUITE,
-                               contract.server_choice.SUITE, contract.lag_prose.SUITE, contract.enumerate_collections.SUITE)
+                               contract.server_choice.SUITE, contract.lag_prose.SUITE,
+                               *contract.catalog_enumeration.SUITES)
                      or any(type(p) is server_faults.Native for p in plans))
                 and not any(p.name == model.INIT for p in plans)):
             plans = [model.bootstrap(), *plans]
@@ -775,7 +776,7 @@ def execute(target, plans, deployment, report, adapter):
                 import helper_target
                 index = 1
                 if multi:
-                    if plan.suite != contract.enumerate_collections.SUITE or not deployment.roles:
+                    if plan.suite not in contract.catalog_enumeration.SUITES or not deployment.roles:
                         raise ValueError("catalog enumeration needs an elected voter group")
                     port = tuple(deployment.ports[deployment.roles[role]] for role in ("primary", "left"))
                 else:
@@ -1285,7 +1286,7 @@ def private_catalogs(plan):
                 if isinstance(value, str):
                     candidates.append(value.partition(".")[0])
         for name in candidates:
-            if isinstance(name, str) and name.startswith("catalog_"):
+            if isinstance(name, str) and name.startswith(("catalog_", "enumerate_")):
                 yield name
 
 
@@ -1300,6 +1301,21 @@ def deployments(plans):
         yield profile, group
 
 
+def enumeration_groups(profile, plans, setup=()):
+    """Only previously registered catalog probes can share this deployment."""
+    allowed = {p.name: p for p in contract.catalog_enumeration.registered() if p.profile == profile}
+    shared = []
+    for plan in plans:
+        if type(plan) is driver_helpers.Program and plan.suite in contract.catalog_enumeration.SUITES:
+            if plan.name not in allowed or not same_pattern(plan, allowed[plan.name]):
+                raise ValueError("unregistered catalog enumeration")
+            shared.append(plan)
+        else:
+            yield profile, [*setup, plan]
+    if shared:
+        yield profile, [*setup, *shared]
+
+
 def deployment_groups(plans):
     """Isolate process and replica settings, even if a history fails mid-change."""
     for profile in dict.fromkeys(p.profile for p in plans):
@@ -1312,16 +1328,14 @@ def deployment_groups(plans):
                     allowed.append(contract.server_choice.window_program(contract.sources.rows("selection_fixtures")))
                 if group[0] != model.bootstrap() or any(p not in allowed for p in group[1:]):
                     raise ValueError("invalid private driver fault schedule")
-                for program in group[1:]:
-                    yield profile, [group[0], program]
+                yield from enumeration_groups(profile, group[1:], group[:1])
                 continue
             if group[0] != model.bootstrap() or any(type(p) is not server_faults.Native for p in group[1:]):
                 raise ValueError("private server fault bootstrap missing or invalid program")
             yield profile, group
             continue
         if profile == fail_points.PROFILE:
-            for plan in group:
-                yield profile, [plan]
+            yield from enumeration_groups(profile, group)
             continue
         if profile == replica.X509:
             # Distinct role assignments never coexist. Each group has
@@ -1358,12 +1372,11 @@ def deployment_groups(plans):
                 raise ValueError("missing or out-of-order voting group setup")
             first, *cases = group
             if any(type(p) is driver_helpers.Program for p in cases):
-                allowed = {p.name: p for p in contract.enumerate_collections.histories() if p.profile == profile}
                 if not same_pattern(first, voters.bootstrap()) or any(
-                        p.name not in allowed or not same_pattern(p, allowed[p.name]) for p in cases):
+                        type(p) is not driver_helpers.Program or p.suite not in contract.catalog_enumeration.SUITES
+                        for p in cases):
                     raise ValueError("unregistered voting group enumeration")
-                for program in cases:
-                    yield profile, [first, program]
+                yield from enumeration_groups(profile, cases, [first])
                 continue
             isolated = {"replSetStepDown", "replSetMaintenance", "replSetSyncFrom", "setDefaultRWConcern"}
             shared = [p for p in cases if not any(s.command in isolated or getattr(s, "member_event", "")

@@ -13683,6 +13683,16 @@ published count](interface.md#one-type-change-and-two-error-reports)
 still disagreed. The observer counted two distinct errors and one
 type change. The reference report replayed. No Mako run.
 
+**Database and index enumeration with shared fixture startup**
+(`5254ebc6d28aac29`, 20,899 histories, 5,100 rules, 2,754 documents).
+Both manifests agreed and all 3,648 offline checks passed. The
+[database and index probes](interface.md#database-and-index-enumeration)
+passed 46/46 steps including setup in 27.4 seconds. Three deployments
+ran all 16 existing collection probes in 28.2 seconds with identical
+history hashes, eight primary disagreements and eight matching
+alternates. There were 38/46 passing steps after removing duplicate
+setup calls. Both reports replayed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -15196,7 +15196,7 @@ Compare the host with the independently established deployment role.
 | Direct connection to the secondary | Connected secondary |
 | Router | The selected mongos |
 
-For each topology run four probes in separate databases and processes.
+For each topology run four probes with separate databases and C clients.
 Require the same endpoint and server id through exhaustion.
 
 * Retrieve the complete array of names. Exact unordered membership
@@ -15219,6 +15219,58 @@ Require the same endpoint and server id through exhaustion.
 These checks cover a string-array helper and an untyped document
 cursor. They impose no language-specific collection class or
 statically typed index model requirements.
+
+### Database and index enumeration
+
+Use the same four member choices as for collection enumeration.
+The [histories](mongo80/catalog_enumeration.py) each open a fresh C
+client. Ordinary enumeration may share the underlying deployment.
+Before startup, reject repeated database names across programs. The
+[observer](../../../tests/mongodb/contract/enumeration_target.py)
+admits only the registered fixture definitions. It never changes a
+server option. Tests that install faults run on separate deployments.
+
+#### Enumerate databases
+
+Apply the [public plan](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/enumerate-databases/enumerate-databases.md#test-plan)
+to both C methods. Let B be the names from an unfiltered, names-only
+command on the selected member **before** the writes. Add two fresh
+databases x and y by inserting a document in each. For the returned
+names A, require all of the following.
+
+* Both lists have no duplicates.
+* A − B = {x, y} and B − A = ∅.
+* The [string-array method](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-client.c#L2280-L2311)
+  adds `nameOnly: true`. The cursor method leaves it unset. Both pass
+  the comment and `authorizedDatabases: false` to the admin database.
+* Every full document has a name, a nonnegative integer size and a
+  Boolean empty flag. Both new databases are nonempty. With
+  [mongos](https://www.mongodb.com/docs/v8.0/reference/command/listDatabases/),
+  require nonempty shard details in each document and exclude
+  `local` from both output forms.
+
+The initial inventory is a precondition measured independently. No
+database seen after the writes supplies an expected name. A shared
+omission of a pre-existing system database by both commands could
+escape this relation. The optional method returning database handles
+has no libmongoc equivalent in this test.
+
+#### Enumerate indexes
+
+Follow the [index preparation and assertions](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/index-management/tests/README.md#test-plan)
+on a new collection with a row containing all indexed fields. Require
+the exact unordered names `_id_`, `rank_1`, `name_1_dob_-1`, and
+`email_1`, each once. Preserve the order of the compound key fields.
+Require version 2, the key pattern and the unique flag on the email
+index. The C API returns documents, so the names check projects those
+documents. It does not exercise a separate names-only method.
+
+The [index specification](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/index-management/index-management.md#enumerating-indexes)
+explicitly removes `ns` from individual index documents in 4.4 and
+later. Apply this versioned rule even though an [8.0 manual example](https://www.mongodb.com/docs/v8.0/reference/command/listIndexes/)
+still prints the field. Finally, send the same operation for an absent
+collection. The [C helper](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/doc/mongoc_collection_find_indexes_with_opts.rst)
+must yield an empty cursor with no driver error.
 
 ### Release catalog declarations and private storage profiles
 

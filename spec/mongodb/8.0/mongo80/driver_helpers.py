@@ -328,11 +328,11 @@ def histories():
     from . import heartbeat_prose, selection_prose, timeout_gridfs, timeout_prose
     from . import timeout_streams, timeout_tailable, timeout_transactions, timeout_vault
     from . import dbrefs, generic_commands, oidc_human, socks_prose, trace_prose
-    from . import enumerate_collections, lag_prose, uuid_binary
+    from . import catalog_enumeration, lag_prose, uuid_binary
     return [*unified(), pool_retry(True), pool_retry(False), queued_read(True), queued_read(False),
             callback(True), callback(False), selection_prose.program(), *heartbeat_prose.histories(),
             *timeout_prose.histories(), *timeout_transactions.histories(), *timeout_gridfs.histories(),
             *timeout_streams.histories(), *timeout_tailable.histories(), *timeout_vault.histories(),
             *oidc_human.histories(), *trace_prose.histories(), *socks_prose.histories(),
             *generic_commands.histories(), *dbrefs.histories(), *lag_prose.histories(), *uuid_binary.histories(),
-            *enumerate_collections.histories()]
+            *catalog_enumeration.registered()]
