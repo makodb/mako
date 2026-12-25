@@ -109,12 +109,15 @@ def observe(step, index, first=False, *, token=None, use=None):
     return replace(step, request={**step.request, "observeRouter": True}, expect=outcome)
 
 
-def client(commit, pair=False, *, strict=False):
+def client(commit, pair=False, *, strict=False, level=None):
     require(not (pair and strict), "strict recovery uses one router")
+    require(level is None or strict, "explicit level requires the strict recovery profile")
     prefix = "stable_router" if strict else "paired_router" if pair else "router"
+    if level:
+        prefix += "_" + level
     c = Commits(1 if commit else 0, True, prefix=prefix)
     owner(c, False)
-    c.begin(w=None)
+    c.begin(w=None, level=level)
     c.inspect()
     owner(c, False)
     c.insert([{"_id": 1}])

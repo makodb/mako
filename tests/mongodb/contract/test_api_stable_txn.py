@@ -2,7 +2,7 @@ from dataclasses import replace
 import unittest
 
 from mongo80 import api_stable_txn as m
-from mongo80.terms import Long, Ref
+from mongo80.terms import Binary, Long, Ref, Timestamp, Violation, check
 import contract
 import run
 import stable_fields
@@ -46,6 +46,39 @@ class StableRecovery(unittest.TestCase):
                     self.assertIsNone(stable_fields.admitted(replace(s, expect=reply)))
             token = read.expect.fields["routerEvents"][-1].fields["recoveryToken"]
             body = end.expect.fields["events"][0]["command"]
-            self.assertEqual(body.fields["recoveryToken"].name, token.name)
-            self.assertFalse(stable_fields.present(body, "recoveryToken.recoveryShardId"))
+            if m.DETAILS in end.rules:
+                self.assertEqual(body.fields["recoveryToken"], token)
+                self.assertTrue(stable_fields.present(body, "recoveryToken.recoveryShardId"))
+            else:
+                self.assertEqual(body.fields["recoveryToken"].name, token.name)
+                self.assertFalse(stable_fields.present(body, "recoveryToken.recoveryShardId"))
             self.assertFalse(run.independent_tail(h, 4))
+
+    def test_explicit_first_level_typed_token_and_monotonic_time(self):
+        for level in m.LEVELS:
+            for commit in (True, False):
+                h = m.client(commit, level=level)
+                begin, = [s for s in h.steps if s.request.get("api") == "mongoc_client_session_start_transaction"]
+                self.assertEqual(begin.request["level"], level)
+                start, read, end = [s for s in h.steps if m.DETAILS in s.rules]
+                env = {}
+                for i, s in enumerate((start, read, end)):
+                    event, = s.expect.fields["events"]
+                    cmd = event["command"]
+                    body = cmd.fields
+                    self.assertEqual(body["$db"], event["database"])
+                    stamp = body["$clusterTime"]
+                    doc = {"clusterTime": Timestamp((10 << 32) + i),
+                           "signature": {"hash": Binary(b"a" * 20), "keyId": Long(0)}}
+                    if i:
+                        with self.assertRaises(Violation):
+                            check(stamp, {**doc, "clusterTime": Timestamp((10 << 32) + i - 2)}, dict(env))
+                    check(stamp, doc, env)
+                    if s is start:
+                        self.assertEqual(body["readConcern"], {"level": level})
+                    else:
+                        self.assertIn("readConcern", cmd.absent)
+                    token = (body if s is end else s.expect.fields["routerEvents"][1].fields)["recoveryToken"]
+                    self.assertEqual(token, {"recoveryShardId": "config"})
+                    with self.assertRaises(Violation):
+                        check(token, {"recoveryShardId": "other"}, {})

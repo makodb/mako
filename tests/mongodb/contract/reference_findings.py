@@ -161,7 +161,7 @@ TOPICS = (
     ("Stable aggregation exchange", "api.exchange_external api.exchange_internal api.exchange_unstable "
      "client.stable_exchange"),
     ("Stable session selectors", "api.stable_session client.stable_session"),
-    ("Stable transaction recovery", "api.stable_recovery client.stable_recovery"),
+    ("Stable transaction recovery", "api.stable_recovery client.stable_recovery client.stable_routed_fields"),
     ("Stable fields with restricted use", "api.stable_temporary api.stable_timestamp client.stable_temporary"),
     ("Stable shared arguments", "api.stable_arguments api.stable_clock api.stable_statement api.stable_concern "
      "client.stable_arguments"),

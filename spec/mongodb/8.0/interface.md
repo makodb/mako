@@ -9824,7 +9824,20 @@ the same server through the body and completion. Each start must
 pair with a success by request ID and server. This matters for
 abort because a local success alone cannot establish the wire
 outcome. Require the final read to show the correct committed state.
-The C contract treats the token as opaque.
+These two C histories treat the token as opaque.
+
+Six additional histories set local, majority or snapshot read
+concern on the transaction. The initial insert must include the
+level. Neither the subsequent read nor the terminal command may
+include it. On this single-shard deployment the write chooses
+the [recovery shard](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/sharding/txn_recover_decision_using_recovery_router.js#L112-L121).
+Require the specific document with `recoveryShardId` equal to
+`config` on each body success and on the terminal command.
+The C driver still forwards the entire document unchanged.
+Check the application or admin database in each event and require
+nondecreasing cluster times with a binary signature hash and int64
+key identifier. These assertions check the times the driver sent.
+They cannot establish that every newer response time was forwarded.
 
 #### Stable fields with restricted use
 

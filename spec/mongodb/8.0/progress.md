@@ -11721,6 +11721,18 @@ The alternative requirements matched 75/75 plan and 2/20 boundary
 checks. The zero divisor and result width differences remain open.
 No Mako validation.
 
+**Routed C transaction fields**
+(`ed25e98113ae2f5b`, 12,980 histories, 4,451 rules, 2,181 documents).
+Keep the pair with an opaque recovery token. Add strict C transactions
+at local, majority and snapshot read concern with commit and abort.
+Check the database and signed cluster time on started events, the level
+only on the first insert and the config shard recovery token from the
+body replies through the final command.
+
+All 3,099 offline tests passed. MongoDB 8.0.38 and libmongoc 2.6.1
+matched all 196 transaction, 106 shared argument, 82 session and 61
+restriction steps. No Mako validation.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
