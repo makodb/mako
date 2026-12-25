@@ -11851,6 +11851,21 @@ The four existing occupied partition cases still generated an extra
 row. Five separate public checks differed. No unchecked steps.
 No Mako validation.
 
+**Local checks for Azure and Google Cloud key settings**
+(`b4b14ee958f835b9`, 13,076 histories, 4,477 rules, 2,192 documents).
+Use the pinned C and libmongocrypt accessToken paths to check Azure
+and Google Cloud provider declarations with fixed labels. The adapter
+accepts only the specified placeholders and the loopback endpoint.
+It declines every stream before opening it. Each named or default
+provider is tested with missing, mistyped, extra and complete fields.
+The complete cases exercise both version forms.
+
+All 3,135 offline tests passed. MongoDB 8.0.38 with the real C driver
+passed 548/548 queryable histories and 7,638 steps, then 84/84 vault
+histories and 714 steps. All 34 invalid inputs failed before transport.
+Each of the eight complete inputs produced exactly four callbacks.
+No keys were written and no external provider was used. No Mako validation.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -8051,6 +8051,32 @@ The region control keeps the string `invalid`, changes the key and
 adds the loopback endpoint. It checks local handling of that string.
 It gives no evidence of what AWS would return for the public input.
 
+#### Azure and Google Cloud key fields
+
+Run the [local field checks](mongo80/kms_master.py) with
+`--suite queryable`. The [driver specification](https://github.com/mongodb/specifications/blob/master/source/client-side-encryption/client-side-encryption.md#kmsproviders)
+allows each provider to have only an `accessToken`. Supply the fixed
+label `fixture-accessToken` and install the refusing callback first.
+Do this for each default provider and its `:name1` variant. The
+[direct token paths](https://github.com/mongodb/libmongocrypt/blob/1.21.3/src/mongocrypt-ctx-datakey.c#L281-L335)
+let the adapter check endpoint selection without any token request.
+
+| Provider | Required fields | Optional fields |
+|---|---|---|
+| Azure | `keyVaultEndpoint`, `keyName` | `keyVersion` |
+| GCP | `projectId`, `location`, `keyRing`, `keyName` | `keyVersion`, `endpoint` |
+
+Check each required omission, each wrong field type and one extra
+field against the [master key declarations](https://github.com/mongodb/libmongocrypt/blob/1.21.3/src/mongocrypt-kek.c#L21-L91).
+These must fail before any transport request. With a complete input,
+repeat with and without `keyVersion`. Supply only `127.0.0.1:1` as
+an endpoint string. Always provide the optional GCP endpoint to
+avoid selecting the service default. Require all four callback
+invocations for the [retryable operations](https://github.com/mongodb/libmongocrypt/blob/1.21.3/src/mongocrypt-kms-ctx.c#L1119-L1163).
+Check the absence of an identifier, command events and vault writes
+on every path. These cases leave service responses and successful
+key creation with cloud providers untested.
+
 ## Hashed index keys
 
 The [index-key histories](mongo80/hashed_cases.py) specify two

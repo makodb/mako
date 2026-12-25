@@ -23,8 +23,8 @@ static mongoc_client_t *borrowed[2];
 static struct {
     mongoc_kms_connect_callback_t *handle;
     enum { DETAIL, DEFAULT_MESSAGE, NO_ERROR } mode;
-    bool installed, configured, constructor_only, aws_master;
-    const char *aws;
+    bool installed, configured, constructor_only, cloud_master;
+    const char *cloud;
     uint32_t count;
     bson_t *calls;
 } connection;
@@ -103,14 +103,69 @@ static void declined_aws(const bson_t *req) {
         strcmp(text(&settings, "accessKeyId"), "fixture-accessKeyId") ||
         strcmp(text(&settings, "secretAccessKey"), "fixture-secretAccessKey")) exit(2);
     mongoc_client_encryption_opts_set_kms_providers(options, &providers);
-    connection.aws = label;
+    connection.cloud = label;
     connection.configured = true;
     bson_destroy(&settings);
     bson_destroy(&providers);
 }
 
+static void declined_token(const bson_t *req) {
+    static const char *labels[] = {"azure", "azure:name1", "gcp", "gcp:name1"};
+    if (!options || automatic || encryption || !connection.installed || connection.configured ||
+        connection.handle || !connection.calls || connection.mode != DETAIL) exit(2);
+    bson_t providers, settings;
+    subdoc(req, "providers", &providers);
+    if (bson_count_keys(&providers) != 1) exit(2);
+    for (size_t i = 0; i < sizeof labels / sizeof *labels; i++) {
+        if (bson_has_field(&providers, labels[i])) connection.cloud = labels[i];
+    }
+    if (!connection.cloud) exit(2);
+    subdoc(&providers, connection.cloud, &settings);
+    bson_t fixed = BSON_INITIALIZER;
+    BSON_APPEND_UTF8(&fixed, "accessToken", "fixture-accessToken");
+    if (!bson_equal(&settings, &fixed)) exit(2);
+    mongoc_client_encryption_opts_set_kms_providers(options, &providers);
+    connection.configured = true;
+    bson_destroy(&fixed);
+    bson_destroy(&settings);
+    bson_destroy(&providers);
+}
+
+/* No ambient credentials or external address are accepted. Even a
+ * syntactically complete input can only reach the refusing callback. */
+static void check_token_master(const bson_t *master) {
+    const bool azure = !strncmp(connection.cloud, "azure", 5);
+    const char *names[] = {azure ? "keyVaultEndpoint" : "endpoint", "keyName", "keyVersion",
+                           "invalid", "projectId", "location", "keyRing"};
+    const char *values[] = {"127.0.0.1:1", "k", "v", NULL, "p", "l", "r"};
+    const size_t fields = azure ? 4 : 7;
+    unsigned seen = 0;
+    bson_iter_t field;
+    if (connection.cloud_master || !connection.calls || !bson_iter_init(&field, master)) exit(2);
+    while (bson_iter_next(&field)) {
+        size_t i = 0;
+        while (i < fields && strcmp(bson_iter_key(&field), names[i])) i++;
+        if (i == fields || (seen & (1u << i))) exit(2);
+        seen |= 1u << i;
+        if (!values[i]) {
+            if (!BSON_ITER_HOLDS_BOOL(&field) || !bson_iter_bool(&field)) exit(2);
+        } else if (BSON_ITER_HOLDS_INT32(&field)) {
+            if (bson_iter_int32(&field) != 1) exit(2);
+        } else {
+            if (!BSON_ITER_HOLDS_UTF8(&field)) exit(2);
+            uint32_t n;
+            const char *s = bson_iter_utf8(&field, &n);
+            if (n != strlen(values[i]) || memcmp(s, values[i], n)) exit(2);
+        }
+    }
+    /* Azure requires the endpoint. GCP would have a default, so even
+     * the invalid GCP masterKey examples must include that field. */
+    if (!azure && !(seen & 1u)) exit(2);
+    connection.cloud_master = true;
+}
+
 static void check_aws_master(const bson_t *master) {
-    if (connection.aws_master || !connection.calls) exit(2);
+    if (connection.cloud_master || !connection.calls) exit(2);
     bson_iter_t field;
     if (!bson_iter_init(&field, master)) exit(2);
     unsigned seen = 0;
@@ -137,7 +192,7 @@ static void check_aws_master(const bson_t *master) {
         if (seen & bit) exit(2);
         seen |= bit;
     }
-    connection.aws_master = true;
+    connection.cloud_master = true;
 }
 
 /* The registered constructor programs supply only fixed string fields.
@@ -662,6 +717,7 @@ void invoke_vault(mongoc_client_t *client, mongoc_client_t *vault, void *monitor
         } else if (!strcmp(method, "opts_set_kms_providers")) {
             if (bson_has_field(req, "constructorOnly")) constructor_providers(req);
             else if (bson_has_field(req, "declineAWS")) declined_aws(req);
+            else if (bson_has_field(req, "declineToken")) declined_token(req);
             else providers_option(req);
         } else if (!strcmp(method, "opts_set_kms_credential_provider_callback")) {
             install_provider(req);
@@ -695,7 +751,10 @@ void invoke_vault(mongoc_client_t *client, mongoc_client_t *vault, void *monitor
         if (!strcmp(method, "datakey_opts_set_masterkey")) {
             bson_t master;
             subdoc(req, "masterKey", &master);
-            if (connection.aws) check_aws_master(&master);
+            if (connection.cloud) {
+                if (!strncmp(connection.cloud, "aws", 3)) check_aws_master(&master);
+                else check_token_master(&master);
+            }
             else if (connection.configured && (bson_count_keys(&master) != 1 || strcmp(text(&master, "keyId"), "1"))) exit(2);
             mongoc_client_encryption_datakey_opts_set_masterkey(datakey, &master);
             bson_destroy(&master);
@@ -709,8 +768,8 @@ void invoke_vault(mongoc_client_t *client, mongoc_client_t *vault, void *monitor
                                                                   value->value.v_binary.data_len);
         } else if (!strcmp(method, "create_datakey")) {
             const char *label = text(req, "provider");
-            if (connection.aws) {
-                if (!connection.aws_master || !connection.calls || strcmp(label, connection.aws) ||
+            if (connection.cloud) {
+                if (!connection.cloud_master || !connection.calls || strcmp(label, connection.cloud) ||
                     !bson_has_field(req, "observeConnection")) exit(2);
             } else if (connection.configured ? strcmp(label, "kmip") != 0 : !local_name(label)) exit(2);
             bson_value_t id = {0};

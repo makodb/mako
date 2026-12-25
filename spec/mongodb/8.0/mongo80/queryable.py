@@ -173,6 +173,6 @@ def histories(inputs):
             *classic_predicates.histories(inputs), *classic_live.histories(inputs), *classic_special.histories(inputs),
             *classic_controls.histories(inputs),
             *classic_storage.histories(inputs),
-            *kms_configuration.histories(), *kms_master.histories(),
+            *kms_configuration.histories(), *kms_master.histories(), *kms_master.token_histories(),
             *qe_generated.histories(inputs), *qe_credentials.histories(inputs), *qe_pools.histories(inputs),
             *qe_connect.histories(inputs)]
