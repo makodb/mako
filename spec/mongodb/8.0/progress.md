@@ -11398,6 +11398,16 @@ rounding. None of the sixteen corresponding aggregate results
 matched the unconditional zero rule. All reads passed and every
 step has a verdict.
 
+**Evidence on the same failed response**
+(`50a1a5abbe980085`, 12,172 histories, 4,347 rules, 2,169 documents).
+The comparison index now partitions failed steps by a second match,
+two failed predicates or no second check. Mark later failures within
+each selection and history separately. The 14 index tests passed.
+Reprocessing both audits of `82953c5f41ef05db` attributed every
+failure. The original set has 282 second matches, 50 double
+differences and 133 unpaired steps. Using the latest pool repeat
+reduces the unpaired count by one. The new full run is separate.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

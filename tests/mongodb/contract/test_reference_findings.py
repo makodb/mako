@@ -90,6 +90,48 @@ class Findings(unittest.TestCase):
         self.assertIn("reviews.json#L3", markdown)
         self.assertIn("Public requirement alone matched | 1", markdown)
 
+    def test_partition_only_uses_the_same_suite_history_and_step(self):
+        # Same names, positions and commands on a different deployment
+        # do not inherit the comparisons in the original suite.
+        repeated = deepcopy(self.live)
+        repeated["suite"] = "observer"
+        repeated["failures"].reverse()
+        repeated["publishedChecks"] = []
+        repeated["probes"]["publishedChecks"] = {"checked": 0, "matched": 0}
+        self.report["suites"].append(repeated)
+        index = findings.collect(self.report, self.files)
+        counts = index["failureEvidence"]
+        self.assertEqual(counts["failingSelections"], 2)
+        self.assertEqual(counts["totals"], {"secondMatched": 1, "neitherMatched": 1, "noComparison": 2,
+                                            "afterEarlierFailure": 2})
+        topic = "Fractional sample size"
+        self.assertEqual(counts["byTopic"][topic], counts["totals"])
+        for item in index["topics"][topic]:
+            if item["suite"] == "all":
+                self.assertEqual(item["comparison"], {"rule": "public", "matched": item["step"] == 3})
+            else:
+                self.assertNotIn("comparison", item)
+            self.assertEqual(item.get("earlierFailure"), 3 if item["step"] == 4 else None)
+        self.assertEqual(sum(counts["byTopic"]["Socket accept deadline"].values()), 0)
+        rendered = findings.markdown(index, "b" * 40, self.files)
+        self.assertIn("Fractional sample size | 4 | 1 | 1 | 2 | 2 | 0 |", rendered)
+
+    def test_failure_partition_rejects_shifted_or_duplicate_comparisons(self):
+        index = findings.collect(self.report, self.files)
+        for change in ("anchor", "step", "duplicate", "outcome"):
+            probes = deepcopy(index["comparisons"])
+            row = probes["public"]
+            if change == "anchor":
+                row["against"] = "client.exhaust_flag"
+            if change == "step":
+                row["sites"][-1]["step"] += 1
+            if change == "duplicate":
+                row["sites"].append(row["sites"][0])
+            if change == "outcome":
+                row["sites"][0]["stepPassed"] = False
+            with self.assertRaises(ValueError):
+                findings.failure_evidence(deepcopy(index["topics"]), probes, 2)
+
     def test_never_infer_a_pass_from_absence_in_an_incomplete_report(self):
         for key in ("blocked", "unconfirmed", "uncheckedAfterFailure"):
             edited = deepcopy(self.report)

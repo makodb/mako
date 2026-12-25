@@ -144,6 +144,7 @@ TOPICS = (
      "client.balance_dropped client.balance_rejected client.balance_release client.balance_reconnect"),
     ("Load-balanced service generation", "client.fault_lb_generation"),
     ("Primary source with chaining disabled", "chain.ignored chain.recheck"),
+    ("Selection of the primary as a sync source", "voter.sync_status"),
     ("Connection string parsing", "client.uri_exception_canonical client.uri_exception_negative "
                                   "client.uri_exception_eager client.uri_exception_dotted"),
     ("Socket accept deadline", "client.socket_accept_ms"),
@@ -313,6 +314,55 @@ def published(suite, failed, names, rules, decisions):
                                 stepPassed=loc not in failed, matched=probe["matched"])
 
 
+def failure_evidence(topics, comparisons, failed_steps):
+    """Partition failed MongoDB steps by evidence on this exact response.
+
+    A history may be selected more than once and may have independent
+    comparisons on different commands. Never transfer a match between
+    suites, commands, neighboring reads or private driver programs.
+    """
+    checks = {}
+    for rule, group in comparisons.items():
+        for item in group["sites"]:
+            key = item["suite"], item["history"], item["step"]
+            require(key not in checks, "duplicate independent response")
+            checks[key] = rule, group["against"], item
+    first = {}
+    positions = {}
+    for topic, entries in topics.items():
+        for entry in entries:
+            if entry["channel"] != "step":
+                continue
+            history = entry["suite"], entry["history"]
+            step = entry["step"]
+            key = *history, step
+            require(key not in positions, "repeated failed step")
+            first[history] = min(step, first.get(history, step))
+            positions[key] = topic, entry
+    require(len(positions) == failed_steps, "incomplete partition of failed steps")
+    require({k for k in checks if not checks[k][2]["stepPassed"]} == set(positions).intersection(checks),
+            "primary verdict inconsistent with failed steps")
+    categories = ("secondMatched", "neitherMatched", "noComparison", "afterEarlierFailure")
+    grouped = {topic: dict.fromkeys(categories, 0) for topic in topics}
+    for (suite, history, step), (topic, entry) in positions.items():
+        record = checks.get((suite, history, step))
+        status = "noComparison"
+        if record:
+            rule, anchor, item = record
+            require(anchor in entry["positionRules"], "wrong anchor for failed step")
+            status = "secondMatched" if item["matched"] else "neitherMatched"
+            entry["comparison"] = {"rule": rule, "matched": item["matched"]}
+        grouped[topic][status] += 1
+        earliest = first[suite, history]
+        if earliest < step:
+            entry["earlierFailure"] = earliest
+            grouped[topic]["afterEarlierFailure"] += 1
+    totals = {k: sum(row[k] for row in grouped.values()) for k in categories}
+    require(sum(totals[k] for k in categories[:3]) == failed_steps
+            and totals["afterEarlierFailure"] + len(first) == failed_steps, "unaccounted failed step")
+    return {"byTopic": grouped, "totals": totals, "failingSelections": len(first)}
+
+
 def collect(report, files):
     """Reject stale manifests or incomplete deployment runs before inferring
     primary step passes from absence in the failure list.
@@ -396,6 +446,7 @@ def collect(report, files):
             "server": report["server"], "libmongoc": report["libmongoc"], "counts": dict(counts),
             "channels": dict(channels), "calls": dict(calls), "examples": dict(examples), "selectionCount": len(groups),
             "topics": dict(topics), "comparisons": comparisons,
+            "failureEvidence": failure_evidence(topics, comparisons, counts["failedSteps"]),
             "rules": {k: {"obligation": rules[k]["obligation"], "evidence": rules[k]["evidence"]}
                       for k in sorted(references)},
             "decisions": {g["decision"]: decisions[g["decision"]] for g in comparisons.values()}}
@@ -417,6 +468,8 @@ def markdown(index, commit, files):
 
     c, channels, calls = index["counts"], index["channels"], index["calls"]
     server, driver = index["server"], index["libmongoc"]
+    partition = index["failureEvidence"]
+    breakdown = partition["totals"]
     lines = [
         f"# Comparison index for MongoDB {server} and libmongoc {driver}", "",
         f"Commit {fence}{commit}{fence} covers {index['selectionCount']} selections.",
@@ -439,13 +492,23 @@ def markdown(index, commit, files):
         "one field while withholding credit from all of them. The counts",
         "cannot establish a root cause. The JSON index retains the original",
         "position rules alongside the related clauses.", "",
-        "| Review topic | MongoDB steps | Private C programs | Related clauses |",
-        "|---|---:|---:|---|",
+        f"Of the {c['failedSteps']} failed MongoDB steps, a second predicate matched on",
+        f"{breakdown['secondMatched']} responses and neither predicate matched on {breakdown['neitherMatched']}.",
+        f"The other {breakdown['noComparison']} steps had no second predicate. A second match",
+        "preserves the primary failure and does not identify the cause.",
+        f"Among these failures, {breakdown['afterEarlierFailure']} followed a previous failed",
+        "step in the same selection and history. The later column overlaps",
+        "the first three categories. Private programs are separate.", "",
+        "| Review topic | MongoDB steps | Second matched | Neither | No comparison | Later | Private C programs | Related clauses |",
+        "|---|---:|---:|---:|---:|---:|---:|---|",
     ]
     for label, entries in sorted(index["topics"].items(), key=lambda pair: (-len(pair[1]), pair[0])):
         keys = sorted({key for item in entries for key in item["rules"]})
         steps = sum(item["channel"] == "step" for item in entries)
-        lines.append(f"| {label} | {steps} | {len(entries) - steps} | {', '.join(map(link, keys))} |")
+        row = partition["byTopic"][label]
+        lines.append(f"| {label} | {steps} | {row['secondMatched']} | {row['neitherMatched']} | "
+                     f"{row['noComparison']} | {row['afterEarlierFailure']} | {len(entries) - steps} | "
+                     f"{', '.join(map(link, keys))} |")
     probes = index["comparisons"]
     columns = ("both", "stepOnly", "publicOnly", "neither")
     total = [sum(row[k] for row in probes.values()) for k in columns]
