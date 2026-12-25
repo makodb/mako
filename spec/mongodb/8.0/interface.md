@@ -10022,6 +10022,16 @@ succeeded bodies for that command and a successful outer reply
 to the caller. Correlate the server and connection across all five
 commands. The redacted event supplies no field-level evidence.
 
+For the two ordinary greetings surrounding the marker, require
+both application events to omit initial metadata, the internal
+wire range and speculative authentication. The
+[stable field audit](../../../tests/mongodb/contract/stable_visibility.py)
+accounts for every declaration with a planned wire success and
+no corresponding visible C success. It checks the redacted login
+and marker, repeated metadata, ordinary greeting, external exchange
+and driver-managed parent session. Report both step verdicts for
+each pair. A failed planned C success stays in the acceptance table.
+
 #### Stable exchange declarations
 
 The aggregate IDL at lines 304–308 labels `exchange` stable and

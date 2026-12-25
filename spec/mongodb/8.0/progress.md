@@ -12282,6 +12282,16 @@ differ. All 3,222 offline tests and 571 primary steps passed,
 including 44 exchange steps, 61 greeting steps, 310 transaction
 steps and 156 X.509 steps. No Mako run.
 
+**Strict fields with a separate C control**
+(`28b7056eff4ceee0`, 14,695 histories, 4,562 rules, 2,207 documents).
+Reconstruct all 18 declarations with successful wire plans but no
+corresponding visible C acceptance from six explicit comparisons.
+Verify omission, rejection or redaction without granting extra field
+credit. A failed planned C success stays in the acceptance table.
+All 3,225 offline tests and 571 primary greeting, exchange,
+transaction and certificate steps passed. Eight external precedence
+checks matched and two internal alternatives differed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

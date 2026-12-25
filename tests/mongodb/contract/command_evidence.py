@@ -14,6 +14,7 @@ import operator_usage
 import option_evidence
 import sources
 import stable_fields
+import stable_visibility
 import stable_restrictions
 import strict_fields
 
@@ -166,12 +167,14 @@ class Sites:
         excluded = strict_fields.validate(self.programs, rows, self.missed)
         stable = stable_fields.collect(self.programs, rows, self.missed)
         limits = stable_restrictions.validate(self.programs, rows, stable["sites"], self.missed)
+        visibility = stable_visibility.validate(self.programs, rows, stable["sites"], self.missed)
         return {"suites": self.suites, "programs": len(plans), "active": active, "eventExamples": True,
                 "extraCopies": self.copies.total() - len(plans),
                 "planned": counts, "passed": passed, "paths": bindings, "commands": pages,
                 "replyConditions": conditions, "optionEvidence": options,
                 "inputEvidence": input_evidence.collect(self.programs, self.missed),
                 "strictEvidence": excluded, "stableEvidence": stable, "stableRestrictions": limits,
+                "stableVisibility": visibility,
                 "operators": operator_usage.audit(self.entries()),
                 "functions": self.functions()}
 

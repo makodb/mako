@@ -56,12 +56,25 @@ class MatrixTests(unittest.TestCase):
         stable.update(stable_restrictions.reconcile(result["stableRestrictions"], sources.rows("declarations"),
                                                      stable["sites"], set(sites.programs), set()))
         totals = stable_report.summary(stable)
+        import stable_visibility
+        boundaries = stable_visibility.reconcile(result["stableVisibility"], stable["fields"],
+                                                  stable["sites"], set(sites.programs), set())
+        self.assertEqual(len(boundaries), 6)
+        self.assertEqual(sum(len(pair["fields"]) for pair in boundaries), 18)
+        self.assertTrue(all(pair[k]["passed"] for pair in boundaries for k in ("wire", "client")))
+        with self.assertRaisesRegex(ValueError, "changed attribution"):
+            stable_visibility.reconcile(boundaries[1:], stable["fields"], stable["sites"], set(sites.programs), set())
+        one = boundaries[0]["client"]
+        missed = {(one["history"], one["step"])}
+        with self.assertRaisesRegex(ValueError, "changed attribution"):
+            stable_visibility.reconcile(boundaries, stable["fields"], stable["sites"], set(sites.programs), missed)
         self.assertEqual(totals["local"]["planned"], 212)
         self.assertEqual(totals["generic"]["planned"], 20)
         self.assertEqual(totals["restricted"]["fields"], 20)
         self.assertEqual(totals["local"]["declarations"], 232)
         self.assertEqual(totals["generic"]["declarations"], 20)
-        self.assertGreaterEqual(totals["local"]["both"], 173)
+        self.assertEqual(totals["local"]["both"], 197)
+        self.assertEqual(totals["generic"]["both"], 17)
         self.assertGreaterEqual(totals["local"]["sequence"], 61)
         self.assertEqual(totals["sites"], totals["passed"])
         inputs = result["inputEvidence"]

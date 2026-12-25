@@ -13,6 +13,7 @@ import reference_findings as refs
 from reference_findings import require
 import stable_fields as stable
 import stable_restrictions
+import stable_visibility
 import strict_report
 
 
@@ -75,10 +76,15 @@ def inspect(report, revision, verify_plans=False):
     require("stableEvidence" in evidence, "audit predates stable request evidence")
     rows, = assertion_evidence.read_inventory(commit, files, ("declarations",))
     data = reconcile(evidence["stableEvidence"], rows, names, evidence["suites"], report["suites"])
+    require("client.stable_plain_greeting" not in rules or "stableVisibility" in evidence,
+            "missing stable C comparisons")
+    missed = {(f["history"], f["step"]) for s in report["suites"] if s["target"] == "mongodb"
+              for f in s["failures"]}
+    if "stableVisibility" in evidence:
+        data["visibility"] = stable_visibility.reconcile(evidence["stableVisibility"], data["fields"],
+                                                         data["sites"], names, missed)
     if "stableRestrictions" in evidence:
         strict_report.reconcile(evidence["strictEvidence"], rows, names, report["suites"], cursor=True)
-        missed = {(f["history"], f["step"]) for s in report["suites"] if s["target"] == "mongodb"
-                  for f in s["failures"]}
         data.update(stable_restrictions.reconcile(evidence["stableRestrictions"], rows, data["sites"], names, missed))
     if verify_plans:
         verify_current(report, rows)
@@ -94,6 +100,10 @@ def inspect(report, revision, verify_plans=False):
             probe["controlLine"] = positions[probe["control"]]
     if "prepared" in data:
         data["prepared"]["line"] = positions[data["prepared"]["history"]]
+    for comparison in data.get("visibility", []):
+        for side in ("wire", "client"):
+            item = comparison[side]
+            item["line"] = positions[item["history"]]
     return data
 
 
@@ -112,6 +122,9 @@ def verify_current(report, rows):
     require(all(expected.get(k) == v for k, v in actual.items()), "different program digest")
     result = stable.collect(programs, rows, missed)
     require(result == report["commandEvidence"]["stableEvidence"], "different stable API projections")
+    if "stableVisibility" in report["commandEvidence"]:
+        table = stable_visibility.validate(programs, rows, result["sites"], missed)
+        require(table == report["commandEvidence"]["stableVisibility"], "different stable C comparisons")
     if "stableRestrictions" in report["commandEvidence"]:
         checks = stable_restrictions.validate(programs, rows, result["sites"], missed)
         require(checks == report["commandEvidence"]["stableRestrictions"], "different stable restrictions")
@@ -183,6 +196,8 @@ def markdown(data):
         lines.append(f"| `{cmd}` | " + " | ".join(str(commands[cmd, mode]) for mode in stable.KINDS) + " |")
     if "restrictions" in data:
         lines.extend(restriction_table(data, counts["restricted"], index))
+    if "visibility" in data:
+        lines.extend(visibility_table(data, index))
     lines += ["", "## Declaration evidence", "",
               "Each linked cell gives passed and planned step counts. Its link points to",
               "one witness in the manifest, preferring a complete history. A dash means",
@@ -213,6 +228,28 @@ def markdown(data):
             notes.append("internal negotiation")
         lines.append(f"| `{f['command']}` | [`{f['path']}`]({ref}) | `{f['symbol']}` | {cells} | {', '.join(notes)} |")
     return "\n".join(lines) + "\n"
+
+
+def visibility_table(data, index):
+    lines = ["", "## Strict wire fields without a planned visible C acceptance", "",
+             "The C control may be a redacted reply, a rejection or a successful",
+             "command that omits the field. Each verdict applies to the identified",
+             "step. These controls receive no acceptance credit for the listed fields.",
+             "This table covers differences in the planned tests. Failures on a",
+             "scheduled C acceptance remain in the declaration table below.", "",
+             "| Command | Fields | Wire success | C comparison | C step |",
+             "|---|---|---|---|---|"]
+
+    def link(point):
+        label = "pass" if point["passed"] else "fail"
+        return f'[{label}, step {point["step"]}]({index}#L{point["line"]} "{point["history"]}")'
+
+    for row in data["visibility"]:
+        fields = [data["fields"][i] for i in row["fields"]]
+        paths = ", ".join(f'`{f["path"]}`' for f in fields)
+        lines.append(f'| `{fields[0]["command"]}` | {paths} | {link(row["wire"])} | '
+                     f'{row["kind"]} | {link(row["client"])} |')
+    return lines
 
 
 def restriction_table(data, limits, index):

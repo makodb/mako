@@ -16,6 +16,7 @@ MARKER = "api.stable_marker"
 CLIENT = "client.stable_hello"
 REPEATED = "client.stable_metadata_repeat"
 HIDDEN = "client.stable_marker_hidden"
+VISIBLE = "client.stable_plain_greeting"
 OBSERVED = "driver-" + PREFIX + "observed"
 EXTERNAL = ("compression", "forShell", "hangUpOnStepDown", "helloOk", "hostInfo", "loadBalanced",
             "saslSupportedMechs", "topologyVersion")
@@ -59,11 +60,15 @@ def observed():
 
     for i, hidden in enumerate((False, True, False), 2):
         options = {"speculativeAuthenticate": {"saslStart": 1}} if hidden else {}
-        rules = (HIDDEN,) if hidden else (CLIENT, "client.api_declared")
+        rules = (HIDDEN,) if hidden else (CLIENT, VISIBLE, "client.api_declared")
         call = api_peer.command({"hello": 1, **options}, api.CONFIG, rules)
         event, = call.expect.fields["events"]
         if hidden:
             event = {**event, "command": {}}
+        else:
+            body = event["command"]
+            omitted = (*body.absent, "client", "internalClient", "speculativeAuthenticate")
+            event = {**event, "command": replace(body, absent=omitted)}
         reply = declared.command(options, driver=True).expect
         identity = SameInteger(Ref("connection", Kind.POSITIVE))
         reply = replace(reply, fields={**reply.fields, "connectionId": identity})
