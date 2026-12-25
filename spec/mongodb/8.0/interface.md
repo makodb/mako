@@ -445,6 +445,33 @@ The balancer may [queue deletions](https://www.mongodb.com/docs/v8.0/core/shardi
 for application and internal ranges. No new response resets the timer.
 The manual specifies a minimum delay and gives no completion deadline.
 
+#### Observing the deletion task
+
+The `dedicated_auto_watched` history uses the same single-range input
+and a second observation on the donor. Keep the immediate schedule as
+its own history. Publication of the new owner alone does not establish
+when the donor made its deletion task ready.
+
+1. Read `config.rangeDeletions` on the donor by the bound collection
+   UUID. Require an empty cursor before enabling balancing. After the
+   ownership change, look for a [task](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/s/range_deletion_task.idl#L42-L88)
+   without the [pending flag](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/sharding/updates_to_rangedeletions_collection_trigger_range_deletions.js#L121-L144).
+   Only an empty closed cursor permits another poll. Require one delayed
+   task for this namespace on the config shard, the full MinKey to MaxKey
+   range and [four orphan documents](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/sharding/range_deletion_updates_orphan_count.js#L29-L43).
+   Bind its migration UUID independently of the collection UUID.
+2. Use the [release timeout example](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/sharding/cleanup_orphaned_with_resumable_range_deleter.js#L51-L69)
+   with a one-second command deadline during the 15-second delay. Require
+   code 50 and a message. The absence of a reply cannot satisfy this case.
+   Read again by collection UUID alone and require the same task. Sample
+   the donor clock before the short delay can expire.
+3. Raise the delay to 240 seconds and wait for unrestricted cleanup of
+   the namespace. Require the original 15-second lower bound, an empty
+   task cursor and a donor clock still inside the longer interval. These
+   bounds describe this single-range witness. The manual promises no
+   upper bound on other migrations. Check recipient data and complete
+   the conversion as in the immediate history.
+
 ### Evacuating a split collection
 
 The [three-range programs](mongo80/partition_drain.py) split at 0 and 20

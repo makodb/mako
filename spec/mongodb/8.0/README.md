@@ -2141,6 +2141,8 @@ without waiting for final range deletion. Select `--case dedicated_auto_move_ind
 to include index definitions and hinted reads or `--case dedicated_auto_restart_indexed`
 to cover those checks across restart. The full suite also requires
 conversion to finish after any pending cleanup.
+Use `--case dedicated_auto_watched` to [follow the donor task](interface.md#observing-the-deletion-task)
+before and after a short command deadline.
 Use `--case dedicated_auto_cleanup` for a [shorter deletion interval](interface.md#waiting-for-an-evacuated-range)
 with an explicit wait on the donor. This case also runs in the fast suite.
 Use `--case dedicated_auto_complete` to retain the default delay.

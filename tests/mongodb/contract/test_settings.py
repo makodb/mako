@@ -30,6 +30,7 @@ class SettingsTests(unittest.TestCase):
         groups = list(run.deployments(plans))
         self.assertEqual(set(p.name for p in plans), {p.name for _, group in groups for p in group})
         private = {p.name: p for p in (*partition_cleanup.timed(), dedicated_auto.program("cleanup"),
+                                      dedicated_auto.program("watched"),
                                       result_cases.occupied(),
                                       partition_drain.program("left", indexed=True, cleanup=True))}
         samples = {p.name: p for p in (*sample_markers.cases(), analysis_workload.measured())}

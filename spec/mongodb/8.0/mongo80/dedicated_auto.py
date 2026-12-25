@@ -4,7 +4,8 @@ from dataclasses import replace
 
 from . import dedicated, dedicated_ranges, metadata_cluster, metadata_indexes, owners, partitions, placement, replica, routing
 from .model import Model
-from .terms import Bag, Bind, Contains, History, IfPresent, Kind, Number, Ref, Step, WallDelay, ok, require
+from .terms import (Bag, Bind, BsonLimit, Contains, History, IfPresent, Kind, Number, Ref, Step,
+                    WallDelay, WithinDelay, fail, ok, require)
 
 
 SUITE = "dedicated-auto"
@@ -19,6 +20,12 @@ SECONDS = 15
 CLOCK = "dedicated.deletion_clock"
 ORPHANS = "dedicated.orphans"
 QUEUED = "dedicated.queued_cleanup"
+TASK = "dedicated.deletion_task"
+SHORT = "dedicated.short_cleanup"
+TASK_ID = Ref("deletionTask", Kind.UUID)
+EARLY = "dedicated.deletion_interval"
+WATCH = "dedicated_auto_watched"
+NAMESPACE = "route_" + WATCH + ".items"
 
 
 def identity(m, shard):
@@ -47,6 +54,35 @@ def donor_clock(*, before):
     start = Bind("beforeMigration", Kind.WALL_TIME)
     when = start if before else WallDelay(Ref(start.name, start.kind), SECONDS * 1000)
     return routing.admin(CLOCK, {"hello": 1}, ok(localTime=when), member=True)
+
+
+def deletion_task(phase):
+    """Observe the donor's record without changing or extending the migration."""
+    require(phase in ("absent", "ready", "retained"), "one observed task phase")
+    query = {"collectionUuid": UUID}
+    if phase == "ready":
+        query["pending"] = {"$exists": False}
+    request = {"find": "rangeDeletions", "filter": query, "$db": "config"}
+    task = {"_id": Bind(TASK_ID.name, TASK_ID.kind) if phase == "ready" else TASK_ID,
+            "nss": NAMESPACE, "collectionUuid": UUID, "donorShardId": routing.SHARD,
+            "range": {"min": {"_id": BsonLimit.MIN_KEY}, "max": {"_id": BsonLimit.MAX_KEY}},
+            "whenToClean": "delayed", "numOrphanDocs": Number(4, True)}
+    ns = "config.rangeDeletions"
+    empty = placement.cursor([], ns)
+    found = placement.cursor([Contains(task, ("pending",))], ns)
+    return Step((*routing.WIRE, TASK), request, empty if phase == "absent" else found, on_member=True,
+                pending=empty if phase == "ready" else None)
+
+
+def bounded_wait():
+    request = {"cleanupOrphaned": NAMESPACE, "startingFromKey": {"_id": 50}, "maxTimeMS": 1000}
+    return routing.admin(SHORT, request, fail(50), member=True)
+
+
+def check_window(seconds):
+    require(type(seconds) is int and seconds in (SECONDS, 240), "short or increased delay")
+    interval = WithinDelay(Ref("beforeMigration", Kind.WALL_TIME), seconds * 1000)
+    return routing.admin(EARLY, {"hello": 1}, ok(localTime=interval), member=True)
 
 
 def cleanup(ns):
@@ -108,7 +144,8 @@ def queued_completion():
 
 
 def program(phase, *, indexed=False):
-    require(type(indexed) is bool and (phase in ("move", "restart") or phase in ("complete", "cleanup") and not indexed),
+    draining = phase in ("cleanup", "watched")
+    require(type(indexed) is bool and (phase in ("move", "restart") or (phase == "complete" or draining) and not indexed),
             "one evacuation schedule")
     name = "dedicated_auto_" + phase + ("_indexed" if indexed else "")
     m = Model(name, "items", "route_" + name)
@@ -117,16 +154,23 @@ def program(phase, *, indexed=False):
     if indexed:
         build(m)
         check_indexes(m, routing.SHARD)
-    if phase == "cleanup":
+    if draining:
         m.steps.extend((*parameter(900, change=False), *parameter(SECONDS, change=True)))
     m.steps.extend((identity(m, routing.SHARD), dedicated_ranges.start(db), dedicated.listing("draining"),
                     *dedicated_ranges.pending(db)))
-    if phase == "cleanup":
+    if phase == "watched":
+        require(name == WATCH and db + "." + m.collection == NAMESPACE, "fixed monitored namespace")
+        m.steps.append(deletion_task("absent"))
+    if draining:
         m.steps.append(donor_clock(before=True))
     m.steps.extend((routing.admin("balance.toggle", {"balancerStart": 1}, ok()), moved()))
     ranges.move(owners.SHARD, point=0)
-    if phase == "cleanup":
+    if phase == "watched":
+        m.steps.extend((deletion_task("ready"), bounded_wait(), deletion_task("retained"), check_window(SECONDS)))
+    if draining:
         m.steps.extend(cleanup(db + "." + m.collection))
+    if phase == "watched":
+        m.steps.extend((deletion_task("absent"), check_window(240)))
     verify(m, ranges, indexed)
     data(m, {"update": m.collection, "updates": [{"q": {"_id": 0}, "u": {"$inc": {"rank": 9}}}]})
     if phase == "restart":
@@ -138,7 +182,7 @@ def program(phase, *, indexed=False):
                     owners.primary_row(db, owners.SHARD)))
     data(m, {"insert": m.collection, "documents": [partitions.row(11)]})
     verify(m, ranges, indexed)
-    if phase in ("complete", "cleanup"):
+    if phase == "complete" or draining:
         completion = queued_completion() if phase == "complete" else dedicated.completion()
         m.steps.extend((completion, dedicated.listing("only"), dedicated.catalog(),
                         owners.primary_row(db, owners.SHARD)))
@@ -147,7 +191,8 @@ def program(phase, *, indexed=False):
 
 
 def histories():
-    return (program("move"), program("complete"), program("move", indexed=True), program("cleanup"))
+    return (program("move"), program("complete"), program("move", indexed=True), program("cleanup"),
+            program("watched"))
 
 
 def recovery():

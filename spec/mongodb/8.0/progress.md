@@ -11777,6 +11777,21 @@ separate controls. The region control changes the key and endpoint.
 The source cases retain their prerequisites. No real credentials,
 external KMS, query analysis service or Mako validation.
 
+**Observe donor range deletion through a command deadline**
+(`0f8062ba235ddc1a`, 12,998 histories, 4,458 rules, 2,188 documents).
+Keep the schedule that changes the delay immediately after ownership
+moves. A second schedule reads the deletion record for the bound
+collection. Wait for the pending flag to disappear, then require
+a server deadline error, the identical migration UUID and four
+remaining orphans. Check the donor clock on both sides of the
+original delay and require the task to disappear before the longer
+delay elapses. No change to the socket timeout or the earlier verdicts.
+
+All 3,115 offline tests passed. MongoDB 8.0.38 matched all 77 steps
+in the selected two-shard setup and `dedicated_auto_watched`. The
+59-step application history reached final conversion and verified
+data on the recipient. No Mako validation.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
