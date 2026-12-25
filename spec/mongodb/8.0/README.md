@@ -2518,7 +2518,10 @@ decrypted read after range compaction are independent obligations.
 
 Provider contracts keep explicit fields, placeholders, omitted fields
 and empty documents distinct. Configuration examples with no operations
-have zero assertion sites. Nothing reads the environment for credentials.
+have zero assertion sites. [Separate constructor histories](interface.md#provider-configuration-without-key-operations)
+require successful creation and destruction for all three provider
+shapes and check three omitted prerequisites. Nothing reads the
+environment for credentials.
 The C driver and the driver specification require masterKey for KMIP.
 Two published create examples omit it. The projection records the C
 path that still constructs a document containing the provider, while

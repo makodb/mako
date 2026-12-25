@@ -14,7 +14,7 @@ class ProviderConditions(unittest.TestCase):
         self.assertEqual(sum(len(list(conditional.operation_sites(item))) for item in rows), 33)
         literal, mixed, marked = [item for item in rows if not item["operations"]]
         self.assertEqual([len(t["credentialSlots"]) for t in (literal, mixed, marked)], [0, 4, 9])
-        self.assertFalse(any("explicitHistory" in item for item in (literal, mixed, marked)))
+        self.assertTrue(all(item["explicitCheck"] == "configuration" for item in (literal, mixed, marked)))
 
     def test_preserve_empty_literal_missing_and_named(self):
         fields = {"azure": {}, "aws:name1": {"accessKeyId": kms.PLACEHOLDER},

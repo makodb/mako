@@ -11459,6 +11459,16 @@ insert. The input labeled null was stored as Boolean true. The
 four validator failures returned code 121 in the reply and C error.
 All original client errors and provider requirements remain gated.
 
+**C driver provider construction**
+(`c48e1d13291cd673`, 12,217 histories, 4,367 rules, 2,170 documents).
+Both exports agreed and 3,009 tests passed. MongoDB selections passed
+6,420/6,420 steps in 432 queryable histories and 714/714 in 84 key
+vault histories. Three provider configurations passed local client
+construction and all three missing prerequisites failed locally.
+Neither monitoring nor the refusing connection callback saw traffic.
+These checks cover construction only. Key operations and provider
+access remain gated.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

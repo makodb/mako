@@ -119,6 +119,9 @@ def cases(inputs, root=None):
                     "credentialSlots": bindings(provider_fields(file)), **test}
             if "initialData" in head:
                 case["initialData"] = head["initialData"]
+            if config:
+                mode = {LITERAL: "literal", MIXED: "mixed", TEMPLATE: "marked"}[file]
+                case.update(explicitHistory="qe-kms-constructor-" + mode, explicitCheck="configuration")
             if file == INVALID and i == 1:
                 case.update(explicitHistory="vault-invalid-local-master-0", explicitCheck="masterKey")
             yield case

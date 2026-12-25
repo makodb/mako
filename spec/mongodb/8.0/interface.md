@@ -10812,6 +10812,26 @@ Apply the valid request, check the new grants, drop the role and require
 absence. The C simple command exercises a separate set of role names
 with the same comparisons. No role is assigned to an account.
 
+#### Provider configuration without key operations
+
+The three C driver configuration cases have no operations or assertion
+sites. Check creation of the explicit client separately. Use the
+literal public test fields, four substitutions in a mixed document,
+and nine substitutions in an all-placeholder document. The
+[constructor model](mongo80/kms_configuration.py) supplies fixed test
+labels and the public example's base64 fields. No environment variable
+or external service supplies values.
+
+Install a callback which always refuses a transport request. Require
+zero calls to it and zero database commands. After setting the
+provider document the adapter allows only client construction and
+destruction of the two handles. Check the options can be destroyed
+before the client. Omit each of the key vault client, namespace and
+providers document separately. Require a null constructor result,
+the client invalid encryption argument code, the applicable message
+and destruction of the options alone. These observations establish
+no key service or credential behavior.
+
 #### Local schemas and stored BSON
 
 For a schema supplied only to the automatic client, start with an

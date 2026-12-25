@@ -1,5 +1,6 @@
 /* Private ClientEncryption histories, one program per process.
- * KMS is local except for a loopback fixture whose callback always refuses. */
+ * Key operations use local providers or an always-refused loopback fixture.
+ * Nonlocal sample documents can only be constructed and destroyed. */
 #include "driver.h"
 #include <stdlib.h>
 #include <string.h>
@@ -22,7 +23,7 @@ static mongoc_client_t *borrowed[2];
 static struct {
     mongoc_kms_connect_callback_t *handle;
     enum { DETAIL, DEFAULT_MESSAGE, NO_ERROR } mode;
-    bool installed, configured;
+    bool installed, configured, constructor_only;
     uint32_t count;
     bson_t *calls;
 } connection;
@@ -85,6 +86,32 @@ static void declined_kmip(const bson_t *req) {
     else mongoc_client_encryption_opts_set_kms_providers(options, &providers);
     connection.configured = true;
     bson_destroy(&kmip);
+    bson_destroy(&providers);
+}
+
+/* The registered constructor programs supply only fixed string fields.
+ * Require a refusing callback even though no operation is permitted. */
+static void constructor_providers(const bson_t *req) {
+    if (!options || automatic || encryption || !connection.installed || connection.configured ||
+        connection.handle || !connection.calls) exit(2);
+    bson_t providers;
+    subdoc(req, "providers", &providers);
+    unsigned count = bson_count_keys(&providers);
+    if (count != 3 && count != 5) exit(2);
+    const char *names[] = {"aws", "azure", "gcp", "kmip", "local"};
+    const unsigned sizes[] = {2, 3, 2, 1, 1};
+    for (unsigned i = 0; i < count; i++) {
+        bson_t doc;
+        bson_iter_t field;
+        subdoc(&providers, names[i], &doc);
+        if (bson_count_keys(&doc) != sizes[i] || !bson_iter_init(&field, &doc)) exit(2);
+        while (bson_iter_next(&field)) {
+            if (!BSON_ITER_HOLDS_UTF8(&field) || !*bson_iter_utf8(&field, NULL)) exit(2);
+        }
+        bson_destroy(&doc);
+    }
+    mongoc_client_encryption_opts_set_kms_providers(options, &providers);
+    connection.configured = connection.constructor_only = true;
     bson_destroy(&providers);
 }
 
@@ -539,6 +566,12 @@ static bool create_encrypted(mongoc_client_t *client, const bson_t *req, bson_t 
 }
 
 void invoke_vault(mongoc_client_t *client, mongoc_client_t *vault, void *monitor, const bson_t *req, bson_t *out) {
+    if (connection.constructor_only) {
+        const char *action = text(req, "api");
+        if (strcmp(action, "mongoc_client_encryption_new") &&
+            strcmp(action, "mongoc_client_encryption_opts_destroy") &&
+            strcmp(action, "mongoc_client_encryption_destroy")) exit(2);
+    }
     if (bson_has_field(req, "connectOption")) {
         connect_option(req, out);
         return;
@@ -576,7 +609,8 @@ void invoke_vault(mongoc_client_t *client, mongoc_client_t *vault, void *monitor
         } else if (!strcmp(method, "opts_set_keyvault_namespace")) {
             mongoc_client_encryption_opts_set_keyvault_namespace(options, text(req, "database"), text(req, "collection"));
         } else if (!strcmp(method, "opts_set_kms_providers")) {
-            providers_option(req);
+            if (bson_has_field(req, "constructorOnly")) constructor_providers(req);
+            else providers_option(req);
         } else if (!strcmp(method, "opts_set_kms_credential_provider_callback")) {
             install_provider(req);
         } else if (!strcmp(method, "opts_set_tls_opts")) {
@@ -588,6 +622,11 @@ void invoke_vault(mongoc_client_t *client, mongoc_client_t *vault, void *monitor
         } else if (!strcmp(method, "new")) {
             encryption = mongoc_client_encryption_new(options, &error);
             ok = encryption != NULL;
+            if (!ok && bson_has_field(req, "observeConstructorError")) {
+                BSON_APPEND_BOOL(out, "invalidEncryptionArgument", error.domain == MONGOC_ERROR_CLIENT &&
+                                 error.code == MONGOC_ERROR_CLIENT_INVALID_ENCRYPTION_ARG);
+                BSON_APPEND_UTF8(out, "message", error.message);
+            }
         } else {
             exit(2);
         }
