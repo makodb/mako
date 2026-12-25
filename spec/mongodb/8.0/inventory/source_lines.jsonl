@@ -106,6 +106,7 @@
 {"source": "drivers/polling-srv-records-for-mongos-discovery/polling-srv-records-for-mongos-discovery.rst", "lines": 4}
 {"source": "drivers/polling-srv-records-for-mongos-discovery/tests/README.md", "lines": 252}
 {"source": "drivers/public-suffix-list/public-suffix-list.md", "lines": 197}
+{"source": "drivers/public-suffix-list/public_suffix_list.dat", "lines": 10334}
 {"source": "drivers/public-suffix-list/tests/README.md", "lines": 57}
 {"source": "drivers/read-write-concern/read-write-concern.md", "lines": 582}
 {"source": "drivers/read-write-concern/read-write-concern.rst", "lines": 4}

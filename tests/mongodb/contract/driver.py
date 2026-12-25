@@ -342,7 +342,7 @@ def invoke_parser(binary, plan):
     from contract_export import canonical, term
     from mongo80 import uri_release
     suites = (contract.uri_parser.SUITE, uri_release.SUITE, contract.uri_controls.SUITE,
-              contract.uri_settings.SUITE, contract.uri_typed.SUITE)
+              contract.uri_settings.SUITE, contract.uri_typed.SUITE, contract.public_suffix.SUITE)
     allowed = next((p for suite in suites for p in contract.local_cases()[suite] if p.name == plan.name), None)
     if plan != allowed or canonical(term(plan)) != canonical(term(allowed)):
         raise ValueError("unregistered local URI program")

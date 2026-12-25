@@ -13275,6 +13275,14 @@ suffixes, reserved single labels and copying before resolution.
 All 3,454 offline tests, 173 local calls and 145 MongoDB command
 logging steps passed. No Mako run.
 
+**Optional public suffix algorithm**
+(`74da4e7b44b6431b`, 19,109 histories, 4,840 rules, 2,328 documents).
+Evaluate 13 published suffix examples against the 10,334-rule
+list, including exceptions and internationalized names. Check
+the separate C label-count behavior on the same inputs. All
+3,457 offline tests, 33 local calls and 145 MongoDB command
+logging steps passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -6046,6 +6046,25 @@ also explicitly omits the optional public suffix lookup. Host
 acceptance alone cannot establish the actual seed list, an attempted
 connection or the absence of one.
 
+### Public suffix lookup
+
+The [six direct examples](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/public-suffix-list/tests/README.md#prose-tests)
+exercise an optional driver feature. During source verification,
+the [model](mongo80/public_suffix.py) reads all 10,334 entries of
+the [pinned list](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/public-suffix-list/public_suffix_list.dat).
+It checks each of the 13 published answers before emitting the
+[example inventory](inventory/suffix_examples.jsonl). Each record
+keeps the winning rule, its line number (null for the default
+wildcard), and the canonical suffix. The scope is whole labels
+and Punycode on well-formed inputs. Empty labels are rejected.
+
+Run `driver-model --offline --suite dns-psl` for the distinct
+[C release behavior](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/test-mongoc-uri.c#L2845-L2848).
+For the same 13 suffix options the driver accepts the ten
+multi-label values, including public ones, and rejects the three
+non-reserved single labels. Only URI construction and inspection
+run here. These calls give no credit for list lookup in the C driver.
+
 ### DNS TXT defaults and diagnostics
 
 Use `driver-model --offline --suite dns-txt` for the

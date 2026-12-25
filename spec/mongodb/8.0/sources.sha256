@@ -106,6 +106,7 @@ dffe430ef2b6e97373e61ad07751e9e2e020c68a5b714ff35b1527f81c39a221  drivers/pollin
 16e7cd4d06b44c1795260e519392ae1c145db21434ad864901f62d7c36b69a2f  drivers/polling-srv-records-for-mongos-discovery/polling-srv-records-for-mongos-discovery.rst
 5ccb4184759085815e4a8fd9a5853a10d0a4a944ce6a41182fba238e598c6292  drivers/polling-srv-records-for-mongos-discovery/tests/README.md
 985ad3f6f6906a3f33132c9870e61fccb91a82f9ac15dcd8bfc9133901dd955c  drivers/public-suffix-list/public-suffix-list.md
+7440da268c29df4e907839dcf8772c82d64ef896d46d96881fff04aa6ea13e5c  drivers/public-suffix-list/public_suffix_list.dat
 67566564ddf74812e00dd30fcf124ec67a9356eaf4751f4dcc0f61e988983524  drivers/public-suffix-list/tests/README.md
 e9478c2f5c40ae4ca0f7b69226223a96927ba2fbddbd55b713514ba9986a047b  drivers/read-write-concern/read-write-concern.md
 739f55071f1668aec124eb7619fc83ab408c1855dcd37b94bd66c552e72ec8e8  drivers/read-write-concern/read-write-concern.rst
