@@ -3046,6 +3046,7 @@
 {"source": "libmongoc/src/libmongoc/tests/ssl-test.c", "lines": 320}
 {"source": "libmongoc/src/libmongoc/tests/test-libmongoc.c", "lines": 2843}
 {"source": "libmongoc/src/libmongoc/tests/test-mongoc-bulk.c", "lines": 5055}
+{"source": "libmongoc/src/libmongoc/tests/test-mongoc-change-stream.c", "lines": 2549}
 {"source": "libmongoc/src/libmongoc/tests/test-mongoc-client-pool.c", "lines": 738}
 {"source": "libmongoc/src/libmongoc/tests/test-mongoc-client-session.c", "lines": 3133}
 {"source": "libmongoc/src/libmongoc/tests/test-mongoc-client-side-encryption.c", "lines": 9103}

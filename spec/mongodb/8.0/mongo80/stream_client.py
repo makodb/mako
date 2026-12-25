@@ -55,7 +55,7 @@ class WatchClient(Client):
         self.db = "admin" if scope == "client" else "contract"
         self.ns = self.db + "." + self.collection if scope == "collection" else Ref("watchNamespace")
         self.source = self.collection if scope == "collection" else CollectionOf(self.ns, self.db)
-        require(type(batch_size) is int and batch_size in (0, 1), "zero or one initial batch")
+        require(type(batch_size) is int and batch_size in (0, 1, 3, 5), "registered initial batch size")
         self.batch_size = batch_size
         stage = images.stage(lookup)
         self.images = images

@@ -220,7 +220,7 @@ from mongo80 import causal, causal_client, causal_programs, snapshot, snapshot_c
 from mongo80 import snapshot_errors, snapshot_programs
 from mongo80 import stream_catalog, stream_client, streams, watch_failures, watch_programs, watch_scope
 from mongo80 import cross_rename, routed_restart, stream_restart, stream_sharding
-from mongo80 import watch_catalog, watch_changes, watch_resume
+from mongo80 import stream_positions, watch_catalog, watch_changes, watch_resume
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import concerns, replica, retry, retry_client, session_access, session_client, sessions
 from mongo80 import session_store
@@ -589,7 +589,7 @@ def driver_events(plan, step, seen, drops):
     events = step.expect.fields["events"]
     clock = "client.clock_reply" in step.rules
     resume = "client.stream_resume" in step.rules
-    stream = resume or bool({"client.stream_watch", "client.database_watch", "client.cluster_watch",
+    stream = resume or bool({stream_positions.PAGE, "client.stream_watch", "client.database_watch", "client.cluster_watch",
                              "client.stream_event", "client.stream_empty"}.intersection(step.rules))
     routed_watch = plan.profile == replica.ROUTER and watch_catalog.SHARD in step.rules
     cursor = "client.series_cursor" in step.rules
@@ -1184,6 +1184,10 @@ def validate(plans, rules, layer="wire"):
                                    for p in namespace_errors.selected(layer == "client", routed)}
             if not same_pattern(plan, namespace_cases.get(plan.name)):
                 raise ValueError(f"invalid namespace rejection in {plan.name}")
+        if layer == "client" and (plan.name.startswith(stream_positions.PREFIX) or any(
+                set(stream_positions.RULES).intersection(s.rules) for s in plan.steps)
+                ) and not stream_positions.registered(plan):
+            raise ValueError(f"invalid change stream batch in {plan.name}")
         if layer == "client" and (plan.name.startswith(name_calls.PREFIX) or any(
                 "inspectNamespace" in s.request or set(name_calls.RULES).intersection(s.rules)
                 for s in plan.steps)) and not name_calls.registered(plan):
@@ -3406,6 +3410,8 @@ def _suites():
     causal_examples = causal_cases()
     clients.extend(causal_examples)
     event_clients = list(stable_client.ordinary([*stream_client.histories(), *stream_image_client.histories()]))
+    position_clients = list(stream_positions.histories())
+    event_clients.extend(position_clients)
     split_clients = list(stable_client.ordinary(stream_split.clients()))
     event_clients.extend(split_clients)
     published_streams = watch_cases()
@@ -3905,6 +3911,7 @@ def _suites():
             "causal": causal_wire + causal_clients + causal_examples,
             "causal-programs": causal_examples,
             "streams": events + event_clients,
+            "stream-positions": [rs[0], *position_clients],
             "stream-restart": restarts,
             "cross-rename": cross_db,
             "watch-programs": published_streams,

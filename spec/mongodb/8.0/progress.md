@@ -12668,6 +12668,14 @@ Use the local test provider and verify the absence of application
 commands. All 3,308 offline tests, 55 vault name, 1,905 key vault
 and 34 namespace steps passed. No Mako run.
 
+**Cached positions across a change-stream batch**
+(`28347f464d0e9f36`, 16,463 histories, 4,670 rules, 2,209 documents).
+Observe the empty opening batch and one continuation, then
+check the event identifier after each buffered read and the
+server's post-batch token at the end. Include a later filtered
+write. All 3,310 offline tests, 36 position steps and 1,768
+stream steps passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

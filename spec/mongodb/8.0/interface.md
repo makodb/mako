@@ -3713,6 +3713,18 @@ write in an explicit session fails before an application command is sent.
 
 ## Change streams
 
+The [C position checks](mongo80/stream_positions.py) test
+[prose cases 1, 7, 11 and 13](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/change-streams/tests/README.md#L163-L211)
+on a private replica set. Open an empty stream and queue three
+matching inserts. In the second case add a fourth insert excluded
+by the pipeline. Fetch three events with one `getMore` and compare
+the cached position after every call to `next`. The first two
+positions must equal the corresponding event identifiers. The last
+must equal the post-batch token obtained from the succeeded event.
+The final two documents come from the buffer with no additional
+command. Verify the cursor close and all writes, including the
+filtered row. Use `--suite stream-positions` for these checks.
+
 The [change log](mongo80/streams.py) on one voting member records each
 committed data change. It excludes rejected inserts and unmatched deletes.
 Open a collection stream with [the first pipeline stage](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/changeStream/)
