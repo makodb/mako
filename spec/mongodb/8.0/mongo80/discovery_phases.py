@@ -97,6 +97,9 @@ def category(row, phase):
         return "error_hello"
     if group == "rs":
         servers = phase["outcome"]["servers"]
+        if any(not doc and servers[address].get("topologyVersion", False) is None
+               for address, doc in phase.get("responses", [])):
+            return "disconnect"
         if any("error" in s for s in servers.values()):
             return "stale_primary"
         if any(k in phase["outcome"] for k in ("maxSetVersion", "maxElectionId")):

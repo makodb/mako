@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `2f140fc421a9de1c`. Regenerate with `coverage --matrix`.
+Snapshot `79baf0c4649c391e`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -111,7 +111,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Sampled-que
 | secure-router | 4 | 0 | 10 | 0 | 0 | 0 | 130 | 0 | 0 | 126 | 0 | 0 |
 | session-store | 16 | 1 | 122 | 0 | 0 | 0 | 36 | 0 | 0 | 16 | 0 | 0 |
 | shard-candidate | 10 | 0 | 160 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| standalone | 11187 | 29 | 35507 | 0 | 6 | 1 | 37646 | 0 | 7164 | 29130 | 1 | 114 |
+| standalone | 11190 | 29 | 35507 | 0 | 6 | 1 | 37679 | 0 | 7164 | 29141 | 1 | 114 |
 | tls-files | 6 | 0 | 39 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | two-routers | 79 | 0 | 90 | 0 | 0 | 0 | 1401 | 0 | 86 | 551 | 0 | 0 |
 | two-shard-routers | 9 | 0 | 105 | 0 | 0 | 0 | 228 | 0 | 0 | 102 | 0 | 0 |
@@ -419,7 +419,7 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 | `compact` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 18 | 0 | 0 | 0 | 0 | 0 | 11 | 12 | 16 | 4/4 |
 | `compactStructuredEncryptionData` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 23 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 12 | 12 | 14 | 1/1 |
 | `convertToCapped` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 10 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 21 | 0 | 0 | 0 | 0 | 0 | 22 | 16 | 17 | 3/3 |
-| `create` | partial | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 654 | 4 | 252 | 0 | 4 | 16 | 0 | 0 | 0 | 0 | 0 | 630 | 0 | 0 | 4 | 43 | 6 | 1312 | 303 | 1902 | 22/22 |
+| `create` | partial | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 654 | 4 | 252 | 0 | 4 | 16 | 0 | 0 | 0 | 0 | 0 | 630 | 0 | 0 | 4 | 43 | 6 | 1312 | 303 | 1905 | 22/22 |
 | `createIndexes` | partial | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 249 | 0 | 117 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 656 | 0 | 0 | 4 | 131 | 11 | 1057 | 114 | 791 | 24/24 |
 | `currentOp` | partial, [deprecated 6.2](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/currentOp.txt#L21) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 55 | 0 | 0 | 0 | 14 | 0 | 63 | 6 | 17 | 4/4 |
 | `drop` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 26 | 0 | 16 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 35 | 0 | 0 | 0 | 16 | 0 | 81 | 12 | 138 | 2/2 |
@@ -531,9 +531,9 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 35 | 0 | 30 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 231 | 0 | 0 | 0 | 0 | 0 | 217 | 81 | 272 | 21/21 |
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 51 | 0 | 175 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 370 | 0 | 0 | 0 | 21 | 6 | 447 | 173 | 515 | 10/10 |
-| `find` | partial | 0 | 54 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 4 | 5 | 8 | 0 | 11 | 1 | 0 | 37 | 1692 | 5 | 1544 | 17 | 2 | 11 | 0 | 0 | 0 | 6 | 0 | 11215 | 0 | 14 | 13 | 5680 | 331 | 19541 | 1237 | 13254 | 22/22 |
+| `find` | partial | 0 | 54 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 4 | 5 | 8 | 0 | 11 | 1 | 0 | 37 | 1692 | 5 | 1544 | 17 | 2 | 11 | 0 | 0 | 0 | 6 | 0 | 11215 | 0 | 14 | 13 | 5680 | 331 | 19541 | 1237 | 13257 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 48 | 0 | 262 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 807 | 0 | 0 | 0 | 19 | 5 | 920 | 221 | 907 | 15/15 |
-| `insert` | partial | 0 | 8 | 0 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 3 | 1 | 0 | 37 | 1341 | 2 | 671 | 10 | 2 | 16 | 0 | 0 | 0 | 1 | 0 | 5873 | 0 | 8 | 24 | 616 | 158 | 8500 | 369 | 7494 | 6/6 |
+| `insert` | partial | 0 | 8 | 0 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 3 | 1 | 0 | 37 | 1341 | 2 | 671 | 10 | 2 | 16 | 0 | 0 | 0 | 1 | 0 | 5873 | 0 | 8 | 24 | 616 | 158 | 8500 | 369 | 7499 | 6/6 |
 | `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 85 | 0 | 181 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 2015 | 0 | 4 | 0 | 506 | 6 | 2614 | 183 | 2260 | 16/16 |
 
 ### Replication Commands
@@ -774,7 +774,7 @@ The [router fault suite](README.md#router-faults) targets 71 transactions on two
 
 The [discovery fault suite](README.md#discovery-faults) runs 28 pool programs with a separate control client. Each checks installation, entry counts and cleanup.
 
-The [pool fault suite](README.md#pool-faults) observes 17 pool programs under installed server faults. Its public callbacks come from the Python observer.
+The [pool fault suite](README.md#pool-faults) observes 18 pool programs under installed server faults. Its public callbacks come from the Python observer.
 
 The [driver helper suite](README.md#driver-helpers) adds 344 public API programs. The C driver retains its own verdict and capability limits.
 
@@ -879,7 +879,7 @@ Local C programs select 133 additional libmongoc entry points and 35 libbson fun
 | dns-srv | 34 | 173 | 5 |
 | dns-txt | 15 | 50 | 6 |
 | driver-runtime | 1 | 13 | 7 |
-| library | 971 | 4252 | 83 |
+| library | 972 | 4255 | 83 |
 | log-settings | 9 | 208 | 12 |
 | socket-calls | 10 | 250 | 27 |
 | tls-streams | 8 | 286 | 24 |

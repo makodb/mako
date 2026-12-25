@@ -156,7 +156,7 @@ TOPICS = (
     ("Range cleanup on the original shard", "dedicated.orphans"),
     ("Conflicting TLS option values", "client.uri_alias_conflict"),
     ("Lock request metadata at a router", "locks.parity"),
-    ("Server version after a network failure", "client.sdam_network"),
+    ("Server version after a network failure", "client.sdam_network client.sdam_disconnect"),
     ("Stale primary diagnostics", "client.sdam_stale_primary"),
     ("Server availability and wire compatibility", "client.sdam_write client.sdam_read client.sdam_read_tagged"),
     ("Lookup participant counters", "enlist.counters"),

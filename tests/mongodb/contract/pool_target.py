@@ -476,6 +476,8 @@ def recovery_observer(port, setup, log, req):
             if req["finalSnapshot"]:
                 with log.changed:
                     result["finalCount"] = len(log.events(extra.CLEAR))
+                    if req.get("observeUnknownCount"):
+                        result["finalUnknown"] = log.changes.count("Unknown")
         finally:
             if "install" in controller.results:
                 controller.enable(False)
@@ -514,7 +516,7 @@ def observe(port, plan):
                    "socketTimeoutMS": 12000, **req["options"]}
         with MongoClient("127.0.0.1", port, directConnection=True, connect=False,
                          serverSelectionTimeoutMS=5000) as setup:
-            if step.rules[0] in pool_recovery.RULES:
+            if step.rules[0] in (*pool_recovery.RULES, pool_recovery.LEGACY):
                 return recovery_observer(port, setup, log, req)
             if "initial" in req or "filter" in req:
                 collection = setup[model.DATABASE].create_collection(req["collection"])

@@ -49,4 +49,4 @@ def published():
 
 
 def histories():
-    return published() + pool_recovery.installed() + pool_logs.installed()
+    return published() + pool_recovery.installed() + pool_logs.installed() + [pool_recovery.integration_timeout()]

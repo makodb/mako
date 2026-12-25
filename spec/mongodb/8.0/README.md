@@ -741,6 +741,8 @@ Use `driver-model --offline --suite library` for the
 The same driver suite includes the [SDAM phase checks](interface.md#discovery-and-monitoring-phases).
 It also checks [known, readable and writable servers](interface.md#known-readable-and-writable-servers).
 Use `run mongodb --offline --suite topology-snapshots` for live pool snapshots.
+For the [earlier integration cases](interface.md#earlier-integration-cases)
+use `run mongodb --offline --suite monitor-recovery --also-suite pool-faults`.
 Use `run mongodb --offline --suite selection-samples` for PyMongo's
 in-memory distributions, original fractional samples and a live
 nearest read. The existing `router-selection` suite measures live load.

@@ -135,13 +135,12 @@ def release_states(rows):
                                 "unknown primary error")
                         value = "member's setVersion or electionId is stale"
                     yield alternative(plan, "client.sdam_diagnostic_261", address, "error", value)
-            for error in phase.get("applicationErrors", []):
-                if error["type"] != "network":
-                    continue
-                address = error["address"]
+            lost = [e["address"] for e in phase.get("applicationErrors", []) if e["type"] == "network"]
+            lost.extend(address for address, hello in phase.get("responses", []) if not hello)
+            for address in lost:
                 if servers[address].get("topologyVersion", False) is None:
                     # A null hello takes the invalidation path before the token reset.
-                    previous, _ = plan.steps[1].request["discoveryFixture"]["phases"]
+                    previous, _ = plan.steps[1].request["discoveryFixture"]["phases"][-2:]
                     hello, = [p["hello"] for p in previous["replies"] if p["from"] == address]
                     yield alternative(plan, "client.sdam_version_261", address, "topologyVersion",
                                       hello["topologyVersion"])

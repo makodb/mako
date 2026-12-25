@@ -45,7 +45,8 @@ class PoolObserverTests(unittest.TestCase):
 
     def test_installed_controls_use_a_private_process_for_each_published_case(self):
         plans = contract.compile_plans(pool_faults.SUITE)
-        self.assertEqual(len(plans), 17)
+        self.assertEqual(len(plans), 18)
+        greetings = [*pool_recovery.installed(), pool_recovery.integration_timeout()]
         groups = list(run.deployments(run.selected(pool_faults.SUITE, None)))
         self.assertEqual(len(groups), len(plans))
         self.assertCountEqual([g[-1].name for _, g in groups], [p.name for p in plans])
@@ -65,7 +66,7 @@ class PoolObserverTests(unittest.TestCase):
             expected = plan.steps[0].expect
             env = {}
             check(expected["install"], {"ok": 1, "count": 7}, env)
-            increment = req["install"]["mode"].get("times", 1) if plan in pool_recovery.installed() else 1
+            increment = req["install"]["mode"].get("times", 1) if plan in greetings else 1
             check(expected["off"], {"ok": 1, "count": 7 + increment}, env)
             for bad in (7, 6, 8.0):
                 with self.assertRaises(Violation):

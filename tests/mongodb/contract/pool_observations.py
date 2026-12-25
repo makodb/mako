@@ -17,7 +17,7 @@ class CounterMismatch(Violation):
 
 
 def eligible(step):
-    return type(step) is pool_events.Check and step.rules == (pool_recovery.CHECK,)
+    return type(step) is pool_events.Check and step.rules in ((pool_recovery.CHECK,), (pool_recovery.LEGACY,))
 
 
 def observe(plan, value, env):
@@ -25,7 +25,9 @@ def observe(plan, value, env):
     if not eligible(step):
         check(step.expect, value, env, "pool")
         return None
-    if not same_pattern(plan, pool_recovery.compile_program(plan.suite.split("/")[-1], plan.index)):
+    model = (pool_recovery.integration_timeout() if step.rules == (pool_recovery.LEGACY,)
+             else pool_recovery.compile_program(plan.suite.split("/")[-1], plan.index))
+    if not same_pattern(plan, model):
         raise ValueError("unrecognized monitor recovery schedule")
 
     # Validate everything but the final cumulative value in isolation.
@@ -34,7 +36,7 @@ def observe(plan, value, env):
     envelope = replace(off, fields={**off.fields, "count": Kind.NONNEGATIVE})
     check({**step.expect, "off": envelope}, value, dict(env), "pool")
     counts = {"history": plan.name, "start": int(value["install"]["count"]), "end": int(value["off"]["count"])}
-    for name in ("waitCount", "finalCount"):
+    for name in ("waitCount", "finalCount", "finalUnknown"):
         if name in step.expect:
             counts[name] = int(value[name])
     try:
@@ -46,7 +48,7 @@ def observe(plan, value, env):
 
 def validate(step, name, counts, *, mismatch):
     """Recheck all reported counts against the frozen operation and failure class."""
-    fields = {"waitCount", "finalCount"}.intersection(step.expect)
+    fields = {"waitCount", "finalCount", "finalUnknown"}.intersection(step.expect)
     if (not eligible(step) or type(counts) is not dict or set(counts) != {"history", "start", "end", *fields}
             or counts["history"] != name or any(type(counts[k]) is not int or not 0 <= counts[k] < 2**63
                                                 for k in ("start", "end", *fields))):

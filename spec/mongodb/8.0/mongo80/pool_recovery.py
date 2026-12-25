@@ -1,5 +1,7 @@
 """Supplement SDAM recovery schedules with public, client-scoped pool clear counts."""
 
+from dataclasses import replace
+
 from . import monitor_recovery as monitor, server_faults, server_recovery
 from .pool_events import Check, Program
 from .terms import Bind, ElapsedMillis, Kind, Metric, OneOf, Ref, ok, require
@@ -7,6 +9,7 @@ from .terms import Bind, ElapsedMillis, Kind, Metric, OneOf, Ref, ok, require
 
 STREAM = "client.pool_stream"
 CHECK = "client.fault_pool_monitor"
+LEGACY = "client.fault_pool_integration"
 PAIR = "client.fault_pool_pair"
 WRITE = "client.fault_pool_write"
 RULES = (STREAM, CHECK, PAIR, WRITE)
@@ -75,6 +78,21 @@ def compile_program(suite, index):
             expect["workers"] = [call["document"]["_id"] for call in calls]
     step = Check(primary.intercept or "insert", req, (rule,), expect)
     return Program(f"pool-recovery-{suite}-{index}", (step,), profile, monitor.ROOT + suite, index)
+
+
+def integration_timeout():
+    """The earlier test asserts one final pool clear after two interrupted greetings."""
+    primary = monitor.integration(monitor.TIMEOUT, 1)
+    source = compile_program(monitor.TIMEOUT, 1)
+    step, = source.steps
+    install = server_recovery.setting(primary)
+    request = {**step.request, "install": install, "finalSnapshot": True,
+               "observeUnknownCount": True, "collection": "integration-hello-timeout"}
+    base = Ref("poolEntries", Kind.NONNEGATIVE)
+    expect = {**step.expect, "off": ok(count=Metric(base, primary.times)), "finalCount": 1, "finalUnknown": 1}
+    check = replace(step, request=request, expect=expect, rules=(LEGACY,))
+    return replace(source, name="pool-integration-hello-timeout-1", steps=(check,),
+                   suite="server_discovery_and_monitoring/integration/hello-timeout")
 
 
 def streaming():

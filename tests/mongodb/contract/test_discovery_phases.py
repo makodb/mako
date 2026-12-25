@@ -24,7 +24,7 @@ class DiscoveryPhases(unittest.TestCase):
         self.assertEqual(sum(r["cases"] for r in self.rows if r["group"] == "unified"), 54)
         self.assertEqual(sum(r["cases"] for r in self.rows if r["group"] == "integration"), 14)
         self.assertEqual(len(self.plans), 442)
-        self.assertEqual(len({p.steps[1].rules[0] for p in self.plans.values()}), 12)
+        self.assertEqual(len({p.steps[1].rules[0] for p in self.plans.values()}), 13)
         for spec in (r for r in active if not r["equal"] and r["version"] == "spec"):
             release, = [r for r in active if r["version"] == "release" and r["source"] == spec["source"]]
             self.assertEqual(discovery_cases.comparable(spec)["phases"],

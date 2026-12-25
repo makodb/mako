@@ -13623,6 +13623,20 @@ empty hello as a network failure exposed another retained token in
 a sixth monitor phase. One cleanup call remained unchecked. All three
 reports replayed. No Mako run.
 
+**Earlier monitor integration cases**
+(`79baf0c4649c391e`, 20,831 histories, 5,083 rules, 2,754 documents).
+Both manifests agreed. All 3,629 offline checks passed. The
+[14 earlier cases](interface.md#earlier-integration-cases) include
+three shorter schedules. In two MongoDB runs the C observer passed
+249 of 252 monitor calls. It counted two Unknown events for the
+shorter timeout where the published test asks for one. Two later
+calls lack verdicts. PyMongo met both exact counts twice. All pool
+checks except an existing network fault counter passed on the first
+run (195/196). All 196 passed on repeat. Private C passed 836 of
+972 library programs. The additional network token comparison passed.
+All 4,255 calls received verdicts, with 136 differences. All five
+reports replayed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -6185,7 +6185,7 @@ the specifications and [C release](https://github.com/mongodb/mongo-c-driver/tre
 | 3 additional C files | Learning a replica set name, including from a secondary |
 | 8 C files for pre-4.2 errors | [Skipped by the release](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/tests/test-mongoc-sdam.c#L159-L170) |
 | 36 upstream unified files | 54 tests in the separate unified inventory. One edition changes the schema and disallows a direct shard connection |
-| 10 older C integration files | 14 cases inventoried separately from the phase checks |
+| 10 older C integration files | [14 mapped cases](#earlier-integration-cases) with three distinct fault schedules |
 
 The [phase compiler](mongo80/discovery_phases.py) emits one
 program per active prefix. There are 442 in total. Given a URI
@@ -6227,6 +6227,35 @@ At the end of the selected phase, check one of two outputs.
 
 These inputs check individual driver transitions. They cannot
 establish concurrent monitor ordering or real network deadlines.
+
+#### Earlier integration cases
+
+The [cross-reference](inventory/discovery_integration.jsonl) maps
+each of the [C integration examples](https://github.com/mongodb/mongo-c-driver/tree/2.6.1/src/libmongoc/tests/json/server_discovery_and_monitoring/integration)
+to a unified title, position and history. Compare all client options,
+seed and final documents, 19 command-started events and 91 operations
+after translating the older notation. Count a primary recording and
+its explicit topology assertion separately. Treat creation of a
+thread or a client as setup. The old 4.9 minimum on the two hello
+command and network error files became 4.4.7. Both allow MongoDB
+8.0. The newer cases forbid serverless deployments.
+
+Eleven cases share their operation schedule with a unified case.
+In three cases the old test uses two matching greetings and the
+new test uses four. Keep two independent C driver histories per
+case in `monitor-recovery`. The relay interrupts the initial command
+handshake or, after an acknowledged batch, closes or delays the
+monitor response. Verify the count, the Unknown transition, recovery,
+the final documents and, for an established connection, replacement
+of the application socket.
+
+The older [timeout case](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/tests/json/server_discovery_and_monitoring/integration/hello-timeout.json#L91-L186)
+also requires exactly one Unknown transition and one pool clear after
+the second batch. A separate `pool-faults` program uses a private
+server control and PyMongo callbacks. Record the two greeting hits
+using the change in the server counter. Count the client events
+independently after recovery. A connection change alone cannot
+establish the number of pool clear events.
 
 #### Known, readable and writable servers
 
@@ -6277,13 +6306,14 @@ Two additional C predictions preserve every other published field.
 
 * The [invalidation path](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-server-description.c#L527-L540)
   returns before clearing the last topology token. Check the exact
-  token from the preceding hello in 28 network error phases.
+  token from the preceding hello in 28 application network errors
+  and one monitor disconnect after a change of process identifier.
 * The [release](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-topology-description.c#L1940-L1971)
   uses its own stale tuple message and clears the prior primary's
   error on replacement. Check the precise string, including an
   empty one on replacement, in 15 phases.
 
-For all 135 pairs the observed value on the original call can
+For all 136 pairs the observed value on the original call can
 authorize checking later disposal only when the independently
 registered C predicate matches. Require the exact program and
 all call inputs, a single changed predicate and a suffix consisting

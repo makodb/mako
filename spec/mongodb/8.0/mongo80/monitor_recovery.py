@@ -20,6 +20,8 @@ READ = "client.monitor_readback"
 READY = "client.monitor_ready"
 RECOVER = "client.monitor_later"
 ZERO = "client.monitor_zero"
+INTEGRATION = "client.monitor_integration"
+SHORT = ((COMMAND, 0), (NETWORK, 1), (TIMEOUT, 1))
 DROP = "client.application_disconnect"
 SLOW = "client.application_timeout"
 POOL = "pool-clear-application-error"
@@ -103,10 +105,13 @@ def readback(c):
     return replace(step, rules=(*step.rules, READ))
 
 
-def history(suite, index):
+def history(suite, index, *, integration=False):
     require(type(index) is int and (suite, index) in CASES, "reviewed monitor schedule")
     app, times, action = CASES[suite, index]
-    c = Client("monitor_" + suite.replace("-", "_") + "_" + str(index))
+    require(not integration or (suite, index) in SHORT, "legacy handshake counts")
+    if integration:
+        times = 2
+    c = Client("monitor_" + suite.replace("-", "_") + "_" + str(index) + ("_integration" if integration else ""))
     control = topology_events.control
     calls = [prepare(c), control("new_with_error", READY), control("set_error_api", READY),
              control("set_apm_callbacks", READY, monitorRecovery=True)]
@@ -118,7 +123,7 @@ def history(suite, index):
         outcome = {"greetingFaults": [interrupt(action) for _ in range(times)],
                    "descriptions": Elements(server, minimum=2, some={"type": "Standalone"}),
                    "writeConnections": [Kind.POSITIVE]}
-        calls.append(control("push", INITIAL, outcome, snapshotMonitor=True))
+        calls.append(control("push", INTEGRATION if integration else INITIAL, outcome, snapshotMonitor=True))
     else:
         wait = {"descriptions": Elements(server, minimum=1, some={"type": "Standalone"})}
         calls.extend([control("pop", LIVE, wait, waitFor="topology", count=2),
@@ -130,11 +135,14 @@ def history(suite, index):
     return Recovery("driver-" + c.collection, tuple(calls), application=app, times=times, action=tuple(action.items()))
 
 
-def later(suite, index):
+def later(suite, index, *, integration=False):
     """Interrupt an active monitoring stream after the first acknowledged batch."""
     require(type(index) is int and (suite, index) in LATER, "published monitor check")
     app, timeout, times, action = LATER[suite, index]
-    c = Client("monitor_" + suite.replace("-", "_") + "_" + str(index))
+    require(not integration or (suite, index) in SHORT, "legacy server check counts")
+    if integration:
+        times = 2
+    c = Client("monitor_" + suite.replace("-", "_") + "_" + str(index) + ("_integration" if integration else ""))
     control = topology_events.control
     server = {"type": Kind.NONEMPTY}
     ready = {"descriptions": Elements(server, minimum=1, some={"type": "Standalone"})}
@@ -155,7 +163,9 @@ def later(suite, index):
         fields = {"greetingFaults": [interrupt(action) for _ in range(times)],
                   "writeConnections": [first, Bind("replacement", Kind.POSITIVE, fresh=True)],
                   "unknownCount": 1 if suite == COMMAND else Kind.POSITIVE}
-        rule = RECOVER
+        rule = INTEGRATION if integration else RECOVER
+        if integration and suite == TIMEOUT:
+            fields["unknownCount"] = 1
     calls.extend([write(c, 3), control("push", rule, fields, snapshotMonitor=True),
                   control("destroy", READY), readback(c)])
     return Recovery("driver-" + c.collection, tuple(calls), application=app, times=times, action=tuple(action.items()),
@@ -352,7 +362,13 @@ def queue():
                     heartbeat_ms=10000, intercept="insert", after_insert=True, queued=True)
 
 
+def integration(suite, index):
+    require((suite, index) in SHORT, "distinct integration schedule")
+    return (history if not index else later)(suite, index, integration=True)
+
+
 def histories():
     return ([history(*key) for key in CASES] + [later(*key) for key in LATER]
+            + [integration(*key) for key in SHORT]
             + [application(suite) for suite in APPLICATION] + [checkout(suite) for suite in CHECKOUT]
             + [shutdown(suite) for suite in PAIRS] + [cancel(), queue()])
