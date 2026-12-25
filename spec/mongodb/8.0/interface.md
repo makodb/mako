@@ -5052,6 +5052,15 @@ Require local rejection with no started command in each case.
 Only the copied BSON travels between calls. Never dereference a
 destroyed handle. Check the final data after the two rejections.
 
+Use `--suite session-commands` to exercise the same four argument
+states on the client, database and collection interfaces. Each
+owner has a generic command with a read and a write example, plus
+dedicated read, write and read-write command helpers. Use a filtered
+listCollections, single-row deletes and a pipeline ending in
+`$out`. Verify the listing, deletion counts, source collection and
+both output collections. The generic-command inputs carry the
+int64 option copied from the explicit handle.
+
 ### Session ownership across fork
 
 Run `--suite session-fork` for [tests 12 and 13](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/sessions/tests/README.md#L154-L173).

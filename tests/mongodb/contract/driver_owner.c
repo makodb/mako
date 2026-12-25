@@ -123,7 +123,13 @@ static bool command(const char *api, settings_slot_t *slot, mongoc_client_t *cli
     bool ok;
     subdoc(req, "command", &body);
     subdoc(req, "opts", &opts);
-    if (!strcmp(api, "mongoc_client_read_command_with_opts")) {
+    if (!strcmp(api, "mongoc_client_command_with_opts")) {
+        ok = mongoc_client_command_with_opts(client, text(req, "database"), &body, NULL, &opts, &reply, &error);
+    } else if (!strcmp(api, "mongoc_database_command_with_opts") && slot->database) {
+        ok = mongoc_database_command_with_opts(slot->database, &body, NULL, &opts, &reply, &error);
+    } else if (!strcmp(api, "mongoc_collection_command_with_opts") && slot->collection) {
+        ok = mongoc_collection_command_with_opts(slot->collection, &body, NULL, &opts, &reply, &error);
+    } else if (!strcmp(api, "mongoc_client_read_command_with_opts")) {
         ok = mongoc_client_read_command_with_opts(client, text(req, "database"), &body, NULL,
             &opts, &reply, &error);
     } else if (!strcmp(api, "mongoc_client_write_command_with_opts")) {
@@ -154,7 +160,14 @@ static bool command(const char *api, settings_slot_t *slot, mongoc_client_t *cli
         exit(2);
     }
     BSON_APPEND_DOCUMENT(out, "reply", &reply);
-    if (!ok) {
+    if (!ok && bson_has_field(req, "methodCommand")) {
+        bson_t issue;
+        BSON_APPEND_DOCUMENT_BEGIN(out, "error", &issue);
+        BSON_APPEND_UTF8(&issue, "domain", error.domain == MONGOC_ERROR_COMMAND ? "command" : "other");
+        BSON_APPEND_BOOL(&issue, "invalidArgument", error.code == MONGOC_ERROR_COMMAND_INVALID_ARG);
+        BSON_APPEND_UTF8(&issue, "message", error.message);
+        bson_append_document_end(out, &issue);
+    } else if (!ok) {
         BSON_APPEND_UTF8(out, "error", error.message);
     }
     bson_destroy(&reply);
@@ -165,6 +178,18 @@ static bool command(const char *api, settings_slot_t *slot, mongoc_client_t *cli
 
 bool invoke_owner(mongoc_client_t *client, mongoc_uri_t **uri, settings_slot_t slots[2],
                   const bson_t *req, bson_t *out) {
+    if (bson_has_field(req, "methodCommand")) {
+        settings_slot_t local = {0};
+        const char *db = text(req, "database");
+        if (strcmp(db, "contract") || bson_has_field(req, "owner")) exit(2);
+        local.database = mongoc_client_get_database(client, db);
+        local.collection = mongoc_database_get_collection(local.database, text(req, "collection"));
+        bool ok = command(text(req, "api"), &local, client, req, out);
+        mongoc_collection_destroy(local.collection);
+        mongoc_database_destroy(local.database);
+        BSON_APPEND_BOOL(out, "success", ok);
+        return true;
+    }
     if (!bson_has_field(req, "owner")) {
         return false;
     }

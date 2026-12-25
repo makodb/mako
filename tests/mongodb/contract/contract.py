@@ -228,7 +228,7 @@ from mongo80 import cross_rename, routed_restart, stream_restart, stream_shardin
 from mongo80 import stream_expired, stream_members, stream_routed
 from mongo80 import stream_initial, stream_positions, watch_catalog, watch_changes, watch_resume
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
-from mongo80 import session_methods
+from mongo80 import session_commands, session_methods
 from mongo80 import session_buffer, session_fork, session_gossip, session_heartbeat, session_preference, session_reuse
 from mongo80 import concerns, replica, retry, retry_client, session_access, session_client, sessions
 from mongo80 import session_store
@@ -1299,10 +1299,10 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError("unregistered Queryable Encryption program")
             if layer == "client" and any(key not in exports for s in plan.steps for key in apm.getters(s)):
                 raise ValueError(f"unknown encryption callback call in {plan.name}")
-        session_method = layer == "client" and (plan.name.startswith(session_methods.PREFIX) or any(
-            {session_methods.PAIR, session_methods.FOREIGN, session_methods.RELEASED}.intersection(s.rules)
-            for s in plan.steps))
-        if session_method and not session_methods.registered(plan):
+        session_method = layer == "client" and (plan.name.startswith((session_methods.PREFIX, session_commands.PREFIX))
+            or any({session_methods.PAIR, session_methods.FOREIGN, session_methods.RELEASED,
+                    session_commands.PAIR}.intersection(s.rules) or "methodCommand" in s.request for s in plan.steps))
+        if session_method and not (session_methods.registered(plan) or session_commands.registered(plan)):
             raise ValueError("invalid session method schedule")
         watch = layer == "client" and not (catalog_txn or count_view or qe or session_method) and (
                                        plan.name.startswith("driver-stream_published_")
@@ -1468,6 +1468,7 @@ def validate(plans, rules, layer="wire"):
             raise ValueError(f"invalid timed explain in {plan.name}")
         snapshot_error = layer == "client" and not paired and any(snapshot_errors.RULE in s.rules
                                                    or (s.request["api"] == "mongoc_database_command_with_opts"
+                                                       and not session_method
                                                        and "client.explain_time" not in s.rules
                                                        and overload.RUN not in s.rules
                                                        and not (watch and {watch_catalog.CATALOG,
@@ -1612,7 +1613,7 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError("invalid forked session schedule")
         elif direct_client and plan.name.startswith(session_reuse.PREFIX):
             check_session_order(plan)
-        elif direct_client:
+        elif direct_client and not session_method:
             if not error_program and not discovery and plan not in client_lifetime.histories():
                 raise ValueError(f"invalid single-client lifetime in {plan.name}")
         elif layer == "client" and any(
@@ -1828,7 +1829,7 @@ def validate(plans, rules, layer="wire"):
             if layer != "client" or plan not in [p for p in expected if p.profile == measurements.DRIVER]:
                 raise ValueError("unexpected historical measurement deployment")
         if layer == "client" and any(
-                (s.request["api"] == collection_management.MODIFY and "owner" not in s.request)
+                (s.request["api"] == collection_management.MODIFY and "owner" not in s.request and not session_method)
                 or {"client.image_create", "client.collection_modify", "client.collection_violations",
                     "client.image_catalog"}.intersection(s.rules) for s in plan.steps):
             if plan not in stable_client.ordinary(collection_management.histories()):
@@ -3482,6 +3483,8 @@ def _suites():
     clients.extend(forked_sessions)
     method_sessions = list(session_methods.histories())
     clients.extend(method_sessions)
+    command_sessions = list(session_commands.histories())
+    clients.extend(command_sessions)
     direct_clients = client_lifetime.histories()
     clients.extend(direct_clients)
     error_clients = client_errors.histories()
@@ -4025,6 +4028,7 @@ def _suites():
             session_heartbeat.SUITE: session_heartbeats,
             session_fork.SUITE: forked_sessions,
             session_methods.SUITE: method_sessions,
+            session_commands.SUITE: command_sessions,
             client_lifetime.SUITE: direct_clients,
             client_errors.SUITE: error_clients,
             "transactions": txn + txn_clients + commit_examples + txn_write_examples + txn_fault_cases,

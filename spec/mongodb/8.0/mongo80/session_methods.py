@@ -40,7 +40,8 @@ def application(c, method, index):
 def rejected(valid, foreign):
     # The only surviving application value is a copy made by session_append.
     request = dict(valid.request)
-    require(request.pop("useSession") is True, "explicit operation required")
+    require(request.pop("useSession", False) is True or request.get("opts", {}).get("sessionId") == OPTION,
+            "explicit operation required")
     request["opts"] = {**request.get("opts", {}), "sessionId": OPTION}
     if foreign:
         request["clientSlot"] = 1

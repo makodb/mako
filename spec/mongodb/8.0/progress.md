@@ -12949,6 +12949,15 @@ tests and 112 new checks passed. Sessions and session options passed
 333 steps with four independent disagreements. Two of 36 fork steps
 differed, both matching C pruning. No Mako run.
 
+**Session ownership on generic command helpers**
+(`41b9e1c82ca48adc`, 16,586 histories, 4,760 rules, 2,324 documents).
+Issue generic commands through client, database and collection
+handles with raw read and write commands and dedicated read,
+write and read-write entry points. Check both output collections.
+All 3,371 offline tests and 175 command checks passed, along
+with 112 collection, 894 driver settings and 62 client lifetime
+steps. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -28,7 +28,7 @@ from mongo80 import certificate_users, client_errors, database_api, descriptions
 from mongo80 import server_discovery, server_faults, server_recovery, server_retries, server_routers
 from mongo80 import grid_retries, monitored_batches, private_logs, transaction_faults, transaction_writes
 from mongo80 import heartbeat_modes, heartbeat_outage, ordinary_connection, selection_logs, topology_events, topology_logs
-from mongo80 import session_methods
+from mongo80 import session_commands, session_methods
 from mongo80 import session_fork, session_preference, session_reuse
 from mongo80 import pool_settings, socket_timeouts, topology_snapshots
 from mongo80 import cursor_outage_client
@@ -981,13 +981,14 @@ PRIMARY_CONTROL = "driver-topology_repeat_primary_client"
 
 
 IDENTITY_PREFIX = "driver-typed_identity_"
-SESSION_PREFIX = ("driver-typed_session_", "driver-api_stable_session_", session_methods.PREFIX)
+SESSION_PREFIX = ("driver-typed_session_", "driver-api_stable_session_", session_methods.PREFIX, session_commands.PREFIX)
 
 
 def live_session_selector(binary, port, plan, bindings):
     """Use only the registered selector with the result of its own startSession."""
-    if plan.name.startswith(session_methods.PREFIX):
-        if type(port) is not int or not 0 < port < 65536 or not session_methods.registered(plan):
+    if plan.name.startswith((session_methods.PREFIX, session_commands.PREFIX)):
+        if (type(port) is not int or not 0 < port < 65536
+                or not (session_methods.registered(plan) or session_commands.registered(plan))):
             raise ValueError("invalid session method schedule")
         return _bound_calls(binary, port, plan, bindings)
     from mongo80 import api_stable_session, declared_sessions, stable_client
