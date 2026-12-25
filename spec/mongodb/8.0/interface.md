@@ -14781,6 +14781,17 @@ acknowledgment flag, no exception and no result object. An explicit
 countDocuments on the same standalone connection must return three
 in both cases.
 
+[Case 11](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/tests/README.md#L383-L562)
+isolates the namespace charge. The [two requests](mongo80/bulk_namespace.py)
+use separate seven-byte names for the first collection to keep
+readbacks independent. The 1,000-byte allowance, 43-byte command,
+21-byte namespace and last 58-byte insert leave 47,998,878 bytes for
+the first three operations. Reuse of the namespace fits exactly.
+Adding a second 217-byte entry pushes the last operation into a
+new message. Check that its local index resets to zero, both
+operation IDs agree, four inserts succeed and each destination
+has the expected number of documents.
+
 The [split error schedules](mongo80/bulk_split_errors.py) combine the
 [driver prose cases](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/tests/README.md#L181-L234)
 with two size batches of two inserts. Seed duplicate keys at original

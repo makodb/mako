@@ -206,7 +206,7 @@ from mongo80 import backup_barriers, command_directory
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
 from mongo80 import bulk as bulk_model, bulk_client, bulk_failures, bulk_handles, collection_bulk
 from mongo80 import bulk_counts, bulk_duplicates, bulk_faults, bulk_oversize, bulk_pages, bulk_sizes
-from mongo80 import bulk_payload
+from mongo80 import bulk_namespace, bulk_payload
 from mongo80 import bulk_split_errors, bulk_upserts
 from mongo80 import collated_projections, collated_sets, collation_cases, merge_cases, output, output_client
 from mongo80 import catalog_client, catalog_options, crud_cases, facet_cases, index_cases as index_conditions
@@ -1165,6 +1165,10 @@ def validate(plans, rules, layer="wire"):
             if not same_pattern(plan, constraint_plans(layer).get(plan.name)):
                 raise ValueError(f"invalid operator constraint history {plan.name}")
         discovery = layer == "client" and discovery_program(plan)
+        if layer == "client" and (plan.name.startswith(bulk_namespace.PREFIX) or any(
+                {bulk_namespace.SPLIT, bulk_namespace.STORED}.intersection(s.rules)
+                for s in plan.steps)) and not bulk_namespace.registered(plan):
+            raise ValueError(f"invalid bulk namespace in {plan.name}")
         if layer == "client" and (plan.name.startswith(bulk_payload.PREFIX) or any(
                 "checkAcknowledged" in s.request or {bulk_payload.WRITE, bulk_payload.UNACK, bulk_payload.COUNT,
                 "client.bulk_precreate"}.intersection(s.rules) for s in plan.steps)) and not bulk_payload.registered(plan):
@@ -1177,7 +1181,8 @@ def validate(plans, rules, layer="wire"):
                 "repeatModel" in s.request or "repeatPrefix" in s.request or "observeOperation" in s.request
                 or bulk_counts.SPLIT in s.rules or bulk_duplicates.RULE in s.rules
                 for s in plan.steps)) and not (bulk_counts.registered(plan) or bulk_duplicates.registered(plan)
-                                             or bulk_oversize.registered(plan) or bulk_payload.registered(plan)):
+                                             or bulk_oversize.registered(plan) or bulk_payload.registered(plan)
+                                             or bulk_namespace.registered(plan)):
             raise ValueError(f"invalid repeated client bulk in {plan.name}")
         if layer == "client" and (type(plan) in (cursor_outage_client.Program, cursor_outage_client.Iteration)
                                   or plan.name.startswith("driver-cursor_outage_")
@@ -3395,6 +3400,7 @@ def _suites():
     size_calls.extend(stable_client.ordinary(bulk_split_errors.clients()))
     size_calls.extend(stable_client.ordinary(bulk_oversize.clients()))
     size_calls.extend(stable_client.ordinary(bulk_payload.clients()))
+    size_calls.extend(stable_client.ordinary(bulk_namespace.clients()))
     clients.extend(size_calls)
     count_calls = list(stable_client.ordinary(bulk_counts.clients()))
     count_calls.extend(stable_client.ordinary(bulk_duplicates.clients()))

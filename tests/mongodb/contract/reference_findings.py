@@ -91,6 +91,8 @@ TOPICS = (
     ("Resharding after the clone timestamp", "reshape.ready reshape.abort_code"),
     ("Bulk write with an empty encryption schema", "option.bulk_schema"),
     ("Bulk write schema on a standalone", "option.bulk_unsupported"),
+    ("Size of previously added bulk namespaces", "client.bulk_size"),
+    ("Partial result before the next batch fails", "client.bulk_split_errors"),
     ("Local sampling plans", "sample.local_plan client.sample_local_plan"),
     ("Sampling plan", "sample.random_plan sample.scan_plan client.sample_plan"),
     ("Sampling from a view", "sample.view_scan client.sample_view_scan"),

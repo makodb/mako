@@ -179,6 +179,13 @@ class Findings(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "compaction attempt"):
                 findings.position(selection, {**failure, **edits}, rules)
 
+    def test_distinguish_batch_size_from_retained_bulk_results(self):
+        rules = {"client.bulk_size": {}, "client.bulk_split_errors": {}, "client.bulk_counts": {}}
+        for rule, title in (("client.bulk_size", "Size of previously added bulk namespaces"),
+                            ("client.bulk_split_errors", "Partial result before the next batch fails")):
+            self.assertEqual(findings.classify("driver-example", ["client.bulk_counts", rule], rules),
+                             (title, [rule]))
+
     def test_lookup_commit_counters_are_separate_from_recovery(self):
         rules = {"enlist.counters": {}, "route.recovered_count": {}, "wire.frame": {}}
         for key, expected in (("enlist.counters", "Lookup participant counters"),

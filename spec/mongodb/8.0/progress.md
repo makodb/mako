@@ -12530,6 +12530,15 @@ timeouts and the source choice after resumption visible. All 3,248
 offline tests and 665 of 719 private C programs passed. All 54
 public failures have passing release controls. No Mako run.
 
+**Charge a new namespace at the exact message limit**
+(`6429d3f768b30e9b`, 16,245 histories, 4,626 rules, 2,209 documents).
+Case 11 passed both variants. Verify the BSON sizes, one or two
+messages, namespace reindexing and the destination counts. Separate
+the cumulative namespace and partial result findings. The same
+three failures leave 73/76 primary size checks with all six
+release checks matched. All 3,282 tests, 14 count and 266 handle
+steps passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
