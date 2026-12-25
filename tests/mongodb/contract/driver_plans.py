@@ -9,8 +9,8 @@ from collections import Counter
 # Each document in this revision has at most one such heading.
 EXAMPLES = {
     "auth/auth.md": (
-        "client.secure_connect",
-        "Credentialed connection. Review the four negotiation steps, speculative authentication and iteration checks separately."),
+        "client.scram_negotiate",
+        "Explicit and negotiated credentials, failure class, preparation and handshake counters. Iteration checks are separate."),
     "bson-binary-encrypted/binary-encrypted.md": (
         "client.vault_explicit",
         "The plan delegates to client-side encryption."),

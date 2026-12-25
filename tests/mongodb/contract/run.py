@@ -788,6 +788,9 @@ def execute(target, plans, deployment, report, adapter):
                 if plan.suite == contract.ocsp_prose.SUITE:
                     import ocsp_target
                     actual = ocsp_target.observe(deployment, plan, tools.driver)
+                elif plan.suite == contract.scram_prose.SUITE:
+                    import scram_target
+                    actual = scram_target.observe(deployment, plan, tools.driver)
                 else:
                     actual = helper_target.observe(port, plan, tools.rust, tools.legacy, tools.node, tools.java,
                                                    trust=deployment.trust if secure else None, adapter=tools.driver)
@@ -1407,9 +1410,9 @@ def deployment_groups(plans):
                 yield profile, [plan]
             continue
         if profile == replica.AUTH_SINGLE:
-            allowed = {p.name: p for p in contract.monitoring_programs()}
+            allowed = {p.name: p for p in (*contract.monitoring_programs(), *contract.scram_prose.histories())}
             if any(p.name not in allowed or not same_pattern(p, allowed[p.name]) for p in group):
-                raise ValueError("invalid authenticated monitoring schedule")
+                raise ValueError("invalid authenticated monitoring schedule or authentication fixture")
             for p in group:
                 yield profile, [p]
             continue

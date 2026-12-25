@@ -13743,6 +13743,16 @@ The companion private URI suite matched 1,185 of 1,189 calls. The four
 repeated tls and ssl key differences remain visible. Independent
 replay confirmed both reports. No Mako run.
 
+**SCRAM selection on private TLS standalones**
+(`372180606c05efd5`, 21,007 histories, 5,115 rules, 2,754 documents).
+Both manifests agreed, all 3,671 offline checks passed and all
+[28 C client cases](interface.md#scram-mechanism-negotiation)
+passed on MongoDB with immediate report replay. The counters distinguish
+the initial speculative mechanism from the successful login. Both
+configuration paths required the same C error class on denial. The
+Unicode pairs use a fresh suffix. Iteration limits remain open.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `af980fe013cb01d4`. Regenerate with `coverage --matrix`.
+Snapshot `372180606c05efd5`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -731,7 +731,7 @@ The [failpoint suite](README.md#test-commands) defines 19 separate histories. Th
 
 ## Driver specification sources
 
-The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 32 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 1,837 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
+The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 32 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 1,835 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
 
 Explicit prose test sections appear below. The count is the number of distinct rules citing any line of that section.
 
@@ -772,11 +772,11 @@ Explicit prose test sections appear below. The count is the number of distinct r
 
 ### Driver test plans
 
-Of 42 headings, 14 have an example that cites the plan directly, 22 point to a file cited by the example, and 6 have only a related example in the same family. 0 have no selected example. Each row is an entry point for review. It gives no pass or completeness credit. See [how to read these links](README.md#driver-specification-sources).
+Of 42 headings, 15 have an example that cites the plan directly, 22 point to a file cited by the example, and 5 have only a related example in the same family. 0 have no selected example. Each row is an entry point for review. It gives no pass or completeness credit. See [how to read these links](README.md#driver-specification-sources).
 
 | Source plan | Source relationship | Example | Review notes |
 |---|---|---|---|
-| [auth/auth.md lines 1851–1930](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/auth/auth.md#L1851-L1930) | related | `client.secure_connect` | Credentialed connection. Review the four negotiation steps, speculative authentication and iteration checks separately. |
+| [auth/auth.md lines 1851–1930](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/auth/auth.md#L1851-L1930) | direct | `client.scram_negotiate` | Explicit and negotiated credentials, failure class, preparation and handshake counters. Iteration checks are separate. |
 | [bson-binary-encrypted/binary-encrypted.md lines 85–88](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/bson-binary-encrypted/binary-encrypted.md#L85-L88) | linked via [client-side-encryption.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/client-side-encryption/client-side-encryption.md) | `client.vault_explicit` | The plan delegates to client-side encryption. |
 | [bson-binary-uuid/uuid.md lines 172–280](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/bson-binary-uuid/uuid.md#L172-L280) | direct | `client.uuid_explicit` | Explicit and implicit conversions have separate checks. |
 | [bson-binary-vector/bson-binary-vector.md lines 239–242](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/bson-binary-vector/bson-binary-vector.md#L239-L242) | linked via [README.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/bson-binary-vector/tests/README.md) | `client.vector_storage` | See the vector fixtures and the independent array conversions. |
@@ -829,7 +829,7 @@ The [discovery fault suite](README.md#discovery-faults) runs 28 pool programs wi
 
 The [pool fault suite](README.md#pool-faults) observes 18 pool programs under installed server faults. Its public callbacks come from the Python observer.
 
-The [driver helper suite](README.md#driver-helpers) adds 472 public API programs. The C driver retains its own verdict and capability limits.
+The [driver helper suite](README.md#driver-helpers) adds 500 public API programs. The C driver retains its own verdict and capability limits.
 
 The [authenticated retry suite](README.md#authenticated-retries) has 78 pool observer programs plus replica setup. The literal network failures and the extra code 91 controls keep separate verdicts.
 

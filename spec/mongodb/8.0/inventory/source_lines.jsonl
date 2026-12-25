@@ -3246,6 +3246,7 @@
 {"source": "libmongoc/src/libmongoc/src/mongoc/mongoc-retry-backoff-generator.c", "lines": 112}
 {"source": "libmongoc/src/libmongoc/src/mongoc/mongoc-retryable-cmd.c", "lines": 137}
 {"source": "libmongoc/src/libmongoc/src/mongoc/mongoc-rpc.c", "lines": 428}
+{"source": "libmongoc/src/libmongoc/src/mongoc/mongoc-scram.c", "lines": 1366}
 {"source": "libmongoc/src/libmongoc/src/mongoc/mongoc-server-api.c", "lines": 117}
 {"source": "libmongoc/src/libmongoc/src/mongoc/mongoc-server-api.h", "lines": 65}
 {"source": "libmongoc/src/libmongoc/src/mongoc/mongoc-server-description.c", "lines": 1330}

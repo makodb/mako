@@ -3592,6 +3592,43 @@ After logout repeat a formerly permitted operation and require code 13.
 Complex subject escaping, client certificate revocation, renewal
 during a session and membership authentication remain open.
 
+### SCRAM mechanism negotiation
+
+The [four steps](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/auth/auth.md#scram-sha-256-and-mechanism-negotiation)
+apply to both [C connection paths](mongo80/scram_prose.py). Every case
+gets a new authenticated TLS standalone with one document in one
+collection. The C client supplies raw credentials through setters or
+UTF-8 percent-escaped user information in the URI. The fixture creates
+read-only application accounts. A successful call must send one
+`dbStats` for the selected database and report both counts as one.
+
+Subtract [serverStatus counters](https://www.mongodb.com/docs/v8.0/reference/command/serverStatus/#mongodb-serverstatus-serverstatus.security.authentication)
+on the same administrative connection before and after that client.
+Compare both mechanisms, including the expected zeroes. Count the
+[speculative attempt](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/mongodb-handshake/handshake.md#speculative-authentication)
+separately from the completed login.
+
+| Credentials | Mechanism query | Speculative attempt | Successful login |
+| --- | --- | --- | --- |
+| Explicit supported method | 0 | Selected method | Selected method |
+| Default on a SHA-1-only account | 1 | SHA-256 | SHA-1 |
+| Default with SHA-256 available | 1 | SHA-256 | SHA-256 |
+| Explicit unsupported method | 0 | Selected method | None |
+| Default on the absent fixture account | 1 | SHA-256 | None |
+
+For the last two rows require a C client authentication error before
+any application event. For the Unicode cases keep ASCII IX and U+2168
+distinct. Use the published IX and U+2163 password prefixes when
+creating the accounts, with a fresh random ASCII suffix. Supply IX
+or IV, with or without an intervening soft hyphen, and the same suffix
+to the C client. This tests preparation without using predictable
+credentials. The private fixture passes credentials over standard
+input and saves only the error class and counter differences.
+
+Run `--suite scram-negotiation` for the 28 cases. The counters cannot
+prove message layout, iteration limits, or fallback behavior on an
+older server that omits mechanism discovery.
+
 ### OCSP for the TLS server certificate
 
 The [test table](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/ocsp-support/tests/README.md#integration-tests-permutations-to-be-tested)

@@ -126,6 +126,7 @@ def command_line():
                                           "enumerate-collections",
                                           "enumerate-catalog",
                                           "ocsp",
+                                          "scram-negotiation",
                                           "selection-samples",
                                           "max-staleness",
                                           "socks-client",

@@ -663,6 +663,10 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
         BSON_APPEND_DOCUMENT(output, "reply", &reply);
         if (!ok && database) {
             bson_t issue = BSON_INITIALIZER;
+            if (bson_has_field(req, "loginCase")) {
+                BSON_APPEND_BOOL(&issue, "authenticationError", error.domain == MONGOC_ERROR_CLIENT &&
+                                                               error.code == MONGOC_ERROR_CLIENT_AUTHENTICATE);
+            }
             if (bson_has_field(req, "ocspFixture")) {
                 BSON_APPEND_BOOL(&issue, "selectionFailure", error.domain == MONGOC_ERROR_SERVER_SELECTION &&
                                                             error.code == MONGOC_ERROR_SERVER_SELECTION_FAILURE);
@@ -895,6 +899,21 @@ static bool monitor_client(mongoc_client_t *client, monitor_t *monitor, bool set
 
 mongoc_uri_t *account_uri(const char *base, const bson_t *req) {
     bson_error_t error = {0};
+    if (bson_has_field(req, "encodedLogin")) {
+        /* The fixture sends escaped userinfo over stdin, never the command line. */
+        const char prefix[] = "mongodb://127.0.0.1:";
+        if (strncmp(base, prefix, sizeof(prefix) - 1) || strchr(base, '@')) return NULL;
+        const char *mechanism = bson_has_field(req, "authMechanism") ? text(req, "authMechanism") : NULL;
+        char *value = bson_strdup_printf("mongodb://%s:%s@%s&authSource=admin%s%s",
+                                         text(req, "username"), text(req, "password"),
+                                         base + strlen("mongodb://"), mechanism ? "&authMechanism=" : "",
+                                         mechanism ? mechanism : "");
+        mongoc_uri_t *parsed = mongoc_uri_new_with_error(value, &error);
+        bson_free(value);
+        if (parsed && mongoc_uri_get_tls(parsed)) return parsed;
+        mongoc_uri_destroy(parsed);
+        return NULL;
+    }
     mongoc_uri_t *uri = mongoc_uri_new_with_error(base, &error);
     if (!uri) {
         return NULL;
