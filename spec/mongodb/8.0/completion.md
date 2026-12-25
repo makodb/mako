@@ -191,6 +191,12 @@ The original router's single-shard counter differed once during a
 commit retry. All 20 isolated repeats passed. The private C suites
 passed 665 of 719 programs.
 
+The [cursor recovery and namespace audit](validation/README.md#cursor-recovery-and-namespace-validation)
+at `69d06f9ee4` covers 16,468 histories and 4,678 rules.
+MongoDB passed 141,653 of 142,489 steps. No scheduled steps were
+skipped. One pool observation left a published assertion unconfirmed.
+The private C suites passed 675 of 729 programs.
+
 ## Evidence and decisions
 
 Use the pinned 8.0 manual, driver specifications and public C driver

@@ -2,8 +2,8 @@
 
 ## Latest full audit
 
-See [collection names and routed commands](#collection-names-and-routed-commands)
-at `098fe121ee` for the latest complete set of selections.
+See [cursor recovery and namespace validation](#cursor-recovery-and-namespace-validation)
+at `69d06f9ee4` for the latest complete set of selections.
 The [progress log](../progress.md) also records focused runs.
 Each audit applies only to its stated source, contract and harness.
 
@@ -981,6 +981,52 @@ file=spec/mongodb/8.0/validation/arguments-options.json
 python3 tests/mongodb/contract/reference_findings.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/option_report.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/assertion_evidence.py --revision 7e5c03f0e6 "$file"
+```
+
+## Cursor recovery and namespace validation
+
+The [audit](watches-options.json) covers 16,468 histories at
+`69d06f9ee4bd41ce51dc278d6d21b1d9b4c76bbe`, contract `f86b4a3f01b4757f`.
+The 58 selections used MongoDB Community 8.0.38 and libmongoc
+2.6.1. All 3,314 offline tests passed.
+
+| Selection | Histories or programs passed | MongoDB steps passed |
+|---|---:|---:|
+| Main | 15,178 / 15,578 | 124,716 / 125,546 |
+| 26 supplemental | 1,542 / 1,548 | 16,937 / 16,943 |
+| 31 private C | 675 / 729 | Separate peer |
+
+MongoDB passed 141,653 of 142,489 steps. Every scheduled step
+had a verdict. Of 4,678 rules, 4,256 passed everywhere, 251 passed
+at some sites and 171 passed nowhere. The [comparison index](watches-findings.md)
+accounts for 836 failures. A second prediction matched on 685,
+neither matched on 52 and 99 had one prediction. Of those failures,
+430 followed an earlier failure in the same history. The two
+ten-second prepared transaction waits for fsync expired.
+
+The commit counter that differed in the [collection name audit](#collection-names-and-routed-commands)
+passed. Two previously observed differences returned. The pool
+monitor count advanced from zero to five instead of four in
+`pool-recovery-hello-network-error-1` with one clear at the wait.
+The [pool repeats](#bulk-messages-and-partial-results) include both counts.
+In `voter_chaining_disabled`, step 29 reported the requested secondary.
+The later independent convergence check passed.
+
+All 158 active command names have passing required C events in the
+[command report](watches-commands.md). The [manual options](watches-coverage.md),
+[strict fields](watches-fields.md) and [successful fields](watches-accepted.md)
+have separate denominators. Of 6,303 modeled [assertion sites](watches-assertions.json),
+6,293 matched and nine differed. The pool counter failure left
+one observer site unconfirmed. Another 2,400 sites were gated and
+two ignored. The [private C comparison](watches-private.md) retains
+54 failed programs. All 56 paired C release predictions passed.
+
+```sh
+file=spec/mongodb/8.0/validation/watches-options.json
+for tool in reference_findings option_report assertion_evidence strict_report stable_report command_report private_profiles
+do
+  python3 tests/mongodb/contract/"$tool".py --revision 69d06f9ee4 "$file"
+done
 ```
 
 ## Collection names and routed commands

@@ -293,6 +293,11 @@ at `098fe121ee` covers 16,436 histories. MongoDB passed 141,414 of
 and matched in 20 fresh deployments. The private C suites passed
 665 of 719 programs.
 
+The [cursor recovery audit](../../spec/mongodb/8.0/validation/README.md#cursor-recovery-and-namespace-validation)
+at `69d06f9ee4` covers 16,468 histories. MongoDB passed 141,653 of
+142,489 steps. A pool count and an interim replication source
+differed again. The private C suites passed 675 of 729 programs.
+
 The [reply conditions](../../spec/mongodb/8.0/README.md#reply-conditions)
 link optional fields and omissions to specific rules. Reconcile the
 confirmed field observations in each new audit. For a missing field

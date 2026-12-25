@@ -12802,6 +12802,12 @@ moved to a secondary. All 3,337 offline tests, 40 member steps and
 the C source predictions (74/76 focused, 2,580/2,582 control steps).
 No Mako run.
 
+**Cursor recovery and namespace audit**
+MongoDB passed 141,653 of 142,489 steps on `69d06f9ee4`, with no
+skipped steps. A pool count left one of 6,303 modeled assertion sites
+unconfirmed. All 158 active command names have required C event evidence.
+The private C suites passed 675 of 729 programs. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
