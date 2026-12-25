@@ -2,8 +2,8 @@
 
 ## Latest full audit
 
-See [session method coverage](#session-method-coverage)
-at `b9506ce05b` for the latest complete set of selections.
+See [transaction and GridFS prose](#transaction-and-gridfs-prose)
+at `d5a4cd660b` for the latest complete set of selections.
 The [progress log](../progress.md) also records focused runs.
 Each audit applies only to its stated source, contract and harness.
 
@@ -1112,6 +1112,52 @@ file=spec/mongodb/8.0/validation/arguments-options.json
 python3 tests/mongodb/contract/reference_findings.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/option_report.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/assertion_evidence.py --revision 7e5c03f0e6 "$file"
+```
+
+## Transaction and GridFS prose
+
+The [audit](transactions-options.json) covers 16,628 histories at
+`d5a4cd660bb91234fa86fc502b77eb84a9e900a8`, contract `a7e8f29e1aa64af9`.
+All 3,409 offline tests passed. The 58 selections used MongoDB
+Community 8.0.38 and libmongoc 2.6.1.
+
+| Selection | Histories or programs passed | MongoDB steps passed |
+|---|---:|---:|
+| Main | 15,285 / 15,691 | 127,137 / 127,975 |
+| 26 supplemental | 1,591 / 1,597 | 17,339 / 17,345 |
+| 31 private C | 680 / 734 | Separate peer |
+
+Every scheduled MongoDB step had a verdict. The [comparison index](transactions-findings.md)
+counts 144,476 of 145,320 steps passed and 844 failed. A second
+prediction matched on 695 failures. Neither matched on 52. The
+remaining 97 had one prediction. An earlier step had failed in
+432 cases. Of 4,793 rules, 4,368 passed everywhere, 250 at some
+sites and 175 at none.
+
+Compared with [session method coverage](#session-method-coverage),
+two differences disappeared in this run. The second router recovery
+counter and the delayed insert duration both passed. Keep their
+earlier results as evidence of run-to-run variation. Both prepared
+transaction fsync waits again exceeded the observation deadline.
+The new transaction, callback and GridFS histories all passed.
+The [long callback measurements](#public-transaction-deadline-and-measured-backoff)
+are separate from these totals.
+
+The [command report](transactions-commands.md) records passing required
+C events for all 158 active commands, with 154 passing raw successes.
+The [manual options](transactions-coverage.md), [strict fields](transactions-fields.md)
+and [successful fields](transactions-accepted.md) use distinct denominators.
+Of 6,303 modeled [assertion sites](transactions-assertions.json), 6,294
+matched and nine differed. Another 2,400 sites were gated and two
+ignored. The [private C report](transactions-private.md) accounts for
+54 failed programs.
+
+```sh
+file=spec/mongodb/8.0/validation/transactions-options.json
+for tool in reference_findings option_report assertion_evidence strict_report stable_report command_report private_profiles
+do
+  python3 tests/mongodb/contract/"$tool".py --revision d5a4cd660b "$file"
+done
 ```
 
 ## Session method coverage

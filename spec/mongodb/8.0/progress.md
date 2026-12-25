@@ -13212,6 +13212,13 @@ byte for byte. It rejected the non-column subtype 7 sample with
 code 378 and accepted a valid column under the same id. All 3,432
 offline tests, 132 storage and 46 vector steps passed. No Mako run.
 
+**Full transaction and GridFS audit** at `d5a4cd660b`.
+All 3,409 offline tests passed. MongoDB matched 144,476 of
+145,320 steps with 844 differences. Of those, 695 matched a
+second prediction. All new histories passed. The private C suites
+passed 680 of 734 programs. Verified the 58 selections, command
+evidence and published indexes. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

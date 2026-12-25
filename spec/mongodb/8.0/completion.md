@@ -222,6 +222,12 @@ had a verdict. Of 846 differences, 695 matched the second prediction.
 All 47 method pairs check the exact sessions returned on cleanup.
 The private C programs passed 680 of 734 cases.
 
+The [transaction and GridFS audit](validation/README.md#transaction-and-gridfs-prose)
+at `d5a4cd660b` covers 16,628 histories. All 145,320 MongoDB steps
+had a verdict. Of 844 differences, 695 matched a second prediction.
+All new histories passed. The 31 private C selections passed 680
+of 734 programs.
+
 ## Evidence and decisions
 
 Use the pinned 8.0 manual, driver specifications and public C driver

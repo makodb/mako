@@ -322,6 +322,11 @@ at `b9506ce05b` covers 16,615 histories. MongoDB matched 143,847 of
 C release prediction of immediate failure. The private C suites
 passed 680 of 734 programs.
 
+The [transaction and GridFS audit](../../spec/mongodb/8.0/validation/README.md#transaction-and-gridfs-prose)
+at `d5a4cd660b` covers 16,628 histories and 4,793 rules. MongoDB
+matched 144,476 of 145,320 steps. Two previous discrepancies
+passed on this run. The private C suites passed 680 of 734 programs.
+
 The [reply conditions](../../spec/mongodb/8.0/README.md#reply-conditions)
 link optional fields and omissions to specific rules. Reconcile the
 confirmed field observations in each new audit. For a missing field
