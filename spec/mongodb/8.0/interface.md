@@ -9489,6 +9489,29 @@ interval the change to minutes must increase the maximum span from
 3,600 to 86,400 seconds. Check data survival whenever the seeded
 collection remains.
 
+#### Strict API encrypted fields
+
+The 8.0.38 create declaration marks `encryptedFields` stable. Its
+required `fields` array and all three optional state names are
+unstable. [These trials](mongo80/api_encrypted_fields.py) specify
+the following distinctions in strict version one.
+
+* Supply just the empty array to exclude every array element from
+  the stability check. Require 323. Repeat with an equality schema.
+* Order one optional name before the required array. The 323
+  requirement applies to the whole request. A passing result alone
+  cannot distinguish rejection of the name from rejection of the array.
+* Omit the array. Require 40414 and `IDLFailedToParse`, including
+  an empty schema. With a single optional name, independently test
+  whether the server checks its stability first and returns 323.
+
+Inspect the whole database before and after each trial. Require an
+empty catalog. Drop only the entire `encryptedFields` option from
+the command and issue it again with strict version one. Require
+exactly one ordinary collection with empty options. These commands
+use no keys and do not perform encryption. The old cache name is
+also subject to the separate 8.0 removal check outside strict mode.
+
 #### API continuation parameters
 
 Let P be either the empty set of API parameters or version `"1"` with

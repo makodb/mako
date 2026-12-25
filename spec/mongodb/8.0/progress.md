@@ -11505,6 +11505,16 @@ selection passed 332/332 steps. The read selection repeated the
 same eight count discrepancies in 342 steps. The original stable
 selection passed all 97 primary steps with four separate differences.
 
+**Strict API encrypted fields**
+(`1f7be0feab3d3a8d`, 12,421 histories, 4,384 rules, 2,170 documents).
+Both exports agreed and 3,021 offline tests passed. MongoDB passed
+93/99 steps in 18 encrypted schema histories. When one state name
+was present without the required array, both paths reported 323
+instead of 40414. All six matched the separate API-first prediction.
+All catalog observations passed. The ordinary catalog selection
+passed 296/296 steps and the stable selection passed all 97 primary
+steps with its four separate differences.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

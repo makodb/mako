@@ -122,6 +122,22 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "api.schema_strict_first": {
+      "kind": "release",
+      "reason": "The state name has an unstable declaration. The array is required in the same object. Evaluate both API exclusion and missing-field diagnostics on the same strict request because the declarations give no order for these checks.",
+      "related": [
+        "api.schema_required",
+        "api.unstable_schema"
+      ]
+    },
+    "client.schema_strict_first": {
+      "kind": "driver",
+      "reason": "Both readings use the same monitored command and differ only in the C server error and reply required for an optional name without the array.",
+      "related": [
+        "client.strict_schema",
+        "api.schema_strict_first"
+      ]
+    },
     "api.count_ignored": {
       "kind": "interpretation",
       "related": [

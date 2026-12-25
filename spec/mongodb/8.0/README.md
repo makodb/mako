@@ -46,6 +46,8 @@ Use `--suite strict-write-fields` to check [strict API write fields](interface.m
 with inline documents and named OP_MSG sequences.
 Use `--suite strict-catalog-fields` for [strict API catalog fields](interface.md#strict-api-catalog-fields)
 and the state of collections and indexes after each operation.
+Use `--suite strict-encrypted-fields` for [strict API encrypted fields](interface.md#strict-api-encrypted-fields)
+and the priority of a missing required array.
 
 Use `--suite default-propagation` for [replica set defaults](interface.md#global-concern-defaults)
 across elections and restarts. Use `--module test_default_propagation`

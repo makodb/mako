@@ -141,6 +141,8 @@ TOPICS = (
     ("Strict version one read fields", "api.unstable_read client.strict_read"),
     ("Strict version one write fields", "api.unstable_write api.strict_write client.strict_write"),
     ("Strict version one catalog fields", "api.unstable_catalog api.strict_catalog client.strict_catalog"),
+    ("Strict version one encrypted fields",
+     "api.unstable_schema api.schema_required api.strict_schema client.strict_schema"),
     ("Authentication error on checkout", "client.fault_auth_checkout"),
     ("Cursor checkout behind the load balancer", "client.fault_lb_cursor"),
     ("C cursor connection behind the load balancer",
