@@ -12043,6 +12043,16 @@ The snapshot passed 3,178 offline tests and 138/138 X.509, 24/24
 interruption, 58/58 router, 64/64 replica, 29/29 standalone
 administration and 23/23 Community audit steps on MongoDB.
 
+**Require all 158 scheduled C event names**
+(`8bad3a5a96030f64`, 13,138 histories, 4,512 rules, 2,200 documents).
+The structural matrix now fails if any active page would lack a
+mandatory C started event even with every scheduled step passing.
+Check each referenced history, step and event, including the
+empty authenticate body. The five focused offline checks passed.
+This is a condition on compiled programs. The separate target audit
+must establish actual passing events and cannot credit optional
+events, hidden fields or success just from a name.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

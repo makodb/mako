@@ -35,13 +35,18 @@ class MatrixTests(unittest.TestCase):
         verified = command_report.reconcile(result, list(sources.rows("commands")), set(sites.programs), set())
         self.assertTrue(verified["eventExamples"])
         self.assertEqual(verified["active"], 158)
+        self.assertEqual(verified["missingEvents"], [])
         for command, row in verified["commands"].items():
-            if "eventExample" not in row:
+            if row["scope"] == "removed":
                 continue
             site = row["eventExample"]
             _, h = sites.programs[site["history"]]
             step = h.steps[site["step"] - 1]
-            named = step.expect.fields["events"][site["event"] - 1]["name"]
+            event = step.expect.fields["events"][site["event"] - 1]
+            named = event["name"]
+            if command == "authenticate":
+                self.assertEqual(event["database"], "$external")
+                self.assertEqual(event["command"], {})
             self.assertEqual(command, "hello" if named in ("isMaster", "ismaster") else named)
         self.assertEqual(len(result["strictEvidence"]["sites"]), 208)
         self.assertTrue(all(not site["missed"] for site in result["strictEvidence"]["sites"]))
