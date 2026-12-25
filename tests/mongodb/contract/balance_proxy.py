@@ -45,11 +45,13 @@ class Proxy(socketserver.BaseRequestHandler):
 
 
 @contextmanager
-def listener(members):
+def listener(members, *, dns_fixture=False):
     if (type(members) is not tuple or len(members) not in (1, 2) or len(set(members)) != len(members)
             or any(type(port) is not int or not 0 < port < 65536 for port in members)):
         raise ValueError("one or two distinct private listener ports required")
-    with socketserver.ThreadingTCPServer((HOST, 0), Proxy) as server:
+    if dns_fixture and members != (27050, 27051):
+        raise ValueError("expected the two DNS fixture listeners")
+    with socketserver.ThreadingTCPServer((HOST, 8000 if dns_fixture else 0), Proxy) as server:
         server.members = members
         server.lock = threading.Lock()
         server.closed = threading.Event()

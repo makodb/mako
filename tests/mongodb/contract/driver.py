@@ -59,7 +59,9 @@ def adapter_env(binary):
     return build_driver.env()
 
 
-def compile_adapter(directory, offline, *, encryption=False, trace=False, dns=False):
+def compile_adapter(directory, offline, *, encryption=False, trace=False, dns=False, live_dns=False):
+    if live_dns and (dns or trace or encryption):
+        raise ValueError("live discovery requires its own C observer")
     if dns and (trace or encryption):
         raise ValueError("DNS observer requires the ordinary driver")
     if trace and encryption:
@@ -114,13 +116,15 @@ def compile_adapter(directory, offline, *, encryption=False, trace=False, dns=Fa
         with ThreadPoolExecutor(max_workers=4) as pool:
             objects = list(pool.map(compile_unit, sources))
         subprocess.run(["cc", "-pthread", *objects, "-o", binary, *flags("--libs")], check=True, env=env)
-        if dns:
+        if dns or live_dns:
             # This private header isn't installed. Match the Release build.
             config = (source_root / "common/src/common-config.h.in").read_text()
             (Path(work) / "common-config.h").write_text(config.replace("@MONGOC_ENABLE_DEBUG_ASSERTIONS@", "0"))
-            # Confine the in-memory resolver to a separate executable.
-            subprocess.run(["cc", *cflags, *test_headers, "-isystem", work, HOME / "dns_observer.c",
-                            "-o", binary.with_name("driver-dns"), *flags("--libs")], check=True, env=env)
+            # The live executable contains no mock resolver.
+            source = "dns_live.c" if live_dns else "dns_observer.c"
+            name = "driver-live-dns" if live_dns else "driver-dns"
+            subprocess.run(["cc", *cflags, *test_headers, "-isystem", work, HOME / source,
+                            "-o", binary.with_name(name), *flags("--libs")], check=True, env=env)
     return binary
 
 

@@ -6094,6 +6094,39 @@ without a ping. Of the latter, the two credential examples still
 have a host assertion. An initial seed match alone confers no
 credit for ping or monitored topology convergence.
 
+#### Live deployment replay
+
+After the ordinary reference, pool and C driver prerequisites
+are cached, run the [isolated DNS campaign](../../../tests/mongodb/contract/dns_validation.py).
+
+```sh
+bash scripts/mongodb_container.sh --staged bash scripts/test_mongodb.sh dns-discovery
+```
+
+The wrapper disables external networking and mounts a resolver
+pointing to the [loopback name server](../../../tests/mongodb/contract/dns_network.py).
+That server answers from the locked records, including the TXT
+string fragments. The live C executable links the stock resolver.
+It never receives the synthetic zone or expected addresses.
+
+Run every case with a client pool. Additionally run single clients
+except for the two userinfo examples. Those require background
+monitoring without an application operation. For each setup exercise
+both the default UDP transport and explicit TCP preference. Check
+the lookup names and transport on success, the original topology
+before monitoring, options, operation outcome and eventual known
+addresses. Reject a ping when the test forbids one.
+
+The [deployment helper](../../../tests/mongodb/contract/dns_deployment.py)
+owns three localhost replica set members or a private config replica
+set with two routers and two PROXY listeners. TLS uses a fresh local
+CA and matching DNS names. The replica members also support the
+published explicit TLS opt-out. The keyfile and no-auth rounds
+verify access control on every client-facing process using a
+database listing. No credential-bearing operation is sent.
+The [results](validation/dns-discovery.json) are independent of
+the ordinary driver-model and MongoDB step counts.
+
 ### Periodic SRV discovery
 
 Run `driver-model --offline --suite dns-poll`. The

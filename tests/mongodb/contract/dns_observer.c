@@ -1,34 +1,6 @@
 /* Dedicated, single-threaded SRV observer. No server
  * selection, socket creation or native resource-record resolution. */
-#include <mongoc/mongoc.h>
-#define MONGOC_COMPILATION
-#include <mongoc/mongoc-client-private.h>
-#include <mongoc/mongoc-host-list-private.h>
-#include <mongoc/mongoc-uri-private.h>
-#undef MONGOC_COMPILATION
-
-#include <stdlib.h>
-#include <string.h>
-#include <unistd.h>
-
-static const char *string(const bson_t *doc, const char *key) {
-    bson_iter_t it;
-    if (!bson_iter_init_find(&it, doc, key) || !BSON_ITER_HOLDS_UTF8(&it)) exit(2);
-    return bson_iter_utf8(&it, NULL);
-}
-
-static bson_iter_t children(const bson_t *doc, const char *key) {
-    bson_iter_t it, inner;
-    if (!bson_iter_init_find(&it, doc, key) || !bson_iter_recurse(&it, &inner)) exit(2);
-    return inner;
-}
-
-static void push(bson_t *array, uint32_t index, const char *value) {
-    char key[16];
-    const char *name;
-    bson_uint32_to_string(index, &name, key, sizeof key);
-    if (!BSON_APPEND_UTF8(array, name, value)) exit(2);
-}
+#include "dns_driver.h"
 
 static const bson_t *answer;
 static bson_t *requests;
@@ -94,21 +66,6 @@ bool _mongoc_client_get_rr(const char *name, mongoc_rr_type_t type, mongoc_rr_da
     return false;
 }
 
-static void seeds(mongoc_client_t *client, bson_t *out) {
-    /* The public description getters exclude unknown servers. Before
-     * the first scan we need the entire initial topology. */
-    mc_shared_tpld ref = mc_tpld_take_ref(client->topology);
-    const mongoc_set_t *all = mc_tpld_servers_const(ref.ptr);
-    bson_t array = BSON_INITIALIZER;
-    for (size_t i = 0; i < all->items_len; ++i) {
-        const mongoc_server_description_t *sd = mongoc_set_get_item_const(all, i);
-        push(&array, (uint32_t)i, sd->host.host_and_port);
-    }
-    BSON_APPEND_ARRAY(out, "seeds", &array);
-    bson_destroy(&array);
-    mc_tpld_drop_ref(&ref);
-}
-
 static void advance(mongoc_client_t *client, const bson_t *req, bson_t *out) {
     mongoc_topology_t *top = client->topology;
     bson_iter_t it;
@@ -142,7 +99,7 @@ static void advance(mongoc_client_t *client, const bson_t *req, bson_t *out) {
     bson_destroy(&log);
     BSON_APPEND_BOOL(out, "enabled", enabled);
     BSON_APPEND_INT32(out, "interval", (int32_t)_mongoc_topology_get_srv_polling_rescan_interval_ms(top));
-    seeds(client, out);
+    seeds(client->topology, out);
     mc_shared_tpld after = mc_tpld_take_ref(top);
     const mongoc_set_t *all = mc_tpld_servers_const(after.ptr);
     bool retained = true, unknown = true;
@@ -168,37 +125,6 @@ static void advance(mongoc_client_t *client, const bson_t *req, bson_t *out) {
     mongoc_server_descriptions_destroy_all(sds, known);
 }
 
-static void inspect(mongoc_client_t *client, const bson_t *req, bson_t *out) {
-    const mongoc_uri_t *uri = mongoc_client_get_uri(client);
-    bson_t opts, parsed;
-    bson_iter_t it = children(req, "options");
-    BSON_APPEND_DOCUMENT_BEGIN(out, "options", &opts);
-    while (bson_iter_next(&it)) {
-        bson_iter_t actual;
-        if (!BSON_ITER_HOLDS_UTF8(&it)) exit(2);
-        const char *key = bson_iter_utf8(&it, NULL);
-        const bson_t *doc = !strcmp(key, "authSource") ? mongoc_uri_get_credentials(uri) : mongoc_uri_get_options(uri);
-        if (bson_iter_init_find_case(&actual, doc, mongoc_uri_canonicalize_option(key))) {
-            bson_append_value(&opts, key, -1, bson_iter_value(&actual));
-        }
-    }
-    bson_append_document_end(out, &opts);
-    BSON_APPEND_DOCUMENT_BEGIN(out, "parsed", &parsed);
-    it = children(req, "parsed");
-    while (bson_iter_next(&it)) {
-        const char *key = bson_iter_key(&it);
-        const char *actual;
-        if (!strcmp(key, "user")) actual = mongoc_uri_get_username(uri);
-        else if (!strcmp(key, "password")) actual = mongoc_uri_get_password(uri);
-        else if (!strcmp(key, "db") || !strcmp(key, "auth_database") || !strcmp(key, "defaultDatabase"))
-            actual = mongoc_uri_get_database(uri);
-        else exit(2);
-        if (!BSON_ITER_HOLDS_UTF8(&it)) exit(2);
-        BSON_APPEND_BOOL(&parsed, key, actual && !strcmp(actual, bson_iter_utf8(&it, NULL)));
-    }
-    bson_append_document_end(out, &parsed);
-}
-
 int main(int argc, char **argv) {
     if (argc != 2 || strcmp(argv[1], "--mock")) return 2;
     mongoc_init();
@@ -222,7 +148,7 @@ int main(int argc, char **argv) {
             BSON_APPEND_ARRAY(&out, "lookups", &lookups);
             bson_destroy(&lookups);
             success = client != NULL;
-            if (client) seeds(client, &out);
+            if (client) seeds(client->topology, &out);
         } else if (client && !strcmp(api, "mongoc_client_get_server_descriptions")) {
             advance(client, req, &out);
         } else if (client && !strcmp(api, "mongoc_client_get_uri")) {

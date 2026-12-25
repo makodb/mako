@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 
 
-def issue(directory, *, replacement=False, client=False):
+def issue(directory, *, replacement=False, client=False, dns_fixture=False):
     directory = Path(directory)
     directory.mkdir(mode=0o700)
     ca = directory / "ca.pem"
@@ -27,7 +27,9 @@ def issue(directory, *, replacement=False, client=False):
                 "-addext", "keyUsage=critical,keyCertSign,cRLSign", "-out", ca)
         (root / "extensions").write_text(
             "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\n"
-            "extendedKeyUsage=serverAuth,clientAuth\nsubjectAltName=DNS:localhost,IP:127.0.0.1\n")
+            "extendedKeyUsage=serverAuth,clientAuth\nsubjectAltName=DNS:localhost,IP:127.0.0.1"
+            + (",DNS:localhost.test.build.10gen.cc,DNS:localhost.sub.test.build.10gen.cc" if dns_fixture else "")
+            + "\n")
         def sign(name, stem, serial):
             openssl("x509", "-req", "-in", "leaf.csr", "-CA", ca, "-CAkey", "authority.key",
                     "-set_serial", str(serial), "-days", "1", "-extfile", "extensions", "-out", "cert.pem")

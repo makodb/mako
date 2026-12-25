@@ -13317,6 +13317,15 @@ and preserve the later topology and ping requirements. All 3,469
 offline tests, 143 mock calls and 145 MongoDB command logging
 steps passed. No Mako run.
 
+**Live initial DNS discovery** at contract `008a7b6a645d7dcd`,
+harness `16685d54425f2976`. Run the staged container with only
+loopback networking. Across 528 client instances the pinned C
+driver passed all 232 rejections, 296 initial checks, 240 pings
+and 248 final rosters. Verify access control on each member and
+router. All 3,473 offline tests, 143 local calls, 45 MongoDB
+balanced endpoint steps and 145 command log steps passed.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

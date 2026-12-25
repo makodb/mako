@@ -7,6 +7,22 @@ at `7d2ad5d45b` for the latest complete set of selections.
 The [progress log](../progress.md) also records focused runs.
 Each audit applies only to its stated source, contract and harness.
 
+## Live initial DNS discovery
+
+The [DNS deployment replay](../interface.md#live-deployment-replay)
+completed 528 client runs for contract `008a7b6a645d7dcd`, harness
+`16685d54425f2976`, MongoDB Community 8.0.38 and libmongoc 2.6.1.
+The [report](dns-discovery.json) records the binary digests, selected
+history manifest and counts for all 24 combinations of deployment,
+access control, resolver transport and client mode.
+
+All 232 expected rejections and 296 initial client checks matched.
+All 240 requested pings and 248 final host assertions passed.
+The resolver handled 456 SRV queries and 432 TXT queries. Pooled
+clients covered both credential examples through monitoring alone.
+These are additional checks on the 67 public DNS programs. They
+do not add 528 new histories to the full audit.
+
 ## Public transaction deadline and measured backoff
 
 The [timings](transaction_limits.json) use the sources and

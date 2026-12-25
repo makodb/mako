@@ -26,7 +26,7 @@ if [ "${1:-}" = --staged ]; then
   printf 'Testing staged tree %s\n' "$tree" >&2
   if [[ "${1:-}" == bash && "${2:-}" == scripts/test_mongodb.sh &&
         ( ( "${3:-}" == run && "${4:-}" == mongodb ) ||
-          "${3:-}" == driver-model || "${3:-}" == reference-report ) ]]; then
+          "${3:-}" == driver-model || "${3:-}" == reference-report || "${3:-}" == dns-discovery ) ]]; then
     # The independent product check only needs the harness and its
     # optional Rust observer. No Mako sources or submodules are included.
     git -C "$checkout" archive "$tree" -- scripts/mongodb_in_container.sh scripts/test_mongodb.sh \
@@ -71,6 +71,12 @@ else
     "$checkout"/*) ;;
     *) mounts+=(-v "$common_git:$common_git:ro") ;;
   esac
+fi
+if [[ "${1:-}" == bash && "${2:-}" == scripts/test_mongodb.sh && "${3:-}" == dns-discovery ]]; then
+  # The published records and database ports exist only in this
+  # container. All required inputs must already be in the local cache.
+  resolver=${snapshot:-$checkout}/tests/mongodb/contract/dns-resolv.conf
+  mounts+=(--network=none -v "$resolver:/etc/resolv.conf:ro")
 fi
 if [ -n "$fast_target" ]; then
   mkdir -p "$fast_target"

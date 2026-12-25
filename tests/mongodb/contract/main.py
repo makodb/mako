@@ -72,6 +72,7 @@ def command_line():
     driver.add_argument("--encryption", action="store_true", help="build the isolated ClientEncryption driver")
     trace = actions.add_parser("uri-trace", help="recheck disclosure and TXT programs with C tracing enabled")
     trace.add_argument("--offline", action="store_true")
+    actions.add_parser("dns-discovery", help="exercise live initial discovery in a loopback-only container")
     model = actions.add_parser("driver-model", help="exercise libmongoc against a local specification peer")
     model.add_argument("--offline", action="store_true")
     model.add_argument("--suite", choices=(*contract.DRIVER_SUITES, *contract.LOCAL_SUITES, "local", "all"),
@@ -393,6 +394,9 @@ def main():
     elif args.action == "reference-report":
         import reference_report
         print(json.dumps(reference_report.publish(args.directory), indent=2, sort_keys=True))
+    elif args.action == "dns-discovery":
+        import dns_validation
+        print(json.dumps(dns_validation.replay(), sort_keys=True, indent=2))
     elif args.action == "uri-trace":
         import uri_trace
         print(json.dumps(uri_trace.replay(args.offline), sort_keys=True))
