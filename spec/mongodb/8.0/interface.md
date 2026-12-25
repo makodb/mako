@@ -9589,6 +9589,28 @@ exercise every effect of an option. Exchange requires a separate
 protocol. Stable children of excluded runtime constants still have
 an unstable parent.
 
+#### Stable write options
+
+The [strict write programs](mongo80/api_stable_writes.py) cover 81
+stable field declarations in five commands. The update and delete
+variants of bulk writes each declare `filter`, `multi`, `hint` and
+`collation`. Test each operation separately. The four stable children
+of `delete.runtimeConstants` have an unstable parent and are outside
+this success set.
+
+Seed and inspect two rows in each namespace. Issue one operation,
+check its counts and any returned image, then read the entire
+collection in identifier order. In particular, a suppressed successful
+bulk result still requires the corresponding count and changed row.
+Use each statement number form separately. Pipeline constants feed
+a computed field, array filters select the element to change, and
+command variables select the row. Explicit false flags and empty
+legacy scopes are admission checks.
+
+Repeat inline commands through a configured strict C client. In
+addition, use the named OP_MSG sequences for the four batched
+commands. Require `ops` and `nsInfo` together for bulk writes.
+
 #### API continuation parameters
 
 Let P be either the empty set of API parameters or version `"1"` with

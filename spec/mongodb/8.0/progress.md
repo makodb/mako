@@ -11565,6 +11565,16 @@ destination before the second copy. Cursor controls passed all
 16 differences and ten independent matches. The stable selection
 passed 97/97 primary steps with four separate differences.
 
+**Stable write options**
+(`7eb24b2f92ca7f3c`, 12,776 histories, 4,401 rules, 2,171 documents).
+Both exports agreed and 3,042 tests passed. The two inline paths
+each covered 81 declarations and the raw sequence path covered 61.
+All 973 steps passed in 223 histories. The separate update and
+delete cases checked all four shared bulk field spellings in each
+operation. All 408 stable read steps and all 332 write exclusion
+steps passed. The 97 primary stable checks passed with the same
+four separate differences.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

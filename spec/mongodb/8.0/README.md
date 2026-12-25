@@ -75,6 +75,8 @@ not imply acceptance or rejection of those fields.
 
 Use `--suite stable-read-options` for [stable read and listing options](interface.md#stable-read-and-listing-options)
 under strict version one, including the output collection checks.
+Use `--suite stable-write-options` for [stable write options](interface.md#stable-write-options)
+and operation-specific bulk variants.
 
 Use `--suite default-propagation` for [replica set defaults](interface.md#global-concern-defaults)
 across elections and restarts. Use `--module test_default_propagation`
