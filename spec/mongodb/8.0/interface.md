@@ -14816,6 +14816,19 @@ fails the opening command with error 2 before any result. Require
 one monitored 100,000-operation command, no second batch, no result,
 no item errors and an empty collection for either ordering choice.
 
+After one successful 100,000-operation message, [case 18](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/tests/README.md#L704-L757)
+rejects the one remaining insert at command level with code 8. Check
+both starts, the successful first reply, the partial insert total,
+empty item and concern error maps and the stored prefix.
+
+The combined [case 5](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/tests/README.md#L136-L179)
+and [case 21](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/tests/README.md#L859-L923)
+control injects a write concern error into each successful reply.
+Require both batches to run, a merged int64 count and a stored count of
+100,001, and distinct concern entries zero and one with the supplied
+code and message. Exclude any top-level or individual error. Both
+histories run with retryable writes off.
+
 #### Client bulk handle lifetime
 
 The [handle model](mongo80/bulk_handles.py) expands a bulk into

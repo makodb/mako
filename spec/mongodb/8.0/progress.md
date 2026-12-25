@@ -12472,6 +12472,14 @@ The later primary check passed. Keep the first prediction and record
 502/503 chaining steps, no blocked or unchecked steps. All 3,268
 tests, 38 bulk page and 30 bulk fault steps passed. No Mako run.
 
+**Second batch and write concern failures**
+(`57f9f5fe763f08ab`, 16,233 histories, 4,612 rules, 2,209 documents).
+Cover CRUD prose 5, 18 and 21. Check a command error after a
+successful first batch and write concern errors in both batches.
+Check both monitored commands, merged results, and independently
+count 100,000 or 100,001 matching documents. All 3,269 tests,
+40 bulk fault and 6 count steps passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

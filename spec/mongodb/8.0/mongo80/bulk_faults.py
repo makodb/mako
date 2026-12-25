@@ -81,8 +81,61 @@ def stop(ordered):
     return control(22, ordered, [bulk_counts.hello(), call, read], "bulkWrite", 2)
 
 
-def histories():
+def opening_errors():
     yield continuation(True, 9)
     for ordered in (True, False):
         yield stop(ordered)
         yield continuation(ordered, 23)
+
+
+def partial(concern):
+    """A completed first batch followed by command error, or two concern errors."""
+    from .bulk_failures import CONCERN
+    n = bulk_counts.MAX
+    number = 21 if concern else 18
+    coll = f"bulk_partial_{number}"
+    ns = "contract." + coll
+    model = {"insertOne": {"namespace": ns, "document": {"a": "b"}}}
+    request = {"api": "mongoc_bulkwrite_execute", "models": [model], "repeatModel": n + 1,
+               "observeOperation": True, "observeServerReplies": True}
+    events = [bulk_counts.event(ns, BulkGenerated(size), i == 0) for i, size in enumerate((n, 1))]
+
+    def committed(size):
+        fields = {"ok": Number(1), "nErrors": 0, "nInserted": size, "nMatched": 0, "nModified": 0,
+                  "nUpserted": 0, "nDeleted": 0,
+                  "cursor": Contains({"ns": "admin.$cmd.bulkWrite", "id": Long(0), "firstBatch": []})}
+        if concern:
+            fields["writeConcernError"] = Contains(CONCERN)
+        return {"name": "bulkWrite", "reply": Contains(fields, () if concern else ("writeConcernError",))}
+
+    data = {"failCommands": ["bulkWrite"]}
+    replies = [committed(n)]
+    if concern:
+        data["writeConcernError"] = CONCERN
+        mode, count, inserted = {"times": 2}, 2, n + 1
+        issue = {"code": CONCERN["code"], "message": CONCERN["errmsg"], "details": {}}
+        error = {"topLevelError": False, "writeErrors": {}, "writeConcernErrors": {"0": issue, "1": issue}}
+        replies.append(committed(1))
+        rule = "client.fault_bulk_concerns"
+    else:
+        data["errorCode"] = 8
+        mode, count, inserted = {"skip": 1}, 1, n
+        error = exception(8)
+        rule = "client.fault_bulk_later"
+    result = {"insertedCount": Long(inserted), "matchedCount": Long(0), "modifiedCount": Long(0),
+              "upsertedCount": Long(0), "deletedCount": Long(0)}
+    expected = Contains({"events": events, "success": False, "serverReplies": replies, "exception": error,
+                         "result": result}, ("error",))
+    call = Call((rule, "client.monitor"), "bulkWrite", request, expected)
+    read = bulk_counts.command("client.fault_bulk_prefix", "contract", {"count": coll, "query": {"a": "b"}},
+                               ok(n=Number(inserted, True)))
+    plan = ClientHistory(PREFIX + str(number), (bulk_counts.hello(), call, read))
+    ordinary, = stable_client.ordinary([plan])
+    point = {"configureFailPoint": "failCommand", "mode": mode, "data": data}
+    return server_faults.with_control(ordinary, SUITE, number, 1, point, 1, 2, count, shared=True, owner="client")
+
+
+def histories():
+    yield from opening_errors()
+    yield partial(False)
+    yield partial(True)
