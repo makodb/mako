@@ -266,6 +266,7 @@ def command_line():
                                           "encrypted-metadata",
                                           "router-options", "router-transactions", "two-routers", "pinning",
                                           "transaction-selection",
+                                          "transaction-defaults",
                                           "router-recovery", "database-api", "client-lifetime", "client-errors",
                                           "inspection",
                                           "renames",

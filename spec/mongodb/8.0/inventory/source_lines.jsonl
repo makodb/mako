@@ -2513,6 +2513,7 @@
 {"source": "libmongoc/src/libmongoc/doc/mongoc_collection_find_indexes_with_opts.rst", "lines": 47}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_collection_find_with_opts.rst", "lines": 181}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_collection_get_name.rst", "lines": 28}
+{"source": "libmongoc/src/libmongoc/doc/mongoc_collection_get_write_concern.rst", "lines": 28}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_collection_insert.rst", "lines": 49}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_collection_insert_many.rst", "lines": 54}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_collection_insert_one.rst", "lines": 52}

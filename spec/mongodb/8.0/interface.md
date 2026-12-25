@@ -4957,6 +4957,20 @@ batch at the C boundary, independently check the second batch in the
 withheld reply, and require a socket error. Destruction can optionally
 send one killCursors for the original cursor on the same session.
 
+### Collection defaults inside a transaction
+
+For `--suite transaction-defaults` create the collection before
+starting a session. Inside the transaction set the new collection
+handle to `w: 0`. Read that setting back before issuing the insert.
+The [driver test](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions/tests/README.md#L81-L96)
+uses a single field `n: 1`. Check that the insert statement omits
+write concern and returns an inserted count of one. Bind the
+generated ObjectId on the started event, compare it with the result,
+commit, end the session and read all documents. Require just that
+one row. A second history sets majority concern on the transaction
+and checks it on commit. The call's `acknowledged` flag describes
+the collection getter. The result document describes the insert.
+
 ### Router choice after commit
 
 Run `--suite transaction-selection` for the two 50-read cases in the

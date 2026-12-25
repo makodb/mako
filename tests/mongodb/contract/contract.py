@@ -30,7 +30,7 @@ from mongo80 import client_errors, client_lifetime, database_api, refinement
 from mongo80 import dedicated, dedicated_auto, dedicated_load, dedicated_ranges, dedicated_writes
 from mongo80 import drain_last, jumbo, metadata_indexes, redistribution
 from mongo80 import commit_counts, pin_statements, pinning, routed_txn, routing_admin
-from mongo80 import transaction_selection
+from mongo80 import transaction_defaults, transaction_selection
 from mongo80 import schema_cases
 from mongo80 import fulltext_cases
 from mongo80 import map_reduce
@@ -1253,6 +1253,10 @@ def validate(plans, rules, layer="wire"):
                 {insert_details.WRITE, insert_details.SETUP}.intersection(s.rules)
                 for s in plan.steps)) and not insert_details.registered(plan):
             raise ValueError(f"invalid insert validation in {plan.name}")
+        if layer == "client" and (plan.name.startswith(transaction_defaults.PREFIX) or any(
+                transaction_defaults.WRITE in s.rules for s in plan.steps)
+                ) and not transaction_defaults.registered(plan):
+            raise ValueError(f"invalid transaction collection default in {plan.name}")
         if layer == "client" and (plan.name.startswith(("driver-generated_", "driver-cb_generated_")) or any(
                 {generated_ids.WRITE, generated_ids.READ}.intersection(s.rules)
                 for s in plan.steps)) and not generated_ids.registered(plan):
@@ -3530,6 +3534,8 @@ def _suites():
     store_clients = list(stable_client.ordinary(session_store.clients()))
     clients.extend(store_clients)
     txn_clients = list(stable_client.ordinary(transaction_client.histories()))
+    txn_defaults = transaction_defaults.histories()
+    txn_clients.extend(txn_defaults)
     catalog_transactions = runner_transactions.histories()
     txn_clients.extend(catalog_transactions)
     callbacks = [*callback_client.histories(), *runner_callbacks.histories()]
@@ -4084,6 +4090,7 @@ def _suites():
             client_lifetime.SUITE: direct_clients,
             client_errors.SUITE: error_clients,
             "transactions": txn + txn_clients + commit_examples + txn_write_examples + txn_fault_cases,
+            transaction_defaults.SUITE: [replica.bootstrap(), *txn_defaults],
             "sample-plans": sample_transactions + sample_clients,
             "transaction-faults": txn_fault_cases,
             "transaction-catalog": catalog_wire + catalog_transactions,

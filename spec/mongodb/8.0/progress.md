@@ -13077,6 +13077,16 @@ server id. All 3,393 offline tests, 486 sample checks, 46 two-router
 checks, 877 pinning checks and ten checkout checks passed.
 No Mako run.
 
+**Collection write concern inside a transaction**
+(`238025c4eb7da0c4`, 16,619 histories, 4,784 rules, 2,324 documents).
+Read back the unacknowledged collection setting. Check that the
+statement omits writeConcern, returns one generated ObjectId and
+stores it after commit under default and majority transaction
+options. All 3,395 offline tests, 20 default checks, 486 selection
+checks, 192 session option checks and 1,189 primary transaction
+checks passed. Two of twelve separate published predictions matched
+in the transaction suite. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
