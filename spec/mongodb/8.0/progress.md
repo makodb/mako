@@ -13177,6 +13177,16 @@ tests, 94 local calls across 26 programs and 46 MongoDB vector
 storage checks passed. The C array API takes no explicit padding.
 No Mako run.
 
+**Vector metadata and comparison in PyMongo**
+(`8c204b2bb636edef`, 16,657 histories, 4,800 rules, 2,324 documents).
+Combine the public array constructor with a live replica-set write
+and sorted read. Check all 23 numeric and 18 binary inputs, including
+the two one-bit prose examples. The pinned observer rejects nonzero
+ignored bits on encode, warns on decode and compares exact values.
+All 3,419 offline tests, five focused steps, 46 storage checks and
+892 driver-helper steps passed across overlapping selections.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

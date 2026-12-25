@@ -297,8 +297,64 @@ def interrupted(ports, req):
                 "events": listener.events, "documents": rows}
 
 
+def vectors(collection, req, listener):
+    import struct
+    import warnings
+    from bson.binary import Binary as Blob, BinaryVectorDtype
+
+    docs, encoded = [], []
+    for i, case in enumerate(req["cases"]):
+        if "numbers" in case:
+            try:
+                value = Blob.from_vector(case["numbers"], BinaryVectorDtype[case["dtype"]], case["padding"])
+            except (ValueError, struct.error):
+                result = False
+            else:
+                result = Binary(bytes(value), value.subtype)
+                docs.append({"_id": i, "encoded": value})
+            encoded.append({"case": i, "value": result})
+        if "binary" in case:
+            docs.append({"_id": i + 100, "binary": native({"v": case["binary"]})["v"]})
+    listener.active = True
+    try:
+        collection.insert_many(docs)
+        saved = list(collection.find({}).sort("_id", 1))
+    finally:
+        listener.active = False
+    decoded, values, raw = [], {}, {}
+    for doc in saved:
+        if "binary" not in doc:
+            continue
+        index = doc["_id"] - 100
+        raw[index] = doc["binary"]
+        with warnings.catch_warnings(record=True) as messages:
+            warnings.simplefilter("always")
+            try:
+                v = raw[index].as_vector()
+            except (ValueError, struct.error):
+                result = False
+            else:
+                values[index] = v
+                result = {"dtype": v.dtype.name, "padding": v.padding, "data": v.data,
+                          "warnings": [w.category.__name__ for w in messages]}
+        decoded.append({"case": index, "value": result})
+    first = len(req["cases"]) - 1
+    second = first - 1
+    third = next((d["encoded"] for d in saved if d["_id"] == first and "encoded" in d), None)
+    comparisons = {}
+    if first in values and second in values and third is not None:
+        comparisons = {"bytes12": raw[first] == raw[second], "bytes13": raw[first] == third,
+                       "vector12": values[first] == values[second], "vector13": values[first] == third.as_vector()}
+    return {"encoded": encoded, "decoded": decoded, "equality": comparisons,
+            "events": listener.events, "documents": [symbolic(d) for d in saved]}
+
+
 def observe(port, plan, rust=None, legacy=None):
-    if type(plan) is not driver_helpers.Program or plan not in driver_helpers.histories():
+    import contract
+    from mongo80 import vector_helpers
+    from mongo80.terms import same_pattern
+    if type(plan) is not driver_helpers.Program or not any(
+            p.name == plan.name and same_pattern(plan, p) for p in contract.helper_programs()):
         raise ValueError("unreviewed public helper program")
     routed = plan.profile == server_routers.PROFILE
     ports = port if routed else (port,)
@@ -322,6 +378,8 @@ def observe(port, plan, rust=None, legacy=None):
                          event_listeners=[listener], **options) as client:
             if use_rust:
                 return external(port, rust, client[req["database"]], req)
+            if step.rules == (vector_helpers.RULE,):
+                return vectors(client[req["database"]][req["collection"]], req, listener)
             if step.rules[0] in (driver_helpers.CUSTOM_ERROR, driver_helpers.CUSTOM_VALUE):
                 return application_callback(client[req["database"]], req, listener)
             if driver_helpers.MAP_CONCERN in step.rules:

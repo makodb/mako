@@ -72,7 +72,7 @@ class SuiteTests(unittest.TestCase):
         self.assertTrue((full.keys() | observers.keys() | controls.keys() | native.keys()
                          | routers.keys() | discovery.keys()).isdisjoint(controlled))
         self.assertCountEqual(controlled.keys(), [p.name for p in suites[pool_faults.SUITE]])
-        helpers = {p.name: p for p in driver_helpers.histories()}
+        helpers = {p.name: p for p in contract.helper_programs()}
         self.assertTrue(all(helpers.keys().isdisjoint(registry) for registry in
                             (full, observers, controls, native, routers, discovery, controlled)))
         self.assertCountEqual(helpers, [p.name for p in suites[driver_helpers.SUITE]])
@@ -118,6 +118,7 @@ class SuiteTests(unittest.TestCase):
                             "retry-pool": discovery,
                             "transaction-pool": helpers,
                             "callback-results": helpers,
+                            "vector-helpers": helpers,
                             "retry-cmap": helpers,
                             "insert-faults": native,
                             "crud-prose-faults": native,

@@ -4957,6 +4957,24 @@ batch at the C boundary, independently check the second batch in the
 withheld reply, and require a socket error. Destruction can optionally
 send one killCursors for the original cursor on the same session.
 
+### Numeric vector constructor and ignored bits
+
+Use `--suite vector-helpers` for the [three driver examples](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/bson-binary-vector/tests/README.md#L58-L119).
+The [pinned PyMongo 4.20.3 observer](origins.json) has a constructor
+that accepts an array, dtype and padding. Test all 21 fixture arrays
+and the two one-bit examples. Require errors for invalid input and
+exact subtype 9 bytes for the ten successes.
+
+Store these ten results alongside 18 independent binary inputs.
+Capture the insert and sorted find, then decode the returned BSON.
+Check float32 rounding, signed int8 and packed bytes with dtype and
+padding. On decode the [versioned observer](https://github.com/mongodb/mongo-python-driver/blob/4.20.3/bson/binary.py#L610-L626)
+warns for the two nonzero ignored-bit inputs and preserves their
+values. The other six malformed binary inputs raise errors. Compare
+the one-bit examples in both binary and typed form. Keep this
+permitted version behavior distinct from strict typed view rejection
+and raw server byte equality.
+
 ### Typed libbson vectors
 
 Run `driver-model --offline --suite bson-vectors` for 26 local
