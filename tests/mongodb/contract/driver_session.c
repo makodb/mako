@@ -3,6 +3,60 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* One public operation per worker. The pool lends a client to exactly
+ * one thread at a time. No client handle crosses a return to the pool. */
+bool checkout_operation(mongoc_client_t *client, const char *name, unsigned index) {
+    mongoc_collection_t *coll = mongoc_client_get_collection(client, "contract", name);
+    bson_t empty = BSON_INITIALIZER, value = BSON_INITIALIZER, update = BSON_INITIALIZER;
+    BSON_APPEND_INT32(&value, "a", 1);
+    BSON_APPEND_DOCUMENT(&update, "$set", &value);
+    bson_error_t error = {0};
+    bool ok;
+    switch (index) {
+    case 0:
+        ok = mongoc_collection_insert_one(coll, &empty, NULL, NULL, &error);
+        break;
+    case 1:
+        ok = mongoc_collection_delete_one(coll, &empty, NULL, NULL, &error);
+        break;
+    case 2:
+        ok = mongoc_collection_update_one(coll, &empty, &update, NULL, NULL, &error);
+        break;
+    case 3: {
+        mongoc_bulk_operation_t *bulk = mongoc_collection_create_bulk_operation_with_opts(coll, NULL);
+        ok = mongoc_bulk_operation_update_one_with_opts(bulk, &empty, &update, NULL, &error) &&
+             mongoc_bulk_operation_execute(bulk, NULL, &error) != 0;
+        mongoc_bulk_operation_destroy(bulk);
+        break;
+    }
+    case 4:
+    case 5:
+    case 6: {
+        mongoc_find_and_modify_opts_t *opts = mongoc_find_and_modify_opts_new();
+        ok = index == 4 ? mongoc_find_and_modify_opts_set_flags(opts, MONGOC_FIND_AND_MODIFY_REMOVE)
+                        : mongoc_find_and_modify_opts_set_update(opts, index == 5 ? &update : &value);
+        ok = ok && mongoc_collection_find_and_modify_with_opts(coll, &empty, opts, NULL, &error);
+        mongoc_find_and_modify_opts_destroy(opts);
+        break;
+    }
+    case 7: {
+        mongoc_cursor_t *cursor = mongoc_collection_find_with_opts(coll, &empty, NULL, NULL);
+        const bson_t *row;
+        while (mongoc_cursor_next(cursor, &row)) {}
+        ok = !mongoc_cursor_error(cursor, &error);
+        mongoc_cursor_destroy(cursor);
+        break;
+    }
+    default:
+        exit(2);
+    }
+    bson_destroy(&update);
+    bson_destroy(&value);
+    bson_destroy(&empty);
+    mongoc_collection_destroy(coll);
+    return ok;
+}
+
 static mongoc_session_opt_t *options(const bson_t *req) {
     mongoc_session_opt_t *opts = mongoc_session_opts_new();
     bson_iter_t it;

@@ -479,6 +479,72 @@ static void await_worker(pool_observer_t *state, bool *flag) {
     pthread_mutex_unlock(&state->lock);
 }
 
+typedef struct {
+    borrower_t job;
+    pthread_barrier_t *ready;
+    const char *collection;
+    unsigned index;
+    bool success;
+} checkout_t;
+
+static void *checkout_worker(void *arg) {
+    checkout_t *work = arg;
+    borrower = &work->job;
+    mongoc_client_pool_t *pool = borrower->observer->pool;
+    int rc = pthread_barrier_wait(work->ready);
+    if (rc && rc != PTHREAD_BARRIER_SERIAL_THREAD) exit(2);
+    mongoc_client_t *client = mongoc_client_pool_pop(pool);
+    if (!client) exit(2);
+    work->success = checkout_operation(client, work->collection, work->index);
+    mongoc_client_pool_push(pool, client);
+    borrower = NULL;
+    return NULL;
+}
+
+static void checkout_trials(pool_observer_t *state, const bson_t *req, bson_t *out) {
+    enum { WORKERS = 8, ROUNDS = 5 };
+    const char *collection = text(req, "collection");
+    if (positive_option(req, "sessionTrials", ROUNDS) != ROUNDS ||
+        strcmp(collection, "session_checkout")) exit(2);
+    pthread_barrier_t ready;
+    if (pthread_barrier_init(&ready, NULL, WORKERS)) exit(2);
+    bson_t rounds = BSON_INITIALIZER;
+    pthread_mutex_lock(&state->lock);
+    state->active = true;
+    pthread_mutex_unlock(&state->lock);
+    for (unsigned trial = 0; trial < ROUNDS; ++trial) {
+        pthread_t threads[WORKERS];
+        checkout_t workers[WORKERS];
+        bson_t events[WORKERS], results = BSON_INITIALIZER;
+        for (unsigned i = 0; i < WORKERS; ++i) {
+            bson_init(&events[i]);
+            workers[i] = (checkout_t){.job = {.observer = state, .events = &events[i]},
+                                      .index = i, .ready = &ready, .collection = collection};
+            if (pthread_create(&threads[i], NULL, checkout_worker, &workers[i])) exit(2);
+        }
+        for (unsigned i = 0; i < WORKERS; ++i) {
+            if (pthread_join(threads[i], NULL)) exit(2);
+            bson_t row = BSON_INITIALIZER;
+            BSON_APPEND_BOOL(&row, "success", workers[i].success);
+            BSON_APPEND_ARRAY(&row, "events", &events[i]);
+            append_event(&results, i, &row);
+            bson_destroy(&row);
+            bson_destroy(&events[i]);
+        }
+        const char *key;
+        char buffer[16];
+        bson_uint32_to_string(trial, &key, buffer, sizeof buffer);
+        BSON_APPEND_ARRAY(&rounds, key, &results);
+        bson_destroy(&results);
+    }
+    pthread_mutex_lock(&state->lock);
+    state->active = false;
+    pthread_mutex_unlock(&state->lock);
+    if (pthread_barrier_destroy(&ready)) exit(2);
+    BSON_APPEND_ARRAY(out, "rounds", &rounds);
+    bson_destroy(&rounds);
+}
+
 static void same_collection(const bson_t *request, const bson_t *other) {
     if (strcmp(text(request, "api"), text(other, "api")) ||
         strcmp(text(request, "database"), text(other, "database")) ||
@@ -681,6 +747,10 @@ bool pool_control(pool_observer_t *state, const char *uri, mongoc_client_t **cli
         pthread_mutex_lock(&state->lock);
         state->active = ok;
         pthread_mutex_unlock(&state->lock);
+    } else if (bson_has_field(req, "sessionTrials")) {
+        if (*client || strcmp(api, "mongoc_client_pool_pop")) exit(2);
+        checkout_trials(state, req, out);
+        ok = true;
     } else if (bson_has_field(req, "poolSlot")) {
         ok = borrower_call(state, client, req, out);
     } else if (!strcmp(api, "mongoc_client_pool_max_size")) {

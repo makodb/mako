@@ -13021,6 +13021,15 @@ execution on foreign and expired options. All 3,380 offline
 tests and 875 bulk, watch, GridFS and collection steps passed.
 Both published collection bulk examples matched. No Mako run.
 
+**Implicit sessions at concurrent checkout**
+(`162979bb28255bf5`, 16,609 histories, 4,771 rules, 2,324 documents).
+Start eight C workers together five times on a one-client
+pool with retryWrites enabled. Validate all 40 results and
+count distinct UUIDs from the actual command-started events.
+All 3,383 offline tests and 10 checkout, 189 pool settings,
+147 bulk and 97 watch checks passed. Four of 70 reuse steps
+differed, all matching C pruning of unused IDs. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

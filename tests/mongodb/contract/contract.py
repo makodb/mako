@@ -229,7 +229,7 @@ from mongo80 import stream_expired, stream_members, stream_routed
 from mongo80 import stream_initial, stream_positions, watch_catalog, watch_changes, watch_resume
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import session_atomic, session_catalog, session_commands, session_methods, session_namespaces
-from mongo80 import session_bulk, session_gridfs, session_watch
+from mongo80 import session_bulk, session_checkout, session_gridfs, session_watch
 from mongo80 import session_buffer, session_fork, session_gossip, session_heartbeat, session_preference, session_reuse
 from mongo80 import concerns, replica, retry, retry_client, session_access, session_client, sessions
 from mongo80 import session_store
@@ -957,7 +957,7 @@ def pooled_clients(profile=None):
     candidates = (*selection_cases(), *topology_events.histories(), *heartbeat_modes.histories(),
                   *topology_snapshots.histories(),
                   *topology_logs.histories(), *monitor_recovery.histories(), *primary_change.histories(),
-                  session_heartbeat.history(True),
+                  session_heartbeat.history(True), session_checkout.history(),
                   *(p for p in session_reuse.histories() if type(p) is pool_settings.PoolHistory),
                   *pool_settings.histories(), *(p for p in certificate_users.settings() if p.pooled),
                   *(p for p in socket_timeouts.histories() if p.pooled))
@@ -1004,6 +1004,11 @@ def check_session_order(plan):
 
 
 def check_pool_settings(plan):
+    if plan.name == session_checkout.NAME or any("sessionTrials" in s.request or session_checkout.RULE in s.rules
+                                                for s in plan.steps):
+        if not session_checkout.registered(plan):
+            raise ValueError("invalid pooled session operations")
+        return
     if plan.name.startswith(session_reuse.PREFIX):
         return check_session_order(plan)
     if type(plan) is socket_timeouts.Program:
@@ -1482,7 +1487,8 @@ def validate(plans, rules, layer="wire"):
             check_socket_timeouts(plan)
             check_topology_snapshots(plan)
         if layer == "client" and (type(plan) is pool_settings.PoolHistory
-                                  or any("poolSlot" in s.request for s in plan.steps)):
+                                  or any({"poolSlot", "sessionTrials"}.intersection(s.request)
+                                         or session_checkout.RULE in s.rules for s in plan.steps)):
             check_pool_settings(plan)
         if layer == "client" and (isinstance(plan, (monitored_batches.ClientDefault, selection_logs.Selection,
                                                    pool_settings.PoolHistory,
@@ -3470,6 +3476,8 @@ def _suites():
     clients.extend(session_clients)
     session_orders = list(session_reuse.histories())
     clients.extend(session_orders)
+    checkout_sessions = list(session_checkout.histories())
+    clients.extend(checkout_sessions)
     session_buffers = list(session_buffer.histories())
     clients.extend(session_buffers)
     session_prefs = list(session_preference.histories())
@@ -4034,6 +4042,7 @@ def _suites():
             "query-settings": [shape_local] + shapes + shape_clients + [shape_restart],
             "sessions": session_wire + session_clients,
             session_reuse.SUITE: session_orders,
+            session_checkout.SUITE: checkout_sessions,
             session_buffer.SUITE: session_buffers,
             session_preference.SUITE: session_prefs,
             session_preference.ROUTERS: [session_router_init, *session_routers],

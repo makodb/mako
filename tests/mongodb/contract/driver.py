@@ -687,7 +687,8 @@ def connection_string(port, plan, trust):
                     "&serverSelectionTimeoutMS=5000&socketTimeoutMS=15000")
     if plan.name.startswith(session_reuse.PREFIX) or any("poolOrder" in s.request for s in plan.steps):
         contract.check_session_order(plan)
-    if type(plan) is pool_settings.PoolHistory or any("poolSlot" in s.request for s in plan.steps):
+    if type(plan) is pool_settings.PoolHistory or any(
+            {"poolSlot", "sessionTrials"}.intersection(s.request) for s in plan.steps):
         contract.check_pool_settings(plan)
         if type(port) is not int or not 0 < port < 65536 or trust is not None:
             raise ValueError("client pool requires one private port")
@@ -1342,9 +1343,27 @@ def routed_batches(result):
                   pendingBatches=waiting)
 
 
+def session_counts(rounds):
+    """Compute distinct ids from the same started events the matcher sees."""
+    from mongo80.terms import Kind
+    result = []
+    for trial in rounds:
+        ids = set()
+        for worker in trial:
+            for event in worker["events"]:
+                lsid = event["command"].get("lsid")
+                # Missing and ill-typed ids must also fail the event predicate.
+                if type(lsid) is dict and Kind.UUID4.accepts(lsid.get("id")):
+                    ids.add(lsid["id"])
+        result.append({"distinct": len(ids)})
+    return result
+
+
 def project_observations(plan, steps, observations):
     terminal = []
     for step, result in zip(steps, observations, strict=True):
+        if "sessionTrials" in step.request:
+            result["counts"] = session_counts(result["rounds"])
         if type(step) is monitored_interrupt.Writer:
             result["outcome"] = {k: result.pop(k) for k in ("success", "reply", "error") if k in result}
         if cursor_outage_client.RESUME in step.rules:
