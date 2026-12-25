@@ -13492,6 +13492,19 @@ The new bundle matched a separate manifest generated under another
 hash seed and an independently compiled coverage matrix byte for byte.
 Use `encryption-prose` for focused checks. No Mako run.
 
+**Machine and human OIDC projections**
+(`795fef849568c115`, 19,515 histories, 4,944 rules, 2,394 documents).
+All 3,547 offline checks and all 163 steps in 20 machine histories
+passed. The ten-thread C pool shared a single callback across 1,000
+reads. PyMongo passed 17 of 19 human programs. In the two local
+variants of example 1.7 the URI-only error did not identify
+`ALLOWED_HOSTS` and supplying a callback allowed client construction.
+These checks stop before connecting. They do not establish how a
+remote host would be handled. The [case index](inventory/oidc_prose.jsonl)
+records all 34 numbered examples and flags the two Azure VM cases.
+Authentication replies use a private peer. No identity service or
+Mako validation ran.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

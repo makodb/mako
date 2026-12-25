@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `64d6158aa540734f`. Regenerate with `coverage --matrix`.
+Snapshot `795fef849568c115`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -95,7 +95,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Sampled-que
 | log-rename | 9 | 0 | 36 | 0 | 0 | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
 | log-reopen | 8 | 0 | 37 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | no-scripting | 7 | 0 | 19 | 0 | 0 | 0 | 6 | 0 | 0 | 6 | 0 | 0 |
-| oidc-local-peer | 9 | 0 | 0 | 0 | 0 | 0 | 80 | 0 | 60 | 9 | 0 | 0 |
+| oidc-local-peer | 20 | 0 | 0 | 0 | 0 | 0 | 163 | 0 | 142 | 21 | 0 | 0 |
 | preset-router | 2 | 0 | 50 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | private-shutdown | 7 | 1 | 22 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | queryable-encryption | 310 | 0 | 4 | 0 | 0 | 0 | 6869 | 41 | 214 | 2439 | 0 | 0 |
@@ -529,9 +529,9 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 35 | 0 | 30 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 231 | 0 | 0 | 0 | 0 | 0 | 217 | 81 | 272 | 21/21 |
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 51 | 0 | 175 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 370 | 0 | 0 | 0 | 21 | 6 | 447 | 173 | 515 | 10/10 |
-| `find` | partial | 0 | 54 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 4 | 5 | 8 | 0 | 11 | 1 | 0 | 37 | 1692 | 5 | 1536 | 17 | 2 | 11 | 0 | 0 | 0 | 6 | 0 | 11215 | 0 | 14 | 13 | 5680 | 331 | 19539 | 1231 | 13248 | 22/22 |
+| `find` | partial | 0 | 54 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 4 | 5 | 8 | 0 | 11 | 1 | 0 | 37 | 1692 | 5 | 1536 | 17 | 2 | 11 | 0 | 0 | 0 | 6 | 0 | 11215 | 0 | 14 | 13 | 5680 | 331 | 19539 | 1231 | 13254 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 48 | 0 | 262 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 807 | 0 | 0 | 0 | 19 | 5 | 920 | 221 | 907 | 15/15 |
-| `insert` | partial | 0 | 8 | 0 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 3 | 1 | 0 | 37 | 1341 | 2 | 663 | 10 | 2 | 16 | 0 | 0 | 0 | 1 | 0 | 5873 | 0 | 8 | 24 | 616 | 158 | 8492 | 369 | 7488 | 6/6 |
+| `insert` | partial | 0 | 8 | 0 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 3 | 1 | 0 | 37 | 1341 | 2 | 663 | 10 | 2 | 16 | 0 | 0 | 0 | 1 | 0 | 5873 | 0 | 8 | 24 | 616 | 158 | 8492 | 369 | 7494 | 6/6 |
 | `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 85 | 0 | 181 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 2015 | 0 | 4 | 0 | 506 | 6 | 2614 | 183 | 2260 | 16/16 |
 
 ### Replication Commands
@@ -725,15 +725,15 @@ The [failpoint suite](README.md#test-commands) defines 19 separate histories. Th
 
 ## Driver specification sources
 
-The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 27 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 2,187 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
+The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 29 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 2,165 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
 
 Explicit prose test sections appear below. The count is the number of distinct rules citing any line of that section.
 
 | Source section | Rules |
 |---|---:|
 | [auth/tests/README.md lines 49–89](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/auth/tests/README.md#L49-L89) | 1 |
-| [auth/tests/mongodb-oidc.md lines 19–270](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/auth/tests/mongodb-oidc.md#L19-L270) | 0 |
-| [auth/tests/mongodb-oidc.md lines 291–593](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/auth/tests/mongodb-oidc.md#L291-L593) | 0 |
+| [auth/tests/mongodb-oidc.md lines 19–270](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/auth/tests/mongodb-oidc.md#L19-L270) | 13 |
+| [auth/tests/mongodb-oidc.md lines 291–593](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/auth/tests/mongodb-oidc.md#L291-L593) | 10 |
 | [bson-binary-vector/tests/README.md lines 58–120](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/bson-binary-vector/tests/README.md#L58-L120) | 5 |
 | [bson-corpus/bson-corpus.md lines 233–369](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/bson-corpus/bson-corpus.md#L233-L369) | 5 |
 | [change-streams/tests/README.md lines 163–248](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/change-streams/tests/README.md#L163-L248) | 32 |
@@ -774,7 +774,7 @@ The [discovery fault suite](README.md#discovery-faults) runs 28 pool programs wi
 
 The [pool fault suite](README.md#pool-faults) observes 17 pool programs under installed server faults. Its public callbacks come from the Python observer.
 
-The [driver helper suite](README.md#driver-helpers) adds 193 public API programs. The C driver retains its own verdict and capability limits.
+The [driver helper suite](README.md#driver-helpers) adds 212 public API programs. The C driver retains its own verdict and capability limits.
 
 The [authenticated retry suite](README.md#authenticated-retries) has 78 pool observer programs plus replica setup. The literal network failures and the extra code 91 controls keep separate verdicts.
 
@@ -861,7 +861,7 @@ The [conditional contracts](inventory/conditional.jsonl) cover the remaining 375
 
 ## C driver entry points
 
-Local C programs select 134 additional libmongoc entry points and 34 libbson functions for [time](inventory/bson_time.jsonl), [vectors](inventory/bson_vector_api.jsonl), [BSON prose](inventory/bson_prose_api.jsonl) and the [corpus](inventory/bson_corpus_api.jsonl) outside the deployment totals. The URI runner excludes 22 [published cases](inventory/uri_cases.jsonl). The local results carry no deployment credit.
+Local C programs select 133 additional libmongoc entry points and 34 libbson functions for [time](inventory/bson_time.jsonl), [vectors](inventory/bson_vector_api.jsonl), [BSON prose](inventory/bson_prose_api.jsonl) and the [corpus](inventory/bson_corpus_api.jsonl) outside the deployment totals. The URI runner excludes 22 [published cases](inventory/uri_cases.jsonl). The local results carry no deployment credit.
 
 | Local suite | Programs | API calls | Distinct functions |
 |---|---|---|---|
@@ -920,7 +920,7 @@ The pinned build installs 52 headers declaring 770 functions. The public include
 
 Each explicitly modeled call counts once, even if the driver rejects it locally or sends multiple commands. Callback getters have separate counts for results checked inside a callback. Incidental adapter calls receive no credit. Use `coverage --details` for each declaration, its source location and counts by profile.
 
-Of the public declarations, 633 have deployment calls, 134 more have only local calls, 0 callable declarations have no check and 2 deprecated names have no symbol in the pinned builds. The driver action verifies both types and linkage.
+Of the public declarations, 634 have deployment calls, 133 more have only local calls, 0 callable declarations have no check and 2 deprecated names have no symbol in the pinned builds. The driver action verifies both types and linkage.
 
 | Header | Deployment | Local only | Open | Declaration only |
 |---|---|---|---|---|
@@ -962,6 +962,6 @@ Of the public declarations, 633 have deployment calls, 134 more have only local 
 | `mongoc-stream.h` | 13 | 2 | 0 | 0 |
 | `mongoc-structured-log.h` | 14 | 4 | 0 | 0 |
 | `mongoc-topology-description.h` | 6 | 0 | 0 | 0 |
-| `mongoc-uri.h` | 12 | 39 | 0 | 0 |
+| `mongoc-uri.h` | 13 | 38 | 0 | 0 |
 | `mongoc-version-functions.h` | 0 | 5 | 0 | 0 |
 | `mongoc-write-concern.h` | 20 | 0 | 0 | 0 |

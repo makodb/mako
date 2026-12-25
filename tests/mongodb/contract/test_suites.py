@@ -130,6 +130,7 @@ class SuiteTests(unittest.TestCase):
                             "timeout-streams": helpers,
                             "timeout-tailable": helpers,
                             "timeout-key-vault": helpers,
+                            "oidc-human": helpers,
                             "timeout-selection": helpers,
                             "timeout-handshakes": separate[monitor.SUITE],
                             "retry-cmap": helpers,

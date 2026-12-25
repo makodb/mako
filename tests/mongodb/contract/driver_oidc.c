@@ -1,6 +1,7 @@
 /* MONGODB-OIDC conformance at the dedicated loopback protocol fixture.
  * Return fixed, deliberately non-credential test strings only. */
 #include "driver.h"
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -61,7 +62,8 @@ static mongoc_oidc_credential_t *MONGOC_CALL fixture(mongoc_oidc_callback_params
 
 void oidc_collect(bson_t *events, const bson_t *req) {
     cancel = req && bson_has_field(req, "oidcCancel");
-    stop = cancel && !strcmp(text(req, "oidcCancel"), "stop");
+    stop = (cancel && !strcmp(text(req, "oidcCancel"), "stop")) ||
+           (req && bson_has_field(req, "oidcNull"));
     if (trace && events) exit(2);
     trace = events;
     count = 0;
@@ -71,10 +73,101 @@ bool oidc_closed(void) {
     return !trace && !callback && !pool && !standalone;
 }
 
+/* OIDC machine example 1.2 checks a single callback across a shared pool.
+ * Collect the per-thread counts independently and publish them after join. */
+typedef struct {
+    pthread_barrier_t *first;
+    uint32_t reads;
+} reader_t;
+
+static pthread_mutex_t fixture_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static mongoc_oidc_credential_t *MONGOC_CALL pooled_fixture(mongoc_oidc_callback_params_t *params) {
+    if (pthread_mutex_lock(&fixture_lock)) exit(2);
+    mongoc_oidc_credential_t *value = fixture(params);
+    if (pthread_mutex_unlock(&fixture_lock)) exit(2);
+    return value;
+}
+
+static void *reads(void *arg) {
+    reader_t *reader = arg;
+    for (int i = 0; i < 100; ++i) {
+        mongoc_client_t *client = mongoc_client_pool_pop(pool);
+        if (!client) exit(2);
+        if (!i) {
+            int rc = pthread_barrier_wait(reader->first);
+            if (rc && rc != PTHREAD_BARRIER_SERIAL_THREAD) exit(2);
+        }
+        mongoc_collection_t *coll = mongoc_client_get_collection(client, "test", "collName");
+        bson_t filter = BSON_INITIALIZER;
+        bson_error_t error = {0};
+        mongoc_cursor_t *cursor = mongoc_collection_find_with_opts(coll, &filter, NULL, NULL);
+        const bson_t *row = NULL;
+        if (!mongoc_cursor_next(cursor, &row) && !mongoc_cursor_error(cursor, &error)) ++reader->reads;
+        mongoc_cursor_destroy(cursor);
+        bson_destroy(&filter);
+        mongoc_collection_destroy(coll);
+        mongoc_client_pool_push(pool, client);
+    }
+    return NULL;
+}
+
+static void read_pool(mongoc_client_t *client, const bson_t *req, bson_t *out) {
+    enum { N = 10 };
+    bson_iter_t it;
+    if (pool || callback || trace ||
+        !bson_iter_init_find(&it, req, "threads") || !BSON_ITER_HOLDS_INT32(&it) || bson_iter_int32(&it) != N ||
+        !bson_iter_init_find(&it, req, "finds") || !BSON_ITER_HOLDS_INT32(&it) || bson_iter_int32(&it) != 100) exit(2);
+    pthread_t threads[N];
+    reader_t workers[N] = {0};
+    pthread_barrier_t barrier;
+    if (pthread_barrier_init(&barrier, NULL, N)) exit(2);
+    pool = mongoc_client_pool_new(mongoc_client_get_uri(client));
+    callback = mongoc_oidc_callback_new_with_user_data(pooled_fixture, &invocation);
+    if (!pool || !callback || !mongoc_client_pool_set_oidc_callback(pool, callback)) exit(2);
+    bson_t callbacks = BSON_INITIALIZER;
+    oidc_collect(&callbacks, NULL);
+    for (int i = 0; i < N; ++i) {
+        workers[i].first = &barrier;
+        if (pthread_create(&threads[i], NULL, reads, &workers[i])) exit(2);
+    }
+    bson_t counts = BSON_INITIALIZER;
+    for (int i = 0; i < N; ++i) {
+        if (pthread_join(threads[i], NULL)) exit(2);
+        char key[8];
+        int len = snprintf(key, sizeof(key), "%d", i);
+        bson_append_int32(&counts, key, len, (int32_t)workers[i].reads);
+    }
+    if (pthread_barrier_destroy(&barrier)) exit(2);
+    mongoc_client_pool_destroy(pool);
+    pool = NULL;
+    mongoc_oidc_callback_destroy(callback);
+    callback = NULL;
+    oidc_collect(NULL, NULL);
+    BSON_APPEND_ARRAY(out, "oidcCallbacks", &callbacks);
+    BSON_APPEND_ARRAY(out, "reads", &counts);
+    bson_destroy(&counts);
+    bson_destroy(&callbacks);
+}
+
 void invoke_oidc(mongoc_client_t *client, const bson_t *req, bson_t *out) {
     const char *api = text(req, "api");
     bool ok = true;
-    if (!pool && !strcmp(api, "mongoc_client_pool_new")) {
+    if (!strcmp(api, "mongoc_client_pool_new") && bson_has_field(req, "oidcPooledReads")) {
+        read_pool(client, req, out);
+    } else if (!strcmp(api, "mongoc_uri_new_with_error")) {
+        /* Parse only the fixed public configuration example. No client is constructed. */
+        bson_error_t error = {0};
+        const char *uri = text(req, "oidcUri");
+        if (strcmp(uri, "mongodb://localhost:27017/?retryReads=false&authMechanism=MONGODB-OIDC"
+                        "&authMechanismProperties=ENVIRONMENT:azure,ALLOWED_HOSTS:")) exit(2);
+        mongoc_uri_t *test_uri = mongoc_uri_new_with_error(uri, &error);
+        ok = test_uri != NULL;
+        BSON_APPEND_BOOL(out, "invalidArgument", error.domain == MONGOC_ERROR_COMMAND &&
+                         error.code == MONGOC_ERROR_COMMAND_INVALID_ARG);
+        BSON_APPEND_BOOL(out, "unsupported", strstr(error.message, "Unsupported") != NULL);
+        mongoc_uri_destroy(test_uri);
+    } else if (!pool && !strcmp(api, "mongoc_client_pool_new")) {
         pool = mongoc_client_pool_new(mongoc_client_get_uri(client));
         ok = pool != NULL;
     } else if (pool && !strcmp(api, "mongoc_client_pool_destroy")) {

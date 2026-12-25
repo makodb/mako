@@ -397,6 +397,9 @@ def observe(port, plan, rust=None, legacy=None, node=None):
     if (type(ports) is not tuple or len(ports) != (2 if routed else 1)
             or any(type(p) is not int or not 0 < p < 65536 for p in ports) or len(set(ports)) != len(ports)):
         raise ValueError("invalid private helper ports")
+    if plan.suite == contract.oidc_human.SUITE:
+        import oidc_human_target
+        return oidc_human_target.observe(port, plan.steps[0].request)
     if plan.suite in (handshake_helpers.SUITE, metadata_updates.SUITE, contract.timeout_prose.SELECTION):
         import handshake_target
         return handshake_target.observe(port, plan)

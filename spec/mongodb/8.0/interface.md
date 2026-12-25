@@ -6267,6 +6267,41 @@ directory and runs the observer against loopback endpoints. Archive
 installation scripts never run. The first online run of a Node.js
 selection populates the cache for subsequent offline use.
 
+### OIDC machine and human examples
+
+The [case index](inventory/oidc_prose.jsonl) tracks 17 machine and 17
+human examples in the [authentication tests](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/auth/tests/mongodb-oidc.md).
+Run `--suite oidc-protocol --also-suite oidc-human`. The driver speaks
+to a private protocol peer using public test values and a synthetic
+issuer. The peer controls authentication replies and forwards the
+ordinary database work to a private Community deployment. These runs
+exercise client behavior. Actual identity providers, token files, named
+identities, Azure VM examples 5.1–5.2 and server OIDC validation remain
+separate prerequisites.
+
+* [Machine callbacks](mongo80/oidc.py) follow the [C examples](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/tests/test-mongoc-oidc.c).
+  Ten threads share a pool, authenticate ten application connections
+  and complete 100 reads each with one callback in total. In 2.3 the
+  typed C constructor requires a value. The C substitution shares the
+  refused-credential case 3.2 and leaves an absent value untested.
+* A non-authentication error preserves the cached value. A later refusal
+  with code 18 forces a new callback. After code 391, check read and
+  write failures on a second refusal, separate speculative from explicit
+  authentication, and check both documents on a successful retry.
+  In 4.5 session creation discovers the server. Authentication takes
+  place on first use. Both read attempts must carry the same session ID.
+* [Human callbacks](mongo80/oidc_human.py) use PyMongo. The 19 programs
+  cover the 17 examples with two forms each of 1.6 and 1.7. For 1.6
+  neither blocked host may reach the callback. For 1.7 use direct
+  loopback addresses in place of the SRV recipe. The URI-only variant
+  requires a configuration error naming `ALLOWED_HOSTS`. A missing-callback
+  error is insufficient. With a programmatic callback the second variant
+  checks for a configuration error and stops before I/O even when the
+  client was successfully constructed.
+* In 4.3 use an inert unusable refresh value and require recovery.
+  In 4.4 require three callbacks through the final refusal. The transcript
+  keeps callback metadata and counts without retaining credential values.
+
 ### C driver encryption examples
 
 The [numbered inventory](inventory/encryption_prose.jsonl) retains the

@@ -18,6 +18,7 @@ APP = "mongodb-oidc-no-retry"
 DB = "test"
 COLL = "collName"
 DOC = {"_id": 1, "x": 1}
+SECOND = {"_id": 2, "x": 2}
 LOGIN = "MONGODB-OIDC"
 PREFIX = "mongoc_oidc_"
 CLIENT = "mongoc_client_set_oidc_callback"
@@ -202,4 +203,5 @@ def published():
 
 
 def histories():
-    return [*published(), lifetime(), cancellation(True), cancellation(False)]
+    from . import oidc_prose
+    return [*published(), lifetime(), cancellation(True), cancellation(False), *oidc_prose.histories()]

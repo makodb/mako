@@ -108,6 +108,7 @@ def command_line():
                                           "timeout-streams",
                                           "timeout-tailable",
                                           "timeout-key-vault",
+                                          "oidc-human",
                                           "timeout-selection",
                                           "timeout-handshakes",
                                           "retry-routers", "retry-sequences", "retry-members", "retry-pool", "retry-cmap",

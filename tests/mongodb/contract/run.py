@@ -643,7 +643,8 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
 
 def record_failure(target, failures, plan, index, step, error, *, continued=False, terminal=False):
     # Never print or persist account payloads, even for malformed replies.
-    sensitive = plan.profile == oidc.PROFILE or plan.profile in replica.TLS or any(
+    sensitive = (plan.profile == oidc.PROFILE or plan.profile in replica.TLS
+                 or getattr(plan, "suite", None) == contract.oidc_human.SUITE) or any(
         s.command in ("createUser", "updateUser", "usersInfo") for s in plan.steps)
     reason = "Account history failed (payload withheld)" if sensitive else str(error)[:600]
     if plan.profile in replica.VAULT_PROFILES:
