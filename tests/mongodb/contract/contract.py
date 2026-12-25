@@ -82,6 +82,7 @@ from mongo80 import commit_programs, transaction_catalog, transaction_faults, tr
 from mongo80 import legacy_hello
 from mongo80 import bson_time, client_compression, driver_runtime, library, socket_calls, tls_streams
 from mongo80 import message_sections
+from mongo80 import compression_ping
 from mongo80 import uri_parser, uri_settings, wire_compression
 from mongo80 import uri_constraints
 from mongo80 import uri_controls, uri_disclosure, uri_prose, uri_release
@@ -738,7 +739,7 @@ def compressor_cases(layer):
     module = {"wire": wire_compression, "client": client_compression}[layer]
     plans = (*module.histories(), *module.extended())
     if layer == "client":
-        plans = (*plans, *message_sections.histories())
+        plans = (*plans, *message_sections.histories(), *compression_ping.histories())
     if layer == "wire":
         control, = (p for p in declared_hello.histories(driver=False) if "compression" in p.steps[0].request)
         plans = (*plans, control, api_stable_hello.ordinary("compression", driver=False))
@@ -1755,7 +1756,7 @@ def validate(plans, rules, layer="wire"):
                 or {ordinary_connection.REJECT, ordinary_connection.ACCEPT}.intersection(s.rules) for s in plan.steps)):
             if plan not in (*ordinary_connection.histories(), balanced.client()) or type(plan.load_balanced) is not bool:
                 raise ValueError("invalid load balancing client")
-        explicit_codecs = plan.profile in wire_compression.CONFIGURED
+        explicit_codecs = plan.profile in wire_compression.CONFIGURED or plan.profile in compression_ping.ENABLED
         if layer == "client" and (type(plan) is handshake_env.Program or any(
                 "initialHandshake" in s.expect.fields or handshake_env.RULES.intersection(s.rules) for s in plan.steps)):
             if not registered_environment(plan):
@@ -1771,7 +1772,7 @@ def validate(plans, rules, layer="wire"):
             if not registered_compression(plan, layer):
                 raise ValueError(f"invalid compression negotiation or framing in {plan.name}")
         if plan.profile not in ("standalone", "configured", "secure", scripting_cases.DISABLED, fusion_cases.PROFILE,
-                                 *wire_compression.CONFIGURED,
+                                 *wire_compression.CONFIGURED, *compression_ping.ENABLED,
                                  catalog_storage.PROFILE, index_forms.PROFILE, external_pipes.PROFILE,
                                  query_telemetry.PROFILE, search_service.PROFILE, oidc.PROFILE,
                                  *replica.SETUPS, *rotation.MODES, replica.CERTS, replica.X509, lifecycle.PROFILE,
@@ -3574,6 +3575,8 @@ def _suites():
     settings_clients = client_settings.histories() + client_owners.histories() + modify_options + session_options
     clients.extend(settings_clients)
     compression_clients = client_compression.histories()
+    compression_pings = compression_ping.histories()
+    clients.extend(compression_pings)
     section_clients = message_sections.histories()
     clients.extend(section_clients)
     clients.extend(compression_clients)
@@ -4115,6 +4118,7 @@ def _suites():
             "legacy-handshake": [*legacy_handshake_wire],
             "compression": [*compression_wire, *compression_clients],
             "compression-client": compression_clients,
+            compression_ping.SUITE: compression_pings,
             message_sections.SUITE: section_clients,
             wire_compression.SUITE: [*compression_wire, *codec_wire, *compression_clients, *codec_clients],
             "status-options": [*status_options_wire, *status_options_clients],

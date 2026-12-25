@@ -1037,6 +1037,12 @@ def connection_string(port, plan, trust):
         if (plan.read_level, plan.write) != ("local", 1) or plan.profile not in ("replica", replica.STORE):
             raise ValueError("invalid aggregate concern profile")
         uri += f"&readConcernLevel={plan.read_level}&w={plan.write}"
+    if any("compressorOffer" in s.request for s in plan.steps):
+        from mongo80 import compression_ping
+        if (plan.profile not in compression_ping.ENABLED or trust is not None
+                or not contract.registered_compression(plan, "client")):
+            raise ValueError("unregistered ping compressor offer")
+        uri += "&compressors=" + plan.steps[0].request["compressorOffer"]
     if type(plan) is descriptions.View and plan.codec:
         if plan not in descriptions.clients():
             raise ValueError("invalid endpoint description")

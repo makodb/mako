@@ -444,6 +444,13 @@
       ],
       "reason": "The server-selection document requires code 160 below 90. The release parser tests accept zero and require rejection of minus one without an exact code. Check both positions independently of the connection-string sentinel."
     },
+    "client.codec_ping_example": {
+      "kind": "interpretation",
+      "related": [
+        "client.codec_ping"
+      ],
+      "reason": "The fourth example shows zlib decompression while its server setup enables only Snappy. Evaluate the literal example separately from the normative common-codec rule and repeat with both codecs enabled."
+    },
     "date.week_invalid": {
       "kind": "interpretation",
       "related": [

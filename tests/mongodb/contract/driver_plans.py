@@ -45,7 +45,7 @@ EXAMPLES = {
         "client.collated_write",
         "The plan spans affected methods. A write example cannot cover all of them."),
     "compression/OP_COMPRESSED.md": (
-        "client.codec_data",
+        "client.codec_ping",
         "Check the example URI order against the advertised server set."),
     "connection-monitoring-and-pooling/connection-monitoring-and-pooling.md": (
         "client.pool_subscription",

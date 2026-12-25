@@ -2531,6 +2531,9 @@ packages. The cache distinguishes this build from older codec-free ones.
 The `compression` suite exercises raw envelopes and C URI configuration.
 `compression-client` selects just the six private client histories and
 their [transport checks](interface.md#libmongoc-compressor-configuration-and-transport).
+Use `run mongodb --offline --suite compression-ping` for the
+[four URI examples and two-codec control](interface.md#compression-uri-examples).
+
 Use `run mongodb --offline --suite message-sections` for the
 [physical sections](interface.md#op_msg-write-sections) of collection
 and client bulk writes across both handshake forms and four codec

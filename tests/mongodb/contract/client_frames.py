@@ -108,7 +108,7 @@ class Connection(socketserver.BaseRequestHandler):
                             with server.lock:
                                 server.pings.append(hello)
                         names = ("ping",) if server.balance else ("insert", "find", "getMore")
-                        keep = item["name"] != "endSessions" if server.sections else item["name"] in names
+                        keep = item["name"] != "endSessions" if server.sections or server.ping else item["name"] in names
                         if keep:
                             with server.lock:
                                 server.requests.append(item)
@@ -116,6 +116,11 @@ class Connection(socketserver.BaseRequestHandler):
                     response = loss.frame(upstream)
                     if response is None:
                         raise Violation("upstream closed before completing the C command")
+                    if initial and server.ping:
+                        request_id, = struct.unpack_from("<i", request, 4)
+                        reply = wire.query_reply(response, request_id)
+                        with server.lock:
+                            server.greetings.append(reply)
                     if initial and server.service:
                         request_id, = struct.unpack_from("<i", request, 4)
                         reply = wire.reply(response, request_id)
@@ -128,7 +133,7 @@ class Connection(socketserver.BaseRequestHandler):
 
 
 @contextmanager
-def observe(port, *, balance=False, service=False, environment=False, updates=False, sections=False):
+def observe(port, *, balance=False, service=False, environment=False, updates=False, sections=False, ping=False):
     if type(port) is not int or not 0 < port < 65536:
         raise ValueError("one private observer port required")
     with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Connection) as server:
@@ -138,6 +143,8 @@ def observe(port, *, balance=False, service=False, environment=False, updates=Fa
         server.environment = environment
         server.updates = updates
         server.sections = sections
+        server.ping = ping
+        server.greetings = []
         server.pings = []
         server.handshakes = []
         server.requests = []

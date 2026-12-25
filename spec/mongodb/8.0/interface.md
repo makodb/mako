@@ -5797,6 +5797,35 @@ default. An override lasts for exactly one call. Read the complete
 destination in identifier order after each pipeline. Each command
 requires one matching monitoring event and its own successful reply.
 
+### Compression URI examples
+
+The [published plan](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/compression/OP_COMPRESSED.md#test-plan)
+starts a standalone with only Snappy and verbose logs. For each URI,
+start a fresh C client, send one admin ping and close the client.
+Apply the [first shared codec rule](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/compression/OP_COMPRESSED.md#L84-L97).
+
+| Enabled on server | URI compressors | Offer in greeting | Codec for ping | Warning |
+|---|---|---|---|---|
+| snappy | snappy | snappy | snappy | No |
+| snappy | snoopy | empty | plain OP_MSG | Yes |
+| snappy | snappy,zlib | snappy,zlib | snappy | No |
+| snappy | zlib,snappy | zlib,snappy | snappy | No |
+| snappy,zlib | zlib,snappy | zlib,snappy | zlib | No |
+
+The fourth example [shows a zlib log entry](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/compression/OP_COMPRESSED.md#L299-L311)
+under the Snappy-only setup. Retain that reading as an independent
+prediction for the fourth case. The fifth case changes the server
+configuration while keeping the client preferences in the same order.
+
+Require a [warning from the C URI parser](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-uri.c#L2844-L2858)
+for the unknown compressor. Check the server's response to the offer,
+the application request and the successful ping. Match the connection
+number in the greeting reply to the private server's log context.
+Check every decompression event on that connection, allowing additional
+events during session cleanup. Require none for a plain message. Discard
+log text and identifiers after the [check](../../../tests/mongodb/contract/compression_target.py).
+The observer uses the diagnostic event number for the pinned server.
+
 ### OP_MSG write sections
 
 For a multi-entry write the [OP_MSG rules](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/message/OP_MSG.md#sections)

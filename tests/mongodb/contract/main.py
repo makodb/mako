@@ -261,6 +261,7 @@ def command_line():
                                           "legacy-handshake",
                                           "compression",
                                           "compression-client",
+                                          "compression-ping",
                                           "compression-negotiation",
                                           "message-sections",
                                           "status-options",

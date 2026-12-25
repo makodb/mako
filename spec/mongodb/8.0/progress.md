@@ -13716,6 +13716,15 @@ took 28.246 seconds against 112.137 seconds on 16 deployments.
 All 16 probe verdicts and eight alternates matched the baseline.
 No Mako run.
 
+**Snappy-only URI examples and a two-codec control**
+(`c6b5c59250a4437b`, 20,907 histories, 5,103 rules, 2,754 documents).
+Both manifests agreed. All 3,656 offline checks and the [five ping
+histories](interface.md#compression-uri-examples) passed the normative
+rule. The last published example still disagreed. With zlib first
+in the client offer, both the wire and the server log showed Snappy
+on the Snappy-only server and zlib on the two-codec control. The
+report replayed and retained the public difference. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

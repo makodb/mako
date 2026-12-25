@@ -967,8 +967,12 @@ def execute(target, plans, deployment, report, adapter):
                 native = adapter.driver if isinstance(adapter, Adapters) else adapter
                 batch = (registration_inputs(plan, deployment)
                          if plan.name == "driver-" + registration_option_pairs.REGISTER else plan)
-                observations = (driver.invoke(native, port, plan, trust=deployment.trust) if secure
-                                else driver.observe(native, port, batch))
+                if plan.profile in contract.compression_ping.ENABLED:
+                    import compression_target
+                    observations = compression_target.observe(native, deployment, plan)
+                else:
+                    observations = (driver.invoke(native, port, plan, trust=deployment.trust) if secure
+                                    else driver.observe(native, port, batch))
                 if type(plan) is server_faults.Native:
                     # The adapter completes the batch before any application assertion can fail.
                     # Reuse this private server only after an acknowledged disable.

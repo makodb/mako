@@ -63,7 +63,9 @@ class CompressorSelections(unittest.TestCase):
         registered = contract.compressor_cases("client")
         sizes = {name for name in registered if name.startswith("driver-message-")}
         self.assertEqual(sizes, {"driver-message-one", "driver-message-two", "driver-message-large"})
-        self.assertEqual(len(registered.keys() - sizes), 6 + 8 + 2 * 128)
+        pings = {name for name in registered if name.startswith(("driver-ping-both-", "driver-ping-snappy-"))}
+        self.assertEqual(len(pings), 5)
+        self.assertEqual(len(registered.keys() - sizes - pings), 6 + 8 + 2 * 128)
         cases = set()
         for p in client.extended():
             transport = p.steps[-1].expect.fields["transport"]

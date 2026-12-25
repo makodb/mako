@@ -42,12 +42,14 @@ typedef struct {
 /* The library's default handler may write retry diagnostics to stdout,
  * which is reserved exclusively for framed BSON observations. */
 static _Thread_local bool warned;
+static _Thread_local bool unsupported_compressor;
 static _Thread_local bool logged_error;
 
 static void driver_log(mongoc_log_level_t level, const char *domain, const char *message, void *data) {
     (void) data;
     if (level == MONGOC_LOG_LEVEL_WARNING) {
         warned = true;
+        if (strstr(message, "Unsupported compressor in URI option")) unsupported_compressor = true;
     }
     if (level == MONGOC_LOG_LEVEL_ERROR) {
         logged_error = true;
@@ -1289,6 +1291,9 @@ int main(int argc, char **argv) {
             actor = &actors[bson_iter_int32(&it)];
         }
         bson_t result = BSON_INITIALIZER, events = BSON_INITIALIZER;
+        if (bson_has_field(req, "compressorOffer")) {
+            BSON_APPEND_BOOL(&result, "unsupportedCompressor", unsupported_compressor);
+        }
         bson_t metadata = BSON_INITIALIZER;
         bson_t checkout = BSON_INITIALIZER;
         monitor.checkout_failures = bson_has_field(req, "observeCheckout") ? &checkout : NULL;
