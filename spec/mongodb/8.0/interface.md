@@ -14895,6 +14895,19 @@ getters and bulk append functions receive null-terminated names.
 Those four complete inputs cannot reach these entry points, so
 they receive no C validation credit.
 
+The [C namespace tests](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/tests/test-mongoc-ns-validation.c#L36-L186)
+also specify error timing. Record the database and collection
+getters and query five cursors with `mongoc_cursor_error` before
+any call to `next`. For `db.bad`, find, both aggregate forms and
+both listing helpers must already report a namespace error.
+A dotted collection under `db` must yield a clean find cursor.
+With a live standalone, check client and database ping, insert,
+drop and the error on the newly constructed collection stream.
+Check the destination database on rename and the legacy GridFS
+getter separately. These [thirteen calls](mongo80/name_calls.py)
+must produce zero started commands. A name error on a cursor
+observed only after fetching a batch would fail the requirement.
+
 The [GridFS test](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/tests/test-mongoc-ns-validation.c#L189-L211)
 uses a BSON option with an explicit byte length. Require an invalid
 namespace for a six-byte bucket name containing a NUL and allow

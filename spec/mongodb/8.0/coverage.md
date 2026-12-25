@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `efa8eabdc49f1f0f`. Regenerate with `coverage --matrix`.
+Snapshot `8e3538542540efe4`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -111,7 +111,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Sampled-que
 | secure-router | 4 | 0 | 10 | 0 | 0 | 0 | 130 | 0 | 0 | 126 | 0 |
 | session-store | 16 | 1 | 122 | 0 | 0 | 0 | 36 | 0 | 0 | 16 | 0 |
 | shard-candidate | 10 | 0 | 160 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| standalone | 11065 | 29 | 35418 | 0 | 6 | 1 | 34146 | 0 | 3336 | 28759 | 1 |
+| standalone | 11067 | 29 | 35418 | 0 | 6 | 1 | 34159 | 0 | 3336 | 28759 | 1 |
 | tls-files | 6 | 0 | 39 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | two-routers | 77 | 0 | 90 | 0 | 0 | 0 | 925 | 0 | 86 | 395 | 0 |
 | two-shard-routers | 9 | 0 | 105 | 0 | 0 | 0 | 228 | 0 | 0 | 102 | 0 |

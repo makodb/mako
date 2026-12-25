@@ -12631,6 +12631,16 @@ All 3,300 offline tests passed. The 24 ordinary histories plus
 replica setup passed 161 steps. The nine fault histories passed
 49 steps. Shared cases 5 and 21 use one execution. No Mako run.
 
+**Cursor and command validation before dispatch**
+(`8e3538542540efe4`, 16,446 histories, 4,659 rules, 2,209 documents).
+Inspect original handle names, five cursor errors before next
+and a clean dotted collection. Check ping, insert, drop, watch,
+rename and the legacy GridFS getter against the C namespace
+tests. Correct a duplicate rule identifier detected by the
+extractor. All 3,302 offline tests, 34 name, five validation
+and 4,693 GridFS steps passed. The separate GridFS comparison
+matched 15 of 58 predictions. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

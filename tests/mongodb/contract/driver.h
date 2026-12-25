@@ -158,6 +158,7 @@ void invoke_bulk_handle(mongoc_client_t *client, mongoc_client_session_t *sessio
                         bulk_handles_t *handles, const bson_t *req, bson_t *output);
 bool invoke_session(mongoc_client_t *client, mongoc_client_session_t **session,
                     settings_slot_t slots[2], const bson_t *req, bson_t *output);
+void inspect_namespace(mongoc_client_t *client, const bson_t *req, bson_t *out);
 bool invoke_stream(mongoc_client_t *client, mongoc_change_stream_t **stream,
                    const bson_t *req, bson_t *output);
 typedef struct {

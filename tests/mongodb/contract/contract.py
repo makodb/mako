@@ -209,7 +209,7 @@ from mongo80 import bulk as bulk_model, bulk_client, bulk_failures, bulk_handles
 from mongo80 import bulk_counts, bulk_duplicates, bulk_faults, bulk_oversize, bulk_pages, bulk_sizes
 from mongo80 import bulk_namespace, bulk_payload, bulk_silent
 from mongo80 import generated_ids, insert_details
-from mongo80 import name_validation, namespace_errors
+from mongo80 import name_calls, name_validation, namespace_errors
 from mongo80 import bulk_split_errors, bulk_upserts
 from mongo80 import collated_projections, collated_sets, collation_cases, merge_cases, output, output_client
 from mongo80 import catalog_client, catalog_options, crud_cases, facet_cases, index_cases as index_conditions
@@ -1179,6 +1179,10 @@ def validate(plans, rules, layer="wire"):
                                    for p in namespace_errors.selected(layer == "client", routed)}
             if not same_pattern(plan, namespace_cases.get(plan.name)):
                 raise ValueError(f"invalid namespace rejection in {plan.name}")
+        if layer == "client" and (plan.name.startswith(name_calls.PREFIX) or any(
+                "inspectNamespace" in s.request or set(name_calls.RULES).intersection(s.rules)
+                for s in plan.steps)) and not name_calls.registered(plan):
+            raise ValueError(f"invalid namespace observation in {plan.name}")
         if layer == "client" and (plan.name.startswith(name_validation.PREFIX) or any(
                 {"viaDatabase", "checkNames", "checkBucketName"}.intersection(s.request) or
                 {name_validation.INVALID, name_validation.VALID, name_validation.CHECK,
@@ -1710,7 +1714,7 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError(f"invalid GridFS file handle program in {plan.name}")
         elif layer == "client" and any(grid_retries.SPECIAL.intersection(s.rules)
                                      or "findFaults" in s.request or "findFaultsApplied" in s.expect.fields
-                                     or s.request["api"] == "mongoc_client_get_gridfs"
+                                     or s.request["api"] == "mongoc_client_get_gridfs" and name_calls.GRID not in s.rules
                                      or s.request["api"].startswith("mongoc_gridfs_")
                                      and not s.request["api"].startswith("mongoc_gridfs_bucket_")
                                      for s in plan.steps):
@@ -3459,6 +3463,7 @@ def _suites():
     insert_validation = [insert_details.validation()]
     clients.extend(insert_validation)
     name_checks = list(name_validation.histories())
+    name_checks.extend(name_calls.histories())
     clients.extend(name_checks)
     namespace_client = namespace_errors.selected(True)
     clients.extend(namespace_client)

@@ -1228,6 +1228,8 @@ int main(int argc, char **argv) {
                 !bson_has_field(req, "vault") || bson_has_field(req, "queryable")))) return 2;
             invoke_vault(actor->client, actors[1].client, &monitor, req, &result);
 #endif
+        } else if (bson_has_field(req, "inspectNamespace")) {
+            inspect_namespace(actor->client, req, &result);
         } else if (bson_has_field(req, "bulkHandle")) {
             invoke_bulk_handle(actor->client, actor->session, actor->descriptions.id, &actor->bulk, req, &result);
         } else if (!invoke_apm(actor->client, &probe, req, &result) &&
