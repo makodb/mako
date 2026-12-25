@@ -103,6 +103,7 @@ def command_line():
                                           "heartbeat-prose",
                                           "timeout-batches",
                                           "timeout-transactions",
+                                          "timeout-gridfs",
                                           "timeout-selection",
                                           "timeout-handshakes",
                                           "retry-routers", "retry-sequences", "retry-members", "retry-pool", "retry-cmap",

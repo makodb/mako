@@ -80,7 +80,8 @@ def selected(suite, case):
         if (any(p.profile == model.PROFILE for p in plans)
                 and (suite in (model.SUITE, server_discovery.SUITE, pool_faults.SUITE, driver_helpers.SUITE,
                                "retry-cmap", "transaction-pool", contract.selection_prose.SUITE,
-                               contract.heartbeat_prose.SUITE, contract.timeout_transactions.SUITE)
+                               contract.heartbeat_prose.SUITE, contract.timeout_transactions.SUITE,
+                               contract.timeout_gridfs.SUITE)
                      or any(type(p) is server_faults.Native for p in plans))
                 and not any(p.name == model.INIT for p in plans)):
             plans = [model.bootstrap(), *plans]
@@ -770,6 +771,8 @@ def execute(target, plans, deployment, report, adapter):
                 port = deployment.router_ports if plan.profile == server_routers.PROFILE else deployment.port
                 tools = adapter if isinstance(adapter, Adapters) else Adapters(adapter)
                 actual = helper_target.observe(port, plan, tools.rust, tools.legacy)
+                if plan.suite == contract.timeout_gridfs.SUITE:
+                    report["gridfsDeadlines"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.timeout_transactions.SUITE:
                     report["transactionDeadlines"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.timeout_prose.SELECTION:
@@ -1595,7 +1598,7 @@ def empty_counts():
             "interruptedCommits": [], "publishedExamples": [], "historyTimes": [], "optionalReplies": [],
             "recoveryCounts": [], "awaitData": [], "partitions": [], "compactionAttempts": [],
             "transactionOutcomes": [], "routerSelections": [], "heartbeatSamples": [], "timeoutSamples": [],
-            "handshakeDeadlines": [], "selectionDeadlines": [], "transactionDeadlines": []}
+            "handshakeDeadlines": [], "selectionDeadlines": [], "transactionDeadlines": [], "gridfsDeadlines": []}
 
 
 def private_replacement(plan):
@@ -1706,7 +1709,7 @@ def evaluate_groups(target, binary, groups, adapter):
                       "interruptedCommits", "publishedExamples", "optionalReplies", "recoveryCounts", "awaitData",
                       "partitions", "compactionAttempts", "transactionOutcomes", "routerSelections",
                       "heartbeatSamples", "timeoutSamples", "handshakeDeadlines", "selectionDeadlines",
-                      "transactionDeadlines"):
+                      "transactionDeadlines", "gridfsDeadlines"):
             summary[field] += result[field]
         witnesses.update(result["passingWitnesses"])
     summary["passingWitnesses"] = dict(witnesses)

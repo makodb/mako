@@ -126,6 +126,7 @@ class SuiteTests(unittest.TestCase):
                             "heartbeat-prose": helpers,
                             "timeout-batches": helpers,
                             "timeout-transactions": helpers,
+                            "timeout-gridfs": helpers,
                             "timeout-selection": helpers,
                             "timeout-handshakes": separate[monitor.SUITE],
                             "retry-cmap": helpers,

@@ -13438,6 +13438,14 @@ the published timeout prediction. Both callback transactions retried
 the insert and succeeded. The Python session has no independent
 defaultTimeoutMS setter. Keep that variant open. No Mako run.
 
+**GridFS stream failures**
+(`818dd70f7e0b27ce`, 19,428 histories, 4,887 rules, 2,394 documents).
+All 3,518 offline tests passed. Each of three MongoDB deployments
+passed the close, abort and read checks including the exact read
+namespace sequence. All 153 steps including setup passed. The
+stream durations were 154.116–177.516 ms. A timeout at final
+operation does not establish a shared stream lifetime. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

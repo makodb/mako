@@ -231,6 +231,7 @@ from mongo80 import selection_prose
 from mongo80 import heartbeat_prose
 from mongo80 import timeout_prose
 from mongo80 import timeout_transactions
+from mongo80 import timeout_gridfs
 from mongo80 import timeout_auth
 from mongo80 import handshake_mechanisms
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
@@ -3958,6 +3959,7 @@ def _suites():
             heartbeat_prose.SUITE: [p for p in helpers if p.suite == heartbeat_prose.SUITE],
             timeout_prose.BATCHES: [p for p in helpers if p.suite == timeout_prose.BATCHES],
             timeout_transactions.SUITE: [p for p in helpers if p.suite == timeout_transactions.SUITE],
+            timeout_gridfs.SUITE: [p for p in helpers if p.suite == timeout_gridfs.SUITE],
             timeout_prose.SELECTION: [p for p in helpers if p.suite == timeout_prose.SELECTION],
             **transaction_suites,
             auth_retries.SUITE: authenticated,

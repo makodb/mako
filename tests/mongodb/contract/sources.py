@@ -1342,6 +1342,7 @@ def inventory(offline, write):
                    "handshake_updates": handshake_tables.updates(docs),
                    "plain_inputs": plain_cases.cases(docs),
                    "timeout_selection": timeout_cases.unavailable(docs),
+                   "timeout_gridfs": timeout_cases.gridfs(docs),
                    "dns_polling": published_dns.polling(docs[published_dns.POLLING]),
                    "dns_zone": ({"owner": owner, "answers": records}
                                 for owner, records in published_dns.zone(docs[published_dns.PROSE]).items()),
