@@ -252,5 +252,28 @@ def settings():
     return tuple(configured(named, method) for named in (False, True) for method in ("single", "pop", "try_pop"))
 
 
+def explicit_login(named):
+    """Send an application command on a fresh TLS connection with only the registered leaf."""
+    from . import operator_trials
+
+    require(type(named) is bool, "explicit or inferred subject")
+    plan = next(p for p in histories() if p.name == ("x509_named" if named else "x509_inferred"))
+    steps = []
+    for s in plan.steps:
+        req, started = operator_trials.simple_command(s, plan.profile)
+        rules = ("client.x509_command",)
+        if s.command == "authenticate":
+            # The event identifies the command but must hide the entire body.
+            started = {**started, "command": {}}
+        else:
+            rules += ("client.monitor",)
+        if s.expect == fail(13):
+            expected = operator_trials.server_failure(operator_trials.failure(13), started)
+        else:
+            expected = Contains({"success": True, "events": [started], "reply": s.expect}, ("error",))
+        steps.append(Call(rules, s.command, req, expected))
+    return ClientHistory("driver-command_" + plan.name, tuple(steps), profile=plan.profile)
+
+
 def all_clients():
-    return (*clients(), *settings())
+    return (*clients(), *settings(), explicit_login(False), explicit_login(True))

@@ -12032,6 +12032,17 @@ All 3,176 offline checks passed. MongoDB passed all 24 interruption,
 58 router, 64 replica, 23 audit and 29 standalone administration
 steps. Both paths saw their own applications' operations.
 
+**Explicit X.509 command events**
+(`8bad3a5a96030f64`, 13,138 histories, 4,512 rules, 2,200 documents).
+Use the registered local test subject and fresh TLS connections
+for explicit and inferred authentication. Check redaction of the
+entire monitored body alongside the returned identity, the read
+role, denied insert, logout, anonymous state and subsequent denial.
+Both failures require code 13 through the C and BSON channels.
+The snapshot passed 3,178 offline tests and 138/138 X.509, 24/24
+interruption, 58/58 router, 64/64 replica, 29/29 standalone
+administration and 23/23 Community audit steps on MongoDB.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

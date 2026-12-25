@@ -10156,6 +10156,20 @@ from the active view, unlock, read only the original row and check the
 original and a fresh row after a subsequent insert. A literal operation
 number or reordered schedule fails validation before either client opens.
 
+#### Explicit certificate authentication from C
+
+Use `--suite x509` on a private TLS deployment. Each
+[application command history](mongo80/certificate_users.py)
+starts on a fresh connection with the generated client leaf. Check
+anonymous status before calling `authenticate` on `$external`, once
+with the registered subject and once by inference on another client.
+Require the started command name, database and an exactly empty
+command document. The caller still receives the subject and database
+in the command result. Check the read role, two empty reads around
+a refused write, logout, anonymous status and a refused read. Both
+refusals must return code 13 to the caller and in the BSON reply.
+The separate URI and pool controls cover automatic authentication.
+
 #### Stable shared arguments
 
 Use [explicit strict requests](mongo80/api_stable_shared.py) with each
