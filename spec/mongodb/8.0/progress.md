@@ -12063,6 +12063,15 @@ reply. These three cases provide no new decimal error number.
 The snapshot passed 3,181 offline tests and MongoDB passed all
 32 find remainder, 22 aggregation remainder and 193 projection steps.
 
+**Computed find fields, variable scope and batches**
+(`6cb7d43208f4dcce`, 13,150 histories, 4,518 rules, 2,200 documents).
+The manual projection examples exercise status, area, name and
+award expressions with fixed inputs. Share variables between the
+filter and projection, distinguish local shadowing and repeat with
+new constants. Check every batch or mandatory getMore event and
+the original documents. MongoDB passed 25/25 computed projection,
+32/32 remainder and 193/193 path steps after 3,184 offline tests.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

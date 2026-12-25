@@ -100,7 +100,8 @@ def select(rows, request, rules, indexes, identifiers=None, default=None):
     expression = expressions.selector(rules, "read.expression", scope)
     selected = query.select(rows, selection, rules, mode, expression=expression)
     if "projection" in request:
-        selected = projection.apply(selected, request["projection"], selection.get("filter", {}), rules, mode)
+        selected = projection.apply(selected, request["projection"], selection.get("filter", {}), rules, mode,
+                                    scope=scope)
         if selected is None:
             return None
     if "returnKey" in request:

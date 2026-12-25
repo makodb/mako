@@ -7,6 +7,9 @@ from .query import simple
 from .terms import require
 
 
+COMPUTED = {"$literal", "$mod", "$concat", "$cond", "$dateToString", "$switch", "$sum", "$add", "$let"}
+
+
 def nested(expr):
     return type(expr) is dict and bool(expr) and all(type(k) is str and not k.startswith("$") for k in expr)
 
@@ -54,8 +57,9 @@ def compile_spec(spec, rules, operation):
         elif not adding:
             require(expr != {} and type(expr) is not float, "explicit literal expression")
             if operation == "find":
-                require(type(expr) is str or type(expr) is dict and set(expr) in ({"$literal"}, {"$mod"}),
-                        "path, variable, text, literal or remainder in a computed find projection")
+                require(type(expr) in (str, list) or
+                        type(expr) is dict and len(expr) == 1 and next(iter(expr)) in COMPUTED,
+                        "supported expression in a computed find projection")
         if not adding and (path != ("_id",) or retain is None):
             modes.add(retain is not False)
         node = root

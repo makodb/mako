@@ -10185,6 +10185,22 @@ For zero divisors, use the three matched input types in the published
 the actual BSON and C error codes. These checks make no prediction
 about a separate decimal error code.
 
+#### Expressions across find cursor batches
+
+Use `--suite find-computed` to check [computed fields](mongo80/find_computed.py)
+in the manual's inventory and report projections with fixed inputs.
+Read two rows per batch. Check status replacement, unit-bearing
+area, missing and null aliases, a conditional array count and
+formatting of a fixed leap day. Read the stored rows again after
+exhausting each cursor.
+
+Bind two integer constants on the command. Use one in the selector
+and the projection, and the other in expressions including a nested
+`$let`. All fields read the original input. A missing member in an
+array becomes null. An expression returning `$$REMOVE` omits the
+field. Change both constants for the next cursor. On the C path
+check every find and getMore event and all rows in order.
+
 #### Stable shared arguments
 
 Use [explicit strict requests](mongo80/api_stable_shared.py) with each

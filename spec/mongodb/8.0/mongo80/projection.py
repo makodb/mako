@@ -101,7 +101,7 @@ def element(spec, rules):
     return lambda item: type(item) is dict and matches(item)
 
 
-def apply(rows, spec, selector, rules, mode=None):
+def apply(rows, spec, selector, rules, mode=None, *, scope=None):
     """Return None for a required command failure, never for an unmodeled input."""
     if reason := violation(spec):
         rules.add(reason)
@@ -111,7 +111,7 @@ def apply(rows, spec, selector, rules, mode=None):
                for k, v in spec.items()):
         if not all(flag(v) for v in spec.values()) or any("." in k for k in spec):
             require(not mode or mode["locale"] == "simple", "simple projection comparison")
-            return project_paths.render(rows, spec, rules, {}, "find")
+            return project_paths.render(rows, spec, rules, {} if scope is None else scope, "find")
     ordinary = {query.simple(k): int(bool(v)) for k, v in spec.items() if flag(v) and not k.endswith(".$")}
     if any(flag(v) and (type(v) is bool or v not in (0, 1)) for v in spec.values()):
         rules.add("projection.flags")
