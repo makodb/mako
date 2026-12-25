@@ -14,7 +14,7 @@ from reference_findings import require
 import strict_fields as strict
 
 
-def reconcile(recorded, rows, names, suites):
+def reconcile(recorded, rows, names, suites, *, cursor=False):
     """Only infer matches from complete selections verified by reference_findings."""
     definitions = strict.definitions(rows)
     missed, probes = set(), {}
@@ -35,24 +35,30 @@ def reconcile(recorded, rows, names, suites):
             if name not in definitions:
                 continue
             site = definitions[name]
-            require(s["suite"] == "all" and name not in probes and item["step"] == site["trial"]
+            key = name, item["step"]
+            require(s["suite"] == "all" and key not in probes and type(item["step"]) is int
+                    and item["step"] in (site["trial"], site["control"])
                     and type(item["matched"]) is bool, "wrong strict comparison location")
-            probes[name] = item
+            probes[key] = item
     expected = strict.evidence(rows, names, missed)
     require(json.dumps(recorded, sort_keys=True) == json.dumps(expected, sort_keys=True),
             "changed strict inventory, witness or result")
     for site in expected["sites"]:
         name = site["history"]
-        key = None
+        client = site["mode"] == "client"
+        keys = {}
         if (site["command"], site["path"]) == ("count", "fields"):
-            key = "count_ignored"
+            keys["trial"] = "count_ignored"
         if site["role"] == "priority":
-            key = "schema_strict_first"
-        if key:
-            rule = ("client." if site["mode"] == "client" else "api.") + key
-            item = probes.pop(name, None)
+            keys["trial"] = "schema_strict_first"
+        if cursor and site["command"] == "getMore":
+            keys["trial"] = "more_admitted"
+            keys["control"] = "more_admitted" if client else "more_closed"
+        for which, key in keys.items():
+            rule = ("client." if client else "api.") + key
+            item = probes.pop((name, site[which]), None)
             require(item and item["rule"] == rule, "missing strict comparison")
-            site["alternate"] = item["matched"]
+            site["alternate" if which == "trial" else "alternateControl"] = item["matched"]
     require(not probes, "unexpected strict comparison")
     return expected
 
@@ -60,11 +66,11 @@ def reconcile(recorded, rows, names, suites):
 def inspect(report, revision):
     commit, files = refs.revision_files(revision)
     refs.collect(report, files)
-    names, _, _ = refs.specification(files, report)
+    names, rules, _ = refs.specification(files, report)
     evidence = report["commandEvidence"]
     require("strictEvidence" in evidence, "audit predates strict API field evidence")
     rows, = assertion_evidence.read_inventory(commit, files, ("declarations",))
-    result = reconcile(evidence["strictEvidence"], rows, names, report["suites"])
+    result = reconcile(evidence["strictEvidence"], rows, names, report["suites"], cursor="api.more_closed" in rules)
     origin = json.loads(files["origins.json"])["release"]
     result.update(revision=commit, contract=report["specSHA256"],
                   source="https://github.com/{repository}/blob/{revision}/".format(**origin))
@@ -83,6 +89,8 @@ def summary(data):
     groups = defaultdict(list)
     for site in sites:
         groups[site["command"], site["path"]].append(site)
+    comparisons = [s[k] for s in sites for k in ("alternate", "alternateControl") if k in s]
+
     def complete(key):
         return all(not s["missed"] for s in groups[key])
     single = {key for key, entries in groups.items() if any(s["role"] == "single" for s in entries)}
@@ -94,8 +102,8 @@ def summary(data):
             "steps": sum(len(s["commands"]) for s in sites), "missed": sum(len(s["missed"]) for s in sites),
             "controls": sum(s["control"] not in s["missed"] for s in sites),
             "trials": sum(s["trial"] not in s["missed"] for s in sites),
-            "alternates": sum("alternate" in s for s in sites),
-            "matchedAlternates": sum(s.get("alternate", False) for s in sites)}
+            "alternates": len(comparisons),
+            "matchedAlternates": sum(comparisons)}
 
 
 def markdown(data):
@@ -112,8 +120,10 @@ def markdown(data):
              f"Revision `{data['revision']}` has contract digest `{data['contract'][:16]}`.",
              f"The reference audit SHA-256 is `{data['auditSHA256']}`.", "",
              f"The pinned declaration inventory has {len(commands)} commands with API version one,",
-             f"{counts['stable']} stable request paths, {counts['internal']} internal paths and",
+             f"{counts['stable']} stable field declarations, {counts['internal']} internal declarations and",
              f"{total['paths']} unstable paths. Generic arguments are counted separately.",
+             "The update and delete variants of bulkWrite share four stable path",
+             "spellings and one internal path spelling. Both declarations count.",
              f"Of {total['roots']} first unstable paths, {total['single']} have trials with no",
              f"other unstable branch. {total['passedSingle']} passed every associated history.",
              f"The other {total['siblings']} require an unstable sibling. A rejection with that",
@@ -144,6 +154,11 @@ def markdown(data):
               "For count.fields it tests acceptance of an ignored option.", "",
               "| Command | First unstable path | Form | Mode | Trial / control | Code | Alternate | Failed steps |",
               "|---|---|---|---|---|---:|---|---|"]
+    if any("alternateControl" in site for site in data["sites"]):
+        index = lines.index("For count.fields it tests acceptance of an ignored option.") + 1
+        lines[index:index] = ["For getMore the first alternate checks the final batch under the",
+                              "matched settings interpretation. The second checks reuse after",
+                              "exhaustion. Both are local verdicts on separate calls."]
     descendants = []
     for row in data["paths"]:
         path, command = row["path"], row["command"]
@@ -154,7 +169,8 @@ def markdown(data):
             continue
         for s in grouped[command, path]:
             failure = ", ".join(map(str, s["missed"])) or "—"
-            alt = ("matched" if s["alternate"] else "different") if "alternate" in s else "—"
+            alt = " / ".join("matched" if s[k] else "different"
+                             for k in ("alternate", "alternateControl") if k in s) or "—"
             link = f"[{s['trial']} / {s['control']}]({root}histories.sha256#L{s['line']})"
             lines.append(f"| `{command}` | {field} | {s['role']} | {s['mode']} | {link} | "
                          f"{s['code']} | {alt} | {failure} |")

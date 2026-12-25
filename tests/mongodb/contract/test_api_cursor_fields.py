@@ -12,6 +12,26 @@ import strict_fields
 
 
 class StrictContinuation(unittest.TestCase):
+    def test_admission_and_closed_cursor_are_distinct_comparisons(self):
+        for plan in m.histories(driver=False):
+            _, _, trial, good, _ = plan.steps
+            self.assertEqual(trial.review.rule, "api.more_admitted")
+            self.assertTrue(same_pattern(trial.review.expect, good.expect))
+            self.assertEqual(good.review.rule, "api.more_closed")
+            self.assertEqual(good.review.expect.fields["code"], 43)
+            with self.assertRaises(Violation):
+                check(trial.review.expect, {"ok": 0., "code": 43, "errmsg": "closed"}, {})
+        for plan in m.histories(driver=True):
+            for call in plan.steps[3:5]:
+                self.assertEqual(call.review.rule, "client.more_admitted")
+                primary, alternate = [e.fields["events"][0]["command"].fields for e in
+                                      (call.expect, call.review.expect)]
+                self.assertIs(alternate["getMore"], m.Kind.LIVE_CURSOR)
+                self.assertEqual(primary["getMore"], m.Ref("handle", m.Kind.LIVE_CURSOR))
+                self.assertTrue(same_pattern(primary, {**alternate, "getMore": primary["getMore"]}))
+                self.assertIsNot(call.expect.fields["success"], call.review.expect.fields["success"])
+            self.assertEqual(plan.steps[4].review.expect.fields["error"].fields["code"], 43)
+
     def test_defer_both_requests_until_the_find_handle_is_bound(self):
         with patch.object(driver, "_live_calls", side_effect=lambda binary, uri, plan, send: send):
             for plan in m.histories(driver=True):

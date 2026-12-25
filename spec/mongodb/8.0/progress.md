@@ -11544,6 +11544,17 @@ settings. Reuse after closure returned 43. The strict metadata
 selection still had eight differences in 22 steps. The stable
 selection passed 97 primary steps with four separate differences.
 
+**Independent continuation and exhaustion comparisons**
+(`4f77af8c16e3427a`, 12,465 histories, 4,393 rules, 2,171 documents).
+Both exports agreed and 3,034 offline tests passed. All eight
+new comparisons matched. For each field, the first continuation
+returned both remaining rows and a zero ID, then reuse of the
+original ID returned 43. The primary requirements still failed on
+both calls on both paths. The five field selections repeated their
+22 failures in 1,091 steps, now with 16 separate matches. All
+234 control steps and 97 stable primary steps passed. The four
+separate differences in the stable selection remain.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

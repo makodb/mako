@@ -122,6 +122,32 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "api.more_admitted": {
+      "kind": "interpretation",
+      "reason": "The API continuation test expects a successful getMore for matched settings. Extending that to typed replication metadata would admit these requests. Keep the unstable field rejection as the primary prediction and apply the ordinary batch rules independently.",
+      "related": [
+        "api.unstable_more",
+        "api.cursor_batches"
+      ]
+    },
+    "api.more_closed": {
+      "kind": "release",
+      "reason": "The published continuation example exhausts a cursor on the partial batch and then reuses the ID. Apply this postcondition only as a second predicate for the reading in which the first request returned all remaining documents.",
+      "related": [
+        "api.strict_more",
+        "api.cursor_exhausted",
+        "api.more_admitted"
+      ]
+    },
+    "client.more_admitted": {
+      "kind": "driver",
+      "reason": "The corresponding C predicates require the same replies and a server error on the request after exhaustion. A secondary observation checks the int64 ID type locally. The primary observation retains exact identity against the opening result.",
+      "related": [
+        "client.strict_cursor",
+        "api.more_admitted",
+        "api.more_closed"
+      ]
+    },
     "api.schema_strict_first": {
       "kind": "release",
       "reason": "The state name has an unstable declaration. The array is required in the same object. Evaluate both API exclusion and missing-field diagnostics on the same strict request because the declarations give no order for these checks.",

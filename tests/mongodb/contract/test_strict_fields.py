@@ -27,7 +27,7 @@ class StrictEvidence(unittest.TestCase):
         cls.suites = [{"suite": "all", "target": "mongodb", "failures": failures, "publishedChecks": probes}]
 
     def result(self):
-        return report.reconcile(self.audit, self.rows, set(self.cases), self.suites)
+        return report.reconcile(self.audit, self.rows, set(self.cases), self.suites, cursor=True)
 
     def test_isolation_and_independent_control_failure(self):
         data = self.result()
@@ -38,7 +38,7 @@ class StrictEvidence(unittest.TestCase):
         self.assertEqual((summary["siblings"], summary["passedSiblings"]), (3, 3))
         self.assertEqual((summary["histories"], summary["passedHistories"]), (208, 206))
         self.assertEqual((summary["trials"], summary["controls"]), (207, 207))
-        self.assertEqual((summary["alternates"], summary["matchedAlternates"]), (8, 1))
+        self.assertEqual((summary["alternates"], summary["matchedAlternates"]), (16, 1))
         self.assertEqual(summary["steps"], sum(len(h.steps) for _, h in self.cases.values()))
         self.assertEqual([s["history"] for s in data["sites"] if s.get("alternate")], [self.name])
         self.assertEqual(sum(s["mode"] == "sequence" for s in data["sites"]), 18)
@@ -63,7 +63,7 @@ class StrictEvidence(unittest.TestCase):
             else:
                 data["sites"].reverse()
             with self.assertRaises(ValueError):
-                report.reconcile(data, self.rows, set(self.cases), self.suites)
+                report.reconcile(data, self.rows, set(self.cases), self.suites, cursor=True)
         with self.assertRaises(ValueError):
             strict.evidence(self.rows, self.cases.keys() - {self.name}, set())
 
@@ -82,7 +82,18 @@ class StrictEvidence(unittest.TestCase):
             else:
                 suite["publishedChecks"].pop()
             with self.assertRaises(ValueError):
-                report.reconcile(self.audit, self.rows, self.cases, suites)
+                report.reconcile(self.audit, self.rows, self.cases, suites, cursor=True)
+
+    def test_earlier_audit_without_cursor_comparisons(self):
+        earlier = deepcopy(self.suites)
+        older = [p for p in earlier[0]["publishedChecks"] if "_cursor_field_" not in p["history"]]
+        earlier[0]["publishedChecks"] = older
+        historical = report.reconcile(self.audit, self.rows, set(self.cases), earlier)
+        self.assertEqual(report.summary(historical)["alternates"], 8)
+        with self.assertRaises(ValueError):
+            report.reconcile(self.audit, self.rows, set(self.cases), earlier, cursor=True)
+        with self.assertRaises(ValueError):
+            report.reconcile(self.audit, self.rows, set(self.cases), self.suites)
 
     def test_reject_mutation_of_commands_and_encodings(self):
         for name in (self.name, "api_write_field_seq_insert_collectionUUID",

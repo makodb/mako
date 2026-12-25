@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `ed8da94590d88c25`. Regenerate with `coverage --matrix`.
+Snapshot `4f77af8c16e3427a`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -123,6 +123,8 @@ Standalone uses defaults. Configured uses explicit startup settings. Sampled-que
 Of 117 original questions, 117 have [recorded decisions](reviews.json) and 0 remain open. 0 new questions are open. A decision identifies the applicable rule. Its live result is recorded separately.
 
 - `api.count_ignored` has 1 independent public check alongside `api.unstable_read`. The release labels count.fields both unstable and ignored for backward compatibility. Test discard before strict validation independently of rejection under version one.
+- `api.more_admitted` has 2 independent public checks alongside `api.unstable_more`. The API continuation test expects a successful getMore for matched settings. Extending that to typed replication metadata would admit these requests. Keep the unstable field rejection as the primary prediction and apply the ordinary batch rules independently.
+- `api.more_closed` has 2 independent public checks alongside `api.strict_more`. The published continuation example exhausts a cursor on the partial batch and then reuses the ID. Apply this postcondition only as a second predicate for the reading in which the first request returned all remaining documents.
 - `api.required` has 4 independent public checks alongside `api.missing`. The manual gives InvalidOptions (72) for true flags without apiVersion. The 8.0.38 parameter tests require 4886600. Check the numeric release error, the public error and the absence of effects independently.
 - `api.schema_strict_first` has 3 independent public checks alongside `api.schema_required`. The state name has an unstable declaration. The array is required in the same object. Evaluate both API exclusion and missing-field diagnostics on the same strict request because the declarations give no order for these checks.
 - `arithmetic.keyed` has 75 independent public checks alongside `arithmetic.plan`. The permissive setting allows fallback. The 8.0.38 lookup tests select IDHACK for a non-simple projection on an exact key. Check for this stage independently of the slot-based eligibility requirement. Separate scans and singleton groups test the same computations.
@@ -172,6 +174,7 @@ Of 117 original questions, 117 have [recorded decisions](reviews.json) and 0 rem
 - `client.manual_width` has 2 independent public checks alongside `client.round_width`. The monitored cursor checks the two rounding interpretations on the same reply. The full event sequence and both numerical controls must pass under either interpretation.
 - `client.map_finalizer` has 1 independent public check alongside `client.map_null`. On the same simple C call check both the declared nullable finalizer and the failure implied by a strict reading of the manual. Require the original BSON null in the event.
 - `client.merge_envelope` has 1 independent public check alongside `client.merge_type`. The C driver defines a mapping for missing error codes. Compare the full server error fields on the very same C result.
+- `client.more_admitted` has 4 independent public checks alongside `client.strict_cursor`. The corresponding C predicates require the same replies and a server error on the request after exhaustion. A secondary observation checks the int64 ID type locally. The primary observation retains exact identity against the opening result.
 - `client.numeric_spelling` has 1 independent public check alongside `client.nonfinite_text`. Compare the returned C cursor rows with the narrower documented grammar separately from the release spellings. Require the same aggregate command.
 - `client.oid_signed_seconds` has 7 independent public checks alongside `client.oid_unsigned`. Distinguish libbson's unsigned local timestamp accessor from the independently predicted server expression results on the C aggregate cursor. Both readings require the same command event sequence.
 - `client.optional_catalog` has 1 independent public check alongside `client.schema_limits`. The optional type interpretation predicts a catalog entry preserving the supplied path and key id, with no synthesized type or queries.

@@ -9527,6 +9527,22 @@ The replication metadata here consists of fixed BSON inputs for a
 strict rejection on a standalone. The separate replica set trials
 with observed terms and committed times check actual await behavior.
 
+There are two different questions about a continuation. The
+[API parameter test](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/api/api_params_getmore.js#L37-L58)
+expects success with identical settings. Its example has no replication
+metadata. The field declarations mark each tested metadata field
+unstable. Keep the 323 prediction above and independently test what
+would happen if matched settings admitted these requests. The first
+call must deliver the exact remaining rows and close the cursor.
+The second must return `CursorNotFound` under the exhaustion rule below.
+Neither comparison grants a pass to the field exclusion requirement.
+
+Compare each C event with its own API settings, namespace and metadata.
+The original requirement also checks identity with the cursor from
+the opening find. The independent verdict on a single call has no access
+to the find result. It checks a nonzero BSON int64 in the event and
+does not prove identity across calls.
+
 #### Matched cursor settings and exhaustion
 
 The [continuation controls](mongo80/api_cursor_controls.py) keep the

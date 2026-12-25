@@ -1,7 +1,7 @@
 """Matched API settings, ordinary projection cursors and a second request after close."""
 
 from . import api_cursor_fields as trials, api_strict_fields as api, placement, stable_client
-from .operator_trials import WIRE, failure
+from .operator_trials import WIRE
 from .terms import Bind, Contains, History, Kind, Long, Ref, Step, ok, require
 
 
@@ -15,10 +15,6 @@ CONFIGS = {"plain": None, "version": {"version": "1"}, "relaxed": {"version": "1
 HANDLE = Ref("handle", Kind.LIVE_CURSOR)
 ROWS = trials.ROWS
 COLL = trials.COLL
-
-
-def gone():
-    return Contains({**failure(43).fields, "codeName": "CursorNotFound"}, ("cursor",))
 
 
 def history(setting, field, size, *, driver):
@@ -48,7 +44,7 @@ def history(setting, field, size, *, driver):
         issue(base, batch("nextBatch", ROWS[2:], Long(0)))
     else:
         issue(first, batch("nextBatch", ROWS[1:], Long(0)))
-    issue(base, gone(), CLOSED)
+    issue(base, trials.gone(), CLOSED)
     issue(find, placement.cursor(ROWS, ns))
     plan = History(label, tuple(steps))
     return api.configured(plan, CLIENT, config) if driver else plan
