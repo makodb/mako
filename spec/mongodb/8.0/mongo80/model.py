@@ -227,6 +227,11 @@ class Model:
             try:
                 values = reads.select(rows, request, rules, state.catalog.indexes, state.record_ids, default)
             except ExpressionFailure as error:
+                if str(error) == "modulus.zero":
+                    require("project.value" in rules and error.code == (16610, 4848403),
+                            "computed find projection with a zero divisor")
+                    rules.add("find.mod_zero")
+                    return OneOf(tuple(fail(option) for option in error.code)), None
                 require(str(error) in ("project.descendant", "project.overlap"), "find projection collision")
                 rules.add(str(error))
                 return fail(error.code), None

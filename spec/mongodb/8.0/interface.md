@@ -10170,6 +10170,21 @@ a refused write, logout, anonymous status and a refused read. Both
 refusals must return code 13 to the caller and in the BSON reply.
 The separate URI and pool controls cover automatic authentication.
 
+#### Computed remainders in a find
+
+Use `--suite find-remainders` for the [projection cases](mongo80/find_remainders.py).
+The release test supplies thirteen numeric pairs. Project their
+remainders in key order and require the wider BSON type, including
+when a double divisor is integral. Apply nonfinite values as the
+first or second operand and require the projected key set on every
+row. Read all stored inputs after each group.
+
+For zero divisors, use the three matched input types in the published
+`find` test. Require code 16610 or its listed slot-based alternative
+4848403. On each C call require its started event and equality between
+the actual BSON and C error codes. These checks make no prediction
+about a separate decimal error code.
+
 #### Stable shared arguments
 
 Use [explicit strict requests](mongo80/api_stable_shared.py) with each

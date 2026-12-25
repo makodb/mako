@@ -12053,6 +12053,16 @@ This is a condition on compiled programs. The separate target audit
 must establish actual passing events and cannot credit optional
 events, hidden fields or success just from a name.
 
+**Remainder expressions in find projections**
+(`8f059772f3faa7c0`, 13,144 histories, 4,515 rules, 2,200 documents).
+Use the published find projection test for thirteen nonzero pairs,
+six placements of nonfinite doubles and the three same-type zero
+divisors. Require BSON widths, projected keys and original operands.
+On C errors tie the two allowed numbers to the corresponding BSON
+reply. These three cases provide no new decimal error number.
+The snapshot passed 3,181 offline tests and MongoDB passed all
+32 find remainder, 22 aggregation remainder and 193 projection steps.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

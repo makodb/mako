@@ -54,8 +54,8 @@ def compile_spec(spec, rules, operation):
         elif not adding:
             require(expr != {} and type(expr) is not float, "explicit literal expression")
             if operation == "find":
-                require(type(expr) is str or type(expr) is dict and set(expr) == {"$literal"},
-                        "path, variable, text or literal in a computed find projection")
+                require(type(expr) is str or type(expr) is dict and set(expr) in ({"$literal"}, {"$mod"}),
+                        "path, variable, text, literal or remainder in a computed find projection")
         if not adding and (path != ("_id",) or retain is None):
             modes.add(retain is not False)
         node = root

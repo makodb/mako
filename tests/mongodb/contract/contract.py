@@ -105,7 +105,7 @@ from mongo80 import exchange
 from mongo80 import cursor_metrics
 from mongo80 import index_replies
 from mongo80 import arithmetic_plans, calendar_input, epoch_controls, objectid_seconds, renard_cases, scale_controls
-from mongo80 import remainder_cases
+from mongo80 import find_remainders, remainder_cases
 from mongo80 import date_directives, round_boundaries, zone_arguments
 from mongo80 import request_metadata
 from mongo80 import hello_fields
@@ -294,6 +294,7 @@ AGGREGATE_FAMILIES = {
     "epoch-parts": epoch_controls,
     "arithmetic-plans": arithmetic_plans,
     "remainder-expressions": remainder_cases,
+    "find-remainders": find_remainders,
     "calendar-input": calendar_input,
     "zone-arguments": zone_arguments,
     "round-boundaries": round_boundaries,
