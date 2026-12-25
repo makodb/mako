@@ -90,6 +90,11 @@ class Views:
         request = {command: name, "viewOn": source, "pipeline": stages}
         mode = self.views[name].comparison if modify else None
         rules = ["view.modify" if modify else "view.define"]
+        if stages is None:
+            require(not modify, "omitted pipeline only on view creation")
+            del request["pipeline"]
+            stages = []
+            rules.append("view.default_pipeline")
         if compare is not None:
             request["collation"] = collation.validate(compare)
             mode = None if compare["locale"] == "simple" else deepcopy(compare)

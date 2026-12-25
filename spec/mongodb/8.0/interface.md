@@ -8008,6 +8008,25 @@ documents are unchanged. The C path independently checks the routed
 commands, cursors and sorted readback. These checks leave migration
 and orphan filtering during the draw open.
 
+#### Sampling from a view
+
+Use `--suite sample-views` for [three definitions](mongo80/sample_views.py)
+over 400 documents. Omit the pipeline, supply an empty array and supply
+a single empty match. In each case check the catalog, explain a draw
+of seven, execute it, replace the pipeline with an even-group filter
+and repeat. Verify both eligible populations and the full readback on
+the backing collection. Use separate databases on the wire and C paths.
+
+The [sampling manual](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/sample/#random-sort-behavior)
+predicts a collection scan on every view. Require `COLLSCAN` under the
+winning plan on the [backing namespace](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/core/views/views_aggregation.js#L168-L177)
+and an ordinary `$sample` stage. The [view manual](https://www.mongodb.com/docs/v8.0/core/views/create-view/#aggregation-optimizations)
+allows optimization of the combined pipeline. Separately check a random
+cursor if the optimizer can discard the entire view prefix. This is a
+conditional interpretation. Keep the scan requirement for the selective
+filter on both paths. A disagreement on an explanation leaves the later
+draws and final read independent.
+
 ### Reciprocal rank fusion
 
 Evaluate each named selection on the same original rows. Require an

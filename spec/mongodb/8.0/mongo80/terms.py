@@ -946,6 +946,15 @@ class IndexSpecs:
 
 
 @dataclass(frozen=True)
+class ViewScan:
+    """A sampling pipeline on a view with a single collection source."""
+    namespace: str
+
+    def __post_init__(self):
+        require(type(self.namespace) is str and "." in self.namespace, "view source namespace")
+
+
+@dataclass(frozen=True)
 class SampleExecution:
     """One sampling document source in the unsharded winning pipeline."""
     namespace: str
@@ -1138,6 +1147,17 @@ def _match(pattern, value, env, path):
         if type(token) is not dict:
             raise Violation(f"{path} missing recovery document")
         return _match(pattern.nonempty if token else pattern.empty, value, dict(env), path)
+    if type(pattern) is ViewScan:
+        _match(SampleExecution(pattern.namespace, False), value, env, path)
+        plan = value[0]["$cursor"]["queryPlanner"]["winningPlan"]
+        node = plan.get("queryPlan", plan)
+        while type(node) is dict and type(node.get("stage")) is str and "inputStage" in node:
+            if not node["stage"] or "inputStages" in node or node["stage"] == "COLLSCAN":
+                raise Violation(f"{path} ambiguous winning plan for the view source")
+            node = node["inputStage"]
+        if type(node) is not dict or node.get("stage") != "COLLSCAN" or "inputStages" in node:
+            raise Violation(f"{path} expected a winning collection scan on the view source")
+        return
     if type(pattern) is SampleExecution:
         if (type(value) is not list or len(value) < 2 or not all(type(s) is dict and s for s in value)
                 or next(iter(value[0])) != "$cursor"):

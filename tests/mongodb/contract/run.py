@@ -403,6 +403,12 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
         independent = getattr(cases, "independent", None)
         return (index > 1 and (independent is None or independent(plan, index))
                 and any(p.name == plan.name and same_pattern(p, plan) for p in candidates))
+    if plan.name.startswith(("views_sample_wire_", "driver-views_sample_c_")):
+        from mongo80 import sample_views
+        plans = (stable_client.ordinary(sample_views.clients()) if type(plan) is ClientHistory
+                 else sample_views.histories())
+        return (step.command == "explain"
+                and any(same_pattern(p, plan) for p in plans if p.name == plan.name))
     if plan.name.startswith(("transactions-plan_sample_", "driver-plan_sample_")):
         from mongo80 import sample_plans
         plans = (stable_client.ordinary(sample_plans.clients()) if type(plan) is ClientHistory

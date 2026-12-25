@@ -11898,6 +11898,15 @@ All 3,152 offline tests passed. The two-shard sample selection passed
 draws, cursor continuations and an invalid request. The independent
 percentile controls passed all 296 steps on the same layout.
 
+**Sampling from a view**
+(`9ffedaca7008fbe5`, 13,119 histories, 4,497 rules, 2,198 documents).
+All 3,155 offline checks passed. MongoDB passed 54/60 view steps.
+All six initial explanations matched the independent optimized
+interpretation. All checks with a selective view filter passed,
+as did both draws and the data readback in every history. The
+separate 68/70 plan and 341/342 sampling results repeated the
+threshold and fractional-size differences.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

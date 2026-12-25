@@ -91,6 +91,8 @@ TOPICS = (
     ("Resharding after the clone timestamp", "reshape.ready reshape.abort_code"),
     ("Bulk write with an empty encryption schema", "option.bulk_schema"),
     ("Bulk write schema on a standalone", "option.bulk_unsupported"),
+    ("Sampling plan", "sample.random_plan sample.scan_plan client.sample_plan"),
+    ("Sampling from a view", "sample.view_scan client.sample_view_scan"),
     ("Fractional sample size", "sample.fraction"),
     ("Arithmetic query plan", "arithmetic.plan arithmetic.mode arithmetic.scan arithmetic.group"),
     ("Query statistics privileges", "client.stats_stage client.stats_admitted client.stats_forbidden"),

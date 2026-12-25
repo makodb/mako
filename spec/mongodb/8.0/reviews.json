@@ -122,6 +122,20 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "sample.view_inline": {
+      "kind": "interpretation",
+      "reason": "The sampling page says every view scans. The view page permits optimizing the combined pipeline. The release tests show that an empty definition and an empty filter both preserve all rows. Compare the two plans only for those definitions. Keep the selective filter as a separate scan control.",
+      "related": [
+        "sample.view_scan"
+      ]
+    },
+    "client.sample_view_inline": {
+      "kind": "interpretation",
+      "reason": "The sampling page says every view scans. The view page permits optimizing the combined pipeline. The release tests show that an empty definition and an empty filter both preserve all rows. Compare the two plans only for those definitions. Keep the selective filter as a separate scan control.",
+      "related": [
+        "client.sample_view_scan"
+      ]
+    },
     "text.search_positions": {
       "kind": "interpretation",
       "reason": "The release checks a slice equivalence and excludes nonempty matches starting at the upper bound. Compare starts on code points with the closed interval extension on identical empty-needle searches. Neither example directly specifies the final position on a nonempty string.",

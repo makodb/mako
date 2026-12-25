@@ -1648,6 +1648,7 @@
 {"source": "release/jstests/core/txns/write_conflicts_with_non_txns.js", "lines": 147}
 {"source": "release/jstests/core/version_api_list_commands_verification.js", "lines": 18}
 {"source": "release/jstests/core/version_api_v1_command_coverage.js", "lines": 83}
+{"source": "release/jstests/core/views/views_aggregation.js", "lines": 423}
 {"source": "release/jstests/core/views/views_find.js", "lines": 130}
 {"source": "release/jstests/core/write/bulk/bulk_write_non_transaction.js", "lines": 534}
 {"source": "release/jstests/core/write/bulk/bulk_write_update_cursor.js", "lines": 288}

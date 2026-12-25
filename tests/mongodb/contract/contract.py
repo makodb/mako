@@ -148,7 +148,7 @@ from mongo80 import reduction_cases, series_cases, text_cases, text_transform_ca
 from mongo80 import hashed_cases
 from mongo80 import fusion_cases
 from mongo80 import angle_cases
-from mongo80 import sample_plans, sampling_cases
+from mongo80 import sample_plans, sample_views, sampling_cases
 from mongo80 import redaction_cases
 from mongo80.client import ComparedCall, PublishedCall, histories as client_histories
 from mongo80.catalog_cases import histories as catalog_histories
@@ -270,6 +270,7 @@ AGGREGATE_FAMILIES = {
     "fusion": fusion_cases,
     "angles": angle_cases,
     "sampling": sampling_cases,
+    "sample-views": sample_views,
     "redaction": redaction_cases,
     "object-expressions": object_cases,
     "numeric": numeric_cases,
