@@ -13795,6 +13795,19 @@ collection enumeration reproduced eight differences in 46 steps.
 All eight alternate predictions matched. Three reports replayed.
 No Mako run.
 
+**Unavailable seeds, minimum heartbeat spacing and recovery**
+(`d01a7997f04f1504`, 21,137 histories, 5,134 rules, 2,754 documents).
+Both manifests agreed. Offline discovery exposed a duplicate suite
+name. After giving the selection a distinct name and checking for
+collisions at startup, all 3,690 tests passed. The [three monitor
+programs](interface.md#unavailable-seeds-and-monitor-recovery) passed.
+Selection after five failed checks took 2.522 seconds and the pool
+became ready again after a failed check and clear. The existing
+heartbeat and C recovery suites passed 52 and 252 steps. The separate
+C event-count prediction still differed. Three reports replayed.
+See the [six-hour comparison](timing.md#two-six-hour-windows-after-changing-the-test-schedule)
+for time spent on broad and targeted runs. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

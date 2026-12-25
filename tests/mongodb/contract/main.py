@@ -112,6 +112,7 @@ def command_line():
                                           "plain-validation",
                                           "router-selection",
                                           "heartbeat-prose",
+                                          "sdam-monitors",
                                           "timeout-batches",
                                           "timeout-transactions",
                                           "timeout-gridfs",
@@ -348,6 +349,8 @@ def command_line():
                                           "image-expiry", "projection", "date-updates", "write-paths",
                                           "bitwise", "settings", "fast", "all"],
                      default="all")
+    if len(set(primary.choices)) != len(primary.choices):
+        raise ValueError("duplicate MongoDB suite name")
     run.add_argument("--also-suite", choices=primary.choices, action="append", default=[],
                      help="another complete MongoDB suite after the same offline checks, repeatable")
     run.add_argument("--case", help="run one named history")

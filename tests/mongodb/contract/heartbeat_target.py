@@ -7,6 +7,7 @@ import time
 import client_frames
 import loss
 from mongo80 import heartbeat_prose as model
+from mongo80 import monitor_scenarios as scenarios
 from mongo80.terms import Violation
 import pool_target
 
@@ -161,7 +162,8 @@ def measurement(plan, result):
 def summarize(records, observed):
     from mongo80.terms import check
 
-    planned = [(name, step) for name, _, step in observed if {model.PERIOD, model.ORDER}.intersection(step.rules)]
+    monitored = {model.PERIOD, model.ORDER, *scenarios.RULES}
+    planned = [(name, step) for name, _, step in observed if monitored.intersection(step.rules)]
     if type(records) is not list or len(records) != len(planned):
         raise ValueError("missing or extra heartbeat observations")
     for row, (name, step) in zip(records, planned, strict=True):
@@ -169,6 +171,13 @@ def summarize(records, observed):
                 or row["history"] != name or type(row["sample"]) is not dict):
             raise ValueError("invalid heartbeat observation")
         observed_values = row["sample"].copy()
+        if scenarios.READY in step.rules:
+            callbacks = observed_values.get("callbacks")
+            if (type(callbacks) is not list or not all(type(c) is str for c in callbacks)
+                    or not all(v is observed_values.get(k) for k, v in scenarios.order(callbacks).items())):
+                raise ValueError("inconsistent pool recovery sequence")
+        if scenarios.SLEEP in step.rules and type(observed_values.get("elapsedUS")) is not int:
+            raise ValueError("invalid monitor sleep duration")
         if model.PERIOD in step.rules:
             count = observed_values.pop("entries", 0)
             samples = observed_values.get("intervalsUS")

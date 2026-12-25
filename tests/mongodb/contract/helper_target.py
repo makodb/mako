@@ -451,6 +451,9 @@ def observe(port, plan, rust=None, legacy=None, node=None, java=None, *, trust=N
         if plan.suite == contract.heartbeat_prose.SUITE:
             import heartbeat_target
             return heartbeat_target.observe(ports, req)
+        if plan.suite == contract.monitor_scenarios.SUITE:
+            import monitor_scenario_target
+            return monitor_scenario_target.observe(port, plan)
         if plan.suite == contract.selection_prose.SUITE:
             import selection_target
             return selection_target.observe(ports, req)

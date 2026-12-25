@@ -826,7 +826,7 @@ def execute(target, plans, deployment, report, adapter):
                     report["routerSelections"].append(selection_target.measurement(plan, actual))
                 if plan.suite == contract.lag_prose.SUITE and step.command in ("ping", "insert"):
                     report["stalenessSamples"].append({"history": plan.name, "sample": actual})
-                if plan.suite == contract.heartbeat_prose.SUITE:
+                if plan.suite in (contract.heartbeat_prose.SUITE, contract.monitor_scenarios.SUITE):
                     import heartbeat_target
                     report["heartbeatSamples"].append(heartbeat_target.measurement(plan, actual))
                 if plan.suite == contract.timeout_prose.BATCHES:

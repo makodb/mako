@@ -6649,6 +6649,37 @@ before another 1,000 operations. Each router must now receive
 `routerSelections`. The test checks this sample against the published
 bounds. It cannot establish long-run selection probabilities.
 
+### Unavailable seeds and monitor recovery
+
+The [SDAM monitor tests](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-discovery-and-monitoring/server-discovery-and-monitoring-tests.md#monitors-sleep-at-least-minheartbeatfrequencyms-between-checks)
+use a separate PyMongo application client for public heartbeat
+and pool callbacks. A control client runs on a private standalone.
+Run `--suite sdam-monitors` for these [three programs](mongo80/monitor_scenarios.py).
+
+* Reserve two loopback addresses without listening. Construct a
+  client with both seeds. Require failed checks against both
+  endpoints and a selection timeout on the first ping. A separate
+  control ping on the running server must succeed.
+* Install five application-specific hello failures with code 1234
+  before constructing a direct client. Account for modern and legacy
+  greetings. With the published five-second selection timeout,
+  measure just the ping with a monotonic clock. Require success
+  between 2,000,000 and 3,500,000 microseconds inclusive.
+* Set the heartbeat frequency to 500 milliseconds. A heartbeat
+  must succeed before initial pool readiness. Install two hello
+  failures for the application. Require a failure and a pool
+  clear, then another successful heartbeat before readiness
+  returns. Confirm with a ping.
+
+Disable each fault on the control connection even if the application
+fails. Check the exact difference of the installation and cleanup
+counters. The `heartbeatSamples` record retains the callback sequence
+or ping time for independent verification. Neither a successful
+ping alone nor a hand-written pool flag establishes the sequence.
+The timing window and public pool events apply to this observer.
+The [C monitor](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-server-monitor.c#L1104-L1135)
+has its own callback and clearing paths.
+
 ### Streaming heartbeat observations
 
 The `heartbeat-prose` selection checks the

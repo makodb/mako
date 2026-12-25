@@ -67,6 +67,42 @@ Unrecorded setup, interrupted runs, source research and idle time cannot
 be separated from these reports. The table cannot establish total
 labor or time spent waiting.
 
+## Two six-hour windows after changing the test schedule
+
+The two windows on December 25 use the same archive cutoff,
+23:22 UTC. The first window includes the beginning of the run
+that was still in flight at the earlier cutoff in the first table.
+Count each wall-clock second only once within a column. Durations
+are rounded to seconds.
+
+| Measured activity, in priority order | 11:22 to 17:22 UTC | 17:22 to 23:22 UTC |
+| --- | ---: | ---: |
+| Full MongoDB selections | 5h 25m 30s | 57m 46s |
+| Other MongoDB selections | 9m 06s | 1h 22m 02s |
+| Private driver | 7m 08s | 4m 37s |
+| Selection and adapter setup recorded separately | 0s | 9m 28s |
+| Offline tests | 10m 25s | 42m 01s |
+| Contract compilation and test discovery | 48s | 32m 04s |
+| **Covered by a recorded phase** | **5h 52m 57s** | **3h 47m 59s** |
+| No recorded phase | 7m 03s | 2h 12m 01s |
+
+Nine broad runs intersected the first window. One crossed 17:22 and
+only one new full run started in the second window. That run took
+40m 33s. Focused runs and the [full batch](#a-complete-mongodb-batch)
+account for the other MongoDB selections in the second window. The
+reduction in overlap also makes the additional cost of preparation
+more visible. Earlier reports lack a separate setup timer.
+
+These measurements include concurrent development. The archive
+cannot distinguish active editing from waiting. Standalone exports,
+unsaved trials and invocations that stopped before writing a report
+can occupy some of the unmeasured time. The change in work mix
+precludes interpreting the difference as a speedup per test.
+
+To reproduce, use `--saved-by 2026-12-25T23:22:00Z` with the
+[timing command](#reproduction) for both windows. Set the endpoints
+to 11:22, 17:22 and 23:22 UTC on December 25.
+
 ## Focused C driver checks
 
 On December 25 two runs of the same 174 library programs used

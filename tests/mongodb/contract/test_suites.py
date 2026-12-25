@@ -124,6 +124,7 @@ class SuiteTests(unittest.TestCase):
                             "plain-validation": helpers,
                             "router-selection": helpers,
                             "heartbeat-prose": helpers,
+                            "sdam-monitors": helpers,
                             "timeout-batches": helpers,
                             "timeout-transactions": helpers,
                             "timeout-gridfs": helpers,
@@ -153,7 +154,7 @@ class SuiteTests(unittest.TestCase):
                             server_discovery.SUITE: discovery, pool_faults.SUITE: controlled,
                             **separate}.get(name, full)
                 for h in plans:
-                    self.assertIn(h.name, registry, h.name)
+                    self.assertTrue(h.name in registry, f"{h.name} missing from the {name} registry")
                     self.assertEqual(h, registry[h.name], h.name)
         expected = Counter(h.name for label in ("wire", "client", "storage", "shard-analysis")
                            for h in suites[label])
