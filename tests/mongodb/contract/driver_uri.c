@@ -1,5 +1,5 @@
-/* Parser-only mode. The input comes from registered synthetic test vectors.
- * A parsed URI is never passed to a client, pool or resolver. */
+/* Parser-only mode never creates clients. Separate prose mode also checks
+ * construction and disposal of a local client with public test strings. */
 #include "driver.h"
 
 #include <stdlib.h>
@@ -201,7 +201,47 @@ static bool parse_call(parser_t *parser, const bson_t *req, bson_t *out) {
     return true;
 }
 
-int driver_uri_main(void) {
+typedef struct {
+    mongoc_client_t *client;
+    const mongoc_uri_t *borrowed;
+} prose_t;
+
+static bool prose_call(prose_t *state, parser_t *parser, const bson_t *req, bson_t *out) {
+    const char *api = text(req, "api");
+    if (!strcmp(api, "mongoc_client_new")) {
+        const char *uri = text(req, "uri");
+        if (state->client || parser->uri ||
+            (strcmp(uri, "mongodb://SENTINELuser5678:SENTINELpassword1234@localhost:27017/db") &&
+             strcmp(uri, "mongodb://SENTINELuser5678:SENTINELpassword1234@localhost:99999/db"))) exit(2);
+        state->client = mongoc_client_new(uri);
+        return state->client != NULL;
+    }
+    if (!strcmp(api, "mongoc_client_get_uri")) {
+        if (!state->client) return false;
+        state->borrowed = mongoc_client_get_uri(state->client);
+        return state->borrowed != NULL;
+    }
+    if (!strcmp(api, "mongoc_client_destroy")) {
+        if (!state->client) return false;
+        mongoc_client_destroy(state->client);
+        *state = (prose_t){0};
+        return true;
+    }
+    if (!strcmp(api, "mongoc_uri_get_string")) {
+        const mongoc_uri_t *uri = state->client ? state->borrowed : parser->uri;
+        if (!uri) return false;
+        const char *s = mongoc_uri_get_string(uri);
+        /* Never serialize the returned connection string. */
+        BSON_APPEND_BOOL(out, "original", s && !strcmp(s, text(req, "matchesOriginal")));
+        return s != NULL;
+    }
+    if (state->client || (strcmp(api, "mongoc_uri_new_with_error") && strcmp(api, "mongoc_uri_new") &&
+                          strcmp(api, "mongoc_uri_destroy"))) exit(2);
+    return parse_call(parser, req, out);
+}
+
+int driver_uri_main(bool prose) {
+    prose_t state = {0};
     parser_t parser = {0};
     mongoc_log_set_handler(parser_log, &parser);
     bson_reader_t *reader = bson_reader_new_from_fd(STDIN_FILENO, false);
@@ -211,11 +251,11 @@ int driver_uri_main(void) {
         bson_t result = BSON_INITIALIZER;
         bson_t empty = BSON_INITIALIZER;
         parser.warned = false;
-        /* Only the registered, local namespace cases ask for diagnostics. */
+        /* Diagnostics are requested only for registered synthetic strings. */
         bson_t records = BSON_INITIALIZER;
         parser.diagnostics = bson_has_field(req, "inspectDiagnostics") ? &records : NULL;
         parser.count = 0;
-        bool success = parse_call(&parser, req, &result);
+        bool success = prose ? prose_call(&state, &parser, req, &result) : parse_call(&parser, req, &result);
         if (parser.diagnostics) BSON_APPEND_ARRAY(&result, "diagnostics", &records);
         parser.diagnostics = NULL;
         bson_destroy(&records);
@@ -226,6 +266,7 @@ int driver_uri_main(void) {
         bson_destroy(&empty);
         bson_destroy(&result);
     }
+    if (state.client) mongoc_client_destroy(state.client);
     mongoc_uri_destroy(parser.uri);
     mongoc_uri_destroy(parser.copy);
     bson_reader_destroy(reader);

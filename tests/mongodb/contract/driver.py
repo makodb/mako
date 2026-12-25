@@ -289,6 +289,15 @@ def invoke_log_settings(binary, plan):
     return _invoke_direct(binary, expected, "--log-settings", "C log settings", env=env)
 
 
+def invoke_uri_prose(binary, plan):
+    from contract_export import canonical, term
+    from mongo80 import uri_prose
+    expected = next((p for p in uri_prose.histories() if p.name == plan.name), None)
+    if expected is None or canonical(term(plan)) != canonical(term(expected)):
+        raise ValueError("unregistered URI prose program")
+    return _invoke_direct(binary, expected, "--uri-prose", "URI sentinel observer")
+
+
 def invoke_parser(binary, plan):
     """The parser mode has no clients, sockets, or URI argument."""
     import contract

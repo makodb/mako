@@ -13235,6 +13235,14 @@ plus the connectionError event on a failed application handshake.
 All 3,439 offline tests, 79 pool and 3,176 log-limit steps passed.
 Keep C event support separate. No Mako run.
 
+**URI diagnostics and representation**
+(`4451736397e3eb71`, 18,898 histories, 4,827 rules, 2,327 documents).
+Exercise 14 local C programs and compare exact diagnostics on
+canonical mechanisms, parsed integers and malformed inputs. Check
+the documented raw getter without serializing its return value.
+The method name omits the disclosure warning. All 3,442 offline
+tests, 32 local calls and 3,176 MongoDB log steps passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

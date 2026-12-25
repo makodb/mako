@@ -6008,6 +6008,35 @@ limit concerns logging in the pinned library. No document of that
 size is allocated. These checks make no claim about warning delivery
 or server-side logs.
 
+### URI disclosure and diagnostics
+
+Use `driver-model --offline --suite uri-prose` for the
+[connection string examples](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/connection-string/tests/README.md#prose-tests).
+This local mode tests the two public sentinel strings. Only the
+specified loopback URIs can reach client construction. No command,
+database login or pool operation is requested. The ordinary
+`--parse-uri` adapter still creates no clients.
+
+The opaque C types expose no automatic language-level debug or
+serialization representation. A parse failure leaves no URI or
+client object. Check the full error or warning on the published bad
+port and compare the successful parser and client views to the
+original within the C process. The
+[raw getter](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_uri_get_string.rst#L19-L33)
+explicitly warns about disclosure in its documentation. Its name
+`mongoc_uri_get_string` gives no such indication. Keep this as a
+source-level difference against the
+[naming requirement](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/connection-string/connection-string-spec.md#L396-L397).
+Passing the raw value check gives no credit for the API name.
+
+Require the complete diagnostic for each mechanism, number or
+unknown option. The C integer parser infers base eight after a leading
+zero. A negative retry count written as `-00052` therefore reports
+`-42`, as does `-%34%32`. The digit 9 in `-00091` prevents conversion.
+Only the option name and the expected type may appear in that warning.
+Query positions count characters before percent decoding and exclude
+everything through the question mark.
+
 ### Local connection string parser
 
 The [C runner](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/test-mongoc-connection-uri.c#L382-L486)
