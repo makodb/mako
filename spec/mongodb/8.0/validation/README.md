@@ -7,6 +7,46 @@ at `69d06f9ee4` for the latest complete set of selections.
 The [progress log](../progress.md) also records focused runs.
 Each audit applies only to its stated source, contract and harness.
 
+## Fixed jitter on consecutive inserts
+
+The [ten measured pairs](backoff.json) at `2d6370acd0` exercise
+[backpressure test 1](../interface.md#client-backpressure) against
+MongoDB 8.0.38 with the release libmongoc 2.6.1 build. The
+[observer](backoff.py) uses the private jitter hook from the pinned
+[C test](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/test-client-backpressure.c#L481-L566)
+in a temporary copy of the adapter. The hook supplies zero on the
+first call and one on the second. Time only the insert call with
+the BSON monotonic clock. Each call must draw jitter twice. Every
+pair starts a fresh private replica and checks all 32 steps including
+setup, command attempts, failures, cleanup and readback.
+
+All ten differences met the strict source bounds. The additional
+duration ranged from 599,794 to 600,473 microseconds. These figures
+are a timing check for this specific forced schedule. They do not
+estimate latency for the default jitter distribution.
+
+Use the harness from the experiment. Replace `--verify` and the
+filename with `--measure` to repeat the ten pairs with cached inputs.
+
+```sh
+python3 - <<'CHECK_BACKOFF'
+from pathlib import Path
+from subprocess import run
+from tempfile import TemporaryDirectory, TemporaryFile
+
+here = Path("spec/mongodb/8.0/validation")
+with TemporaryDirectory(dir=".") as root, TemporaryFile() as archive:
+    run(["git", "archive", "2d6370acd0", "--", "scripts/test_mongodb.sh",
+         "scripts/mongodb_in_container.sh", "spec/mongodb/8.0",
+         "tests/mongodb/reference.json", "tests/mongodb/contract"], stdout=archive, check=True)
+    archive.seek(0)
+    run(["tar", "-C", root, "-xf", "-"], stdin=archive, check=True)
+    run(["scripts/mongodb_container.sh", "env",
+         f"PYTHONPATH={root}/spec/mongodb/8.0:{root}/tests/mongodb/contract",
+         "python3", "-B", here / "backoff.py", "--verify", here / "backoff.json"], check=True)
+CHECK_BACKOFF
+```
+
 ## Retry selection and backoff
 
 The [first run](retry-paths.json) and [repeat](retry-paths-check.json)

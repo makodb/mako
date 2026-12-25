@@ -12858,6 +12858,12 @@ passed. The two separate retry discrepancies reproduced in the 76-step
 selection and the 2,603-step control suite. Both independent source
 predictions matched in each. No Mako run.
 
+**Backoff timing with fixed jitter**
+On `2d6370acd0`, run ten pairs with zero and unit jitter using the
+C test hook. All 320 steps passed. The added time ranged from
+599,794 to 600,473 microseconds. Recheck the strict thresholds and
+reject 60 altered measurements. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
