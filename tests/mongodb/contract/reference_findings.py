@@ -202,6 +202,8 @@ TOPICS = (
     ("Streamed heartbeats and round trips", "client.helper_heartbeat_period client.helper_heartbeat_rtt"),
     ("Background authentication deadlines", "client.fault_timeout_background client.fault_timeout_background_refresh"),
     ("Connection handshake timing", "client.fault_timeout_handshake_selection"),
+    ("DNS resolution before URI option conflicts", "client.uri_dns_order"),
+    ("Deadline without a selectable server", "client.timeout_no_server"),
     ("Multi-batch operation deadline", "client.timeout_insert_batches client.timeout_bulk_batches"),
     ("Heartbeat callback before connect", "client.helper_heartbeat_start"),
     ("Two-router selection under load", "client.helper_router_load"),

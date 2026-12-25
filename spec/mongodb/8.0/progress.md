@@ -13411,6 +13411,15 @@ creation without the required close. Both fresh inserts timed out in
 removed. Preserve the three differences and compare only event names,
 durations and counts without persisting account data. No Mako run.
 
+**Unavailable seed deadlines**
+(`625f71be3aef202e`, 19,413 histories, 4,881 rules, 2,394 documents).
+The 3,511 offline tests passed. All four unavailable seed URIs
+produced the expected selection error without sending a ping.
+Each exceeded 15 ms (500.415–500.846 ms). The separate private pings
+passed. The metadata cases passed 40/40, batch checks 2/2 and
+handshake environment cases 43/44. The mixed provider case still
+missed Vercel. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

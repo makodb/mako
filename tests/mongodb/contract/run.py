@@ -770,6 +770,8 @@ def execute(target, plans, deployment, report, adapter):
                 port = deployment.router_ports if plan.profile == server_routers.PROFILE else deployment.port
                 tools = adapter if isinstance(adapter, Adapters) else Adapters(adapter)
                 actual = helper_target.observe(port, plan, tools.rust, tools.legacy)
+                if plan.suite == contract.timeout_prose.SELECTION:
+                    report["selectionDeadlines"].append({"history": plan.name, "sample": actual})
                 check(step.expect, actual, env, "helper")
                 if plan.suite == contract.selection_prose.SUITE:
                     import selection_target
@@ -1582,7 +1584,7 @@ def empty_counts():
             "interruptedCommits": [], "publishedExamples": [], "historyTimes": [], "optionalReplies": [],
             "recoveryCounts": [], "awaitData": [], "partitions": [], "compactionAttempts": [],
             "transactionOutcomes": [], "routerSelections": [], "heartbeatSamples": [], "timeoutSamples": [],
-            "handshakeDeadlines": []}
+            "handshakeDeadlines": [], "selectionDeadlines": []}
 
 
 def private_replacement(plan):
@@ -1692,7 +1694,7 @@ def evaluate_groups(target, binary, groups, adapter):
         for field in ("passedHistories", "passedSteps", "failures", "sourceReviews", "blocked", "responseStreams",
                       "interruptedCommits", "publishedExamples", "optionalReplies", "recoveryCounts", "awaitData",
                       "partitions", "compactionAttempts", "transactionOutcomes", "routerSelections",
-                      "heartbeatSamples", "timeoutSamples", "handshakeDeadlines"):
+                      "heartbeatSamples", "timeoutSamples", "handshakeDeadlines", "selectionDeadlines"):
             summary[field] += result[field]
         witnesses.update(result["passingWitnesses"])
     summary["passingWitnesses"] = dict(witnesses)

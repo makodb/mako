@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `fcf4ec47be10553f`. Regenerate with `coverage --matrix`.
+Snapshot `625f71be3aef202e`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -739,7 +739,7 @@ Explicit prose test sections appear below. The count is the number of distinct r
 | [change-streams/tests/README.md lines 163–248](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/change-streams/tests/README.md#L163-L248) | 32 |
 | [client-backpressure/tests/README.md lines 13–188](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/client-backpressure/tests/README.md#L13-L188) | 4 |
 | [client-side-encryption/tests/README.md lines 344–4647](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/client-side-encryption/tests/README.md#L344-L4647) | 0 |
-| [client-side-operations-timeout/tests/README.md lines 19–648](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/client-side-operations-timeout/tests/README.md#L19-L648) | 5 |
+| [client-side-operations-timeout/tests/README.md lines 19–648](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/client-side-operations-timeout/tests/README.md#L19-L648) | 6 |
 | [command-logging-and-monitoring/tests/README.md lines 15–59](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/command-logging-and-monitoring/tests/README.md#L15-L59) | 4 |
 | [connection-monitoring-and-pooling/tests/README.md lines 13–23](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/connection-monitoring-and-pooling/tests/README.md#L13-L23) | 3 |
 | [connection-string/tests/README.md lines 108–143](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/connection-string/tests/README.md#L108-L143) | 6 |
@@ -774,7 +774,7 @@ The [discovery fault suite](README.md#discovery-faults) runs 28 pool programs wi
 
 The [pool fault suite](README.md#pool-faults) observes 17 pool programs under installed server faults. Its public callbacks come from the Python observer.
 
-The [driver helper suite](README.md#driver-helpers) adds 137 public API programs. The C driver retains its own verdict and capability limits.
+The [driver helper suite](README.md#driver-helpers) adds 141 public API programs. The C driver retains its own verdict and capability limits.
 
 The [authenticated retry suite](README.md#authenticated-retries) has 78 pool observer programs plus replica setup. The literal network failures and the extra code 91 controls keep separate verdicts.
 

@@ -125,6 +125,7 @@ class SuiteTests(unittest.TestCase):
                             "router-selection": helpers,
                             "heartbeat-prose": helpers,
                             "timeout-batches": helpers,
+                            "timeout-selection": helpers,
                             "timeout-handshakes": separate[monitor.SUITE],
                             "retry-cmap": helpers,
                             "insert-faults": native,

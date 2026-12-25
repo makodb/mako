@@ -1313,6 +1313,7 @@ def inventory(offline, write):
         import published_dns
         import handshake_tables
         import plain_cases
+        import timeout_cases
         import release_idl
         if (root / "VERSION_CURRENT").read_text().strip() != C_DRIVER["version"]:
             raise ValueError("libmongoc release file disagrees with the archive pin")
@@ -1340,6 +1341,7 @@ def inventory(offline, write):
                    "handshake_agents": handshake_tables.agents(docs),
                    "handshake_updates": handshake_tables.updates(docs),
                    "plain_inputs": plain_cases.cases(docs),
+                   "timeout_selection": timeout_cases.unavailable(docs),
                    "dns_polling": published_dns.polling(docs[published_dns.POLLING]),
                    "dns_zone": ({"owner": owner, "answers": records}
                                 for owner, records in published_dns.zone(docs[published_dns.PROSE]).items()),

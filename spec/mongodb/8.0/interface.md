@@ -6217,6 +6217,17 @@ timeout within 15 ms. Preserve timing failures even under load.
 The report limits `handshakeDeadlines` to history names, fixed
 event names, elapsed microseconds, booleans and control counts.
 
+The `timeout-selection` cases retain all four
+[unavailable seed URIs](inventory/timeout_selection.jsonl). In a
+separate observer process the resolver reports a local name error
+for the literal host `invalid`. No external resolver runs. Start
+the timer at the call to ping and stop when the call returns or
+raises, before closing the client. Require the selection error,
+no command start and at most 15,000 microseconds. The separate
+control ping to the private server is outside the timed interval.
+Preserve elapsed time and event counts in `selectionDeadlines`
+even on a missed deadline.
+
 ### Initial DNS discovery
 
 Run `driver-model --offline --suite dns-seeds` and the separate

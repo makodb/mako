@@ -116,3 +116,30 @@ def summarize(records, observed):
         if type(first) is not int or type(last) is not int or last >= first:
             raise ValueError("second batch must have a smaller time budget")
     return records
+
+
+def selection_summary(records, tasks, observed):
+    from mongo80.terms import check
+    plans = {p.name: p for p in tasks if getattr(p, "suite", None) == model.SELECTION}
+    passed = {name for name, _, _ in observed if name in plans}
+    seen = set()
+    for row in records:
+        if (type(row) is not dict or set(row) != {"history", "sample"} or row["history"] not in plans
+                or row["history"] in seen):
+            raise ValueError("unexpected selection deadline observation")
+        name, data = row["history"], row["sample"]
+        seen.add(name)
+        if (type(data) is not dict or set(data) != set(plans[name].steps[0].expect)
+                or any(type(data[k]) is not bool for k in ("localNameError", "serverSelectionTimeout", "controlPing"))
+                or any(type(data[k]) is not int or data[k] < 0 for k in ("elapsedUS", "pingStarts"))):
+            raise ValueError("invalid selection deadline sample")
+        try:
+            check(plans[name].steps[0].expect, data, {})
+            matched = True
+        except Violation:
+            matched = False
+        if matched != (name in passed):
+            raise ValueError("selection deadline disagrees with the step verdict")
+    if passed - seen:
+        raise ValueError("missing selection deadline observations")
+    return records

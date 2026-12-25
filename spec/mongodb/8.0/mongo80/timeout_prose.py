@@ -40,5 +40,22 @@ def batches(bulk):
     return Program("helper_timeout_" + command, (step,), fail_points.PROFILE, BATCHES, 11 if bulk else 1)
 
 
+SELECTION = "timeout-selection"
+NO_SERVER = "client.timeout_no_server"
+
+
+def selection():
+    programs = []
+    for i, (operation, selection_ms) in enumerate(((None, 10), (10, 20), (20, 10), (0, 10)), 1):
+        option = "" if operation is None else f"timeoutMS={operation}&"
+        uri = f"mongodb://invalid/?{option}serverSelectionTimeoutMS={selection_ms}"
+        req = {"invalidURI": uri, "options": OPTIONS, "command": {"ping": 1}}
+        expected = {"localNameError": True, "pingStarts": 0, "serverSelectionTimeout": True,
+                    "elapsedUS": Distance(1, 15000), "controlPing": True}
+        step = Check("ping", req, (NO_SERVER,), expected)
+        programs.append(Program("helper_timeout_unresolved_" + str(i), (step,), "standalone", SELECTION, i))
+    return programs
+
+
 def histories():
-    return [batches(False), batches(True)]
+    return [batches(False), batches(True), *selection()]

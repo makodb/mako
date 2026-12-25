@@ -3949,6 +3949,7 @@ def _suites():
             selection_prose.SUITE: [p for p in helpers if p.suite == selection_prose.SUITE],
             heartbeat_prose.SUITE: [p for p in helpers if p.suite == heartbeat_prose.SUITE],
             timeout_prose.BATCHES: [p for p in helpers if p.suite == timeout_prose.BATCHES],
+            timeout_prose.SELECTION: [p for p in helpers if p.suite == timeout_prose.SELECTION],
             **transaction_suites,
             auth_retries.SUITE: authenticated,
             auth_monitor.SUITE: monitored,
