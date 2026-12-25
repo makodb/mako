@@ -168,6 +168,12 @@ The original gated assertions still require their own environments.
 MongoDB passed 131,501 of 132,318 steps. The private driver passed
 665 of 719 programs.
 
+The [expression audit](validation/README.md#expression-results-and-calendar-inputs)
+at `3f57d58059` covers 16,199 histories and all 4,592 scheduled rules.
+MongoDB passed 139,680 of 140,512 steps, with no gaps in execution.
+Of 832 failures, 682 matched independent source predictions. The
+private C suites passed 665 of 719 programs.
+
 ## Evidence and decisions
 
 Use the pinned 8.0 manual, driver specifications and public C driver

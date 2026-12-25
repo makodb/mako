@@ -12520,6 +12520,16 @@ returned a result only on the acknowledged path. All 3,279 tests,
 primary checks and all six release comparisons. Retain the same
 three differences. No Mako run.
 
+**Reference validation of calendar and expression rules**
+At `3f57d58059` verified the complete 16,199-history manifest,
+58 selections, every required event and seven regenerated indexes.
+MongoDB passed 139,680 of 140,512 steps. Of 832 failures, 682
+matched the second reading, 52 matched neither and 98 had one
+prediction. No steps were lost. Keep the two prepared fsync
+timeouts and the source choice after resumption visible. All 3,248
+offline tests and 665 of 719 private C programs passed. All 54
+public failures have passing release controls. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

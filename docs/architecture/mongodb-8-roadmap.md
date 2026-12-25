@@ -274,6 +274,13 @@ conditional cases have passing controls, with no new credit for
 the gated assertions. MongoDB passed 131,501 of 132,318 steps and
 the private driver passed 665 of 719 programs.
 
+The [expression audit](../../spec/mongodb/8.0/validation/README.md#expression-results-and-calendar-inputs)
+at `3f57d58059` covers 16,199 histories and all 4,592 rules.
+MongoDB passed 139,680 of 140,512 steps. All 14 additional steps
+that failed on date expressions matched independent predictions.
+The sync source check still requires the primary. The private
+driver suites passed 665 of 719 programs.
+
 The [reply conditions](../../spec/mongodb/8.0/README.md#reply-conditions)
 link optional fields and omissions to specific rules. Reconcile the
 confirmed field observations in each new audit. For a missing field

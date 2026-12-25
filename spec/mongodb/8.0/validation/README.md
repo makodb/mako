@@ -974,6 +974,53 @@ python3 tests/mongodb/contract/option_report.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/assertion_evidence.py --revision 7e5c03f0e6 "$file"
 ```
 
+## Expression results and calendar inputs
+
+The [audit](expressions-options.json) covers all 16,199 histories
+at `3f57d580591525f52e860a423e3c7f0246be1f31` with digest `92c865a98cd9e5ce`.
+All 3,248 offline tests passed. Each of the 58 selections ran against
+MongoDB 8.0.38 or a private peer with libmongoc 2.6.1.
+
+| Selection | Histories or programs passed | MongoDB steps passed |
+|---|---:|---:|
+| Main | 14,932 / 15,329 | 122,936 / 123,763 |
+| 26 supplemental | 1,520 / 1,525 | 16,744 / 16,749 |
+| 31 private C | 665 / 719 | Separate peer |
+
+MongoDB passed 139,680 of 140,512 steps. There were no blocked,
+unconfirmed or unchecked steps. The [comparison index](expressions-findings.md)
+records 832 failures, including two timeouts on fsync during a
+prepared transaction. Of these, 682 matched a second reading,
+52 matched neither, and 98 had a single prediction. There were
+430 failures after an earlier failure in the same history.
+Of 4,592 scheduled rules, 4,178 passed everywhere, 243 at some
+sites and 171 nowhere.
+
+The 15 additional failures since the [control audit](#conditional-controls-and-strict-visibility)
+include 14 steps checking date expressions and their effects, with
+an independent prediction matching all 14. In the remaining step
+the member reported a requested secondary with chaining disabled.
+The subsequent check after another write passed. The
+[private C index](expressions-private.md) distinguishes the 54
+failed public predictions from the release controls.
+
+The [assertion index](expressions-assertions.json) records 6,294
+matches, nine differences, two ignored and 2,400 gated assertions.
+All 375 conditional cases have independent controls. The
+[command index](expressions-commands.md) records a passing required
+C event for all 158 active commands. The [strict success index](expressions-accepted.md)
+has passing wire and C checks for 197 of 212 scheduled local fields
+and 17 of 20 generic fields. See [restricted fields](expressions-fields.md)
+and [manual options](expressions-coverage.md) for individual outcomes.
+
+```sh
+file=spec/mongodb/8.0/validation/expressions-options.json
+for tool in reference_findings option_report assertion_evidence strict_report stable_report command_report private_profiles
+do
+  python3 tests/mongodb/contract/"$tool".py --revision 3f57d58059 "$file"
+done
+```
+
 ## Conditional controls and strict visibility
 
 The [audit](controls-options.json) at
