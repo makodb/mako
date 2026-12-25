@@ -161,6 +161,13 @@ of 130,907 steps. All six new projection disagreements involve
 date parsing. The private driver passed 665 of 719 programs.
 All 4,542 rules were scheduled.
 
+The [conditional control audit](validation/README.md#conditional-controls-and-strict-visibility)
+at `1c8e71e244` covers 14,695 histories and all 4,562 rules.
+Each of 375 conditional cases has an independently passing control.
+The original gated assertions still require their own environments.
+MongoDB passed 131,501 of 132,318 steps. The private driver passed
+665 of 719 programs.
+
 ## Evidence and decisions
 
 Use the pinned 8.0 manual, driver specifications and public C driver

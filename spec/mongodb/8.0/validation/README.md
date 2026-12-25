@@ -974,6 +974,48 @@ python3 tests/mongodb/contract/option_report.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/assertion_evidence.py --revision 7e5c03f0e6 "$file"
 ```
 
+## Conditional controls and strict visibility
+
+The [audit](controls-options.json) at
+`1c8e71e2446fce017c898a7786455419d0a802e6` has digest `28b7056eff4ceee0`.
+It covers all 14,695 histories in 58 selections with MongoDB 8.0.38
+and libmongoc 2.6.1. All 3,225 offline tests passed.
+
+| Selection | Histories or programs passed | MongoDB steps passed |
+|---|---:|---:|
+| Main | 13,436 / 13,825 | 114,756 / 115,569 |
+| 26 supplemental | 1,521 / 1,525 | 16,745 / 16,749 |
+| 31 private C | 665 / 719 | Separate peer |
+
+All 375 conditional cases have passing independent local controls.
+The [assertion index](controls-assertions.json) links 327 to explicit
+histories and 48 to server controls. These controls exercise the
+available prerequisites. The original 2,400 gated assertions still
+lack live verdicts. Nine of 6,303 executable assertions differed.
+
+MongoDB passed 131,501 of 132,318 steps. None were skipped. The
+[comparison index](controls-findings.md) records all 817 failures
+including two prepared-transaction fsync timeouts. A separate reading
+matched 513, neither matched 52 and 252 had one prediction. Of
+4,562 scheduled rules, 4,169 passed at every site, 225 at some sites
+and 168 at none. In the [private C index](controls-private.md), all
+54 failing public programs have passing release-specific controls.
+
+The [command index](controls-commands.md) has a passing required C
+event for all 158 active commands. The [successful strict field index](controls-accepted.md)
+records wire and C success together for 197 of 212 scheduled local
+fields and 17 of 20 generic fields. It records visibility limitations
+separately. See [restricted fields](controls-fields.md) and
+[manual options](controls-coverage.md) for the individual trials.
+
+```sh
+file=spec/mongodb/8.0/validation/controls-options.json
+for tool in reference_findings option_report assertion_evidence strict_report stable_report command_report private_profiles
+do
+  python3 tests/mongodb/contract/"$tool".py --revision 1c8e71e244 "$file"
+done
+```
+
 ## Projections and modification images
 
 The [audit](projections-options.json) at

@@ -12412,6 +12412,15 @@ size suite passed 11/12 primary steps and all four C comparisons.
 All 101 upsert and 35 option steps and 3,254 offline tests passed.
 No Mako run.
 
+**Reconciled conditional controls and strict visibility**
+At `1c8e71e244` all 14,695 histories and 4,562 rules were scheduled.
+All 3,225 offline tests passed. MongoDB passed 131,501/132,318 steps
+with no missed steps. Two prepared fsync calls timed out. Independent
+source comparisons matched 513 of the 817 failed positions. The private
+C peer passed 665/719 programs. All 375 gated cases have passing local
+controls and remain gated. Regenerated all seven indexes and checked
+command evidence against the complete frozen export. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

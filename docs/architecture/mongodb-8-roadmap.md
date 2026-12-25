@@ -268,6 +268,12 @@ MongoDB passed 130,089 of 130,907 steps. The private driver passed
 665 of 719 programs. Three date parsing cases were also accepted
 in find projections on both paths.
 
+The [conditional control audit](../../spec/mongodb/8.0/validation/README.md#conditional-controls-and-strict-visibility)
+at `1c8e71e244` covers 14,695 histories and 4,562 rules. All 375
+conditional cases have passing controls, with no new credit for
+the gated assertions. MongoDB passed 131,501 of 132,318 steps and
+the private driver passed 665 of 719 programs.
+
 The [reply conditions](../../spec/mongodb/8.0/README.md#reply-conditions)
 link optional fields and omissions to specific rules. Reconcile the
 confirmed field observations in each new audit. For a missing field
