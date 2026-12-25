@@ -205,7 +205,7 @@ from mongo80 import capped, configured, database_hash, diagnostics, explain, log
 from mongo80 import backup_barriers, command_directory
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
 from mongo80 import bulk as bulk_model, bulk_client, bulk_failures, bulk_handles, collection_bulk
-from mongo80 import bulk_counts, bulk_sizes, bulk_split_errors, bulk_upserts
+from mongo80 import bulk_counts, bulk_pages, bulk_sizes, bulk_split_errors, bulk_upserts
 from mongo80 import collated_projections, collated_sets, collation_cases, merge_cases, output, output_client
 from mongo80 import catalog_client, catalog_options, crud_cases, facet_cases, index_cases as index_conditions
 from mongo80 import array_cases, bucket_cases, join_cases, numeric_cases, object_cases, view_cases, window_cases
@@ -3380,6 +3380,8 @@ def _suites():
     clients.extend(size_calls)
     count_calls = list(stable_client.ordinary(bulk_counts.clients()))
     clients.extend(count_calls)
+    page_calls = list(stable_client.ordinary(bulk_pages.clients()))
+    clients.extend(page_calls)
     handle_calls = list(bulk_handles.histories())
     clients.extend(handle_calls)
     published_batches = published_collection_bulks()
@@ -3835,6 +3837,7 @@ def _suites():
             "bulk-upserts": upsert_batches + upsert_calls,
             "bulk-sizes": size_calls,
             "bulk-counts": count_calls,
+            "bulk-pages": [rs[0], *page_calls],
             "bulk-handles": handle_calls,
             "collection-bulk": collection_batches,
             "published-bulk": published_batches,

@@ -14766,6 +14766,24 @@ single-operation command above it. Both commands must carry the same
 Require the merged int64 insert total with no detail maps or exception,
 then count the rows with the supplied field using a separate command.
 
+#### Large bulk results and continuation
+
+Follow [CRUD prose tests 7 and 8](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/tests/README.md#L236-L316)
+with [two inserting upserts](mongo80/bulk_pages.py). Each identifier
+is half the 16 MiB document limit, so the two verbose results cannot
+share a page. Bind the cursor ID in the successful bulk reply. Require
+the monitored getMore to use that ID on `admin.$cmd.bulkWrite` and
+the continuation to exhaust the cursor. Check item zero on the first
+page, item one on the second and both complete identifiers in the C
+result. Under a transaction the same session and transaction number
+must cover both commands. Only the opener starts the transaction.
+
+Count the two keys individually after standalone success, commit and
+abort. Use an isolated one-member replica with 1 GiB of WiredTiger cache
+for each large transaction. This provides room for the large index keys
+and the transaction's writes. A [cache pressure abort](https://www.mongodb.com/docs/v8.0/core/transactions-production-consideration/#wiredtiger-cache)
+is a different outcome from a successful commit.
+
 #### Client bulk handle lifetime
 
 The [handle model](mongo80/bulk_handles.py) expands a bulk into

@@ -12441,6 +12441,17 @@ All six steps passed. All 3,260 offline tests and 101 upsert
 steps passed. Size and error controls retained three differences
 in 45 steps with six matching release predictions. No Mako run.
 
+**Large upsert result cursors**
+(`ec2b7eb0ce2e70c1`, 16,224 histories, 4,604 rules, 2,209 documents).
+Check two 8 MiB upsert IDs, the same cursor on getMore, both
+monitored replies and merged verbose indexes. The first trial
+on the 256 MiB cache aborted the transaction on a reported cache
+overflow. Give each registered large transaction its own test
+replica with a 1 GiB cache and retain the commit and abort
+predictions. MongoDB passed all 38 page and transaction steps,
+6 count steps and 101 multi-upsert steps. All 3,263 offline tests
+passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

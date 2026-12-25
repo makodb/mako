@@ -1422,9 +1422,10 @@ def deployment_groups(plans):
                 continue
             shared, private = [], []
             for plan in rest:
-                isolated = plan.name in contract.applied_cases() or type(plan) in (
-                    pool_events.Program, driver_helpers.Program) or any(
-                    step.command in replica.PRIVATE_COMMANDS for step in plan.steps)
+                isolated = (plan.name in contract.applied_cases()
+                            or plan.name.startswith("driver-txn_bulk_pages_")
+                            or type(plan) in (pool_events.Program, driver_helpers.Program)
+                            or any(step.command in replica.PRIVATE_COMMANDS for step in plan.steps))
                 (private if isolated else shared).append(plan)
             if shared or not private:
                 yield profile, [primary, *shared]
@@ -1471,7 +1472,14 @@ def run_group(target, binary, profile, group, report, adapter):
             if profile == replica.VOTERS:
                 deployment = processes.enter_context(voter_target.deployment(target, binary, Path(tmp), group))
             else:
-                deployment = processes.enter_context(targets.Deployment(target, binary, Path(tmp), profile))
+                options = {}
+                if (target == "mongodb" and profile == "replica" and len(group) == 2
+                        and group[-1].name.startswith("driver-txn_bulk_pages_")):
+                    from mongo80 import bulk_pages
+                    if not bulk_pages.registered(group[-1]):
+                        raise ValueError("unregistered bulk transaction")
+                    options["large_transaction"] = True
+                deployment = processes.enter_context(targets.Deployment(target, binary, Path(tmp), profile, **options))
         except targets.StartupError as error:
             # Keep local diagnostics on the console, never in a verdict.
             print(f"{target} {profile} startup failed: {error.__cause__}", flush=True)

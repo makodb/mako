@@ -657,9 +657,15 @@ def connection_string(port, plan, trust):
         contract.check_pool_settings(plan)
         if type(port) is not int or not 0 < port < 65536 or trust is not None:
             raise ValueError("client pool requires one private port")
+    controls = {"failPointControl", "defaultClient", "observeServerReplies", "poolOptions", "controlFixture"}
+    if any("client.bulk_pages" in s.rules for s in plan.steps):
+        from mongo80 import bulk_pages
+        if (type(port) is not int or not 0 < port < 65536 or trust is not None
+                or not bulk_pages.registered(plan)):
+            raise ValueError("unregistered bulk cursor observation")
+        controls.remove("observeServerReplies")
     if (type(plan) is server_faults.Native or plan.profile in (server_faults.PROFILE, server_routers.PROFILE) or
-            any({"failPointControl", "defaultClient", "observeServerReplies", "poolOptions",
-                 "controlFixture"}.intersection(s.request)
+            any(controls.intersection(s.request)
                 or s.command == "configureFailPoint" for s in plan.steps)):
         import contract_export
         suite = server_routers.SUITE if plan.profile == server_routers.PROFILE else server_faults.SUITE

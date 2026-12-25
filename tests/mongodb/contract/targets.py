@@ -194,7 +194,8 @@ class StartupError(RuntimeError):
 class Deployment:
     """Own one target and its routers. Usually stop the routers first."""
 
-    def __init__(self, target, binary, data, profile="standalone"):
+    def __init__(self, target, binary, data, profile="standalone", *, large_transaction=False):
+        self.large_transaction = large_transaction
         self.target = target
         self.profile = profile
         self.binary = binary
@@ -218,7 +219,8 @@ class Deployment:
                 child = server(self.target, self.binary, self.data, self.profile, search_port=self.search.port)
                 self.endpoint = self.stack.enter_context(child)
             else:
-                child = server(self.target, self.binary, self.data, self.profile, replica_port)
+                child = server(self.target, self.binary, self.data, self.profile, replica_port,
+                               large_transaction=self.large_transaction)
                 self.endpoint = self.stack.enter_context(child)
         except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as error:
             raise StartupError.readiness("owned process did not start", error) from error
@@ -515,8 +517,10 @@ def mongos(binary, data, member, *, controls=False, proxy=None, transport_dir=No
 
 @contextmanager
 def server(target, binary, data, profile, replica_port=None, *, peer_port=None, data_member=False,
-           oplog_mb=replica.OPLOG_MB, search_port=None, unconverted=False):
+           oplog_mb=replica.OPLOG_MB, search_port=None, unconverted=False, large_transaction=False):
     """Each target gets an empty temporary directory, never the user's data."""
+    if type(large_transaction) is not bool or large_transaction and (target != "mongodb" or profile != "replica"):
+        raise ValueError("large transaction requires the private reference replica")
     if type(unconverted) is not bool or unconverted and (
             target != "mongodb" or profile != replica.CANDIDATE or not data_member):
         raise ValueError("a regular candidate must be a private data replica")
@@ -529,7 +533,7 @@ def server(target, binary, data, profile, replica_port=None, *, peer_port=None, 
         port = replica_port or available_port()
         args = [binary, "--bind_ip", "127.0.0.1", "--port", str(port),
                 "--dbpath", data, "--logpath", data / "mongod.log", "--logappend",
-                "--wiredTigerCacheSizeGB", "0.25", "--nounixsocket"]
+                "--wiredTigerCacheSizeGB", "1" if large_transaction else "0.25", "--nounixsocket"]
     elif target == "durable":
         args = [binary, "--bind", f"127.0.0.1:{replica_port or 0}", "--dbpath", data / "mako"]
     elif target == "memory":
