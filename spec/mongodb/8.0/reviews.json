@@ -348,6 +348,14 @@
       ],
       "reason": "The public bulk specification requires counts when the original ordered reply shows no write errors and one insert. The release test checks the original concern reply and absence of a top-level error. The failed-retry branch in C skips result parsing, so test its empty maps and missing result separately."
     },
+    "client.session_pool_discard": {
+      "kind": "driver",
+      "related": [
+        "client.session_pool_unused",
+        "client.session_pool_used"
+      ],
+      "reason": "Session test 2 makes no server calls. Creation sets lastUse in the driver specification. The C release starts with a never-used sentinel and prunes that entry. Its LIFO test updates internal last use before return. Check the literal schedule and compare it with actual use through a session-bound ping."
+    },
     "date.week_invalid": {
       "kind": "interpretation",
       "related": [

@@ -168,6 +168,9 @@ TOPICS = (
     ("Stable hello options", "api.stable_hello api.stable_client_metadata api.stable_marker client.stable_hello"),
     ("Stable aggregation exchange", "api.exchange_external api.exchange_internal api.exchange_unstable "
      "client.stable_exchange"),
+    ("Unused session identifiers", "client.session_pool_unused client.session_pool_discard"),
+    ("Retryable write concern and the original error", "client.fault_retry_original client.fault_retry_unset"),
+    ("Bulk result after a retryable concern", "client.fault_retry_bulk_concern client.fault_retry_bulk_unparsed"),
     ("Stable session selectors", "api.stable_session client.stable_session"),
     ("Stable transaction recovery", "api.stable_recovery client.stable_recovery client.stable_routed_fields"),
     ("Stable fields with restricted use", "api.stable_temporary api.stable_timestamp client.stable_temporary"),

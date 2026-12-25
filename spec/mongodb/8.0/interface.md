@@ -4957,6 +4957,25 @@ batch at the C boundary, independently check the second batch in the
 withheld reply, and require a socket error. Destruction can optionally
 send one killCursors for the original cursor on the same session.
 
+### Session pool order
+
+Apply [session prose test 2](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/sessions/tests/README.md#L50-L58)
+to one client and to one borrower from a bounded client pool.
+Start A and B, destroy A and B in that order and then start C and D.
+Compare each UUID with all earlier copies, including after a previous
+assertion failed. Require distinct simultaneous sessions. Clean
+sessions go to the front of the queue, so C must receive B's ID and
+D must receive A's. The [driver specification](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/sessions/driver-sessions.md#L309-L323)
+sets last use at creation.
+
+Retain a separate prediction for never-used sessions. The
+[C release](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-topology.c#L235-L261)
+prunes those sessions. Its [LIFO test](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/test-mongoc-client-session.c#L99-L170)
+sets the last-use timestamps internally. In the control histories,
+send one monitored ping from each handle. Verify its session ID,
+absence of transaction fields and reuse order using public calls.
+Run all four schedules with `--suite session-reuse`.
+
 ### Reuse and discard of server sessions
 
 The [runner session programs](mongo80/runner_sessions.py) use separate

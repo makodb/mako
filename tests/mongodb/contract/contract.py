@@ -228,6 +228,7 @@ from mongo80 import cross_rename, routed_restart, stream_restart, stream_shardin
 from mongo80 import stream_expired, stream_members, stream_routed
 from mongo80 import stream_initial, stream_positions, watch_catalog, watch_changes, watch_resume
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
+from mongo80 import session_reuse
 from mongo80 import concerns, replica, retry, retry_client, session_access, session_client, sessions
 from mongo80 import session_store
 from mongo80 import cluster_parameters, expiry, oplog, read_limits, transaction_client, transactions, write_block
@@ -953,6 +954,7 @@ def pooled_clients(profile=None):
     candidates = (*selection_cases(), *topology_events.histories(), *heartbeat_modes.histories(),
                   *topology_snapshots.histories(),
                   *topology_logs.histories(), *monitor_recovery.histories(), *primary_change.histories(),
+                  *(p for p in session_reuse.histories() if type(p) is pool_settings.PoolHistory),
                   *pool_settings.histories(), *(p for p in certificate_users.settings() if p.pooled),
                   *(p for p in socket_timeouts.histories() if p.pooled))
     return [p for p in candidates if profile is None or p.profile == profile]
@@ -989,7 +991,17 @@ def check_socket_timeouts(plan):
             raise ValueError("unregistered socket timeout program")
 
 
+def check_session_order(plan):
+    import contract_export
+    ref = next((p for p in session_reuse.histories() if p.name == plan.name), None)
+    if (ref is None or type(plan) is not type(ref)
+            or contract_export.canonical(contract_export.term(plan)) != contract_export.canonical(contract_export.term(ref))):
+        raise ValueError("unreviewed session pool order")
+
+
 def check_pool_settings(plan):
+    if plan.name.startswith(session_reuse.PREFIX):
+        return check_session_order(plan)
     if type(plan) is socket_timeouts.Program:
         return check_socket_timeouts(plan)
     # Native equality would permit True in place of an int32 slot or size.
@@ -1494,7 +1506,11 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError(f"invalid callback lifetime in {plan.name}")
             if any(key not in exports for s in plan.steps for key in apm.getters(s)):
                 raise ValueError(f"unknown callback getter in {plan.name}")
-        if layer == "client" and any(
+        if layer == "client" and (plan.name.startswith(session_reuse.PREFIX) or any(
+                "poolOrder" in s.request or {session_reuse.USED, session_reuse.UNUSED}.intersection(s.rules)
+                for s in plan.steps)):
+            check_session_order(plan)
+        elif layer == "client" and any(
                 {"client.snapshot_program", "client.snapshot_copy", "client.snapshot_write",
                  "client.snapshot_distinct"}.intersection(s.rules)
                 or {"alternateSession", "reuseSnapshotTime", "saveSnapshotTime", "snapshotTime",
@@ -1567,7 +1583,9 @@ def validate(plans, rules, layer="wire"):
             or s.request["api"] == client_lifetime.TARGET and "failPointControl" not in s.request
             for s in plan.steps)
         error_program = layer == "client" and client_errors.selected(plan)
-        if direct_client:
+        if direct_client and plan.name.startswith(session_reuse.PREFIX):
+            check_session_order(plan)
+        elif direct_client:
             if not error_program and not discovery and plan not in client_lifetime.histories():
                 raise ValueError(f"invalid single-client lifetime in {plan.name}")
         elif layer == "client" and any(
@@ -3415,6 +3433,8 @@ def _suites():
     clients.extend(analysis_clients)
     session_clients = list(stable_client.ordinary([*session_client.histories(), *sessions.clients()]))
     clients.extend(session_clients)
+    session_orders = list(session_reuse.histories())
+    clients.extend(session_orders)
     direct_clients = client_lifetime.histories()
     clients.extend(direct_clients)
     error_clients = client_errors.histories()
@@ -3950,6 +3970,7 @@ def _suites():
             "cache": caches + cache_clients + [cache_reopen],
             "query-settings": [shape_local] + shapes + shape_clients + [shape_restart],
             "sessions": session_wire + session_clients,
+            session_reuse.SUITE: session_orders,
             client_lifetime.SUITE: direct_clients,
             client_errors.SUITE: error_clients,
             "transactions": txn + txn_clients + commit_examples + txn_write_examples + txn_fault_cases,

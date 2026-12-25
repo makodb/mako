@@ -28,6 +28,7 @@ from mongo80 import certificate_users, client_errors, database_api, descriptions
 from mongo80 import server_discovery, server_faults, server_recovery, server_retries, server_routers
 from mongo80 import grid_retries, monitored_batches, private_logs, transaction_faults, transaction_writes
 from mongo80 import heartbeat_modes, heartbeat_outage, ordinary_connection, selection_logs, topology_events, topology_logs
+from mongo80 import session_reuse
 from mongo80 import pool_settings, socket_timeouts, topology_snapshots
 from mongo80 import cursor_outage_client
 from mongo80 import isolation_client, monitored_interrupt, router_cache
@@ -664,6 +665,8 @@ def connection_string(port, plan, trust):
     settings = certificate_options(plan)
     if settings and (type(port) is not int or not 0 < port < 65536 or trust is None or Path(trust).name != "ca.pem"):
         raise ValueError("private certificate settings require one loopback port and test CA")
+    if plan.name.startswith(session_reuse.PREFIX) or any("poolOrder" in s.request for s in plan.steps):
+        contract.check_session_order(plan)
     if type(plan) is pool_settings.PoolHistory or any("poolSlot" in s.request for s in plan.steps):
         contract.check_pool_settings(plan)
         if type(port) is not int or not 0 < port < 65536 or trust is not None:

@@ -894,6 +894,8 @@ typedef struct {
     settings_slot_t settings[2];
     mongoc_client_session_t *session;
     mongoc_client_session_t *alternate;
+    uint8_t observed_sessions[3][16];
+    unsigned session_ids;
     uint32_t fault_server;
     bool saved_time;
     bool have_topology;
@@ -906,6 +908,26 @@ typedef struct {
     mongoc_bulk_operation_t *collection_bulk;
     grid_state_t grid;
 } actor_t;
+
+static void compare_session_id(actor_t *actor, bson_t *result) {
+    bson_iter_t outer, id;
+    bson_subtype_t subtype;
+    uint32_t length;
+    const uint8_t *bytes;
+    if (actor->session_ids > 3 || !bson_iter_init_find(&outer, result, "lsid") ||
+        !bson_iter_recurse(&outer, &id) || !bson_iter_find(&id, "id") || !BSON_ITER_HOLDS_BINARY(&id)) exit(2);
+    bson_iter_binary(&id, &subtype, &length, &bytes);
+    if (subtype != BSON_SUBTYPE_UUID || length != 16) exit(2);
+    bson_t matches = BSON_INITIALIZER;
+    for (unsigned i = 0; i < actor->session_ids; ++i) {
+        char key[] = {(char) ('A' + i), 0};
+        BSON_APPEND_BOOL(&matches, key, memcmp(bytes, actor->observed_sessions[i], 16) == 0);
+    }
+    if (actor->session_ids < 3) memcpy(actor->observed_sessions[actor->session_ids], bytes, 16);
+    ++actor->session_ids;
+    BSON_APPEND_DOCUMENT(result, "matches", &matches);
+    bson_destroy(&matches);
+}
 
 static void targeted_control(actor_t *actor, const bson_t *req, bson_t *result) {
     bson_t command, reply;
@@ -1009,7 +1031,9 @@ static void invoke_selected(actor_t *actor, const bson_t *req, bson_t *result) {
     }
     bool other = bson_has_field(req, "alternateSession");
     mongoc_client_session_t **session = other ? &actor->alternate : &actor->session;
-    if (bson_has_field(req, "snapshotTime") || (other && !actor->session)) exit(2);
+    bool last_session = bson_has_field(req, "poolOrder") && actor->alternate &&
+                        !strcmp(text(req, "api"), "mongoc_client_session_destroy");
+    if (bson_has_field(req, "snapshotTime") || (other && !actor->session && !last_session)) exit(2);
     if (bson_has_field(req, "reuseSnapshotTime")) {
         if (!other || !actor->saved_time || strcmp(text(req, "api"), "mongoc_client_start_session")) exit(2);
         bson_t bound;
@@ -1020,6 +1044,8 @@ static void invoke_selected(actor_t *actor, const bson_t *req, bson_t *result) {
         actor->saved_time = false;
     } else {
         invoke(actor->client, session, actor->settings, req, result);
+        if (bson_has_field(req, "poolOrder") && !strcmp(text(req, "api"), "mongoc_client_session_get_lsid"))
+            compare_session_id(actor, result);
     }
     if (bson_has_field(req, "saveSnapshotTime")) {
         bson_iter_t stamp;

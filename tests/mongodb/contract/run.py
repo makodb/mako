@@ -252,8 +252,10 @@ def terminal_review(plan, index):
 
 
 def failed_call(target, plan, index, step, actual, report, error):
+    from mongo80 import session_reuse
     terminal = terminal_review(plan, index)
-    if type(plan) not in (ClientHistory, server_faults.Native) or not (terminal or independent_tail(plan, index)):
+    if (type(plan) not in (ClientHistory, server_faults.Native) and not session_reuse.independent(plan, index)
+            or not (terminal or independent_tail(plan, index))):
         raise error
     if isinstance(step, ComparedCall):
         report["sourceReviews"].append({"history": plan.name, "step": index, "rule": step.review.rule,
@@ -293,6 +295,11 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
         from mongo80 import retry_sequences
         return (not sync_timeout and not chaining and index == 3 and plan.suite in retry_sequences.SUITES
                 and any(p.name == plan.name and same_pattern(p, plan) for p in retry_sequences.histories()))
+    if not sync_timeout and not chaining and plan.name.startswith("driver-session_order_"):
+        # Every id is compared with copies from the same adapter run. The
+        # following getter references only the first two successful bindings.
+        from mongo80 import session_reuse
+        return session_reuse.independent(plan, index)
     if not sync_timeout and not chaining and plan.name.startswith("driver-bulk-count-"):
         from mongo80 import bulk_counts
         return index == 2 and bulk_counts.registered(plan)

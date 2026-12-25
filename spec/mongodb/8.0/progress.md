@@ -12879,6 +12879,15 @@ of 142,667 steps and the private C driver passed 675 of 729 programs.
 Of the 6,303 modeled assertion sites, 6,294 matched and nine differed.
 No scheduled step or modeled assertion lacked a verdict. No Mako run.
 
+**Session pool order on direct and borrowed clients**
+(`a5d81eb01386e600`, 16,519 histories, 4,739 rules, 2,324 documents).
+Run session prose 2 literally and after a ping on each session.
+All 3,355 offline tests passed. Of 70 focused steps, 66 passed.
+Four unused identifiers differed, all matching the C pruning rule.
+Check each later call through destruction. All 522 primary checks
+in sessions, pool settings and session options passed. Four separate
+public comparisons still differ in sessions. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
