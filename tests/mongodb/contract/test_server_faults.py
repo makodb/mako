@@ -13,7 +13,6 @@ import run
 import sources
 from mongo80 import concern_errors, fail_points, server_commit, server_crud, server_faults as model, server_writes
 from mongo80 import bulk_faults, insert_details, maintenance, server_log_controls, stream_recovery
-from mongo80 import adaptive_retries, retry_members, retry_sequences
 from mongo80.terms import Long, Violation, check
 
 
@@ -21,9 +20,11 @@ class ServerFaultTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         all_plans = contract.compile_plans(model.SUITE)[1:]
-        cls.plans = [p for p in all_plans if p.suite not in
-                     (maintenance.CONTROL_SUITE, bulk_faults.SUITE, insert_details.SUITE, stream_recovery.SUITE,
-                      *retry_sequences.SUITES, retry_members.SUITE, adaptive_retries.SUITE)]
+        # Only published programs are in the unified assertion denominator.
+        # test_suites separately reconciles all independent control histories.
+        published = {p.name: p for p in native_links.registered().values()}
+        cls.plans = [p for p in all_plans if p.name in published]
+        cls.published = published
         cls.watch = [p for p in all_plans if p.suite == stream_recovery.SUITE]
         cls.prose = [p for p in all_plans if p.suite == bulk_faults.SUITE]
         cls.compaction = [p for p in all_plans if p.suite == maintenance.CONTROL_SUITE]
@@ -40,6 +41,7 @@ class ServerFaultTests(unittest.TestCase):
         self.assertTrue({p.name for p in self.prose}.isdisjoint(p.name for p in contract.compile_plans("all")))
         self.assertTrue({p.name for p in self.compaction}.isdisjoint(p.name for p in contract.compile_plans("all")))
         self.assertEqual(len(self.plans), 272)
+        self.assertEqual({p.name: p for p in self.plans}, self.published)
         names = {p.name for p in self.plans}
         self.assertTrue(names.isdisjoint(p.name for p in contract.compile_plans("all")))
         self.assertEqual(len(self.rows), 276)

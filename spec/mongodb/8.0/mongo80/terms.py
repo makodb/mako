@@ -320,6 +320,19 @@ class ServerDuration:
 
 
 @dataclass(frozen=True)
+class DurationDifference:
+    """Open interval around a difference of positive monotonic durations in microseconds."""
+    baseline: Ref
+    expected: int
+    tolerance: int
+
+    def __post_init__(self):
+        require(type(self.baseline) is Ref and self.baseline.kind is Kind.POSITIVE_INT64
+                and type(self.expected) is int and type(self.tolerance) is int
+                and 0 < self.tolerance < self.expected, "positive duration difference and tolerance")
+
+
+@dataclass(frozen=True)
 class ElapsedMillis:
     """Lower bound on an elapsed interval reported by a monotonic clock."""
     minimum: int
@@ -1397,6 +1410,11 @@ def _match(pattern, value, env, path):
         if Kind.NONNEGATIVE_NUMBER.accepts(value) and value >= pattern.minimum:
             return
         raise Violation(f"{path} requires a reported duration of at least {pattern.minimum} ms")
+    if type(pattern) is DurationDifference:
+        baseline = resolve(pattern.baseline, env)
+        if Kind.POSITIVE_INT64.accepts(value) and abs(value - baseline - pattern.expected) < pattern.tolerance:
+            return
+        raise Violation(f"{path} outside paired timing window, baseline {baseline} us, observed {value} us")
     if type(pattern) is ElapsedMillis:
         if Kind.COUNTER.accepts(value) and value >= pattern.minimum:
             return

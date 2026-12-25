@@ -3202,6 +3202,7 @@
 {"source": "libmongoc/src/libmongoc/tests/test-mongoc-uri.c", "lines": 3685}
 {"source": "libmongoc/src/libmongoc/tests/test-mongoc-usleep.c", "lines": 94}
 {"source": "libmongoc/src/libmongoc/tests/test-mongoc-version.c", "lines": 22}
+{"source": "libmongoc/src/libmongoc/tests/test-mongoc-with-transaction.c", "lines": 218}
 {"source": "libmongoc/src/libmongoc/tests/test-mongoc-write-concern.c", "lines": 636}
 {"source": "libmongoc/src/libmongoc/tests/unified/entity-map.c", "lines": 2715}
 {"source": "libmongoc/src/libmongoc/tests/unified/operation.c", "lines": 4291}

@@ -13107,6 +13107,16 @@ callback checks, ten helper checks and 1,189 primary transaction
 checks passed. Two of twelve separate transaction predictions
 matched. No Mako run.
 
+**Convenient transaction backoff**
+(`3a40ec3de4c30ead`, 16,624 histories, 4,789 rules, 2,324 documents).
+Compare two public with_transaction calls on separate sessions
+with the release test's fixed jitter hook. Check the two 13-entry
+commit faults separately, every attempt, the duration difference
+and exactly two surviving generated ids. Keep the 272 published
+programs separate from additional prose programs in the coverage
+test. All 3,403 offline tests and all 41 paired, 47 adaptive,
+121 callback and 206 commit checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

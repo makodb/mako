@@ -710,6 +710,11 @@ def connection_string(port, plan, trust):
                 or not bulk_pages.registered(plan)):
             raise ValueError("unregistered bulk cursor observation")
         controls.remove("observeServerReplies")
+    if any("sessionJitter" in s.request for s in plan.steps):
+        from mongo80 import transaction_backoff
+        from mongo80.terms import same_pattern
+        if not transaction_backoff.selected(plan) or not same_pattern(plan, transaction_backoff.pair()):
+            raise ValueError("unreviewed transaction timing program")
     if (type(plan) is server_faults.Native or plan.profile in (server_faults.PROFILE, server_routers.PROFILE) or
             any(controls.intersection(s.request)
                 or s.command == "configureFailPoint" for s in plan.steps)):

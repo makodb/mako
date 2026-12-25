@@ -3,12 +3,29 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Only the paired timing program uses this test hook from the pinned
+ * release's test-mongoc-with-transaction.c. Each invocation has its own
+ * process and the callback and jitter source execute on the caller. */
+typedef struct _mongoc_jitter_source_t mongoc_jitter_source_t;
+typedef double (*mongoc_jitter_source_generate_fn_t)(mongoc_jitter_source_t *);
+mongoc_jitter_source_t *_mongoc_jitter_source_new(mongoc_jitter_source_generate_fn_t);
+void _mongoc_client_session_set_jitter_source(mongoc_client_session_t *, mongoc_jitter_source_t *);
+static _Thread_local int32_t jitter;
+static _Thread_local int32_t draws;
+
+static double fixed_jitter(mongoc_jitter_source_t *source) {
+    (void)source;
+    draws++;
+    return jitter;
+}
+
 typedef struct {
     mongoc_client_session_t *session;
     mongoc_collection_t *collection;
     bson_iter_t actions;
     int32_t count;
     bool matches;
+    bool empty_document;
     bson_t *insert_output;
 } program_t;
 
@@ -26,7 +43,9 @@ static bool BSON_CALL body(mongoc_client_session_t *session, void *data, bson_t 
     bson_t doc = BSON_INITIALIZER;
     bson_t opts = BSON_INITIALIZER;
     bson_t result;
-    BSON_APPEND_INT32(&doc, "_id", program->count);
+    if (!program->empty_document) {
+        BSON_APPEND_INT32(&doc, "_id", program->count);
+    }
     if (!mongoc_client_session_append(session, &opts, error)) {
         bson_destroy(&doc);
         bson_destroy(&opts);
@@ -87,7 +106,20 @@ void invoke_callback(mongoc_client_session_t *session, const mongoc_transaction_
                                                       "contract", text(request, "collection"));
     bson_t reply;
     bson_error_t error = {0};
+    if (bson_iter_init_find(&it, request, "sessionJitter")) {
+        if (!BSON_ITER_HOLDS_INT32(&it)) exit(2);
+        jitter = bson_iter_int32(&it);
+        if (jitter != 0 && jitter != 1) exit(2);
+        draws = 0;
+        program.empty_document = true;
+        _mongoc_client_session_set_jitter_source(session, _mongoc_jitter_source_new(fixed_jitter));
+    }
+    int64_t start = program.empty_document ? bson_get_monotonic_time() : 0;
     bool ok = mongoc_client_session_with_transaction(session, body, opts, &program, &reply, &error);
+    if (program.empty_document) {
+        BSON_APPEND_INT64(out, "elapsedMicros", bson_get_monotonic_time() - start);
+        BSON_APPEND_INT32(out, "draws", draws);
+    }
     BSON_APPEND_INT32(out, "attempts", program.count);
     BSON_APPEND_BOOL(out, "sessionMatches", program.matches);
     BSON_APPEND_BOOL(out, "success", ok);

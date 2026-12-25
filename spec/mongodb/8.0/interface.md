@@ -4957,6 +4957,25 @@ batch at the C boundary, independently check the second batch in the
 withheld reply, and require a socket error. Destruction can optionally
 send one killCursors for the original cursor on the same session.
 
+### Paired transaction retry delays
+
+Run `--suite transaction-backoff` on the private replica for the
+[13-retry timing test](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions-convenient-api/tests/README.md#L50-L111).
+The adapter uses the [pinned C test hook](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/tests/test-mongoc-with-transaction.c#L80-L199)
+to substitute fixed jitter values of zero, then one. This is a
+test fixture. The public API has no such option. Each timed call
+uses a separate session on the same client and an independent
+13-entry commit fault. The application callback inserts an empty
+document. Bind its generated id, observe each insert and commit
+reply and check that both final inserts are the only visible rows.
+
+Each full retry uses `min(500, 5 * 1.5^n)` milliseconds times the
+jitter value, starting at n = 1. Expect 13 draws and 14 callback
+invocations per call. Check the interval around the public C call
+on a monotonic clock. Its second duration minus its first must be
+strictly between 1,800,000 and 2,800,000 microseconds. Both fault
+intervals require their own matching disable and counter delta.
+
 ### Transaction callback results
 
 The [convenient API scenarios](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions-convenient-api/tests/README.md#L14-L25)

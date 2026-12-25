@@ -714,11 +714,16 @@ def controls_disabled(plan, observations):
     if not pairs:
         raise ValueError("native program needs a bounded server control")
     safe = True
-    for (armed, _), (off, cleanup) in pairs.values():
-        if off != server_faults.disable(armed):
-            raise ValueError("cleanup must disable the installed point")
-        safe = safe and (cleanup.get("success") is True and type(cleanup.get("reply")) is dict
-                         and cleanup["reply"].get("ok") == 1)
+    for commands in pairs.values():
+        # A paired timing experiment uses the same control client twice.
+        # Require each interval to end before the next one starts.
+        if len(commands) % 2:
+            raise ValueError("incomplete server control interval")
+        for (armed, _), (off, cleanup) in zip(commands[::2], commands[1::2], strict=True):
+            if armed.get("mode") == "off" or off != server_faults.disable(armed):
+                raise ValueError("cleanup must disable the installed point")
+            safe = safe and (cleanup.get("success") is True and type(cleanup.get("reply")) is dict
+                             and cleanup["reply"].get("ok") == 1)
     return safe
 
 

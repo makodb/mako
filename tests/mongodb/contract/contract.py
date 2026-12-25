@@ -30,6 +30,7 @@ from mongo80 import client_errors, client_lifetime, database_api, refinement
 from mongo80 import dedicated, dedicated_auto, dedicated_load, dedicated_ranges, dedicated_writes
 from mongo80 import drain_last, jumbo, metadata_indexes, redistribution
 from mongo80 import commit_counts, pin_statements, pinning, routed_txn, routing_admin
+from mongo80 import transaction_backoff
 from mongo80 import transaction_defaults, transaction_selection
 from mongo80 import schema_cases
 from mongo80 import fulltext_cases
@@ -2565,6 +2566,7 @@ def native_programs(rules, rows, model=server_faults):
         result.extend(retry_sequences.histories())
         result.extend(retry_members.histories())
         result.extend(adaptive_retries.histories())
+        result.extend(transaction_backoff.histories())
     elif model is server_routers:
         result.extend(stream_router_faults.histories())
         result.extend(router_retries.histories())
@@ -3839,6 +3841,7 @@ def _suites():
             server_discovery.SUITE: discovery,
             pool_faults.SUITE: controlled,
             driver_helpers.SUITE: helpers,
+            "transaction-backoff": [p for p in native if transaction_backoff.selected(p)],
             "callback-results": [h for h in helpers if set(h.steps[0].rules) &
                                  {driver_helpers.CUSTOM_ERROR, driver_helpers.CUSTOM_VALUE}],
             "transaction-pool": [h for h in helpers if set(h.steps[0].rules) &
