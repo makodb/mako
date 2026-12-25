@@ -114,8 +114,8 @@ EXAMPLES = {
         "retry.repeat",
         "Include post-write reply loss and retry identity."),
     "server-discovery-and-monitoring/server-discovery-and-monitoring-tests.md": (
-        "client.sdam_network",
-        "Related phase fixtures in the same family do not establish these scenario sequences."),
+        "client.secondary_seed_discover",
+        "Secondary-only seeds and topology choices. Separate from the JSON phases, error sequences and monitor timing."),
     "server-selection/server-selection-tests.md": (
         "client.helper_router_load",
         "The router sample addresses the prose section only."),

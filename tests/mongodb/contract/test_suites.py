@@ -139,6 +139,7 @@ class SuiteTests(unittest.TestCase):
                             "enumerate-catalog": helpers,
                             "ocsp": helpers,
                             "scram-negotiation": helpers,
+                            "secondary-seeds": helpers,
                             "selection-samples": helpers,
                             "max-staleness": helpers,
                             "socks-client": helpers,

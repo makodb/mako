@@ -85,7 +85,11 @@ class DriverHelpers(unittest.TestCase):
             calls = [p for p in group if type(p) is model.Program]
             self.assertTrue(calls)
             if len(calls) != 1:
-                self.assertTrue(all(p.suite in contract.catalog_enumeration.SUITES for p in calls))
+                for p in calls:
+                    if p.suite == contract.secondary_seeds.SUITE:
+                        self.assertTrue(contract.secondary_seeds.registered(p))
+                    else:
+                        self.assertIn(p.suite, contract.catalog_enumeration.SUITES)
             observed.extend(p.name for p in calls)
         self.assertCountEqual(observed, [h.name for h in plans])
         downloads = [p for p in plans if p.suite.startswith(grid_retries.SUITE)]

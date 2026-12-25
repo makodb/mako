@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `8e022b4443d5ea2b`. Regenerate with `coverage --matrix`.
+Snapshot `98fef23ca60d6705`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -734,7 +734,7 @@ The [failpoint suite](README.md#test-commands) defines 19 separate histories. Th
 
 ## Driver specification sources
 
-The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 32 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 1,825 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
+The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 32 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 1,823 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
 
 Explicit prose test sections appear below. The count is the number of distinct rules citing any line of that section.
 
@@ -775,7 +775,7 @@ Explicit prose test sections appear below. The count is the number of distinct r
 
 ### Driver test plans
 
-Of 42 headings, 17 have an example that cites the plan directly, 22 point to a file cited by the example, and 3 have only a related example in the same family. 0 have no selected example. Each row is an entry point for review. It gives no pass or completeness credit. See [how to read these links](README.md#driver-specification-sources).
+Of 42 headings, 18 have an example that cites the plan directly, 22 point to a file cited by the example, and 2 have only a related example in the same family. 0 have no selected example. Each row is an entry point for review. It gives no pass or completeness credit. See [how to read these links](README.md#driver-specification-sources).
 
 | Source plan | Source relationship | Example | Review notes |
 |---|---|---|---|
@@ -814,7 +814,7 @@ Of 42 headings, 17 have an example that cites the plan directly, 22 point to a f
 | [read-write-concern/read-write-concern.md lines 490–507](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/read-write-concern/read-write-concern.md#L490-L507) | direct | `client.concern_reader` | Read and write helper omissions, overrides and inheritance. Separate response injection checks concern errors. |
 | [retryable-reads/retryable-reads.md lines 411–417](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/retryable-reads/retryable-reads.md#L411-L417) | linked via [README.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/retryable-reads/tests/README.md) | `client.fault_retry_read_limit` | Check the retry limit and endpoint separately. |
 | [retryable-writes/retryable-writes.md lines 505–521](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/retryable-writes/retryable-writes.md#L505-L521) | direct | `retry.repeat` | Include post-write reply loss and retry identity. |
-| [server-discovery-and-monitoring/server-discovery-and-monitoring-tests.md lines 1–221](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-discovery-and-monitoring/server-discovery-and-monitoring-tests.md#L1-L221) | related | `client.sdam_network` | Related phase fixtures in the same family do not establish these scenario sequences. |
+| [server-discovery-and-monitoring/server-discovery-and-monitoring-tests.md lines 1–221](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-discovery-and-monitoring/server-discovery-and-monitoring-tests.md#L1-L221) | direct | `client.secondary_seed_discover` | Secondary-only seeds and topology choices. Separate from the JSON phases, error sequences and monitor timing. |
 | [server-selection/server-selection-tests.md lines 1–252](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-selection/server-selection-tests.md#L1-L252) | direct | `client.helper_router_load` | The router sample addresses the prose section only. |
 | [server-selection/server-selection.md lines 1313–1317](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-selection/server-selection.md#L1313-L1317) | linked via [server-selection-tests.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-selection/server-selection-tests.md) | `client.helper_router_load` | The plan points to a separate file with topology-dependent tests. |
 | [sessions/driver-sessions.md lines 798–801](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/sessions/driver-sessions.md#L798-L801) | linked via [README.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/sessions/tests/README.md) | `client.session_pool_discard` | Separate discarding sessions from reusing them. |
@@ -832,7 +832,7 @@ The [discovery fault suite](README.md#discovery-faults) runs 28 pool programs wi
 
 The [pool fault suite](README.md#pool-faults) observes 18 pool programs under installed server faults. Its public callbacks come from the Python observer.
 
-The [driver helper suite](README.md#driver-helpers) adds 500 public API programs. The C driver retains its own verdict and capability limits.
+The [driver helper suite](README.md#driver-helpers) adds 506 public API programs. The C driver retains its own verdict and capability limits.
 
 The [authenticated retry suite](README.md#authenticated-retries) has 78 pool observer programs plus replica setup. The literal network failures and the extra code 91 controls keep separate verdicts.
 

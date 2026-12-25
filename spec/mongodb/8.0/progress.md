@@ -13783,6 +13783,18 @@ The broader concern suite matched 349 of 355 steps including that
 matrix. All 137 concern error steps and 439 snapshot steps passed.
 The four reports replayed. No Mako run.
 
+**C discovery from a secondary with one supplied address**
+(`98fef23ca60d6705`, 21,134 histories, 5,131 rules, 2,754 documents).
+Both manifests agreed. The first offline pass identified an obsolete
+assumption that only catalog observers can share a voter group. After
+requiring exact registration of each new observer, all 3,686 tests
+passed. [Six secondary seeds](interface.md#writes-from-a-single-secondary-seed)
+plus group setup passed 14 steps, with the elected roles verified on
+both sides of each write. The catalog selection passed 46 of 46 and
+collection enumeration reproduced eight differences in 46 steps.
+All eight alternate predictions matched. Three reports replayed.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

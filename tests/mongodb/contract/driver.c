@@ -1361,7 +1361,8 @@ int main(int argc, char **argv) {
         monitor.router = bson_has_field(req, "observeRouter");
         monitor.selected = bson_has_field(req, "observeSelected");
         monitor.watch_target = bson_has_field(req, "observeWatchTarget") || bson_has_field(req, "observeCursorTarget") ||
-                               bson_has_field(req, "observeTxnHost") || bson_has_field(req, "observeCatalogMember");
+                               bson_has_field(req, "observeTxnHost") || bson_has_field(req, "observeCatalogMember") ||
+                               bson_has_field(req, "observeSecondarySeed");
         monitor.cursor_service = bson_has_field(req, "observeCursorService");
         monitor.operation = bson_has_field(req, "observeOperation");
         monitor.metadata = monitor.cursor || monitor.write_result || monitor.snapshot || monitor.attempts ||

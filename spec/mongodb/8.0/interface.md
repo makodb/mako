@@ -6388,6 +6388,31 @@ exercise different boundaries.
    that includes double and decimal. Test both predictions at
    exactly 120, with string and boolean rejections as controls.
 
+### Writes from a single secondary seed
+
+The [three topology scenarios](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-discovery-and-monitoring/server-discovery-and-monitoring-tests.md#topology-discovery-and-direct-connection)
+give a C client just one address in a three-member set. Verify the
+primary and secondary with separate direct connections before and
+after the insert. Use an empty collection name reserved for each
+case. Check the actual address on the started event, the public
+return and the entire collection on the primary. Retries are off.
+
+| directConnection | Without a set name | With the correct set name |
+| --- | --- | --- |
+| false | Discover and write to primary | Discover and write to primary |
+| true | Reject on secondary | Reject on secondary |
+| omitted in libmongoc 2.6.1 | Reject on secondary | Discover and write to primary |
+
+Successful inserts report one document and retain its supplied
+identifier. A rejection returns server error 10107 and leaves no
+document. The [C startup branch](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-topology.c#L577-L628)
+uses Single for an unnamed lone seed when the option is absent.
+The [general URI default](https://www.mongodb.com/docs/v8.0/reference/connection-string-options/#mongodb-urioption-urioption.directConnection)
+is false. The [driver specification](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-discovery-and-monitoring/server-discovery-and-monitoring.md#L313-L319)
+allows a transition for existing drivers, so the omitted option
+case is scoped to that C release. Run `--suite secondary-seeds`
+for the [six cases](mongo80/secondary_seeds.py).
+
 ### Discovery and monitoring phases
 
 The [upstream format](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-discovery-and-monitoring/tests/README.md)
