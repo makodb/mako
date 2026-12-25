@@ -1,0 +1,159 @@
+{
+  "backoff": [
+    [
+      {
+        "attempts": 14,
+        "draws": 13,
+        "durationUS": 10603,
+        "jitter": 0,
+        "labels": [],
+        "success": true
+      },
+      {
+        "attempts": 14,
+        "draws": 13,
+        "durationUS": 2298360,
+        "jitter": 1,
+        "labels": [],
+        "success": true
+      }
+    ],
+    [
+      {
+        "attempts": 14,
+        "draws": 13,
+        "durationUS": 6850,
+        "jitter": 0,
+        "labels": [],
+        "success": true
+      },
+      {
+        "attempts": 14,
+        "draws": 13,
+        "durationUS": 2297379,
+        "jitter": 1,
+        "labels": [],
+        "success": true
+      }
+    ],
+    [
+      {
+        "attempts": 14,
+        "draws": 13,
+        "durationUS": 6960,
+        "jitter": 0,
+        "labels": [],
+        "success": true
+      },
+      {
+        "attempts": 14,
+        "draws": 13,
+        "durationUS": 2298932,
+        "jitter": 1,
+        "labels": [],
+        "success": true
+      }
+    ],
+    [
+      {
+        "attempts": 14,
+        "draws": 13,
+        "durationUS": 7776,
+        "jitter": 0,
+        "labels": [],
+        "success": true
+      },
+      {
+        "attempts": 14,
+        "draws": 13,
+        "durationUS": 2307159,
+        "jitter": 1,
+        "labels": [],
+        "success": true
+      }
+    ],
+    [
+      {
+        "attempts": 14,
+        "draws": 13,
+        "durationUS": 6681,
+        "jitter": 0,
+        "labels": [],
+        "success": true
+      },
+      {
+        "attempts": 14,
+        "draws": 13,
+        "durationUS": 2296615,
+        "jitter": 1,
+        "labels": [],
+        "success": true
+      }
+    ]
+  ],
+  "callbackSourceSHA256": "5607fcb8b5f76f65264877d6a6e4bfc8231a9a9c2afce77778c509fe7b5b4466",
+  "deadlines": [
+    {
+      "attempts": 2,
+      "durationUS": 118012787,
+      "labels": [],
+      "success": true,
+      "waitSeconds": 118
+    },
+    {
+      "attempts": 1,
+      "durationUS": 121110430,
+      "labels": [
+        "TransientTransactionError"
+      ],
+      "success": false,
+      "waitSeconds": 121
+    },
+    {
+      "attempts": 1,
+      "durationUS": 121110340,
+      "labels": [
+        "UnknownTransactionCommitResult"
+      ],
+      "success": false,
+      "waitSeconds": 121
+    },
+    {
+      "attempts": 1,
+      "durationUS": 121110965,
+      "labels": [
+        "TransientTransactionError"
+      ],
+      "success": false,
+      "waitSeconds": 121
+    }
+  ],
+  "driverArchiveSHA256": "3bf874a0c3070c5fb2790182cf556404244f51f77290f936618ac18cd99383b0",
+  "harnessSHA256": "00828f4937e0d5f56a60de8ab0ac324a56d2b9d1db9b271e987facbb4174d87d",
+  "histories": {
+    "driver-txn_callback_retry_return": "e046d1d783263b56a2ca36c873a14bc603bc273311151778fb265d7b79ef7f71",
+    "native-driver-txn_paired_backoff": "7eebe26c2a587f4cacb47c98c5e977609c6c0ff348ecb8e212ac6179213e3d8c",
+    "native-driver-txn_timeout_callback": "df2d7a9a58e1e940c792069e454545697fed4c2417a05db6fcf99b89ad1ef354",
+    "native-driver-txn_timeout_transient": "c897d6b8f08db12681d9725e9ae047a320723f2b27ef916f22c1dd308d67c2a8",
+    "native-driver-txn_timeout_unknown": "99b9ef63dfb53473c934c25f909158d7d67609d021fe41cd291b104da2b127a6",
+    "replica-init": "086e9f174e100a81998269542270233a1a4ab987605d289e861d53ff4231993b",
+    "test-replica-init": "862c73939dafe20ab41bcd988cebce9367a6628804e9d59d5f0128f4220b5c10"
+  },
+  "order": [
+    "driver-txn_callback_retry_return",
+    "native-driver-txn_timeout_callback",
+    "native-driver-txn_timeout_unknown",
+    "native-driver-txn_timeout_transient",
+    "native-driver-txn_paired_backoff"
+  ],
+  "serverSHA256": "ef7e49b6b3fd6ba2a7214d0592ce073badf8bddbc5e966c83ad5e41dc34af0b2",
+  "specSHA256": "1becebf27a6dac3c1cda6ad9e558bb7b6003c5a6c38185951d851769b93d65c5",
+  "startUTC": "2026-12-25T13:55:12.119020+00:00",
+  "steps": [
+    12,
+    37,
+    37,
+    37,
+    41
+  ]
+}

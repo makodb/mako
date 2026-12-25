@@ -13126,6 +13126,15 @@ All 3,405 offline tests, 59 timeout checks, 41 backoff checks and
 121 callback checks passed. Two of 76 retry sequence checks differed
 and matched the independent C release predictions. No Mako run.
 
+**Public transaction timing measurements at `47209791d7`**
+The default 120-second limit allowed a second callback at 118 seconds.
+After 121 seconds all three error paths stopped at one invocation.
+Labels survived unchanged. The five additional paired delays ranged
+from 2.288 to 2.299 seconds. All 328 checks including initialization
+passed, and the verifier rejected seven altered records. See the
+[measurements](validation/README.md#public-transaction-deadline-and-measured-backoff)
+for the exact values and replay instructions. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

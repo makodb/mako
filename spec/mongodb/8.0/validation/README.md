@@ -7,6 +7,51 @@ at `3c90d0cda3` for the latest complete set of selections.
 The [progress log](../progress.md) also records focused runs.
 Each audit applies only to its stated source, contract and harness.
 
+## Public transaction deadline and measured backoff
+
+The [timings](transaction_limits.json) use the sources and
+harness at `47209791d74d871f3899e98bd375a58e1903d993`,
+contract `1becebf27a6dac3c`, MongoDB Community 8.0.38 and
+libmongoc 2.6.1. The [measurement script](transaction_limits.py)
+verifies the history manifest and runs an isolated replica for
+each trial. All 328 checks including the replica initializations
+passed. These are separate timing measurements.
+
+The [public C API](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/doc/mongoc_client_session_with_transaction.rst#L19-L25)
+specifies a 120-second retry limit. For the four long calls we
+remove the short timer input and its two observations, check the
+test override is zero and sleep in the first application callback
+**before** the first insert. This advances the actual retry clock
+without holding a server transaction open during the sleep. The
+other predicates still check the calls, errors, labels and stored
+documents. The observer bounds the deadline between two measured
+times. It does not locate its exact transition.
+
+| First attempt | Total duration in seconds | Invocations | Result |
+|---|---:|---:|---|
+| Transient callback at 118 s | 118.012787 | 2 | Retry committed |
+| Transient callback at 121 s | 121.110430 | 1 | Original application error |
+| Uncertain commit after 121 s | 121.110340 | 1 | Code 251 with unknown result label |
+| Transient commit after 121 s | 121.110965 | 1 | Code 251 with transient label |
+
+The separate [backoff check](../interface.md#paired-transaction-retry-delays)
+uses the regular timing observer. All five pairs had 13 draws
+and 14 callback invocations per call. The elapsed time differences
+ranged from 2,287,757 to 2,299,383 microseconds. The open interval
+from 1,800,000 to 2,800,000 microseconds comes from the driver
+test. No measured value establishes an expected delay.
+
+Copy both files to the pinned checkout and run in its reference
+container. `--verify` checks the recorded data. `--measure` runs
+the four long calls concurrently and emits fresh JSON.
+
+```sh
+export PYTHONPATH=spec/mongodb/8.0:tests/mongodb/contract
+p=spec/mongodb/8.0/validation/transaction_limits
+python3 -B "$p.py" --verify "$p.json"
+python3 -B "$p.py" --measure
+```
+
 ## Fixed jitter on consecutive inserts
 
 The [ten measured pairs](backoff.json) at `2d6370acd0` exercise
