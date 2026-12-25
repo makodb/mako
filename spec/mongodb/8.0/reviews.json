@@ -122,6 +122,21 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "api.count_ignored": {
+      "kind": "interpretation",
+      "related": [
+        "api.unstable_read"
+      ],
+      "reason": "The release labels count.fields both unstable and ignored for backward compatibility. Test discard before strict validation independently of rejection under version one."
+    },
+    "client.count_ignored": {
+      "kind": "driver",
+      "related": [
+        "client.strict_read",
+        "api.count_ignored"
+      ],
+      "reason": "The ordinary command API must transmit the field and the strict version. Discard on the server would then expose a successful count and no client error."
+    },
     "date.sunday_syntax": {
       "kind": "interpretation",
       "related": [

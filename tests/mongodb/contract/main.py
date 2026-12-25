@@ -125,6 +125,7 @@ def command_line():
                                           "read-admission", "applied-concerns",
                                           "topology", "forced-stepdown", "oplog", "sessions", "session-access",
                                           "write-block", "profiling", *(m.SUITE for m in contract.OPTION_TYPES.values()),
+                                          *(m.SUITE for m in contract.STRICT_FIELDS),
                                           "builtin-roles", "cursor-roles",
                                           "qualified-roles", "router-user-cache",
                                           "cluster-parameters", "read-limits", "router", "placement", "ranges",

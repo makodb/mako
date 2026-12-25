@@ -156,6 +156,7 @@ from mongo80.bulk_client import histories as bulk_client_histories
 from mongo80.aggregate_cases import histories as aggregate_histories
 from mongo80.atomic_client import histories as atomic_client_histories
 from mongo80 import api_continuations, api_exclusions, read_admission, result_cases
+from mongo80 import api_read_fields
 from mongo80 import applied_defaults, default_admission, default_propagation
 from mongo80.stable import histories as stable_histories
 from mongo80 import capped_option_pairs, catalog_option_pairs, diagnostic_option_pairs
@@ -204,6 +205,8 @@ VOTER_CONTROLS = (primary_catchup, record_replication, member_discovery, initial
                   retry_timeouts, sync_chaining, await_commit, partition_source, routed_isolation)
 PRIVATE_SUITES = (*(m.SUITE for m in VOTER_CONTROLS), resharding_fields.CONTROL,
                   balanced.SUITE, balanced_logs.SUITE, key_vault.SUITE, oidc.SUITE, queryable.SUITE)
+STRICT_FIELDS = (api_read_fields,)
+
 OPTION_TYPES = {"read_type_": option_pairs, "write_type_": write_option_pairs,
                 "write_boundary_": write_boundaries, "index_type_": index_option_pairs,
                 "catalog_type_": catalog_option_pairs, "identity_type_": identity_option_pairs,
@@ -1456,7 +1459,11 @@ def validate(plans, rules, layer="wire"):
                                  *replica.SETUPS, *rotation.MODES, replica.CERTS, replica.X509, lifecycle.PROFILE,
                                  measurements.DRIVER, *boundaries.DEPTH_CONTROLS):
             raise ValueError(f"unknown deployment {plan.profile}")
-        if (plan.profile == external_pipes.PROFILE or plan.name.startswith("pipes_") or any(
+        if plan.name.removeprefix("driver-") == api_read_fields.EMPTY_INPUT:
+            from mongo80.terms import same_pattern
+            if not same_pattern(plan, api_read_fields.empty_sources(driver=layer == "client")):
+                raise ValueError("strict aggregate may only supply the empty source list")
+        elif (plan.profile == external_pipes.PROFILE or plan.name.startswith("pipes_") or any(
                 isinstance(s, external_pipes.Input) or external_pipes.OPTION in s.request for s in plan.steps)):
             from mongo80.terms import same_pattern
             feeds = declared_queries.feeds if plan.name.startswith(declared_queries.PREFIX) else external_pipes.histories
@@ -2504,6 +2511,7 @@ def _suites():
     profiler = list(profiling.histories())
     runtime.extend(profiler)
     option_suites = {m.SUITE: list(m.histories(driver=False)) for m in OPTION_TYPES.values()}
+    option_suites.update({m.SUITE: list(m.histories(driver=False)) for m in STRICT_FIELDS})
     topology_options = {replica.ROUTER: [], replica.SHARDS: [], replica.VOTERS: []}
     for group in option_suites.values():
         for p in group:
@@ -3235,6 +3243,10 @@ def _suites():
     clients.extend(diag_clients)
     profile_clients = list(stable_client.ordinary(profiling.clients()))
     clients.extend(profile_clients)
+    for module in STRICT_FIELDS:
+        strict_calls = list(module.histories(driver=True))
+        clients.extend(strict_calls)
+        option_suites[module.SUITE].extend(strict_calls)
     for module in OPTION_TYPES.values():
         option_calls = list(stable_client.ordinary(module.histories(driver=True)))
         clients.extend(option_calls)

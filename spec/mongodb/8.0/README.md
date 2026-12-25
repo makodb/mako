@@ -40,6 +40,9 @@ identifies the nine differing C driver assertions and the prerequisites
 for 2,400 gated sites. Check the digest before applying a verdict to a
 later history.
 
+Use `--suite strict-read-fields` to check [strict API field boundaries](interface.md#strict-api-field-boundaries)
+on the wire and with a versioned C client.
+
 Use `--suite default-propagation` for [replica set defaults](interface.md#global-concern-defaults)
 across elections and restarts. Use `--module test_default_propagation`
 for offline checks of the same revision boundaries. The

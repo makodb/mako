@@ -9429,6 +9429,33 @@ admission with a separate request in the same state. Check its omission
 on the original request. See `strictAPI` under `coverage --command NAME`
 for the source and the exact example in each available category.
 
+#### Strict API field boundaries
+
+Follow the [release declarations](../../../tests/mongodb/contract/strict_fields.py)
+of all 27 commands declaring v1 through shared structures and arrays.
+For each of 141 unstable paths identify the first unstable field on
+the path. There are 90 such fields. The other 51 require an already
+unstable parent. A rejection at that parent supplies no independent
+evidence about a child.
+
+The [read cases](mongo80/api_read_fields.py) check 38 fields across
+`find`, `aggregate`, `count`, `listIndexes` and `listCollections`.
+Add exactly one field to a strict v1 request. Require code 323 and
+`APIStrictError`, including for explicit false, empty documents and
+an empty external source list. The last case supplies no URL or input.
+The count option `fields` is also explicitly ignored for backward
+compatibility. Score successful omission with the correct count as a
+separate interpretation. Issue the strict request with that field
+removed and require success, then read the original row.
+
+For each [C program](mongo80/api_strict_fields.py) declare the version
+and strict flag on the client. Omit them in the supplied application
+document. Check both options and the absence of the deprecation flag
+in the started event, then the C result, reply and matching server
+error on rejection. Keep raw and C data in separate namespaces.
+
+#### API continuation parameters
+
 Let P be either the empty set of API parameters or version `"1"` with
 each of the two flags independently absent, false or true. There are
 ten such parameter maps. Save P at cursor creation or the first

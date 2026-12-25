@@ -138,6 +138,7 @@ TOPICS = (
     ("First attempt to change background compaction", "maint.stop maint.restart maint.immediate_stop"),
     ("Strict API admission of movePrimary", "api.primary"),
     ("Primary after the strict API command", "api.unchanged"),
+    ("Strict version one read fields", "api.unstable_read client.strict_read"),
     ("Authentication error on checkout", "client.fault_auth_checkout"),
     ("Cursor checkout behind the load balancer", "client.fault_lb_cursor"),
     ("C cursor connection behind the load balancer",

@@ -11469,6 +11469,16 @@ Neither monitoring nor the refusing connection callback saw traffic.
 These checks cover construction only. Key operations and provider
 access remain gated.
 
+**Strict API read fields**
+(`2acbdcb1e41d7dd6`, 12,293 histories, 4,372 rules, 2,170 documents).
+The two exports agreed and 3,012 tests passed. The read selection
+passed 334/342 steps across 76 histories. All eight differences
+were count trials. On both paths encryptionInformation returned
+6371205 instead of 323. The sampleId, fields and mirrored cases
+succeeded. Only fields had an independent ignore prediction. It
+matched twice. Every control passed, as did all 97 primary steps
+in the stable selection. Its four separate comparisons still failed.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
