@@ -121,6 +121,33 @@ Each reader gets its own copy. The caller's garbage collector setting
 is restored before workers start. No client, deployment or execution
 result crosses the boundary between tests.
 
+## Sharing startup across catalog checks
+
+Two December 25 runs used the same MongoDB, mongos and C adapter
+binaries. The same 16 collection probes opened a new C client for
+each history. Their history hashes, eight successes, eight differences,
+and all eight alternate predictions matched across schedules.
+
+| Contract | Private deployments | Setup steps | Probe steps | Live seconds including startup |
+|---|---:|---:|---:|---:|
+| `fdda19b115558dbe` | 16 | 152 | 16 | 112.137 |
+| `5254ebc6d28aac29` | 3 | 30 | 16 | 28.246 |
+
+The revised schedule saved 83.891 seconds (74.8%) in this pair of
+measurements. It reused one standalone, one three-voter replica set
+and one sharded deployment. The primary and direct secondary checks
+share voters. Reject overlapping database names before starting any
+group and admit only the fixed catalog probes. A test that installs a
+fault or changes a setting stays isolated. The timing excludes
+compilation and offline checks. It cannot predict savings on other
+suites or the complete batch.
+
+Reproduce the comparison at `bb647fc275` and `a141c08e7f` with
+`run mongodb --offline --suite enumerate-collections`. Compare
+`secondsIncludingStartup`, `deploymentTimes`, `historySHA256`,
+`failures` and `publishedChecks` from the two fresh reports. Ignore
+execution order across deployments.
+
 ## A complete MongoDB batch
 
 The [driver prose audit](validation/README.md#driver-prose-and-dns-deployments)

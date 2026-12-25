@@ -900,9 +900,32 @@ conversion notices and dependency metadata for this scan.
 The counts are a way to locate source text. One requirement may span
 several lines or lack a modal keyword. A single line may describe more
 than one rule. A rule using another authority may cover a case without
-citing that line. Test lists with other headings need separate review.
+citing that line.
 Keep individual executable links and verified results independent of
 the count of overlapping source ranges.
+
+The [test plan table](coverage.md#driver-test-plans) tracks a second
+set of headings containing “test plan” or “testing plan”. A plan may
+contain a prose section or a pointer to a companion document. Do not
+add the two counts. The source extractor skips fenced code and change
+logs, resolves local Markdown document links and checks each target
+against the pinned tree. For the staleness plan it also resolves the
+filename in inline code.
+
+Each plan has a [review entry](../../../tests/mongodb/contract/driver_plans.py).
+The `driverSources.testPlans` array in `coverage` lists the line range,
+resolved files, all rules citing that range and a selected example.
+
+* **Direct** means that the example cites a line of this plan.
+* **Linked** means that the example cites a file named by this plan.
+  No rule is credited to the referring section by following a link.
+* **Related** points to other text in the same specification family.
+* **Open** means no example was selected. New direct citations to an
+  open plan must be reviewed before the inventory check can pass.
+
+These are document relationships. For example, a rule for ordinary
+indexes cannot establish the hosted search index scenarios in the same
+plan. Lists without either heading still need a separate review.
 
 ### Published driver cases
 

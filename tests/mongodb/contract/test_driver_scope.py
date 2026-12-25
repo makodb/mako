@@ -27,7 +27,53 @@ class DriverSources(unittest.TestCase):
         doc = "\n".join(["## Prose Tests", "Drivers MUST NOT.", "### Case A", "SHOULD", "~~~text",
                          "MUST", "## ignored", "~~~", " ```", "MAY", " ```", "## Other",
                          "REQUIRED", "## Changelog", "MAY", "### Another change", "MUST", "## New", "OPTIONAL"])
-        self.assertEqual(scope.scan(doc), {"prose": [[1, 11]], "modalLines": [2, 4, 13, 19]})
+        self.assertEqual(scope.scan(doc), {"prose": [[1, 11]], "modalLines": [2, 4, 13, 19], "testPlans": []})
+
+    def test_plan_boundaries_and_links(self):
+        doc = "\n".join(["# Service test plan", "## Prose tests", "See [Suite](tests/README.md#run).",
+                         "~~~md", "[no](external.md)", "# Testing plan", "~~~", "See `local-tests.md`.",
+                         "## Changelog", "### Test Plan", "See [old](old.md).", "# Second topic",
+                         "## **Test Plan**", "See [external](https://example.org/path.md)."])
+        scan = scope.scan(doc)
+        self.assertEqual(scan["prose"], [[2, 8]])
+        self.assertEqual(scan["testPlans"], [
+            {"lines": [1, 8], "links": ["local-tests.md", "tests/README.md"]},
+            {"lines": [13, 14], "links": []}])
+
+    def test_plan_example_is_not_a_direct_citation(self):
+        from collections import Counter
+        rows = sources.rows("driver_scope")
+        summary = scope.summarize(rows, contract.rulebook())
+        plans = summary["testPlans"]
+        self.assertEqual(Counter(p["basis"] for p in plans), {"direct": 12, "linked": 21, "related": 7, "open": 2})
+        self.assertEqual(len(plans), 42)
+        self.assertIn("### Driver test plans", list(scope.markdown(summary)))
+        for p in plans:
+            self.assertEqual(p["example"] in p["direct"], p["basis"] == "direct")
+            self.assertEqual(p["example"] is None, p["basis"] == "open")
+            self.assertLessEqual(set(p["targets"]), set(p["links"]))
+        by_path = {p["source"].removeprefix("drivers/"): p for p in plans}
+        self.assertEqual(by_path["ocsp-support/tests/README.md"]["lines"], [1, 162])
+        self.assertIn("client.message_sizes", by_path["message/OP_MSG.md"]["direct"])
+        self.assertEqual(by_path["max-staleness/max-staleness.md"]["targets"],
+                         ["drivers/max-staleness/max-staleness-tests.md"])
+        self.assertEqual(by_path["gridfs/gridfs-spec.md"]["basis"], "related")
+
+    def test_unregistered_plan_or_example_stops_the_review(self):
+        rows = sources.rows("driver_scope")
+        rules = contract.rulebook()
+        with self.assertRaisesRegex(ValueError, "missing test plan example"):
+            scope.summarize(rows, {key: value for key, value in rules.items() if key != "client.message_sizes"})
+        with self.assertRaisesRegex(ValueError, "missing driver test plans"):
+            scope.summarize([r for r in rows if r["source"] != "drivers/auth/auth.md"], rules)
+        changed = deepcopy(rows)
+        row, = (r for r in changed if r["source"] == "drivers/message/OP_MSG.md")
+        row["testPlans"] *= 2
+        with self.assertRaisesRegex(ValueError, "repeated"):
+            scope.summarize(changed, rules)
+        row["testPlans"][0]["links"] = ["drivers/missing.md"]
+        with self.assertRaisesRegex(ValueError, "unregistered test plan document"):
+            scope.summarize(changed, rules)
 
     def test_line_overlap_is_not_document_credit(self):
         path = "drivers/tests/README.md"

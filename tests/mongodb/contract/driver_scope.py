@@ -12,6 +12,8 @@ TREE = "1c4d8c834f359970026447aaccb70dbd5003e0a48cd981f23e6db9a7557ead5e"
 TERMS = re.compile(r"\b(?:MUST|SHALL|SHOULD|MAY|REQUIRED|RECOMMENDED|OPTIONAL)\b")
 HEADER = re.compile(r"^(#{1,6})\s+(.+)")
 PROSE = re.compile(r"\bprose tests?\b", re.I)
+PLAN = re.compile(r"\btest(?:ing)? plans?\b", re.I)
+LINK = re.compile(r"\]\(((?![a-z]+:)[^ )#]+\.md)(?=[ )#])|`([\w.-]+\.md)`")
 HISTORY = re.compile(r"^(?:change *log|version history|revision history|changes)\b", re.I)
 NON_INTERFACE = {
     "index.md": "index", "index.rst": "index", "requirements.txt": "tooling",
@@ -45,7 +47,7 @@ def locate(path, text, names):
 
 def scan(text):
     lines = text.splitlines()
-    headings, markers = [], []
+    headings, markers, links = [], [], []
     fence, history = None, 0
     for i, line in enumerate(lines, 1):
         if fence:
@@ -61,15 +63,23 @@ def scan(text):
                 history = 0
             if not history and HISTORY.search(title):
                 history = level
-            headings.append((i, level, bool(PROSE.search(title)) and not history))
-        elif not history and TERMS.search(line):
-            markers.append(i)
-    prose = []
-    for j, (i, level, selected) in enumerate(headings):
-        if selected:
-            stop = next((line for line, depth, _ in headings[j+1:] if depth <= level), len(lines) + 1)
+            headings.append((i, level, title, bool(history)))
+        elif not history:
+            if TERMS.search(line):
+                markers.append(i)
+            links.extend((i, m[1] or m[2]) for m in LINK.finditer(line))
+    prose, plans = [], []
+    for j, (i, level, title, history) in enumerate(headings):
+        if history or not (PROSE.search(title) or PLAN.search(title)):
+            continue
+        stop = next((line for line, depth, _, _ in headings[j+1:] if depth <= level), len(lines) + 1)
+        if PROSE.search(title):
             prose.append([i, stop - 1])
-    return {"modalLines": markers, "prose": prose}
+        if PLAN.search(title):
+            # Some plans are document titles and have a subordinate change log.
+            end = next((line for line, _, _, old in headings[j+1:] if old and line < stop), stop)
+            plans.append({"lines": [i, end - 1], "links": sorted({link for line, link in links if i < line < end})})
+    return {"modalLines": markers, "prose": prose, "testPlans": plans}
 
 
 def inventory(docs, origin):
@@ -86,11 +96,18 @@ def inventory(docs, origin):
         row = {"source": "drivers/" + name, **item}
         if name.endswith(".md") or item["kind"] == "deprecated":
             row.update(scan(body))
+            for plan in row["testPlans"]:
+                targets = {posixpath.normpath(posixpath.join(posixpath.dirname(name), link))
+                           for link in plan["links"]}
+                if not targets <= files.keys():
+                    raise ValueError(f"unknown test plan target in {name}: {targets - files.keys()}")
+                plan["links"] = sorted("drivers/" + link for link in targets)
         result.append(row)
     return result
 
 
 def summarize(rows, rules):
+    import driver_plans
     # Direct line overlap is a research aid. It does not quantify the requirements
     # within a sentence or decide whether a cited rule implements them.
     refs = defaultdict(list)
@@ -113,10 +130,12 @@ def summarize(rows, rules):
             sections.append({"lines": [first, last], "rules": sorted(keys)})
         result["files"].append({"source": path, "kind": row["kind"], "modalLines": len(markers),
                                 "uncited": missing, "prose": sections, "rules": len({k for _, _, k in citations})})
+    result["testPlans"] = driver_plans.reconcile(rows, rules, refs)
     return result
 
 
 def markdown(summary):
+    import driver_plans
     files = summary["files"]
     kinds = summary["documents"]
     sections = [s for file in files for s in file["prose"]]
@@ -143,3 +162,4 @@ def markdown(summary):
             url = f"https://github.com/mongodb/specifications/blob/{REVISION}/source/{name}#L{a}-L{b}"
             yield f"| [{name} lines {a}–{b}]({url}) | {len(section['rules'])} |"
     yield ""
+    yield from driver_plans.markdown(REVISION, summary["testPlans"])

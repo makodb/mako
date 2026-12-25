@@ -13703,6 +13703,19 @@ per write group](interface.md#one-round-trip-per-write-group) with
 16 MiB inserts, replacements and exact delete filters. The report
 replayed. No Mako run.
 
+**Driver test plan index and measured catalog cost**
+(`308d70c5a7eb57bb`, 20,902 histories, 5,101 rules, 2,754 documents).
+The [source index](coverage.md#driver-test-plans) separates 42 test
+plan headings from 32 explicit prose sections. At this checkpoint
+12 examples cited their plans, 21 cited a linked file, seven cited
+other material in the same family and two plans had no example.
+Both manifests agreed, all 3,653 offline tests and 139 live steps
+passed, and both reports replayed. With matching binary hashes,
+[shared startup](timing.md#sharing-startup-across-catalog-checks)
+took 28.246 seconds against 112.137 seconds on 16 deployments.
+All 16 probe verdicts and eight alternates matched the baseline.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
