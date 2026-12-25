@@ -12730,6 +12730,15 @@ a successful empty continuation. All 3,322 offline tests, 50
 routed stream, 56 replica recovery and 998 router fault steps
 passed. No Mako run.
 
+**Collection names and routed commands audit**
+At `098fe121ee` all 58 selections covered 16,436 histories and
+4,651 rules. Of 142,249 MongoDB steps, 141,414 passed. All
+steps received a verdict. There were 835 differences and 54
+private program failures. Independently checked the full command
+index, six report tables and the assertion index. Preserve the
+router counter mismatch and twenty passing repeats on fresh
+pairs. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

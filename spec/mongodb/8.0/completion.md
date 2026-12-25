@@ -184,6 +184,13 @@ passed 140,010 of 140,845 steps. Three new bulk discrepancies
 matched another source prediction. A pool count differed again in
 two of twenty separate repeats. The C suites passed 665 of 719 programs.
 
+The [collection name audit](validation/README.md#collection-names-and-routed-commands)
+at `098fe121ee` covers 16,436 histories and 4,651 rules. MongoDB
+passed 141,414 of 142,249 steps. Every scheduled step had a verdict.
+The original router's single-shard counter differed once during a
+commit retry. All 20 isolated repeats passed. The private C suites
+passed 665 of 719 programs.
+
 ## Evidence and decisions
 
 Use the pinned 8.0 manual, driver specifications and public C driver

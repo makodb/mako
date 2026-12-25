@@ -2,8 +2,8 @@
 
 ## Latest full audit
 
-See [bulk messages and partial results](#bulk-messages-and-partial-results)
-at `7b71156746` for the latest complete set of selections.
+See [collection names and routed commands](#collection-names-and-routed-commands)
+at `098fe121ee` for the latest complete set of selections.
 The [progress log](../progress.md) also records focused runs.
 Each audit applies only to its stated source, contract and harness.
 
@@ -981,6 +981,80 @@ file=spec/mongodb/8.0/validation/arguments-options.json
 python3 tests/mongodb/contract/reference_findings.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/option_report.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/assertion_evidence.py --revision 7e5c03f0e6 "$file"
+```
+
+## Collection names and routed commands
+
+The [audit](names-options.json) covers 16,436 histories at
+`098fe121ee1eadf585d1b848f0b60acb09b7d0bc`, contract `50b9f3b6902b40b6`.
+The 58 selections used MongoDB Community 8.0.38 and libmongoc
+2.6.1. All 3,295 offline tests passed.
+
+| Selection | Histories or programs passed | MongoDB steps passed |
+|---|---:|---:|
+| Main | 15,160 / 15,561 | 124,530 / 125,361 |
+| 26 supplemental | 1,534 / 1,538 | 16,884 / 16,888 |
+| 31 private C | 665 / 719 | Separate peer |
+
+MongoDB passed 141,414 of 142,249 steps. Every scheduled step
+had a verdict. Of 4,651 rules, 4,232 passed everywhere, 248
+passed at some sites and 171 passed nowhere. The [comparison
+index](names-findings.md) accounts for 835 failures. A second
+prediction matched on 685, neither matched on 52 and 98 had
+one prediction. Of the failures, 430 followed a previous
+failure in the same history. Two ten-second waits for fsync
+while a transaction was prepared ended without a reply.
+
+Compared with the [bulk audit](#bulk-messages-and-partial-results),
+the pool count passed and a router counter differed. At step 13 of
+`transactions-route_recover_second_publish_write` the original
+router reported two single-shard commit initiations where the
+predicate required its earlier count. The retry had gone to the
+other router. The comparison failed even though the transaction
+could be read back.
+
+The [first ten runs](names-router.json) and [second ten runs](names-router-check.json)
+repeated this history alone on fresh router pairs. The original
+count remained at one in 19 runs and at two in one. Every counter
+window passed. These samples leave the original difference
+unexplained. The [repeat verifier](router_repeat.py) preserves
+the ordered categories and metrics, then replays each predicate
+against the recorded BSON int64 counters.
+
+The [command report](names-commands.md) covers all 158 active command
+names with passing C events. The [manual option](names-coverage.md),
+[strict field](names-fields.md) and [successful field](names-accepted.md)
+reports track individual paths. Of 6,303 modeled [assertion sites](names-assertions.json),
+6,294 matched and nine differed. Another 2,400 sites were gated and
+two ignored. The [private C comparison](names-private.md) retains
+54 failed programs. All 56 paired release predictions passed.
+
+```sh
+file=spec/mongodb/8.0/validation/names-options.json
+for tool in reference_findings option_report assertion_evidence strict_report stable_report command_report private_profiles
+do
+  python3 tests/mongodb/contract/"$tool".py --revision 098fe121ee "$file"
+done
+```
+
+Use the frozen revision to check both samples. Pass `--repeat`
+in place of `--verify FILE` to collect another ten router pairs
+with the cached MongoDB binaries.
+
+```sh
+(
+  set -e
+  root=$(mktemp -d ./router-audit.XXXXXXXX)
+  trap 'rm -rf -- "$root"' EXIT
+  git archive 098fe121ee -- scripts/test_mongodb.sh scripts/mongodb_in_container.sh \
+    spec/mongodb/8.0 tests/mongodb/reference.json tests/mongodb/contract | tar -C "$root" -xf -
+  here=spec/mongodb/8.0/validation
+  for sample in "$here/names-router.json" "$here/names-router-check.json"
+  do
+    scripts/mongodb_container.sh env PYTHONPATH="$root/spec/mongodb/8.0:$root/tests/mongodb/contract" \
+      python3 -B "$here/router_repeat.py" --verify "$sample"
+  done
+)
 ```
 
 ## Bulk messages and partial results

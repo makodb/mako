@@ -287,6 +287,12 @@ at `7b71156746` covers 16,236 histories. MongoDB passed 140,010 of
 differed on the supplemental comparison and two of twenty repeats.
 The private C suites passed 665 of 719 programs.
 
+The [collection name audit](../../spec/mongodb/8.0/validation/README.md#collection-names-and-routed-commands)
+at `098fe121ee` covers 16,436 histories. MongoDB passed 141,414 of
+142,249 steps. One router's commit count differed on the full run
+and matched in 20 fresh deployments. The private C suites passed
+665 of 719 programs.
+
 The [reply conditions](../../spec/mongodb/8.0/README.md#reply-conditions)
 link optional fields and omissions to specific rules. Reconcile the
 confirmed field observations in each new audit. For a missing field
