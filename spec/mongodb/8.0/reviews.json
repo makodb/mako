@@ -122,6 +122,23 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "calendar.z_alternative": {
+      "kind": "interpretation",
+      "related": [
+        "calendar.z_option",
+        "calendar.zone_error",
+        "date.input_zone_controls"
+      ],
+      "reason": "The manual names Z explicitly for dateFromString. Other date operators give an Olson name or a signed offset. Compare the narrow and extended grammars separately on each command. A trailing Z in a timestamp is distinct from the zone option."
+    },
+    "client.z_alternative": {
+      "kind": "driver",
+      "related": [
+        "client.z_option",
+        "calendar.z_alternative"
+      ],
+      "reason": "The C command makes the same distinction between a successful UTC result and failure with server code 40485. Preserve the required monitored event on both readings."
+    },
     "arithmetic.keyed": {
       "kind": "release",
       "related": [

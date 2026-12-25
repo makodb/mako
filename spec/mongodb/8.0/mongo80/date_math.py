@@ -57,7 +57,7 @@ def shift(ms, unit, n, zone, rules):
         require((unit, abs(n)) in (("day", 1), ("hour", 24)), "one day or 24 hours")
         rules.add("date.spring")
     else:
-        offset = cal.offset_minutes(zone)
+        offset = cal.zone_argument(zone)
     if unit in MONTHS:
         rules.add("date.clamp")
         local = cal.civil(ms, offset)
@@ -125,7 +125,7 @@ def calculate(op, arg, evaluate, rules):
         rules.add("date.null_bin")
         return None
     require(unit in UNITS, "known unit")
-    offset = cal.offset_minutes(values.get("timezone", "UTC"))
+    offset = cal.zone_argument(values.get("timezone", "UTC"))
     start = 6
     if unit == "week":
         rules.add("date.week")

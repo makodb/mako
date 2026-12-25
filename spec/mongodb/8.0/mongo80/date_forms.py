@@ -17,7 +17,7 @@ PARTS = {"Y": ("year", 4), "G": ("isoWeekYear", 4), "m": ("month", 2), "d": ("da
          "V": ("isoWeek", 2), "w": ("dayOfWeek", 1)}
 
 
-def offset(zone, ms, rules):
+def offset(zone, ms, rules, *, input_date=False):
     if zone == "America/New_York":
         day = cal.civil(ms)
         require((day.year, day.month) in ((1975, 1), (2017, 1), (2017, 2)), "documented winter offsets")
@@ -25,7 +25,7 @@ def offset(zone, ms, rules):
         return -300
     if zone != "UTC":
         rules.add("calendar.zone")
-    return cal.offset_minutes(zone)
+    return cal.zone_argument(zone, input_date=input_date)
 
 
 def integer(x):
@@ -113,7 +113,7 @@ def parse(text, fmt, zone, rules):
             raise ExpressionFailure("date.double_zone", 241 if zone == "Europe/Amsterdam" else None)
         raise ExpressionFailure("date.zone_conflict", 241)
     if zone is not None:
-        shift = offset(zone, local.value, rules)
+        shift = offset(zone, local.value, rules, input_date=True)
     return Millis(local.value - (shift or 0) * 60000)
 
 

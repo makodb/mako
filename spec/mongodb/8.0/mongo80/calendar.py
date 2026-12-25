@@ -95,6 +95,18 @@ def civil(ms, offset=0):
     return Civil(year, month, day + 1, *divmod(minute, 60), *divmod(fraction, 1000))
 
 
+BAD_ZONES = ("The moon", "xyz", "Jupiter", "123", "1234", "12345", "-123", "-1:23", "-12:3",
+             "+123", "+12*34", "+1:23", "+12:3", "+0x4", "-0xa0")
+
+
+def zone_argument(text, *, input_date=False):
+    """Time zone names are distinct from suffixes in a date string."""
+    from .expressions import ExpressionFailure
+    if text in BAD_ZONES or (text == "Z" and not input_date):
+        raise ExpressionFailure("calendar.zone_error", 40485)
+    return offset_minutes(text)
+
+
 def offset_minutes(text):
     if text in ("UTC", "GMT", "Z"):
         return 0
@@ -163,7 +175,7 @@ def calculate(op, arg, evaluate, rules):
     if type(arg) is dict and "date" in arg:
         fields(arg, ["date"], ["timezone"])
         if "timezone" in arg:
-            offset = offset_minutes(evaluate(arg["timezone"]))
+            offset = zone_argument(evaluate(arg["timezone"]))
             rules.add("calendar.zone")
         arg = arg["date"]
     item = evaluate(arg)

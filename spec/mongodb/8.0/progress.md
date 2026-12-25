@@ -11375,6 +11375,18 @@ in the nine focused suites. Of the 223 independent comparisons
 on those histories, 141 matched. Across the nine suites MongoDB
 gave 11,850/12,072 steps with every position checked.
 
+**Time zone arguments separate from UTC designators**
+(`70bb2ad33e2e1f92`, 12,152 histories, 4,339 rules, 2,169 documents).
+After the bucket assertion update, all 2,985 offline tests passed.
+The zone selection gave 1,132/1,134 steps. On both paths all 21
+operators rejected a Z option with code 40485. Only the two
+`$dateFromString` positions differed from the primary prediction.
+Both matched the narrower reading. The other 40 comparisons rejected
+the alias interpretation. All nine ordinary options, fifteen bad
+arguments and independent reads passed. Rechecks gave 68/90 on
+`calendar-input`, 82/84 on `date-forms`, 111/122 on `date-math`,
+79/84 on `calendar` and 57/63 on `date-input`. No step lacked a verdict.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

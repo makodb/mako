@@ -6443,6 +6443,30 @@ in the release examples. For a signed offset `%z` convert hours and
 minutes to minutes. For `%Z` use the signed minute count directly.
 Subtract that displacement from the local representation.
 
+#### Time zone names and timestamp suffixes
+
+The [zone histories](mongo80/zone_arguments.py) place a literal
+`timezone` option on 21 operators. Use the same instant and
+preserve the `Z` suffix control. The [date input manual](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/dateFromString/)
+explicitly permits the name `Z`. The other pages give an Olson
+identifier or a signed UTC offset. Check the former as an alias
+only on the input operator and use the narrower grammar elsewhere.
+As a second interpretation, check the narrower grammar on the
+input operator and the alias on each other operator. The narrower
+prediction is an inference from the listed forms and the
+[unknown-name tests](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/query/datetime/date_time_support_test.cpp#L101-L120).
+Those tests do not specify the one-letter case directly.
+
+Check all fifteen named or numeric invalid examples on every
+operator. Require code 40485 even with a conversion fallback on
+date input. Verify nine ordinary options separately, including
+both signs of the offset and a negative subhour displacement.
+The monitored C command checks both the failed reply and the
+error on the same call. Read back all inputs. These rules cover
+the enumerated zones only.
+
+#### Calendar input fields
+
 For `%G`, `%V` and `%u` use the Monday of ISO week one, a one-based
 week in 1 through 53 and a one-based weekday in 1 through 7. Start at
 week one and weekday one if omitted. For `%Y`, `%U` and `%w` measure
