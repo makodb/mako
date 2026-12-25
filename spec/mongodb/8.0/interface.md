@@ -6522,6 +6522,16 @@ The monitored C command checks both the failed reply and the
 error on the same call. Read back all inputs. These rules cover
 the enumerated zones only.
 
+Run `--suite zone-arguments` to exercise the literal and field
+forms of these options. The [field examples](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/aggregation/expressions/date_from_string.js#L270-L302)
+require evaluating the option on each row. For each operator read
+a nested field on three documents. Rotate the valid arguments across
+the documents within one projection. Use a shared UTC field as a
+reference. For each invalid name or offset put it on only the middle
+row between two UTC values and require a command error. Do the same
+for the separate Z interpretation. Verify each path in the C command
+and check every original argument in the final read.
+
 #### Input and output format directives
 
 For each of `b B d G H j L m M S u U V w Y z Z %` exercise a

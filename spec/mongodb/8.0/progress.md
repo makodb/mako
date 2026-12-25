@@ -12382,6 +12382,16 @@ matched the independent syntax rejection. All 3,246 offline tests
 passed. Date input, directives and calendar input passed 61/67,
 256/272 and 68/90 steps without omissions. No Mako run.
 
+**Time zones from each input document**
+(`92c865a98cd9e5ce`, 16,199 histories, 4,592 rules, 2,208 documents).
+Compare literal and per-document time zones across 21 operators.
+Use three distinct valid values, then put an invalid name between
+valid rows. Zone arguments passed 2,264 of 2,268 steps. All four
+differences were Z as the time zone of dateFromString. The other
+source reading matched exactly these four steps. Date input and
+calendar input passed 61/67 and 68/90 steps. All 3,248 offline
+tests passed and all live steps were checked. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

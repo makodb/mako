@@ -8,6 +8,39 @@ import run
 
 
 class ZoneArguments(unittest.TestCase):
+    def test_field_paths_vary_within_one_projection(self):
+        plan = z.history("$dateFromString", driver=False, field=True)
+        seed = plan.steps[0].request["documents"]
+        self.assertEqual([row["zones"]["arg6"] for row in seed], ["-0530", "+04:45", "-00:37"])
+        projected = plan.steps[7].expect.fields["cursor"].fields["firstBatch"]
+        rows = [{"_id": n, "utc": Millis(0), "result": Millis(-minutes * 60000)}
+                for n, minutes in enumerate((-330, 285, -37), 1)]
+        check(projected, rows, {})
+        for n in range(3):
+            with self.assertRaises(Violation):
+                check(projected, [dict(row, result=rows[n]["result"]) for row in rows], {})
+        self.assertTrue(same_pattern(plan.steps[-1].expect.fields["cursor"].fields["firstBatch"], seed))
+
+    def test_malformed_middle_argument_and_monitored_path(self):
+        for op in z.OPS:
+            raw = z.history(op, driver=False, field=True)
+            client = next(stable_client.ordinary([z.monitored(op, field=True)]))
+            source = raw.steps[0].request["documents"]
+            for i, (step, call) in enumerate(zip(raw.steps[1:-1], client.steps[1:-1], strict=True)):
+                self.assertIn("calendar.field_zone", step.rules)
+                self.assertIn("client.field_zone", call.rules)
+                key = "arg" + str(i)
+                event, = call.expect.fields["events"]
+                pipeline = event["command"].fields["pipeline"]
+                self.assertTrue(same_pattern(pipeline, step.request["pipeline"]))
+                self.assertEqual(pipeline[-1]["$project"]["result"][op]["timezone"], "$zones." + key)
+                if len(z.VALID) <= i:
+                    bad = (*calendar.BAD_ZONES, "Z")[i - len(z.VALID)]
+                    self.assertEqual([r["zones"][key] for r in source], ["UTC", bad, "UTC"])
+            for h in (raw, client):
+                self.assertTrue(run.independent_tail(h, len(h.steps) - 1))
+                self.assertFalse(run.independent_tail(replace(h, steps=(*h.steps[:-1], h.steps[0])), 2))
+
     def test_text_and_option_are_separate_languages(self):
         self.assertEqual(calendar.parse_text("1970-01-01T00:00:00.000Z"), Millis(0))
         self.assertEqual(calendar.zone_argument("Z", input_date=True), 0)
