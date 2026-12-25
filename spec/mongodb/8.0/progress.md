@@ -11836,6 +11836,21 @@ matched the alternate prediction across the complete raw and C rows.
 The other six independent public examples still differed. No unchecked
 steps. No Mako validation.
 
+**Mixed numeric axes in $densify**
+(`508055b8b6eba7ea`, 13,034 histories, 4,475 rules, 2,190 documents).
+Extend the grid model to the release Decimal128 and binary64 cases.
+Preserve originals while checking type changes, repeated additions,
+a fine-grained prefix, a 22-place step and the explicit bounds
+error in the raw reply and C error. Fix the report's overlap between
+the format matrix and its underlying Sunday week parsing rules. Keep
+both rule IDs at each position.
+
+All 3,133 offline tests passed. MongoDB 8.0.38 matched 151/155 steps
+and 41/45 histories in the gap suite. All 18 new histories passed.
+The four existing occupied partition cases still generated an extra
+row. Five separate public checks differed. No unchecked steps.
+No Mako validation.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

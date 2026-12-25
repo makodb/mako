@@ -7517,9 +7517,30 @@ duplicates. An off-grid original does not shift the grid.
 Check unordered output unless a following sort
 establishes a total order. The [cases](mongo80/gap_cases.py) select
 positive integer steps on int32 or fixed-duration UTC date axes and at
-most 128 candidate coordinates per partition. Nested paths, calendar
-increments, fractional numeric steps and server resource limits remain
-open.
+most 128 candidate coordinates per partition.
+
+The [numeric grids](mongo80/numeric_grid.py) add one unpartitioned
+full range with distinct finite doubles and Decimal128 coordinates.
+Require a positive finite double or Decimal128 step and at most 1,024
+result rows. Interior originals lie on the generated grid. Start at
+the smallest input, add the step repeatedly and stop at the greatest
+input. A candidate that reaches an original takes its BSON type before
+the next addition. A candidate that passes the last input adds nothing.
+Reject nonadvancing computations from this profile. Check generated
+Decimal128 values by number and type, leaving their exponent free.
+Preserve the encoding and identity of every original.
+
+The [release cases](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/aggregation/sources/densify/decimal.js#L33-L112)
+distinguish adding double tenths after a double half from adding
+Decimal128 tenths. The double sequence includes a position just below
+1. A decimal step produces a decimal value after the half and reaches
+1 exactly. The [precision and error examples](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/aggregation/sources/densify/decimal.js#L114-L157)
+also check a step with 22 fractional digits, a sorted prefix with a
+step of one thousandth, and code 5876900 for explicit decimal bounds
+with a double step over doubles. Use `--suite gaps` to check the
+raw cursor, monitored C batches, error reply and unchanged data.
+Nested paths, calendar increments, arbitrary mixed numeric axes and
+server resource limits remain open.
 
 ### Selecting values from arrays, groups and windows
 

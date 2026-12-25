@@ -93,7 +93,7 @@ TOPICS = (
     ("Bulk write schema on a standalone", "option.bulk_unsupported"),
     ("Fractional sample size", "sample.fraction"),
     ("Arithmetic query plan", "arithmetic.plan arithmetic.mode arithmetic.scan arithmetic.group"),
-    ("Reading statistics with only queryStatsReadTransformed", "client.stats_stage"),
+    ("Query statistics privileges", "client.stats_stage client.stats_admitted client.stats_forbidden"),
     ("Rounding at the limits of int32", "places.negative places.signed_edge client.arithmetic_round"),
     ("Directed rounding and decimal infinity", "directed.infinite directed.edge client.arithmetic_directed"),
     ("Discarded Decimal128 digits in numeric text", "convert.round_decimal client.round_decimal"),
@@ -239,6 +239,11 @@ def classify(history, obligations, rules):
         associated = sorted(set(fields.split()).intersection(set(obligations) | context))
         if associated:
             matches.append((title, associated))
+    # The complete and incomplete %U/%w examples are part of the
+    # format matrix. Retain the underlying parser rule in the index.
+    if (re.fullmatch(r"aggregate-date_directives_w_(incomplete|complete)_(field|literal)", history)
+            and {title for title, _ in matches} == {"Sunday week and weekday inputs", "Date format directives"}):
+        return "Date format directives", sorted({r for _, keys in matches for r in keys})
     require(len(matches) <= 1, "overlapping review topics")
     return matches[0] if matches else ("Needs classification", sorted(obligations))
 

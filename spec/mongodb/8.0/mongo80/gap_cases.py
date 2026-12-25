@@ -63,6 +63,9 @@ def replace_empty():
 
 
 def histories():
+    from . import grid_cases
+
+    yield from grid_cases.histories()
     yield run("fill_value", samples(), [replace_empty()])
     yield run("fill_linear", gaps(), [method("x", LINEAR, partitionByFields=["part"]),
                                        method("at", LINEAR, partitionBy="$part")])
@@ -109,6 +112,9 @@ def histories():
 
 
 def clients():
+    from . import grid_cases
+
+    yield from grid_cases.clients()
     for name, data, pipelines in (("gap_values", samples(), [replace_empty()]),
                                   ("gap_fill", gaps(), [method("at", LINEAR, partitionBy="$part"),
                                                        method("x", CARRY, partitionByFields=["part"])]),

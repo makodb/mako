@@ -192,6 +192,20 @@ class Findings(unittest.TestCase):
         self.assertEqual(findings.classify("rotation_type_log", [key], {key: {}})[0],
                          "Binary rotation comment")
 
+    def test_directive_matrix_keeps_the_week_rule_without_double_counting_a_failure(self):
+        for kind, rule in (("incomplete", "date.input_week_label"), ("complete", "date.parse_sunday")):
+            name = "aggregate-date_directives_w_" + kind
+            both = [rule, "date.directives"]
+            rules = {key: {} for key in [*both, "text.search_empty"]}
+            for suffix in ("_field", "_literal"):
+                self.assertEqual(findings.classify(name + suffix, both, rules),
+                                 ("Date format directives", sorted(both)))
+                with self.assertRaisesRegex(ValueError, "overlapping"):
+                    findings.classify(name + suffix, [*both, "text.search_empty"], rules)
+            self.assertEqual(findings.classify("separate", [rule], rules)[0], "Sunday week and weekday inputs")
+            with self.assertRaisesRegex(ValueError, "overlapping"):
+                findings.classify(name + "_other", both, rules)
+
     def test_unclassified_failure_and_a_later_private_mismatch(self):
         extra = self.local["failures"][0]
         extra["postFailure"] = {"mismatch": {**extra["callMismatch"], "step": 3}}

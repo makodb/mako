@@ -4,7 +4,7 @@ from . import series
 from .date_math import WIDTH
 from .expressions import ExpressionFailure, MISSING, value
 from .query import fields, simple
-from .terms import CarryRows, Millis, require
+from .terms import CarryRows, Decimal128, Millis, require
 
 
 def partition_fields(options):
@@ -119,6 +119,12 @@ def densify(rows, arg, rules, scope):
     fields(spec, ["bounds", "step"], ["unit"])
     bounds, step = spec["bounds"], spec["step"]
     present = [r[field] for r in rows if field in r]
+    if present and all(type(v) in (float, Decimal128) for v in present):
+        from .numeric_grid import grid
+
+        require(not keys and "unit" not in spec and len(rows) == len(present),
+                "one numeric partition without missing coordinates or units")
+        return grid(rows, field, step, bounds, rules)
     require(present and all(type(x) in (int, Millis) for x in present), "nonempty date or int32 series")
     if len(set(map(type, present))) != 1 or ("unit" in spec) != (type(present[0]) is Millis):
         raise ExpressionFailure("gaps.axis")
