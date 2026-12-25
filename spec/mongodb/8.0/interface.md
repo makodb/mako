@@ -14803,6 +14803,18 @@ report the corresponding identifier. For all four calls find the
 row by its original fields and compare its identifier with the
 monitored one.
 
+The [first two prose tests](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/tests/README.md#L13-L67)
+check [error details](mongo80/insert_details.py). For a numeric value
+in a string field, require a command success with a code 121 item
+error. Bind the complete `errInfo` at that event, including the row
+identifier and failing operator. The C call fails and its write
+error array must preserve that document. Find no row, then successfully
+insert a string using the same key. On a separate private test server
+inject a single code 100 write concern error. Check its specified
+concern, timeout and provenance in both the event and the C reply.
+Require a failed call with a positive insert count. Disable the fault
+and read back that row.
+
 The [split error schedules](mongo80/bulk_split_errors.py) combine the
 [driver prose cases](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/tests/README.md#L181-L234)
 with two size batches of two inserts. Seed duplicate keys at original

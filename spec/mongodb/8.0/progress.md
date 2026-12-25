@@ -12549,6 +12549,16 @@ identifier steps and 485 collection bulk steps passed. The size
 suite passed 73/76 with the existing three differences and all
 six release controls matched. No Mako run.
 
+**Insert validation and write concern details**
+(`042ca8dd535f1bff`, 16,251 histories, 4,631 rules, 2,209 documents).
+Bind the full server errInfo and require it in the returned item
+error. Check the specified concern details, counts and stored row
+under a one-shot fault. An early test used a success predicate
+excluding the required error arrays. Model command success and
+write failure separately. All 3,286 tests, five validation steps,
+four concern steps, 38 generated-ID checks and the full 2,462-step
+server fault suite passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
