@@ -121,6 +121,7 @@ class SuiteTests(unittest.TestCase):
                             "vector-helpers": helpers,
                             "handshake-helpers": helpers,
                             "metadata-updates": helpers,
+                            "plain-validation": helpers,
                             "retry-cmap": helpers,
                             "insert-faults": native,
                             "crud-prose-faults": native,

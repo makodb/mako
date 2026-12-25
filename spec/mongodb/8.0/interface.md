@@ -6118,6 +6118,22 @@ handshake, including the monitor, must advertise backpressure
 version `"2"`. The existing private C connection test separately
 checks that an established connection keeps its original metadata.
 
+### PLAIN options outside a URI
+
+The `plain-validation` selection checks both
+[public cases](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/auth/tests/README.md#L49-L89).
+An embedded NUL in either input must be rejected with the required
+diagnostic before sending an authentication command. The
+[C username](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_uri_set_username.rst#L11-L18)
+and [password](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_uri_set_password.rst#L11-L18)
+setters take terminated strings. The Python profile can supply the
+entire value and checks the error at construction. The test uses
+synthetic options, disables connection startup and verifies that a
+passive loopback listener received no connection. The control
+without the NUL must construct successfully. A separate client pings
+the private MongoDB deployment without credentials. This measures
+driver validation only and does not exercise LDAP authentication.
+
 ### Initial DNS discovery
 
 Run `driver-model --offline --suite dns-seeds` and the separate

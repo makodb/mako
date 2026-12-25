@@ -13371,6 +13371,13 @@ The eleven numbered tests include two struck-out cases retained
 as extra controls. The isolated handshake observer again matched
 43 of 44 public cases. No Mako run.
 
+**PLAIN options before connecting**
+(`0a98e3d713ac5569`, 19,398 histories, 4,871 rules, 2,394 documents).
+All 3,493 offline tests and both MongoDB programs passed.
+Each invalid input produced the prescribed diagnostic with no
+connection. Separate controls accepted the ordinary options and
+completed a credential-free ping. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

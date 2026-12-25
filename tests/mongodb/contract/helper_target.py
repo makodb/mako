@@ -349,10 +349,45 @@ def vectors(collection, req, listener):
             "events": listener.events, "documents": [symbolic(d) for d in saved]}
 
 
+def plain_validation(port, req):
+    import select
+    import socket
+    from pymongo import MongoClient
+    from pymongo.errors import ConfigurationError
+    from mongo80 import plain_validation as model
+
+    rejected = diagnostic_ok = False
+    options = model.options(req["field"])
+    control = {k: v.replace("\0", "") for k, v in options.items()}
+    # A passive loopback listener can detect a connect but cannot complete
+    # a handshake or accept any authentication exchange.
+    with socket.socket() as sink:
+        sink.bind(("127.0.0.1", 0))
+        sink.listen(1)
+        endpoint = sink.getsockname()
+        with MongoClient(*endpoint, connect=False, **control):
+            accepted = True
+        try:
+            with MongoClient(*endpoint, connect=False, **options):
+                pass
+        except ConfigurationError as exc:
+            rejected = True
+            diagnostic_ok = model.MESSAGE in str(exc)
+        connected = bool(select.select([sink], [], [], 0)[0])
+    listener = observer()
+    with MongoClient("127.0.0.1", port, directConnection=True, serverSelectionTimeoutMS=4000,
+                     event_listeners=[listener]) as client:
+        listener.active = True
+        ping = client.admin.command(req["command"]).get("ok") == 1
+        listener.active = False
+    return {"acceptedControl": accepted, "rejected": rejected, "diagnostic": diagnostic_ok,
+            "connected": connected, "ping": ping, "events": listener.events}
+
+
 def observe(port, plan, rust=None, legacy=None):
     import contract
     from mongo80 import vector_helpers
-    from mongo80 import handshake_helpers, metadata_updates
+    from mongo80 import handshake_helpers, metadata_updates, plain_validation as plain
     from mongo80.terms import same_pattern
     if type(plan) is not driver_helpers.Program or not any(
             p.name == plan.name and same_pattern(plan, p) for p in contract.helper_programs()):
@@ -370,6 +405,8 @@ def observe(port, plan, rust=None, legacy=None):
     try:
         step, = plan.steps
         req = step.request
+        if plan.suite == plain.SUITE:
+            return plain_validation(port, req)
         if routed:
             return interrupted(ports, req)
         if step.rules[0] in (driver_helpers.DOWNLOAD, driver_helpers.DISABLED):

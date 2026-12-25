@@ -199,6 +199,7 @@ TOPICS = (
     ("Client metadata updates", "client.helper_metadata_initial client.helper_metadata_successive "
      "client.helper_metadata_duplicate client.helper_metadata_empty client.helper_metadata_pressure "
      "client.helper_metadata_alignment client.helper_metadata_delimiter"),
+    ("PLAIN options outside a URI", "client.helper_plain_nul"),
     ("Driver helper cloud precedence", "client.helper_environment_priority"),
     ("Driver helper cloud metadata", "client.helper_environment"),
     ("Driver helper agent metadata", "client.helper_agent"),

@@ -226,6 +226,7 @@ from mongo80 import corpus_storage
 from mongo80 import vector_helpers
 from mongo80 import handshake_helpers
 from mongo80 import metadata_updates
+from mongo80 import plain_validation
 from mongo80 import handshake_mechanisms
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
 from mongo80 import bulk as bulk_model, bulk_client, bulk_failures, bulk_handles, collection_bulk
@@ -2662,7 +2663,8 @@ def pool_programs(rules, suite="pool-events"):
 
 def helper_programs():
     return [*driver_helpers.histories(), vector_helpers.program(sources.rows("bson_vectors")),
-            *handshake_helpers.histories(), *metadata_updates.histories(sources.rows("handshake_updates"))]
+            *handshake_helpers.histories(), *metadata_updates.histories(sources.rows("handshake_updates")),
+            *plain_validation.histories()]
 
 
 def public_programs(rules, suite, programs):
@@ -3935,6 +3937,7 @@ def _suites():
             vector_helpers.SUITE: [p for p in helpers if p.name == vector_helpers.NAME],
             handshake_helpers.SUITE: [p for p in helpers if p.suite == handshake_helpers.SUITE],
             metadata_updates.SUITE: [p for p in helpers if p.suite == metadata_updates.SUITE],
+            plain_validation.SUITE: [p for p in helpers if p.suite == plain_validation.SUITE],
             **transaction_suites,
             auth_retries.SUITE: authenticated,
             auth_monitor.SUITE: monitored,
