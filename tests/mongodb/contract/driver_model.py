@@ -486,6 +486,8 @@ def exercise_local(binary, plan):
         values = driver.invoke_bson_vectors(binary, plan)
     elif plan in contract.local_cases()[contract.bson_prose.SUITE]:
         values = driver.invoke_bson_prose(binary, plan)
+    elif plan in contract.local_cases()[contract.bson_corpus.SUITE]:
+        values = driver.invoke_bson_corpus(binary, plan)
     elif type(plan) is contract.log_settings.Program:
         values = driver.invoke_log_settings(binary, plan)
     elif plan in contract.local_cases()[contract.socket_calls.SUITE]:

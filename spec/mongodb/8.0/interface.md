@@ -4957,6 +4957,35 @@ batch at the C boundary, independently check the second batch in the
 withheld reply, and require a socket error. Destruction can optionally
 send one killCursors for the original cursor on the same session.
 
+### Direct BSON and Extended JSON conversion
+
+Use `driver-model --offline --suite bson-corpus` for all 995
+[release fixtures](inventory/bson_corpus.jsonl) in 34 files. The
+[direct codec requirements](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/bson-corpus/bson-corpus.md#L108-L163)
+and [C tests](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libbson/tests/test-bson-corpus.c#L95-L244)
+define the conversions. Each direction has its own verdict. Include
+every entry in the [release exclusion list](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libbson/tests/test-bson-corpus.c#L19-L36)
+and record the driver issue on its input row.
+
+| Input | Checks | Required result |
+|---|---:|---|
+| Canonical BSON | 737 | Canonical Extended JSON |
+| Canonical Extended JSON | 737 | Parse successfully and reproduce the BSON unless explicitly lossy |
+| Alternate BSON | 5 | Render the canonical form |
+| Alternate Extended JSON | 325 | Parse and re-render canonically, with exact bytes unless lossy |
+| Relaxed examples | 64 | Render from BSON and re-render parsed relaxed input separately |
+| Optional converted examples | 22 | Compare both directions of the converted pair |
+| Decode errors | 76 | Reject during static initialization, the empty input check or canonical rendering |
+| Extended JSON parse errors | 51 | Accept as ordinary JSON and reject as Extended JSON |
+| Decimal128 parse errors | 131 | Return false and set the NaN marker |
+
+Compare JSON after decoding escapes and ordering object properties.
+Preserve array order, exact string contents, integer versus double
+and the sign of zero in floating-point values. Reject duplicate object
+properties in these comparisons. A quoted `$numberDouble` remains a
+string. The separate duplicate-field cases use raw BSON and JSON
+instead. Never transmit malformed corpus fixtures to a server.
+
 ### Key and regular expression boundaries
 
 Use `driver-model --offline --suite bson-prose` for the

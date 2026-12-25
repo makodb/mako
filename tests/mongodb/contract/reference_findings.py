@@ -83,6 +83,10 @@ def specification(files, report):
 # Each title is paired with server or driver rules for the behavior.
 # A position without a recognized rule stays visible in its own group.
 TOPICS = (
+    ("Canonical BSON and Extended JSON", "client.corpus_canonical"),
+    ("Extended JSON parse errors", "client.corpus_parse_error"),
+    ("Other direct BSON conversions", "client.corpus_relaxed client.corpus_degenerate client.corpus_deprecated "
+     "client.corpus_decode_error client.corpus_decimal_error"),
     ("Null array updates", "path.already_null client.null_clear"),
     ("Binary delete limit and subsequent state", "option.limit_binary"),
     ("Binary diagnostic options", "option.diagnostic_type client.diagnostic_pair"),
@@ -478,6 +482,10 @@ def collect(report, files):
     expected = {(target, suite) for target, suites in MINIMUM.items() for suite in suites}
     if "client.uri_control_context" in rules:
         expected.add(("driver-model", "uri-controls"))
+    for rule, key in (("client.vector_const_view", "bson-vectors"), ("client.bson_duplicates", "bson-prose"),
+                      ("client.corpus_canonical", "bson-corpus")):
+        if rule in rules:
+            expected.add(("driver-model", key))
     require(expected <= groups, "incomplete selection")
     sizes = report["ruleEvidence"]["channels"]
     require(len(comparisons) == sizes["probes"]["rules"]

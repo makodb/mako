@@ -1159,6 +1159,7 @@ def inventory(offline, write):
         import transaction_prose
         import vector_cases
         import bson_api
+        import corpus_cases
         import retry_prose
         import adaptive_prose
         import driver_scope
@@ -1394,6 +1395,8 @@ def inventory(offline, write):
                    "bson_vectors": vector_cases.extract(root),
                    "bson_vector_api": vector_declarations(root),
                    "bson_prose_api": bson_api.declarations(root, bson_api.PROSE),
+                   "bson_corpus_api": bson_api.declarations(root, corpus_cases.DECLARATIONS),
+                   "bson_corpus": corpus_cases.extract(root),
                    "scores": score_examples(docs), "schema": schema_rows(docs)}
         output = {key: "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in records)
                   for key, records in entries.items()}
@@ -1491,6 +1494,9 @@ def summary():
         "bsonVectorCases": len(rows("bson_vectors")),
         "bsonVectorFunctions": len(rows("bson_vector_api")),
         "bsonProseFunctions": len(rows("bson_prose_api")),
+        "bsonCorpusFunctions": len(rows("bson_corpus_api")),
+        "bsonCorpusCases": len(rows("bson_corpus")),
+        "bsonCorpusReleaseSkips": sum(bool(r["releaseSkip"]) for r in rows("bson_corpus")),
         "hourlyDerivativeExamples": len(rows("derivative")),
         "scoreExamples": len(rows("scores")),
         "auditedDriverExamples": sum(t["status"] == "checked" for t in rows("examples")),

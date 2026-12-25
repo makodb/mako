@@ -1196,6 +1196,9 @@ int main(int argc, char **argv) {
     if (argc != 2 && !pooled && !error_api && !x509_client) {
         return 2;
     }
+    if (argc == 2 && !strcmp(argv[1], "--bson-corpus")) {
+        return driver_bson_corpus_main();
+    }
     if (argc == 2 && !strcmp(argv[1], "--bson-prose")) {
         return driver_bson_prose_main();
     }

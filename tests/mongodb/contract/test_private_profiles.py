@@ -96,6 +96,14 @@ class PrivateProfilesTest(unittest.TestCase):
         files = {"histories.sha256": contract_export.manifest(contract_export.hashes(groups[suite])).encode()}
         report = {"suites": [row], "libmongoc": "2.6.1"}
         self.assertEqual(profiles.verified_programs(report, files, groups), ({name: self.entries[name]}, {}))
+        added = (None, contract.local_cases()["bson-vectors"][0], ())
+        future = {**groups, "bson-vectors": [added]}
+        self.assertEqual(profiles.verified_programs(report, files, future), ({name: self.entries[name]}, {}))
+        extended = contract_export.hashes([*groups[suite], added])
+        with self.assertRaisesRegex(ValueError, "different private profiles"):
+            profiles.verified_programs(report, {"histories.sha256": contract_export.manifest(extended).encode()}, future)
+        with self.assertRaisesRegex(ValueError, "different private profiles"):
+            profiles.verified_programs(dict(report, suites=[row, row]), files, future)
         forged = {"histories.sha256": contract_export.manifest({name: "0" * 64}).encode()}
         with self.assertRaisesRegex(ValueError, "digest"):
             profiles.verified_programs(report, forged, groups)

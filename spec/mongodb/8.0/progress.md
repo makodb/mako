@@ -13195,6 +13195,15 @@ first-value lookup from duplicate validation. Reject embedded nulls
 in root and nested keys and both regex components. All 3,423 offline
 tests, 29 local calls and 46 storage checks passed. No Mako run.
 
+**BSON corpus conversions**
+(`a37e9a62009406ae`, 18,813 histories, 4,812 rules, 2,324 documents).
+Extract 995 cases across 34 files and keep every release exclusion.
+Of 2,148 local programs, 2,143 matched. Two JavaScript conversions
+with embedded nulls, two quoted double formats and a numeric date
+parse differed. All five have published C exclusions. All 3,428
+offline tests and 46 MongoDB vector checks passed. Reproduced the
+earlier 734-program private report byte for byte. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -21,10 +21,17 @@ def verified_programs(report, files, compiled):
 
     hashes = contract_export.parse(files["histories.sha256"].decode())
     entries = {}
-    suites = {s["suite"]: s for s in report["suites"] if s["target"] == "driver-model"}
-    require(report["libmongoc"] == "2.6.1" and set(suites) == set(compiled), "different private profiles")
+    selections = [s for s in report["suites"] if s["target"] == "driver-model"]
+    suites = {s["suite"]: s for s in selections}
+    # A newer compiler can contain entire suites added after this manifest.
+    # Derive membership from the frozen names before consulting the reported verdicts.
+    expected = {key for key, batch in compiled.items() if any(p.name in hashes for _, p, _ in batch)}
+    require(report["libmongoc"] == "2.6.1" and len(suites) == len(selections)
+            and set(suites) == expected, "different private profiles")
     failed = {}
     for suite, batch in compiled.items():
+        if suite not in expected:
+            continue
         row = suites[suite]
         selected = [(case, p, script) for case, p, script in batch if p.name in hashes]
         require(len(selected) == row["programs"] and sum(len(p.steps) for _, p, _ in selected) == row["calls"]["total"],

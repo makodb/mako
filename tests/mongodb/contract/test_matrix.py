@@ -32,7 +32,7 @@ class MatrixTests(unittest.TestCase):
         for suite, plans in contract.local_cases().items():
             sites.local(suite, plans, [p.name for p in plans])
         result = sites.collect()
-        for name, count in (("libbsonTime", 6), ("libbsonVectors", 11), ("libbsonProse", 13)):
+        for name, count in (("libbsonTime", 6), ("libbsonVectors", 11), ("libbsonProse", 13), ("libbsonCorpus", 5)):
             self.assertEqual(result["functions"][name], {"planned": count, "passed": count, "uncredited": []})
         verified = command_report.reconcile(result, list(sources.rows("commands")), set(sites.programs), set())
         self.assertTrue(verified["eventExamples"])

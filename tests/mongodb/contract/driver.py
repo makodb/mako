@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import replace
+from functools import cache
 from pathlib import Path
 import select
 import shlex
@@ -75,6 +76,7 @@ def compile_adapter(directory, offline, *, encryption=False):
         HOME / "driver_logging.c", HOME / "driver_pool.c", HOME / "driver_runtime.c", HOME / "driver_bson_time.c",
         HOME / "driver_bson_vectors.c",
         HOME / "driver_bson_prose.c",
+        HOME / "driver_bson_corpus.c",
         HOME / "driver_namespace.c",
         HOME / "driver_cursor.c", HOME / "driver_catalog.c", HOME / "driver_grid.c", HOME / "driver_copy.c",
         HOME / "driver_grid_files.c", HOME / "driver_grid_partial.c", HOME / "driver_uri.c",
@@ -223,6 +225,30 @@ def invoke_library(binary, plan):
         raise ValueError("unregistered library program")
     with tempfile.TemporaryDirectory() as work:
         return _invoke_direct(Path(binary).resolve(), expected, "--library", "library adapter", cwd=work)
+
+
+@cache
+def _corpus_inputs():
+    from contract_export import canonical, term
+    from mongo80 import bson_corpus
+    import sources
+    return {p.name: (p, canonical(term(p))) for p in bson_corpus.histories(sources.rows("bson_corpus"))}
+
+
+def invoke_bson_corpus(binary, plan):
+    from contract_export import canonical, term
+    from mongo80 import bson_corpus
+    expected = _corpus_inputs().get(plan.name)
+    if expected is None or canonical(term(plan)) != expected[1] or canonical(term(expected[0])) != expected[1]:
+        raise ValueError("unregistered BSON corpus program")
+    results = _invoke_direct(binary, expected[0], "--bson-corpus", "libbson corpus")
+    value = results[0]["value"]
+    if type(value.get("json")) is str:
+        try:
+            value["json"] = bson_corpus.json_value(value["json"])
+        except ValueError:
+            value["json"] = None
+    return results
 
 
 def invoke_bson_prose(binary, plan):

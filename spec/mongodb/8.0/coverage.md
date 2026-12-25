@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `52d63a84521334cc`. Regenerate with `coverage --matrix`.
+Snapshot `a37e9a62009406ae`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -723,7 +723,7 @@ The [failpoint suite](README.md#test-commands) defines 19 separate histories. Th
 
 ## Driver specification sources
 
-The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 13 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 2,533 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
+The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 13 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 2,520 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
 
 Explicit prose test sections appear below. The count is the number of distinct rules citing any line of that section.
 
@@ -859,10 +859,11 @@ The [conditional contracts](inventory/conditional.jsonl) cover the remaining 375
 
 ## C driver entry points
 
-Local C programs select 134 additional libmongoc entry points and 30 libbson functions for [time](inventory/bson_time.jsonl), [vectors](inventory/bson_vector_api.jsonl) and [BSON prose](inventory/bson_prose_api.jsonl) outside the deployment totals. The URI runner excludes 22 [published cases](inventory/uri_cases.jsonl). The local results carry no deployment credit.
+Local C programs select 134 additional libmongoc entry points and 34 libbson functions for [time](inventory/bson_time.jsonl), [vectors](inventory/bson_vector_api.jsonl), [BSON prose](inventory/bson_prose_api.jsonl) and the [corpus](inventory/bson_corpus_api.jsonl) outside the deployment totals. The URI runner excludes 22 [published cases](inventory/uri_cases.jsonl). The local results carry no deployment credit.
 
 | Local suite | Programs | API calls | Distinct functions |
 |---|---|---|---|
+| bson-corpus | 2148 | 2148 | 5 |
 | bson-prose | 8 | 29 | 13 |
 | bson-time | 7 | 57 | 6 |
 | bson-vectors | 26 | 94 | 11 |

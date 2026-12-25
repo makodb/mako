@@ -80,17 +80,19 @@ class Sites:
                 if verified:
                     confirmed["deployment"].add(step.request["api"])
                     confirmed["callbacks"].update(apm.getters(step))
-        for results in self.local_results.values():
+        for suite, results in self.local_results.items():
             for plan, verified in results:
                 for step in plan.steps:
                     expected["local"].add(step.request["api"])
                     if verified:
                         confirmed["local"].add(step.request["api"])
+                        confirmed[suite].add(step.request["api"])
         headers = {n for h in sources.rows("client") if h["via"] is not None for n in h["exports"]}
         time_calls = {r["name"] for r in sources.rows("bson_time")}
         vector_calls = {r["name"] for r in sources.rows("bson_vector_api")}
         prose_calls = {r["name"] for r in sources.rows("bson_prose_api")}
-        bson = time_calls | vector_calls | prose_calls
+        corpus_calls = {r["name"] for r in sources.rows("bson_corpus_api")}
+        bson = time_calls | vector_calls | prose_calls | corpus_calls
         installed = headers - c_headers.DECLARATION_ONLY.keys()
         deployed = expected["deployment"] | expected["callbacks"]
         if deployed - installed or expected["local"] - installed - bson:
@@ -106,9 +108,10 @@ class Sites:
                 "callbackGetters": group(expected["callbacks"], confirmed["callbacks"]),
                 "localOnly": group((expected["local"] & installed) - deployed, confirmed["local"]),
                 "callable": group(installed, passed | confirmed["local"]),
-                "libbsonTime": group(time_calls, confirmed["local"]),
-                "libbsonVectors": group(vector_calls, confirmed["local"]),
-                "libbsonProse": group(prose_calls, confirmed["local"]),
+                "libbsonTime": group(time_calls, confirmed["bson-time"]),
+                "libbsonVectors": group(vector_calls, confirmed["bson-vectors"]),
+                "libbsonProse": group(prose_calls, confirmed["bson-prose"]),
+                "libbsonCorpus": group(corpus_calls, confirmed["bson-corpus"]),
                 "libmongocrypt": group(expected["linked"], confirmed["linked"])}
 
     def outcomes(self):
