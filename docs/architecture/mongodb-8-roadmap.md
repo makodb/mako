@@ -344,7 +344,7 @@ checks select 633 and isolated checks select the other 134. Two
 deprecated hints remain in the headers without symbols. Track
 argument forms and results separately from those counts.
 
-On contract `1ed13d0e3e09d624`, all 910 ordinary 8.0 candidates and 148 conditional
+On contract `008a7b6a645d7dcd`, all 910 ordinary 8.0 candidates and 148 conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server

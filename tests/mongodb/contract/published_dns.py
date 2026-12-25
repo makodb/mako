@@ -73,3 +73,21 @@ def polling(source):
             raise ValueError(f"review polling changes {n}")
         yield {"source": POLLING, "first": first, "last": first + len(body.rstrip().splitlines()) - 1,
                "case": n, "changes": changes}
+
+
+def service_examples(docs):
+    prefix = PROSE.removesuffix("README.md")
+    cases = sorted(path for path in docs if path.startswith(prefix) and path.endswith(".json")
+                   and path[len(prefix):].split("/")[0] in ("load-balanced", "replica-set", "sharded"))
+    if len(cases) != 66:
+        raise ValueError("review deployment DNS fixture set")
+    for path in cases:
+        group, file = path[len(prefix):].split("/")
+        test = json.loads(docs[path])
+        if set(test) - {"uri", "seeds", "numSeeds", "hosts", "numHosts", "options",
+                        "parsed_options", "ping", "error", "comment"}:
+            raise ValueError("review DNS specification fields")
+        if not test["uri"].startswith("mongodb+srv://") or ("@" in test["uri"] and test.get("ping") is not False):
+            raise ValueError("review DNS credential scope")
+        yield {"source": path, "first": 1, "last": len(docs[path].splitlines()),
+               "group": group, "name": file.removesuffix(".json"), "test": test}

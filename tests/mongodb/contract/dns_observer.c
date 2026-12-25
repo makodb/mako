@@ -190,7 +190,8 @@ static void inspect(mongoc_client_t *client, const bson_t *req, bson_t *out) {
         const char *actual;
         if (!strcmp(key, "user")) actual = mongoc_uri_get_username(uri);
         else if (!strcmp(key, "password")) actual = mongoc_uri_get_password(uri);
-        else if (!strcmp(key, "db") || !strcmp(key, "auth_database")) actual = mongoc_uri_get_database(uri);
+        else if (!strcmp(key, "db") || !strcmp(key, "auth_database") || !strcmp(key, "defaultDatabase"))
+            actual = mongoc_uri_get_database(uri);
         else exit(2);
         if (!BSON_ITER_HOLDS_UTF8(&it)) exit(2);
         BSON_APPEND_BOOL(&parsed, key, actual && !strcmp(actual, bson_iter_utf8(&it, NULL)));

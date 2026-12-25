@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `1ed13d0e3e09d624`. Regenerate with `coverage --matrix`.
+Snapshot `008a7b6a645d7dcd`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -723,7 +723,7 @@ The [failpoint suite](README.md#test-commands) defines 19 separate histories. Th
 
 ## Driver specification sources
 
-The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 20 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 2,355 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
+The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 20 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 2,349 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
 
 Explicit prose test sections appear below. The count is the number of distinct rules citing any line of that section.
 
@@ -870,6 +870,7 @@ Local C programs select 134 additional libmongoc entry points and 34 libbson fun
 | dns-order | 4 | 4 | 1 |
 | dns-poll | 17 | 58 | 3 |
 | dns-psl | 13 | 33 | 3 |
+| dns-public | 67 | 143 | 3 |
 | dns-seeds | 65 | 133 | 3 |
 | dns-srv | 34 | 173 | 5 |
 | dns-txt | 15 | 50 | 6 |

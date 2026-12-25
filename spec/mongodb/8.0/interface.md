@@ -6075,6 +6075,25 @@ decoding, ping, TLS and eventual topology convergence for separate
 validation. Reports with these programs include the additional
 observer digest.
 
+### Public DNS deployment cases
+
+The [66 public cases](inventory/dns_public.jsonl) are locked
+independently of the C release fixtures. Use
+`driver-model --offline --suite dns-public` for the local checks.
+The two custom-service inputs yield 67 programs. The public
+set includes database names with literal and escaped commas,
+an uppercase hostname and three public suffix option tests.
+The two optional rejections also follow from the C release's
+minimum label count.
+
+The [exported deployment model](mongo80/dns_public.py) carries
+the source, topology group, permission to ping and expected
+post-discovery hosts separately from the local calls. It requires
+29 construction errors, 30 pings and eight successful constructions
+without a ping. Of the latter, the two credential examples still
+have a host assertion. An initial seed match alone confers no
+credit for ping or monitored topology convergence.
+
 ### Periodic SRV discovery
 
 Run `driver-model --offline --suite dns-poll`. The

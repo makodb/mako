@@ -84,7 +84,7 @@ from mongo80 import uri_parser, uri_settings, wire_compression
 from mongo80 import uri_controls, uri_disclosure, uri_prose, uri_release
 from mongo80 import uri_typed
 from mongo80 import dns_srv, dns_txt, public_suffix
-from mongo80 import dns_poll, dns_seeds
+from mongo80 import dns_poll, dns_public, dns_seeds
 from mongo80 import log_settings
 from mongo80 import status_options
 from mongo80 import identity_options
@@ -2420,6 +2420,7 @@ DRIVER_SUITES = {"insert_many": (client_batches, {"insert"}), "exhaust": (client
 LOCAL_SUITES = (driver_runtime.SUITE, log_settings.SUITE, uri_parser.SUITE, uri_release.SUITE,
                 uri_controls.SUITE, uri_settings.SUITE, uri_prose.SUITE, uri_disclosure.SUITE, uri_typed.SUITE,
                 dns_txt.SUITE, dns_srv.SUITE, public_suffix.SUITE, dns_seeds.SUITE, dns_seeds.ORDER, dns_poll.SUITE,
+                dns_public.SUITE,
                 socket_calls.SUITE, tls_streams.SUITE, bson_time.SUITE, vector_views.SUITE,
                 bson_prose.SUITE, bson_corpus.SUITE, library.SUITE)
 
@@ -2447,6 +2448,7 @@ def local_cases():
             dns_seeds.SUITE: dns_seeds.histories(sources.rows("dns_examples"), zone),
             dns_seeds.ORDER: dns_seeds.order(sources.rows("dns_examples"), zone),
             dns_poll.SUITE: dns_poll.histories(sources.rows("dns_polling"), zone),
+            dns_public.SUITE: dns_public.histories(sources.rows("dns_public"), zone),
             socket_calls.SUITE: socket_calls.histories(), tls_streams.SUITE: tls_streams.histories()}
 
 

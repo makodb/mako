@@ -1333,6 +1333,7 @@ def inventory(offline, write):
                    "srv_hosts": published_uri.srv_hosts(root),
                    "suffix_examples": public_suffix_cases.extract(docs),
                    "dns_examples": published_dns.extract(root),
+                   "dns_public": published_dns.service_examples(docs),
                    "dns_polling": published_dns.polling(docs[published_dns.POLLING]),
                    "dns_zone": ({"owner": owner, "answers": records}
                                 for owner, records in published_dns.zone(docs[published_dns.PROSE]).items()),

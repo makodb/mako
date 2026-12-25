@@ -25,8 +25,8 @@ def names(uri):
 
 def answers(records, uri):
     host, service = names(uri)
-    srv = [dict(target=r["target"], port=r["port"]) for r in records.get(service, ()) if r["kind"] == "SRV"]
-    txt = ["".join(r["strings"]) for r in records.get(host, ()) if r["kind"] == "TXT"]
+    srv = [dict(target=r["target"], port=r["port"]) for r in records.get(service.lower(), ()) if r["kind"] == "SRV"]
+    txt = ["".join(r["strings"]) for r in records.get(host.lower(), ()) if r["kind"] == "TXT"]
     return {"service": service, "host": host, "records": srv, "text": txt}
 
 

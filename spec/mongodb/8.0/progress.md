@@ -13309,6 +13309,14 @@ in 17 driver programs and 145 MongoDB command logging steps
 passed. The two validator cases remain outside the C surface.
 No Mako run.
 
+**Public DNS deployment cases**
+(`008a7b6a645d7dcd`, 19,262 histories, 4,850 rules, 2,394 documents).
+Pin 66 public deployment fixtures separately from the C release.
+The 67 construction histories include both custom-service inputs
+and preserve the later topology and ping requirements. All 3,469
+offline tests, 143 mock calls and 145 MongoDB command logging
+steps passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -487,7 +487,8 @@ def collect(report, files):
                       ("client.uri_disclosure", "uri-disclosure"), ("client.uri_typed_message", "uri-typed"),
                       ("client.uri_txt_precedence", "dns-txt"), ("client.uri_srv_domain", "dns-srv"),
                       ("client.uri_psl_optional", "dns-psl"), ("client.uri_dns_seeds", "dns-seeds"),
-                      ("client.uri_dns_order", "dns-order"), ("client.uri_dns_poll", "dns-poll")):
+                      ("client.uri_dns_order", "dns-order"), ("client.uri_dns_poll", "dns-poll"),
+                      ("client.uri_dns_public", "dns-public")):
         if rule in rules:
             expected.add(("driver-model", key))
     require(expected <= groups, "incomplete selection")
