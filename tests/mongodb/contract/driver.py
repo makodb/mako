@@ -16,7 +16,7 @@ from urllib.parse import quote
 import bsoncodec
 import build_driver
 import vault_build
-from mongo80 import router_retries
+from mongo80 import retry_members, router_retries
 from mongo80 import stream_members, stream_routed, stream_router_faults
 from mongo80 import key_vault, maintenance, oidc, queryable, stream_expired, stream_initial
 import client_frames
@@ -669,7 +669,7 @@ def connection_string(port, plan, trust):
         if type(port) is not int or not 0 < port < 65536 or trust is not None:
             raise ValueError("client pool requires one private port")
     controls = {"failPointControl", "defaultClient", "observeServerReplies", "poolOptions", "controlFixture"}
-    controls.update(("routerController", "observeAttemptPorts", "afterAttempt"))
+    controls.update(("routerController", "observeAttemptPorts", "afterAttempt", "observeAttemptMembers"))
     if any("client.validation_info" in s.rules for s in plan.steps):
         from mongo80 import insert_details
         if (type(port) is not int or not 0 < port < 65536 or trust is not None
@@ -786,6 +786,8 @@ def connection_string(port, plan, trust):
                 "&appName=" + quote(plan.application, safe=""))
     if plan.profile == replica.VOTERS:
         uri += f"&replicaSet={replica.SET_NAME}"
+        if retry_members.selected(plan):
+            uri += retry_members.options(plan)
     if election:
         uri += f"&w=majority&appName={plan.application}&heartbeatFrequencyMS={plan.heartbeat_ms}"
     if type(plan) is monitored_batches.ClientDefault:

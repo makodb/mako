@@ -12792,6 +12792,16 @@ discrepancy matched separate C source predictions. All 3,335 offline
 tests and 63 router steps passed. The controls passed 2,540 of
 2,542 steps including 74 of 76 focused retry steps. No Mako run.
 
+**Read retry selection on a voting replica set**
+(`354e7c6777882b5e`, 16,502 histories, 4,725 rules, 2,210 documents).
+Record paired hosts and server IDs on all four combinations of
+overload and retargeting. Use primaryPreferred with a causal session
+and the seed operation time. Only an overload with retargeting enabled
+moved to a secondary. All 3,337 offline tests, 40 member steps and
+63 router steps passed. The same two write discrepancies matched
+the C source predictions (74/76 focused, 2,580/2,582 control steps).
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

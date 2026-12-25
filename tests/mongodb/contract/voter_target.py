@@ -10,7 +10,7 @@ import time
 
 from mongo80 import catalog_storage, index_progress, live_quorum, primary_catchup, record_replication, replica, voters
 from mongo80 import await_commit, initial_sync, isolation_client, member_discovery, sync_chaining
-from mongo80 import partition_source, routed_isolation
+from mongo80 import partition_source, retry_members, routed_isolation
 from mongo80 import reshard_recovery as recovery
 from mongo80 import retry_timeouts as deadlines
 from mongo80.terms import Step, Violation, check, ok, same_pattern
@@ -121,6 +121,12 @@ def partition_selection(group):
 
 
 def deployment(target, binary, data, group):
+    if any(retry_members.selected(p) for p in group):
+        names = {p.name for p in group}
+        if (target != "mongodb" or len(names) != len(group) or not same_pattern(group[0], voters.bootstrap())
+                or not all(retry_members.registered(p) for p in group[1:])):
+            raise ValueError("member retry needs a private MongoDB group")
+        return RetryGroup(target, binary, data)
     if partition_selection(group):
         if len(group) != 1:
             raise ValueError("each partition needs its own private deployment")
@@ -353,6 +359,10 @@ class Group:
                 raise TimeoutError("election exclusion expired before role checks finished")
         if "voter.release" in step.rules:
             self.exclusions.pop(step.via)
+
+
+class RetryGroup(Group):
+    controlled_members = (0, 1, 2)
 
 
 class PartitionGroup(Group):

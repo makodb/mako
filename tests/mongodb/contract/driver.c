@@ -26,6 +26,7 @@ typedef struct {
     bool attempts;
     bool attempt_errors;
     bool attempt_ports;
+    bool attempt_members;
     mongoc_client_t *retry_control;
     const bson_t *after_attempt;
     bool router;
@@ -90,6 +91,11 @@ static void attempt(monitor_t *monitor, const char *phase, const char *name, int
     BSON_APPEND_UTF8(&row, "phase", phase);
     BSON_APPEND_UTF8(&row, "commandName", name);
     BSON_APPEND_INT64(&row, "requestId", request_id);
+    if (monitor->attempt_members) {
+        if (!host || strcmp(host->host, "localhost") || server_id > INT32_MAX) exit(2);
+        BSON_APPEND_UTF8(&row, "host", host->host_and_port);
+        BSON_APPEND_INT32(&row, "server", (int32_t)server_id);
+    }
     if (monitor->attempt_ports) {
         if (!host || strcmp(host->host, "127.0.0.1")) exit(2);
         BSON_APPEND_INT32(&row, "port", host->port);
@@ -128,14 +134,14 @@ static void failed(const mongoc_apm_command_failed_t *event) {
     attempt(monitor, "failed",
             mongoc_apm_command_failed_get_command_name(event), mongoc_apm_command_failed_get_request_id(event),
             mongoc_apm_command_failed_get_server_id(event), mongoc_apm_command_failed_get_reply(event), event,
-            monitor->attempt_ports ? mongoc_apm_command_failed_get_host(event) : NULL);
+            monitor->attempt_ports || monitor->attempt_members ? mongoc_apm_command_failed_get_host(event) : NULL);
 }
 
 static void record_started(const mongoc_apm_command_started_t *event, const char *pool) {
     monitor_t *monitor = mongoc_apm_command_started_get_context(event);
     attempt(monitor, "started", mongoc_apm_command_started_get_command_name(event),
             mongoc_apm_command_started_get_request_id(event), mongoc_apm_command_started_get_server_id(event), NULL, NULL,
-            monitor->attempt_ports ? mongoc_apm_command_started_get_host(event) : NULL);
+            monitor->attempt_ports || monitor->attempt_members ? mongoc_apm_command_started_get_host(event) : NULL);
     if (monitor->events) {
         bson_t row = BSON_INITIALIZER;
         BSON_APPEND_UTF8(&row, "name", mongoc_apm_command_started_get_command_name(event));
@@ -216,7 +222,7 @@ static void succeeded(const mongoc_apm_command_succeeded_t *event) {
         attempt(monitor, "succeeded", mongoc_apm_command_succeeded_get_command_name(event),
                 mongoc_apm_command_succeeded_get_request_id(event), mongoc_apm_command_succeeded_get_server_id(event),
                 mongoc_apm_command_succeeded_get_reply(event), NULL,
-                monitor->attempt_ports ? mongoc_apm_command_succeeded_get_host(event) : NULL);
+                monitor->attempt_ports || monitor->attempt_members ? mongoc_apm_command_succeeded_get_host(event) : NULL);
         return;
     }
     if (!monitor->metadata) {
@@ -1159,6 +1165,7 @@ int main(int argc, char **argv) {
         monitor.attempts = oidc || bson_has_field(req, "observeAttempts");
         monitor.attempt_errors = oidc || bson_has_field(req, "observeAttemptErrors");
         monitor.attempt_ports = bson_has_field(req, "observeAttemptPorts");
+        monitor.attempt_members = bson_has_field(req, "observeAttemptMembers");
         if (bson_has_field(req, "afterAttempt")) {
             if (pooled || actor != actors || !monitor.attempts || !actors[1].client || monitor.retry_control) return 2;
             const mongoc_uri_t *uri = mongoc_client_get_uri(actors[1].client);
