@@ -214,6 +214,7 @@ from mongo80 import recipient_option_pairs, write_boundaries, write_option_pairs
 from mongo80 import capped, configured, database_hash, diagnostics, explain, logging, metadata, profiling, range_size
 from mongo80 import backup_barriers, command_directory
 from mongo80 import bson_vectors
+from mongo80 import vector_views
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
 from mongo80 import bulk as bulk_model, bulk_client, bulk_failures, bulk_handles, collection_bulk
 from mongo80 import bulk_counts, bulk_duplicates, bulk_faults, bulk_oversize, bulk_pages, bulk_sizes
@@ -2408,7 +2409,7 @@ DRIVER_SUITES = {"insert_many": (client_batches, {"insert"}), "exhaust": (client
 
 LOCAL_SUITES = (driver_runtime.SUITE, log_settings.SUITE, uri_parser.SUITE, uri_release.SUITE,
                 uri_controls.SUITE, uri_settings.SUITE,
-                socket_calls.SUITE, tls_streams.SUITE, bson_time.SUITE, library.SUITE)
+                socket_calls.SUITE, tls_streams.SUITE, bson_time.SUITE, vector_views.SUITE, library.SUITE)
 
 
 @cache
@@ -2416,6 +2417,7 @@ def local_cases():
     return {driver_runtime.SUITE: [driver_runtime.program(sources.C_DRIVER["version"])],
             library.SUITE: library.histories(),
             bson_time.SUITE: bson_time.histories(sources.rows("oid_times")),
+            vector_views.SUITE: vector_views.histories(sources.rows("bson_vectors")),
             log_settings.SUITE: log_settings.histories(),
             uri_parser.SUITE: uri_parser.histories(sources.rows("uri_cases")),
             uri_release.SUITE: uri_release.histories(sources.rows("uri_cases")),
@@ -2426,13 +2428,15 @@ def local_cases():
 
 def local_inventory(rules):
     exports = {name for h in sources.rows("client") if h["via"] is not None for name in h["exports"]}
-    bson_exports = {row["name"] for row in sources.rows("bson_time")}
+    bson_apis = {suite: {row["name"] for row in sources.rows(key)} for suite, key in (
+        (bson_time.SUITE, "bson_time"), (vector_views.SUITE, "bson_vector_api"))}
+    bson_exports = set().union(*bson_apis.values())
     active = set()
     names = set()
     groups = {}
     for suite, programs in local_cases().items():
         calls = Counter()
-        api_names = bson_exports if suite == bson_time.SUITE else exports
+        api_names = bson_apis.get(suite, exports)
         for program in programs:
             if program.name in names or program.profile != uri_parser.PROFILE or not program.steps:
                 raise ValueError("invalid local program identity")
@@ -2443,8 +2447,8 @@ def local_inventory(rules):
                     raise ValueError("invalid local driver call")
                 calls[api] += 1
                 active.update(step.rules)
-        if suite == bson_time.SUITE and set(calls) != bson_exports:
-            raise ValueError("libbson time declarations and calls differ")
+        if suite in bson_apis and set(calls) != api_names:
+            raise ValueError(f"{suite} declarations and calls differ")
         groups[suite] = {"cases": len(programs), "calls": dict(sorted(calls.items()))}
     if active != {key for key, r in rules.items() if r.get("witness") == uri_parser.PROFILE}:
         raise ValueError("local driver rules and programs disagree")
@@ -2487,6 +2491,8 @@ def isolated():
             if isinstance(node, ast.Import):
                 modules = {a.name for a in node.names}
             elif isinstance(node, ast.ImportFrom) and not node.level:
+                if path.name == "vector_views.py" and node.module == "struct" and [a.name for a in node.names] == ["unpack"]:
+                    continue
                 if (path.name == "numeric_order.py" and node.module == "decimal"
                         and [a.name for a in node.names] == ["Decimal"]):
                     continue

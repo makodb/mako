@@ -4957,6 +4957,35 @@ batch at the C boundary, independently check the second batch in the
 withheld reply, and require a socket error. Destruction can optionally
 send one killCursors for the original cursor on the same session.
 
+### Typed libbson vectors
+
+Run `driver-model --offline --suite bson-vectors` for 26 local
+programs using [11 declared APIs](inventory/bson_vector_api.jsonl).
+Use the [libbson JSON tests](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libbson/tests/test-bson-vector.c#L171-L241)
+to distinguish numeric inputs, binary inputs and C signatures.
+
+* Convert all nine valid arrays to the exact single-field BSON
+  document. Signed bytes and logical bits accept int32 or int64.
+  Packed bits also accept booleans. Float32 takes doubles. Require
+  distinct type and range errors and an unchanged destination.
+* Independently open all three kinds of typed view on each of
+  the 16 published binary inputs. Only the requested dtype on valid
+  metadata may succeed. Read signed int32, rounded float32 as double
+  (including both infinities), or individual int32 bits from the
+  retained document. A packed view rejects nonzero ignored bits.
+* The [packed-byte writer](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libbson/doc/bson_vector_packed_bit_view_write_packed.rst#L27-L40)
+  takes a view sized by bit count. Writing `ff` to a one-bit view
+  leaves `80`. A thirteen-bit view masks only the final three bits,
+  and a byte-aligned write preserves both bytes. A write past the
+  end returns false and preserves the initialized data.
+
+The C array API takes logical bits. Its packed input and metadata
+checks in the upstream test use a private helper. That helper treats
+a masked readback as an encoding failure. No public C array call
+accepts negative padding or a numeric array with explicit padding.
+Do not count a view write or an input check by a test helper as a
+passing metadata-aware constructor.
+
 ### Opaque BSON vectors
 
 The [manual](https://www.mongodb.com/docs/v8.0/reference/bson-type-comparison-order/#bindata)

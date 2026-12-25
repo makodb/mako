@@ -126,6 +126,7 @@ bool library_closed(void);
 bool crypto_option(const char *api, const bson_t *req, bson_t *out);
 bool crypto_options_closed(void);
 int driver_bson_time_main(void);
+int driver_bson_vectors_main(void);
 int driver_socket_main(bool tls);
 bool driver_uri_option(mongoc_uri_t *uri, const bson_t *req, bson_t *out);
 void subdoc(const bson_t *req, const char *name, bson_t *out);

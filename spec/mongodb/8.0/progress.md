@@ -13168,6 +13168,15 @@ canonical binaries and four controls. Compare exact subtype and
 payload, both sort directions and every distinct value. All 3,412
 offline tests and 46 raw and C command steps passed. No Mako run.
 
+**Typed libbson vector interfaces**
+(`e57da4f3c5301bcd`, 16,656 histories, 4,799 rules, 2,324 documents).
+Test 11 separate C functions including one inline packed writer.
+Compare canonical bytes, view types, rounded element values, input
+errors, unmodified destinations and ignored bits. All 3,416 offline
+tests, 94 local calls across 26 programs and 46 MongoDB vector
+storage checks passed. The C array API takes no explicit padding.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

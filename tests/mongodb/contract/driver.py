@@ -73,6 +73,7 @@ def compile_adapter(directory, offline, *, encryption=False):
         HOME / "driver.c", HOME / "driver_bulk.c", HOME / "driver_session.c", HOME / "driver_stream.c",
         HOME / "driver_bulk_handles.c", HOME / "driver_collection_bulk.c", HOME / "driver_apm.c",
         HOME / "driver_logging.c", HOME / "driver_pool.c", HOME / "driver_runtime.c", HOME / "driver_bson_time.c",
+        HOME / "driver_bson_vectors.c",
         HOME / "driver_namespace.c",
         HOME / "driver_cursor.c", HOME / "driver_catalog.c", HOME / "driver_grid.c", HOME / "driver_copy.c",
         HOME / "driver_grid_files.c", HOME / "driver_grid_partial.c", HOME / "driver_uri.c",
@@ -221,6 +222,15 @@ def invoke_library(binary, plan):
         raise ValueError("unregistered library program")
     with tempfile.TemporaryDirectory() as work:
         return _invoke_direct(Path(binary).resolve(), expected, "--library", "library adapter", cwd=work)
+
+
+def invoke_bson_vectors(binary, plan):
+    import contract
+    from contract_export import canonical, term
+    expected = next((p for p in contract.local_cases()[contract.vector_views.SUITE] if p.name == plan.name), None)
+    if expected is None or canonical(term(plan)) != canonical(term(expected)):
+        raise ValueError("unregistered libbson vector program")
+    return _invoke_direct(binary, expected, "--bson-vectors", "libbson vectors")
 
 
 def invoke_bson_time(binary, plan):

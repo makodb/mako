@@ -709,6 +709,26 @@ def case_rows(root):
                "tests": len(data["tests"]), "operations": operations}
 
 
+def vector_declarations(root):
+    """Track the typed views, array conversions and packed write used by local programs."""
+    kinds = ("int8", "float32", "packed_bit")
+    functions = {f"bson_{pattern.format(k)}" for k in kinds for pattern in (
+        "vector_{}_const_view_from_iter", "append_array_from_vector_{}", "append_vector_{}_from_array")}
+    functions.add("bson_append_vector_packed_bit_uninit")
+    path = "src/libbson/src/bson/bson-vector.h"
+    text = (root / path).read_text()
+    for name in sorted(functions | {"bson_vector_packed_bit_view_write_packed"}):
+        inline = name not in functions
+        prefix = r"static BSON_INLINE bool" if inline else r"BSON_EXPORT\(bool\)"
+        matches = list(re.finditer(r"^" + prefix + r"\s+" + name + r"\(([^)]*)\)\s*"
+                                   + ("{" if inline else ";"), text, re.M))
+        if len(matches) != 1:
+            raise ValueError(f"missing or repeated vector declaration {name}")
+        item, = matches
+        yield {"name": name, "return": "bool", "arguments": " ".join(item[1].split()), "inline": inline,
+               "path": path, "line": text.count("\n", 0, item.start()) + 1}
+
+
 def bson_time_declarations(root):
     """Verify the public signatures used by the separate local libbson programs."""
     symbols = {"bson-oid.h": {"bson_oid_is_valid", "bson_oid_init_from_string", "bson_oid_to_string",
@@ -1371,6 +1391,7 @@ def inventory(offline, write):
                    "oid_times": oid_examples(root), "derivative": derivative_examples(docs),
                    "bson_time": bson_time_declarations(root),
                    "bson_vectors": vector_cases.extract(root),
+                   "bson_vector_api": vector_declarations(root),
                    "scores": score_examples(docs), "schema": schema_rows(docs)}
         output = {key: "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in records)
                   for key, records in entries.items()}
@@ -1466,6 +1487,7 @@ def summary():
         "objectIdTimeExamples": len(rows("oid_times")),
         "bsonTimeFunctions": len(rows("bson_time")),
         "bsonVectorCases": len(rows("bson_vectors")),
+        "bsonVectorFunctions": len(rows("bson_vector_api")),
         "hourlyDerivativeExamples": len(rows("derivative")),
         "scoreExamples": len(rows("scores")),
         "auditedDriverExamples": sum(t["status"] == "checked" for t in rows("examples")),

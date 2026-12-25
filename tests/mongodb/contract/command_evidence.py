@@ -87,7 +87,9 @@ class Sites:
                     if verified:
                         confirmed["local"].add(step.request["api"])
         headers = {n for h in sources.rows("client") if h["via"] is not None for n in h["exports"]}
-        bson = {r["name"] for r in sources.rows("bson_time")}
+        time_calls = {r["name"] for r in sources.rows("bson_time")}
+        vector_calls = {r["name"] for r in sources.rows("bson_vector_api")}
+        bson = time_calls | vector_calls
         installed = headers - c_headers.DECLARATION_ONLY.keys()
         deployed = expected["deployment"] | expected["callbacks"]
         if deployed - installed or expected["local"] - installed - bson:
@@ -103,7 +105,8 @@ class Sites:
                 "callbackGetters": group(expected["callbacks"], confirmed["callbacks"]),
                 "localOnly": group((expected["local"] & installed) - deployed, confirmed["local"]),
                 "callable": group(installed, passed | confirmed["local"]),
-                "libbsonTime": group(bson, confirmed["local"]),
+                "libbsonTime": group(time_calls, confirmed["local"]),
+                "libbsonVectors": group(vector_calls, confirmed["local"]),
                 "libmongocrypt": group(expected["linked"], confirmed["linked"])}
 
     def outcomes(self):

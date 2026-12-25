@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `64f601493b4bec0a`. Regenerate with `coverage --matrix`.
+Snapshot `e57da4f3c5301bcd`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -723,7 +723,7 @@ The [failpoint suite](README.md#test-commands) defines 19 separate histories. Th
 
 ## Driver specification sources
 
-The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 12 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 2,542 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
+The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 12 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 2,538 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
 
 Explicit prose test sections appear below. The count is the number of distinct rules citing any line of that section.
 
@@ -732,7 +732,7 @@ Explicit prose test sections appear below. The count is the number of distinct r
 | [auth/tests/README.md lines 49–89](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/auth/tests/README.md#L49-L89) | 0 |
 | [auth/tests/mongodb-oidc.md lines 19–270](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/auth/tests/mongodb-oidc.md#L19-L270) | 0 |
 | [auth/tests/mongodb-oidc.md lines 291–593](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/auth/tests/mongodb-oidc.md#L291-L593) | 0 |
-| [bson-binary-vector/tests/README.md lines 58–120](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/bson-binary-vector/tests/README.md#L58-L120) | 2 |
+| [bson-binary-vector/tests/README.md lines 58–120](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/bson-binary-vector/tests/README.md#L58-L120) | 4 |
 | [bson-corpus/bson-corpus.md lines 233–369](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/bson-corpus/bson-corpus.md#L233-L369) | 0 |
 | [change-streams/tests/README.md lines 163–248](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/change-streams/tests/README.md#L163-L248) | 32 |
 | [client-backpressure/tests/README.md lines 13–188](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/client-backpressure/tests/README.md#L13-L188) | 4 |
@@ -859,11 +859,12 @@ The [conditional contracts](inventory/conditional.jsonl) cover the remaining 375
 
 ## C driver entry points
 
-Local C programs select 134 additional libmongoc entry points and 6 [libbson time functions](inventory/bson_time.jsonl) outside the deployment totals. The URI runner excludes 22 [published cases](inventory/uri_cases.jsonl). The local results carry no deployment credit.
+Local C programs select 134 additional libmongoc entry points and 17 libbson functions for [time](inventory/bson_time.jsonl) and [vectors](inventory/bson_vector_api.jsonl) outside the deployment totals. The URI runner excludes 22 [published cases](inventory/uri_cases.jsonl). The local results carry no deployment credit.
 
 | Local suite | Programs | API calls | Distinct functions |
 |---|---|---|---|
 | bson-time | 7 | 57 | 6 |
+| bson-vectors | 26 | 94 | 11 |
 | driver-runtime | 1 | 13 | 7 |
 | library | 17 | 216 | 73 |
 | log-settings | 9 | 208 | 12 |

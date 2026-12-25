@@ -700,7 +700,8 @@ def markdown(report):
              if api not in local["libbson"] and not data["publicFunctions"][api]["calls"]
              and not data["publicFunctions"][api]["callbackCalls"]}
     yield (f"Local C programs select {len(added)} additional libmongoc entry points and "
-           f"{len(local['libbson'])} [libbson time functions](inventory/bson_time.jsonl) "
+           f"{len(local['libbson'])} libbson functions for [time](inventory/bson_time.jsonl) "
+           "and [vectors](inventory/bson_vector_api.jsonl) "
            "outside the deployment totals. "
            f"The URI runner excludes {len(local['uriSkips'])} [published cases](inventory/uri_cases.jsonl). "
            "The local results carry no deployment credit.")
