@@ -12330,6 +12330,16 @@ two repeated zone cases and the short year on both paths. The
 six follow-up reads saw a second update. No steps were skipped.
 Keep the predicted errors and unchanged state. No Mako run.
 
+**Zero divisor rejection and code identity**
+(`f435baeb5754b9d4`, 16,157 histories, 4,571 rules, 2,208 documents).
+Check the failure envelope on all 152 wire and 24 C command cases
+independently of the two numerical predictions. All 176 rejections
+matched, including same-call server error identity on the C path.
+The primary code predicates still differ 64 times. All 3,236
+offline tests and 22 remainder steps passed. Arithmetic plans
+passed 855 of 1,053 and numeric checks passed 270 of 284. Every
+step ran. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

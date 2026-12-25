@@ -7042,6 +7042,18 @@ first member preserves every projected field. Require a separate
 require `GROUP` in the winning query plan and the slot plan.
 The C controls retain the default keyed lookup.
 
+Check the rejection of each literal and field zero separately from
+the error number. The [command examples](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/aggregation/expressions/expression_mod.js#L89-L92)
+name a code for three input types. The [scalar](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/exec/sbe/expressions/sbe_mod_expression_test.cpp#L220-L242)
+and [block](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/exec/sbe/expressions/sbe_block_expr_test.cpp#L4138-L4178)
+tests include decimal zero. Keep the two specific codes on every
+original case. Independently require a failed command with a
+positive code and nonempty message, without a cursor, item error
+or write concern error. The C helper must fail and return the same
+server code reported in that reply. The separate check uses a fresh
+binding for each call. A failure of the original code requirement
+still fails the step.
+
 ### Numeric reductions
 
 The [reduction rules](mongo80/reductions.py) use a single array's

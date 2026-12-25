@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `192e46320f9eab37`. Regenerate with `coverage --matrix`.
+Snapshot `f435baeb5754b9d4`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -178,6 +178,7 @@ Of 117 original questions, 117 have [recorded decisions](reviews.json) and 0 rem
 - `client.manual_width` has 2 independent public checks alongside `client.round_width`. The monitored cursor checks the two rounding interpretations on the same reply. The full event sequence and both numerical controls must pass under either interpretation.
 - `client.map_finalizer` has 1 independent public check alongside `client.map_null`. On the same simple C call check both the declared nullable finalizer and the failure implied by a strict reading of the manual. Require the original BSON null in the event.
 - `client.merge_envelope` has 1 independent public check alongside `client.merge_type`. The C driver defines a mapping for missing error codes. Compare the full server error fields on the very same C result.
+- `client.modulus_rejection` has 24 independent public checks alongside `client.arithmetic_zero`. The database helper must report the server failure with the same numeric code. This obligation has no dependency on which engine handled the projection. Its binding is private to the comparison on the single C result.
 - `client.more_admitted` has 4 independent public checks alongside `client.strict_cursor`. The corresponding C predicates require the same replies and a server error on the request after exhaustion. A secondary observation checks the int64 ID type locally. The primary observation retains exact identity against the opening result.
 - `client.numeric_spelling` has 1 independent public check alongside `client.nonfinite_text`. Compare the returned C cursor rows with the narrower documented grammar separately from the release spellings. Require the same aggregate command.
 - `client.oid_signed_seconds` has 7 independent public checks alongside `client.oid_unsigned`. Distinguish libbson's unsigned local timestamp accessor from the independently predicted server expression results on the C aggregate cursor. Both readings require the same command event sequence.
@@ -253,6 +254,7 @@ Of 117 original questions, 117 have [recorded decisions](reviews.json) and 0 rem
 - `merge.inert_accept` has 1 independent public check alongside `merge.inert`. The release test covers the combined actions explicitly, including error 51181 and an unchanged target. Retain independent action composition as a comparison only.
 - `metadata.sparse` has 2 independent public checks alongside `metadata.index_effect`. Both the manual and the IDL exclude sparse from the stable contract. The release examples establish the strict hint restriction and metadata finding, without a positive authority for strict creation. Preserve the error and unchanged-catalog obligation as failing independent checks and verify the actual transition for consistency.
 - `migration.throttle` has 1 independent public check alongside `migration.ignored`. The same-owner request carries a disabled throttle. The release migration parser explicitly ignores its concern. Check no change on a successful acknowledgment and retain the manual rejection predicate separately.
+- `modulus.rejection` has 152 independent public checks alongside `modulus.zero`. The published zero divisor examples assert both rejection and specific codes. The JavaScript commands use int, long and double. Decimal coverage comes from slot-based scalar and block tests. Check a failed command independently of transferring that code pair to the other shapes.
 - `numeric.precision` has 10 independent public checks alongside `numeric.endpoints`. The upper endpoint is a success case. The release rejects 101 and -21. Apply the inclusive interval to both operators, test both endpoints, and score the manual exclusive bounds separately.
 - `object.missing_input` has 3 independent public checks alongside `object.absent_input`. The release asserts omission for nested absent inputs and preserves explicit null. Keep the manual null prediction for both nested and direct absence.
 - `object.read_type` has 2 independent public checks alongside `object.scalar_input`. The scalar example omits the key for true. Exercise that example and its integer and string generalization while scoring the stated error separately. Preserve mutation errors.

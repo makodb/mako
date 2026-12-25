@@ -7,6 +7,7 @@ from .array_cases import project
 from .client import Client
 from .decimal128 import parse
 from .numeric_order_cases import DOUBLE_NAN, documents
+from .operator_trials import failure
 from .terms import Binary, BsonLimit, Decimal128, DecimalResult, Long, fail
 
 
@@ -93,6 +94,14 @@ def results(rows):
             yield row
 
 
+def zero_rejections(plan):
+    """Keep exact codes and score the failed-command requirement separately."""
+    for i, step in enumerate(plan.steps):
+        if "modulus.zero" in step.rules:
+            plan = published(plan, "modulus.rejection", failure(None), i)
+    return plan
+
+
 def histories():
     for name, rows, pipeline, rule in cases():
         h = run("place_" + name, rows, [pipeline])
@@ -115,10 +124,10 @@ def histories():
             *(attempt(1, p) for p in (-21.0, 101.0, parse("-21"), parse("101")))])
     for label, x in (("positive", Long(2**63 - 2)), ("negative", Long(-(2**63)))):
         yield run("place_overflow_" + label, documents([x]), [project(result={"$round": ["$v", -1]})])
-    yield run("modulus_zero", documents([10]), [project(result={"$mod": ["$v", zero]})
-                                              for zero in (0, Long(0), 0.0, -0.0, parse("-0.00"))])
-    yield run("modulus_decimal_zero", documents([parse("10.0")]),
-              [project(result={"$mod": ["$v", zero]}) for zero in (parse("0"), parse("-0.00"), 0)])
+    for label, dividend, divisors in (("zero", 10, (0, Long(0), 0.0, -0.0, parse("-0.00"))),
+                                      ("decimal_zero", parse("10.0"), (parse("0"), parse("-0.00"), 0))):
+        projections = [project(result={"$mod": ["$v", zero]}) for zero in divisors]
+        yield zero_rejections(run("modulus_" + label, documents([dividend]), projections))
     yield run("directed_invalid", documents(["text"]), [project(result={op: "$v"})
                                                        for op in ("$abs", "$ceil", "$floor")])
 

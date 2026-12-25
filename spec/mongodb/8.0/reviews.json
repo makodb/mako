@@ -316,6 +316,22 @@
       ],
       "reason": "The C command makes the same distinction between a successful UTC result and failure with server code 40485. Preserve the required monitored event on both readings."
     },
+    "modulus.rejection": {
+      "kind": "release",
+      "related": [
+        "modulus.zero",
+        "modulus.edge"
+      ],
+      "reason": "The published zero divisor examples assert both rejection and specific codes. The JavaScript commands use int, long and double. Decimal coverage comes from slot-based scalar and block tests. Check a failed command independently of transferring that code pair to the other shapes."
+    },
+    "client.modulus_rejection": {
+      "kind": "driver",
+      "related": [
+        "client.arithmetic_zero",
+        "modulus.rejection"
+      ],
+      "reason": "The database helper must report the server failure with the same numeric code. This obligation has no dependency on which engine handled the projection. Its binding is private to the comparison on the single C result."
+    },
     "arithmetic.keyed": {
       "kind": "release",
       "related": [

@@ -1099,7 +1099,8 @@ def independent_review(step):
     # check_public_result supplies an empty environment and discards it.
     same_reply = {"client.positive_skip": "client.constraint_zero", "client.map_finalizer": "client.map_null",
                   "client.required_bounds": "client.schema_limits", "client.payload_equality": "client.schema_types",
-                  "client.payload_unindexed": "client.schema_types"}
+                  "client.payload_unindexed": "client.schema_types",
+                  "client.modulus_rejection": "client.arithmetic_zero"}
     return (type(step) is ComparedCall and same_reply.get(step.review.rule) in step.rules
             and terms == [Bind("constraintCode", Kind.POSITIVE), Ref("constraintCode")])
 

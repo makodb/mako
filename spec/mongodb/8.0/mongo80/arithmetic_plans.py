@@ -4,8 +4,9 @@ from dataclasses import replace
 
 from . import operator_trials, stable_client
 from .aggregate_cases import run
-from .client import Call, ClientHistory
+from .client import Call, ClientHistory, ComparedCall
 from .decimal128 import parse
+from .place_cases import zero_rejections
 from .terms import Contains, Elements, Kind, Long, OneOf, SourceReview, Step, ok, require, same_pattern
 from .window_cases import ENGINES
 
@@ -115,7 +116,7 @@ def controlled(family, engine, shape="key"):
     set_mode = Step((*WIRE, "arithmetic.mode"), {"setParameter": 1, MODE: engine, "$db": "admin"}, ok())
     confirm = Step((*WIRE, "arithmetic.mode"), {"getParameter": 1, MODE: 1, "$db": "admin"}, ok(**{MODE: engine}))
     pairs = [s for query in plan.steps[1:-1] for s in (explain(query, engine, shape), query)]
-    return replace(plan, steps=(plan.steps[0], set_mode, confirm, *pairs, plan.steps[-1]))
+    return zero_rejections(replace(plan, steps=(plan.steps[0], set_mode, confirm, *pairs, plan.steps[-1])))
 
 
 def monitored(family):
@@ -133,7 +134,11 @@ def monitored(family):
             require(type(step.expect) is not OneOf, "one positive projection")
             expect = Contains({"events": [started], "success": True, "reply": step.expect}, ("error",))
         rules = ("client.monitor", "client.arithmetic_" + family)
-        calls.append(Call(rules, step.command, req, expect))
+        call = Call(rules, step.command, req, expect)
+        if "modulus.zero" in step.rules:
+            rejected = operator_trials.server_failure(operator_trials.failure(None), started)
+            call = ComparedCall.alongside(call, "client.modulus_rejection", rejected)
+        calls.append(call)
     return ClientHistory("driver-" + plan.name.removeprefix("aggregate-"), tuple(calls))
 
 

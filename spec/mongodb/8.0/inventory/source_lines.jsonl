@@ -2011,6 +2011,7 @@
 {"source": "release/src/mongo/db/exec/exclusion_projection_executor_test.cpp", "lines": 682}
 {"source": "release/src/mongo/db/exec/find_projection_executor_test.cpp", "lines": 310}
 {"source": "release/src/mongo/db/exec/inclusion_projection_executor_test.cpp", "lines": 1335}
+{"source": "release/src/mongo/db/exec/sbe/expressions/sbe_block_expr_test.cpp", "lines": 4701}
 {"source": "release/src/mongo/db/exec/sbe/expressions/sbe_mod_expression_test.cpp", "lines": 244}
 {"source": "release/src/mongo/db/exec/sbe/expressions/sbe_removable_avg_test.cpp", "lines": 372}
 {"source": "release/src/mongo/db/exec/sbe/expressions/sbe_removable_stddev_test.cpp", "lines": 301}
