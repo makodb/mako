@@ -732,9 +732,10 @@ def vector_declarations(root):
 def bson_time_declarations(root):
     """Verify the public signatures used by the separate local libbson programs."""
     symbols = {"bson-oid.h": {"bson_oid_is_valid", "bson_oid_init_from_string", "bson_oid_to_string",
-                              "bson_oid_get_time_t"},
+                              "bson_oid_get_time_t", "bson_oid_init"},
+               "bson-context.h": {"bson_context_new", "bson_context_get_default", "bson_context_destroy"},
                "bson.h": {"bson_append_date_time"}, "bson-iter.h": {"bson_iter_date_time"}}
-    declaration = re.compile(r"^BSON_EXPORT\((\w+)\)\s+(bson_\w+)\(([^;]+?)\);", re.M)
+    declaration = re.compile(r"^BSON_EXPORT\((\w+(?: \*)?)\)\s+(bson_\w+)\(([^;]+?)\);", re.M)
     for filename, required in symbols.items():
         path = "src/libbson/src/bson/" + filename
         text = (root / path).read_text()

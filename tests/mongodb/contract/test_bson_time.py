@@ -17,12 +17,13 @@ class BsonTimeTests(unittest.TestCase):
         declarations = {r["name"]: r for r in sources.rows("bson_time")}
         called = {s.request["api"] for p in self.cases for s in p.steps}
         self.assertEqual(set(declarations), called)
-        self.assertEqual(len(called), 6)
+        self.assertEqual(len(called), 10)
+        self.assertEqual(declarations["bson_context_new"]["return"], "bson_context_t *")
         self.assertEqual(declarations["bson_oid_get_time_t"]["return"], "time_t")
         self.assertEqual(declarations["bson_iter_date_time"]["return"], "int64_t")
         self.assertTrue(all(s.command is None and s.expect.fields["events"] == []
                             for p in self.cases for s in p.steps))
-        self.assertEqual(sum(len(p.steps) for p in self.cases), 57)
+        self.assertEqual(sum(len(p.steps) for p in self.cases), 70)
 
     def test_release_bytes_in_the_c_timestamp_accessor(self):
         _, parse, render, time = self.cases[4].steps

@@ -8412,6 +8412,44 @@ same boundary instants as BSON dates and logical timestamps in separate
 aggregation controls. Keep the unsigned requirement on ObjectId input
 and on the monitored C cursor.
 
+#### Generated ObjectIds in libbson
+
+The [driver test plan](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/bson-objectid/objectid.md#L77-L87)
+also covers rollover and creation of a child process. Use only the
+[public constructor](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libbson/doc/bson_oid_init.rst)
+in a fresh, single-threaded program. Split each retained identifier
+into four bytes of unsigned epoch seconds, five process bytes and
+three unsigned counter bytes. Decode both numbers in big-endian order.
+Require the sampled times to lie between the two wall-clock readings
+that bound the operation.
+
+* Begin at an unknown counter `c` and generate exactly 2²⁴ more values.
+  Count every unit advance modulo 2²⁴, change of process bytes and
+  backward counter step. Require 2²⁴ advances, no process changes and
+  one backward step at position `2²⁴ − c`. Check the first and last
+  counters and both identifiers around the wrap. This tests the
+  [rollover case](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libbson/tests/test-oid.c#L316-L332)
+  without accessing the context's private state.
+* Generate one identifier before a fork. The child generates two
+  and sends them through a pipe. After the child exits successfully,
+  the parent generates another. The two branches advance independently
+  from the inherited counter. The process bytes stay fixed within
+  each branch and change across branches. Check both forms of the
+  default context and an explicit context with PID caching disabled.
+* Also test [an explicitly cached context](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libbson/tests/test-oid.c#L420-L451).
+  The general driver rule requires the child to have distinct process
+  bytes. The C test expects it to retain the original bytes in this
+  mode. The [header](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libbson/src/bson/bson-context.h#L31-L58)
+  recommends disabling PID caching for an unexpected fork. Check
+  both predictions on the disputed sample and run the C projection
+  independently. Only owned contexts need destruction. Verify
+  disposal in the parent even when only the C projection matches.
+
+The cycle is one generated observation in the program index. Its
+counts cover the entire period, with just four identifiers retained
+for separate checks. These local tests establish neither randomness
+of the starting value nor uniqueness across arbitrary processes.
+
 #### ObjectId seconds in server expressions
 
 The [8.0.38 deserialization test](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/bson/oid_test.cpp#L115-L138)

@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `28e80082377d69c5`. Regenerate with `coverage --matrix`.
+Snapshot `e657ad3e016cde45`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -734,7 +734,7 @@ The [failpoint suite](README.md#test-commands) defines 19 separate histories. Th
 
 ## Driver specification sources
 
-The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 32 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 1,815 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
+The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 32 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 1,811 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
 
 Explicit prose test sections appear below. The count is the number of distinct rules citing any line of that section.
 
@@ -919,13 +919,13 @@ The [conditional contracts](inventory/conditional.jsonl) cover the remaining 375
 
 ## C driver entry points
 
-Local C programs select 133 additional libmongoc entry points and 37 libbson functions for [time](inventory/bson_time.jsonl), [vectors](inventory/bson_vector_api.jsonl), [BSON prose](inventory/bson_prose_api.jsonl) and the [corpus](inventory/bson_corpus_api.jsonl) outside the deployment totals. The URI runner excludes 22 [published cases](inventory/uri_cases.jsonl). The local results carry no deployment credit.
+Local C programs select 133 additional libmongoc entry points and 41 libbson functions for [time](inventory/bson_time.jsonl), [vectors](inventory/bson_vector_api.jsonl), [BSON prose](inventory/bson_prose_api.jsonl) and the [corpus](inventory/bson_corpus_api.jsonl) outside the deployment totals. The URI runner excludes 22 [published cases](inventory/uri_cases.jsonl). The local results carry no deployment credit.
 
 | Local suite | Programs | API calls | Distinct functions |
 |---|---|---|---|
 | bson-corpus | 2148 | 2148 | 5 |
 | bson-prose | 75 | 117 | 17 |
-| bson-time | 7 | 57 | 6 |
+| bson-time | 13 | 70 | 10 |
 | bson-vectors | 26 | 94 | 11 |
 | dns-order | 4 | 4 | 1 |
 | dns-poll | 17 | 58 | 3 |

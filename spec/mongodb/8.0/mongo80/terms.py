@@ -970,6 +970,51 @@ class SessionRows:
 
 
 @dataclass(frozen=True)
+class GeneratedIds:
+    """A 24-bit counter cycle or two branches of a fork in a fresh C program."""
+    mode: str
+
+    def __post_init__(self):
+        require(self.mode in ("cycle", "fork", "cached"), "known ObjectId observation")
+
+    def verify(self, sample, path):
+        cycle = self.mode == "cycle"
+        fields = ("first", "preWrap", "postWrap", "last") if cycle else ("before", "child", "childNext", "parent")
+        expected = {"start", "end", *fields}
+        if cycle:
+            expected.update(("advances", "processChanges", "wraps", "wrapAt"))
+        if type(sample) is not dict or set(sample) != expected:
+            raise Violation(f"{path} incomplete ObjectId sample")
+        start, end = sample["start"], sample["end"]
+        if type(start) is not Long or type(end) is not Long or not 0 <= start <= end < 2**32:
+            raise Violation(f"{path} invalid bounds on generation time")
+        counters, tokens = [], []
+        for key in fields:
+            oid = sample[key]
+            if type(oid) is not ObjectId or type(oid.data) is not bytes or len(oid.data) != 12:
+                raise Violation(f"{path}.{key} expected an ObjectId")
+            if not start <= int.from_bytes(oid.data[:4], "big") <= end:
+                raise Violation(f"{path}.{key} time outside generation window")
+            tokens.append(oid.data[4:9])
+            counters.append(int.from_bytes(oid.data[9:], "big"))
+        first = counters[0]
+        modulus = 1 << 24
+        if cycle:
+            totals = {k: sample[k] for k in ("advances", "processChanges", "wraps", "wrapAt")}
+            if not same_pattern(totals, {"advances": modulus, "processChanges": 0,
+                                         "wraps": 1, "wrapAt": modulus - first}):
+                raise Violation(f"{path} expected one complete counter cycle")
+            if counters != [first, modulus - 1, 0, first] or len(set(tokens)) != 1:
+                raise Violation(f"{path} inconsistent rollover samples")
+        else:
+            if counters != [first, (first + 1) % modulus, (first + 2) % modulus, (first + 1) % modulus]:
+                raise Violation(f"{path} inconsistent counters across fork")
+            if (tokens[0] != tokens[3] or tokens[1] != tokens[2]
+                    or (tokens[0] == tokens[1]) != (self.mode == "cached")):
+                raise Violation(f"{path} unexpected process bytes across fork")
+
+
+@dataclass(frozen=True)
 class PreferredPartition:
     """Positive nominal cuts in thousandths with an exact ordered identifier list per interval."""
     cuts: tuple[int, ...]
@@ -2009,6 +2054,8 @@ def _match(pattern, value, env, path):
         if len(set(keys)) != len(keys) or set(keys) != set(by_id):
             raise Violation(f"{path} wrong key selection")
         return _match(pattern.statements, [by_id[key] for key in keys], env, path)
+    elif type(pattern) is GeneratedIds:
+        return pattern.verify(value, path)
     elif type(pattern) is PreferredPartition:
         return pattern.verify(value, path)
     elif type(pattern) is Bag and type(value) is list:

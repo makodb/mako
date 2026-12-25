@@ -1160,8 +1160,9 @@ name, digest and call count.
 Use `driver-model --offline --suite bson-time` to check the four published
 ObjectId timestamps, valid and invalid hex lengths and signed date
 milliseconds with the actual libbson library. A fifth ObjectId
-comes from the MongoDB release deserialization test. The seven
-programs run locally and require no database. For the [server
+comes from the MongoDB release deserialization test. The same
+selection checks a [full counter cycle and fork behavior](interface.md#generated-objectids-in-libbson).
+The 13 programs run locally and require no database. For the [server
 interpretations](interface.md#objectid-seconds-in-server-expressions)
 use `--suite objectid-seconds`, `--suite calendar`, `--suite date-forms`
 and `--suite date-math`.

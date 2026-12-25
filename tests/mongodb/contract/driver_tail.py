@@ -6,7 +6,7 @@ from functools import cache
 import contract
 from contract_export import canonical, term
 from mongo80 import client_metadata, grid_partial, grid_streams, socket_calls, uri_parser, uri_release
-from mongo80.terms import Contains, Violation, check
+from mongo80.terms import Contains, Violation, check, same_pattern
 
 
 @dataclass(frozen=True)
@@ -19,7 +19,6 @@ class Condition:
 
 def description_difference(original, release):
     """An owned snapshot, identical calls and one differing response predicate."""
-    from mongo80.terms import same_pattern
     if not (original.name.startswith(("driver-library-discovery-", "driver-library-availability-"))
             and release.name == original.name + "_261"
             and same_pattern(replace(original, name=release.name, steps=release.steps), release)):
@@ -52,6 +51,18 @@ def conditions():
     # Each accepted public fixture requires a handle. When the release
     # rejects it, the adapter has no object on which to run the getters.
     local = contract.local_cases()
+    # Identical calls, with only the post-fork process bytes disputed.
+    # Context destruction in the parent requires no generated identifier.
+    ids = {p.name: p for p in local[contract.bson_time.SUITE]}
+    base, release = ids["bson-objectid-cached"], ids["bson-objectid-cached_261"]
+    original, alternate = base.steps[1], release.steps[1]
+    if (len(base.steps) != 3 or base.steps[2].request != {"api": "bson_context_destroy"}
+            or not same_pattern(replace(base, name=release.name,
+                                        steps=(base.steps[0], alternate, base.steps[2])), release)
+            or not same_pattern(replace(original, rules=alternate.rules, expect=alternate.expect), alternate)
+            or same_pattern(original.expect, alternate.expect)):
+        raise ValueError("ObjectId continuation requires the same fork and disposal")
+    register(base, 2, release.name, alternate.expect)
     descriptions = {p.name: p for p in local[contract.library.SUITE]}
     for name, release in descriptions.items():
         if name.startswith(("driver-library-discovery-", "driver-library-availability-")) and name.endswith("_261"):

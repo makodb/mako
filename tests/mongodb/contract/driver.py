@@ -322,6 +322,9 @@ def invoke_bson_time(binary, plan):
     expected = next((p for p in contract.local_cases()[contract.bson_time.SUITE] if p.name == plan.name), None)
     if expected is None or canonical(term(plan)) != canonical(term(expected)):
         raise ValueError("unregistered libbson time program")
+    # One complete 24-bit counter cycle requires 16,777,217 public calls.
+    if expected.name == "bson-objectid-cycle":
+        return _invoke_direct(binary, expected, "--bson-time", "libbson time", timeout=60)
     return _invoke_direct(binary, expected, "--bson-time", "libbson time")
 
 
@@ -426,11 +429,11 @@ def invoke_tls(binary, plan):
         return _invoke_direct(Path(binary).resolve(), registered, "--tls-pair", "TLS stream adapter", cwd=root)
 
 
-def _invoke_direct(binary, plan, mode, label, *, cwd=None, env=None):
+def _invoke_direct(binary, plan, mode, label, *, cwd=None, env=None, timeout=10):
     try:
         result = subprocess.run([binary, mode], env=adapter_env(binary) if env is None else env,
                                 input=b"".join(inputs(plan)),
-                                capture_output=True, timeout=10, **({"cwd": cwd} if cwd else {}))
+                                capture_output=True, timeout=timeout, **({"cwd": cwd} if cwd else {}))
     except subprocess.TimeoutExpired as error:
         raise ValueError(f"{label} did not finish") from error
     if result.returncode:

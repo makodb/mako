@@ -13819,6 +13819,17 @@ of 1,000. The separate 40-addition period passed on both transports.
 The exact Renard selection reproduced 24 differences in 1,014 steps
 and the scale controls four in 240. Three reports replayed. No Mako run.
 
+**ObjectId generation, rollover and fork**
+(`e657ad3e016cde45`, 21,169 histories, 5,140 rules, 2,754 documents).
+Both manifests agreed. After deriving the time API count from the
+expanded inventory all 3,697 tests passed. [Thirteen local programs](interface.md#generated-objectids-in-libbson)
+checked 70 calls or grouped observations. The full counter period
+passed. Only the public child-process prediction with an explicitly
+cached PID differed. The C projection matched and parent cleanup passed.
+The server ObjectId and calendar selections reproduced 12 of 36 and
+5 of 84 differences, respectively. All 17 separate signed readings
+matched. Three reports replayed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
