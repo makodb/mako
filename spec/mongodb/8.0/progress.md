@@ -12838,6 +12838,16 @@ the removed storage engine prerequisite. All 3,345 offline tests
 passed. Five focused suites passed 283 of 285 steps. Both differences
 matched the independent source predictions. No Mako run.
 
+**C driver storage engine error handling**
+(`2da52b4821712e76`, 16,511 histories, 4,732 rules, 2,210 documents).
+Check code, prefix, case sensitivity and message offset with five
+private inputs. Compare the server error and reply, transaction number
+and explicit session on the wire. All 3,347 offline tests passed.
+The private C selections passed 680 of 734 programs including all nine
+write-error cases. The live checks passed 180 of 182 steps with both
+independent comparisons satisfied. The removed engine remains unavailable
+in 8.0. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

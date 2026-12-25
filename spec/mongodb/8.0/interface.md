@@ -4540,7 +4540,14 @@ Do not infer a connection checkout failure from a C command retry.
 
 The [8.0 manual](https://www.mongodb.com/docs/v8.0/reference/configuration-options/#removed-mmapv1-options)
 records removal of MMAPv1. The C [storage engine test](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/test-mongoc-retryable-writes.c#L483-L531)
-uses a private peer. No 8.0 run can satisfy the legacy engine prerequisite.
+uses a private peer. The `write-errors` private suite sends the
+same lowercase command with an explicit session. Code 20 and a
+case-sensitive `Transaction numbers` prefix require the published
+retryWrites advice in both the error and reply. Check the exact prefix
+and a longer message. Preserve the original text with code 13, an
+interior match or a lowercase initial. Bind the wire and callback
+session to the handle and check endSessions. No 8.0 run can satisfy
+the legacy engine prerequisite.
 For write 3, retain the published fail point without an error message
 and separately exercise the C example with a message. Keep the write 5
 socket closure distinct from the C test using a labeled reply.
@@ -4557,6 +4564,7 @@ for suite in retry-pool retry-cmap retry-routers retry-members retry-sequences
 do
   scripts/mongodb_container.sh bash scripts/test_mongodb.sh run mongodb --offline --suite "$suite"
 done
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh driver-model --offline --suite write-errors
 ```
 
 ## Retryable writes

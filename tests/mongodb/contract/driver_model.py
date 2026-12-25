@@ -22,7 +22,7 @@ from mongo80 import bulk_failures, bulk_handles, client_batches, client_commit, 
 from mongo80 import api_peer, client_metadata, monitored_concern, private_events, silent_hints, write_responses
 from mongo80 import client_errors, grid_partial, grid_removal, grid_streams, heartbeat_outage, private_logs, selection_outage
 from mongo80 import grid_rejection
-from mongo80 import implicit_reads, runner_cases
+from mongo80 import implicit_reads, retry_errors, runner_cases
 from mongo80.terms import Contains, Violation, check
 import run as deployments
 import targets
@@ -233,6 +233,8 @@ class Peer(socketserver.BaseRequestHandler):
                     checking_request = True
                     if peer.implicit_read:
                         verify_command(message, event, limits, peer.bindings, ("find", "endSessions"))
+                    elif peer.storage_error:
+                        verify_command(message, event, limits, peer.bindings, ("findandmodify", "endSessions"))
                     elif peer.session_script:
                         verify_transaction(message, event, limits, peer.bindings)
                     elif peer.visibility:
@@ -365,7 +367,8 @@ def exercise(binary, case, plan, replies):
         peer.transaction = isinstance(case, client_commit.Case)
         peer.concern = isinstance(case, monitored_concern.Case)
         peer.implicit_read = isinstance(case, implicit_reads.Case)
-        peer.session_script = peer.transaction or peer.concern or peer.implicit_read
+        peer.storage_error = isinstance(case, retry_errors.Case)
+        peer.session_script = peer.transaction or peer.concern or peer.implicit_read or peer.storage_error
         peer.versioned = isinstance(case, api_peer.Case)
         peer.metadata = isinstance(case, client_metadata.Case)
         peer.logs = isinstance(case, private_logs.Case)
@@ -422,6 +425,10 @@ def exercise(binary, case, plan, replies):
             or peer.received + peer.pushed != len(events) + int(peer.session_script)):
         raise Violation("incomplete driver conversation")
     bindings = check_calls(plan, observations)
+    if peer.storage_error:
+        if len(bindings) != 1 or bindings != peer.bindings:
+            raise Violation("session differs between the storage error command and the application handle")
+        return {"requests": peer.received, "attempts": len(events)}
     if peer.concern or peer.implicit_read:
         if peer.bindings != {"logical": bindings["logical"]}:
             raise Violation("retry session differs from the command callback")

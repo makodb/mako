@@ -68,7 +68,7 @@ from mongo80 import heartbeat_modes, heartbeat_outage, ordinary_connection, sele
 from mongo80 import monitor_recovery, pool_events, pool_faults, primary_change, runner_callbacks, runner_cases, runner_retries
 from mongo80 import pool_settings, socket_timeouts, topology_snapshots
 from mongo80 import runner_crud, runner_sensitive, runner_sessions, runner_transactions, runner_watches
-from mongo80 import implicit_reads
+from mongo80 import implicit_reads, retry_errors
 from mongo80 import commit_programs, transaction_catalog, transaction_faults, transaction_writes
 from mongo80 import legacy_hello
 from mongo80 import bson_time, client_compression, driver_runtime, library, socket_calls, tls_streams
@@ -2309,7 +2309,7 @@ DRIVER_SUITES = {"insert_many": (client_batches, {"insert"}), "exhaust": (client
                  "implicit-reads": (implicit_reads, {"find", "endSessions"}),
                  "count": (estimated, {"count"}),
                  "bulk-errors": (bulk_failures, {"bulkWrite"}),
-                 "write-errors": (write_responses, {"insert", "delete", "update"}),
+                 "write-errors": (retry_errors, {"insert", "delete", "update", "findAndModify", "endSessions"}),
                  "error-api": (client_errors, {"insert"}),
                  "grid-removal": (grid_removal, {"listIndexes", "createIndexes", "find", "delete"}),
                  "grid-status": (grid_streams, {"listIndexes", "createIndexes", "find"}),

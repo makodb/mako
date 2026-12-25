@@ -7,6 +7,10 @@ WRITES = "writes"
 PROSE = {kind: f"drivers/retryable-{kind}/tests/README.md" for kind in (READS, WRITES)}
 TEST = {kind: f"src/libmongoc/tests/test-mongoc-retryable-{kind}.c" for kind in PROSE}
 ENGINE = (WRITES, "1")
+REMOVAL = "manual/reference/configuration-options.txt"
+LEGACY = {"prerequisite": REMOVAL + "#L4160-L4166", "suite": "write-errors",
+          "cases": {"retry_storage_" + suffix: "client.retry_storage" + ("" if i < 2 else "_control")
+                    for i, suffix in enumerate(("engine", "prefix", "code", "offset", "case"))}}
 PARENTS = {READS: {"2", "3"}, WRITES: {"6"}}
 
 FUNCTIONS = {
@@ -122,6 +126,8 @@ def registrations(source, kind):
 
 
 def extract(docs, root):
+    if "removed the deprecated MMAPv1 storage engine" not in " ".join(docs[REMOVAL].splitlines()[4159:4166]):
+        raise ValueError("review the storage engine prerequisite")
     rows = []
     for kind in PROSE:
         tests = registrations((root / TEST[kind]).read_text(), kind)
@@ -129,11 +135,14 @@ def extract(docs, root):
             key = kind, n
             rows.append({"kind": kind, "number": n, "section": section,
                          "requiresMMAPv1": key == ENGINE, "links": links()[key],
+                         **({"private": LEGACY} if key == ENGINE else {}),
                          "cTests": [tests[f] for f in FUNCTIONS.get(key, ())]})
     return rows
 
 
 def validate(rows, suites, rules):
+    from mongo80 import retry_errors
+
     expected = links()
     if [(r["kind"], r["number"]) for r in rows] != list(expected):
         raise ValueError("incomplete retryable prose inventory")
@@ -153,6 +162,20 @@ def validate(rows, suites, rules):
         if not section:
             raise ValueError(f"invalid retryable {kind} section {n}")
         first, last = map(int, section.groups())
+        if key == ENGINE:
+            private = row.get("private")
+            actual = {case.name: case.rules[0] for case in retry_errors.STORAGE}
+            if (private != LEGACY or actual != LEGACY["cases"] or len(actual) != len(retry_errors.STORAGE)
+                    or not set(retry_errors.STORAGE).issubset(retry_errors.CASES)):
+                raise ValueError("missing private storage error program")
+            for rule in set(actual.values()):
+                entry = rules[rule]
+                if (entry.get("witness") != "driver-model" or private["prerequisite"] not in entry["evidence"]
+                        or not any(first <= int(m[1]) <= int(m[2]) <= last for ref in entry["evidence"]
+                                   if (m := re.fullmatch(pattern, ref)))):
+                    raise ValueError("missing private storage error citation")
+        elif "private" in row:
+            raise ValueError("unexpected private retry error program")
         for link in row["links"]:
             suite, name, rule = link["suite"], link["history"], link["rule"]
             p = plans[suite].get(name)

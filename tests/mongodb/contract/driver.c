@@ -464,7 +464,8 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
     if (invoke_session(client, session, settings, req, output)) {
         return;
     }
-    if (!strcmp(api, "mongoc_client_command_with_opts")) {
+    bool session_write = !strcmp(api, "mongoc_client_write_command_with_opts") && bson_has_field(req, "useSession");
+    if (!strcmp(api, "mongoc_client_command_with_opts") || session_write) {
         bson_t cmd, reply;
         bson_t options = BSON_INITIALIZER;
         bson_error_t error = {0};
@@ -473,8 +474,9 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
             (!*session || !mongoc_client_session_append(*session, &options, &error))) {
             exit(2);
         }
-        bool ok = mongoc_client_command_with_opts(client, text(req, "database"), &cmd, NULL,
-                                                   &options, &reply, &error);
+        bool ok = session_write
+            ? mongoc_client_write_command_with_opts(client, text(req, "database"), &cmd, &options, &reply, &error)
+            : mongoc_client_command_with_opts(client, text(req, "database"), &cmd, NULL, &options, &reply, &error);
         BSON_APPEND_BOOL(output, "success", ok);
         BSON_APPEND_DOCUMENT(output, "reply", &reply);
         if (!ok) {
