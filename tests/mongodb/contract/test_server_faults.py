@@ -12,7 +12,7 @@ import obligations
 import run
 import sources
 from mongo80 import concern_errors, fail_points, server_commit, server_crud, server_faults as model, server_writes
-from mongo80 import bulk_faults, insert_details, maintenance, server_log_controls
+from mongo80 import bulk_faults, insert_details, maintenance, server_log_controls, stream_recovery
 from mongo80.terms import Long, Violation, check
 
 
@@ -21,7 +21,8 @@ class ServerFaultTests(unittest.TestCase):
     def setUpClass(cls):
         all_plans = contract.compile_plans(model.SUITE)[1:]
         cls.plans = [p for p in all_plans if p.suite not in
-                     (maintenance.CONTROL_SUITE, bulk_faults.SUITE, insert_details.SUITE)]
+                     (maintenance.CONTROL_SUITE, bulk_faults.SUITE, insert_details.SUITE, stream_recovery.SUITE)]
+        cls.watch = [p for p in all_plans if p.suite == stream_recovery.SUITE]
         cls.prose = [p for p in all_plans if p.suite == bulk_faults.SUITE]
         cls.compaction = [p for p in all_plans if p.suite == maintenance.CONTROL_SUITE]
         cls.rows = [r for r in sources.rows("unified") if "serverFault" in r and native_links.family(r) is model]
@@ -31,6 +32,9 @@ class ServerFaultTests(unittest.TestCase):
         self.assertEqual(self.prose, list(bulk_faults.histories()))
         self.assertEqual(self.prose, contract.compile_plans("bulk-faults"))
         self.assertEqual([insert_details.native()], contract.compile_plans("insert-faults"))
+        self.assertEqual(self.watch, list(stream_recovery.histories()))
+        self.assertEqual(self.watch, contract.compile_plans("stream-recovery"))
+        self.assertTrue({p.name for p in self.watch}.isdisjoint(p.name for p in contract.compile_plans("all")))
         self.assertTrue({p.name for p in self.prose}.isdisjoint(p.name for p in contract.compile_plans("all")))
         self.assertTrue({p.name for p in self.compaction}.isdisjoint(p.name for p in contract.compile_plans("all")))
         self.assertEqual(len(self.plans), 272)

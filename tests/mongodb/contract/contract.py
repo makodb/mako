@@ -208,7 +208,7 @@ from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_
 from mongo80 import bulk as bulk_model, bulk_client, bulk_failures, bulk_handles, collection_bulk
 from mongo80 import bulk_counts, bulk_duplicates, bulk_faults, bulk_oversize, bulk_pages, bulk_sizes
 from mongo80 import bulk_namespace, bulk_payload, bulk_silent
-from mongo80 import generated_ids, insert_details
+from mongo80 import generated_ids, insert_details, stream_recovery
 from mongo80 import name_calls, name_validation, namespace_errors
 from mongo80 import bulk_split_errors, bulk_upserts
 from mongo80 import collated_projections, collated_sets, collation_cases, merge_cases, output, output_client
@@ -2467,6 +2467,7 @@ def native_programs(rules, rows, model=server_faults):
         result.extend(maintenance.controlled())
         result.extend(bulk_faults.histories())
         result.append(insert_details.native())
+        result.extend(stream_recovery.histories())
     active = set()
     for program in result:
         for step in program.steps:
@@ -3952,6 +3953,7 @@ def _suites():
             "crud-prose": [rs[0], *prose],
             "crud-prose-faults": prose_faults,
             "bulk-faults": [p for p in native if getattr(p, "suite", None) == bulk_faults.SUITE],
+            "stream-recovery": [p for p in native if getattr(p, "suite", None) == stream_recovery.SUITE],
             "bulk-handles": handle_calls,
             "generated-ids": generated_calls,
             "insert-validation": insert_validation,

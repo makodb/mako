@@ -12694,6 +12694,15 @@ batch settings, then verify the queued change. All 3,314
 offline tests, 144 position, 1,876 stream and 46 cursor reply
 steps passed. No Mako run.
 
+**Faults while opening and resuming change streams**
+(`8a9e2a32463f53af`, 16,471 histories, 4,682 rules, 2,209 documents).
+Pair every attempt with its callback, suppress a failed cursor
+cleanup and stop at the first rejected aggregate with retries
+disabled. Check the public error document and command counts.
+Keep prose controls separate from the 272 linked programs. Add
+the private setup to focused replica selections. All 3,317 offline
+tests, 56 recovery and four insert fault steps passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
