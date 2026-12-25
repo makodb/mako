@@ -3589,8 +3589,59 @@ Require code 13 for the remaining probes and a regular insert.
 Verify that the denial preserves the reported action and resource.
 After logout repeat a formerly permitted operation and require code 13.
 
-Complex subject escaping, certificate revocation, renewal during a
-session and membership authentication remain open.
+Complex subject escaping, client certificate revocation, renewal
+during a session and membership authentication remain open.
+
+### OCSP for the TLS server certificate
+
+The [test table](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/ocsp-support/tests/README.md#integration-tests-permutations-to-be-tested)
+defines seven conditions for the server's certificate. The
+[model](mongo80/ocsp_prose.py) has three client settings per condition.
+It requires one ping on success and no application command on rejection.
+For default TLS, a rejection must be a server selection failure with
+the corresponding libmongoc diagnostic. An unrelated connection error
+cannot satisfy a revocation or missing-staple check.
+
+| Leaf and status service | Staple observed before the C call | Status served during the C call | Default result |
+|---|---|---|---|
+| Required, good | good | No | Success |
+| Required, revoked | revoked | No | Revoked |
+| Ordinary, good | absent | Yes | Success |
+| Ordinary, revoked | absent | Yes | Revoked |
+| Ordinary, unavailable | absent | No | Success |
+| Required, revoked | absent | No | Missing staple |
+| Required, unavailable | absent | No | Missing staple |
+
+“Required” means that the leaf includes the TLS feature requiring a
+stapled response. Check that case before consulting the status service.
+For the two additional client rows in the published table, require
+success and no status response served during the C call. Those
+settings exist solely inside disposable test processes. The
+[parser cases](mongo80/uri_constraints.py) test combinations that
+must be rejected before opening a connection.
+
+The [procedure](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/ocsp-support/tests/README.md#test-procedure)
+uses RSA and ECDSA certificates. For each of the five available
+responder conditions, use both the issuing authority and a separate
+authorized signer. The two unavailable conditions use no signer.
+This gives 24 chains per client setting and 72 histories overall.
+
+Each history gets a [private authority and responder](../../../tests/mongodb/contract/ocsp_fixture.py),
+an isolated Linux MongoDB process and a fresh C driver process.
+The authority and responder keys stay in memory. Use a new leaf
+identity for every case. The responder binds only to loopback before
+MongoDB starts. Reserve the port without listening for unavailable
+cases. Verify the response with OpenSSL before serving it, then check
+the live server's chain, IP address and stapled status independently
+before invoking the C client. For the [online status check](../../../tests/mongodb/contract/ocsp_target.py),
+count responses for the fixture's serial number. An unanswered
+connection attempt cannot establish that an online response was served.
+
+The Linux fixture uses the server's [OCSP startup parameter](https://www.mongodb.com/docs/v8.0/reference/parameters/#mongodb-parameter-param.ocspEnabled)
+to select the stapling condition. These are local cases with fresh
+processes and certificates. They do not run separate Evergreen jobs,
+exercise persistent OS caches on Windows or macOS, or establish
+multi-endpoint races, expiry or cache reuse within a client.
 
 ### Mechanism discovery and session selectors
 

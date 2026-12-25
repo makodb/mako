@@ -785,8 +785,12 @@ def execute(target, plans, deployment, report, adapter):
                 tools = adapter if isinstance(adapter, Adapters) else Adapters(adapter)
                 if plan.profile == replica.BALANCED:
                     port = deployment.balanced["multiple"]
-                actual = helper_target.observe(port, plan, tools.rust, tools.legacy, tools.node, tools.java,
-                                               trust=deployment.trust if secure else None, adapter=tools.driver)
+                if plan.suite == contract.ocsp_prose.SUITE:
+                    import ocsp_target
+                    actual = ocsp_target.observe(deployment, plan, tools.driver)
+                else:
+                    actual = helper_target.observe(port, plan, tools.rust, tools.legacy, tools.node, tools.java,
+                                                   trust=deployment.trust if secure else None, adapter=tools.driver)
                 if plan.suite == contract.timeout_vault.SUITE:
                     report["vaultDeadlines"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.server_choice.SUITE:
@@ -1325,6 +1329,12 @@ def deployment_groups(plans):
     """Isolate process and replica settings, even if a history fails mid-change."""
     for profile in dict.fromkeys(p.profile for p in plans):
         group = [p for p in plans if p.profile == profile]
+        if profile in contract.ocsp_prose.PROFILES:
+            for program in group:
+                if not contract.ocsp_prose.registered(program):
+                    raise ValueError("invalid OCSP test program")
+                yield profile, [program]
+            continue
         if profile in (server_faults.PROFILE, server_routers.PROFILE):
             model = server_faults if profile == server_faults.PROFILE else server_routers
             if any(type(p) in (pool_events.Program, driver_helpers.Program) for p in group):
@@ -1610,6 +1620,9 @@ def run_group(target, binary, profile, group, report, adapter):
         try:
             if profile == replica.VOTERS:
                 deployment = processes.enter_context(voter_target.deployment(target, binary, Path(tmp), group))
+            elif profile in contract.ocsp_prose.PROFILES:
+                import ocsp_target
+                deployment = processes.enter_context(ocsp_target.deployment(target, binary, Path(tmp), group))
             else:
                 options = {}
                 if (target == "mongodb" and profile == "replica" and len(group) == 2
@@ -1705,7 +1718,8 @@ def evaluate_groups(target, binary, groups, adapter):
             else:
                 controls.append(i)
         elif (alone or profile in (replica.AUTH_REPLICA, replica.AUTH_SINGLE)
-              or (target == "mongodb" and (private_session_group(profile, group)
+              or (target == "mongodb" and (profile in contract.ocsp_prose.PROFILES
+                                           or private_session_group(profile, group)
                                            or private_socks_group(profile, group)))):
             private.append(i)
         elif profile == replica.VOTERS:

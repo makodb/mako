@@ -13734,6 +13734,15 @@ collection differences and one disputed example. A separate process
 confirmed all three verdicts in 85 seconds. Complete release audits
 remain independent of this development option. No Mako run.
 
+**Server certificate status with fresh responders**
+(`af980fe013cb01d4`, 20,979 histories, 5,111 rules, 2,754 documents).
+Both manifests agreed and all 3,665 offline checks passed. All
+[72 Linux cases](interface.md#ocsp-for-the-tls-server-certificate)
+passed on MongoDB, covering both key types and all three C settings.
+The companion private URI suite matched 1,185 of 1,189 calls. The four
+repeated tls and ssl key differences remain visible. Independent
+replay confirmed both reports. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

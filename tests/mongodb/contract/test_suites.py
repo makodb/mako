@@ -137,6 +137,7 @@ class SuiteTests(unittest.TestCase):
                             "uuid-binary": helpers,
                             "enumerate-collections": helpers,
                             "enumerate-catalog": helpers,
+                            "ocsp": helpers,
                             "selection-samples": helpers,
                             "max-staleness": helpers,
                             "socks-client": helpers,

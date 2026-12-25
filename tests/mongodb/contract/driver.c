@@ -43,6 +43,8 @@ typedef struct {
  * which is reserved exclusively for framed BSON observations. */
 static _Thread_local bool warned;
 static _Thread_local bool unsupported_compressor;
+static _Thread_local bool revoked_certificate;
+static _Thread_local bool required_staple;
 static _Thread_local bool logged_error;
 
 static void driver_log(mongoc_log_level_t level, const char *domain, const char *message, void *data) {
@@ -53,6 +55,8 @@ static void driver_log(mongoc_log_level_t level, const char *domain, const char 
     }
     if (level == MONGOC_LOG_LEVEL_ERROR) {
         logged_error = true;
+        if (strstr(message, "OCSP Certificate Status: Revoked")) revoked_certificate = true;
+        if (strstr(message, "Server must contain a stapled response")) required_staple = true;
     }
     fprintf(stderr, "%s %s: %s\n", mongoc_log_level_str(level), domain, message);
 }
@@ -659,6 +663,12 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
         BSON_APPEND_DOCUMENT(output, "reply", &reply);
         if (!ok && database) {
             bson_t issue = BSON_INITIALIZER;
+            if (bson_has_field(req, "ocspFixture")) {
+                BSON_APPEND_BOOL(&issue, "selectionFailure", error.domain == MONGOC_ERROR_SERVER_SELECTION &&
+                                                            error.code == MONGOC_ERROR_SERVER_SELECTION_FAILURE);
+                BSON_APPEND_BOOL(&issue, "revoked", revoked_certificate);
+                BSON_APPEND_BOOL(&issue, "requiredStaple", required_staple);
+            }
             if (bson_has_field(req, "observeBalance")) {
                 BSON_APPEND_BOOL(&issue, "invalidLoadBalancer", error.domain == MONGOC_ERROR_CLIENT &&
                                                                error.code == MONGOC_ERROR_CLIENT_INVALID_LOAD_BALANCER);

@@ -125,6 +125,7 @@ def command_line():
                                           "uuid-binary",
                                           "enumerate-collections",
                                           "enumerate-catalog",
+                                          "ocsp",
                                           "selection-samples",
                                           "max-staleness",
                                           "socks-client",

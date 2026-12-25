@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `c6b5c59250a4437b`. Regenerate with `coverage --matrix`.
+Snapshot `af980fe013cb01d4`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -731,7 +731,7 @@ The [failpoint suite](README.md#test-commands) defines 19 separate histories. Th
 
 ## Driver specification sources
 
-The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 32 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 1,861 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
+The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 32 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 1,837 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
 
 Explicit prose test sections appear below. The count is the number of distinct rules citing any line of that section.
 
@@ -772,7 +772,7 @@ Explicit prose test sections appear below. The count is the number of distinct r
 
 ### Driver test plans
 
-Of 42 headings, 13 have an example that cites the plan directly, 21 point to a file cited by the example, and 6 have only a related example in the same family. 2 have no selected example. Each row is an entry point for review. It gives no pass or completeness credit. See [how to read these links](README.md#driver-specification-sources).
+Of 42 headings, 14 have an example that cites the plan directly, 22 point to a file cited by the example, and 6 have only a related example in the same family. 0 have no selected example. Each row is an entry point for review. It gives no pass or completeness credit. See [how to read these links](README.md#driver-specification-sources).
 
 | Source plan | Source relationship | Example | Review notes |
 |---|---|---|---|
@@ -803,8 +803,8 @@ Of 42 headings, 13 have an example that cites the plan directly, 21 point to a f
 | [logging/logging.md lines 284–289](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/logging/logging.md#L284-L289) | related | `client.log_setup` | Logging assertions appear under multiple specifications. |
 | [max-staleness/max-staleness.md lines 295–298](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/max-staleness/max-staleness.md#L295-L298) | linked via [max-staleness-tests.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/max-staleness/max-staleness-tests.md) | `client.lag_cadence` | The companion file is named in inline code. |
 | [message/OP_MSG.md lines 357–366](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/message/OP_MSG.md#L357-L366) | direct | `client.message_sizes` | Check the small and maximum-sized pair in a single request per write group. |
-| [ocsp-support/ocsp-support.md lines 241–244](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/ocsp-support/ocsp-support.md#L241-L244) | open | — | The plan points to the certificate status test suite. |
-| [ocsp-support/tests/README.md lines 1–162](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/ocsp-support/tests/README.md#L1-L162) | open | — | The revocation matrix requires separate certificate status fixtures. |
+| [ocsp-support/ocsp-support.md lines 241–244](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/ocsp-support/ocsp-support.md#L241-L244) | linked via [README.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/ocsp-support/tests/README.md) | `client.ocsp_revoked_staple` | The plan points to the private certificate status matrix. |
+| [ocsp-support/tests/README.md lines 1–162](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/ocsp-support/tests/README.md#L1-L162) | direct | `client.ocsp_required_unavailable` | Each of the 72 Linux cases has a private certificate chain and a fresh client and server. |
 | [open-telemetry/open-telemetry.md lines 564–567](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/open-telemetry/open-telemetry.md#L564-L567) | linked via [README.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/open-telemetry/tests/README.md) | `client.trace_on` | The companion covers tracing controls and operation attributes. |
 | [polling-srv-records-for-mongos-discovery/polling-srv-records-for-mongos-discovery.md lines 137–140](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/polling-srv-records-for-mongos-discovery/polling-srv-records-for-mongos-discovery.md#L137-L140) | linked via [README.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/polling-srv-records-for-mongos-discovery/tests/README.md) | `client.uri_dns_host_limit` | Inspect the named host limit cases under polling. |
 | [public-suffix-list/public-suffix-list.md lines 113–119](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/public-suffix-list/public-suffix-list.md#L113-L119) | linked via [README.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/public-suffix-list/tests/README.md) | `client.uri_psl_optional` | Track the optional implementation separately from domain validation. |
@@ -829,7 +829,7 @@ The [discovery fault suite](README.md#discovery-faults) runs 28 pool programs wi
 
 The [pool fault suite](README.md#pool-faults) observes 18 pool programs under installed server faults. Its public callbacks come from the Python observer.
 
-The [driver helper suite](README.md#driver-helpers) adds 400 public API programs. The C driver retains its own verdict and capability limits.
+The [driver helper suite](README.md#driver-helpers) adds 472 public API programs. The C driver retains its own verdict and capability limits.
 
 The [authenticated retry suite](README.md#authenticated-retries) has 78 pool observer programs plus replica setup. The literal network failures and the extra code 91 controls keep separate verdicts.
 

@@ -243,7 +243,7 @@ from mongo80 import trace_prose
 from mongo80 import generic_commands
 from mongo80 import dbrefs
 from mongo80 import uuid_binary
-from mongo80 import catalog_enumeration, enumerate_collections
+from mongo80 import catalog_enumeration, enumerate_collections, ocsp_prose
 from mongo80 import server_choice
 from mongo80 import discovery_phases
 from mongo80 import discovery_roles
@@ -4019,6 +4019,7 @@ def _suites():
             uuid_binary.SUITE: [p for p in helpers if p.suite == uuid_binary.SUITE],
             enumerate_collections.SUITE: [p for p in helpers if p.suite == enumerate_collections.SUITE],
             catalog_enumeration.SUITE: [p for p in helpers if p.suite == catalog_enumeration.SUITE],
+            ocsp_prose.SUITE: [p for p in helpers if p.suite == ocsp_prose.SUITE],
             server_choice.SUITE: [p for p in helpers if p.suite == server_choice.SUITE],
             lag_prose.SUITE: [p for p in helpers if p.suite == lag_prose.SUITE],
             socks_prose.SUITE: [p for p in helpers if p.suite == socks_prose.SUITE],

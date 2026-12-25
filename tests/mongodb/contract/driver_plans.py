@@ -90,11 +90,11 @@ EXAMPLES = {
         "client.message_sizes",
         "Check the small and maximum-sized pair in a single request per write group."),
     "ocsp-support/ocsp-support.md": (
-        None,
-        "The plan points to the certificate status test suite."),
+        "client.ocsp_revoked_staple",
+        "The plan points to the private certificate status matrix."),
     "ocsp-support/tests/README.md": (
-        None,
-        "The revocation matrix requires separate certificate status fixtures."),
+        "client.ocsp_required_unavailable",
+        "Each of the 72 Linux cases has a private certificate chain and a fresh client and server."),
     "open-telemetry/open-telemetry.md": (
         "client.trace_on",
         "The companion covers tracing controls and operation attributes."),

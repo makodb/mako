@@ -790,6 +790,9 @@ def command_timeout(plan):
 
 def connection_string(port, plan, trust):
     import contract
+    if any("ocspFixture" in s.request for s in plan.steps):
+        import ocsp_target
+        return ocsp_target.uri(port, plan, trust)
     if any("observeCatalogMember" in s.request for s in plan.steps):
         import enumeration_target
         return enumeration_target.uri(port, plan, trust)

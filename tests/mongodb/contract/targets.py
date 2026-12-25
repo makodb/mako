@@ -22,7 +22,7 @@ from mongo80 import catalog_storage, external_pipes, index_forms, query_telemetr
 import pipe_target
 import search_target
 from mongo80 import configured, fail_points, fusion_cases, lifecycle, measurements, owners, replica, rotation
-from mongo80 import boundaries, compression_ping, oidc, server_faults, server_routers, wire_compression
+from mongo80 import boundaries, compression_ping, ocsp_prose, oidc, server_faults, server_routers, wire_compression
 
 
 def build_mako(memory, offline, *, boundaries=False):
@@ -607,6 +607,13 @@ def server(target, binary, data, profile, replica_port=None, *, peer_port=None, 
         args.extend(["--setParameter", "enableTestCommands=1"])
     elif profile == "configured":
         args.extend(configured.arguments())
+    elif profile in ocsp_prose.PROFILES:
+        if target != "mongodb":
+            raise ValueError("private OCSP server requires MongoDB")
+        root = data / "transport"
+        args.extend(["--tlsMode", "requireTLS", "--tlsCAFile", root / "ca.pem",
+                     "--tlsCertificateKeyFile", root / "server.pem", "--tlsAllowConnectionsWithoutCertificates",
+                     "--setParameter", "ocspEnabled=" + ("true" if profile == ocsp_prose.STAPLED else "false")])
     elif profile in compression_ping.ENABLED:
         if target != "mongodb":
             raise ValueError("verbose compressor example requires private MongoDB")

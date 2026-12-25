@@ -747,6 +747,13 @@ Use `run mongodb --offline --suite selection-samples` for PyMongo's
 in-memory distributions, original fractional samples and a live
 nearest read. The existing `router-selection` suite measures live load.
 
+Run `run mongodb --offline --suite ocsp --audit-report` for the
+[72 server certificate cases](interface.md#ocsp-for-the-tls-server-certificate).
+The test container supplies Python cryptography and the OpenSSL CLI.
+All certificates and revocation responses are generated locally.
+Run `driver-model --offline --suite uri-settings` for the parser
+conflicts that do not require a server.
+
 Run `run mongodb --offline --suite enumerate-catalog` for [index and
 database enumeration](interface.md#database-and-index-enumeration).
 Use `--also-suite enumerate-collections` for the related collection checks.
