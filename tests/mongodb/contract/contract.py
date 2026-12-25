@@ -213,7 +213,7 @@ from mongo80 import schema_limits, schema_types
 from mongo80 import declared_hello, declared_metadata
 from mongo80 import declared_privileges, declared_sessions
 from mongo80 import declared_catalog, declared_changes, declared_encryption, declared_identity
-from mongo80 import collation_catalog, collation_runs, linguistic_cases
+from mongo80 import collated_indexes, collation_catalog, collation_runs, linguistic_cases
 from mongo80 import bson_option_values, dynamic_option_pairs
 from mongo80 import account_option_pairs, rotation_option_pairs, sampling_option_pairs
 from mongo80 import admin_option_pairs, operation_option_pairs, registration_option_pairs
@@ -3758,6 +3758,8 @@ def _suites():
     collated_clients.extend(linguistic_clients)
     locale_clients = list(stable_client.ordinary(collation_catalog.histories(driver=True)))
     collated_clients.extend(locale_clients)
+    paired_indexes = list(stable_client.ordinary(collated_indexes.clients()))
+    collated_clients.extend(paired_indexes)
     clients.extend(collated_clients)
     bulk_option_calls = list(stable_client.ordinary(bulk_client.option_histories()))
     clients.extend(bulk_option_calls)
@@ -4323,6 +4325,7 @@ def _suites():
             collation_runs.SUITE: numeric_runs + run_clients,
             linguistic_cases.SUITE: linguistic + linguistic_clients,
             collation_catalog.SUITE: locales + locale_clients,
+            collated_indexes.SUITE: paired_indexes,
             "bulk-options": bulk_options + bulk_option_calls,
             "bulk-upserts": upsert_batches + upsert_calls,
             "bulk-sizes": size_calls,

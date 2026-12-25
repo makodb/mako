@@ -13753,6 +13753,13 @@ configuration paths required the same C error class on denial. The
 Unicode pairs use a fresh suffix. Iteration limits remain open.
 No Mako run.
 
+**Named indexes with equal keys and different comparisons**
+(`282117d700cb45b8`, 21,016 histories, 5,122 rules, 2,754 documents).
+Both manifests agreed. All 3,675 offline checks and all 3,112 live
+collation steps passed. The separate run of the [nine new histories](interface.md#collated-indexes-with-identical-keys)
+repeated 116 steps included in that total, covering both build
+orders and both deletion targets. Both reports replayed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

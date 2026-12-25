@@ -2969,6 +2969,7 @@
 {"source": "libmongoc/src/libmongoc/doc/mongoc_collection_create_indexes_with_opts.rst", "lines": 69}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_collection_delete_many.rst", "lines": 47}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_collection_delete_one.rst", "lines": 47}
+{"source": "libmongoc/src/libmongoc/doc/mongoc_collection_drop_index.rst", "lines": 27}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_collection_drop_index_with_opts.rst", "lines": 47}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_collection_drop_with_opts.rst", "lines": 73}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_collection_estimated_document_count.rst", "lines": 89}

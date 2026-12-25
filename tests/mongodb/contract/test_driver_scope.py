@@ -45,7 +45,7 @@ class DriverSources(unittest.TestCase):
         rows = sources.rows("driver_scope")
         summary = scope.summarize(rows, contract.rulebook())
         plans = summary["testPlans"]
-        self.assertEqual(Counter(p["basis"] for p in plans), {"direct": 15, "linked": 22, "related": 5})
+        self.assertEqual(Counter(p["basis"] for p in plans), {"direct": 16, "linked": 22, "related": 4})
         self.assertEqual(len(plans), 42)
         self.assertIn("### Driver test plans", list(scope.markdown(summary)))
         for p in plans:

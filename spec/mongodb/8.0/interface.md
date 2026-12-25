@@ -14228,6 +14228,34 @@ filtering. Resolve ties by the ascending integer identifier. Compare
 find and aggregation cursors in both directions, C count operations,
 started commands and original rows after the reads.
 
+#### Collated indexes with identical keys
+
+The [collation test plan](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/collation/collation.md#test-plan)
+requires two indexes with the same key pattern and different
+comparisons. In [the C histories](mongo80/collated_indexes.py) both
+keys are `{word: 1}`. The generated name `word_1` inherits the
+collection default of US English strength two. The named index
+`sensitive` specifies strength three. Exercise both orders as one
+array of models and as two builds. Require the increase in index
+count, the exact model options on the command and an unordered
+catalog containing the effective options of each index.
+
+The selector for `foo` matches `foo` and `FOO` at strength two,
+only `foo` at strength three. On a read that inherits the default
+require absence of the collation field on the command. Check both
+explicit comparisons with named hints. Remove either index by name
+using the plain drop helper for separate builds and its options
+variant for a combined build. Recheck the catalog including the
+primary index. A hint naming the removed index must fail at the
+server. The surviving hint must still return the same rows.
+
+A separate cursor case supplies an unknown option, a string for
+strength and an unknown case order. For each invalid input require
+the original document on the started event, a server error, an empty
+cursor result and successful reuse of the index with valid options.
+Run `--suite collated-indexes` for these nine histories. The tests
+do not cover every helper in the broader CRUD list.
+
 #### Collated projections
 
 A [terminal projection](mongo80/collated_projections.py) carries the

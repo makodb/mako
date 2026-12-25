@@ -42,8 +42,8 @@ EXAMPLES = {
         "client.timeout_insert_batches",
         "Track timeout budgets through batches."),
     "collation/collation.md": (
-        "client.collated_write",
-        "The plan spans affected methods. A write example cannot cover all of them."),
+        "client.collated_drop",
+        "Named deletion among equal keys with different collations. The broader method list has separate coverage."),
     "compression/OP_COMPRESSED.md": (
         "client.codec_ping",
         "Check the example URI order against the advertised server set."),
