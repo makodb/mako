@@ -12310,6 +12310,15 @@ were scheduled. Rebuilding the complete command evidence from
 the frozen manifest and the recorded positions matched the audit.
 Verified the seven indexes byte for byte. No Mako run.
 
+**Expression predicates on reads and writes**
+(`75cfebecb4ddf898`, 15,299 histories, 4,566 rules, 2,207 documents).
+Calculate the reference on each document for all 151 expressions.
+Read both selections. Update the two matching rows and delete their
+complement. Check all data after each mutation and the exact
+filters in C events. All 3,231 offline tests and all focused
+steps passed, including 2,114 predicate, 1,510 update and 906
+projection steps. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

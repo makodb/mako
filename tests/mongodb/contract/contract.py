@@ -110,6 +110,7 @@ from mongo80 import computed_images
 from mongo80 import find_expressions
 from mongo80 import image_expressions
 from mongo80 import pipeline_expressions
+from mongo80 import selector_expressions
 from mongo80 import array_images
 from mongo80 import text_images
 from mongo80 import index_metadata
@@ -310,6 +311,7 @@ AGGREGATE_FAMILIES = {
     "find-expressions": find_expressions,
     "image-expressions": image_expressions,
     "pipeline-expressions": pipeline_expressions,
+    "selector-expressions": selector_expressions,
     "array-images": array_images,
     "text-images": text_images,
     "index-metadata": index_metadata,

@@ -10402,6 +10402,21 @@ modification and an identical final read. An unordered set result
 must keep its stored order on copying. A random value must remain
 the same across both reads. Repeat with the C collection helpers.
 
+#### Expression predicates on reads and writes
+
+Run `--suite selector-expressions` for [151 predicates](mongo80/selector_expressions.py)
+on both the wire and the C collection API. For each expression, compute
+the reference operands in the formal model before issuing any command.
+Rows 1 and 3 must match and row 2 must fail. Recompute the operand
+for each id, including conversions of `$_id`. For distinct integer
+arrays require set equality and equal cardinality. For a random
+double evaluate one draw under `$let` and use disjoint bounds.
+
+Read both selections with `$expr`, update every positive match and
+read all three rows. Delete the complement with the same negation
+used on the read. Check the counts and every surviving field. A
+different pair of survivors fails even when the counts agree.
+
 #### Stable shared arguments
 
 Use [explicit strict requests](mongo80/api_stable_shared.py) with each
