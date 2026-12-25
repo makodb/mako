@@ -11616,6 +11616,20 @@ The cursor exclusions retain eight failures and eight alternate matches.
 The stable suite passed 97 steps with four public differences.
 This is a structural bound pending a complete deployment audit. No Mako run.
 
+**Stable plans, cursor disposal and change streams**
+(`db0cc96a48ffe05d`, 12,892 histories, 4,422 rules, 2,175 documents).
+Check strict explain verbosity, mixed live and retired handles, empty
+stream batches, expanded-event exclusion and continuation time limits.
+The first C attempt could not encode unresolved handles. Registering
+these histories for deferred calls preserves the original predicates.
+The complete rerun passed all 90 plan and disposal steps and all 50
+stream steps including replica initiation. Another 812 control, read
+and index steps passed. The eight cursor differences retain 8/8
+alternate matches. The stable suite passed 97 steps with four public
+differences. All 3,068 offline tests passed. The runner distinguishes
+a private MongoDB exit from a readiness timeout without adding logs to
+verdicts. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

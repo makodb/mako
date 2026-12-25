@@ -151,6 +151,8 @@ TOPICS = (
     ("Stable index changes", "api.stable_index api.stable_change api.stable_drop client.stable_index"),
     ("Stable storage options", "api.stable_series api.stable_clustered api.stable_capped api.capped_setup "
      "client.stable_storage client.explicit_capped"),
+    ("Stable cursor options", "api.stable_explain api.stable_kill client.stable_cursor"),
+    ("Stable stream options", "api.stable_stream api.stream_expanded api.more_limit client.stable_stream"),
     ("Authentication error on checkout", "client.fault_auth_checkout"),
     ("Cursor checkout behind the load balancer", "client.fault_lb_cursor"),
     ("C cursor connection behind the load balancer",

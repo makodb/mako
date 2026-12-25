@@ -137,15 +137,33 @@ def available_port():
         return port
 
 
+MONGO_START_SECONDS = 40
+
+
+class MongoReadinessError(RuntimeError):
+    """Carry only a numeric process status or a missed readiness deadline."""
+
+    def __init__(self, status):
+        if status is None:
+            detail = f"no MongoDB listener within {MONGO_START_SECONDS} seconds"
+        elif type(status) is int:
+            detail = f"MongoDB process exited before readiness (status {status})"
+        else:
+            raise TypeError("numeric exit status required")
+        super().__init__(detail)
+
+
 def wait_for_mongodb(proc, port):
-    deadline = time.monotonic() + 40
-    while proc.poll() is None and time.monotonic() < deadline:
+    deadline = time.monotonic() + MONGO_START_SECONDS
+    while True:
+        status = proc.poll()
+        if status is not None or time.monotonic() >= deadline:
+            raise MongoReadinessError(status)
         try:
             with socket.create_connection(("127.0.0.1", port), timeout=0.25):
                 return port
         except OSError:
             time.sleep(0.05)
-    raise RuntimeError("isolated MongoDB startup failed")
 
 
 @dataclass
@@ -160,6 +178,17 @@ class Endpoint:
 
 class StartupError(RuntimeError):
     """A newly started or restarted process could not serve the next step."""
+
+    @classmethod
+    def readiness(cls, context, cause):
+        # The mongod launcher may attach private log excerpts to its
+        # outer exception. Preserve the structured reason alone. TLS
+        # deliberately suppresses its exception chain.
+        if not isinstance(cause, MongoReadinessError):
+            cause = cause.__cause__
+        if isinstance(cause, MongoReadinessError):
+            return cls(f"{context} ({cause})")
+        return cls(context)
 
 
 class Deployment:
@@ -192,7 +221,7 @@ class Deployment:
                 child = server(self.target, self.binary, self.data, self.profile, replica_port)
                 self.endpoint = self.stack.enter_context(child)
         except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as error:
-            raise StartupError("owned process did not start") from error
+            raise StartupError.readiness("owned process did not start", error) from error
 
     def _start_shards(self, replica_port):
         if self.profile == replica.CANDIDATE and self.target != "mongodb":
@@ -234,7 +263,7 @@ class Deployment:
                 self.target, self.binary, self.data / "shard", self.profile, port,
                 peer_port=self.port, data_member=True, unconverted=not to_shard))
         except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as error:
-            raise StartupError("candidate failed to restart in the requested role") from error
+            raise StartupError.readiness("candidate failed to restart in the requested role", error) from error
         if self.data_port != port:
             raise StartupError("candidate address changed during role conversion")
         self.candidate_in_shard_mode = to_shard
@@ -281,7 +310,7 @@ class Deployment:
                 self.router_stack = self.stack.enter_context(ExitStack())
                 self.endpoint.router_port = self.router_stack.enter_context(child)
             except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as error:
-                raise StartupError("private router did not start") from error
+                raise StartupError.readiness("private router did not start", error) from error
         return self.endpoint.router_port
 
     @property
@@ -299,7 +328,7 @@ class Deployment:
                                **self.router_options(second=True))
                 self.endpoint.second_router = self.router_stack.enter_context(child)
             except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as error:
-                raise StartupError("second private router did not start") from error
+                raise StartupError.readiness("second private router did not start", error) from error
         ports = [self.port, first, self.endpoint.second_router]
         if self.profile == replica.SHARD_ROUTERS:
             ports.append(self.data_port)
@@ -346,7 +375,7 @@ class Deployment:
                 self.target, self.binary, self.data / "shard", self.profile, port,
                 peer_port=self.port, data_member=True))
         except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as error:
-            raise StartupError("data member failed to reopen") from error
+            raise StartupError.readiness("data member failed to reopen", error) from error
         if self.data_port != port:
             raise StartupError("data member changed address")
 
@@ -376,7 +405,7 @@ class Deployment:
                 self.endpoint = self.stack.enter_context(server(
                     self.target, self.binary, self.data / "config", self.profile, port, peer_port=self.data_port))
             except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as error:
-                raise StartupError("config member failed to reopen") from error
+                raise StartupError.readiness("config member failed to reopen", error) from error
             if self.port != port:
                 raise StartupError("config member changed address")
         if survivor.proc.poll() is not None:

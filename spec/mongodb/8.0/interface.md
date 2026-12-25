@@ -9676,6 +9676,41 @@ the C command bodies and their events. Double the byte capacity, then
 increase the count limit from two to three. Check both dimensions at
 each point and require the final three of five sequential writes.
 
+#### Stable plans and cursor disposal
+
+Under [strict version one](mongo80/api_stable_cursor.py), explain
+a find with two matches and a find with none. Use all three verbosity
+values and an omitted setting. Keep the API declaration on the outer
+command. Read the same ranges separately and compare them to the
+selected rows. Reuse the release plan predicates, including
+alternatives for competition between plans. The Stable API does
+not promise a particular plan representation.
+
+Open one cursor or two live cursors before asking to close any. The
+empty list leaves them live. Close the first, then in the two-cursor
+case send that retired handle alongside the other live handle. Check
+the complete partition into killed, missing, alive and unknown.
+Repeat closure for each retired handle, require cursor-not-found on
+continuation, and read all stored documents. Check the same actions
+and replies through a configured C client.
+
+#### Stable change streams and continuation limits
+
+On one voting member [start a strict watch](mongo80/api_stable_stream.py)
+after a majority write. Open at collection scope and at database scope.
+At database scope use the returned cursor namespace to select the
+continuation and disposal collection. First request expanded events,
+require code 323, then omit the option. Check the initial resume token
+and two empty batches with different wait limits on the same handle.
+Each batch must retain a token and leave the cursor open. Close it
+and require the original rows. No elapsed-time bound is inferred.
+
+For a sorted non-tailable cursor, send a time limit only in the trial
+continuation. The release test requires a command error with no exact
+code assigned. Bind a positive code on the C reply and require that
+code on the same call's server error. The control must exhaust the two
+remaining rows. In either case read the original data again.
+
 #### API continuation parameters
 
 Let P be either the empty set of API parameters or version `"1"` with

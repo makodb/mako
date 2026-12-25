@@ -72,7 +72,7 @@ def present(body, path, operation=None):
 
 def admitted(step):
     """A successful strict command on the wire or a single required C event with a matching reply."""
-    from mongo80.terms import Contains, Number, Step
+    from mongo80.terms import Step
     request, reply = step.request, step.expect
     if type(step) is Step:
         mode = "sequence" if step.sequence else "inline"
@@ -92,16 +92,25 @@ def admitted(step):
     if (not request or next(iter(request)) != step.command
             or request.get("apiStrict") is not True or request.get("apiVersion") != "1"):
         return
+    if positive(step.command, reply):
+        return mode, request
+
+
+def positive(command, reply):
+    from mongo80.terms import Contains, Number, OneOf
+    if type(reply) is OneOf:
+        return bool(reply.choices) and all(positive(command, branch) for branch in reply.choices)
     if type(reply) is not Contains or reply.fields.get("ok") != Number(1):
-        return
+        return False
     if "writeErrors" in reply.fields or "writeConcernError" in reply.fields:
-        return
-    if step.command in ("insert", "update", "delete", "findAndModify", "bulkWrite"):
+        return False
+    if command in ("insert", "update", "delete", "findAndModify", "bulkWrite"):
         if not {"writeErrors", "writeConcernError"} <= set(reply.absent):
-            return
-        if step.command == "bulkWrite" and reply.fields.get("nErrors") not in (0, Number(0), Number(0, True)):
-            return
-    return mode, request
+            return False
+        if command == "bulkWrite":
+            n = reply.fields.get("nErrors")
+            return type(n) is int and n == 0 or n in (Number(0), Number(0, True))
+    return True
 
 
 def fingerprint(rows):

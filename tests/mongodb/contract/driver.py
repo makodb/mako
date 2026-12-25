@@ -914,7 +914,8 @@ def live_search_constraint(binary, port, plan, bindings):
 
 
 BOUND_CURSORS = ("driver-capped_type_getMore_", "driver-capped_type_killCursors_", "driver-cursor_collection_",
-                 "driver-api_cursor_field_", "driver-api_more_control_")
+                 "driver-api_cursor_field_", "driver-api_more_control_",
+                 "driver-api_stable_cursor_one", "driver-api_stable_cursor_mixed", "driver-api_stable_stream_")
 
 
 ADMIN_CONFIGS = ("driver-admin_type_config", "driver-admin_type_config_force")
@@ -962,6 +963,12 @@ def live_cursor_command(binary, port, plan, bindings):
         candidates = api_cursor_fields.histories(driver=True)
     elif plan.name.startswith("driver-" + api_cursor_controls.PREFIX):
         candidates = api_cursor_controls.histories(driver=True)
+    elif plan.name.startswith("driver-api_stable_cursor_"):
+        from mongo80 import api_stable_cursor
+        candidates = (api_stable_cursor.close(mixed, driver=True) for mixed in (False, True))
+    elif plan.name.startswith("driver-api_stable_stream_"):
+        from mongo80 import api_stable_stream
+        candidates = api_stable_stream.histories(driver=True)
     else:
         module = cursor_collection if plan.name.startswith("driver-" + cursor_collection.PREFIX) else capped_option_pairs
         candidates = stable_client.ordinary(module.histories(driver=True))

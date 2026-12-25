@@ -4,7 +4,7 @@ from dataclasses import replace
 
 from . import operator_trials, stable, stable_client
 from .client import Call, ClientHistory, ComparedCall
-from .terms import Contains, Number, SourceReview, Step, require
+from .terms import Contains, Kind, Number, OneOf, SourceReview, Step, require
 
 
 CONFIG = {"version": "1", "strict": True}
@@ -41,7 +41,13 @@ def configured(plan, rule, config, second=None):
         req, started = operator_trials.simple_command(replace(step, request=body), plan.profile)
 
         def result(reply):
-            if reply.fields["ok"] == Number(0):
+            if type(reply) is OneOf:
+                require(all(type(r) is Contains and r.fields.get("ok") == Number(1) for r in reply.choices),
+                        "successful alternatives for a single event")
+            elif reply.fields["ok"] == Number(0):
+                if reply.fields["code"] is Kind.POSITIVE:
+                    # The published test requires failure without assigning a number.
+                    return operator_trials.server_failure(reply, started, binding="positiveCode" + str(len(calls)))
                 require(type(reply.fields["code"]) is int, "specific error code")
                 return operator_trials.server_failure(reply, started)
             return Contains({"events": [started], "success": True, "reply": reply}, ("error",))

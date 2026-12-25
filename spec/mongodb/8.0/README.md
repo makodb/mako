@@ -103,6 +103,10 @@ Use `--suite stable-index-options` for [stable index changes](interface.md#stabl
 and numeric and named commit quorums.
 Use `--suite stable-storage-options` for [stable storage options](interface.md#stable-storage-options)
 on time series, clustered indexes and capped collection changes.
+Use `--suite stable-cursor-options` for [stable plans and cursor disposal](interface.md#stable-plans-and-cursor-disposal)
+including a mixture of live and retired identifiers.
+Use `--suite stable-stream-options` for [stable watches and continuation limits](interface.md#stable-change-streams-and-continuation-limits)
+on change streams and ordinary sorted cursors.
 
 Use `--suite default-propagation` for [replica set defaults](interface.md#global-concern-defaults)
 across elections and restarts. Use `--module test_default_propagation`
