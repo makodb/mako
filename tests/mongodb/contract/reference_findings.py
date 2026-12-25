@@ -156,6 +156,7 @@ TOPICS = (
     ("Stable hello options", "api.stable_hello api.stable_client_metadata api.stable_marker client.stable_hello"),
     ("Stable aggregation exchange", "api.exchange_external api.exchange_internal api.exchange_unstable "
      "client.stable_exchange"),
+    ("Stable session selectors", "api.stable_session client.stable_session"),
     ("Authentication error on checkout", "client.fault_auth_checkout"),
     ("Cursor checkout behind the load balancer", "client.fault_lb_cursor"),
     ("C cursor connection behind the load balancer",

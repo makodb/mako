@@ -111,6 +111,8 @@ Use `--suite stable-hello-options` for [stable hello requests](interface.md#stab
 on an initial wire connection and through a configured client.
 Use `--suite stable-exchange-options` for [internal and external exchange requests](interface.md#stable-exchange-declarations)
 and independent checks of the two IDL readings.
+Use `--suite stable-session-options` for [stable session selectors](interface.md#stable-session-selectors)
+with parent and child session identifiers.
 
 Use `--suite default-propagation` for [replica set defaults](interface.md#global-concern-defaults)
 across elections and restarts. Use `--module test_default_propagation`

@@ -11651,6 +11651,15 @@ restriction and project the expected data after omission. All 26 new
 steps and 271 existing steps passed on MongoDB 8.0.38. All 3,075
 offline tests passed. The report flags internal evidence. No Mako run.
 
+**Stable session selectors**
+(`6e3205462451a887`, 12,926 histories, 4,432 rules, 2,176 documents).
+Wire and C cases use the parent UUID bound by the unversioned setup.
+Check the two accepted child refresh forms, the orphan number,
+termination restricted to a parent and data after each rejection.
+MongoDB passed all 82 steps including replica initiation, plus 809
+session, 26 exchange and 48 hello steps. The two exchange alternatives
+still differ. All 3,077 offline tests passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -9747,6 +9747,23 @@ Require the same code on the C call and the reply. Remove only the
 exchange field, check the projected records and re-read the source.
 The acceptance table identifies the eight internal declarations.
 
+#### Stable session selectors
+
+In [each owner history](mongo80/api_stable_session.py), use an
+unversioned startSession to bind the private parent UUID. Set strict
+version one explicitly on subsequent commands. Test the parent
+identifier alone and with its anonymous owner digest. A child UUID
+can be refreshed with or without its retryable parent transaction
+number. A number alone requires error 72. End each child form and
+require the same error, then refresh and end the parent.
+
+Keep the data visible before and after the management commands.
+On the wire attach the parent to writes and intermediate reads.
+The C driver uses its own implicit application session. Require
+the selected owner in each explicit management argument on both
+paths. The final read omits that owner. No check requires synchronous
+eviction of the session record.
+
 #### API continuation parameters
 
 Let P be either the empty set of API parameters or version `"1"` with

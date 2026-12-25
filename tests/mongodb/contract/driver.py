@@ -922,14 +922,17 @@ ADMIN_CONFIGS = ("driver-admin_type_config", "driver-admin_type_config_force")
 
 
 IDENTITY_PREFIX = "driver-typed_identity_"
-SESSION_PREFIX = "driver-typed_session_"
+SESSION_PREFIX = ("driver-typed_session_", "driver-api_stable_session_")
 
 
 def live_session_selector(binary, port, plan, bindings):
     """Use only the registered selector with the result of its own startSession."""
-    from mongo80 import declared_sessions, stable_client
+    from mongo80 import api_stable_session, declared_sessions, stable_client
     from mongo80.terms import same_pattern
-    expected = stable_client.ordinary(declared_sessions.histories(driver=True))
+    if plan.name.startswith("driver-" + api_stable_session.PREFIX):
+        expected = api_stable_session.histories(driver=True)
+    else:
+        expected = stable_client.ordinary(declared_sessions.histories(driver=True))
     if not plan.name.startswith(SESSION_PREFIX) or not any(same_pattern(plan, p) for p in expected):
         raise ValueError("expected a registered session selector")
     return _bound_calls(binary, port, plan, bindings)
