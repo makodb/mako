@@ -11746,6 +11746,20 @@ All 3,102 offline tests passed. The private libmongoc 2.6.1 run passed
 handshake and seven requests. The 54 public differences remain in the
 result. No MongoDB or Mako server is part of this private check.
 
+**Public and private C driver comparisons**
+(`24df54eede7f5b08`, 12,981 histories, 4,452 rules, 2,181 documents).
+Bind every private program to its recorded digest and failure sites.
+Check the calls, greeting and peer scripts before comparing verdicts.
+Distinguish additional replies, a changed deadline unit, control URIs
+and the separate predictions for excluded inputs. No passed control
+supplies results to calls blocked by a missing handle.
+
+All 3,107 offline tests passed. The private release run passed 665/719
+programs. The older audit at `b794b63688` reproduced 55 pairs, 22
+excluded fixtures, 32 handle controls and two context controls. It left
+the public three-file GridFS failure unpaired. The current compiler
+also binds its new counterpart. No Mako validation.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

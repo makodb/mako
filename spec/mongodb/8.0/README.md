@@ -1093,6 +1093,19 @@ request flags and sections for unacknowledged operations. Use
 `run memory --suite silent-hints` for the corresponding
 [collection and bulk programs](interface.md#unacknowledged-index-hints).
 
+Run
+`python3 tests/mongodb/contract/private_profiles.py --revision <commit> <audit.json>`
+from a trusted checkout to compare the private C driver programs in a complete
+audit. Add `--json` for the history names, relations and verdicts. The tool reads
+the specified revision as data. It uses the local compiler and checks every
+selected program against the recorded history digest before pairing it. If an
+older program has changed, use a trusted compiler that can still produce it.
+
+The table distinguishes repeated C inputs and identical reply prefixes from a
+change of deadline unit. For parser failures it also checks which later calls
+appear in a separate handle control. A successful control cannot supply a
+missing handle to the original call. Each verdict stays with its own program.
+
 Use `driver-model --offline --suite grid-removal` for the
 [GridFS filename removal requests](interface.md#legacy-gridfs-file-handles).
 The peer supplies zero, one or three projected ids. Both unordered
