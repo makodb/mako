@@ -114,6 +114,7 @@ class SuiteTests(unittest.TestCase):
                             "adaptive-retries": native,
                             "retry-pool": discovery,
                             "transaction-pool": helpers,
+                            "callback-results": helpers,
                             "retry-cmap": helpers,
                             "insert-faults": native,
                             "crud-prose-faults": native,

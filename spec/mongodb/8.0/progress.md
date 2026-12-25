@@ -13097,6 +13097,16 @@ only inside a transaction. All 3,398 offline tests, 54 transaction
 pool checks, 54 retry pool checks and 877 helper checks passed.
 No Mako run.
 
+**Application results from transaction callbacks**
+(`fa2eb2b64b5b93e6`, 16,623 histories, 4,788 rules, 2,324 documents).
+Verify the C application's exact error code and message. In the
+pinned PyMongo observer check a returned document, the identity
+of a thrown exception, the caller's session, both terminal
+commands and persisted rows. All 3,400 offline tests, 121 C
+callback checks, ten helper checks and 1,189 primary transaction
+checks passed. Two of twelve separate transaction predictions
+matched. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

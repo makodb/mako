@@ -4957,6 +4957,20 @@ batch at the C boundary, independently check the second batch in the
 withheld reply, and require a socket error. Destruction can optionally
 send one killCursors for the original cursor on the same session.
 
+### Transaction callback results
+
+The [convenient API scenarios](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions-convenient-api/tests/README.md#L14-L25)
+include an application error and a returned value. Use `--suite callbacks`
+to check the C success flag, reply and exact application error code
+and message. The C callback returns a Boolean for success. For a
+custom return value use `--suite callback-results` with the pinned
+PyMongo helper. Require a single invocation on the original session.
+An exception without transaction labels must reach the caller as the
+same exception object and abort the write. Returning a BSON document
+must pass its contents to the caller and commit the write. Match the
+session ID and transaction number on both commands, check the
+inactive session and read the entire collection in either case.
+
 ### Pool clear during a transaction
 
 Use `--suite transaction-pool` for the

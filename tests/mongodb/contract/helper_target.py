@@ -167,6 +167,36 @@ def drop_indexes(db, req, listener):
     return observed
 
 
+def application_callback(db, req, listener):
+    class ApplicationError(Exception):
+        pass
+
+    seed(db, {req["collection"]: []})
+    collection = db[req["collection"]]
+    failure = ApplicationError()
+    attempts = []
+
+    with db.client.start_session(causal_consistency=False) as owner:
+        def body(session):
+            row = {"sameSession": session is owner, "inTransaction": session.in_transaction}
+            attempts.append(row)
+            row["inserted"] = collection.insert_one(native(req["document"]), session=session).inserted_id
+            if req["reject"]:
+                raise failure
+            return native(req["value"])
+
+        listener.active = True
+        try:
+            result = {"value": symbolic(owner.with_transaction(body))}
+        except ApplicationError as error:
+            result = {"sameException": error is failure}
+        finally:
+            listener.active = False
+        active = owner.in_transaction
+    return {"invocations": attempts, "events": listener.events, "result": result, "inTransaction": active,
+            "documents": [symbolic(doc) for doc in collection.find({}).sort("_id", 1)]}
+
+
 def external(port, binary, db, req, *, reduction=False):
     seed(db, {req["collection"]: req["documents"]})
     control = pool_target.Control(db.client, req)
@@ -292,6 +322,8 @@ def observe(port, plan, rust=None, legacy=None):
                          event_listeners=[listener], **options) as client:
             if use_rust:
                 return external(port, rust, client[req["database"]], req)
+            if step.rules[0] in (driver_helpers.CUSTOM_ERROR, driver_helpers.CUSTOM_VALUE):
+                return application_callback(client[req["database"]], req, listener)
             if driver_helpers.MAP_CONCERN in step.rules:
                 return external(port, legacy, client[req["database"]], req, reduction=True)
             call = drop_indexes if step.command == "dropIndexes" else file_operation

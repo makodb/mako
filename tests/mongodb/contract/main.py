@@ -89,6 +89,7 @@ def command_line():
                                           "stream-prose", "stream-recovery", "stream-router-faults",
                                           "adaptive-retries",
                                           "transaction-pool",
+                                          "callback-results",
                                           "retry-routers", "retry-sequences", "retry-members", "retry-pool", "retry-cmap",
                                           "crud-prose", "crud-prose-faults",
                                           "generated-ids", "insert-validation", "insert-faults",

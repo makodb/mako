@@ -3839,6 +3839,8 @@ def _suites():
             server_discovery.SUITE: discovery,
             pool_faults.SUITE: controlled,
             driver_helpers.SUITE: helpers,
+            "callback-results": [h for h in helpers if set(h.steps[0].rules) &
+                                 {driver_helpers.CUSTOM_ERROR, driver_helpers.CUSTOM_VALUE}],
             "transaction-pool": [h for h in helpers if set(h.steps[0].rules) &
                                  {driver_helpers.TRANSACTION_POOL, driver_helpers.POOL_CONTROL}],
             auth_retries.SUITE: authenticated,

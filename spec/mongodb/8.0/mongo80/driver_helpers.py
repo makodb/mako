@@ -21,6 +21,8 @@ RETRY_READ = "client.helper_retry_pool_read"
 RETRY_WRITE = "client.helper_retry_pool_write"
 TRANSACTION_POOL = "client.helper_transaction_pool"
 POOL_CONTROL = "client.helper_pool_control"
+CUSTOM_ERROR = "client.helper_callback_error"
+CUSTOM_VALUE = "client.helper_callback_value"
 RUST = frozenset((PRESSURE, RETRY_READ, RETRY_WRITE, TRANSACTION_POOL, POOL_CONTROL))
 INTERRUPTED = "client.helper_interrupted"
 MAP_CONCERN = "client.helper_map_concern"
@@ -233,6 +235,26 @@ def queued_read(transaction):
     return Program(name, (step,), server_faults.PROFILE, "transactions/prose/pool", 0 if transaction else 1)
 
 
+def callback(reject):
+    require(type(reject) is bool, "application failure or callback result")
+    doc = {"_id": 1, "n": 2}
+    req = {"database": "callback", "collection": "values", "document": doc, "reject": reject,
+           "value": {"custom": "inserted", "key": 1}, "options": {"retryWrites": False}}
+    operation = {"insert": req["collection"], "documents": [doc], "startTransaction": True,
+                 "autocommit": False, "txnNumber": Bind("number", Kind.POSITIVE_INT64),
+                 "lsid": {"id": Bind("session", Kind.UUID)}}
+    command = "abortTransaction" if reject else "commitTransaction"
+    end = {command: 1, "autocommit": False, "txnNumber": Ref("number"), "lsid": {"id": Ref("session")}}
+    events = [{"databaseName": req["database"], "command": Contains(operation, ("writeConcern",))},
+              {"databaseName": "admin", "command": Contains(end, ("startTransaction", "readConcern"))}]
+    outcome = {"sameException": True} if reject else {"value": req["value"]}
+    expected = {"invocations": [{"sameSession": True, "inTransaction": True, "inserted": 1}],
+                "events": events, "inTransaction": False, "result": outcome, "documents": [] if reject else [doc]}
+    step = Check("insert", req, (CUSTOM_ERROR if reject else CUSTOM_VALUE,), expected)
+    name = "helper-callback-" + ("error" if reject else "value")
+    return Program(name, (step,), "replica", "transactions-convenient-api/prose/callback", 0 if reject else 1)
+
+
 def interruption_input():
     return {"suite": pin_statements.SUITE, "testIndex": 0, "documents": pin_statements.SEED,
             "steps": [{"name": "startTransaction", "arguments": {}},
@@ -303,4 +325,5 @@ def unified():
 
 
 def histories():
-    return [*unified(), pool_retry(True), pool_retry(False), queued_read(True), queued_read(False)]
+    return [*unified(), pool_retry(True), pool_retry(False), queued_read(True), queued_read(False),
+            callback(True), callback(False)]

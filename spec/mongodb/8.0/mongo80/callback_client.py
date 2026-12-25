@@ -37,7 +37,7 @@ def history(program):
             rules.append("client.callback_restart")
         if action in ("reject", "uncertain"):
             rules.append("client.callback_failure")
-            error = Contains({"application": True, "message": Kind.NONEMPTY})
+            error = Contains({"application": True, "code": 1, "message": "callback requested failure"})
             reply = {"rejected": attempts}
             if action == "uncertain":
                 reply["errorLabels"] = ["UnknownTransactionCommitResult"]
