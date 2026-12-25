@@ -14769,6 +14769,18 @@ case 12 after a full prefix. Require one monitored write, a local
 argument error, no server or individual write errors and a partial
 insert count of 100,000. Count those rows independently.
 
+[Case 4](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/tests/README.md#L96-L135)
+and case 15 use [three inserts](mongo80/bulk_payload.py) with fields 500 bytes
+short of the 16 MiB BSON limit. Precreate the collection, require
+two operations then one, the same monitored operation ID in both
+messages and a generated ObjectId first in each document. An
+acknowledged call reports three inserts. With
+[unacknowledged writes](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/tests/README.md#L628-L669)
+require unordered execution, `w:0` in each command, a false
+acknowledgment flag, no exception and no result object. An explicit
+countDocuments on the same standalone connection must return three
+in both cases.
+
 The [split error schedules](mongo80/bulk_split_errors.py) combine the
 [driver prose cases](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/tests/README.md#L181-L234)
 with two size batches of two inserts. Seed duplicate keys at original

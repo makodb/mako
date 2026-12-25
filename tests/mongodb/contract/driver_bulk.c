@@ -177,6 +177,11 @@ void invoke_bulk(mongoc_client_t *client, mongoc_client_session_t *session,
     bson_destroy(&items);
     mongoc_bulkwritereturn_t ret = mongoc_bulkwrite_execute(bulk, opts);
     BSON_APPEND_BOOL(output, "success", !ret.exc);
+    if (bson_has_field(req, "checkAcknowledged")) {
+        bson_error_t error = {0};
+        mongoc_bulkwrite_check_acknowledged_t ack = mongoc_bulkwrite_check_acknowledged(bulk, &error);
+        if (ack.is_ok) BSON_APPEND_BOOL(output, "acknowledged", ack.is_acknowledged);
+    }
     if (ret.res) {
         observe_result(output, ret.res);
         mongoc_bulkwriteresult_destroy(ret.res);

@@ -12509,6 +12509,17 @@ all 3,277 tests, 266 handle and 14 count steps passed. The size
 suite passed 58/61 with the same three failures and all six
 independent release predictions matched. No Mako run.
 
+**Acknowledgment across multiple messages**
+(`a406c1b56529eec6`, 16,243 histories, 4,624 rules, 2,209 documents).
+Check CRUD prose cases 4 and 15. Three large inserts used two
+messages with a single operation ID. Both unordered messages
+retained w zero and a subsequent countDocuments saw three rows.
+The handle reported the corresponding acknowledgment mode and
+returned a result only on the acknowledged path. All 3,279 tests,
+266 handle and 14 count steps passed. The size suite passed 66/69
+primary checks and all six release comparisons. Retain the same
+three differences. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
