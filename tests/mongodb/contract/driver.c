@@ -394,10 +394,13 @@ void collection_concern(mongoc_collection_t *coll, const bson_t *req, bson_t *ou
     bson_t option;
     bson_iter_t it;
     subdoc(req, "collectionWriteConcern", &option);
-    if (bson_count_keys(&option) != 1 || !bson_iter_init_find(&it, &option, "w")) exit(2);
     mongoc_write_concern_t *wc = mongoc_write_concern_new();
-    if (BSON_ITER_HOLDS_INT32(&it) && bson_iter_int32(&it) == 0) {
-        mongoc_write_concern_set_w(wc, 0);
+    if (bson_empty(&option)) {
+        if (!mongoc_write_concern_is_default(wc)) exit(2);
+    } else if (bson_count_keys(&option) != 1 || !bson_iter_init_find(&it, &option, "w")) {
+        exit(2);
+    } else if (BSON_ITER_HOLDS_INT32(&it) && (bson_iter_int32(&it) == 0 || bson_iter_int32(&it) == 1)) {
+        mongoc_write_concern_set_w(wc, bson_iter_int32(&it));
     } else if (BSON_ITER_HOLDS_UTF8(&it) && !strcmp(bson_iter_utf8(&it, NULL), "majority")) {
         mongoc_write_concern_set_wmajority(wc, 0);
     } else {
@@ -716,9 +719,11 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
         mongoc_read_prefs_destroy(prefs);
         bson_destroy(&tag);
     }
-    if (bson_has_field(req, "collectionReadConcern")) {
+    if (bson_has_field(req, "collectionReadConcern") || bson_has_field(req, "defaultCollectionReadConcern")) {
         mongoc_read_concern_t *rc = mongoc_read_concern_new();
-        if (!mongoc_read_concern_set_level(rc, text(req, "collectionReadConcern"))) {
+        if (bson_has_field(req, "defaultCollectionReadConcern")) {
+            if (bson_has_field(req, "collectionReadConcern") || !mongoc_read_concern_is_default(rc)) exit(2);
+        } else if (!mongoc_read_concern_set_level(rc, text(req, "collectionReadConcern"))) {
             exit(2);
         }
         mongoc_collection_set_read_concern(coll, rc);

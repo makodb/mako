@@ -275,7 +275,7 @@ from mongo80 import session_atomic, session_catalog, session_commands, session_m
 from mongo80 import session_bulk, session_checkout, session_gridfs, session_watch
 from mongo80 import session_support
 from mongo80 import session_buffer, session_fork, session_gossip, session_heartbeat, session_preference, session_reuse
-from mongo80 import concerns, replica, retry, retry_client, session_access, session_client, sessions
+from mongo80 import concern_helpers, concerns, replica, retry, retry_client, session_access, session_client, sessions
 from mongo80 import session_store
 from mongo80 import cluster_parameters, expiry, oplog, read_limits, transaction_client, transactions, write_block
 from mongo80.terms import Bind, CatalogPage, Contains, Elements, FreshPassword, IfPresent, Kind, Number, OneOf, Ref
@@ -1164,6 +1164,11 @@ def published_retry_cases():
     return list(stable_client.ordinary(programs))
 
 
+@cache
+def concern_helper_cases():
+    return {p.name: p for p in stable_client.ordinary(concern_helpers.clients())}
+
+
 def concern_error_cases():
     programs = [concern_errors.compile_program(item) for item in sources.rows("concern_errors")]
     programs.extend(concern_catalog.compile_program(item) for item in sources.rows("concern_catalog"))
@@ -1643,6 +1648,12 @@ def validate(plans, rules, layer="wire"):
                 "poolOrder" in s.request or {session_reuse.USED, session_reuse.UNUSED}.intersection(s.rules)
                 for s in plan.steps)):
             check_session_order(plan)
+        elif layer == "client" and (plan.name.startswith("driver-concern_") or any(
+                "defaultCollectionReadConcern" in s.request or {"client.concern_reader",
+                "client.concern_writer", "client.concern_read_reset"}.intersection(s.rules) for s in plan.steps)):
+            from mongo80.terms import same_pattern
+            if not same_pattern(plan, concern_helper_cases().get(plan.name)):
+                raise ValueError(f"invalid collection concern schedule in {plan.name}")
         elif layer == "client" and any(
                 {"client.snapshot_program", "client.snapshot_copy", "client.snapshot_write",
                  "client.snapshot_distinct"}.intersection(s.rules)
@@ -3505,6 +3516,8 @@ def _suites():
                        *runner_sensitive.histories()]
     clients.extend(runner_programs)
     concern_clients = list(stable_client.ordinary(concerns.clients()))
+    concern_methods = list(stable_client.ordinary(concern_helpers.clients()))
+    concern_clients.extend(concern_methods)
     clients.extend(concern_clients)
     default_clients = list(stable_client.ordinary(defaults.clients()))
     clients.extend(default_clients)
@@ -4235,6 +4248,7 @@ def _suites():
             "ranges": ranges + range_clients,
             "aggregate": aggregate, "stable": stable + api_clients, "concern": concern + concern_clients,
             concern_options.SUITE: concern_options_wire,
+            concern_helpers.SUITE: concern_methods,
             named_concerns.SUITE: named_wire,
             routed_concerns.SUITE: routed_modes,
             read_admission.SUITE: read_concern_wire,

@@ -416,6 +416,27 @@
       ],
       "reason": "Collection enumeration prohibits sending the inherited comment on getMore. The C command cursor uses its general comment rule. Check each interpretation on the same command stream and require full readback in both."
     },
+    "client.concern_cursor_empty": {
+      "kind": "driver",
+      "related": [
+        "client.concern_reader"
+      ],
+      "reason": "The default omission rule permits a successful read without the field. The C cursor parser instead requires a string level for a supplied document, including the empty document. Check the local error before any command."
+    },
+    "client.concern_cursor_reset": {
+      "kind": "driver",
+      "related": [
+        "client.concern_read_reset"
+      ],
+      "reason": "The read concern specification requires an explicit empty override. The cursor option parser still requires a level, even when the collection already has one. Check both predictions on the same call."
+    },
+    "client.concern_count_reset": {
+      "kind": "driver",
+      "related": [
+        "client.concern_read_reset"
+      ],
+      "reason": "The count methods use the read command path where an empty parsed option and an absent option both select the default from the collection. The cross-driver override rule requires the empty document on the wire."
+    },
     "client.timeout_end_suppress": {
       "kind": "interpretation",
       "related": [

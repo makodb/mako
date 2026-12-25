@@ -179,6 +179,7 @@ def command_line():
                                           "pipeline-constraints", "date-constraints",
                                           "roles", "users", "secure", "locks", "backup-barriers",
                                           "interrupt", "cache", "query-settings", "concern", "write-concern-options",
+                                          "concern-helpers",
                                           "named-concerns", "routed-concerns",
                                           "concern-rejections", "command-admission", "defaults", "default-propagation",
                                           "monitored-admin",

@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `dfcd8504fbfc39e4`. Regenerate with `coverage --matrix`.
+Snapshot `8e022b4443d5ea2b`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -113,7 +113,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Sampled-que
 | secure-router | 4 | 0 | 10 | 0 | 0 | 0 | 130 | 0 | 0 | 126 | 0 | 0 |
 | session-store | 16 | 1 | 122 | 0 | 0 | 0 | 36 | 0 | 0 | 16 | 0 | 0 |
 | shard-candidate | 10 | 0 | 160 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| standalone | 11210 | 29 | 35507 | 0 | 6 | 1 | 38253 | 0 | 7164 | 29325 | 1 | 114 |
+| standalone | 11322 | 29 | 35507 | 0 | 6 | 1 | 38541 | 0 | 7164 | 29629 | 1 | 114 |
 | tls-files | 6 | 0 | 39 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | two-routers | 79 | 0 | 90 | 0 | 0 | 0 | 1401 | 0 | 86 | 551 | 0 | 0 |
 | two-shard-routers | 9 | 0 | 105 | 0 | 0 | 0 | 228 | 0 | 0 | 102 | 0 | 0 |
@@ -168,6 +168,9 @@ Of 117 original questions, 117 have [recorded decisions](reviews.json) and 0 rem
 - `client.chunk_size` has 5 independent public checks alongside `client.range_size`. The generic C command exposes the server reply. Require the exact numeric MiB value through the C interface and retain the documented integer encoding as an independent test.
 - `client.codec_ping_example` has 1 independent public check alongside `client.codec_ping`. The fourth example shows zlib decompression while its server setup enables only Snappy. Evaluate the literal example separately from the normative common-codec rule and repeat with both codecs enabled.
 - `client.complete_short_year` has 3 independent public checks alongside `client.disputed_date`. Check the short-year hypothesis on the monitored command result. An equal timestamp or a successful item has a different C outcome from a command failure or indexed item error.
+- `client.concern_count_reset` has 2 independent public checks alongside `client.concern_read_reset`. The count methods use the read command path where an empty parsed option and an absent option both select the default from the collection. The cross-driver override rule requires the empty document on the wire.
+- `client.concern_cursor_empty` has 2 independent public checks alongside `client.concern_reader`. The default omission rule permits a successful read without the field. The C cursor parser instead requires a string level for a supplied document, including the empty document. Check the local error before any command.
+- `client.concern_cursor_reset` has 2 independent public checks alongside `client.concern_read_reset`. The read concern specification requires an explicit empty override. The cursor option parser still requires a level, even when the collection already has one. Check both predictions on the same call.
 - `client.count_ignored` has 1 independent public check alongside `client.strict_read`. The ordinary command API must transmit the field and the strict version. Discard on the server would then expose a successful count and no client error.
 - `client.cursor_role_direct` has 29 independent public checks alongside `client.cursor_role_state`. connectionStatus refers both to granted roles and to current roles. The release example requires each assigned role to be present. Use the expanded role graph from usersInfo and the inheritance rules for the complete role set. Preserve direct assignments as a separate prediction on the same connection when they differ.
 - `client.directed_type` has 24 independent public checks alongside `client.directed_value`. BSON distinguishes a Decimal128 result from a double in both database replies and drained collection cursors. Require the same requests and complete success on the type and value comparisons.
@@ -461,8 +464,8 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 
 | Command | Status | balanced-routers | certificate-users | columnstore-enabled | compress-disabled | compress-snappy | compress-snappy-zlib | compress-snappy-zstd | compress-zlib | compress-zstd | compress-zstd-zlib | compute | configured | depth-hundred | depth-minimum | historical-series | key-vault-replica | key-vault-write-concern | log-rename | log-reopen | no-scripting | oidc-local-peer | ping-both | ping-snappy | preset-router | private-shutdown | queryable-encryption | rank-fusion | replica | replicated-record-ids | router | sampled-queries | sampling | search-peer | secure | secure-replica | secure-router | session-store | shard-candidate | standalone | tls-files | two-routers | two-shard-routers | two-shards | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `aggregate` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 29 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 6 | 0 | 0 | 72 | 402 | 0 | 363 | 27 | 13 | 51 | 0 | 0 | 0 | 62 | 0 | 6806 | 0 | 0 | 4 | 383 | 41 | 5669 | 2592 | 6328 | 12/12 |
-| `count` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 24 | 0 | 71 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 293 | 0 | 0 | 0 | 43 | 14 | 375 | 70 | 124 | 8/8 |
+| `aggregate` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 29 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 6 | 0 | 0 | 72 | 402 | 0 | 363 | 27 | 13 | 51 | 0 | 0 | 0 | 62 | 0 | 6806 | 0 | 0 | 4 | 383 | 41 | 5669 | 2592 | 6344 | 12/12 |
+| `count` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 24 | 0 | 71 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 293 | 0 | 0 | 0 | 43 | 14 | 375 | 70 | 132 | 8/8 |
 | `distinct` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 27 | 0 | 50 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 212 | 0 | 0 | 0 | 15 | 14 | 276 | 42 | 194 | 7/7 |
 | `mapReduce` | partial, [deprecated 5.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/fact-use-aggregation-not-map-reduce.rst#L1) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 12 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 83 | 0 | 0 | 0 | 16 | 0 | 46 | 69 | 73 | 15/15 |
 
@@ -518,7 +521,7 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 | Command | Status | balanced-routers | certificate-users | columnstore-enabled | compress-disabled | compress-snappy | compress-snappy-zlib | compress-snappy-zstd | compress-zlib | compress-zstd | compress-zstd-zlib | compute | configured | depth-hundred | depth-minimum | historical-series | key-vault-replica | key-vault-write-concern | log-rename | log-reopen | no-scripting | oidc-local-peer | ping-both | ping-snappy | preset-router | private-shutdown | queryable-encryption | rank-fusion | replica | replicated-record-ids | router | sampled-queries | sampling | search-peer | secure | secure-replica | secure-router | session-store | shard-candidate | standalone | tls-files | two-routers | two-shard-routers | two-shards | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `getLastError` | removed in 5.1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `getMore` | partial | 0 | 0 | 0 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 353 | 0 | 58 | 3 | 0 | 3 | 0 | 0 | 0 | 3 | 0 | 414 | 0 | 0 | 14 | 292 | 4 | 1014 | 346 | 1190 | 4/4 |
+| `getMore` | partial | 0 | 0 | 0 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 353 | 0 | 58 | 3 | 0 | 3 | 0 | 0 | 0 | 3 | 0 | 414 | 0 | 0 | 14 | 292 | 4 | 1014 | 346 | 1206 | 4/4 |
 
 ### Query Plan Cache Commands
 
@@ -534,11 +537,11 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 | Command | Status | balanced-routers | certificate-users | columnstore-enabled | compress-disabled | compress-snappy | compress-snappy-zlib | compress-snappy-zstd | compress-zlib | compress-zstd | compress-zstd-zlib | compute | configured | depth-hundred | depth-minimum | historical-series | key-vault-replica | key-vault-write-concern | log-rename | log-reopen | no-scripting | oidc-local-peer | ping-both | ping-snappy | preset-router | private-shutdown | queryable-encryption | rank-fusion | replica | replicated-record-ids | router | sampled-queries | sampling | search-peer | secure | secure-replica | secure-router | session-store | shard-candidate | standalone | tls-files | two-routers | two-shard-routers | two-shards | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 35 | 0 | 30 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 231 | 0 | 0 | 0 | 0 | 0 | 217 | 81 | 280 | 21/21 |
-| `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 51 | 0 | 175 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 370 | 0 | 0 | 0 | 21 | 6 | 447 | 173 | 526 | 10/10 |
-| `find` | partial | 0 | 54 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 4 | 5 | 8 | 0 | 0 | 0 | 11 | 1 | 0 | 37 | 1692 | 5 | 1544 | 17 | 2 | 11 | 0 | 0 | 0 | 6 | 0 | 11215 | 0 | 14 | 13 | 5680 | 331 | 19541 | 1237 | 13330 | 22/22 |
-| `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 48 | 0 | 262 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 807 | 0 | 0 | 0 | 19 | 5 | 920 | 221 | 907 | 15/15 |
-| `insert` | partial | 0 | 8 | 0 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0 | 3 | 1 | 0 | 37 | 1341 | 2 | 671 | 10 | 2 | 16 | 0 | 0 | 0 | 1 | 0 | 5873 | 0 | 8 | 24 | 616 | 158 | 8500 | 369 | 7519 | 6/6 |
-| `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 85 | 0 | 181 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 2015 | 0 | 4 | 0 | 506 | 6 | 2614 | 183 | 2271 | 16/16 |
+| `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 51 | 0 | 175 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 370 | 0 | 0 | 0 | 21 | 6 | 447 | 173 | 542 | 10/10 |
+| `find` | partial | 0 | 54 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 4 | 5 | 8 | 0 | 0 | 0 | 11 | 1 | 0 | 37 | 1692 | 5 | 1544 | 17 | 2 | 11 | 0 | 0 | 0 | 6 | 0 | 11215 | 0 | 14 | 13 | 5680 | 331 | 19541 | 1237 | 13418 | 22/22 |
+| `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 48 | 0 | 262 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 807 | 0 | 0 | 0 | 19 | 5 | 920 | 221 | 931 | 15/15 |
+| `insert` | partial | 0 | 8 | 0 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0 | 3 | 1 | 0 | 37 | 1341 | 2 | 671 | 10 | 2 | 16 | 0 | 0 | 0 | 1 | 0 | 5873 | 0 | 8 | 24 | 616 | 158 | 8500 | 369 | 7631 | 6/6 |
+| `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 85 | 0 | 181 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 2015 | 0 | 4 | 0 | 506 | 6 | 2614 | 183 | 2295 | 16/16 |
 
 ### Replication Commands
 
@@ -731,7 +734,7 @@ The [failpoint suite](README.md#test-commands) defines 19 separate histories. Th
 
 ## Driver specification sources
 
-The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 32 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 1,830 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
+The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 32 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 1,825 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
 
 Explicit prose test sections appear below. The count is the number of distinct rules citing any line of that section.
 
@@ -772,7 +775,7 @@ Explicit prose test sections appear below. The count is the number of distinct r
 
 ### Driver test plans
 
-Of 42 headings, 16 have an example that cites the plan directly, 22 point to a file cited by the example, and 4 have only a related example in the same family. 0 have no selected example. Each row is an entry point for review. It gives no pass or completeness credit. See [how to read these links](README.md#driver-specification-sources).
+Of 42 headings, 17 have an example that cites the plan directly, 22 point to a file cited by the example, and 3 have only a related example in the same family. 0 have no selected example. Each row is an entry point for review. It gives no pass or completeness credit. See [how to read these links](README.md#driver-specification-sources).
 
 | Source plan | Source relationship | Example | Review notes |
 |---|---|---|---|
@@ -808,7 +811,7 @@ Of 42 headings, 16 have an example that cites the plan directly, 22 point to a f
 | [open-telemetry/open-telemetry.md lines 564–567](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/open-telemetry/open-telemetry.md#L564-L567) | linked via [README.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/open-telemetry/tests/README.md) | `client.trace_on` | The companion covers tracing controls and operation attributes. |
 | [polling-srv-records-for-mongos-discovery/polling-srv-records-for-mongos-discovery.md lines 137–140](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/polling-srv-records-for-mongos-discovery/polling-srv-records-for-mongos-discovery.md#L137-L140) | linked via [README.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/polling-srv-records-for-mongos-discovery/tests/README.md) | `client.uri_dns_host_limit` | Inspect the named host limit cases under polling. |
 | [public-suffix-list/public-suffix-list.md lines 113–119](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/public-suffix-list/public-suffix-list.md#L113-L119) | linked via [README.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/public-suffix-list/tests/README.md) | `client.uri_psl_optional` | Track the optional implementation separately from domain validation. |
-| [read-write-concern/read-write-concern.md lines 490–507](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/read-write-concern/read-write-concern.md#L490-L507) | related | `client.read_concern` | Default omission, explicit concern and reply error handling are distinct. |
+| [read-write-concern/read-write-concern.md lines 490–507](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/read-write-concern/read-write-concern.md#L490-L507) | direct | `client.concern_reader` | Read and write helper omissions, overrides and inheritance. Separate response injection checks concern errors. |
 | [retryable-reads/retryable-reads.md lines 411–417](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/retryable-reads/retryable-reads.md#L411-L417) | linked via [README.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/retryable-reads/tests/README.md) | `client.fault_retry_read_limit` | Check the retry limit and endpoint separately. |
 | [retryable-writes/retryable-writes.md lines 505–521](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/retryable-writes/retryable-writes.md#L505-L521) | direct | `retry.repeat` | Include post-write reply loss and retry identity. |
 | [server-discovery-and-monitoring/server-discovery-and-monitoring-tests.md lines 1–221](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-discovery-and-monitoring/server-discovery-and-monitoring-tests.md#L1-L221) | related | `client.sdam_network` | Related phase fixtures in the same family do not establish these scenario sequences. |

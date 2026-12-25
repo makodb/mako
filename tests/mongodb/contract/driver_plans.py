@@ -105,8 +105,8 @@ EXAMPLES = {
         "client.uri_psl_optional",
         "Track the optional implementation separately from domain validation."),
     "read-write-concern/read-write-concern.md": (
-        "client.read_concern",
-        "Default omission, explicit concern and reply error handling are distinct."),
+        "client.concern_reader",
+        "Read and write helper omissions, overrides and inheritance. Separate response injection checks concern errors."),
     "retryable-reads/retryable-reads.md": (
         "client.fault_retry_read_limit",
         "Check the retry limit and endpoint separately."),

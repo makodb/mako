@@ -2913,6 +2913,48 @@ expiration prediction. Require no data in the rejection and verify the
 earlier issued snapshot remains readable. This does not test a delayed
 member or a deadline carried into later cursor batches.
 
+### Read and write concern at the collection API
+
+The [driver test plan](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/read-write-concern/read-write-concern.md#test-plan)
+distinguishes the empty default from explicit levels. The
+[112 histories](mongo80/concern_helpers.py) cover four read paths
+and ten write paths. In every case a fresh collection handle takes
+the named collection setting, if any. Check the initial command,
+the result, any subsequent batches and the contents after writes.
+
+| Inputs | First read command | Write command |
+| --- | --- | --- |
+| Neither concern supplied | Omit | Omit |
+| Empty collection concern only | Omit | Omit |
+| Empty method option only | Omit | Omit |
+| Explicit level on the collection | local | w equal to 1 |
+| Explicit level on the method | local | w equal to 1 |
+| Inherited alternative | available | majority |
+| Method overrides that alternative | local | w equal to 1 |
+| Method requests the server default over that alternative | Send an empty document | Omit |
+
+Use `find`, `aggregate`, `count_documents` and `estimated_document_count`.
+Both cursors cross a batch boundary. Require no concern on `getMore`.
+Check one and many for insert, update and delete, a replacement and
+the three atomic helpers. Every write is acknowledged. The collection
+setter copies its argument before the adapter destroys the input.
+Check absence of the opposite concern on each initial command.
+
+Retain two independent predictions where a per-call read concern is
+empty. The [cross-driver rule](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/read-write-concern/read-write-concern.md#L133-L145)
+requires an empty document to override a non-default collection
+level. Otherwise the field is absent. The
+[C cursor parser](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-read-concern.c#L189-L215)
+requires a string level whenever the option is present. Its prediction
+is a local invalid-argument error, no rows and no events. The
+[C read command path](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-client.c#L2013-L2019)
+for both counts uses the collection level when the parsed option
+is empty. A successful count alone cannot distinguish the two rules.
+
+Run `--suite concern-helpers` for this matrix and `--suite concern-errors`
+for the separate reply tests. The matrix excludes generic commands,
+transactions, output pipelines and non-CRUD helpers.
+
 ### Write concern failures at the client boundary
 
 The [acknowledgement model](mongo80/concern_errors.py) separates an

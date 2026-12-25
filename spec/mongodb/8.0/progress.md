@@ -13772,6 +13772,17 @@ MongoDB selections replayed. Of 3,539 steps excluding 116 duplicates,
 independent predictions. Six other independent predictions differed.
 No Mako run.
 
+**Default read and write concern across 14 C methods**
+(`8e022b4443d5ea2b`, 21,128 histories, 5,128 rules, 2,754 documents).
+Both manifests agreed and all 3,683 offline tests passed. The
+[112 helper programs](interface.md#read-and-write-concern-at-the-collection-api)
+matched 282 of 288 steps. Four empty read concerns triggered local
+argument errors and two count helpers inherited the configured level.
+All six differences matched the separate C predictions in both runs.
+The broader concern suite matched 349 of 355 steps including that
+matrix. All 137 concern error steps and 439 snapshot steps passed.
+The four reports replayed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
