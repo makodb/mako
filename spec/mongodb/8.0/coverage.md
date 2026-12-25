@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `8e3538542540efe4`. Regenerate with `coverage --matrix`.
+Snapshot `8e15104696164362`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -827,7 +827,7 @@ Local C programs select 134 additional libmongoc entry points and 6 [libbson tim
 | uri-controls | 34 | 157 | 16 |
 | uri-parser | 313 | 1057 | 21 |
 | uri-release | 60 | 153 | 9 |
-| uri-settings | 88 | 881 | 42 |
+| uri-settings | 98 | 901 | 43 |
 
 
 The separate `driver-model` check has 154 cases covering 59 rules against a synthetic peer. They are excluded from deployment, command and call totals.

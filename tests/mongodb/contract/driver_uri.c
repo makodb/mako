@@ -12,13 +12,25 @@ typedef struct {
     const mongoc_read_prefs_t *prefs;
     const mongoc_read_concern_t *concern;
     bool warned;
+    bson_t *diagnostics;
+    uint32_t count;
 } parser_t;
 
 static void parser_log(mongoc_log_level_t level, const char *domain, const char *message, void *data) {
     (void)domain;
-    (void)message;
     parser_t *parser = data;
     if (level == MONGOC_LOG_LEVEL_WARNING) parser->warned = true;
+    if (parser->diagnostics) {
+        char key[16];
+        const char *name;
+        bson_uint32_to_string(parser->count++, &name, key, sizeof key);
+        bson_t child;
+        BSON_APPEND_DOCUMENT_BEGIN(parser->diagnostics, name, &child);
+        BSON_APPEND_UTF8(&child, "level", level == MONGOC_LOG_LEVEL_WARNING ? "warning" :
+                         level == MONGOC_LOG_LEVEL_ERROR ? "error" : "other");
+        BSON_APPEND_UTF8(&child, "text", message);
+        bson_append_document_end(parser->diagnostics, &child);
+    }
 }
 
 static void host_list(bson_t *result, const mongoc_host_list_t *host) {
@@ -110,6 +122,7 @@ static bool parse_call(parser_t *parser, const bson_t *req, bson_t *out) {
         parser->uri = mongoc_uri_new_with_error(text(req, "uri"), &error);
         BSON_APPEND_BOOL(out, "hasError", error.code != 0 && error.message[0]);
         if (!parser->uri) {
+            if (parser->diagnostics) BSON_APPEND_UTF8(out, "message", error.message);
             const bool argument = error.domain == MONGOC_ERROR_COMMAND && error.code == MONGOC_ERROR_COMMAND_INVALID_ARG;
             BSON_APPEND_BOOL(out, "invalidArgument", argument);
             BSON_APPEND_BOOL(out, "invalidDatabase", argument && strstr(error.message, "Invalid database specifier"));
@@ -198,7 +211,14 @@ int driver_uri_main(void) {
         bson_t result = BSON_INITIALIZER;
         bson_t empty = BSON_INITIALIZER;
         parser.warned = false;
+        /* Only the registered, local namespace cases ask for diagnostics. */
+        bson_t records = BSON_INITIALIZER;
+        parser.diagnostics = bson_has_field(req, "inspectDiagnostics") ? &records : NULL;
+        parser.count = 0;
         bool success = parse_call(&parser, req, &result);
+        if (parser.diagnostics) BSON_APPEND_ARRAY(&result, "diagnostics", &records);
+        parser.diagnostics = NULL;
+        bson_destroy(&records);
         BSON_APPEND_BOOL(&result, "warned", parser.warned);
         BSON_APPEND_BOOL(&result, "success", success);
         BSON_APPEND_ARRAY(&result, "events", &empty);

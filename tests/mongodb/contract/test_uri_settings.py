@@ -7,7 +7,7 @@ import driver
 import driver_model
 import sources
 from mongo80 import client_owners, uri_settings
-from mongo80.terms import Long, Violation, check
+from mongo80.terms import Long, MessageWording, TextIncludes, Violation, check
 
 
 class UriSettingsTests(unittest.TestCase):
@@ -43,12 +43,24 @@ class UriSettingsTests(unittest.TestCase):
         self.assertTrue(set(header["exports"]) <= selected | owner_calls)
 
     def test_plans_use_parser_mode_and_no_event(self):
+        def example(value):
+            if isinstance(value, MessageWording):
+                return value.required
+            if isinstance(value, TextIncludes):
+                return " ".join(value.fragments)
+            if type(value) is list:
+                return [example(v) for v in value]
+            if type(value) is dict:
+                return {k: example(v) for k, v in value.items()}
+            return value
+
         self.assertEqual(len(self.plans), len(self.by_name))
-        self.assertEqual(len(self.plans), 88)
+        self.assertEqual(len(self.plans), 98)
         for plan in self.plans:
             self.assertEqual(len(list(driver.inputs(plan))), len(plan.steps))
             self.assertTrue(all(s.command is None and s.expect.fields["events"] == [] for s in plan.steps))
-            with patch.object(driver, "invoke_parser", return_value=[s.expect.fields for s in plan.steps]) as invoke:
+            replies = [example(s.expect.fields) for s in plan.steps]
+            with patch.object(driver, "invoke_parser", return_value=replies) as invoke:
                 driver_model.exercise_local("parser", plan)
                 invoke.assert_called_once_with("parser", plan)
 

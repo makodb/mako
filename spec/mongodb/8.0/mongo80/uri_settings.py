@@ -179,4 +179,5 @@ def owned_copy():
 
 
 def histories(rows):
-    return (*types(rows), *constructors(), *typed(), *dedicated(), owned_copy())
+    from .uri_names import names
+    return (*types(rows), *constructors(), *typed(), *dedicated(), owned_copy(), *names(program, new, destroy))

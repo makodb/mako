@@ -12650,6 +12650,16 @@ differed in two of twenty separate repeats. Retain both samples,
 the verifier and the unconfirmed published assertion. Rebuild all
 seven evidence indexes and verify the full manifest. No Mako run.
 
+**URI namespace diagnostics**
+(`8e15104696164362`, 16,456 histories, 4,663 rules, 2,209 documents).
+Exercise literal and escaped periods, decoded NUL, constructor
+diagnostics and setter recovery in parser-only mode. Reject any
+echo of the synthetic source marker. Give the dispatch mock
+concrete diagnostic strings. All 3,305 offline tests, 34 name
+steps and 49 fault steps passed. All 98 URI settings programs
+passed. Private C programs passed 675 of 729 overall, retaining
+the 54 existing differences. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

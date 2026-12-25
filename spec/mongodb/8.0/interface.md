@@ -5443,6 +5443,17 @@ when an extra getter is required to inspect the corrected field.
 
 ### URI settings and copies
 
+The [namespace cases](mongo80/uri_names.py) use synthetic strings
+only in the parser process. Check the [release tests](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/tests/test-mongoc-ns-validation.c#L215-L294)
+for path decoding, authentication source validation and setters.
+Require different reasons for decoded periods and zero bytes in
+the path. A bad authentication source must omit the supplied
+marker from its error or warning, including the escaped case.
+The parser with an error parameter returns the diagnostic directly.
+The other constructor logs a warning. A rejected setter logs an
+error and leaves the old value intact. Reset logging for each call
+and require the subsequent valid setter to be silent.
+
 The [option inventory](inventory/uri_option_types.jsonl) pairs the
 [public macros](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-uri.h#L36-L88)
 with the [four predicates](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-uri.c#L865-L944).
