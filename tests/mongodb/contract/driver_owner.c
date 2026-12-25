@@ -161,12 +161,7 @@ static bool command(const char *api, settings_slot_t *slot, mongoc_client_t *cli
     }
     BSON_APPEND_DOCUMENT(out, "reply", &reply);
     if (!ok && bson_has_field(req, "methodCommand")) {
-        bson_t issue;
-        BSON_APPEND_DOCUMENT_BEGIN(out, "error", &issue);
-        BSON_APPEND_UTF8(&issue, "domain", error.domain == MONGOC_ERROR_COMMAND ? "command" : "other");
-        BSON_APPEND_BOOL(&issue, "invalidArgument", error.code == MONGOC_ERROR_COMMAND_INVALID_ARG);
-        BSON_APPEND_UTF8(&issue, "message", error.message);
-        bson_append_document_end(out, &issue);
+        command_issue(out, &error);
     } else if (!ok) {
         BSON_APPEND_UTF8(out, "error", error.message);
     }

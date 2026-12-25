@@ -61,7 +61,41 @@ static void grid_error(bson_t *output, const bson_error_t *err) {
     bson_destroy(&issue);
 }
 
+static void lookup_file(grid_state_t *grid, const bson_t *req, bson_t *out) {
+    const char *api = text(req, "api");
+    bson_t filter, opts;
+    bson_error_t error = {0};
+    mongoc_gridfs_file_t *file;
+    mongoc_gridfs_file_list_t *list = NULL;
+    if (!grid->legacy || grid->file || grid->list) exit(2);
+    subdoc(req, "filter", &filter);
+    subdoc(req, "opts", &opts);
+    if (!strcmp(api, "mongoc_gridfs_find_with_opts")) {
+        list = mongoc_gridfs_find_with_opts(grid->legacy, &filter, &opts);
+        if (!list) exit(2);
+        file = mongoc_gridfs_file_list_next(list);
+        mongoc_gridfs_file_list_error(list, &error);
+    } else if (!strcmp(api, "mongoc_gridfs_find_one_with_opts")) {
+        file = mongoc_gridfs_find_one_with_opts(grid->legacy, &filter, &opts, &error);
+    } else {
+        exit(2);
+    }
+    BSON_APPEND_BOOL(out, "success", file && !error.domain);
+    if (error.domain) command_issue(out, &error);
+    if (file) {
+        BSON_APPEND_VALUE(out, "id", mongoc_gridfs_file_get_id(file));
+        mongoc_gridfs_file_destroy(file);
+    }
+    if (list) mongoc_gridfs_file_list_destroy(list);
+    bson_destroy(&opts);
+    bson_destroy(&filter);
+}
+
 static void invoke_grid_file(mongoc_client_t *client, grid_state_t *grid, const bson_t *req, bson_t *output) {
+    if (bson_has_field(req, "sessionLookup")) {
+        lookup_file(grid, req, output);
+        return;
+    }
     const char *api = text(req, "api");
     bson_error_t err = {0};
     bool ok = false;

@@ -12994,6 +12994,15 @@ local rejection by another client and after disposal, and final
 data. All 3,375 offline tests and all 466 session checks passed.
 No Mako run.
 
+**Session options on GridFS file lookups**
+(`030aae12641ec01e`, 16,602 histories, 4,766 rules, 2,324 documents).
+Open one private GridFS prefix on two clients. Check the selected
+file id, list error and single-file limit with and without the
+session option. Reject unregistered identifiers without sending a
+command. All 3,376 offline tests and 34 new checks passed, along
+with 537 file, 357 retry, 112 collection and 175 generic command
+steps. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

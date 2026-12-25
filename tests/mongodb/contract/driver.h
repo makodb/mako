@@ -128,6 +128,7 @@ int driver_bson_time_main(void);
 int driver_socket_main(bool tls);
 bool driver_uri_option(mongoc_uri_t *uri, const bson_t *req, bson_t *out);
 void subdoc(const bson_t *req, const char *name, bson_t *out);
+void command_issue(bson_t *out, const bson_error_t *error);
 void collection_concern(mongoc_collection_t *coll, const bson_t *req, bson_t *out);
 void owner_preference(mongoc_collection_t *coll, mongoc_database_t *db, const bson_t *req);
 bool drain_rows(mongoc_cursor_t *cursor, bson_t *output, bson_error_t *error);

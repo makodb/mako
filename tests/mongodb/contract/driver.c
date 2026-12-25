@@ -380,6 +380,15 @@ void collection_concern(mongoc_collection_t *coll, const bson_t *req, bson_t *ou
     bson_destroy(&option);
 }
 
+void command_issue(bson_t *out, const bson_error_t *error) {
+    bson_t issue;
+    BSON_APPEND_DOCUMENT_BEGIN(out, "error", &issue);
+    BSON_APPEND_UTF8(&issue, "domain", error->domain == MONGOC_ERROR_COMMAND ? "command" : "other");
+    BSON_APPEND_BOOL(&issue, "invalidArgument", error->code == MONGOC_ERROR_COMMAND_INVALID_ARG);
+    BSON_APPEND_UTF8(&issue, "message", error->message);
+    bson_append_document_end(out, &issue);
+}
+
 bool drain_rows(mongoc_cursor_t *cursor, bson_t *output, bson_error_t *error) {
     bson_t array = BSON_INITIALIZER;
     const bson_t *row;

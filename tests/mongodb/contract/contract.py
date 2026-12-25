@@ -229,6 +229,7 @@ from mongo80 import stream_expired, stream_members, stream_routed
 from mongo80 import stream_initial, stream_positions, watch_catalog, watch_changes, watch_resume
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import session_atomic, session_catalog, session_commands, session_methods, session_namespaces
+from mongo80 import session_gridfs
 from mongo80 import session_buffer, session_fork, session_gossip, session_heartbeat, session_preference, session_reuse
 from mongo80 import concerns, replica, retry, retry_client, session_access, session_client, sessions
 from mongo80 import session_store
@@ -1792,7 +1793,7 @@ def validate(plans, rules, layer="wire"):
             from mongo80.terms import same_pattern
             if not same_pattern(plan, legacy_files.get(plan.name)):
                 raise ValueError(f"invalid GridFS file handle program in {plan.name}")
-        elif layer == "client" and any(grid_retries.SPECIAL.intersection(s.rules)
+        elif layer == "client" and not session_method and any(grid_retries.SPECIAL.intersection(s.rules)
                                      or "findFaults" in s.request or "findFaultsApplied" in s.expect.fields
                                      or s.request["api"] == "mongoc_client_get_gridfs" and name_calls.GRID not in s.rules
                                      or s.request["api"].startswith("mongoc_gridfs_")
@@ -2091,7 +2092,8 @@ def validate(plans, rules, layer="wire"):
                 slot = step.request["clientSlot"]
                 logins = local_logins[step.router if cache_session else 0]
                 if session_method:
-                    if type(slot) is not int or slot != 1 or session_methods.FOREIGN not in step.rules:
+                    if type(slot) is not int or slot != 1 or not {
+                            session_methods.FOREIGN, session_gridfs.HANDLES}.intersection(step.rules):
                         raise ValueError("invalid second session client")
                 elif qe:
                     if type(slot) is not int or slot != 1:
@@ -3489,6 +3491,8 @@ def _suites():
     clients.extend(namespace_sessions)
     atomic_sessions = list(session_atomic.histories())
     clients.extend(atomic_sessions)
+    gridfs_sessions = list(session_gridfs.histories())
+    clients.extend(gridfs_sessions)
     direct_clients = client_lifetime.histories()
     clients.extend(direct_clients)
     error_clients = client_errors.histories()
@@ -4036,6 +4040,7 @@ def _suites():
             session_catalog.SUITE: catalog_sessions,
             session_namespaces.SUITE: namespace_sessions,
             session_atomic.SUITE: atomic_sessions,
+            session_gridfs.SUITE: gridfs_sessions,
             client_lifetime.SUITE: direct_clients,
             client_errors.SUITE: error_clients,
             "transactions": txn + txn_clients + commit_examples + txn_write_examples + txn_fault_cases,
