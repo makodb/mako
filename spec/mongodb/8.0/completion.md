@@ -128,6 +128,13 @@ Of 90 first unstable field paths, 87 have isolated trials and 81
 passed every associated history. Two interrupted selections are
 preserved separately.
 
+The [stable declaration audit](validation/README.md#stable-declaration-acceptance)
+at `8cfc376e2c` covers 12,965 histories and 4,442 rules. MongoDB
+passed 120,583 of 121,383 steps. The [acceptance report](validation/stable-accepted.md)
+shows strict successes for 212 of 232 command-specific declarations
+and all 20 shared arguments. All 32 distinct restriction pairs passed.
+There were 800 failed MongoDB steps and 54 failed private programs.
+
 ## Evidence and decisions
 
 Use the pinned 8.0 manual, driver specifications and public C driver

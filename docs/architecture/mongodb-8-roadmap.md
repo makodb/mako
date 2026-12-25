@@ -240,6 +240,13 @@ distinguishes 87 isolated first unstable paths from three that require
 an unstable sibling. There were 22 failed steps in the strict trials
 and their controls.
 
+The [stable declaration audit](../../spec/mongodb/8.0/validation/README.md#stable-declaration-acceptance)
+at `8cfc376e2c` accounts for 121,383 MongoDB steps. The
+[acceptance report](../../spec/mongodb/8.0/validation/stable-accepted.md)
+identifies paired wire and C successes for 195 command-specific
+and 13 shared stable declarations. Separate restrictions account
+for 20 declarations without a scheduled strict success.
+
 The [reply conditions](../../spec/mongodb/8.0/README.md#reply-conditions)
 link optional fields and omissions to specific rules. Reconcile the
 confirmed field observations in each new audit. For a missing field

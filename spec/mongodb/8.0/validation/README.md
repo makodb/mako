@@ -974,6 +974,74 @@ python3 tests/mongodb/contract/option_report.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/assertion_evidence.py --revision 7e5c03f0e6 "$file"
 ```
 
+## Stable declaration acceptance
+
+The [combined audit](stable-options.json) covers
+`8cfc376e2c7c54226c05141205fa3cc88fd1fa76`, digest `afd4467aeb48ec8b`.
+MongoDB 8.0.38 and libmongoc 2.6.1 ran 58 selections with 12,965
+distinct histories. Each MongoDB selection passed 3,090 offline tests.
+An [earlier selection](stable-interrupted.json) stopped checking
+52 steps after the cleanup request in `dedicated_occupied` exceeded
+120 seconds. The main selection was repeated in full.
+
+| Selection | Histories or programs passed | MongoDB steps passed |
+|---|---:|---:|
+| Main | 11,811 / 12,182 | 106,434 / 107,229 |
+| 26 supplemental | 1,331 / 1,336 | 14,149 / 14,154 |
+| 31 private C | 664 / 718 | — |
+
+The [acceptance report](stable-accepted.md) counts a strict success
+only if the whole operation passed. MongoDB passed 3,299 of 3,303
+selected commands. All 212 planned command-specific declarations
+and all 20 shared arguments have passing cases in complete histories.
+Of these 195 command-specific and 13 shared declarations have
+successful examples on both the wire and C paths. The counts
+are specific to the frozen revision.
+
+The 20 other command-specific fields have explicit restrictions.
+Fifteen have unstable ancestors. The other five concern an excluded
+encrypted schema array, two child identifiers on parent session
+termination, a temporary collection flag and an unprepared commit
+timestamp. All 32 distinct rejection and control pairs passed their
+full histories. The [unstable field report](stable-fields.md) still
+has 22 failed steps in 18 histories. The independent checks now
+match at all 16 positions carrying two predictions.
+
+The [index](stable-findings.md) covers 800 failed MongoDB steps and
+54 failed private C programs in 65 topics. All steps have verdicts.
+Of 376 affected history selections, some have multiple failures.
+There were 424 failed steps after an earlier failure. A second
+predicate matched in 500 cases and neither matched in 52. The
+remaining 248 had no second predicate. Of all 1,809 comparisons,
+both matched in 219 cases and only the primary matched in 1,038.
+All ten literal examples passed.
+
+The two background compaction and two lookup counter positions
+that failed on the preceding revision passed here. The disabled
+chaining selection failed its source check. The two prepared fsync
+deadlines were again missed. Each run stands independently.
+
+All 4,442 rules were scheduled. Of these 4,060 passed everywhere,
+216 in part and 166 nowhere. The [option report](stable-coverage.md)
+records 455 passing manual paths and 373 passing single-field pairs.
+Of 4,710 private calls, 4,565 passed, 44 failed, ten were interrupted
+and 91 lacked a URI handle. Nine of 6,303 executable published
+assertion sites differed. Conditional cases have 290 passing
+separate local checks, 48 passing server controls and 37 without
+a separate control.
+
+Reproduce the indexes with the current directive classification.
+The strict acceptance projections and history hashes were also
+verified against the frozen executable specification.
+
+```sh
+file=spec/mongodb/8.0/validation/stable-options.json
+for tool in reference_findings option_report assertion_evidence strict_report stable_report
+do
+  python3 tests/mongodb/contract/"$tool".py --revision 8cfc376e2c "$file"
+done
+```
+
 ## Strict version one fields
 
 The [combined audit](strict-options.json) covers
