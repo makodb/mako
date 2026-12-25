@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `e398549c44306265`. Regenerate with `coverage --matrix`.
+Snapshot `c256282651a73fd1`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -725,7 +725,7 @@ The [failpoint suite](README.md#test-commands) defines 19 separate histories. Th
 
 ## Driver specification sources
 
-The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 32 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 1,969 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
+The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 32 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 1,947 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
 
 Explicit prose test sections appear below. The count is the number of distinct rules citing any line of that section.
 
@@ -774,7 +774,7 @@ The [discovery fault suite](README.md#discovery-faults) runs 28 pool programs wi
 
 The [pool fault suite](README.md#pool-faults) observes 17 pool programs under installed server faults. Its public callbacks come from the Python observer.
 
-The [driver helper suite](README.md#driver-helpers) adds 338 public API programs. The C driver retains its own verdict and capability limits.
+The [driver helper suite](README.md#driver-helpers) adds 339 public API programs. The C driver retains its own verdict and capability limits.
 
 The [authenticated retry suite](README.md#authenticated-retries) has 78 pool observer programs plus replica setup. The literal network failures and the extra code 91 controls keep separate verdicts.
 
@@ -877,7 +877,7 @@ Local C programs select 133 additional libmongoc entry points and 35 libbson fun
 | dns-srv | 34 | 173 | 5 |
 | dns-txt | 15 | 50 | 6 |
 | driver-runtime | 1 | 13 | 7 |
-| library | 17 | 216 | 73 |
+| library | 174 | 687 | 75 |
 | log-settings | 9 | 208 | 12 |
 | socket-calls | 10 | 250 | 27 |
 | tls-streams | 8 | 286 | 24 |

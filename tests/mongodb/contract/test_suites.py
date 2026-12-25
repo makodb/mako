@@ -134,6 +134,7 @@ class SuiteTests(unittest.TestCase):
                             "trace-client": helpers,
                             "generic-commands": helpers,
                             "dbrefs": helpers,
+                            "selection-samples": helpers,
                             "socks-client": helpers,
                             "timeout-selection": helpers,
                             "timeout-handshakes": separate[monitor.SUITE],

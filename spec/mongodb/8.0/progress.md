@@ -13561,6 +13561,17 @@ in both directions and the 100- and 200-level parser recommendations
 differed. Both isolated reports replayed with no unchecked steps.
 No Mako run.
 
+**Selection, lag and latency windows**
+(`c256282651a73fd1`, 19,862 histories, 5,037 rules, 2,532 documents).
+The two manifest generations matched. All 3,598 offline checks
+passed. The private C library passed all 174 programs and 687 calls,
+including [150 fixed topology cases and seven round-trip checks](interface.md#server-choice-from-fixed-topology-descriptions).
+The MongoDB selection passed 23 of 23 steps, including router setup
+and the live nearest read. The PyMongo samples covered the seven
+original averages and 22,100 in-memory choices across eight fixed
+distributions. Both reports replayed with no unchecked steps.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

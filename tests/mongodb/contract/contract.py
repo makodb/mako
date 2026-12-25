@@ -239,6 +239,7 @@ from mongo80 import oidc_human
 from mongo80 import trace_prose
 from mongo80 import generic_commands
 from mongo80 import dbrefs
+from mongo80 import server_choice
 from mongo80 import socks_prose
 from mongo80 import timeout_auth
 from mongo80 import handshake_mechanisms
@@ -2475,7 +2476,7 @@ LOCAL_SUITES = (driver_runtime.SUITE, log_settings.SUITE, uri_parser.SUITE, uri_
 def local_cases():
     zone = {r["owner"]: r["answers"] for r in sources.rows("dns_zone")}
     return {driver_runtime.SUITE: [driver_runtime.program(sources.C_DRIVER["version"])],
-            library.SUITE: library.histories(),
+            library.SUITE: [*library.histories(), *server_choice.histories(sources.rows("selection_fixtures"))],
             bson_time.SUITE: bson_time.histories(sources.rows("oid_times")),
             vector_views.SUITE: vector_views.histories(sources.rows("bson_vectors")),
             bson_prose.SUITE: [*bson_prose.histories(), *dbrefs.validations(sources.rows("dbref_validation"))],
@@ -2699,7 +2700,7 @@ def monitoring_programs():
 def helper_programs():
     return [*driver_helpers.histories(), vector_helpers.program(sources.rows("bson_vectors")),
             *handshake_helpers.histories(), *metadata_updates.histories(sources.rows("handshake_updates")),
-            *plain_validation.histories()]
+            *plain_validation.histories(), server_choice.window_program(sources.rows("selection_fixtures"))]
 
 
 def public_programs(rules, suite, programs):
@@ -3996,6 +3997,7 @@ def _suites():
             trace_prose.SUITE: [p for p in helpers if p.suite == trace_prose.SUITE],
             generic_commands.SUITE: [p for p in helpers if p.suite == generic_commands.SUITE],
             dbrefs.SUITE: [p for p in helpers if p.suite == dbrefs.SUITE],
+            server_choice.SUITE: [p for p in helpers if p.suite == server_choice.SUITE],
             socks_prose.SUITE: [p for p in helpers if p.suite == socks_prose.SUITE],
             timeout_prose.SELECTION: [p for p in helpers if p.suite == timeout_prose.SELECTION],
             **transaction_suites,

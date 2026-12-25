@@ -119,6 +119,7 @@ def command_line():
                                           "trace-client",
                                           "generic-commands",
                                           "dbrefs",
+                                          "selection-samples",
                                           "socks-client",
                                           "timeout-selection",
                                           "timeout-handshakes",

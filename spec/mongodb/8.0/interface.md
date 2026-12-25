@@ -6134,6 +6134,55 @@ without the NUL must construct successfully. A separate client pings
 the private MongoDB deployment without credentials. This measures
 driver validation only and does not exercise LDAP authentication.
 
+### Server choice from fixed topology descriptions
+
+The [model](mongo80/server_choice.py) predicts both the suitable
+addresses and the subset in the inclusive 15 ms latency window.
+It filters deprioritized addresses first, applies the operation and
+mode, and retries with the original set if no server qualifies. For a
+replica set, apply the [lag bound](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/max-staleness/max-staleness.md#client)
+before testing ordered tag sets. With a primary, compare the two
+update times relative to each node's last write. Otherwise measure
+from the freshest secondary. Add one heartbeat in either case.
+Compare estimates in milliseconds, including negative estimates.
+
+The [165 inputs](inventory/selection_fixtures.jsonl) come from
+135 JSON files in the [selection](https://github.com/mongodb/specifications/tree/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-selection/tests)
+and [staleness](https://github.com/mongodb/specifications/tree/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/max-staleness/tests)
+directories, and the C release's copies. The extractor compares
+both editions, sharing 105 identical cases. In 30 staleness cases
+the release uses wire version 6 and the specification uses 21.
+Both variants have their own checks. These are fixture versions.
+The live server is still MongoDB 8.0.
+
+* The private C `library` selection builds 150 topologies in memory.
+  The [adapter](../../../tests/mongodb/contract/driver_selection.c)
+  receives inputs alone. It tests local validity and uses the same
+  compatibility and candidate hooks as the
+  [release tests](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/tests/json-test.c#L531-L552).
+  A wide threshold covers all input latencies, then 15 ms checks
+  the actual window. Invalid preferences must fail at one of the
+  two validity checks. This does not require both to fail.
+* A first round trip supplies the estimate. Future samples contribute
+  one fifth of the updated average. The C getter returns integer
+  milliseconds. Three examples use the original units and four
+  multiply the times by 1,000 to check the arithmetic in integral
+  units. The Python observer also exercises all seven original
+  inputs, including fractions, with a tolerance of 1e-9 ms.
+* For the eight fixed-load cases, enumerate ordered pairs of distinct
+  addresses. A lighter member wins either ordering and a tie splits
+  the pair's probability. Verify the predicted frequencies against
+  the published tolerances. The [observer](../../../tests/mongodb/contract/window_target.py)
+  applies PyMongo's nearest selector, then runs its two-choice
+  algorithm with the specified pool counts for 22,100 selections.
+  Check all counts, totals, exclusions and per-case tolerances.
+
+`selection-samples` also requires one actual find on an empty
+collection through the private mongos pair with the nearest mode.
+The `selectionSamples` record keeps the live request evidence
+separate from the fixed topology distributions and moving averages.
+The live load experiment below exercises concurrent pool changes.
+
 ### Selection between two routers
 
 Run `run mongodb --offline --suite router-selection` in the reference

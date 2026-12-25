@@ -736,6 +736,12 @@ Reports go under
 
 ### Driver helpers
 
+Use `driver-model --offline --suite library` for the
+[fixed topology and round-trip cases](interface.md#server-choice-from-fixed-topology-descriptions).
+Use `run mongodb --offline --suite selection-samples` for PyMongo's
+in-memory distributions, original fractional samples and a live
+nearest read. The existing `router-selection` suite measures live load.
+
 Run `run mongodb --suite dbrefs` to check raw reference documents,
 model conversion and explicit lookups. Pair this with
 `driver-model --suite bson-prose` to exercise the separate

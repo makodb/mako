@@ -85,7 +85,7 @@ def selected(suite, case):
                                contract.heartbeat_prose.SUITE, contract.timeout_transactions.SUITE,
                                contract.timeout_gridfs.SUITE, contract.timeout_streams.SUITE,
                                contract.timeout_tailable.SUITE, contract.timeout_vault.SUITE,
-                               contract.trace_prose.SUITE, contract.generic_commands.SUITE)
+                               contract.trace_prose.SUITE, contract.generic_commands.SUITE, contract.server_choice.SUITE)
                      or any(type(p) is server_faults.Native for p in plans))
                 and not any(p.name == model.INIT for p in plans)):
             plans = [model.bootstrap(), *plans]
@@ -781,6 +781,8 @@ def execute(target, plans, deployment, report, adapter):
                                                trust=deployment.trust if secure else None, adapter=tools.driver)
                 if plan.suite == contract.timeout_vault.SUITE:
                     report["vaultDeadlines"].append({"history": plan.name, "sample": actual})
+                if plan.suite == contract.server_choice.SUITE:
+                    report["selectionSamples"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.timeout_tailable.SUITE:
                     report["tailDeadlines"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.timeout_streams.SUITE:
@@ -1298,6 +1300,8 @@ def deployment_groups(plans):
             model = server_faults if profile == server_faults.PROFILE else server_routers
             if any(type(p) in (pool_events.Program, driver_helpers.Program) for p in group):
                 allowed = pool_faults.histories() + driver_helpers.histories()
+                if any(p.name == contract.server_choice.NAME for p in group):
+                    allowed.append(contract.server_choice.window_program(contract.sources.rows("selection_fixtures")))
                 if group[0] != model.bootstrap() or any(p not in allowed for p in group[1:]):
                     raise ValueError("invalid private driver fault schedule")
                 for program in group[1:]:
@@ -1614,7 +1618,7 @@ def empty_counts():
             "recoveryCounts": [], "awaitData": [], "partitions": [], "compactionAttempts": [],
             "transactionOutcomes": [], "routerSelections": [], "heartbeatSamples": [], "timeoutSamples": [],
             "handshakeDeadlines": [], "selectionDeadlines": [], "transactionDeadlines": [], "gridfsDeadlines": [],
-            "streamDeadlines": [], "tailDeadlines": [], "vaultDeadlines": []}
+            "streamDeadlines": [], "tailDeadlines": [], "vaultDeadlines": [], "selectionSamples": []}
 
 
 def private_replacement(plan):
@@ -1733,7 +1737,8 @@ def evaluate_groups(target, binary, groups, adapter):
                       "interruptedCommits", "publishedExamples", "optionalReplies", "recoveryCounts", "awaitData",
                       "partitions", "compactionAttempts", "transactionOutcomes", "routerSelections",
                       "heartbeatSamples", "timeoutSamples", "handshakeDeadlines", "selectionDeadlines",
-                      "transactionDeadlines", "gridfsDeadlines", "streamDeadlines", "tailDeadlines", "vaultDeadlines"):
+                      "transactionDeadlines", "gridfsDeadlines", "streamDeadlines", "tailDeadlines", "vaultDeadlines",
+                      "selectionSamples"):
             summary[field] += result[field]
         witnesses.update(result["passingWitnesses"])
     summary["passingWitnesses"] = dict(witnesses)

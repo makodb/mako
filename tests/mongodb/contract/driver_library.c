@@ -219,6 +219,8 @@ static bool scan_call(const char *api, const bson_t *req, bson_t *out) {
 }
 
 bool library_query(const char *api, const bson_t *req, bson_t *out) {
+    if (bson_has_field(req, "selectionFixture") || bson_has_field(req, "rttFixture"))
+        return selection_query(api, req, out);
     if (!strcmp(api, "mongoc_handshake_data_append")) {
         bool ok = mongoc_handshake_data_append(text(req, "driverName"), text(req, "driverVersion"),
                                                text(req, "platform"));

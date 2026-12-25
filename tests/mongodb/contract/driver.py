@@ -97,7 +97,7 @@ def compile_adapter(directory, offline, *, encryption=False, trace=False, dns=Fa
         HOME / "driver_uri_options.c", HOME / "driver_socket.c",
         HOME / "driver_description.c", HOME / "driver_settings.c", HOME / "driver_policy.c",
         HOME / "driver_owner.c", HOME / "driver_modify.c", HOME / "driver_txn_opts.c", HOME / "driver_callback.c",
-        HOME / "driver_command.c",
+        HOME / "driver_command.c", HOME / "driver_selection.c",
     ]
     if encryption:
         cflags.append("-DMONGODB_ENCRYPTION_ADAPTER")
@@ -105,13 +105,17 @@ def compile_adapter(directory, offline, *, encryption=False, trace=False, dns=Fa
     # The temporary build is private to this invocation. Keep the link
     # order stable even when translation units finish out of order.
     with tempfile.TemporaryDirectory(dir=directory) as work:
-        # Use the pinned source headers for the session and DNS test hooks.
+        # Use the pinned source headers for session, server selection and DNS test hooks.
         source_root = build_driver.driver_source(work, offline) / "src"
         test_headers = ["-isystem", source_root / "libmongoc/src", "-isystem", source_root / "common/src"]
+        config = (source_root / "common/src/common-config.h.in").read_text()
+        (Path(work) / "common-config.h").write_text(config.replace("@MONGOC_ENABLE_DEBUG_ASSERTIONS@", "0"))
 
         def compile_unit(source):
             obj = Path(work) / source.with_suffix(".o").name
             extra = test_headers if source.name in ("driver_callback.c", "driver_uri.c") else ()
+            if source.name == "driver_selection.c":
+                extra = [*test_headers, "-isystem", work]
             subprocess.run(["cc", *cflags, *extra, "-c", source, "-o", obj], check=True, env=env)
             return obj
 
@@ -119,9 +123,6 @@ def compile_adapter(directory, offline, *, encryption=False, trace=False, dns=Fa
             objects = list(pool.map(compile_unit, sources))
         subprocess.run(["cc", "-pthread", *objects, "-o", binary, *flags("--libs")], check=True, env=env)
         if dns or live_dns:
-            # This private header isn't installed. Match the Release build.
-            config = (source_root / "common/src/common-config.h.in").read_text()
-            (Path(work) / "common-config.h").write_text(config.replace("@MONGOC_ENABLE_DEBUG_ASSERTIONS@", "0"))
             # The live executable contains no mock resolver.
             source = "dns_live.c" if live_dns else "dns_observer.c"
             name = "driver-live-dns" if live_dns else "driver-dns"
@@ -239,14 +240,22 @@ def invoke_runtime(binary, plan):
     return _invoke_direct(binary, expected, "--driver-runtime", "driver runtime")
 
 
+@cache
+def _library_inputs():
+    from contract_export import canonical, term
+    from mongo80 import library, server_choice
+    import sources
+    programs = [*library.histories(), *server_choice.histories(sources.rows("selection_fixtures"))]
+    return {p.name: (p, canonical(term(p))) for p in programs}
+
+
 def invoke_library(binary, plan):
     from contract_export import canonical, term
-    from mongo80 import library
-    expected = next((p for p in library.histories() if p.name == plan.name), None)
-    if expected is None or canonical(term(plan)) != canonical(term(expected)):
+    expected = _library_inputs().get(plan.name)
+    if expected is None or canonical(term(plan)) != expected[1] or canonical(term(expected[0])) != expected[1]:
         raise ValueError("unregistered library program")
     with tempfile.TemporaryDirectory() as work:
-        return _invoke_direct(Path(binary).resolve(), expected, "--library", "library adapter", cwd=work)
+        return _invoke_direct(Path(binary).resolve(), expected[0], "--library", "library adapter", cwd=work)
 
 
 @cache
