@@ -1205,7 +1205,7 @@ int main(int argc, char **argv) {
         }
         monitor.router = bson_has_field(req, "observeRouter");
         monitor.selected = bson_has_field(req, "observeSelected");
-        monitor.watch_target = bson_has_field(req, "observeWatchTarget");
+        monitor.watch_target = bson_has_field(req, "observeWatchTarget") || bson_has_field(req, "observeCursorTarget");
         monitor.operation = bson_has_field(req, "observeOperation");
         monitor.metadata = monitor.cursor || monitor.write_result || monitor.snapshot || monitor.attempts ||
                            monitor.server_replies ||

@@ -4,6 +4,17 @@
 #include <stdlib.h>
 #include <string.h>
 
+static mongoc_read_prefs_t *cursor_preference(const bson_t *req) {
+    if (!bson_has_field(req, "cursorPreference")) return NULL;
+    const char *mode = text(req, "cursorPreference");
+    if (!strcmp(mode, "primary")) return mongoc_read_prefs_new(MONGOC_READ_PRIMARY);
+    if (!strcmp(mode, "primaryPreferred")) return mongoc_read_prefs_new(MONGOC_READ_PRIMARY_PREFERRED);
+    if (!strcmp(mode, "secondary")) return mongoc_read_prefs_new(MONGOC_READ_SECONDARY);
+    if (!strcmp(mode, "secondaryPreferred")) return mongoc_read_prefs_new(MONGOC_READ_SECONDARY_PREFERRED);
+    if (!strcmp(mode, "nearest")) return mongoc_read_prefs_new(MONGOC_READ_NEAREST);
+    exit(2);
+}
+
 bool invoke_cursor(mongoc_client_t *client, cursor_pair_t *pair, uint32_t selected,
                    const bson_t *req, bson_t *out) {
     const char *api = text(req, "api");
@@ -17,7 +28,9 @@ bool invoke_cursor(mongoc_client_t *client, cursor_pair_t *pair, uint32_t select
         subdoc(req, "filter", &filter);
         const char *db = bson_has_field(req, "database") ? text(req, "database") : "contract";
         mongoc_collection_t *coll = mongoc_client_get_collection(client, db, text(req, "collection"));
-        *cursor = mongoc_collection_find_with_opts(coll, &filter, &opts, NULL);
+        mongoc_read_prefs_t *preference = cursor_preference(req);
+        *cursor = mongoc_collection_find_with_opts(coll, &filter, &opts, preference);
+        mongoc_read_prefs_destroy(preference);
         BSON_APPEND_BOOL(out, "success", *cursor != NULL);
         mongoc_collection_destroy(coll);
         bson_destroy(&filter);

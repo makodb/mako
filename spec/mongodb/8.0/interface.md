@@ -4976,6 +4976,22 @@ send one monitored ping from each handle. Verify its session ID,
 absence of transaction fields and reuse order using public calls.
 Run all four schedules with `--suite session-reuse`.
 
+### Cursor sessions with read preferences
+
+Run [session test 11](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/sessions/tests/README.md#L146-L152)
+on a standalone, a directly connected replica member and all three
+members of a healthy voting set. For each deployment use primary,
+primaryPreferred, secondary, secondaryPreferred and nearest. Use the
+cursor's read preference. Direct selection has only one possible
+target. When all three voters are eligible, require the preferred
+role if one was specified. Wait for all three acknowledgments before
+opening the cursor.
+
+Insert three rows, sort by key and read two on the first batch.
+Bind the find UUID, cursor ID, host and driver server ID. Require
+the matching getMore on the same member and session. Check all rows
+and the exhausted handle before closing. Use `--suite session-read-prefs`.
+
 ### Session return with unread rows
 
 The [session tests 8 and 9](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/sessions/tests/README.md#L124-L139)

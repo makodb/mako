@@ -228,7 +228,7 @@ from mongo80 import cross_rename, routed_restart, stream_restart, stream_shardin
 from mongo80 import stream_expired, stream_members, stream_routed
 from mongo80 import stream_initial, stream_positions, watch_catalog, watch_changes, watch_resume
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
-from mongo80 import session_buffer, session_reuse
+from mongo80 import session_buffer, session_preference, session_reuse
 from mongo80 import concerns, replica, retry, retry_client, session_access, session_client, sessions
 from mongo80 import session_store
 from mongo80 import cluster_parameters, expiry, oplog, read_limits, transaction_client, transactions, write_block
@@ -1506,6 +1506,11 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError(f"invalid callback lifetime in {plan.name}")
             if any(key not in exports for s in plan.steps for key in apm.getters(s)):
                 raise ValueError(f"unknown callback getter in {plan.name}")
+        if layer == "client" and (plan.name.startswith(session_preference.PREFIX)
+                or any({"cursorPreference", "observeCursorTarget"}.intersection(s.request)
+                       or session_preference.RULE in s.rules for s in plan.steps)):
+            if not session_preference.registered(plan):
+                raise ValueError("unregistered session read preference")
         if layer == "client" and (plan.name.startswith(session_reuse.PREFIX) or any(
                 "poolOrder" in s.request or {session_reuse.USED, session_reuse.UNUSED}.intersection(s.rules)
                 for s in plan.steps)):
@@ -1908,6 +1913,7 @@ def validate(plans, rules, layer="wire"):
                        bson_option_values.quorum(),
                        *(p for m in VOTER_CONTROLS for p in voter_cases(m))) if layer == "wire" else (
                 *stable_client.ordinary([voters.client()]), *stream_members.histories(),
+                *session_preference.histories(),
                 *pooled_clients(replica.VOTERS), *isolation_client.histories())
             from mongo80.terms import same_pattern
             if not any(p.name == plan.name and same_pattern(p, plan) for p in allowed):
@@ -3437,6 +3443,8 @@ def _suites():
     clients.extend(session_orders)
     session_buffers = list(session_buffer.histories())
     clients.extend(session_buffers)
+    session_prefs = list(session_preference.histories())
+    clients.extend(session_prefs)
     direct_clients = client_lifetime.histories()
     clients.extend(direct_clients)
     error_clients = client_errors.histories()
@@ -3974,6 +3982,7 @@ def _suites():
             "sessions": session_wire + session_clients,
             session_reuse.SUITE: session_orders,
             session_buffer.SUITE: session_buffers,
+            session_preference.SUITE: session_prefs,
             client_lifetime.SUITE: direct_clients,
             client_errors.SUITE: error_clients,
             "transactions": txn + txn_clients + commit_examples + txn_write_examples + txn_fault_cases,

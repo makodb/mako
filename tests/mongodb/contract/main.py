@@ -137,7 +137,7 @@ def command_line():
                                           "api-continuations", "api-commands", "operational-options",
                                           "api-exclusions", "reply-fields", "reply-conditions",
                                           "read-admission", "applied-concerns",
-                                          "session-reuse", "session-buffer",
+                                          "session-reuse", "session-buffer", "session-read-prefs",
                                           "topology", "forced-stepdown", "oplog", "sessions", "session-access",
                                           "write-block", "profiling", *(m.SUITE for m in contract.OPTION_TYPES.values()),
                                           *(m.SUITE for m in contract.API_OPTIONS),

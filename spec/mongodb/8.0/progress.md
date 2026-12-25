@@ -12896,6 +12896,15 @@ All 3,356 offline tests and 77 session buffer checks passed. The
 cursor and snapshot suites passed 749 steps. Four of 70 reuse steps
 still differ, with all four matching C pruning. No Mako run.
 
+**Cursor session continuity for five read preferences**
+(`55f5b746e44cbcfc`, 16,536 histories, 4,744 rules, 2,324 documents).
+Use a standalone, a single direct replica connection and a
+discovered three-voter set for session prose 11. Check the
+selected role, server ID, host, UUID and open cursor ID together.
+All 3,358 offline tests passed. All 477 preference, 77 buffer and
+552 cursor steps passed. Four of 70 reuse checks still differed
+and all four matched the C source prediction. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
