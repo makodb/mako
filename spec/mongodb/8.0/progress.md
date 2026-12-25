@@ -12830,6 +12830,14 @@ two concurrent callers using the pinned Rust driver's CMAP API.
 All 3,342 offline checks, 54 focused event steps, 823 driver helper
 steps and 52 separate C pool steps passed. No Mako run.
 
+**Numbered retry scenarios**
+(`1e36994808da3eed`, 16,506 histories, 4,730 rules, 2,210 documents).
+Extract eight read and ten write scenarios and 20 C registrations.
+Link the 17 applicable cases to 24 distinct programs and preserve
+the removed storage engine prerequisite. All 3,345 offline tests
+passed. Five focused suites passed 283 of 285 steps. Both differences
+matched the independent source predictions. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

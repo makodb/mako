@@ -4511,6 +4511,54 @@ and require a fresh identity for the next implicit read. This models the
 client-visible close. The server operation to install a failpoint remains
 partial. A lost reply *after* dispatch is a separate fault.
 
+## Numbered retry prose tests
+
+The [source index](inventory/retry_prose.jsonl) lists the eight
+[read](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/retryable-reads/tests/README.md#L13-L322)
+and ten [write](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/retryable-writes/tests/README.md#L68-L516)
+scenarios. Read sections 2 and 3 and write section 6 contain numbered
+cases. Count each case once. Check the definition and registration of
+each of the 20 associated C functions. The functions document scenarios
+and inputs. A reference to a function gives no execution credit.
+
+| Read | Write | Selection | Required observation |
+|---|---|---|---|
+| 1 | 2 | `retry-pool`, `retry-cmap` | Two calls complete, three command starts, pool clears after successful checkout, next checkout fails for connection error |
+| 2.1 | 4 | `retry-routers` | Each of two routers returns an error, hosts and server IDs change |
+| 2.2 | 5 | `retry-routers` | With one router, first attempt fails and retry succeeds there |
+| 3.1–3.3 | | `retry-members` | A retried primaryPreferred read changes server only on overload with retargeting enabled |
+| | 1 | MMAPv1 | The driver must return code 20 with the actionable retryWrites message |
+| | 3 | `retry-sequences` | Recover the original concern error when the later failure says no writes took place |
+| | 6.1–6.3 | `retry-sequences` | Apply the NoWritesPerformed rule to the complete sequence of error labels |
+| 4, 5 | 6.4, 6.5 | `retry-sequences` | Stop at the extended attempt limit and apply backoff only for overload |
+
+Use two workers with one available connection for the pool tests.
+The C driver exposes commands, results and server monitoring. Its pool
+loans an entire client to one application thread. A separate Rust driver
+program observes the required CMAP events and command attempts together.
+Do not infer a connection checkout failure from a C command retry.
+
+The [8.0 manual](https://www.mongodb.com/docs/v8.0/reference/configuration-options/#removed-mmapv1-options)
+records removal of MMAPv1. The C [storage engine test](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/test-mongoc-retryable-writes.c#L483-L531)
+uses a private peer. No 8.0 run can satisfy the legacy engine prerequisite.
+For write 3, retain the published fail point without an error message
+and separately exercise the C example with a message. Keep the write 5
+socket closure distinct from the C test using a labeled reply.
+
+Use one read and one write sequence to make both the limit and backoff
+checks. Validate the first failed event before arming the next failure.
+Attempt counts and endpoint identities are observable at the public API.
+Inspect the [coverage probe](validation/README.md#retry-selection-and-backoff)
+separately to distinguish deprioritization from random selection and
+check the sleep and skip paths without a timing threshold.
+
+```sh
+for suite in retry-pool retry-cmap retry-routers retry-members retry-sequences
+do
+  scripts/mongodb_container.sh bash scripts/test_mongodb.sh run mongodb --offline --suite "$suite"
+done
+```
+
 ## Retryable writes
 
 On the replica profile, the [retry transition](mongo80/retry.py) assigns

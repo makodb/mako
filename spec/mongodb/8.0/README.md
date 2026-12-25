@@ -25,6 +25,12 @@ consult the [source and executable links](inventory/crud_prose.jsonl).
 Run both the ordinary and fault selections to exercise their distinct
 requirements. The index records C interface limitations and removals.
 
+The [retry index](inventory/retry_prose.jsonl) links the eight read
+and ten write scenarios to C test registrations and the five
+[focused selections](interface.md#numbered-retry-prose-tests).
+Check the [instrumented runs](validation/README.md#retry-selection-and-backoff)
+for branches that command monitoring alone cannot identify.
+
 For the [change stream tests](interface.md#numbered-change-stream-prose-tests),
 the [topology index](inventory/stream_prose.jsonl) maps 13 active
 requirements to 25 applicable replica and router cases. Run the

@@ -16,6 +16,7 @@ import sys
 import sources
 import crud_prose
 import stream_prose
+import retry_prose
 import unified
 
 sys.path.insert(0, str(sources.SPEC))
@@ -3681,6 +3682,14 @@ def _suites():
     watches, watch_faults, watch_router_faults = stream_prose.validate(
         sources.rows("stream_prose"), clients, native, targets, rules)
     discovery = native_programs(rules, programs, server_discovery)
+    retry_suites = retry_prose.validate(sources.rows("retry_prose"), {
+        "retry-routers": [p for p in targets if router_retries.selected(p)],
+        "retry-sequences": [p for p in native if getattr(p, "suite", None) in retry_sequences.SUITES],
+        "retry-members": [p for p in native if retry_members.selected(p)],
+        "retry-pool": [p for p in discovery if retry_pool.selected(p)],
+        "retry-cmap": [h for h in helpers if set(h.steps[0].rules) &
+                       {driver_helpers.RETRY_READ, driver_helpers.RETRY_WRITE}],
+    }, rules)
     deployed = {p.name: p.profile for p in
                 plans + clients + storage + pools + native + targets + discovery + controlled + helpers
                 + authenticated + monitored + proxied + balanced_observers + key_clients + machine + qe_clients}
@@ -3711,8 +3720,6 @@ def _suites():
             server_discovery.SUITE: discovery,
             pool_faults.SUITE: controlled,
             driver_helpers.SUITE: helpers,
-            "retry-cmap": [h for h in helpers if set(h.steps[0].rules) &
-                           {driver_helpers.RETRY_READ, driver_helpers.RETRY_WRITE}],
             auth_retries.SUITE: authenticated,
             auth_monitor.SUITE: monitored,
             lb_programs.SUITE: proxied,
@@ -3995,10 +4002,7 @@ def _suites():
             "stream-prose": [rs[0], routing.bootstrap(), voter_wire[0], *watches],
             "stream-recovery": watch_faults,
             "stream-router-faults": watch_router_faults,
-            "retry-routers": [p for p in targets if router_retries.selected(p)],
-            "retry-sequences": [p for p in native if getattr(p, "suite", None) in retry_sequences.SUITES],
-            "retry-members": [p for p in native if retry_members.selected(p)],
-            "retry-pool": [p for p in discovery if retry_pool.selected(p)],
+            **retry_suites,
             "bulk-handles": handle_calls,
             "generated-ids": generated_calls,
             "insert-validation": insert_validation,
