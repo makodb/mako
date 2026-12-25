@@ -4,6 +4,11 @@ The [active plan](completion.md) covers the specification and its
 independent MongoDB and C driver audits. The deployment commands for
 Mako below are retained for the later implementation phase.
 
+Start with the [latest full reference audit](validation/README.md#latest-full-audit)
+for measured coverage, then check the [milestones](completion.md#milestones)
+and the [remaining limits](interface.md#domain-and-obligations-still-open).
+Focused results on later revisions appear in the [progress log](progress.md).
+
 This directory is the boundary between published MongoDB behavior and
 the Mako implementation. See the [roadmap](../../../docs/architecture/mongodb-8-roadmap.md)
 for milestones, scope and the rule for handling disagreements.

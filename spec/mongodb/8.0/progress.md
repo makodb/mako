@@ -12641,6 +12641,15 @@ extractor. All 3,302 offline tests, 34 name, five validation
 and 4,693 GridFS steps passed. The separate GridFS comparison
 matched 15 of 58 predictions. No Mako run.
 
+**Reconcile batch limits, partial results and the pool entry counter**
+The 58 selections at `7b71156746` covered 16,236 histories and
+4,615 rules. MongoDB passed 140,010 of 140,845 steps. All had
+verdicts. Three new bulk differences matched a second prediction.
+Private libmongoc passed 665 of 719 programs. The pool counter
+differed in two of twenty separate repeats. Retain both samples,
+the verifier and the unconfirmed published assertion. Rebuild all
+seven evidence indexes and verify the full manifest. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -281,6 +281,12 @@ that failed on date expressions matched independent predictions.
 The sync source check still requires the primary. The private
 driver suites passed 665 of 719 programs.
 
+The [bulk audit](../../spec/mongodb/8.0/validation/README.md#bulk-messages-and-partial-results)
+at `7b71156746` covers 16,236 histories. MongoDB passed 140,010 of
+140,845 steps with every verdict recorded. One pool counter
+differed on the supplemental comparison and two of twenty repeats.
+The private C suites passed 665 of 719 programs.
+
 The [reply conditions](../../spec/mongodb/8.0/README.md#reply-conditions)
 link optional fields and omissions to specific rules. Reconcile the
 confirmed field observations in each new audit. For a missing field

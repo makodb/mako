@@ -1,0 +1,110 @@
+{
+  "harnessSHA256": "94814a2a5480b56c8da0c6ba921f6cd5d5b9f1272495eafe4547f9637c61e39b",
+  "history": "pool-recovery-hello-network-error-1",
+  "historySHA256": "fe2980733247d77916fa4d84b6f2970ac2ba3d84ecbcd4e12f32dbab65c751c4",
+  "revision": "7b71156746a20578ba09e7b9e704b4298bddbe91",
+  "samples": [
+    {
+      "passed": true,
+      "recoveryCounts": {
+        "end": 4,
+        "history": "pool-recovery-hello-network-error-1",
+        "start": 0,
+        "waitCount": 1
+      },
+      "startUTC": "2026-12-25T09:56:55.169361+00:00"
+    },
+    {
+      "passed": true,
+      "recoveryCounts": {
+        "end": 4,
+        "history": "pool-recovery-hello-network-error-1",
+        "start": 0,
+        "waitCount": 1
+      },
+      "startUTC": "2026-12-25T09:56:57.670490+00:00"
+    },
+    {
+      "passed": false,
+      "recoveryCounts": {
+        "end": 5,
+        "history": "pool-recovery-hello-network-error-1",
+        "start": 0,
+        "waitCount": 1
+      },
+      "startUTC": "2026-12-25T09:57:00.164416+00:00"
+    },
+    {
+      "passed": true,
+      "recoveryCounts": {
+        "end": 4,
+        "history": "pool-recovery-hello-network-error-1",
+        "start": 0,
+        "waitCount": 1
+      },
+      "startUTC": "2026-12-25T09:57:03.156169+00:00"
+    },
+    {
+      "passed": true,
+      "recoveryCounts": {
+        "end": 4,
+        "history": "pool-recovery-hello-network-error-1",
+        "start": 0,
+        "waitCount": 1
+      },
+      "startUTC": "2026-12-25T09:57:05.661957+00:00"
+    },
+    {
+      "passed": true,
+      "recoveryCounts": {
+        "end": 4,
+        "history": "pool-recovery-hello-network-error-1",
+        "start": 0,
+        "waitCount": 1
+      },
+      "startUTC": "2026-12-25T09:57:08.609781+00:00"
+    },
+    {
+      "passed": true,
+      "recoveryCounts": {
+        "end": 4,
+        "history": "pool-recovery-hello-network-error-1",
+        "start": 0,
+        "waitCount": 1
+      },
+      "startUTC": "2026-12-25T09:57:11.599054+00:00"
+    },
+    {
+      "passed": true,
+      "recoveryCounts": {
+        "end": 4,
+        "history": "pool-recovery-hello-network-error-1",
+        "start": 0,
+        "waitCount": 1
+      },
+      "startUTC": "2026-12-25T09:57:14.088367+00:00"
+    },
+    {
+      "passed": true,
+      "recoveryCounts": {
+        "end": 4,
+        "history": "pool-recovery-hello-network-error-1",
+        "start": 0,
+        "waitCount": 1
+      },
+      "startUTC": "2026-12-25T09:57:16.577794+00:00"
+    },
+    {
+      "passed": true,
+      "recoveryCounts": {
+        "end": 4,
+        "history": "pool-recovery-hello-network-error-1",
+        "start": 0,
+        "waitCount": 1
+      },
+      "startUTC": "2026-12-25T09:57:19.072511+00:00"
+    }
+  ],
+  "specSHA256": "a4a0cce8876fef40ea922610affd0b6f59fd327a0a0678f4e69045082957446c",
+  "suite": "pool-faults"
+}

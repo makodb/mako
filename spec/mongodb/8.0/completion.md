@@ -8,6 +8,10 @@ hold. The starting point is commit `44b526e77`, contract
 [reference audit](validation/README.md) accounts for the baseline
 and the [decision ledger](reviews.json) tracks the original 117 questions.
 
+See the [latest full audit](validation/README.md#latest-full-audit)
+and [milestones](#milestones) for the current scope. The following
+checkpoints preserve the history of the reference runs.
+
 The [conditional reply audit](validation/README.md#conditional-replies-and-recovery-counters)
 records the first 54-selection run with explicit parent counts and a
 separate disabled-chaining observation. Every scheduled MongoDB step
@@ -173,6 +177,12 @@ at `3f57d58059` covers 16,199 histories and all 4,592 scheduled rules.
 MongoDB passed 139,680 of 140,512 steps, with no gaps in execution.
 Of 832 failures, 682 matched independent source predictions. The
 private C suites passed 665 of 719 programs.
+
+The [bulk audit](validation/README.md#bulk-messages-and-partial-results)
+at `7b71156746` covers 16,236 histories and 4,615 rules. MongoDB
+passed 140,010 of 140,845 steps. Three new bulk discrepancies
+matched another source prediction. A pool count differed again in
+two of twenty separate repeats. The C suites passed 665 of 719 programs.
 
 ## Evidence and decisions
 

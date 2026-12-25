@@ -1,5 +1,14 @@
 # Reference validation
 
+## Latest full audit
+
+See [bulk messages and partial results](#bulk-messages-and-partial-results)
+at `7b71156746` for the latest complete set of selections.
+The [progress log](../progress.md) also records focused runs.
+Each audit applies only to its stated source, contract and harness.
+
+## Starting audit
+
 The [starting audit](baseline.json) covers all 3,903 distinct symbolic
 programs in specification `04eb770d7eb64168`. The manual and driver
 sources supply the rules. Reports supply only the validation results.
@@ -972,6 +981,85 @@ file=spec/mongodb/8.0/validation/arguments-options.json
 python3 tests/mongodb/contract/reference_findings.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/option_report.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/assertion_evidence.py --revision 7e5c03f0e6 "$file"
+```
+
+## Bulk messages and partial results
+
+The [audit](batches-options.json) covers 16,236 histories at
+`7b71156746a20578ba09e7b9e704b4298bddbe91`, contract `a4a0cce8876fef40`.
+All 3,272 offline tests passed. The 58 selections used MongoDB
+Community 8.0.38 and libmongoc 2.6.1.
+
+| Selection | Histories or programs passed | MongoDB steps passed |
+|---|---:|---:|
+| Main | 14,958 / 15,358 | 123,131 / 123,961 |
+| 26 supplemental | 1,532 / 1,537 | 16,879 / 16,884 |
+| 31 private C | 665 / 719 | Separate peer |
+
+MongoDB passed 140,010 of 140,845 steps. Every scheduled step
+had a verdict. Of 4,615 rules, 4,196 passed everywhere, 248
+passed at some sites and 171 passed nowhere. The [comparison
+index](batches-findings.md) accounts for 835 failures. A second
+prediction matched on 685, neither matched on 52, and 98 had a
+single prediction. Of the failures, 430 followed an earlier
+failure in the same history.
+
+Three additional bulk steps failed since the [expression audit](#expression-results-and-calendar-inputs).
+One operation produced a single command across the predicted
+split. Two ordered writes returned no partial result. All three
+matched the independent release predictions. The disabled-chaining
+step passed this time. A separate pool count failed.
+
+For `pool-recovery-hello-network-error-1`, the event and data
+checks passed. The server entry count rose by five where the
+schedule required four. The [ten fresh deployments](batches-pool.json)
+repeated only this history. Nine reported four entries and one
+reported five. A [second set of ten](batches-pool-check.json)
+run through the published sampler reproduced that same distribution.
+All twenty observed one pool clear at the wait.
+The samples preserve the original mismatch and provide no evidence
+about its cause. The [assertion index](batches-assertions.json)
+keeps the associated operation unconfirmed. Of 6,303 modeled
+assertions, 6,293 matched and nine differed. Two other sites
+were ignored and 2,400 were gated.
+
+The [private C results](batches-private.md) retain 54 failed
+programs. The [command report](batches-commands.md) records a
+passing required C event for every active command. See the
+[manual option](batches-coverage.md), [strict field](batches-fields.md)
+and [successful field](batches-accepted.md) tables for the limits
+of those results.
+
+```sh
+file=spec/mongodb/8.0/validation/batches-options.json
+for tool in reference_findings option_report assertion_evidence strict_report stable_report command_report private_profiles
+do
+  python3 tests/mongodb/contract/"$tool".py --revision 7b71156746 "$file"
+done
+```
+
+Use the [pool verifier](pool_repeat.py) with the original
+harness and either sample file. To repeat the experiment with cached dependencies,
+replace the two arguments beginning with `--verify` with
+`--repeat`. It prints new JSON without changing the archived samples.
+
+```sh
+python3 - <<'CHECK_POOL'
+from pathlib import Path
+from subprocess import run
+from tempfile import TemporaryDirectory, TemporaryFile
+
+here = Path("spec/mongodb/8.0/validation")
+with TemporaryDirectory(dir=".") as root, TemporaryFile() as archive:
+    run(["git", "archive", "7b71156746", "--", "scripts/test_mongodb.sh",
+         "scripts/mongodb_in_container.sh", "spec/mongodb/8.0",
+         "tests/mongodb/reference.json", "tests/mongodb/contract"], stdout=archive, check=True)
+    archive.seek(0)
+    run(["tar", "-C", root, "-xf", "-"], stdin=archive, check=True)
+    run(["scripts/mongodb_container.sh", "env",
+         f"PYTHONPATH={root}/spec/mongodb/8.0:{root}/tests/mongodb/contract",
+         "python3", "-B", here / "pool_repeat.py", "--verify", here / "batches-pool.json"], check=True)
+CHECK_POOL
 ```
 
 ## Expression results and calendar inputs
