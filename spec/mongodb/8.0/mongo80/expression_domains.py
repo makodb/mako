@@ -1,5 +1,6 @@
 """Paired expression cases whose expected rejections follow from the evaluator."""
 
+from . import date_readings
 from .angles import OPS as ANGLES
 from .array_cases import project
 from .binary_cases import trials as binary_trials
@@ -244,8 +245,9 @@ def cases(*, driver):
     for family in (numbers, arrays, text, dates, conversions):
         for name, label, valid, invalid, rule in family():
             target = Subject("expression", name, label)
-            yield calculated(target, [row], project(result={name: valid}), project(result={name: invalid}),
-                             rule, driver=driver)
+            trial = calculated(target, [row], project(result={name: valid}), project(result={name: invalid}),
+                               rule, driver=driver)
+            yield date_readings.paired(trial)
     for name, label, valid, invalid, rule, code in branches():
         target = Subject("expression", name, label)
         yield aggregate(target, [ROW], project(result={name: valid}), project(result={name: invalid}),

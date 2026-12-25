@@ -59,7 +59,7 @@ def annotate(call, config):
         return call  # No API field can be observed in an empty event.
     events = annotate_events(expected["events"], api)
     expected["events"] = events
-    if type(call) is ComparedCall and call.review.expect.fields.get("events"):
+    if isinstance(call, ComparedCall) and call.review.expect.fields.get("events"):
         other = call.review.expect
         fields = {**other.fields, "events": annotate_events(other.fields["events"], api)}
         call = replace(call, review=replace(call.review, expect=replace(other, fields=fields)))

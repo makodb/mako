@@ -117,6 +117,7 @@ from mongo80 import index_metadata
 from mongo80 import image_collation
 from mongo80 import array_collation
 from mongo80 import find_constraints
+from mongo80 import date_readings
 from mongo80 import pipeline_constraints
 from mongo80 import date_directives, round_boundaries, zone_arguments
 from mongo80 import request_metadata
@@ -3868,6 +3869,7 @@ def _suites():
             "bitwise": bit_filters + bit_expressions + bit_clients,
             "windows": window_stages + window_clients,
             operator_trials.SUITE: constraints + constraint_clients,
+            date_readings.SUITE: [p for p in (*constraints, *constraint_clients) if date_readings.selected(p)],
             find_constraints.SUITE: [p for p in (*constraints, *constraint_clients)
                                      if p.name.removeprefix("driver-").startswith(find_constraints.PREFIX)],
             pipeline_constraints.SUITE: [p for p in (*constraints, *constraint_clients)

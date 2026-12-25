@@ -10468,6 +10468,26 @@ visible change from a different error code. The raw C database
 helper must expose the item error in its BSON reply. Credit for the
 rejection requires the control and readback on both paths.
 
+#### Independent date parsing predictions
+
+Run `--suite date-constraints` to examine the [three disputed
+operands](mongo80/date_readings.py) across aggregation, find and
+pipeline updates. The original interpretation rejects a timezone
+argument on a string ending in `Z` and requires four digits for
+`%Y`. Score a second interpretation using the existing calendar
+controls. Restrict it to the two explicit UTC forms and the complete
+date with year 201. Compute the UTC instant independently of the
+server and require the complete control command to predict that
+same date.
+
+The second reading requires that exact timestamp in either
+projection. An equivalent date in the update must leave the same
+stored date and increment the counter again. Compare the write
+counts and all stored fields separately. Both C predictions require
+the same monitored events. A successful second reading gives no
+credit for a required rejection. Nonzero offsets, regional names
+and incomplete dates do not receive this alternative.
+
 #### Stable shared arguments
 
 Use [explicit strict requests](mongo80/api_stable_shared.py) with each

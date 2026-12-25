@@ -316,6 +316,55 @@
       ],
       "reason": "The C command makes the same distinction between a successful UTC result and failure with server code 40485. Preserve the required monitored event on both readings."
     },
+    "date.redundant_utc": {
+      "kind": "interpretation",
+      "related": [
+        "date.double_zone",
+        "date.input_zone_equivalent"
+      ],
+      "reason": "The control covers a redundant UTC indication with a fallback. Transfer that reading to the complete expression without a fallback. Require the same UTC instant and test no nonzero or regional zone as equivalent."
+    },
+    "date.complete_short_year": {
+      "kind": "interpretation",
+      "related": [
+        "date.layout_error",
+        "date.input_year_equivalent"
+      ],
+      "reason": "The incomplete year example does not settle the width of a complete date. Check the same alternative as the padded calendar control, retaining the original conversion failure."
+    },
+    "date.assignment_twice": {
+      "kind": "interpretation",
+      "related": [
+        "write.assignment_preserved",
+        "date.redundant_utc",
+        "date.complete_short_year"
+      ],
+      "reason": "A second successful pipeline advances the counter but computes the same instant. Check the full postcondition even if neither error prediction passed."
+    },
+    "client.redundant_utc": {
+      "kind": "driver",
+      "related": [
+        "client.disputed_date",
+        "date.redundant_utc"
+      ],
+      "reason": "Check the same raw command result for a successful parse under the UTC equivalence hypothesis, leaving the error channel obligations in place."
+    },
+    "client.complete_short_year": {
+      "kind": "driver",
+      "related": [
+        "client.disputed_date",
+        "date.complete_short_year"
+      ],
+      "reason": "Check the short-year hypothesis on the monitored command result. An equal timestamp or a successful item has a different C outcome from a command failure or indexed item error."
+    },
+    "client.assignment_twice": {
+      "kind": "driver",
+      "related": [
+        "client.assignment_preserved",
+        "date.assignment_twice"
+      ],
+      "reason": "Read the full postimage on the C path using only the original inputs. The earlier server result provides neither the date nor the counter."
+    },
     "directed.returned_type": {
       "kind": "interpretation",
       "related": [

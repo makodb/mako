@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from . import find_constraints, operator_trials as trials, placement, update_constraints, writes
+from . import date_readings, find_constraints, operator_trials as trials, placement, update_constraints, writes
 from .terms import Contains, Number, Step, ok, require, same_pattern
 
 
@@ -50,7 +50,7 @@ def paired(plan, *, driver):
     result = ok(n=Number(1, True), nModified=Number(1, True))
     model.steps.append(Step(tuple(sorted(rules)), command, Contains(result.fields, (*result.absent, "upserted"))))
 
-    scoped = tuple(k for k in rejected.rules if k != find_constraints.RULE)
+    scoped = tuple(k for k in rejected.rules if k not in (find_constraints.RULE, "query.sort"))
     require(set(scoped) - set(trials.WIRE), "operand-specific restriction")
     reply = update_constraints.item_error(rejected.expect.fields["code"])
     model.steps.append(trials.Rejection((*scoped, "limits.item", RULE), {**command, "updates": [invalid]},
@@ -58,7 +58,7 @@ def paired(plan, *, driver):
     read = {"find": model.collection, "filter": {}, "sort": {"_id": 1}, "$db": model.database}
     keys = (*trials.WIRE, "wire.bson", "cursor.end", "cursor.reply", "query.sort", "find.read", PRESERVED)
     model.steps.append(Step(keys, read, placement.cursor(data, model.database + "." + model.collection)))
-    return model.finish()
+    return date_readings.paired(model.finish())
 
 
 def cases(*, driver):

@@ -268,7 +268,7 @@ def constraint_evidence(samples, forms):
             raise ValueError("operator constraint needs consecutive setup, control, rejection and readback")
         control = records[1 if watch else -3][1]
         failed = records[-2][1]
-        client = type(failed) is operator_trials.RejectedCall
+        client = isinstance(failed, operator_trials.RejectedCall)
         if not client and type(failed) is not operator_trials.Rejection:
             raise ValueError("missing operator rejection")
         target = failed.subject

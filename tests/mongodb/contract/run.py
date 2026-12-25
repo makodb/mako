@@ -123,7 +123,7 @@ def check_public_result(plan, index, step, actual, env, report, passed):
     # published example has an additional, narrower predicate.
     check(step.expect, actual, env, "libmongoc")
     rules = step.rules
-    if type(step) is ComparedCall:
+    if isinstance(step, ComparedCall):
         try:
             check(step.review.expect, actual, {}, "published")
             matched = True
@@ -254,7 +254,7 @@ def failed_call(target, plan, index, step, actual, report, error):
     terminal = terminal_review(plan, index)
     if type(plan) is not ClientHistory or not (terminal or independent_tail(plan, index)):
         raise error
-    if type(step) is ComparedCall:
+    if isinstance(step, ComparedCall):
         report["sourceReviews"].append({"history": plan.name, "step": index, "rule": step.review.rule,
                                         "matched": wire.comparison(step.review, actual)})
     record_failure(target, report["failures"], plan, index, step, error, continued=not terminal, terminal=terminal)

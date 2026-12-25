@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from .client import Call, ClientHistory, ComparedCall
 from .model import Model
 from .search_service import Exchange
-from .terms import Bind, Contains, IfPresent, Kind, Number, OneOf, Ref, Step, require, same_pattern
+from .terms import Bind, Contains, IfPresent, Kind, Number, OneOf, Ref, SourceReview, Step, require, same_pattern
 
 
 SUITE = "operator-constraints"
@@ -39,6 +39,11 @@ class Rejection(Step):
 @dataclass(frozen=True, kw_only=True)
 class RejectedCall(Call):
     subject: Subject
+
+
+@dataclass(frozen=True, kw_only=True)
+class ComparedRejection(RejectedCall, ComparedCall):
+    """A named rejection whose original predicate and separate reading are both scored."""
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -143,7 +148,7 @@ def simple_command(step, profile):
 
 def monitored(plan):
     """Keep the driver and BSON failure predicates on the same command result."""
-    from . import pipeline_constraints
+    from . import date_readings, pipeline_constraints
     calls = []
     for step in plan.steps:
         req, started = simple_command(step, plan.profile)
@@ -172,12 +177,23 @@ def monitored(plan):
             call = Call(*args, Contains(fields, ("error",)))
             if pipeline_constraints.PRESERVED in step.rules:
                 call = replace(call, rules=(*call.rules, pipeline_constraints.CLIENT))
-            if step.review:
+            if step.review and step.review.rule != date_readings.STORED:
                 require(step.review.rule == "limits.positive_skip" and "limits.zero_skip" in step.rules,
                         "known zero skip comparison")
                 call = replace(call, rules=(*call.rules, "client.constraint_zero"))
                 call = ComparedCall.alongside(call, "client.positive_skip", server_failure(step.review.expect, started))
             calls.append(call)
+        if step.review and step.review.rule in date_readings.CLIENT:
+            primary = calls[-1]
+            reply = Contains({**fields, "reply": step.review.expect}, ("error",))
+            comparison = date_readings.CLIENT[step.review.rule]
+            if type(primary) is RejectedCall:
+                keys = (*primary.rules, "client.disputed_date")
+                calls[-1] = ComparedRejection(keys, primary.command, primary.request, primary.expect,
+                                              SourceReview(comparison, reply), subject=primary.subject)
+            else:
+                require(step.review.rule == date_readings.STORED, "date readback")
+                calls[-1] = ComparedCall.alongside(primary, comparison, reply)
     return ClientHistory("driver-" + plan.name, tuple(calls), profile=plan.profile)
 
 

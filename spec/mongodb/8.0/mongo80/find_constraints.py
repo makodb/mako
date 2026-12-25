@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, replace
 
-from . import expression_constraints, expression_domains, operator_trials as trials
+from . import date_readings, expression_constraints, expression_domains, operator_trials as trials
 from .terms import require, same_pattern
 
 
@@ -52,9 +52,9 @@ def paired(plan, *, driver):
     scoped = tuple(r for r in rejected.rules if r not in PIPELINE)
     require(set(scoped) - set(trials.WIRE), "retain the operand restriction")
     command = {**request, "projection": bad, "$db": model.database}
-    model.steps.append(replace(rejected, rules=(*scoped, RULE), request=command, subject=target))
+    model.steps.append(replace(rejected, rules=(*scoped, RULE), request=command, subject=target, review=None))
     model.issue(request)
-    return model.finish()
+    return date_readings.paired(model.finish())
 
 
 def cases(*, driver):

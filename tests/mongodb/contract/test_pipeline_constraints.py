@@ -25,6 +25,7 @@ class PipelineConstraints(unittest.TestCase):
             self.assertEqual(client.name, "driver-" + subject.name)
             self.assertEqual(seed.request["documents"][0]["attempt"], 0)
             self.assertIn(cases.RULE, rejected.rules)
+            self.assertNotIn("query.sort", rejected.rules)
             self.assertIn(cases.PRESERVED, read.rules)
             self.assertIn(cases.CLIENT, client.steps[-1].rules)
             self.assertEqual([s.command for s in wire.steps], ["insert", "update", "update", "find"])

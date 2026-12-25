@@ -12362,6 +12362,17 @@ operand reads. On repeating with the registered independent reads
 the three suites passed 855 of 1,053, 270 of 284 and 58 of 60 steps
 with no missed steps. No Mako run.
 
+**Independent date parsing predictions**
+(`9fc64cc97c9ed247`, 16,157 histories, 4,586 rules, 2,208 documents).
+Freeze separate predictions for redundant UTC markers and a short
+year within a complete date. Check the projected value, update counts
+and stored attempt counter on both interfaces. Each of the 24 original
+rejections or unchanged-state predictions differed and each alternate
+matched. Keep the original failures. The focused date constraints,
+calendar inputs and operator constraints passed 48/72, 68/90 and
+16,192/16,216 steps with no omissions. All 3,244 offline tests passed.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
