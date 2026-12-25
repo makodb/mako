@@ -12621,6 +12621,16 @@ documents independently. All 32 new steps, 3,297 offline tests,
 of 108 steps and all six independent comparisons. The earlier
 split and two missing partial results still differ. No Mako run.
 
+**Numbered CRUD requirements and C registrations**
+(`efa8eabdc49f1f0f`, 16,444 histories, 4,654 rules, 2,209 documents).
+Extract 23 public sections and 14 registered C tests. Require
+an executable predicate and a distinct in-section citation for
+each link. Keep two removals, the generic explain paths, partial
+C name coverage and the delayed invalid replacement visible.
+All 3,300 offline tests passed. The 24 ordinary histories plus
+replica setup passed 161 steps. The nine fault histories passed
+49 steps. Shared cases 5 and 21 use one execution. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

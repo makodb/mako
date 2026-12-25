@@ -14672,6 +14672,50 @@ The [time-series example](https://github.com/mongodb/mongo/blob/11d6674e73e4b360
 preserves empty metadata and measurement timestamps even with the
 option false. Read every stored row after the metadata change.
 
+### Numbered CRUD prose tests
+
+The [numbered inventory](inventory/crud_prose.jsonl) binds each
+[public test](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/tests/README.md)
+to a range of lines. Where the [C driver registers a test](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/tests/test-mongoc-crud.c#L1416-L1519),
+it also records both the function and registration. Fourteen C tests
+are registered. Re-extraction checks the numbering and the named
+callbacks. Compilation requires each linked history to carry the
+specified rule and each rule to cite the corresponding section.
+
+| Case | Required observation or limitation |
+|---|---|
+| 1, 2 | Error details must agree with the succeeded insert event for concern and validation errors. |
+| 3, 4 | Put the extra model in a separate batch at the count and byte limits. |
+| 5, 21 | Observe both concern errors and retain the insert count across both batches. The shared scenario also checks for absence of a top-level error. |
+| 6 | Compare ordered and unordered duplicate errors across batches. |
+| 7, 8 | Consume both large upsert results across a continuation, including in a transaction. |
+| 9 | Preserve the first page and check cursor cleanup after a continuation error. |
+| 10 | Removed from the public suite. Check the two oversized unacknowledged writes only against the pinned C release. |
+| 11, 12 | Account for namespace bytes and reject a model that cannot fit an empty batch. |
+| 13 | Removed. There is no executable claim. |
+| 14 | Check outer explain timing through generic commands. No dedicated C explain helper is assumed. |
+| 15 | Preserve unacknowledged write concern and operation identity across split commands. |
+| 16 | Check the generated identifier before other fields on single, client bulk and collection bulk inserts. |
+| 17 | Test the two dotted database paths. Four embedded NUL inputs cannot cross the C string boundary. BSON checks remain separate. |
+| 18, 20 | Check top-level errors after earlier successes and after earlier write errors. |
+| 19 | The C append call validates the replacement eagerly. A later size error tests partial results separately. Neither substitutes for the delayed invalid replacement. |
+| 22, 23 | Check that top-level errors stop subsequent batches or continuations for both ordering modes. |
+
+The 18 `scenario` entries identify the published behavior under
+test. A scenario can still disagree with its prediction. Resolve
+every link against that revision's history and execution report.
+The other five dispositions keep their limitations even on a
+successful execution. The two focused selections use 24 ordinary
+histories plus replica setup and nine fault histories. Each shared
+history runs once. The selections grant no additional unified test credit.
+
+```sh
+for suite in crud-prose crud-prose-faults
+do
+  scripts/mongodb_container.sh bash scripts/test_mongodb.sh run mongodb --offline --suite "$suite"
+done
+```
+
 ## Multi-namespace writes
 
 For [bulkWrite](mongo80/bulk.py), let D be a vector of collections indexed

@@ -101,6 +101,7 @@ class SuiteTests(unittest.TestCase):
                 registry = {"pool-events": observers, fail_points.SUITE: controls, driver_helpers.SUITE: helpers,
                             server_faults.SUITE: native, "bulk-faults": native, server_routers.SUITE: routers,
                             "insert-faults": native,
+                            "crud-prose-faults": native,
                             server_discovery.SUITE: discovery, pool_faults.SUITE: controlled,
                             **separate}.get(name, full)
                 for h in plans:

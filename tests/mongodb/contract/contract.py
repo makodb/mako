@@ -14,6 +14,7 @@ import re
 import sys
 
 import sources
+import crud_prose
 import unified
 
 sys.path.insert(0, str(sources.SPEC))
@@ -3613,6 +3614,7 @@ def _suites():
     monitored = public_programs(rules, auth_monitor.SUITE, auth_monitor.histories())
     proxied = [lb_programs.bootstrap(), *public_programs(rules, lb_programs.SUITE, lb_programs.histories())]
     native = native_programs(rules, programs)
+    prose, prose_faults = crud_prose.validate(sources.rows("crud_prose"), clients, native, rules)
     targets = native_programs(rules, programs, server_routers)
     discovery = native_programs(rules, programs, server_discovery)
     deployed = {p.name: p.profile for p in
@@ -3917,6 +3919,8 @@ def _suites():
             "bulk-sizes": size_calls,
             "bulk-counts": count_calls,
             "bulk-pages": [rs[0], *page_calls],
+            "crud-prose": [rs[0], *prose],
+            "crud-prose-faults": prose_faults,
             "bulk-faults": [p for p in native if getattr(p, "suite", None) == bulk_faults.SUITE],
             "bulk-handles": handle_calls,
             "generated-ids": generated_calls,

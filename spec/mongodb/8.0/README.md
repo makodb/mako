@@ -15,6 +15,11 @@ check verifies their consistency and runs rejecting examples. Use
 [profile matrix](coverage.md) for a snapshot. Coverage
 reports describe the model independently of any endpoint verdict.
 
+For the 23 numbered [CRUD tests](interface.md#numbered-crud-prose-tests),
+consult the [source and executable links](inventory/crud_prose.jsonl).
+Run both the ordinary and fault selections to exercise their distinct
+requirements. The index records C interface limitations and removals.
+
 The separate [prerequisite contracts](prerequisites.md) specify cases
 which need an environment unavailable to the current audit. They have
 their own canonical export, evidence, rejected examples and digest.
