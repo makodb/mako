@@ -156,7 +156,7 @@ from mongo80.bulk_client import histories as bulk_client_histories
 from mongo80.aggregate_cases import histories as aggregate_histories
 from mongo80.atomic_client import histories as atomic_client_histories
 from mongo80 import api_continuations, api_exclusions, read_admission, result_cases
-from mongo80 import api_read_fields, api_write_fields
+from mongo80 import api_catalog_fields, api_read_fields, api_write_fields
 from mongo80 import applied_defaults, default_admission, default_propagation
 from mongo80.stable import histories as stable_histories
 from mongo80 import capped_option_pairs, catalog_option_pairs, diagnostic_option_pairs
@@ -205,7 +205,7 @@ VOTER_CONTROLS = (primary_catchup, record_replication, member_discovery, initial
                   retry_timeouts, sync_chaining, await_commit, partition_source, routed_isolation)
 PRIVATE_SUITES = (*(m.SUITE for m in VOTER_CONTROLS), resharding_fields.CONTROL,
                   balanced.SUITE, balanced_logs.SUITE, key_vault.SUITE, oidc.SUITE, queryable.SUITE)
-STRICT_FIELDS = (api_read_fields, api_write_fields)
+STRICT_FIELDS = (api_read_fields, api_write_fields, api_catalog_fields)
 
 OPTION_TYPES = {"read_type_": option_pairs, "write_type_": write_option_pairs,
                 "write_boundary_": write_boundaries, "index_type_": index_option_pairs,

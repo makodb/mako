@@ -9472,6 +9472,23 @@ would insert a different identifier. No partial insertion is allowed.
 For an excluded `userRoles` nested in `runtimeConstants`, preserve
 the wall and cluster times in the successful control.
 
+#### Strict API catalog fields
+
+For each of 24 [catalog options](mongo80/api_catalog_fields.py), send
+a strict v1 command with one unstable field and require
+`APIStrictError` 323. This includes explicit false values. Inspect
+`listCollections` or `listIndexes` immediately after the rejection.
+Remove that field, keep the same strict mode and repeat the command.
+The second catalog read must show the successful change.
+
+For example, a rejected `collMod.index.unique` with `hidden: true`
+must leave the index visible and nonunique. Without `unique`, the
+index must become hidden and remain nonunique. A time series interval
+trial must leave the granularity at seconds. Without the excluded
+interval the change to minutes must increase the maximum span from
+3,600 to 86,400 seconds. Check data survival whenever the seeded
+collection remains.
+
 #### API continuation parameters
 
 Let P be either the empty set of API parameters or version `"1"` with

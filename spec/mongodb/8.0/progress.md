@@ -11496,6 +11496,15 @@ The [full audit](validation/README.md#calendar-and-arithmetic) at
 52 matched neither and 242 had one prediction. The private C suites
 passed 664/718 programs. Later focused runs remain separate.
 
+**Strict API catalog fields**
+(`4a72c9284015b973`, 12,403 histories, 4,378 rules, 2,170 documents).
+The two exports agreed. All 3,018 tests passed. The catalog selection
+passed 296/296 steps in 48 histories, including both index images
+and both time series spans for the applicable variants. The write
+selection passed 332/332 steps. The read selection repeated the
+same eight count discrepancies in 342 steps. The original stable
+selection passed all 97 primary steps with four separate differences.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
