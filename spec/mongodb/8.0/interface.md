@@ -9652,6 +9652,30 @@ numeric and cannot expire as a date. In separate histories drop an
 index by name or by key, or drop both by array or wildcard. Require
 the exact surviving indexes and original document in each history.
 
+#### Stable storage options
+
+Use [separate strict v1 histories](mongo80/api_stable_storage.py)
+for time series with matched custom rounding and span, and for widening
+granularity from seconds through minutes to hours. Inspect the public
+and backing catalogs after creation and each change. After disabling
+expiration, allow an omitted public value or the literal `off`. Require
+absence on the bucket collection, as in the release test. Insert two
+measurements with the same public identifier and require both in time
+order after the changes.
+
+Check an explicit named v2 clustered index on date identifiers with
+and without collection expiration. Require agreement between the two
+catalog listings and a sorted read. The stored dates in these trials
+are in the future. The contract makes no demand on when a background
+worker deletes expired data.
+
+Creating a capped collection requires the excluded size field.
+Send that preparation command without API parameters. In the same
+history send strict parameters on every subsequent command, including
+the C command bodies and their events. Double the byte capacity, then
+increase the count limit from two to three. Check both dimensions at
+each point and require the final three of five sequential writes.
+
 #### API continuation parameters
 
 Let P be either the empty set of API parameters or version `"1"` with

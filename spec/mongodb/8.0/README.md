@@ -81,6 +81,8 @@ Use `--suite stable-catalog-options` for [stable catalog options](interface.md#s
 and their effects on validation, views and inherited index collation.
 Use `--suite stable-index-options` for [stable index changes](interface.md#stable-index-changes)
 and numeric and named commit quorums.
+Use `--suite stable-storage-options` for [stable storage options](interface.md#stable-storage-options)
+on time series, clustered indexes and capped collection changes.
 
 Use `--suite default-propagation` for [replica set defaults](interface.md#global-concern-defaults)
 across elections and restarts. Use `--module test_default_propagation`

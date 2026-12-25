@@ -11595,6 +11595,15 @@ failures recur, with 8/8 alternate checks matching. The 97 stable
 steps retain the four public differences. All 3,048 offline tests
 passed. No Mako run.
 
+**Stable storage options**
+(`703f4c4b529f6772`, 12,872 histories, 4,415 rules, 2,172 documents).
+Check public and bucket catalogs, custom rounding, changes of time
+granularity, collection expiration, named clustered indexes and capped
+retention. Capped setup is unversioned because size is excluded.
+All 104 new steps passed on MongoDB 8.0.38, alongside 543 catalog and
+index steps and 97 stable steps with the same four public differences.
+All 3,051 offline tests passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
