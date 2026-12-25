@@ -2,6 +2,10 @@
  * construction and disposal of a local client with public test strings. */
 #include "driver.h"
 
+#define MONGOC_COMPILATION
+#include <mongoc/mongoc-uri-private.h>
+#undef MONGOC_COMPILATION
+
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -12,6 +16,7 @@ typedef struct {
     const mongoc_read_prefs_t *prefs;
     const mongoc_read_concern_t *concern;
     bool warned;
+    bool dns;
     bson_t *diagnostics;
     uint32_t count;
 } parser_t;
@@ -27,7 +32,8 @@ static void parser_log(mongoc_log_level_t level, const char *domain, const char 
         bson_t child;
         BSON_APPEND_DOCUMENT_BEGIN(parser->diagnostics, name, &child);
         BSON_APPEND_UTF8(&child, "level", level == MONGOC_LOG_LEVEL_WARNING ? "warning" :
-                         level == MONGOC_LOG_LEVEL_ERROR ? "error" : "other");
+                         level == MONGOC_LOG_LEVEL_ERROR ? "error" :
+                         parser->dns && level == MONGOC_LOG_LEVEL_TRACE ? "trace" : "other");
         BSON_APPEND_UTF8(&child, "text", message);
         bson_append_document_end(parser->diagnostics, &child);
     }
@@ -280,6 +286,33 @@ static void disclosure_call(parser_t *parser, const bson_t *req, bson_t *out) {
     bson_append_document_end(out, &result);
 }
 
+static void apply_txt(parser_t *parser, const bson_t *req, bson_t *out) {
+    if (!parser->uri) exit(2);
+    bson_t logs = BSON_INITIALIZER;
+    bson_t txt;
+    BSON_APPEND_DOCUMENT_BEGIN(out, "txt", &txt);
+    parser->diagnostics = &logs;
+    parser->count = 0;
+    parser->dns = true;
+    bson_error_t error = {0};
+    const char *record = text(req, "txtRecord");
+    mongoc_log_trace_enable();
+    bool applied = _mongoc_uri_apply_query_string(parser->uri, mstr_cstring(record), true, &error);
+    mongoc_log_trace_disable();
+    parser->dns = false;
+    parser->diagnostics = NULL;
+    BSON_APPEND_BOOL(&txt, "applied", applied);
+    BSON_APPEND_BOOL(&txt, "tracing", MONGOC_TRACE_ENABLED);
+    if (!applied) {
+        const bool invalid = error.domain == MONGOC_ERROR_COMMAND && error.code == MONGOC_ERROR_COMMAND_INVALID_ARG;
+        BSON_APPEND_BOOL(&txt, "invalidArgument", invalid);
+        BSON_APPEND_UTF8(&txt, "message", error.message);
+    }
+    BSON_APPEND_ARRAY(&txt, "logs", &logs);
+    bson_destroy(&logs);
+    bson_append_document_end(out, &txt);
+}
+
 int driver_uri_main(const char *mode) {
     const bool prose = !strcmp(mode, "--uri-prose");
     const bool disclosure = !strcmp(mode, "--uri-disclosure");
@@ -295,6 +328,7 @@ int driver_uri_main(const char *mode) {
         if (disclosure) {
             disclosure_call(&parser, req, &result);
         } else {
+            if (!strcmp(mode, "--dns-txt") && bson_has_field(req, "txtRecord")) apply_txt(&parser, req, &result);
             parser.warned = false;
             /* Diagnostics are requested only for registered synthetic strings. */
             bson_t records = BSON_INITIALIZER;

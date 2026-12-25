@@ -494,6 +494,8 @@ def exercise_local(binary, plan):
         values = driver.invoke_sockets(binary, plan)
     elif plan in contract.local_cases()[contract.tls_streams.SUITE]:
         values = driver.invoke_tls(binary, plan)
+    elif plan in contract.local_cases()[contract.dns_txt.SUITE]:
+        values = driver.invoke_dns_txt(binary, plan)
     elif plan in contract.local_cases()[contract.uri_disclosure.SUITE]:
         values = driver.invoke_uri_disclosure(binary, plan)
     elif plan in contract.local_cases()[contract.uri_prose.SUITE]:

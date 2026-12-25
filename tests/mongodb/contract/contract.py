@@ -83,6 +83,7 @@ from mongo80 import bson_time, client_compression, driver_runtime, library, sock
 from mongo80 import uri_parser, uri_settings, wire_compression
 from mongo80 import uri_controls, uri_disclosure, uri_prose, uri_release
 from mongo80 import uri_typed
+from mongo80 import dns_txt
 from mongo80 import log_settings
 from mongo80 import status_options
 from mongo80 import identity_options
@@ -2417,6 +2418,7 @@ DRIVER_SUITES = {"insert_many": (client_batches, {"insert"}), "exhaust": (client
 
 LOCAL_SUITES = (driver_runtime.SUITE, log_settings.SUITE, uri_parser.SUITE, uri_release.SUITE,
                 uri_controls.SUITE, uri_settings.SUITE, uri_prose.SUITE, uri_disclosure.SUITE, uri_typed.SUITE,
+                dns_txt.SUITE,
                 socket_calls.SUITE, tls_streams.SUITE, bson_time.SUITE, vector_views.SUITE,
                 bson_prose.SUITE, bson_corpus.SUITE, library.SUITE)
 
@@ -2437,6 +2439,7 @@ def local_cases():
             uri_prose.SUITE: uri_prose.histories(),
             uri_disclosure.SUITE: uri_disclosure.histories(sources.rows("uri_disclosure")),
             uri_typed.SUITE: uri_typed.histories(sources.rows("uri_typed")),
+            dns_txt.SUITE: dns_txt.histories(),
             socket_calls.SUITE: socket_calls.histories(), tls_streams.SUITE: tls_streams.histories()}
 
 

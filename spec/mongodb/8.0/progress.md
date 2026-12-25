@@ -13259,6 +13259,14 @@ and preservation of a mixed-case mechanism on success. All 3,447
 offline tests, 49 local calls and 3,176 MongoDB log steps passed.
 No Mako run.
 
+**DNS TXT defaults and trace diagnostics**
+(`09d9100706ce2669`, 19,062 histories, 4,835 rules, 2,327 documents).
+Check URI precedence and TXT diagnostics on 17 records. The
+15 programs passed all 50 calls. A separate tracing build passed
+all 546 calls in 139 URI and TXT programs, including 90 client
+rejections. All 3,451 offline tests and all 145 MongoDB command
+logging steps passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

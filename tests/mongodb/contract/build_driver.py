@@ -14,35 +14,39 @@ from sources import CACHE, C_DRIVER, driver_source, rows, verify_inventory
 # Keep installations with different compiled-in codec support separate.
 PREFIX = CACHE / f"libmongoc-{C_DRIVER['version']}-snappy-zlib-zstd"
 PKG = "mongoc2"
+TRACE_PREFIX = PREFIX.with_name(PREFIX.name + "-trace")
 
 
-def env():
-    return dict(os.environ, PKG_CONFIG_PATH=str(PREFIX / "lib/pkgconfig"),
-                LD_LIBRARY_PATH=str(PREFIX / "lib"))
+def env(*, trace=False):
+    root = TRACE_PREFIX if trace else PREFIX
+    return dict(os.environ, PKG_CONFIG_PATH=str(root / "lib/pkgconfig"),
+                LD_LIBRARY_PATH=str(root / "lib"))
 
 
-def check_version():
-    version = subprocess.check_output(["pkg-config", "--modversion", PKG], env=env(), text=True)
+def check_version(*, trace=False):
+    version = subprocess.check_output(["pkg-config", "--modversion", PKG], env=env(trace=trace), text=True)
     if version.strip() != C_DRIVER["version"]:
         raise RuntimeError(f"unexpected {PKG} version {version!r}")
 
 
-def build(offline=False):
+def build(offline=False, *, trace=False):
+    prefix = TRACE_PREFIX if trace else PREFIX
     CACHE.mkdir(exist_ok=True, parents=True)
     with (CACHE / "libmongoc.lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        stamp = PREFIX / ".source-sha256"
+        stamp = prefix / ".source-sha256"
         if stamp.exists() and stamp.read_text() == C_DRIVER["sha256"]:
-            check_version()
+            check_version(trace=trace)
             return
         with tempfile.TemporaryDirectory(dir=CACHE) as tmp:
             source = driver_source(tmp, offline)
             target = Path(tmp) / "build"
-            if PREFIX.exists():
-                shutil.rmtree(PREFIX)
+            if prefix.exists():
+                shutil.rmtree(prefix)
             subprocess.run([
                 "cmake", "-S", source, "-B", target, "-DCMAKE_BUILD_TYPE=Release",
-                f"-DCMAKE_INSTALL_PREFIX={PREFIX}", "-DCMAKE_INSTALL_LIBDIR=lib",
+                f"-DCMAKE_INSTALL_PREFIX={prefix}", "-DCMAKE_INSTALL_LIBDIR=lib",
+                "-DENABLE_TRACING=" + ("ON" if trace else "OFF"),
                 "-DENABLE_SHARED=ON", "-DENABLE_STATIC=OFF", "-DENABLE_TESTS=OFF",
                 "-DENABLE_EXAMPLES=OFF", "-DENABLE_SASL=OFF", "-DENABLE_SSL=OPENSSL",
                 "-DENABLE_CLIENT_SIDE_ENCRYPTION=OFF", "-DENABLE_ZSTD=ON",
@@ -50,7 +54,7 @@ def build(offline=False):
             ], check=True)
             subprocess.run(["cmake", "--build", target, "-j", "4"], check=True)
             subprocess.run(["cmake", "--install", target], check=True)
-            check_version()
+            check_version(trace=trace)
             stamp.write_text(C_DRIVER["sha256"])
 
 

@@ -6025,6 +6025,24 @@ emoji and a percent-encoded letter. A missing
 equals sign must report its query position. The obsolete SSL key
 in conflict with TLS must identify the canonical TLS key.
 
+### DNS TXT defaults and diagnostics
+
+Use `driver-model --offline --suite dns-txt` for the
+[TXT rules](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/initial-dns-seedlist-discovery/initial-dns-seedlist-discovery.md#L263-L282).
+Each synthetic record reaches the
+[private parser hook](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/test-mongoc-connection-uri.c#L679-L715)
+before the public getter. Check the permitted defaults, overrides,
+prohibited keys, missing equals signs and invalid percent escapes.
+TXT positions are relative to the record, in Unicode code points.
+The hook receives one already assembled record. This check makes no
+DNS request and gives no credit for DNS transport or record assembly.
+
+Use `uri-trace --offline` to repeat these and the disclosure examples
+with a separate libmongoc build using `ENABLE_TRACING=ON`. Require
+the callback messages for an application-supplied authentication
+source and a repeated TXT default. Keep this extra replay outside
+the history counts. The standard build has tracing disabled.
+
 ### Disclosure corpus
 
 The [input ledger](inventory/uri_disclosure.jsonl) retains source

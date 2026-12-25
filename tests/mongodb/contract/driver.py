@@ -48,16 +48,24 @@ class MalformedReply(ValueError):
         super().__init__(f"malformed C adapter output for call {index}: {reason}")
 
 
+TRACE_ADAPTER = "driver-uri-trace"
+
+
 def adapter_env(binary):
+    if isinstance(binary, (str, Path)) and Path(binary).name == TRACE_ADAPTER:
+        return build_driver.env(trace=True)
     if isinstance(binary, (str, Path)) and Path(binary).name == vault_build.ADAPTER:
         return vault_build.env()
     return build_driver.env()
 
 
-def compile_adapter(directory, offline, *, encryption=False):
+def compile_adapter(directory, offline, *, encryption=False, trace=False):
+    if trace and encryption:
+        raise ValueError("the URI trace adapter has no encryption library")
     build = vault_build if encryption else build_driver
-    build.build(offline)
-    env = build.env()
+    options = {"trace": True} if trace else {}
+    build.build(offline, **options)
+    env = build.env(**options)
 
     packages = [build_driver.PKG]
     if encryption:
@@ -69,7 +77,7 @@ def compile_adapter(directory, offline, *, encryption=False):
 
     cflags = ["-std=c11", "-D_POSIX_C_SOURCE=200809L", "-Wall", "-Wextra", "-Werror",
               "-pthread", *flags("--cflags")]
-    binary = Path(directory) / (vault_build.ADAPTER if encryption else "driver")
+    binary = Path(directory) / (vault_build.ADAPTER if encryption else TRACE_ADAPTER if trace else "driver")
     sources = [
         HOME / "driver.c", HOME / "driver_bulk.c", HOME / "driver_session.c", HOME / "driver_stream.c",
         HOME / "driver_bulk_handles.c", HOME / "driver_collection_bulk.c", HOME / "driver_apm.c",
@@ -91,14 +99,13 @@ def compile_adapter(directory, offline, *, encryption=False):
     # The temporary build is private to this invocation. Keep the link
     # order stable even when translation units finish out of order.
     with tempfile.TemporaryDirectory(dir=directory) as work:
-        # Use the tested release's own session layout and jitter prototypes.
-        # Only the callback fixture includes these two private test hooks.
+        # Use the pinned source headers for the session and DNS test hooks.
         source_root = build_driver.driver_source(work, offline) / "src"
-        session_headers = ["-isystem", source_root / "libmongoc/src", "-isystem", source_root / "common/src"]
+        test_headers = ["-isystem", source_root / "libmongoc/src", "-isystem", source_root / "common/src"]
 
         def compile_unit(source):
             obj = Path(work) / source.with_suffix(".o").name
-            extra = session_headers if source.name == "driver_callback.c" else ()
+            extra = test_headers if source.name in ("driver_callback.c", "driver_uri.c") else ()
             subprocess.run(["cc", *cflags, *extra, "-c", source, "-o", obj], check=True, env=env)
             return obj
 
@@ -287,6 +294,15 @@ def invoke_log_settings(binary, plan):
     env = {k: v for k, v in build_driver.env().items() if not k.startswith("MONGODB_LOG_")}
     env.update(expected.environment)
     return _invoke_direct(binary, expected, "--log-settings", "C log settings", env=env)
+
+
+def invoke_dns_txt(binary, plan):
+    from contract_export import canonical, term
+    from mongo80 import dns_txt
+    expected = next((p for p in dns_txt.histories() if p.name == plan.name), None)
+    if expected is None or canonical(term(plan)) != canonical(term(expected)):
+        raise ValueError("unregistered TXT program")
+    return _invoke_direct(binary, expected, "--dns-txt", "TXT observer")
 
 
 def invoke_uri_disclosure(binary, plan):

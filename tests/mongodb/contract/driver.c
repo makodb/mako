@@ -1212,7 +1212,17 @@ int main(int argc, char **argv) {
                       !strcmp(argv[1], "--library"))) {
         return driver_runtime_main(argv[1]);
     }
-    mongoc_init();
+    if (MONGOC_TRACE_ENABLED && argc == 2 &&
+        (!strcmp(argv[1], "--uri-disclosure") || !strcmp(argv[1], "--dns-txt"))) {
+        /* Startup may trace before the URI handler is installed. Keep
+         * those lines separate from the strict BSON transport. */
+        int output = dup(STDOUT_FILENO);
+        if (output < 0 || dup2(STDERR_FILENO, STDOUT_FILENO) < 0) return 2;
+        mongoc_init();
+        if (fflush(stdout) || dup2(output, STDOUT_FILENO) < 0 || close(output)) return 2;
+    } else {
+        mongoc_init();
+    }
     if (argc == 2 && (!strcmp(argv[1], "--socket-pair") || !strcmp(argv[1], "--tls-pair"))) {
         /* Reserve stdout for BSON. The server can log its SNI callback
          * on the handshake thread. This mode makes no log assertions. */
@@ -1222,7 +1232,7 @@ int main(int argc, char **argv) {
         return status;
     }
     if (argc == 2 && (!strcmp(argv[1], "--parse-uri") || !strcmp(argv[1], "--uri-prose") ||
-                      !strcmp(argv[1], "--uri-disclosure"))) {
+                      !strcmp(argv[1], "--uri-disclosure") || !strcmp(argv[1], "--dns-txt"))) {
         int status = driver_uri_main(argv[1]);
         mongoc_cleanup();
         return status;
