@@ -12958,6 +12958,16 @@ All 3,371 offline tests and 175 command checks passed, along
 with 112 collection, 894 driver settings and 62 client lifetime
 steps. No Mako run.
 
+**Session ownership on catalog enumeration and index methods**
+(`b17428aeb10cddc3`, 16,593 histories, 4,761 rules, 2,324 documents).
+Add seven session pairs for filtered collection and database
+listings, index creation, removal and enumeration. All 3,372
+offline tests and 86 new steps passed. The 112 collection and
+175 generic command steps passed. The catalog suite passed
+2,809 of 2,819 steps, retaining ten modified-count differences
+on path updates. Twelve of 28 independent predictions matched.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

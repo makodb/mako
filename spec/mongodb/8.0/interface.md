@@ -5061,6 +5061,12 @@ listCollections, single-row deletes and a pipeline ending in
 both output collections. The generic-command inputs carry the
 int64 option copied from the explicit handle.
 
+The seven helpers in `--suite session-catalog` cover the cursor and
+name forms of listDatabases and listCollections, plus index creation,
+removal and enumeration. Filter by the known database or collection.
+Use separate index keys for successive writes and check the resulting
+index list and seed document after the rejection cases.
+
 ### Session ownership across fork
 
 Run `--suite session-fork` for [tests 12 and 13](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/sessions/tests/README.md#L154-L173).

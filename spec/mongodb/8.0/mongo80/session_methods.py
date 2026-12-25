@@ -98,3 +98,20 @@ def histories():
 def registered(plan):
     method = plan.name.removeprefix(PREFIX)
     return method in CRUD and same_pattern(history(method), plan)
+
+
+def prefixes():
+    from . import session_catalog, session_commands
+    return PREFIX, session_commands.PREFIX, session_catalog.PREFIX
+
+
+def selected(plan):
+    from . import session_catalog, session_commands
+    tags = {PAIR, FOREIGN, RELEASED, session_commands.PAIR, session_catalog.PAIR}
+    return plan.name.startswith(prefixes()) or any(
+        tags.intersection(s.rules) or "methodCommand" in s.request for s in plan.steps)
+
+
+def approved(plan):
+    from . import session_catalog, session_commands
+    return registered(plan) or session_commands.registered(plan) or session_catalog.registered(plan)

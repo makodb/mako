@@ -228,7 +228,7 @@ from mongo80 import cross_rename, routed_restart, stream_restart, stream_shardin
 from mongo80 import stream_expired, stream_members, stream_routed
 from mongo80 import stream_initial, stream_positions, watch_catalog, watch_changes, watch_resume
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
-from mongo80 import session_commands, session_methods
+from mongo80 import session_catalog, session_commands, session_methods
 from mongo80 import session_buffer, session_fork, session_gossip, session_heartbeat, session_preference, session_reuse
 from mongo80 import concerns, replica, retry, retry_client, session_access, session_client, sessions
 from mongo80 import session_store
@@ -1299,10 +1299,8 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError("unregistered Queryable Encryption program")
             if layer == "client" and any(key not in exports for s in plan.steps for key in apm.getters(s)):
                 raise ValueError(f"unknown encryption callback call in {plan.name}")
-        session_method = layer == "client" and (plan.name.startswith((session_methods.PREFIX, session_commands.PREFIX))
-            or any({session_methods.PAIR, session_methods.FOREIGN, session_methods.RELEASED,
-                    session_commands.PAIR}.intersection(s.rules) or "methodCommand" in s.request for s in plan.steps))
-        if session_method and not (session_methods.registered(plan) or session_commands.registered(plan)):
+        session_method = layer == "client" and session_methods.selected(plan)
+        if session_method and not session_methods.approved(plan):
             raise ValueError("invalid session method schedule")
         watch = layer == "client" and not (catalog_txn or count_view or qe or session_method) and (
                                        plan.name.startswith("driver-stream_published_")
@@ -3485,6 +3483,8 @@ def _suites():
     clients.extend(method_sessions)
     command_sessions = list(session_commands.histories())
     clients.extend(command_sessions)
+    catalog_sessions = list(session_catalog.histories())
+    clients.extend(catalog_sessions)
     direct_clients = client_lifetime.histories()
     clients.extend(direct_clients)
     error_clients = client_errors.histories()
@@ -4029,6 +4029,7 @@ def _suites():
             session_fork.SUITE: forked_sessions,
             session_methods.SUITE: method_sessions,
             session_commands.SUITE: command_sessions,
+            session_catalog.SUITE: catalog_sessions,
             client_lifetime.SUITE: direct_clients,
             client_errors.SUITE: error_clients,
             "transactions": txn + txn_clients + commit_examples + txn_write_examples + txn_fault_cases,
