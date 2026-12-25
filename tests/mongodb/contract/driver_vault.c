@@ -24,7 +24,7 @@ static mongoc_client_t *borrowed[2];
 static struct {
     mongoc_kms_connect_callback_t *handle;
     enum { DETAIL, DEFAULT_MESSAGE, NO_ERROR } mode;
-    bool installed, configured, constructor_only, cloud_master;
+    bool installed, configured, constructor_only, cloud_master, rotating;
     const char *cloud;
     uint32_t count;
     bson_t *calls;
@@ -91,6 +91,21 @@ static void declined_kmip(const bson_t *req) {
     bson_destroy(&providers);
 }
 
+/* Rotation can add exactly one local source to the refusal-only destination. */
+static void check_provider_count(const bson_t *req, const bson_t *providers) {
+    connection.rotating = bson_has_field(req, "localRotation");
+    if (bson_count_keys(providers) != (connection.rotating ? 2u : 1u)) exit(2);
+    if (!connection.rotating) return;
+    bson_t local;
+    bson_iter_t it;
+    subdoc(providers, "local", &local);
+    if (!bson_iter_init_find(&it, &local, "key")) exit(2);
+    const bson_value_t *key = bson_iter_value(&it);
+    if (bson_count_keys(&local) != 1 || key->value_type != BSON_TYPE_BINARY ||
+        key->value.v_binary.subtype != BSON_SUBTYPE_BINARY || key->value.v_binary.data_len != 96) exit(2);
+    bson_destroy(&local);
+}
+
 /* These labels cannot be replaced with external credentials. The installed
  * callback returns NULL before any stream can be opened, including on retry. */
 static void declined_aws(const bson_t *req) {
@@ -100,7 +115,8 @@ static void declined_aws(const bson_t *req) {
     subdoc(req, "providers", &providers);
     const char *label = bson_has_field(&providers, "aws") ? "aws" : "aws:name1";
     subdoc(&providers, label, &settings);
-    if (bson_count_keys(&providers) != 1 || bson_count_keys(&settings) != 2 ||
+    check_provider_count(req, &providers);
+    if (bson_count_keys(&settings) != 2 ||
         strcmp(text(&settings, "accessKeyId"), "fixture-accessKeyId") ||
         strcmp(text(&settings, "secretAccessKey"), "fixture-secretAccessKey")) exit(2);
     mongoc_client_encryption_opts_set_kms_providers(options, &providers);
@@ -116,7 +132,7 @@ static void declined_token(const bson_t *req) {
         connection.handle || !connection.calls || connection.mode != DETAIL) exit(2);
     bson_t providers, settings;
     subdoc(req, "providers", &providers);
-    if (bson_count_keys(&providers) != 1) exit(2);
+    check_provider_count(req, &providers);
     for (size_t i = 0; i < sizeof labels / sizeof *labels; i++) {
         if (bson_has_field(&providers, labels[i])) connection.cloud = labels[i];
     }
@@ -723,10 +739,25 @@ static bool rewrap_operation(const char *method, const bson_t *req, bson_t *out,
     }
     if (!strcmp(method, "rewrap_many_datakey")) {
         const char *provider = bson_has_field(req, "provider") ? text(req, "provider") : NULL;
-        if (provider && !local_name(provider)) exit(2);
-        bson_t filter;
+        bson_t filter, master;
+        const bson_t *target = NULL;
         subdoc(req, "filter", &filter);
-        bool ok = mongoc_client_encryption_rewrap_many_datakey(encryption, &filter, provider, NULL, rewrap, error);
+        if (connection.rotating) {
+            if (!connection.cloud || !provider || strcmp(provider, connection.cloud) ||
+                !connection.installed || !connection.calls || !bson_empty(&filter) ||
+                !bson_has_field(req, "observeConnection")) exit(2);
+            subdoc(req, "masterKey", &master);
+            const char *address = !strcmp(provider, "azure") ? "keyVaultEndpoint" : "endpoint";
+            if (strcmp(text(&master, address), "127.0.0.1:1")) exit(2);
+            if (!strcmp(provider, "aws")) check_aws_master(&master);
+            else if (!strcmp(provider, "azure") || !strcmp(provider, "gcp")) check_token_master(&master);
+            else exit(2);
+            target = &master;
+        } else if (bson_has_field(req, "masterKey") || (provider && !local_name(provider))) {
+            exit(2);
+        }
+        bool ok = mongoc_client_encryption_rewrap_many_datakey(encryption, &filter, provider, target, rewrap, error);
+        if (target) bson_destroy(&master);
         bson_destroy(&filter);
         return ok;
     }
@@ -856,7 +887,7 @@ void invoke_vault(mongoc_client_t *client, mongoc_client_t *vault, void *monitor
         ok = rewrap_operation(method, req, out, &error);
     } else if (encrypt_opts || (!datakey && (!strcmp(method, "encrypt_opts_new") || !strcmp(method, "decrypt")))) {
         ok = explicit_operation(method, req, out, &error);
-    } else if (!strcmp(method, "datakey_opts_new") && !datakey) {
+    } else if (!strcmp(method, "datakey_opts_new") && !datakey && !connection.rotating) {
         datakey = mongoc_client_encryption_datakey_opts_new();
         ok = datakey != NULL;
     } else if (datakey) {

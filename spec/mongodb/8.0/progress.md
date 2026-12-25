@@ -12231,6 +12231,17 @@ concern profile to keep the existing deployment ordering invariant.
 All 3,212 offline tests, 1,842 key vault steps and 70 array collation
 steps passed on MongoDB 8.0.38 with libmongoc 2.6.1. No Mako run.
 
+**Reading the source key before refusing a destination**
+(`94368caf144ec8a1`, 14,676 histories, 4,552 rules, 2,206 documents).
+Each of AWS, Azure and GCP performs a successful local key lookup
+before four refused callback attempts at the fixed loopback address.
+Require a stream error, no writes or bulk result, and a complete
+unchanged read. No outside requests. Keep the original invalid
+master key outcomes gated. 317 cases have 161 explicit controls
+and 48 have 39 server controls. Ten lack either. All 3,214 offline
+tests, 1,905 key vault steps and 70 array collation steps passed
+on MongoDB 8.0.38 with libmongoc 2.6.1. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

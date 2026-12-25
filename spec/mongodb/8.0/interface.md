@@ -11885,6 +11885,15 @@ from satisfying the final check. These controls test predicates,
 write semantics and preservation of the original data under local
 providers. The source fixtures' remote operations stay gated.
 
+The [destination failures](mongo80/rotation_failure.py) keep the
+published local key, empty predicate and destination provider.
+Supply synthetic labels and a fixed loopback endpoint in place
+of each remote target. On the OpenSSL build require the callback
+to refuse all four attempts before transport. Check for a majority
+read, a stream error with the callback reason, no update or bulk
+result and the unchanged original vault document. A provider's
+remote refusal of the published invalid master key remains gated.
+
 #### Plain commands on encrypted fields
 
 Use a separate client without query analysis or decryption to

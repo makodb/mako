@@ -181,7 +181,9 @@ def cases(inputs, root=None):
                     "createEntities": head["createEntities"], **model}
             if target == CURRENT or name == DECRYPT:
                 item.update(explicitHistory="vault-rotation-" + str(int(name == DECRYPT)), explicitCheck="rewrap")
-            elif name != ENCRYPT:
+            elif name == ENCRYPT:
+                item.update(explicitHistory=f"vault-rotation-declined-{target}-0", explicitCheck="rotationFailure")
+            else:
                 labels = rotation_filters.aliases(docs)
                 indices = rotation_filters.matches(case.query(), labels)
                 vault.exact([docs[i] for i in indices], case.selected(docs))

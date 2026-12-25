@@ -1074,10 +1074,11 @@ def queryable_programs():
 
 
 def vault_programs():
-    from mongo80 import kms, rotation_filters, vault_explicit, vault_rotation, vault_writes
+    from mongo80 import kms, rotation_failure, rotation_filters, vault_explicit, vault_rotation, vault_writes
     rows = sources.rows("vault_keys")
     return [*key_vault.histories(rows), *vault_explicit.histories(rows), kms.invalid_local(rows),
-            *vault_rotation.histories(rows), *rotation_filters.histories(rows), *vault_writes.histories(rows)]
+            *vault_rotation.histories(rows), *rotation_filters.histories(rows), *rotation_failure.histories(rows),
+            *vault_writes.histories(rows)]
 
 
 def voter_cases(model):
