@@ -12823,6 +12823,13 @@ Both 20-program runs took the expected branches on 24 reselections.
 Each matched 177 of 179 public checks and both independent predictions.
 The verifier rejected 120 changed counters per archive. No Mako run.
 
+**Connection pool event order during a retry**
+(`4901ca2b97bda4e5`, 16,506 histories, 4,730 rules, 2,210 documents).
+Observe checkout, pool clear and connection checkout failure with
+two concurrent callers using the pinned Rust driver's CMAP API.
+All 3,342 offline checks, 54 focused event steps, 823 driver helper
+steps and 52 separate C pool steps passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

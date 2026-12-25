@@ -17,6 +17,9 @@ FILE_CONCERN = "client.helper_file_concern"
 DROP_CONCERN = "client.helper_drop_concern"
 CAUSAL = "client.helper_causal_drop"
 PRESSURE = "client.helper_pressure"
+RETRY_READ = "client.helper_retry_pool_read"
+RETRY_WRITE = "client.helper_retry_pool_write"
+RUST = frozenset((PRESSURE, RETRY_READ, RETRY_WRITE))
 INTERRUPTED = "client.helper_interrupted"
 MAP_CONCERN = "client.helper_map_concern"
 EQUALITY = "gridfs/unified/queries-use-eq"
@@ -169,6 +172,39 @@ def pressure(vector):
                    overload.PREFIX + vector["suite"], vector["testIndex"])
 
 
+def pool_retry(read):
+    """The published CMAP events require a client that exposes checkout failures."""
+    from . import retry_pool
+    source = retry_pool.history(read)
+    point, off = (s.request["command"] for s in source.steps if s.request.get("failPointControl"))
+    command = "find" if read else "insert"
+    rule = RETRY_READ if read else RETRY_WRITE
+    docs = [{"_id": 1}, {"_id": 2}]
+    options = {"maxPoolSize": 1, "retryReads" if read else "retryWrites": True}
+    req = {"database": "retry_pool", "collection": command + "_workers", "install": point, "off": off,
+           "documents": docs if read else [], "operation": command + "One", "options": options,
+           "arguments": {"workers": docs}}
+    events = []
+    for i in range(3):
+        key = f"request{i}"
+        events.append({"phase": "started", "commandName": command, "requestId": Bind(key, Kind.INTEGER)})
+        end = {"phase": "succeeded", "commandName": command, "requestId": Ref(key)}
+        if not i:
+            error = {"domain": "server", "code": 91}
+            if not read:
+                error["labels"] = Labels(("RetryableWriteError",))
+            end.update(phase="failed", error=Contains(error))
+        events.append(end)
+    workers = [{"success": True, "value": d if read else d["_id"]} for d in docs]
+    cmap = ["checkedOut", "cleared", "failedConnection", "checkedOut", "checkedOut"]
+    result = {"workers": workers, "events": events, "cmap": cmap}
+    start = Bind("entries", Kind.NONNEGATIVE)
+    expect = {"install": ok(count=start), "off": ok(count=Metric(Ref(start.name, start.kind), 1)),
+              "operation": result, "indexes": ["_id_"], "documents": docs}
+    step = Check(command, req, (rule,), expect)
+    return Program("helper-retry-pool-" + command, (step,), server_faults.PROFILE, source.suite, source.index)
+
+
 def interruption_input():
     return {"suite": pin_statements.SUITE, "testIndex": 0, "documents": pin_statements.SEED,
             "steps": [{"name": "startTransaction", "arguments": {}},
@@ -232,7 +268,11 @@ def reduction():
                    fail_points.PROFILE, concern_errors.PREFIX + row["suite"], 0)
 
 
-def histories():
+def unified():
     return ([download(case) for case in grid_cases()] + [rename(i) for i in (2, 5)]
             + [concern(i) for i in range(2, 6)] + [causal_drop()] + [pressure(v) for v in overload_cases()]
             + [interrupted(), reduction()])
+
+
+def histories():
+    return [*unified(), pool_retry(True), pool_retry(False)]

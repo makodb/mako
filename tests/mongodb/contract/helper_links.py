@@ -11,7 +11,7 @@ from mongo80.terms import check
 
 @cache
 def registered():
-    programs = helpers.histories()
+    programs = helpers.unified()
     registry = {(p.suite + ".json", p.index): p for p in programs}
     if len(registry) != len(programs) or len({p.name for p in programs}) != len(programs):
         raise ValueError("duplicate public helper program")

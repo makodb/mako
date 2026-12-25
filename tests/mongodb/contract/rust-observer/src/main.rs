@@ -4,13 +4,18 @@
 use mongodb::{
     bson::{Bson, Document, doc},
     error::{Error, ErrorKind},
-    event::{EventHandler, command::CommandEvent},
+    event::{
+        EventHandler,
+        cmap::{CmapEvent, ConnectionCheckoutFailedReason},
+        command::CommandEvent,
+    },
     options::ClientOptions,
-    sync::Client,
+    sync::{Client, Collection},
 };
 use std::{
     io::{self, Read},
-    sync::{Arc, Mutex},
+    sync::{Arc, Barrier, Mutex},
+    thread,
     time::Duration,
 };
 
@@ -56,14 +61,84 @@ fn settings(request: &Document) -> Result<ClientOptions> {
         match (key.as_str(), value) {
             ("retryReads", Bson::Boolean(v)) => options.retry_reads = Some(*v),
             ("retryWrites", Bson::Boolean(v)) => options.retry_writes = Some(*v),
+            ("maxPoolSize", Bson::Int32(1)) => options.max_pool_size = Some(1),
             _ => return Err("unsupported helper option".into()),
         }
     }
     Ok(options)
 }
 
+// Only the public events that identify checkouts and pool clears are measured.
+// Record every such event in order, including failures with other reasons.
+fn pool_event(event: CmapEvent) -> Option<&'static str> {
+    match event {
+        CmapEvent::ConnectionCheckedOut(_) => Some("checkedOut"),
+        CmapEvent::PoolCleared(_) => Some("cleared"),
+        CmapEvent::ConnectionCheckoutFailed(e) => Some(match e.reason {
+            ConnectionCheckoutFailedReason::ConnectionError => "failedConnection",
+            _ => "failedOther",
+        }),
+        _ => None,
+    }
+}
+
+fn worker(
+    collection: &Collection<Document>,
+    method: &str,
+    arg: Document,
+) -> mongodb::error::Result<Bson> {
+    if method == "findOne" {
+        collection.find_one(arg).run().map(Bson::from)
+    } else {
+        collection.insert_one(arg).run().map(|r| r.inserted_id)
+    }
+}
+
+fn concurrent(
+    collection: &Collection<Document>,
+    method: &str,
+    args: &Document,
+) -> Result<Document> {
+    if !matches!(method, "findOne" | "insertOne") {
+        return Err("unsupported worker operation".into());
+    }
+    let inputs: [Document; 2] = args
+        .get_array("workers")?
+        .iter()
+        .map(|arg| arg.as_document().cloned())
+        .collect::<Option<Vec<_>>>()
+        .ok_or("invalid worker argument")?
+        .try_into()
+        .map_err(|_| "expected two workers")?;
+    let gate = Barrier::new(2);
+    let results = thread::scope(|scope| {
+        let workers = inputs.map(|arg| {
+            let start = &gate;
+            scope.spawn(move || {
+                start.wait();
+                worker(collection, method, arg)
+            })
+        });
+        workers.map(|job| match job.join().unwrap() {
+            Ok(value) => doc! { "success": true, "value": value },
+            Err(error) => doc! { "success": false, "error": error_details(&error) },
+        })
+    });
+    Ok(doc! { "workers": results.to_vec() })
+}
+
 fn observe(request: Document) -> Result<Document> {
     let mut options = settings(&request)?;
+    let pooled = options.max_pool_size == Some(1);
+    let cmap = Arc::new(Mutex::new(Vec::new()));
+    if pooled {
+        let observer = Arc::clone(&cmap);
+        options.cmap_event_handler = Some(EventHandler::callback(move |event| {
+            if let Some(name) = pool_event(event) {
+                observer.lock().unwrap().push(name);
+            }
+        }));
+    }
     let events = Arc::new(Mutex::new(Vec::new()));
     let listener = Arc::clone(&events);
     options.command_event_handler = Some(EventHandler::callback(move |event| {
@@ -72,6 +147,18 @@ fn observe(request: Document) -> Result<Document> {
     let client = Client::with_options(options)?;
     let db = client.database(request.get_str("database")?);
     let collection = db.collection::<Document>(request.get_str("collection")?);
+    if pooled {
+        let mut output = concurrent(
+            &collection,
+            request.get_str("operation")?,
+            request.get_document("arguments")?,
+        )?;
+        output.insert("events", events.lock().unwrap().clone());
+        output.insert("cmap", cmap.lock().unwrap().clone());
+        drop((collection, db));
+        client.shutdown().run();
+        return Ok(output);
+    }
     let result = match request.get_str("operation")? {
         "findOne" => {
             let query = request.get_document("arguments")?.get_document("filter")?;
@@ -128,7 +215,11 @@ mod tests {
         for port in [-1, 0, 65536] {
             assert!(settings(&doc! {"port": port, "options": {}}).is_err());
         }
-        for options in [doc! {"retryReads": 0}, doc! {"unknown": true}] {
+        for options in [
+            doc! {"retryReads": 0},
+            doc! {"unknown": true},
+            doc! {"maxPoolSize": 2},
+        ] {
             assert!(settings(&doc! {"port": 27017, "options": options}).is_err());
         }
     }

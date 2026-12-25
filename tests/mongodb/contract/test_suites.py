@@ -111,6 +111,7 @@ class SuiteTests(unittest.TestCase):
                             "retry-sequences": native,
                             "retry-members": native,
                             "retry-pool": discovery,
+                            "retry-cmap": helpers,
                             "insert-faults": native,
                             "crud-prose-faults": native,
                             "vault-names": separate[qe.SUITE],

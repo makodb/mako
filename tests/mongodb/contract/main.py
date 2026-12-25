@@ -87,7 +87,7 @@ def command_line():
     primary = run.add_argument("--suite", choices=["wire", "catalog", "bulk", "bulk-options", "bulk-upserts",
                                           "bulk-sizes", "bulk-counts", "bulk-pages", "bulk-faults",
                                           "stream-prose", "stream-recovery", "stream-router-faults",
-                                          "retry-routers", "retry-sequences", "retry-members", "retry-pool",
+                                          "retry-routers", "retry-sequences", "retry-members", "retry-pool", "retry-cmap",
                                           "crud-prose", "crud-prose-faults",
                                           "generated-ids", "insert-validation", "insert-faults",
                                           "name-validation", "namespace-errors", "namespace-router",

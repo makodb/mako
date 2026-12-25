@@ -77,7 +77,7 @@ def selected(suite, case):
         return plans
     for model in (server_faults, server_routers):
         if (any(p.profile == model.PROFILE for p in plans)
-                and (suite in (model.SUITE, server_discovery.SUITE, pool_faults.SUITE, driver_helpers.SUITE)
+                and (suite in (model.SUITE, server_discovery.SUITE, pool_faults.SUITE, driver_helpers.SUITE, "retry-cmap")
                      or any(type(p) is server_faults.Native for p in plans))
                 and not any(p.name == model.INIT for p in plans)):
             plans = [model.bootstrap(), *plans]
@@ -1739,7 +1739,7 @@ def evaluate(args, checked=None):
             shell = shell_client.prepare(tools, args.offline)
             report["shellSHA256"] = targets.binary_id(shell)
             report["shellVersion"] = shell_client.RELEASE["version"]
-        if any(driver_helpers.PRESSURE in h.steps[0].rules for h in plans):
+        if any(driver_helpers.RUST.intersection(h.steps[0].rules) for h in plans):
             rust = rust_observer.prepare(tools, args.offline)
             report["rustDriverSHA256"] = targets.binary_id(rust)
             report["rustDriverVersion"] = rust_observer.VERSION

@@ -3711,6 +3711,8 @@ def _suites():
             server_discovery.SUITE: discovery,
             pool_faults.SUITE: controlled,
             driver_helpers.SUITE: helpers,
+            "retry-cmap": [h for h in helpers if set(h.steps[0].rules) &
+                           {driver_helpers.RETRY_READ, driver_helpers.RETRY_WRITE}],
             auth_retries.SUITE: authenticated,
             auth_monitor.SUITE: monitored,
             lb_programs.SUITE: proxied,

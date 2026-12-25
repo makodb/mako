@@ -285,12 +285,12 @@ def observe(port, plan, rust=None, legacy=None):
         if step.rules[0] in (driver_helpers.DOWNLOAD, driver_helpers.DISABLED):
             return download(port, req)
         listener = observer()
-        overloaded = driver_helpers.PRESSURE in step.rules
-        options = {} if overloaded else req.get("options", {})
+        use_rust = bool(driver_helpers.RUST.intersection(step.rules))
+        options = {} if use_rust else req.get("options", {})
         with MongoClient("127.0.0.1", port, directConnection=True, heartbeatFrequencyMS=500,
                          serverSelectionTimeoutMS=10000, socketTimeoutMS=10000,
                          event_listeners=[listener], **options) as client:
-            if overloaded:
+            if use_rust:
                 return external(port, rust, client[req["database"]], req)
             if driver_helpers.MAP_CONCERN in step.rules:
                 return external(port, legacy, client[req["database"]], req, reduction=True)

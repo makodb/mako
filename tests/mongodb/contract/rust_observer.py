@@ -54,7 +54,15 @@ def invoke(binary, port, request):
         raise ValueError("missing observer or invalid private port")
     # Send application fields only. Omit fault commands and expectations.
     payload = {k: request[k] for k in ("database", "collection", "operation", "arguments", "options")}
-    if payload["operation"] not in ("findOne", "listIndexNames", "dropIndexes"):
+    if "maxPoolSize" in payload["options"] or "workers" in payload["arguments"]:
+        if (payload["operation"] not in ("findOne", "insertOne")
+                or type(payload["options"].get("maxPoolSize")) is not int
+                or payload["options"]["maxPoolSize"] != 1
+                or not isinstance(payload["arguments"].get("workers"), list)
+                or len(payload["arguments"]["workers"]) != 2
+                or not all(type(arg) is dict for arg in payload["arguments"]["workers"])):
+            raise ValueError("invalid retry pool workers")
+    elif payload["operation"] not in ("findOne", "listIndexNames", "dropIndexes"):
         raise ValueError("unsupported observer operation")
     try:
         result = subprocess.run([str(binary)], input=bsoncodec.encode({"port": port, **payload}),
