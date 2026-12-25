@@ -257,6 +257,11 @@ The [sampling audit](../../spec/mongodb/8.0/validation/README.md#sampling-and-de
 at `3e1693118e` assigns verdicts to 123,616 MongoDB steps.
 A separate corrected plan check still disagrees at exactly 5 percent.
 
+The [required event audit](../../spec/mongodb/8.0/validation/README.md#required-c-events-for-every-active-command)
+at `5b437416fe` confirms passing required C events on all 158 active
+commands. There are 813 MongoDB step disagreements and 54 failed
+private C programs. Keep the independent comparisons visible.
+
 The [reply conditions](../../spec/mongodb/8.0/README.md#reply-conditions)
 link optional fields and omissions to specific rules. Reconcile the
 confirmed field observations in each new audit. For a missing field

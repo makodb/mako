@@ -974,6 +974,57 @@ python3 tests/mongodb/contract/option_report.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/assertion_evidence.py --revision 7e5c03f0e6 "$file"
 ```
 
+## Required C events for every active command
+
+The [audit](events-options.json) at
+`5b437416fedcb521a59571cf9618cc2d9dbaa6d7` has digest `8bad3a5a96030f64`.
+It covers 13,138 histories over 58 selections on MongoDB 8.0.38 and
+libmongoc 2.6.1. All 3,178 offline tests passed.
+
+| Selection | Histories or programs passed | MongoDB steps passed |
+|---|---:|---:|
+| Main | 11,922 / 12,306 | 107,737 / 108,545 |
+| 26 supplemental | 1,447 / 1,452 | 15,367 / 15,372 |
+| 31 private C | 665 / 719 | — |
+
+Every active command has a passing required C event and a passing
+command error in the [command index](events-commands.md). Of the 158,
+154 have successful replies. Six shutdown cases pass on clean exit.
+Community cannot return the Enterprise audit successes for
+`getAuditConfig`, `setAuditConfig` or `logApplicationMessage`.
+There are 32,481 passing required started events among 32,808.
+Independent reconstruction from the manifest, selection order and
+failed positions reproduces the full command evidence.
+
+The [comparison index](events-findings.md) groups 813 failed steps
+and 54 failed programs into 70 topics. Every MongoDB step has a
+verdict. There were 389 affected history selections and 424 failures
+after earlier failures. Of 1,823 independent comparisons, 219 matched
+both predictions, 1,039 the primary only, 513 the second only and
+52 neither. Another 248 failed steps lacked a second prediction.
+The two explanations at exactly 5 percent still disagreed. Both
+prepared fsync deadlines expired. One minimum wait was 79.755 ms
+against an 80 ms requirement. Retain each result.
+
+All 4,512 rules were scheduled. Of these 4,119 passed everywhere,
+226 in part and 167 nowhere. [Stable API evidence](events-accepted.md)
+pairs wire and C successes for 197 of 212 scheduled command fields
+and 17 of 20 generic fields. See [restricted fields](events-fields.md)
+and [manual options](events-coverage.md) for the other measures.
+Nine of 6,303 executable [published assertions](events-assertions.json)
+differed. Conditional cases include 292 passing explicit controls,
+48 passing server controls and 35 without either. Each failed
+[private program](events-private.md) has a separate passing release
+control.
+
+```sh
+file=spec/mongodb/8.0/validation/events-options.json
+for tool in reference_findings option_report assertion_evidence strict_report stable_report command_report private_profiles
+do
+  python3 tests/mongodb/contract/"$tool".py --revision 5b437416fe "$file"
+done
+```
+
 ## Sampling and deadline evidence
 
 The [frozen audit](sampling-options.json) at

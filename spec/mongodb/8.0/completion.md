@@ -148,6 +148,13 @@ at `3e1693118e` covers 13,119 histories. MongoDB passed 122,795 of
 A separate correction to the split plan check leaves two mismatches
 at exactly 5 percent on the focused sharded run.
 
+The [required event audit](validation/README.md#required-c-events-for-every-active-command)
+at `5b437416fe` checks all 158 active commands through required C
+events. There are 154 with passing success replies, one with clean
+exit and three with Enterprise-only successes. MongoDB passed
+123,104 of 123,917 steps. The private driver passed 665 of 719
+programs. All 4,512 rules were scheduled.
+
 ## Evidence and decisions
 
 Use the pinned 8.0 manual, driver specifications and public C driver

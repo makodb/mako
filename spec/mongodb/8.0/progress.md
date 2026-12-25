@@ -12196,6 +12196,17 @@ All 3,207 offline tests and all focused steps passed on MongoDB
 8.0.38 and libmongoc 2.6.1 (7,645 queryable, 714 key vault and
 70 array collation). No Mako run.
 
+**Required C event audit**
+The frozen `5b437416fe` run on MongoDB 8.0.38 and libmongoc 2.6.1
+passed 3,178 offline tests, 123,104 of 123,917 MongoDB steps and
+665 of 719 private C programs. All 4,512 rules were scheduled.
+Rebuilding every command count from 13,138 histories and the reports
+confirmed required C events on all 158 active commands. 154 have
+success replies, shutdown has six clean exits and three Enterprise
+audit successes remain unavailable. Preserve all disagreements and
+the separate predictions. The seven derived indexes reproduced
+byte for byte. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
