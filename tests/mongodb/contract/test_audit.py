@@ -50,6 +50,29 @@ class AuditTests(unittest.TestCase):
             check(step.expect, result, {})
         check(step.expect, dict(result, error="denied"), {})
 
+    def test_community_calls_require_catalogs_events_and_both_error_codes(self):
+        plan = audit.community_client()
+        self.assertEqual(plan.profile, "standalone")
+        build, before, read, write, post, after = plan.steps
+        self.assertEqual(before, after)
+        self.assertEqual(build.command, "buildInfo")
+        for cmd, wire in zip(plan.steps, audit.community().steps, strict=True):
+            self.assertEqual(cmd.request["command"], {k: v for k, v in wire.request.items() if k != "$db"})
+            self.assertEqual(cmd.request["database"], "admin")
+        for call in (read, write, post):
+            event, = call.expect.fields["events"]
+            command = call.request["command"]
+            reply = {"ok": 0, "code": 59, "errmsg": "missing", "codeName": "CommandNotFound"}
+            error = {"domain": "server", "code": 59, "message": "missing"}
+            outcome = {"success": False, "error": error, "events": [{**event, "command": command}], "reply": reply}
+            check(call.expect, outcome, {})
+            for change in ({"events": []}, {"reply": {**reply, "codeName": "Unauthorized"}},
+                           {"reply": {**reply, "code": 13}}, {"error": {**error, "code": 13}}):
+                with self.assertRaises(Violation):
+                    check(call.expect, {**outcome, **change}, {})
+        with self.assertRaisesRegex(ValueError, "audit precondition"):
+            contract.validate([replace(plan, steps=plan.steps[1:])], contract.rulebook(), "client")
+
     def test_disjoint_deployments_require_authenticated_profile_for_role_case(self):
         groups = list(run.deployments(run.selected("audit", None)))
         self.assertEqual([profile for profile, _ in groups], ["standalone", "secure", "secure"])

@@ -11985,6 +11985,16 @@ passed 3,170 offline tests. MongoDB passed 64/64 monitored replica,
 135/135 topology (including both controls) and 29/29 monitored
 administration steps. The selections overlap.
 
+**Community audit commands through a C client**
+(`9dd3c5d44c762f40`, 13,133 histories, 4,508 rules, 2,200 documents).
+Require an empty module array and absence from the catalog before
+and after all three calls. Check the individual C started events,
+code 59 in each error channel and the CommandNotFound name. This
+records Community rejection only. No Enterprise behavior is inferred.
+The rebuilt snapshot passed 3,171 offline tests, all 23 MongoDB
+audit, 99 failpoint, 29 standalone administration and 64 replica
+steps. These timing repeats leave the earlier observation intact.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

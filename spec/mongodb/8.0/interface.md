@@ -10111,6 +10111,17 @@ healthy sole primary with no upstream, writable greeting and another
 majority insert. Check all six documents in order. Keep each wire
 and C sequence in an isolated replica set.
 
+#### Audit command availability in Community
+
+Use `--suite audit` for the [Community catalog checks](mongo80/audit.py).
+On the wire and independently on a C client require an empty modules
+array in `buildInfo` and the absence of all three audit commands in
+`listCommands` before and after trying them. Require code 59 with
+`CommandNotFound`. Each attempted command needs its own started event,
+failed C result and matching server error. An authorization failure
+does not satisfy this check. This supplies no evidence of an active
+Enterprise destination, configuration change or logged message.
+
 #### Stable shared arguments
 
 Use [explicit strict requests](mongo80/api_stable_shared.py) with each

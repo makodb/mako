@@ -1,5 +1,8 @@
 """Unavailable auditing and unprivileged access on self-managed profiles."""
 
+from dataclasses import replace
+
+from . import api_strict_fields
 from .client import ClientHistory
 from .locks import admin
 from .secure import Access, handshake
@@ -34,6 +37,19 @@ def community():
     missing = [admin("audit.missing", body, unknown)
                for body in ({"getAuditConfig": 1}, {k: v for k, v in change.request.items() if k != "$db"}, MESSAGE)]
     return History("audit_community", (build, catalog, *missing, catalog))
+
+
+def community_client():
+    """Pin both catalog observations and require one failed C call per missing command."""
+    wire = community()
+    calls = []
+    for step in wire.steps:
+        if "audit.missing" in step.rules:
+            # Error codes in both result channels use the same int32.
+            reply = replace(step.expect, fields={**step.expect.fields, "code": 59})
+            step = replace(step, expect=reply)
+        calls.append(step)
+    return api_strict_fields.configured(replace(wire, steps=tuple(calls)), "client.audit_community", None)
 
 
 def no_role():

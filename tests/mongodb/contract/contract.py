@@ -1686,7 +1686,8 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError("unexpected restricted administration request")
         if any(s.command in ("getAuditConfig", "setAuditConfig", "logApplicationMessage") for s in plan.steps):
             from mongo80.terms import same_pattern
-            allowed = (audit.configuration(), audit.community(), audit.no_role()) if layer == "wire" else (audit.denied(),)
+            allowed = ((audit.configuration(), audit.community(), audit.no_role())
+                       if layer == "wire" else (audit.denied(), audit.community_client()))
             if not any(same_pattern(plan, expected) for expected in allowed):
                 raise ValueError("unexpected audit precondition")
         if plan.profile in rotation.MODES or any(s.command == "logRotate" for s in plan.steps):
@@ -3133,6 +3134,8 @@ def _suites():
     clients.append(shutdown_denied)
     audit_denied = audit.denied()
     clients.append(audit_denied)
+    audit_unavailable = audit.community_client()
+    clients.append(audit_unavailable)
     series_clients = list(stable_client.ordinary(measurements.clients(sources.rows("time_series"))))
     series_examples = series_clients.copy()
     series_clients.extend(stable_client.ordinary([series_changes.client()]))
@@ -3535,7 +3538,7 @@ def _suites():
             "log-diagnostics": list(rotation_diagnostics),
             "certificates": [*reloads, *cert_clients],
             "shutdown": [*shutdowns, clean_restart, shutdown_denied],
-            "audit": [*audits, audit_denied],
+            "audit": [*audits, audit_denied, audit_unavailable],
             "time-series": [*series, *series_clients, series_restart],
             "clustered": [*clustered_wire, *clustered_clients, clustered_restart],
             "collection-management": [*clustered_clients, *series_examples, *management_clients],
