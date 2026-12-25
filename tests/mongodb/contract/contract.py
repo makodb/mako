@@ -208,7 +208,7 @@ from mongo80 import bulk as bulk_model, bulk_client, bulk_failures, bulk_handles
 from mongo80 import bulk_counts, bulk_duplicates, bulk_faults, bulk_oversize, bulk_pages, bulk_sizes
 from mongo80 import bulk_namespace, bulk_payload
 from mongo80 import generated_ids, insert_details
-from mongo80 import name_validation
+from mongo80 import name_validation, namespace_errors
 from mongo80 import bulk_split_errors, bulk_upserts
 from mongo80 import collated_projections, collated_sets, collation_cases, merge_cases, output, output_client
 from mongo80 import catalog_client, catalog_options, crud_cases, facet_cases, index_cases as index_conditions
@@ -1143,6 +1143,7 @@ def validate(plans, rules, layer="wire"):
     api_cases = None
     analysis_cases = None
     paged_samples = None
+    namespace_cases = None
     exports = {name for h in sources.rows("client") if h["via"] is not None for name in h["exports"]}
     for plan in plans:
         if not plan.steps or plan.name in names:
@@ -1167,6 +1168,14 @@ def validate(plans, rules, layer="wire"):
             if not same_pattern(plan, constraint_plans(layer).get(plan.name)):
                 raise ValueError(f"invalid operator constraint history {plan.name}")
         discovery = layer == "client" and discovery_program(plan)
+        if plan.name.removeprefix("driver-").startswith(namespace_errors.PREFIX) or any(
+                namespace_errors.CLIENT in s.rules or any(k.startswith("namespace.") for k in s.rules)
+                for s in plan.steps):
+            from mongo80.terms import same_pattern
+            if namespace_cases is None:
+                namespace_cases = {p.name: p for p in namespace_errors.selected(layer == "client")}
+            if not same_pattern(plan, namespace_cases.get(plan.name)):
+                raise ValueError(f"invalid namespace rejection in {plan.name}")
         if layer == "client" and (plan.name.startswith(name_validation.PREFIX) or any(
                 {"viaDatabase", "checkNames", "checkBucketName"}.intersection(s.request) or
                 {name_validation.INVALID, name_validation.VALID, name_validation.CHECK,
@@ -3006,6 +3015,8 @@ def _suites():
     plans.extend(logout_wire)
     identifiers = list(stored_keys.identifier_fields())
     plans.extend(identifiers)
+    namespace_wire = namespace_errors.selected(False)
+    plans.extend(namespace_wire)
     encrypted_metadata_wire = list(encrypted_metadata.histories())
     plans.extend(encrypted_metadata_wire)
     router_options_wire = list(router_options.histories())
@@ -3438,6 +3449,8 @@ def _suites():
     clients.extend(insert_validation)
     name_checks = list(name_validation.histories())
     clients.extend(name_checks)
+    namespace_client = namespace_errors.selected(True)
+    clients.extend(namespace_client)
     published_batches = published_collection_bulks()
     published_reads = list(stable_client.ordinary(estimated.histories(sources.rows("published_reads"))))
     clients.extend(published_reads)
@@ -3897,6 +3910,7 @@ def _suites():
             "generated-ids": generated_calls,
             "insert-validation": insert_validation,
             "name-validation": name_checks,
+            "namespace-errors": namespace_wire + namespace_client,
             "insert-faults": [p for p in native if getattr(p, "suite", None) == insert_details.SUITE],
             "collection-bulk": collection_batches,
             "published-bulk": published_batches,

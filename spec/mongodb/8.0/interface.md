@@ -14850,6 +14850,17 @@ of 121 bytes is an invalid argument. At 120 bytes, check the full
 prefix in a find against the files collection. Exercise the boundary
 with ASCII and multibyte UTF-8 names.
 
+The [8.0.38 command tests](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/core/commands_namespace_parsing.js#L25-L70)
+exercise length-bearing BSON strings directly. For each
+[namespace position](mongo80/namespace_errors.py) send an empty
+string, a single NUL and `a` followed by NUL and `b`. Populate
+`a` first. Require code 73 or 26 and verify its original contents
+after each rejection. Cover five read and cursor commands, four
+write commands, inline aggregate explain and six nested explain
+forms. Repeat in separate databases with the C simple command API.
+The event must preserve the complete string. Bind the server code
+and require that exact integer in the C error.
+
 The [split error schedules](mongo80/bulk_split_errors.py) combine the
 [driver prose cases](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/tests/README.md#L181-L234)
 with two size batches of two inserts. Seed duplicate keys at original

@@ -12585,6 +12585,16 @@ with ASCII and multibyte UTF-8. All 3,291 offline tests, 21 name,
 4,693 GridFS and five insert validation steps passed. Of the 58
 separate public GridFS comparisons 15 matched. No Mako run.
 
+**Empty and NUL-containing BSON names**
+(`d687b0055e97f888`, 16,288 histories, 4,643 rules, 2,209 documents).
+Check 16 read, write and explain command shapes through BSON
+and the C simple command interface. Require a published rejection
+code, matching C error and unchanged contents of the collection
+at the prefix. Include the manual name restrictions in the
+authority after the first source check. All 3,293 tests, 224
+namespace, 21 name and 168 explain steps passed. Six existing
+public output explain checks still differ. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
