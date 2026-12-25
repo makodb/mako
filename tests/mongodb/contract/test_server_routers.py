@@ -8,6 +8,7 @@ import native_links
 import obligations
 import run
 import sources
+from mongo80 import router_retries
 from mongo80 import routed_txn, server_faults, server_routers as model, stream_router_faults
 from mongo80.terms import Long, Violation, check
 
@@ -16,7 +17,8 @@ class RouterFaultTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.setup, *plans = contract.compile_plans(model.SUITE)
-        cls.plans = [p for p in plans if not stream_router_faults.selected(p)]
+        cls.plans = [p for p in plans if not (stream_router_faults.selected(p) or router_retries.selected(p))]
+        cls.retries = [p for p in plans if router_retries.selected(p)]
         cls.watches = [p for p in plans if stream_router_faults.selected(p)]
 
     def test_watch_scenarios_use_one_router_with_bounded_controls(self):

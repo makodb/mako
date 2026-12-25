@@ -16,6 +16,7 @@ from urllib.parse import quote
 import bsoncodec
 import build_driver
 import vault_build
+from mongo80 import router_retries
 from mongo80 import stream_members, stream_routed, stream_router_faults
 from mongo80 import key_vault, maintenance, oidc, queryable, stream_expired, stream_initial
 import client_frames
@@ -668,6 +669,7 @@ def connection_string(port, plan, trust):
         if type(port) is not int or not 0 < port < 65536 or trust is not None:
             raise ValueError("client pool requires one private port")
     controls = {"failPointControl", "defaultClient", "observeServerReplies", "poolOptions", "controlFixture"}
+    controls.update(("routerController", "observeAttemptPorts"))
     if any("client.validation_info" in s.rules for s in plan.steps):
         from mongo80 import insert_details
         if (type(port) is not int or not 0 < port < 65536 or trust is not None
@@ -745,8 +747,9 @@ def connection_string(port, plan, trust):
         if (type(port) is not tuple or len(port) != 2 or port[0] == port[1]
                 or any(type(p) is not int or not 0 < p < 65536 for p in port)):
             raise ValueError("two distinct private router ports required")
-        # The control and the interrupted cursor must use the same router.
-        endpoints = port[:1] if stream_router_faults.selected(plan) else port
+        # Some private schedules require exactly one known router.
+        single = stream_router_faults.selected(plan) or router_retries.one_seed(plan)
+        endpoints = port[:1] if single else port
         seeds = ",".join(f"127.0.0.1:{p}" for p in endpoints)
     else:
         seeds = f"127.0.0.1:{port}"

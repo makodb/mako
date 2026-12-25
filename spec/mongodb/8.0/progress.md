@@ -12748,6 +12748,16 @@ the case without a numbered C test. All 3,325 offline tests and 304
 stream, 56 replica recovery, 50 router recovery and 161 CRUD prose
 steps passed. No Mako run.
 
+**Retryable writes through one or two routers**
+(`97d1956e2dadc1d9`, 16,486 histories, 4,705 rules, 2,209 documents).
+Identify each mongos by its own control connection and require
+paired C events on the observed ports. Test both possible first
+routers, a single-seed disconnect and a single-seed labeled error.
+Check cleanup separately on each router. All 3,328 offline tests,
+48 focused retry steps, 1,024 router fault and 56 replica recovery
+steps passed. Endpoint observations alone cannot prove why the
+driver chose the alternate router. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

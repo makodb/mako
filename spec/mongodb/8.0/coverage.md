@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `5455b1caa14cead5`. Regenerate with `coverage --matrix`.
+Snapshot `97d1956e2dadc1d9`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -721,7 +721,7 @@ The [failpoint suite](README.md#test-commands) defines 19 separate histories. Th
 
 The [server fault suite](README.md#server-faults) exercises 286 published libmongoc cases with a private standalone or replica set. Each installation has a separate assertion link. The default suite excludes these controls.
 
-The [router fault suite](README.md#router-faults) targets 65 transactions on two private routers. Two equivalent runner examples share declared histories.
+The [router fault suite](README.md#router-faults) targets 69 transactions on two private routers. Two equivalent runner examples share declared histories.
 
 The [discovery fault suite](README.md#discovery-faults) runs 26 pool programs with a separate control client. Each checks installation, entry counts and cleanup.
 

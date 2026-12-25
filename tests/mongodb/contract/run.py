@@ -679,6 +679,24 @@ def registration_inputs(plan, deployment):
     return replace(plan, steps=tuple(steps))
 
 
+def controls_disabled(plan, observations):
+    """Each control client must acknowledge its own matching disable."""
+    pairs = {}
+    for step, actual in zip(plan.steps, observations, strict=True):
+        if step.request.get("failPointControl"):
+            key = step.request.get("clientSlot", 0)
+            pairs.setdefault(key, []).append((step.request["command"], actual))
+    if not pairs:
+        raise ValueError("native program needs a bounded server control")
+    safe = True
+    for (armed, _), (off, cleanup) in pairs.values():
+        if off != server_faults.disable(armed):
+            raise ValueError("cleanup must disable the installed point")
+        safe = safe and (cleanup.get("success") is True and type(cleanup.get("reply")) is dict
+                         and cleanup["reply"].get("ok") == 1)
+    return safe
+
+
 def execute(target, plans, deployment, report, adapter):
     passed = Counter(report.get("passingWitnesses", {}))
     failures = report["failures"]
@@ -864,13 +882,7 @@ def execute(target, plans, deployment, report, adapter):
                 if type(plan) is server_faults.Native:
                     # The adapter completes the batch before any application assertion can fail.
                     # Reuse this private server only after an acknowledged disable.
-                    (armed, _), (off, cleanup) = [(call.request["command"], actual)
-                                                  for call, actual in zip(plan.steps, observations, strict=True)
-                                                  if call.request.get("failPointControl")]
-                    if off != server_faults.disable(armed):
-                        raise ValueError("cleanup must disable the installed point")
-                    safe_to_reuse = (cleanup.get("success") is True and type(cleanup.get("reply")) is dict
-                                     and cleanup["reply"].get("ok") == 1)
+                    safe_to_reuse = controls_disabled(plan, observations)
                 for index, (step, actual) in enumerate(zip(plan.steps, observations, strict=True), 1):
                     if logging:
                         rotation.verify(step, before, log_target.capture(deployment))

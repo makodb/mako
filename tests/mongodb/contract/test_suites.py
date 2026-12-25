@@ -55,9 +55,9 @@ class SuiteTests(unittest.TestCase):
                                     *stream_recovery.histories()]}
         self.assertTrue((full.keys() | observers.keys() | controls.keys()).isdisjoint(native))
         self.assertCountEqual(native.keys(), [p.name for p in suites[server_faults.SUITE]])
-        from mongo80 import stream_router_faults
+        from mongo80 import router_retries, stream_router_faults
         routers = {p.name: p for p in [server_routers.bootstrap(), *native_links.routers().values(),
-                                     *stream_router_faults.histories()]}
+                                     *stream_router_faults.histories(), *router_retries.histories()]}
         self.assertTrue((full.keys() | observers.keys() | controls.keys() | native.keys()).isdisjoint(routers))
         self.assertCountEqual(routers.keys(), [p.name for p in suites[server_routers.SUITE]])
         discovery = {p.name: p for p in native_links.discovery().values()}
@@ -105,6 +105,7 @@ class SuiteTests(unittest.TestCase):
                             server_faults.SUITE: native, "bulk-faults": native, server_routers.SUITE: routers,
                             "stream-recovery": native,
                             "stream-router-faults": routers,
+                            "retry-routers": routers,
                             "insert-faults": native,
                             "crud-prose-faults": native,
                             "vault-names": separate[qe.SUITE],
