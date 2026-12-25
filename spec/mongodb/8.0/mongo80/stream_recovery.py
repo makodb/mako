@@ -38,11 +38,12 @@ def opening():
     return control(c, 4, 0, ["aggregate"], start)
 
 
-def continuation(*, cleanup):
+def continuation(*, cleanup, pending=True):
     c = WatchClient("recovery_" + ("cleanup" if cleanup else "stop"))
     c.watch([stream_expired.TAIL], batch_size=0)
     doc = {"_id": 1}
-    c.insert([doc])
+    if pending:
+        c.insert([doc])
     start = len(c.calls)
     old = c.cursor
     kill = c.command({"killCursors": c.collection, "cursors": [old], "lsid": {"id": c.lsid}})
@@ -64,9 +65,13 @@ def continuation(*, cleanup):
     event = stream_positions.inserted(c, doc, Kind.TOKEN)
     cursor = {"id": c.cursor, "ns": c.ns}
     replies[5]["reply"] = ok(cursor=Contains({**cursor, "firstBatch": [], "postBatchResumeToken": Kind.TOKEN}))
-    replies[7]["reply"] = ok(cursor=Contains({**cursor, "nextBatch": [event],
+    replies[7]["reply"] = ok(cursor=Contains({**cursor, "nextBatch": [event] if pending else [],
                                              "postBatchResumeToken": Bind(c.token.name, Kind.TOKEN)}))
-    c.stream("change_stream_next", CLEANUP, commands=events, request=OBSERVE, attemptEvents=replies, event=event)
+    if pending:
+        c.stream("change_stream_next", CLEANUP, commands=events, request=OBSERVE, attemptEvents=replies, event=event)
+    else:
+        c.stream("change_stream_next", CLEANUP, commands=events, request=OBSERVE, attemptEvents=replies,
+                 success=False, absent=("event",))
     c.status()
     c.check_token()
     return control(c, 8, 0, ["getMore", "killCursors"], start)

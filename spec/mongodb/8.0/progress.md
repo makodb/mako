@@ -12721,6 +12721,15 @@ a cursor kill. All 3,321 offline tests, 106 routed steps, 1,974
 stream steps, 30 member steps and 56 recovery steps passed.
 No Mako run.
 
+**Change stream failures through a router**
+(`971b2ad2d266d938`, 16,482 histories, 4,699 rules, 2,209 documents).
+Use one endpoint of an isolated router pair to test opening,
+resume and cleanup failures. Check nearest on each aggregate,
+and require no stream error after a failed cleanup followed by
+a successful empty continuation. All 3,322 offline tests, 50
+routed stream, 56 replica recovery and 998 router fault steps
+passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -8,14 +8,33 @@ import native_links
 import obligations
 import run
 import sources
-from mongo80 import routed_txn, server_faults, server_routers as model
+from mongo80 import routed_txn, server_faults, server_routers as model, stream_router_faults
 from mongo80.terms import Long, Violation, check
 
 
 class RouterFaultTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.setup, *cls.plans = contract.compile_plans(model.SUITE)
+        cls.setup, *plans = contract.compile_plans(model.SUITE)
+        cls.plans = [p for p in plans if not stream_router_faults.selected(p)]
+        cls.watches = [p for p in plans if stream_router_faults.selected(p)]
+
+    def test_watch_scenarios_use_one_router_with_bounded_controls(self):
+        self.assertEqual(self.watches, list(stream_router_faults.histories()))
+        self.assertEqual(self.watches, contract.compile_plans("stream-router-faults"))
+        for plan in self.watches:
+            self.assertEqual(run.selected("stream-router-faults", plan.name), [self.setup, plan])
+            uri = driver.connection_string((22701, 22702), plan, None)
+            self.assertIn("127.0.0.1:22701/?directConnection=false", uri)
+            self.assertNotIn("22702", uri)
+            controls = [s for s in plan.steps if stream_router_faults.CONTROL in s.rules]
+            self.assertEqual(len(controls), 2)
+            self.assertEqual(controls[-1].request["command"], server_faults.OFF)
+            aggregates = [e for s in plan.steps for e in s.expect.fields["events"] if e["name"] == "aggregate"]
+            self.assertEqual(len(aggregates), 1 if plan.position == 0 and plan.index == 4 else 2)
+            self.assertTrue(all(e["command"].fields["$readPreference"] == {"mode": "nearest"} for e in aggregates))
+            with self.assertRaisesRegex(ValueError, "unreviewed server fault"):
+                driver.connection_string((22701, 22702), replace(plan, retry_reads=True), None)
 
     def test_bootstrap_checks_router_local_state_in_both_directions(self):
         self.assertEqual(self.setup, model.bootstrap())

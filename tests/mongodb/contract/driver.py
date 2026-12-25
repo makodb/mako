@@ -16,7 +16,7 @@ from urllib.parse import quote
 import bsoncodec
 import build_driver
 import vault_build
-from mongo80 import stream_members, stream_routed
+from mongo80 import stream_members, stream_routed, stream_router_faults
 from mongo80 import key_vault, maintenance, oidc, queryable, stream_expired, stream_initial
 import client_frames
 import loss
@@ -654,7 +654,7 @@ def connection_string(port, plan, trust):
         raise ValueError("unregistered C cursor drain")
     if (plan.name.startswith(stream_members.PREFIX) or any(
             {"watchPreference", "observeWatchTarget"}.intersection(s.request)
-            for s in plan.steps)) and not stream_members.registered(plan):
+            for s in plan.steps)) and not (stream_router_faults.selected(plan) or stream_members.registered(plan)):
         raise ValueError("unregistered watch server selection")
     contract.check_socket_timeouts(plan)
     contract.check_topology_snapshots(plan)
@@ -745,7 +745,9 @@ def connection_string(port, plan, trust):
         if (type(port) is not tuple or len(port) != 2 or port[0] == port[1]
                 or any(type(p) is not int or not 0 < p < 65536 for p in port)):
             raise ValueError("two distinct private router ports required")
-        seeds = ",".join(f"127.0.0.1:{p}" for p in port)
+        # The control and the interrupted cursor must use the same router.
+        endpoints = port[:1] if stream_router_faults.selected(plan) else port
+        seeds = ",".join(f"127.0.0.1:{p}" for p in endpoints)
     else:
         seeds = f"127.0.0.1:{port}"
     pooled = type(plan) is selection_logs.Selection
