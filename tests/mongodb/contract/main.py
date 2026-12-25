@@ -96,6 +96,7 @@ def command_line():
                                           "transaction-timeout",
                                           "callback-results",
                                           "vector-helpers",
+                                          "handshake-helpers",
                                           "retry-routers", "retry-sequences", "retry-members", "retry-pool", "retry-cmap",
                                           "crud-prose", "crud-prose-faults",
                                           "generated-ids", "insert-validation", "insert-faults",

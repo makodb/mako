@@ -13349,6 +13349,14 @@ MongoDB received the expected omissions in all three negative cases.
 For 27 populated cases the C release omitted the agent, matching
 the separate release check each time. No Mako run.
 
+**Independent handshake observer**
+(`0d94e72a372f02ed`, 19,350 histories, 4,862 rules, 2,394 documents).
+All 3,484 offline tests passed. The isolated PyMongo observer met
+the public predicates in 43 of 44 MongoDB programs. The combined
+AWS and Vercel case omitted the required Vercel identification.
+Each program checks the initial handshakes on both connections and
+a successful explicit hello. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

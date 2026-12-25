@@ -6075,6 +6075,16 @@ requires identification when a variable is populated. The
 has no agent field. Retain a separate C prediction for these
 cases. Both rules require omission without a signal.
 
+The `handshake-helpers` selection repeats all 44 inputs against the
+same [public environment predicates](mongo80/handshake_helpers.py).
+It uses a new isolated process with the pinned PyMongo and DNS
+wheels for each input. The initial handshake on each of the two
+connections of a direct polling client must satisfy the predicate.
+The relay forwards the frames to the private standalone server.
+The client must also complete an explicit hello. The public
+[Vercel precedence requirement](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/mongodb-handshake/handshake.md#L309-L311)
+has its own verdict when both AWS and Vercel signals are present.
+
 ### Initial DNS discovery
 
 Run `driver-model --offline --suite dns-seeds` and the separate

@@ -224,6 +224,7 @@ from mongo80 import bson_prose
 from mongo80 import bson_corpus
 from mongo80 import corpus_storage
 from mongo80 import vector_helpers
+from mongo80 import handshake_helpers
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
 from mongo80 import bulk as bulk_model, bulk_client, bulk_failures, bulk_handles, collection_bulk
 from mongo80 import bulk_counts, bulk_duplicates, bulk_faults, bulk_oversize, bulk_pages, bulk_sizes
@@ -2657,7 +2658,8 @@ def pool_programs(rules, suite="pool-events"):
 
 
 def helper_programs():
-    return [*driver_helpers.histories(), vector_helpers.program(sources.rows("bson_vectors"))]
+    return [*driver_helpers.histories(), vector_helpers.program(sources.rows("bson_vectors")),
+            *handshake_helpers.histories()]
 
 
 def public_programs(rules, suite, programs):
@@ -3928,6 +3930,7 @@ def _suites():
             pool_faults.SUITE: controlled,
             driver_helpers.SUITE: helpers,
             vector_helpers.SUITE: [p for p in helpers if p.name == vector_helpers.NAME],
+            handshake_helpers.SUITE: [p for p in helpers if p.suite == handshake_helpers.SUITE],
             **transaction_suites,
             auth_retries.SUITE: authenticated,
             auth_monitor.SUITE: monitored,

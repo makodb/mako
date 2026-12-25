@@ -119,6 +119,7 @@ class SuiteTests(unittest.TestCase):
                             "transaction-pool": helpers,
                             "callback-results": helpers,
                             "vector-helpers": helpers,
+                            "handshake-helpers": helpers,
                             "retry-cmap": helpers,
                             "insert-faults": native,
                             "crud-prose-faults": native,
