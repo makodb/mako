@@ -1,8 +1,8 @@
 """Adapt the pinned Evergreen fixture to a single private replica endpoint."""
 
 from contextlib import contextmanager
+from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
-import runpy
 import secrets
 import shutil
 import socket
@@ -29,7 +29,12 @@ def fixture(java):
     path = java.parent.parent / "socks5srv.py"
     if sources.digest(path.read_bytes()) != FIXTURE["sha256"]:
         raise ValueError("unexpected proxy test fixture")
-    return runpy.run_path(str(path))
+    # Each listener owns its module. Parallel fixtures cannot replace an
+    # entry in sys.modules or change another worker's argv.
+    spec = spec_from_file_location("socks5srv", path)
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 class LocalMember:
@@ -62,7 +67,7 @@ class LocalMember:
 def listener(java, member, auth):
     upstream = fixture(java)
 
-    class Handler(upstream["Socks5Handler"]):
+    class Handler(upstream.Socks5Handler):
         first = True
 
         def read_exact(self, n):
@@ -88,7 +93,7 @@ def listener(java, member, auth):
                 return
 
     args = SimpleNamespace(auth=auth, map=[])
-    with upstream["Socks5Server"]((LOOPBACK, 0), Handler, args) as server:
+    with upstream.Socks5Server((LOOPBACK, 0), Handler, args) as server:
         server.address_remapper = member
         worker = threading.Thread(target=server.serve_forever, args=(0.02,))
         worker.start()

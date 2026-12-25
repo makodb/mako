@@ -206,6 +206,14 @@ TOPICS = (
     ("Deadline without a selectable server", "client.timeout_no_server"),
     ("Tailable cursor deadline and collection type", "client.timeout_tail_block client.timeout_tail_ordinary"),
     ("Local key vault deadlines", "client.timeout_vault_create client.timeout_vault_encrypt client.timeout_vault_decrypt"),
+    ("Human OIDC options in connection strings", "client.oidc_human_uri"),
+    ("Tracing and query text settings", "client.trace_off client.trace_on client.trace_registered "
+     "client.trace_explicit client.trace_omitted client.trace_payload"),
+    ("Cursor operation spans", "client.trace_cursor client.trace_command_cursor client.trace_siblings"),
+    ("Trace exception types", "client.trace_network client.trace_server"),
+    ("Trace context when logging", "client.trace_retry client.trace_insert client.trace_selection "
+     "client.trace_checkout client.trace_transaction client.trace_monitor"),
+    ("Proxy client configuration and hello", "client.socks_hello client.socks_refused client.socks_methods"),
     ("Tailable cursor timing options", "client.timeout_tail_options"),
     ("Change stream deadlines", "client.timeout_stream_block client.timeout_stream_await client.timeout_stream_resume"),
     ("GridFS lifetime across idle time", "client.timeout_grid_lifetime"),

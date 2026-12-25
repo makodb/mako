@@ -1,5 +1,6 @@
 import unittest
 from pathlib import Path
+from threading import Barrier, current_thread
 from unittest.mock import patch
 
 import run
@@ -59,6 +60,25 @@ class SocksCases(unittest.TestCase):
             self.assertEqual(len(group), 2)
             self.assertEqual(group[0].name, replica.SETUPS[profile])
             self.assertEqual(group[1].profile, profile)
+            self.assertTrue(run.private_socks_group(profile, group))
+            self.assertFalse(run.private_socks_group(profile, group[1:]))
+
+    def test_profile_workers_preserve_setup_and_verdict_order(self):
+        selected = [(profile, [setup, model.program(1, "options", secure)])
+                    for profile, setup, secure in (("replica", replica.bootstrap(), False),
+                                                   (replica.SECURE, replica.secure_bootstrap(), True))]
+        caller = current_thread()
+        together = Barrier(2, timeout=5)
+
+        def record(target, binary, profile, group, report, adapter):
+            self.assertIsNot(current_thread(), caller)
+            self.assertTrue(run.private_socks_group(profile, group))
+            together.wait()
+            report["blocked"] = [p.name for p in group]
+
+        with patch.object(run, "mongo_workers", return_value=2), patch.object(run, "run_group", record):
+            observed = run.evaluate_groups("mongodb", None, selected, None)
+        self.assertEqual(observed["blocked"], [p.name for _, group in selected for p in group])
 
     def test_only_local_destination_allowed(self):
         member = socks_target.LocalMember(1234, 2345)

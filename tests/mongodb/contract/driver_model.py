@@ -561,6 +561,7 @@ def evaluate(binary, compiled, report):
 
 
 def run(args):
+    prepared = datetime.now(timezone.utc).isoformat()
     start = time.monotonic()
     version, harness = contract.contract_id(), contract.harness_id()
     contract.compile_plans("all")
@@ -588,6 +589,7 @@ def run(args):
             evaluate(binary, compiled, report)
             report["secondsIncludingStartup"] = round(preparation + time.monotonic() - began, 3)
             report["sharedPreparationSeconds"] = round(preparation, 3)
+            report["sharedPreparationUTC"] = prepared
             report["verdict"] = "failed" if report["failures"] else "source-review" if reviews else "passed"
             reports.append(report)
         if identity != targets.binary_id(binary):

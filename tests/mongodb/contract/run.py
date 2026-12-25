@@ -1640,6 +1640,13 @@ def private_session_group(profile, group):
                     for step in group[1].steps))
 
 
+def private_socks_group(profile, group):
+    return (profile in ("replica", replica.SECURE) and len(group) == 2
+            and group[0].name == replica.SETUPS[profile]
+            and type(group[1]) is driver_helpers.Program and group[1].profile == profile
+            and group[1].suite == contract.socks_prose.SUITE)
+
+
 def evaluate_groups(target, binary, groups, adapter):
     """Overlap isolated deployments while preserving each group's schedule."""
     moves, controls, timers, private, voting = [], [], [], [], []
@@ -1656,7 +1663,8 @@ def evaluate_groups(target, binary, groups, adapter):
             else:
                 controls.append(i)
         elif (alone or profile in (replica.AUTH_REPLICA, replica.AUTH_SINGLE)
-              or (target == "mongodb" and private_session_group(profile, group))):
+              or (target == "mongodb" and (private_session_group(profile, group)
+                                           or private_socks_group(profile, group)))):
             private.append(i)
         elif profile == replica.VOTERS:
             voting.append(i)
@@ -1754,6 +1762,7 @@ def run(args):
 
 
 def evaluate(args, checked=None):
+    scheduled_at = datetime.now(timezone.utc).isoformat()
     version = contract.contract_id()
     harness = contract.harness_id()
     if checked is not None and checked != (version, harness):
@@ -1782,6 +1791,7 @@ def evaluate(args, checked=None):
     report = {
         "target": args.target, "suite": args.suite,
         "offlineChecks": args.offline_checks,
+        "selectionUTC": scheduled_at, "wholeSuite": args.case is None,
         "specSHA256": version, "harnessSHA256": harness, "timeUTC": datetime.now(timezone.utc).isoformat(),
         "histories": len(scheduled), "steps": sum(len(h.steps) for h in scheduled),
         "historySHA256": hashes,
@@ -1850,6 +1860,7 @@ def evaluate(args, checked=None):
                 report["socksFixtureSHA256"] = socks_target.prepare(java, args.offline)
         if shell or rust or legacy or node or java:
             adapter = Adapters(adapter, shell, rust, legacy, node, java)
+        report["liveUTC"] = datetime.now(timezone.utc).isoformat()
         start = time.monotonic()
         with ExitStack() as guards:
             if args.suite in (auth_monitor.SUITE, contract.timeout_auth.SUITE):

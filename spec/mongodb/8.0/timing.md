@@ -1,0 +1,68 @@
+# MongoDB validation time through December 25, 2026
+
+The first specification commit (`4debabeb9d`) was at 17:41 UTC on
+December 20. The first phase through `44b526e77f` took 48h 40m of
+calendar time and included work on both implementations. The interval
+between that commit and the next milestone was 9h 38m, with less
+than two minutes of recorded validation. The MongoDB-only milestone
+(`8f27cfbc8b`) starts the window below. It ends at 17:22 UTC
+on December 25. Across all 119h 41m, 7,374 reports covered an
+estimated 57h 12m. This includes earlier work on other targets.
+
+## MongoDB-only window
+
+The 61h 23m window intersects 2,772 MongoDB and 2,085 private driver
+reports. Of the 60 broad selections, 59 began in the window and one
+began 81 seconds before it. Including the overlapping part of that
+run matters when adding the intervals. No Mako reports overlap this
+window.
+
+| Activity in priority order | Additional wall time |
+|---|---:|
+| Broad MongoDB runs | 34h 25m |
+| Other MongoDB selections | 4h 21m |
+| Private C driver checks and their shared preparation | 47m |
+| Offline checks | 3h 14m |
+| Contract compilation and test discovery | 1h 22m |
+| **Covered by at least one reported phase** | **44h 09m** |
+| No measured phase | 17h 14m |
+
+The final 24 hours included 29 broad MongoDB runs. They occupied
+18h 53m with a median individual duration of 39m 07s. Repeating
+the entire deployment matrix had the largest measured cost.
+Use focused suites between milestones, share the offline pass with
+`--also-suite`, and export the manifest and matrix together.
+
+## Reproduction
+
+Run from a checkout with access to the original local report directory.
+
+```sh
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh timings \
+  --since 2026-12-23T03:59:23Z --until 2026-12-25T17:22:00Z \
+  --saved-by 2026-12-25T17:22:00Z
+```
+
+To reproduce the last day, omit `--since`. Use
+`--since 2026-12-20T17:41:28Z` for the full period. The command
+reads reports without displaying requests, replies or failures.
+It sums time intervals once across simultaneous jobs, clips them at
+the window boundaries, and treats multiple selections sharing one
+offline gate or one driver build as sharing its cost. A broad run is
+a full MongoDB `all` selection. For historical reports without a
+whole-suite marker the archive has a clear separation between runs
+with at least 1,000 distinct histories and individual case runs.
+
+These durations are estimates. Earlier reports record the suite
+timestamp and duration but lack separate timestamps for deployment,
+selection and driver setup. Charge the live duration from the recorded
+timestamp. Place the shared preparation immediately before the earliest
+selection with the same contract digest, harness digest and preparation
+durations. Equal durations can coincide. New reports include explicit
+phase starts to reduce this uncertainty. Daily counts of intersecting
+reports can overlap.
+
+Time spent writing or debugging can overlap a measured interval.
+Unrecorded setup, interrupted runs, source research and idle time cannot
+be separated from these reports. The table cannot establish total
+labor or time spent waiting.

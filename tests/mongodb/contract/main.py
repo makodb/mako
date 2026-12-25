@@ -2,6 +2,7 @@
 
 import argparse
 from concurrent.futures import ProcessPoolExecutor
+from datetime import datetime, timezone
 import json
 import multiprocessing
 import sys
@@ -17,6 +18,7 @@ import offline_checks
 def check(jobs=offline_checks.DEFAULT_JOBS):
     # Invalid histories raise before the suite cache is populated. Compile
     # once here so every dependent test need not repeat the same failure.
+    prepared = datetime.now(timezone.utc).isoformat()
     start = time.monotonic()
     contract.compile_plans("all")
     import prerequisites
@@ -24,8 +26,9 @@ def check(jobs=offline_checks.DEFAULT_JOBS):
     tests = unittest.defaultTestLoader.discover(str(sources.HOME))
     preparation = round(time.monotonic() - start, 3)
     print(f"Compiled contract and discovered tests in {preparation:.3f}s", file=sys.stderr, flush=True)
+    checked = datetime.now(timezone.utc).isoformat()
     result = offline_checks.evaluate(tests, jobs)
-    return {**result, "preparationSeconds": preparation}
+    return {**result, "preparationSeconds": preparation, "preparationUTC": prepared, "checksUTC": checked}
 
 
 def check_modules(names, jobs):
@@ -80,6 +83,10 @@ def command_line():
                        default="insert_many")
     model.add_argument("--case", help="one driver-model case")
     audit = actions.add_parser("reference-report", help="verify complete MongoDB and private driver reports")
+    timing = actions.add_parser("timings", help="account for overlapping intervals in saved local reports")
+    timing.add_argument("--since", help="ISO start with time zone (default 24 hours before the end)")
+    timing.add_argument("--until", help="ISO end with time zone (default now)")
+    timing.add_argument("--saved-by", help="only include files saved by this ISO timestamp")
     audit.add_argument("--directory", help="report root with mongodb and driver-model subdirectories")
     run = actions.add_parser("run", help="evaluate exactly one target in a temporary directory")
     run.add_argument("target", choices=["memory", "durable", "mongodb"])
@@ -363,6 +370,10 @@ def main():
     args = command_line().parse_args()
     if args.action == "sources":
         sources.inventory(args.offline, args.write_inventory)
+    elif args.action == "timings":
+        import run_times
+        print(json.dumps(run_times.report(sources.CACHE / "reports", args.since, args.until, args.saved_by),
+                         indent=2))
     elif args.action == "export":
         if args.prerequisites:
             import prerequisites

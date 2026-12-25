@@ -13528,6 +13528,15 @@ prose headings now intersect a rule. Of 3,611 candidate source lines,
 2,105 still need direct citation review. These counts do not measure
 behavioral completeness. No Mako validation ran.
 
+**Validation timing and parallel proxy checks**
+(`0cebd0a0765fda8b`, 19,578 histories, 4,964 rules, 2,394 documents).
+The [timing review](timing.md) records the measured cost of repeated
+whole-suite runs, with an offline command to audit any interval.
+Shared phases carry their own timestamps. Private SOCKS deployments
+now use the existing bounded worker pool. All 3,571 offline tests and
+186/186 proxy steps passed, with the live selection taking 19.835s
+versus 136.337s on the preceding harness. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

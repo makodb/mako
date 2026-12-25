@@ -341,6 +341,27 @@ and offline checks. Run the full inventory when a milestone is
 ready for publication or a shared change needs broad coverage.
 Keep failures, interruptions and any subsequent retries distinct.
 
+### Time spent in validation
+
+Use `scripts/mongodb_container.sh bash scripts/test_mongodb.sh timings`
+to read local reports for the last 24 hours. This command starts no
+database and performs no validation. The [December 25 measurement](timing.md)
+gives the window, exact command and limitations for the first review.
+The `additionalSeconds` column assigns each interval to the first
+active phase in report order. Sum that column to obtain wall time
+covered by at least one recorded check. The `seconds` column shows the
+union for each phase separately and can overlap across phases.
+
+Add `--since` and `--until` with timezone-aware timestamps for another
+window. The interval includes work that began before the window and
+counts only the overlapping part. For `--saved-by`, file modification
+times must still reflect when each report was saved. Moved or
+regenerated reports may change the result. These summaries measure
+recorded activity. They do not indicate how much time the developer
+spent waiting.
+
+### Full reference run
+
 The MongoDB runner checks the container's cgroup v2 process quota
 before starting independent deployments. For a limit of 2,048 tasks,
 it uses at most three background groups and one foreground group.
