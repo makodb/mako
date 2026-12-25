@@ -10260,6 +10260,17 @@ Sibling-field tests exercise document grammar. The array slice
 expression stays inside a lexical expression in both variants.
 The independent aggregation controls retain their own scores.
 
+#### Expression operators on modification images
+
+Run `--suite image-expressions` for the same 151 expressions in
+[`findAndModify.fields`](mongo80/image_expressions.py). For each input
+project the original row, set a marker to 1, change it to 2 and request
+the updated image, then remove the row and request its final image.
+The original projection must omit the marker and the next two must
+report 2. Check a separate unprojected read after each operation for
+the stored marker sequence of 1, 2 and no row. Repeat with the C
+collection helper and require the corresponding command events.
+
 #### Stable shared arguments
 
 Use [explicit strict requests](mongo80/api_stable_shared.py) with each
