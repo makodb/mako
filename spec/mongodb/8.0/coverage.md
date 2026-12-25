@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `354e7c6777882b5e`. Regenerate with `coverage --matrix`.
+Snapshot `d62b78a460b89423`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -723,7 +723,7 @@ The [server fault suite](README.md#server-faults) exercises 300 published libmon
 
 The [router fault suite](README.md#router-faults) targets 71 transactions on two private routers. Two equivalent runner examples share declared histories.
 
-The [discovery fault suite](README.md#discovery-faults) runs 26 pool programs with a separate control client. Each checks installation, entry counts and cleanup.
+The [discovery fault suite](README.md#discovery-faults) runs 28 pool programs with a separate control client. Each checks installation, entry counts and cleanup.
 
 The [pool fault suite](README.md#pool-faults) observes 17 pool programs under installed server faults. Its public callbacks come from the Python observer.
 

@@ -10,6 +10,7 @@ import native_links
 import obligations
 import run
 import sources
+from mongo80 import retry_pool
 from mongo80 import fail_points, server_discovery as model, server_faults, server_recovery, server_routers
 from mongo80.terms import Long, Violation, check
 
@@ -26,6 +27,9 @@ class DiscoveryControls(unittest.TestCase):
                   if native_links.family(r) is model}
         self.assertEqual(set(mapped), native_links.discovery().keys())
         for p in self.suite:
+            if retry_pool.selected(p):
+                self.assertNotIn((p.suite + ".json", p.index), mapped)
+                continue
             row = mapped[p.suite + ".json", p.index]
             self.assertEqual(row["serverFault"]["history"], p.name)
             primary = dict(row)

@@ -1773,8 +1773,7 @@ def evaluate(args, checked=None):
     report["publishedChecks"] = published
     different = [p for p in published if not p["matched"]]
     if published:
-        print(f"Public requirements matched {len(published) - len(different)}/{len(published)} "
-              "independent checks alongside release requirements.")
+        print(f"Independent source predictions matched {len(published) - len(different)}/{len(published)} checks.")
     examples = example_verdict(scheduled, report)
     if examples:
         report["publishedExampleVerdict"] = examples

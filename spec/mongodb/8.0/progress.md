@@ -12808,6 +12808,15 @@ skipped steps. A pool count left one of 6,303 modeled assertion sites
 unconfirmed. All 158 active command names have required C event evidence.
 The private C suites passed 675 of 729 programs. No Mako run.
 
+**Two borrowers on one pooled C client**
+(`d62b78a460b89423`, 16,504 histories, 4,728 rules, 2,210 documents).
+Queue reads and inserts behind a held client. Compare both results,
+command attempts and final contents. libmongoc does not expose the
+CMAP checkout failures. All 3,339 offline tests, 52 focused pool
+steps, 413 discovery steps and 40 replica member steps passed.
+Two of 76 sequence steps still differ, both matching the independent C
+predictions. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

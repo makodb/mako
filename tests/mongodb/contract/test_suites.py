@@ -61,7 +61,8 @@ class SuiteTests(unittest.TestCase):
                                      *stream_router_faults.histories(), *router_retries.histories()]}
         self.assertTrue((full.keys() | observers.keys() | controls.keys() | native.keys()).isdisjoint(routers))
         self.assertCountEqual(routers.keys(), [p.name for p in suites[server_routers.SUITE]])
-        discovery = {p.name: p for p in native_links.discovery().values()}
+        from mongo80 import retry_pool
+        discovery = {p.name: p for p in [*native_links.discovery().values(), *retry_pool.histories()]}
         self.assertTrue((full.keys() | observers.keys() | controls.keys() | native.keys()
                          | routers.keys()).isdisjoint(discovery))
         self.assertCountEqual(discovery.keys(), [p.name for p in suites[server_discovery.SUITE]])
@@ -109,6 +110,7 @@ class SuiteTests(unittest.TestCase):
                             "retry-routers": routers,
                             "retry-sequences": native,
                             "retry-members": native,
+                            "retry-pool": discovery,
                             "insert-faults": native,
                             "crud-prose-faults": native,
                             "vault-names": separate[qe.SUITE],

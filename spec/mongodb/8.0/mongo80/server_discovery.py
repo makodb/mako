@@ -3,7 +3,7 @@
 from dataclasses import replace
 
 from . import fail_points, heartbeat_outage, replica, selection_logs, selection_outage, server_faults, server_routers
-from . import server_recovery, topology_logs
+from . import retry_pool, server_recovery, topology_logs
 from .terms import Advanced, Bind, Kind, Ref, require
 
 
@@ -72,4 +72,4 @@ def matches(program):
     if type(program) is not server_faults.Native:
         return False
     key = program.suite, program.index
-    return key in CASES or key in server_recovery.CASES
+    return key in CASES or key in server_recovery.CASES or retry_pool.selected(program)

@@ -514,22 +514,25 @@ static void paired_calls(pool_observer_t *state, mongoc_client_t *first, const b
 /* One client is checked out. Start five blocked checkouts before letting
  * that borrower write. Publish results by worker index, not queue order. */
 static void queued_calls(pool_observer_t *state, mongoc_client_t *first, const bson_t *request, bson_t *out) {
-    enum { WAITERS = 5 };
-    if (!first || !state->monitor_recovery || strcmp(text(request, "api"), "mongoc_collection_insert_one")) exit(2);
+    enum { CAPACITY = 5 };
+    if (!first || !state->monitor_recovery) exit(2);
     bson_t requests, replies = BSON_INITIALIZER;
     subdoc(request, "queuedCalls", &requests);
-    if (bson_count_keys(&requests) != WAITERS) exit(2);
+    int waiters = (int)bson_count_keys(&requests);
+    const char *api = text(request, "api");
+    if ((waiters != 1 && waiters != CAPACITY) || (strcmp(api, "mongoc_collection_insert_one") &&
+        (waiters != 1 || strcmp(api, "mongoc_collection_find_with_opts")))) exit(2);
     mongoc_client_t *extra = mongoc_client_pool_try_pop(state->pool);
     if (extra) {
         mongoc_client_pool_push(state->pool, extra);
         exit(2);
     }
-    bson_t calls[WAITERS], results[WAITERS], events[WAITERS];
-    pthread_t threads[WAITERS + 1];
-    borrower_t jobs[WAITERS + 1] = {
+    bson_t calls[CAPACITY], results[CAPACITY], events[CAPACITY];
+    pthread_t threads[CAPACITY + 1];
+    borrower_t jobs[CAPACITY + 1] = {
         {.observer = state, .client = first, .request = request, .result = out, .return_client = true},
     };
-    for (int i = 0; i < WAITERS; i++) {
+    for (int i = 0; i < waiters; i++) {
         char buffer[16];
         const char *key;
         bson_uint32_to_string((uint32_t)i, &key, buffer, sizeof buffer);
@@ -542,16 +545,16 @@ static void queued_calls(pool_observer_t *state, mongoc_client_t *first, const b
         if (pthread_create(&threads[i + 1], NULL, run_borrower, &jobs[i + 1])) exit(2);
     }
     int32_t ready = 0;
-    for (int i = 1; i <= WAITERS; i++) {
+    for (int i = 1; i <= waiters; i++) {
         await_worker(state, &jobs[i].waiting);
         ready++;
     }
     if (pthread_create(&threads[0], NULL, run_borrower, &jobs[0])) exit(2);
-    for (int i = 0; i <= WAITERS; i++) {
+    for (int i = 0; i <= waiters; i++) {
         await_worker(state, &jobs[i].done);
         if (pthread_join(threads[i], NULL)) exit(2);
     }
-    for (int i = 0; i < WAITERS; i++) {
+    for (int i = 0; i < waiters; i++) {
         if (!BSON_APPEND_ARRAY(&results[i], "events", &events[i])) exit(2);
         append_event(&replies, (uint32_t)i, &results[i]);
         bson_destroy(&events[i]);
