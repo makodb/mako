@@ -117,6 +117,7 @@ TOPICS = (
     ("Dates before the epoch", "date.pre_epoch client.pre_epoch date.parts_shift client.parts_shift"),
     ("ObjectId timestamps from 2038", "calendar.unsigned client.oid_unsigned"),
     ("Sunday week and weekday inputs", "date.parse_sunday date.input_week_label"),
+    ("Date format directives", "date.directives client.directives"),
     ("Repeated time zone", "date.double_zone date.input_zone_controls client.input_zone_controls"),
     ("Calendar year width", "date.layout_error date.input_year_controls client.input_year_controls"),
     ("Pool recovery entry counts", "client.fault_pool_monitor"),

@@ -6465,6 +6465,26 @@ The monitored C command checks both the failed reply and the
 error on the same call. Read back all inputs. These rules cover
 the enumerated zones only.
 
+#### Input and output format directives
+
+For each of `b B d G H j L m M S u U V w Y z Z %` exercise a
+percent-prefixed output token, a deliberately mismatched input
+and a complete date using that field. Run the same examples with
+literal formats and with the layout read from a document. A mismatch
+after format validation returns the requested fallback. For the
+invalid token `%x` require 18536 and for an unmatched final percent
+require 18535, including after an escaped percent. An input fallback
+does not catch either syntax error.
+
+Use 1 January 2017 for the Sunday boundary. Its Sunday weekday is
+zero on input and one on output in the two manual tables. ISO week
+52 of 2016 ends that day. Keep the input table as primary. Check
+separately whether `%U` and `%w` produce the unknown-directive
+error even before attempting conversion. The complete Sunday example
+uses both directives together. Isolated mismatch cases test each
+one independently. Check the C command, return, reply and error
+on each call and read the original rows back after each sequence.
+
 #### Calendar input fields
 
 For `%G`, `%V` and `%u` use the Monday of ISO week one, a one-based
@@ -10791,6 +10811,25 @@ Require original absence or the same direct and inherited privileges.
 Apply the valid request, check the new grants, drop the role and require
 absence. The C simple command exercises a separate set of role names
 with the same comparisons. No role is assigned to an account.
+
+#### Validator and partial index controls
+
+For a local schema and for an encrypted field map, the published C
+driver cases expect automatic analysis to reject an equality on the
+encrypted path. Keep that expected client error gated. Separately
+exercise the last operation with query analysis explicitly disabled.
+The [release cases](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/fle2/implicit_schema_validation.js#L427-L446)
+allow conflicting validation rules at creation. Infer that the server
+can store the predicates here. This inference does not imply that a
+write can satisfy both rules.
+
+* For `create` and `collMod` require the equality validator on
+  the exact path used by the published comparison.
+* For `createIndexes` require the named index, key and partial equality
+  predicate as well as the original indexes.
+* Check each monitored command. Inspect the full catalog from a second
+  client and include the two state collections on the mapped path.
+  Keep both clients on the isolated replica, with no inserted data.
 
 #### Types in encrypted field metadata
 

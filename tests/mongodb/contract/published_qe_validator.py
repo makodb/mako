@@ -65,4 +65,7 @@ def cases(inputs, root=None):
                     "createEntities": model["createEntities"], "initialData": model["initialData"], **expected}
             if not case.rejected():
                 item.update(explicitHistory="qe-" + case.label, explicitCheck="permittedPredicate")
+            else:
+                item.update(controlHistory="qe-control-" + case.label,
+                            controlOperations=[len(item["operations"]) - 1])
             yield item

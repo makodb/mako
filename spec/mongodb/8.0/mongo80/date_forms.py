@@ -64,6 +64,7 @@ def parts(local, iso):
 
 
 def render(local, fmt, minutes):
+    from .expressions import ExpressionFailure
     require(type(fmt) is str, "date format string")
     data = local.components()
     hour, minute = divmod(abs(minutes), 60)
@@ -77,6 +78,10 @@ def render(local, fmt, minutes):
             result.append(char)
             continue
         code = next(codes, None)
+        if code is None:
+            raise ExpressionFailure("date.output_syntax", 18535)
+        if code == "x":
+            raise ExpressionFailure("date.output_syntax", 18536)
         if code in PARTS:
             name, width = PARTS[code]
             result.append(str(data[name]).zfill(width))

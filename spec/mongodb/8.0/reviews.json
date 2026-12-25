@@ -122,6 +122,24 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "date.sunday_syntax": {
+      "kind": "interpretation",
+      "related": [
+        "date.directives",
+        "date.parse_sunday",
+        "date.input_week_label",
+        "date.invalid_code"
+      ],
+      "reason": "The manual lists %U and %w for input. The release treats an unknown directive as a syntax failure even with a conversion fallback. Test that alternative independently for the two Sunday fields. The release error example uses a different directive."
+    },
+    "client.sunday_syntax": {
+      "kind": "driver",
+      "related": [
+        "client.directives",
+        "date.sunday_syntax"
+      ],
+      "reason": "An unrecognized format must fail the command. A fallback returned as a cursor row fails this separate interpretation, as does a client-side error."
+    },
     "places.manual_width": {
       "kind": "interpretation",
       "related": [

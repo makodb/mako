@@ -11416,6 +11416,18 @@ retains both selections and the two focused recovery passes. The
 [index](validation/boundaries-findings.md) separates the 464 failed
 steps by type of comparison and includes 54 private C program failures.
 
+**Date format tables and validator controls**
+(`395d85f7a049b113`, 12,190 histories, 4,353 rules, 2,169 documents).
+The two manifest exports agreed and 2,995 tests passed. The format
+suite passed 256/272 steps. All sixteen differences involve input
+`%U` or `%w`. The separate unknown-directive prediction matched
+all sixteen replies, including each C server error. Both output
+directives passed. The three related suites passed 82/84, 57/63 and
+1,132/1,134. All failed positions have verdicts. The queryable suite
+passed 6,072/6,072 steps in 378 histories, including six additional
+validator and partial index controls. The automatic analysis errors
+remain gated.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

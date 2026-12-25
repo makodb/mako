@@ -15,6 +15,7 @@ MESSAGE = "Comparison to encrypted fields not supported"
 CREATE = "client.qe_validator"
 INDEX = "client.qe_partial"
 VERIFY = "client.qe_predicate_state"
+CONTROL = "client.qe_predicate_control"
 NAMESPACE = q.DB + "." + c.COLL
 CLASSIC_ID = Binary(bytes(16), 4)
 
@@ -133,6 +134,15 @@ class Example:
 
     def program(self, inputs):
         require(not self.rejected(), "a rejected comparison needs automatic query analysis")
+        return self._bypass(inputs, False)
+
+    def server_control(self, inputs):
+        """Record the server effect with the automatic comparison check absent."""
+        require(self.rejected(), "a permitted predicate already has a separate program")
+        return self._bypass(inputs, True)
+
+    def _bypass(self, inputs, control):
+        require(control == self.rejected(), "separate automatic and server obligations")
         _, master, _ = q.fixtures(inputs)
         opts = self.options()
         settings = [replace(s, rules=(CREATE,)) for s in q.configure(master, opts.get("encryptedFieldsMap"),
@@ -150,6 +160,11 @@ class Example:
                 rule = INDEX if self.mode == "createIndexes" else CREATE
                 steps.append(q.call(rule, "mongoc_database_command_simple", command=command, **args))
         steps.extend(self.observe())
+        if control:
+            # Do not count a comparison on an encrypted path toward
+            # the permitted-predicate rules of the original programs.
+            steps = [replace(s, rules=(CONTROL,)) if s.rules != (q.PLAIN,) else s for s in steps]
+            return q.finish("control-" + self.label, steps)
         return q.finish(self.label, steps)
 
 
@@ -160,3 +175,7 @@ def examples(file):
 
 def histories(inputs):
     return [e.program(inputs) for file in FILES for e in examples(file) if not e.rejected()]
+
+
+def server_controls(inputs):
+    return [e.server_control(inputs) for file in FILES for e in examples(file) if e.rejected()]

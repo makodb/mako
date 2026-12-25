@@ -296,6 +296,9 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
     if {declared_shared.METADATA, declared_shared.VERSION, declared_shared.PARTICIPANT}.intersection(step.rules):
         return declared_shared.independent(plan, index)
     base = plan.name.removeprefix("aggregate-").removeprefix("driver-")
+    if base.startswith("date_directives_"):
+        from mongo80 import date_directives
+        return date_directives.independent(plan, index)
     if base.startswith("round_boundary_"):
         from mongo80 import round_boundaries
         return round_boundaries.independent(plan, index)

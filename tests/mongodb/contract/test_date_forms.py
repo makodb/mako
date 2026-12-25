@@ -41,9 +41,12 @@ class DateFormTests(unittest.TestCase):
         self.assertEqual(value(render(format="%Y-%m-%d %b %B %%"), row, set()), "1975-01-21 Jan January %")
         self.assertEqual(value(render(timezone="+04:30"), row, set()), "1975-01-21T05:01:22.000")
         self.assertEqual(value(render(), row, set()), "1975-01-21T00:31:22.000Z")
-        for fmt in ("%", "%Q"):
-            with self.assertRaises(Unsupported):
+        for fmt, code in (("%", 18535), ("%x", 18536)):
+            with self.assertRaisesRegex(ExpressionFailure, "date.output_syntax") as error:
                 value(render(format=fmt), row, set())
+            self.assertEqual(error.exception.code, code)
+        with self.assertRaises(Unsupported):
+            value(render(format="%Q"), row, set())
         with self.assertRaises(Unsupported):
             value(render(timezone="America/New_York"), {"v": Millis(0)}, set())
 

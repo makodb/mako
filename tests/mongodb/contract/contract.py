@@ -105,7 +105,7 @@ from mongo80 import exchange
 from mongo80 import cursor_metrics
 from mongo80 import index_replies
 from mongo80 import arithmetic_plans, calendar_input, epoch_controls, objectid_seconds, renard_cases, scale_controls
-from mongo80 import round_boundaries, zone_arguments
+from mongo80 import date_directives, round_boundaries, zone_arguments
 from mongo80 import request_metadata
 from mongo80 import hello_fields
 from mongo80 import legacy_fields
@@ -276,6 +276,7 @@ AGGREGATE_FAMILIES = {
     "calendar-input": calendar_input,
     "zone-arguments": zone_arguments,
     "round-boundaries": round_boundaries,
+    "date-directives": date_directives,
     "objectid-seconds": objectid_seconds,
     "date-forms": date_form_cases,
     "date-input": date_input_cases,

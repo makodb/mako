@@ -20,13 +20,49 @@ class ValidatorTests(unittest.TestCase):
             if "explicitHistory" not in entry:
                 self.assertEqual(entry["operations"][-1]["expectError"], {"errorContains": v.MESSAGE})
 
-    def test_invalid_comparisons_never_reach_the_bypass_client(self):
+    def test_rejected_comparisons_keep_their_automatic_analysis_requirement(self):
         for family in (v.QUERYABLE, v.CLASSIC):
             for i in (1, 3, 5):
                 e = v.Example(family, i)
                 self.assertTrue(e.rejected())
                 with self.assertRaises(ValueError):
                     e.program(self.inputs)
+
+    def test_server_controls_require_the_mapped_path_in_the_independent_readback(self):
+        entries = [r for r in audit.cases(self.inputs) if "controlHistory" in r]
+        plans = {h.name: h for h in v.server_controls(self.inputs)}
+        self.assertEqual(len(plans), 6)
+        self.assertCountEqual(plans, [r["controlHistory"] for r in entries])
+        for r in entries:
+            self.assertEqual(r["requires"], ["automaticQueryAnalysis"])
+            self.assertNotIn("explicitHistory", r)
+            self.assertEqual(r["controlOperations"], [len(r["operations"]) - 1])
+            self.assertEqual(r["operations"][-1]["expectError"], {"errorContains": v.MESSAGE})
+            h = plans[r["controlHistory"]]
+            e = v.Example(v.QUERYABLE if "fle2v2" in r["suite"] else v.CLASSIC, r["testIndex"])
+            enabled, = [s for s in h.steps if "bypassQueryAnalysis" in s.request]
+            self.assertIs(enabled.request["bypassQueryAnalysis"], True)
+            for s in h.steps[1:]:
+                rules = (v.CONTROL, "client.api_omitted") if s.expect.fields["events"] else (v.CONTROL,)
+                self.assertEqual(s.rules, rules)
+            events = [a["command"] for s in h.steps for a in s.expect.fields["events"] if a["name"] == e.mode
+                      and a["command"].fields[e.mode] == e.coll]
+            self.assertTrue(events)
+            command = e.command()
+            self.assertEqual(events[-1].fields.get("validator"), command.get("validator"))
+            self.assertEqual(events[-1].fields.get("indexes"), command.get("indexes"))
+            self.assertEqual(h.steps[-1].request["clientSlot"], 1)
+            rows = h.steps[-1].expect.fields["rows"].members
+            if e.mode == "createIndexes":
+                bad = {**e.index_model(), "partialFilterExpression": {v.VALID: "foo"}}
+                with self.assertRaises(Violation):
+                    check(rows[1], bad, {})
+            else:
+                bad = {"name": e.coll, "options": {"validator": {v.VALID: "foo"}}}
+                with self.assertRaises(Violation):
+                    check(rows[-1], bad, {})
+            with self.assertRaises(ValueError):
+                v.Example(e.file, e.index - 1).server_control(self.inputs)
 
     def test_collection_and_index_readback(self):
         for family in (v.QUERYABLE, v.CLASSIC):

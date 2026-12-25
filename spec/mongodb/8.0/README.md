@@ -55,6 +55,7 @@ Use `--suite arithmetic-plans` for [arithmetic projections by engine](interface.
 Use `--suite round-boundaries` for [width and the leading digit](interface.md#width-and-the-leading-digit).
 Use `--suite calendar-input` for year width and redundant time zone controls.
 Use `--suite zone-arguments` for [time zone names and timestamp suffixes](interface.md#time-zone-names-and-timestamp-suffixes).
+Use `--suite date-directives` for [input and output format directives](interface.md#input-and-output-format-directives).
 Use `--suite bucket-scales` for [the two-decade partitions](interface.md#integer-coefficients-and-binary-scaling).
 Use `--suite boolean-arguments` for the 21 BSON tags on the nine public read flags and their separate numeric controls.
 
@@ -2483,6 +2484,12 @@ requires all fourteen tests, including six automatic rejections for
 comparisons against encrypted fields. The other eight programs run
 with query analysis bypassed and check the resulting validators,
 index filters and collection sets through an independent client.
+
+For each of the six automatic rejection cases run a separate
+[server control](interface.md#validator-and-partial-index-controls)
+with query analysis disabled. Check only the server effect of that
+operation on an empty collection. The automatic errors retain their
+original prerequisites and have no live verdict.
 
 The equality cases check literal lookup, replacement, deletion, missing
 keys and alternate names. Automatic query rewriting has its own
