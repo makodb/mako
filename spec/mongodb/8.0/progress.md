@@ -11936,6 +11936,14 @@ match the frozen histories. Four regenerated reports matched
 byte for byte. Preserve the first attempt with 52 unchecked
 steps separately.
 
+**Strict statement IDs through libmongoc**
+(`6b196220b8c3c8fd`, 13,125 histories, 4,500 rules, 2,198 documents).
+All 3,159 offline checks passed. The strict transaction selection
+passed 310/310 MongoDB steps on the private router. The monitored
+C read carried an int32 statement number only in the explicit case
+for every level and both outcomes. All 106 shared-argument checks
+passed.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

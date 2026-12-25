@@ -9,6 +9,29 @@ import stable_fields
 
 
 class StableRecovery(unittest.TestCase):
+    def test_generic_statement_identifier_reaches_only_the_selected_read(self):
+        for level in m.LEVELS:
+            for commit in (True, False):
+                names = set()
+                for enabled in (False, True):
+                    h = m.client(commit, level=level, numbered=enabled)
+                    names.add(h.name)
+                    read, = [s for s in h.steps if "client.stable_statement" in s.rules]
+                    self.assertEqual(read.request["opts"], {"stmtId": 1} if enabled else {})
+                    mode, command = stable_fields.admitted(read)
+                    self.assertEqual(mode, "routed")
+                    self.assertEqual(command.get("stmtId"), 1 if enabled else None)
+                    cmd = read.expect.fields["events"][0]["command"]
+                    test = replace(cmd, fields={k: v for k, v in cmd.fields.items() if k == "stmtId"})
+                    check(test, read.request["opts"], {})
+                    for bad in ({"stmtId": Long(1)}, {"stmtId": True}, {} if enabled else {"stmtId": 1}):
+                        with self.assertRaises(Violation):
+                            check(test, bad, {})
+                    self.assertTrue(all("stmtId" not in s.request.get("opts", {})
+                                        for s in h.steps if s is not read))
+                    self.assertEqual(h.steps[-1].expect.fields["rows"], [{"_id": 1}] if commit else [])
+                self.assertEqual(len(names), 2)
+
     def test_child_and_parent_recovery_identities(self):
         for h in m.histories(driver=False):
             start, create, body, finish, read, end = h.steps

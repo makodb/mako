@@ -44,8 +44,8 @@ def detailed(call, previous):
     return replace(call, rules=(*call.rules, DETAILS), expect=reply), Ref(stamp.name)
 
 
-def client(commit, *, level=None):
-    plan = routed_txn.client(commit, strict=True, level=level)
+def client(commit, *, level=None, numbered=False):
+    plan = routed_txn.client(commit, strict=True, level=level, numbered=numbered)
     steps = [stable_client.configure(api.CONFIG)]
     previous = None
     for call in plan.steps:
@@ -64,6 +64,7 @@ def histories(*, driver):
             yield client(commit)
             for level in LEVELS:
                 yield client(commit, level=level)
+                yield client(commit, level=level, numbered=True)
     else:
         for label, ext in (("parent", {}), ("uuid", child_sessions.CHILD), ("pair", child_sessions.BOTH)):
             for action in ("commit", "abort"):

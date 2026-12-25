@@ -109,12 +109,15 @@ def observe(step, index, first=False, *, token=None, use=None):
     return replace(step, request={**step.request, "observeRouter": True}, expect=outcome)
 
 
-def client(commit, pair=False, *, strict=False, level=None):
+def client(commit, pair=False, *, strict=False, level=None, numbered=False):
     require(not (pair and strict), "strict recovery uses one router")
     require(level is None or strict, "explicit level requires the strict recovery profile")
+    require(type(numbered) is bool and (not numbered or level), "statement control requires a read level")
     prefix = "stable_router" if strict else "paired_router" if pair else "router"
     if level:
         prefix += "_" + level
+    if numbered:
+        prefix += "_statement"
     c = Commits(1 if commit else 0, True, prefix=prefix)
     owner(c, False)
     c.begin(w=None, level=level)
@@ -125,6 +128,16 @@ def client(commit, pair=False, *, strict=False, level=None):
     c.calls[-1] = observe(c.calls[-1], 1, True, token=first)
     owner(c, True)
     c.find({})
+    if level:
+        read = c.calls[-1]
+        command = read.expect.fields["events"][0]["command"]
+        require(read.request["opts"] == {} and "stmtId" not in command.fields, "unadorned read")
+        if numbered:
+            read = replace(read, request={**read.request, "opts": {"stmtId": 1}})
+            command = replace(command, fields={**command.fields, "stmtId": 1})
+        else:
+            command = replace(command, absent=(*command.absent, "stmtId"))
+        c.calls[-1] = replace_event(read, command, "client.stable_statement")
     latest = Ref("lastRecovery", Kind.DOCUMENT)
     c.calls[-1] = observe(c.calls[-1], 2, token=latest)
     owner(c, True)

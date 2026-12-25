@@ -10097,6 +10097,16 @@ afterward. Use statement IDs 0, 1 and 2 on the transactional insert,
 read and commit. The read and commit use the shared declaration.
 The insert and the separate retry test have command-local declarations.
 
+On the strict C router suite, repeat each explicit read level and
+each outcome using `stmtId: 1` on the transactional `find`. The
+[C cursor API](https://mongoc.org/libmongoc/2.6.1/mongoc_collection_find_with_opts.html)
+forwards extra options and the [generic declaration](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/idl/generic_argument.idl#L121-L125)
+accepts an optional signed int32. Require that exact tag and value in
+the started command and require omission in its control. Keep the
+succeeded event, recovery token, transaction identity, selected server
+and final visible state checks. A read establishes forwarding and
+acceptance only. Retry receipts require the separate repeated writes.
+
 #### API continuation parameters
 
 Let P be either the empty set of API parameters or version `"1"` with
