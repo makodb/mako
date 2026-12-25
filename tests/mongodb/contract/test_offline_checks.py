@@ -14,6 +14,33 @@ from mongo80.terms import Bind, Contains, IfPresent, Kind, Long, OneOf, Ref
 
 
 class OfflineTests(unittest.TestCase):
+    def test_planned_coverage_is_one_per_run_and_each_view_owns_its_data(self):
+        doc = {"fields": {"find": {"release": {"inputs": [1]}}}}
+        with patch.object(checks, "_COVERAGE", None), patch.object(contract, "coverage", return_value=doc) as build:
+            with self.assertRaisesRegex(RuntimeError, "failed assertion"):
+                with checks.shared_coverage():
+                    whole = checks.planned()
+                    whole["fields"].clear()
+                    checks.planned("fields", "find", "release", "inputs").append(2)
+                    self.assertEqual(checks.planned("fields", "find", "release"), {"inputs": [1]})
+                    with self.assertRaisesRegex(RuntimeError, "already active"):
+                        with checks.shared_coverage():
+                            self.fail()
+                    raise RuntimeError("failed assertion")
+            build.assert_called_once_with(details=True)
+            self.assertIsNone(checks._COVERAGE)
+            with checks.shared_coverage():
+                self.assertEqual(checks.planned(), doc)
+            self.assertEqual(build.call_count, 2)
+
+    def test_standalone_projection_preserves_the_command_interface(self):
+        item = {"release": {"inputs": [1]}, "optionEvidence": {"other": True}}
+        with patch.object(checks, "_COVERAGE", None), patch.object(contract, "coverage",
+                                                                 return_value={"count": item}) as build:
+            self.assertEqual(checks.planned("fields", "count"), {"release": {"inputs": [1]}})
+            build.assert_called_once_with(command="count")
+            self.assertIn("optionEvidence", item)
+
     def test_module_selection_is_exact_and_cannot_filter_deployments(self):
         names = ["test_router_options", "test_cursor_outage"]
         parser = main.command_line()

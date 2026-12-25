@@ -2,6 +2,7 @@ from dataclasses import replace
 import unittest
 
 import contract
+import offline_checks
 import ledger
 from mongo80.fields import compatible, user_form, values
 from mongo80.terms import fail, ok
@@ -31,7 +32,7 @@ class LedgerTests(unittest.TestCase):
                 self.assertIs(compatible(row["effectiveType"], value), False)
 
     def test_collection_scale_has_documented_fractional_input(self):
-        fields = contract.coverage(command="collStats")["collStats"]["fields"]
+        fields = offline_checks.planned("fields", "collStats", "fields")
         [scale] = [f for f in fields if f["path"] == "scale"]
         self.assertEqual((scale["line"], scale["typeLabel"]), (91, "int"))
         self.assertEqual(scale["typeRule"], "stats.collection_scale")
@@ -39,7 +40,7 @@ class LedgerTests(unittest.TestCase):
         self.assertFalse(compatible(scale["effectiveType"], False))
 
     def test_collectionless_aggregate_is_integer_one(self):
-        fields = contract.coverage(command="aggregate")["aggregate"]["fields"]
+        fields = offline_checks.planned("fields", "aggregate", "fields")
         [arg] = [f for f in fields if f["path"] == "aggregate"]
         self.assertEqual((arg["line"], arg["typeLabel"]), (86, "string"))
         self.assertEqual(arg["typeRule"], "aggregate.source")
@@ -49,7 +50,7 @@ class LedgerTests(unittest.TestCase):
             self.assertFalse(compatible(arg["effectiveType"], invalid))
 
     def test_bulk_write_concern_type_tracks_both_sources(self):
-        fields = contract.coverage(command="bulkWrite")["bulkWrite"]["fields"]
+        fields = offline_checks.planned("fields", "bulkWrite", "fields")
         [wc] = [f for f in fields if f["path"] == "writeConcern"]
         self.assertEqual((wc["line"], wc["typeLabel"]), (274, "string"))
         self.assertEqual((wc["typeRule"], wc["effectiveType"]), ("bulk.concern", "document"))
@@ -58,7 +59,7 @@ class LedgerTests(unittest.TestCase):
         self.assertTrue(compatible(wc["effectiveType"], {"w": "majority"}))
 
     def test_pipeline_type_review_is_specific_to_a_cited_row(self):
-        fields = contract.coverage(command="bulkWrite")["bulkWrite"]["fields"]
+        fields = offline_checks.planned("fields", "bulkWrite", "fields")
         [mods] = [f for f in fields if f["path"] == "ops[].updateMods"]
         self.assertEqual(mods["typeLabel"], "document")
         self.assertEqual(mods["typeRule"], "bulk.pipeline")
@@ -67,7 +68,7 @@ class LedgerTests(unittest.TestCase):
             self.assertFalse(compatible(mods["effectiveType"], bad))
 
     def test_statement_paths(self):
-        fields = contract.coverage(command="update")["update"]["fields"]
+        fields = offline_checks.planned("fields", "update", "fields")
         paths = {f["path"]: f for f in fields}
         self.assertIn("updates[].sort", paths)
         self.assertNotIn("sort", paths)

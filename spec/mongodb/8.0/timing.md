@@ -88,6 +88,39 @@ Named private suites can share one preparation with `--also-suite`.
 Full runs still compile the server histories. These savings apply
 to private C development and do not reduce server replay time.
 
+## Reusing planned coverage
+
+Three runs on December 25 used contract `257ce2ac91658526`, the same
+MongoDB binary and the same libmongoc adapter. All 14 history hashes,
+449 live call verdicts and per-rule passage counts matched. The
+second and third runs added two tests for the lifetime of the shared
+coverage report and the isolation of each view.
+
+| Seconds | Original | Shared report | Shared report with deferred cycle scans |
+|---|---:|---:|---:|
+| Preparation including any shared report | 66.281 | 136.994 | 86.766 |
+| Offline tests | 156.140 | 71.276 | 52.833 |
+| Both live suites | 5.281 | 2.529 | 2.400 |
+| Shell invocation including other overhead | 247.714 | 226.760 | 162.109 |
+
+The final invocation was 35% shorter than the first. CPU contention
+and startup times vary. These measurements include the complete
+offline gate. They exclude manifest generation and independent
+report replay. The command was
+
+```sh
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh run mongodb --offline \
+  --suite message-sections --also-suite compression-client
+```
+
+The first reports were `0aab6256ce4f44fe9369fbe123106b51` and
+`e8832e0b8788428ea32a7dcc4ba564e1`. The final pair were
+`d579af24e37f45e2956415d37575baf2` and `21392c6bf9ef483aa3e0f8bd3d3b493d`.
+Only the expected coverage tables are shared during one offline pass.
+Each reader gets its own copy. The caller's garbage collector setting
+is restored before workers start. No client, deployment or execution
+result crosses the boundary between tests.
+
 ## A complete MongoDB batch
 
 The [driver prose audit](validation/README.md#driver-prose-and-dns-deployments)

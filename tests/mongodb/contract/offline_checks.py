@@ -1,6 +1,8 @@
 """Bounded offline test execution over one freshly compiled contract."""
 
 from concurrent.futures import ProcessPoolExecutor
+from contextlib import contextmanager
+from copy import deepcopy
 import gc
 from io import StringIO
 import multiprocessing
@@ -12,6 +14,39 @@ import unittest
 
 DEFAULT_JOBS = min(6, len(os.sched_getaffinity(0)))
 _MODULES = ()
+_COVERAGE = None
+
+
+@contextmanager
+def shared_coverage():
+    """Build one structural report before forking. Never store an observed verdict."""
+    import contract
+    global _COVERAGE
+    if _COVERAGE is not None:
+        raise RuntimeError("offline coverage is already active")
+    # Like plan compilation, this walk allocates many short-lived containers.
+    # Restore cycle detection before workers start or an exception escapes.
+    with contract.defer_cycle_scans():
+        _COVERAGE = contract.coverage(details=True)
+    try:
+        yield
+    finally:
+        _COVERAGE = None
+
+
+def planned(*path):
+    """Each test owns its projection, even with a single worker or shared fixtures."""
+    import contract
+    if _COVERAGE is None and len(path) >= 2 and path[0] == "fields":
+        # Keep single-module checks inexpensive when only one command is needed.
+        item = dict(contract.coverage(command=path[1])[path[1]])
+        item.pop("optionEvidence", None)
+        path = path[2:]
+    else:
+        item = _COVERAGE if _COVERAGE is not None else contract.coverage(details=True)
+    for key in path:
+        item = item[key]
+    return deepcopy(item) if _COVERAGE is not None else item
 
 
 def initialize(modules):

@@ -2,6 +2,7 @@ from dataclasses import replace
 import unittest
 
 import contract
+import offline_checks
 from mongo80 import idl_inputs as inputs
 from mongo80.terms import Binary, Bind, Contains, Kind, Long, OneOf, Ref, Step, TimeFloor, fail, ok
 import release_inputs
@@ -72,7 +73,7 @@ class InputTypes(unittest.TestCase):
             audit.check("a[].x", fields, [(replace(step, expect=ok()), site)])
 
     def test_all_declared_paths_and_only_documented_alternatives(self):
-        data = contract.coverage(details=True)["declarations"]
+        data = offline_checks.planned("declarations")
         counts = data["bsonInputs"]
         self.assertEqual(counts["paths"], 688 + 60)
         self.assertEqual(counts.get("custom", 0), 0)

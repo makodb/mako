@@ -1,6 +1,7 @@
 import unittest
 
 import contract
+import offline_checks
 import operator_usage as usage
 from mongo80.terms import Contains
 
@@ -56,10 +57,10 @@ class OperatorUsageTests(unittest.TestCase):
                          {("query", "$gt"), ("pipeline", "$set"), ("expression", "$sum")})
 
     def test_union_preserves_unmatched_reference_and_declaration(self):
-        report = contract.coverage(details=True)
-        rows = report["operatorUsage"]
-        self.assertEqual(len(rows), report["inventory"]["operatorDeclarations"] +
-                         len(report["inventory"]["referencesWithoutDeclaration"]))
+        inventory = offline_checks.planned("inventory")
+        rows = offline_checks.planned("operatorUsage")
+        self.assertEqual(len(rows), inventory["operatorDeclarations"] +
+                         len(inventory["referencesWithoutDeclaration"]))
         self.assertIsNone(rows["pipeline $vectorSearch"]["declaration"])
         self.assertFalse(rows["expression $vectorSearch"]["references"])
         self.assertGreater(rows["expression $vectorSearch"]["occurrences"]["error"], 0)
@@ -81,7 +82,7 @@ class OperatorUsageTests(unittest.TestCase):
 
 class StageEvidence(unittest.TestCase):
     def test_description_is_extra_evidence_without_a_new_declaration(self):
-        rows = contract.coverage(details=True)["operatorUsage"]
+        rows = offline_checks.planned("operatorUsage")
         extra = {k: v for k, v in rows.items() if v.get("stageCitations")}
         self.assertEqual(set(extra), {"pipeline $search", "pipeline $searchMeta", "pipeline $vectorSearch"})
         for name, row in extra.items():

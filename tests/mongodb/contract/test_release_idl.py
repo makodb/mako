@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import unittest
 
 import contract
+import offline_checks
 import declaration_coverage as coverage
 import release_idl as idl
 import sources
@@ -140,29 +141,30 @@ class Declarations(unittest.TestCase):
 
     def test_release_reply_crosswalk_keeps_unbound_and_empty_replies_explicit(self):
         name = contract.coverage(command="find")["find"]["release"]
+        self.assertEqual(name, offline_checks.planned("fields", "find", "release"))
         reply = {r["path"]: r for r in name["replies"]}
         self.assertEqual(reply["cursor.ns"]["status"], "required")
         self.assertEqual(reply["cursor.postBatchResumeToken"]["status"], "required")
         self.assertIn("step", reply["cursor.firstBatch"]["example"])
         self.assertNotIn("filter", reply)
         for cmd in ("count", "serverStatus"):
-            self.assertEqual(contract.coverage(command=cmd)[cmd]["release"]["replies"], [])
+            self.assertEqual(offline_checks.planned("fields", cmd, "release", "replies"), [])
 
     def test_every_command_input_has_at_least_one_literal_request(self):
-        summary = contract.coverage(details=True)["declarations"]["inputs"]
+        summary = offline_checks.planned("declarations", "inputs")
         self.assertEqual(summary["absent"], 0)
         self.assertEqual(summary["success"] + summary["other"], 688)
         self.assertEqual(summary["other"], 14)
         self.assertEqual(summary["testCommandsOnly"], 4)
 
     def test_non_success_inputs_require_a_specific_rejection_or_process_exit(self):
-        summary = contract.coverage(details=True)["declarations"]
+        summary = offline_checks.planned("declarations")
         self.assertEqual(summary["inputDispositions"], {
             "clean-exit": 2, "parent-required": 6, "internal-create": 1, "retired-cache": 1,
             "transaction-metadata": 3, "removed": 1})
         self.assertEqual(summary["generic"], {"success": 60, "absent": 0, "other": 0})
         for name in ("shutdown", "create", "applyOps", "reshardCollection"):
-            paths = contract.coverage(command=name)[name]["release"]["inputs"]
+            paths = offline_checks.planned("fields", name, "release", "inputs")
             for item in paths:
                 if item["status"] == "other":
                     self.assertIn(item["rule"], contract.rulebook())
@@ -190,14 +192,14 @@ class Declarations(unittest.TestCase):
             coverage.dispositions("create", fields, [])
 
     def test_internal_sample_does_not_mark_the_router_connection(self):
-        inputs = contract.coverage(command="find")["find"]["release"]["inputs"]
+        inputs = offline_checks.planned("fields", "find", "release", "inputs")
         fields = {r["path"]: r for r in inputs}
         self.assertTrue(fields["sampleId"]["internalHandshakeOnly"])
         self.assertEqual(fields["sampleId"]["example"]["profile"], "router")
         self.assertNotIn("internalHandshakeOnly", fields["filter"])
 
     def test_raw_and_helper_key_paths_stay_separate(self):
-        result = contract.coverage(command="analyzeShardKey")["analyzeShardKey"]
+        result = offline_checks.planned("fields", "analyzeShardKey")
         inputs = {r["path"]: r for r in result["release"]["inputs"]}
         self.assertEqual(inputs["key"]["occurrences"], result["rawOperations"])
         self.assertEqual(inputs["key"]["status"], "success")

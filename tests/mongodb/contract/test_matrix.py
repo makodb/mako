@@ -4,6 +4,7 @@ import unittest
 import command_evidence
 import command_report
 import contract
+import offline_checks
 import deployment_scope
 import input_report
 import matrix
@@ -17,7 +18,7 @@ from mongo80.terms import Contains, OneOf, fail, ok
 class MatrixTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.report = contract.coverage(details=True)
+        cls.report = offline_checks.planned()
         cls.data = cls.report["matrix"]
 
     def test_command_evidence_reconciles_with_the_planned_matrix(self):

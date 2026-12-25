@@ -24,10 +24,11 @@ def check(jobs=offline_checks.DEFAULT_JOBS):
     import prerequisites
     prerequisites.verify()
     tests = unittest.defaultTestLoader.discover(str(sources.HOME))
-    preparation = round(time.monotonic() - start, 3)
-    print(f"Compiled contract and discovered tests in {preparation:.3f}s", file=sys.stderr, flush=True)
-    checked = datetime.now(timezone.utc).isoformat()
-    result = offline_checks.evaluate(tests, jobs)
+    with offline_checks.shared_coverage():
+        preparation = round(time.monotonic() - start, 3)
+        print(f"Compiled contract and discovered tests in {preparation:.3f}s", file=sys.stderr, flush=True)
+        checked = datetime.now(timezone.utc).isoformat()
+        result = offline_checks.evaluate(tests, jobs)
     return {**result, "preparationSeconds": preparation, "preparationUTC": prepared, "checksUTC": checked}
 
 

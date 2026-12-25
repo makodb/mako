@@ -13655,6 +13655,16 @@ monitoring, including two sequences for client bulk writes. The
 six compression controls passed 93/93 calls. Both reports replayed.
 No Mako run.
 
+**Sharing planned coverage across offline checks**
+(`257ce2ac91658526`, 20,867 histories, 5,088 rules, 2,754 documents).
+Manifest and contract unchanged. All 3,639 offline checks passed.
+Compared the 14 affected command views with separate command queries.
+All shared projections matched. Both live selections again passed
+449/449 calls and both reports replayed. The [measured command](timing.md#reusing-planned-coverage)
+took 162.1 seconds after sharing coverage and deferring cycle scans,
+down from 247.7 seconds. The complete pair of live runs had identical
+binary hashes, history digests, witness counts and verdicts. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

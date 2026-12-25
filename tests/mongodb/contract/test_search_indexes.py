@@ -1,6 +1,7 @@
 import unittest
 
 import contract
+import offline_checks
 import sources
 import published_search
 from mongo80 import search_indexes as search
@@ -88,7 +89,7 @@ class SearchIndexTests(unittest.TestCase):
                         check(pattern, {**call.request["command"], key: "unexpected"}, {})
 
     def test_ledger_checks_nested_models_but_keeps_table_cell(self):
-        fields = contract.coverage(command="createSearchIndexes")["createSearchIndexes"]["fields"]
+        fields = offline_checks.planned("fields", "createSearchIndexes", "fields")
         paths = {f["path"]: f for f in fields}
         # Each field occurs in five valid creates, eight forwarded definition
         # changes and two local errors on a sibling field in the control suite.
@@ -108,7 +109,7 @@ class SearchIndexTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 search.standard({"dynamic": True}, **bad)
         for command in ("createSearchIndexes", "updateSearchIndex"):
-            shared = [f for f in contract.coverage(command=command)[command]["fields"] if "source" in f]
+            shared = [f for f in offline_checks.planned("fields", command, "fields") if "source" in f]
             self.assertEqual(len(shared), 8)
             self.assertTrue(all(f["status"] == "witnessed" for f in shared))
             [stored] = [f for f in shared if f["sourceCell"] == "storedSource"]
