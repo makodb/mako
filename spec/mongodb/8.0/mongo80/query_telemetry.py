@@ -19,7 +19,8 @@ RATE = "internalQueryStatsSampleRate"
 COLL = "events"
 POSITIVE_DATE = DateInterval(0, 2**63)
 # Public, synthetic test key in the release query_stats_utils.js.
-KEY = Binary(b64decode("MjM0NTY3ODkxMDExMTIxMzE0MTUxNjE3MTgxOTIwMjE="), 8)
+KEY_TEXT = "MjM0NTY3ODkxMDExMTIxMzE0MTUxNjE3MTgxOTIwMjE="
+KEY = Binary(b64decode(KEY_TEXT), 8)
 OPTIONS = {"transformIdentifiers": {"algorithm": "hmac-sha-256", "hmacKey": KEY}}
 DOCS = [{"_id": i, "v": int(i >= 3)} for i in range(8)]
 
@@ -123,7 +124,10 @@ def partial(kill):
 
 
 def histories():
+    from . import query_logs
+
     yield repeated("find")
     yield repeated("aggregate")
     yield partial(False)
     yield partial(True)
+    yield from query_logs.histories()

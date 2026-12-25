@@ -1525,7 +1525,7 @@ def validate(plans, rules, layer="wire"):
                 expected = next((p for p in candidates if p.name == plan.name), None)
             if expected is None or not same_pattern(plan, expected):
                 raise ValueError(f"invalid search peer in {plan.name}")
-        if plan.profile == query_telemetry.PROFILE or plan.name.startswith(("stats_group_", "stats_cursor_")):
+        if plan.profile == query_telemetry.PROFILE or plan.name.startswith(("stats_group_", "stats_cursor_", "stats_logging_")):
             from mongo80.terms import same_pattern
             choices = query_telemetry.histories()
             if layer != "wire" or not any(same_pattern(plan, h) for h in choices if plan.name == h.name):

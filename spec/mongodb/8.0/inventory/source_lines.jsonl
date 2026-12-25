@@ -1715,6 +1715,7 @@
 {"source": "release/jstests/noPassthrough/query/getmore_invalid_namespace.js", "lines": 49}
 {"source": "release/jstests/noPassthrough/queryStats/agg_cmd_one_way_tokenization.js", "lines": 200}
 {"source": "release/jstests/noPassthrough/queryStats/find_cmd_one_way_tokenization.js", "lines": 63}
+{"source": "release/jstests/noPassthrough/queryStats/query_stats_logging.js", "lines": 96}
 {"source": "release/jstests/noPassthrough/queryStats/query_stats_metrics_across_getMore_calls.js", "lines": 169}
 {"source": "release/jstests/noPassthrough/queryStats/single_batch_on_mongod_agg_cmd.js", "lines": 57}
 {"source": "release/jstests/noPassthrough/queryStats/single_batch_on_mongod_find_cmd.js", "lines": 55}

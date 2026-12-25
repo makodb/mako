@@ -13807,6 +13807,41 @@ stage page says a transformation needs both actions. Keep the case
 with only the transformed action open. This profile makes no claims
 about successful result documents, their availability or their format.
 
+### Sampled query statistics and logs
+
+The separate [sampling programs](mongo80/query_telemetry.py) use a
+private standalone with full sampling. Require the feature flag
+and both rate settings before running the queries. For repeated
+find and aggregate shapes, count results including the zero-row read.
+After closing a cursor, count only delivered documents. The distinct
+transformation changes identifiers while preserving the shape and
+the count distribution. These checks apply to the pinned release of
+the unsupported stage.
+
+Use six fresh processes for the [log checks](mongo80/query_logs.py).
+The [release example](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/noPassthrough/queryStats/query_stats_logging.js#L21-L96)
+uses the queryStats component at three verbosity levels. Set and
+read back each level. Issue two finds returning one row apiece.
+Require exactly one shape for each of the number and string filters.
+Check the collection, database, application, literal placeholders
+and result counts. Run each level with and without identifier
+transformation using the published test key.
+
+| Level | Plain | Transformed |
+|---|---|---|
+| 0 | No statistics events | No statistics events |
+| 1 | Invocation | Invocation with masked key |
+| 3 | Invocation | Masked invocation, both outputs, completion |
+
+Require the event sequence in the [global buffer](https://www.mongodb.com/docs/v8.0/reference/command/getLog/)
+and the private diagnostic file. Require a complete window with fewer
+than 1,024 records. A truncated buffer entry must identify one full
+record by its prefix. Verify the [redaction examples](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/queryStats/toggle-logging/)
+on complete records. Check the transformed path with the matching type
+marker once per shape, in either order. Reject the raw test identifiers,
+literal values and test key in statistics events. Report only the kind
+of failure. The Atlas configuration workflow remains outside this test.
+
 ## Query sampling
 
 [Configuration](mongo80/query_analyzer.py) models the sampler of each

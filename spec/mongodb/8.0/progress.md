@@ -11792,6 +11792,20 @@ in the selected two-shard setup and `dedicated_auto_watched`. The
 59-step application history reached final conversion and verified
 data on the recipient. No Mako validation.
 
+**Query statistics diagnostics on a sampled standalone**
+(`54043ddaaa63a36e`, 13,004 histories, 4,462 rules, 2,189 documents).
+Give the previously uncited Atlas logging page a direct observation
+for its record and redaction examples. Use the release component
+controls on six fresh private servers. Read the two shapes, each with
+the required identifier treatment and literal placeholder. Check the
+global log buffer against the complete file. A truncated entry must
+identify its complete record. The Atlas UI remains outside this model.
+
+All 3,120 offline tests passed. MongoDB 8.0.38 passed 96/96 primary
+steps in ten histories. All six logging modes passed. The twelve
+independent checks of the manual timestamp example still disagreed,
+giving the selection a public difference. No Mako validation.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

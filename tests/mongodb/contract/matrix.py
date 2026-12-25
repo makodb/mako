@@ -587,8 +587,8 @@ def markdown(report):
     yield ""
     yield ("Include every page with a scope or deprecation notice and every page lacking rule evidence. "
            "A source notice never contributes a witness. The aggregation interface page indexes four "
-           "commands. The queryStats logging page describes an Atlas settings procedure and supplies "
-           "no database command or operator.")
+           "commands. The queryStats logging page gives redaction and record examples. The release "
+           "test supplies the server log levels. The Atlas settings procedure has no command of its own.")
     yield ""
     notices = info["operatorNotices"]
     yield from table(["Page", "Notice", "Citing rules"],

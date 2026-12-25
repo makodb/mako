@@ -19,6 +19,7 @@ import assertion_difference
 import certificate_target
 import driver
 import log_target
+from mongo80 import query_logs
 import map_observer
 import pipe_target
 import pool_observations
@@ -1014,8 +1015,10 @@ def execute(target, plans, deployment, report, adapter):
                                 elif "force.release" in step.rules:
                                     verify_unfreeze(stepdown_sent)
                                 transaction = transaction_observations.selected(step)
-                                if paths or transaction:
+                                if paths or transaction or type(step) is query_logs.Observe:
                                     def checked(value):
+                                        if type(step) is query_logs.Observe:
+                                            log_target.query_events(deployment, step, value)
                                         if paths:
                                             presence.extend(reply_observations.sample(paths, value))
                                         if transaction:

@@ -49,7 +49,11 @@ class SettingsTests(unittest.TestCase):
                 if profile == replica.SHARDS:
                     self.assertEqual(group, [owners.bootstrap(), private.pop(group[-1].name)])
                     continue
-                self.assertIn(profile, ("standalone", "configured"))
+                if profile == contract.query_telemetry.PROFILE:
+                    from mongo80 import query_logs
+                    self.assertIn(group[-1], query_logs.histories())
+                else:
+                    self.assertIn(profile, ("standalone", "configured"))
                 self.assertEqual(len(group), 1)
         self.assertFalse(private)
         self.assertFalse(samples)

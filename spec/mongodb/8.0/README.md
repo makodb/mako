@@ -1216,8 +1216,10 @@ Preserve the separate expression directive for `$vectorSearch` with a
 rejection test. The aggregation interface page indexes four commands
 tested [together](interface.md#standard-views). The [Atlas logging
 instructions](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/queryStats/toggle-logging/)
-describe a deployment setting with no operator input or server
-command of their own.
+describe a deployment setting. The [logging programs](interface.md#sampled-query-statistics-and-logs)
+use their redaction and record examples with the component levels in
+the published MongoDB server test. Run `--suite query-stats-live` for
+the sample store, cursor accounting and all six logging modes.
 
 The [syntax walk](../../../tests/mongodb/contract/operator_usage.py)
 reads contract inputs and required or optional command-started events.
@@ -1517,7 +1519,8 @@ The search page describes an Atlas Search index. Other search pages
 explicitly restrict use to Atlas. Keep those statements distinct. The
 aggregation command index supplies the collection and view examples
 in `summary.commands` and `client.summary`. The Atlas logging procedure
-describes a user interface setting and has no executable operator.
+describes a user interface setting. Its examples also supply field and
+redaction requirements for independent server checks.
 The inventory covers `reference/operator/`, `reference/expression/`
 and `reference/mql/window-functions/`. For example, the [expression](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/expression/sum.txt)
 and [window function](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/mql/window-functions/sum.txt)
