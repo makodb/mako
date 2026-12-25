@@ -4976,6 +4976,18 @@ send one monitored ping from each handle. Verify its session ID,
 absence of transaction fields and reuse order using public calls.
 Run all four schedules with `--suite session-reuse`.
 
+### Logical clock forwarding
+
+Run `--suite session-gossip` for [session test 3](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/sessions/tests/README.md#L59-L74).
+Use one new client per pair of calls to ping, aggregate, find or
+insertOne on a replica member and on mongos. Require the first
+command to include a signed logical time. Bind the full
+`$clusterTime` in its command-succeeded event, including the binary
+hash and int64 key ID. Compare that exact document with the second
+started command. Check the second reply for a nondecreasing time.
+There are no intervening application calls. This test does not
+use the session's operation time as a substitute for cluster time.
+
 ### Cursor sessions with read preferences
 
 Run [session test 11](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/sessions/tests/README.md#L146-L152)

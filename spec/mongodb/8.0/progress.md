@@ -12914,6 +12914,14 @@ tests and 324 routed checks passed. All 477 preference, 313 voter
 and 77 buffer steps passed. Six independent voter comparisons
 still differ. No Mako run.
 
+**Forward the exact received cluster clock**
+(`897bb7ae1cc5cfd9`, 16,555 histories, 4,747 rules, 2,324 documents).
+Test session prose 3 for ping, aggregate, find and insertOne using
+a new client per pair on a replica member and mongos. Compare the
+whole signed clock, including its binary hash and key ID. All 3,362
+offline tests passed. The clock, causal, routed and direct preference
+selections passed 28, 469, 324 and 477 steps. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

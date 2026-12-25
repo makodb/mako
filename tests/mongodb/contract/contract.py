@@ -228,7 +228,7 @@ from mongo80 import cross_rename, routed_restart, stream_restart, stream_shardin
 from mongo80 import stream_expired, stream_members, stream_routed
 from mongo80 import stream_initial, stream_positions, watch_catalog, watch_changes, watch_resume
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
-from mongo80 import session_buffer, session_preference, session_reuse
+from mongo80 import session_buffer, session_gossip, session_preference, session_reuse
 from mongo80 import concerns, replica, retry, retry_client, session_access, session_client, sessions
 from mongo80 import session_store
 from mongo80 import cluster_parameters, expiry, oplog, read_limits, transaction_client, transactions, write_block
@@ -594,7 +594,8 @@ def driver_events(plan, step, seen, drops):
     if "client.implicit" in step.rules and plan.profile != "replica":
         raise ValueError(f"{plan.name} uses the replica implicit session rule outside its profile")
     events = step.expect.fields["events"]
-    clock = "client.clock_reply" in step.rules
+    gossip = session_gossip.RULE in step.rules
+    clock = "client.clock_reply" in step.rules or gossip
     resume = any(k in step.rules for k in ("client.stream_resume", stream_expired.START,
                                            stream_expired.RESUME, stream_members.RESUME))
     stream = resume or bool({stream_positions.PAGE, stream_initial.REOPEN, stream_expired.OPEN, stream_expired.MIDDLE,
@@ -618,7 +619,7 @@ def driver_events(plan, step, seen, drops):
     lag = type(plan) is isolation_client.Program and isolation_client.WRITE in step.rules and step.command == "insert"
     if (clock != ("clocks" in step.expect.fields) or clock != ("observeTimes" in step.request)
             or clock and (len(step.expect.fields["clocks"]) != len(events)
-                          or plan.profile != "replica" and not (seed or lag))):
+                          or plan.profile != "replica" and not (seed or lag or gossip and plan.profile == replica.ROUTER))):
         raise ValueError(f"{plan.name} incomplete logical clock observations")
     optional = [i for i, event in enumerate(events) if type(event) is IfPresent]
     duplicate_page = (bulk_duplicates.RULE in step.rules and step.request.get("ordered") is False
@@ -1506,6 +1507,10 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError(f"invalid callback lifetime in {plan.name}")
             if any(key not in exports for s in plan.steps for key in apm.getters(s)):
                 raise ValueError(f"unknown callback getter in {plan.name}")
+        if layer == "client" and (plan.name.startswith(session_gossip.PREFIX)
+                                  or any(session_gossip.RULE in s.rules for s in plan.steps)):
+            if not any(p.name == plan.name and same_pattern(plan, p) for p in session_gossip.histories()):
+                raise ValueError("invalid session gossip pair")
         if layer == "client" and (plan.name.startswith(session_preference.PREFIX)
                 or any({"cursorPreference", "observeCursorTarget", "observeCursorService"}.intersection(s.request)
                        or session_preference.RULE in s.rules for s in plan.steps)):
@@ -3449,6 +3454,8 @@ def _suites():
     clients.extend(session_prefs)
     session_routers = list(session_preference.routers())
     clients.extend(session_routers)
+    gossip_pairs = list(session_gossip.histories())
+    clients.extend(gossip_pairs)
     direct_clients = client_lifetime.histories()
     clients.extend(direct_clients)
     error_clients = client_errors.histories()
@@ -3988,6 +3995,7 @@ def _suites():
             session_buffer.SUITE: session_buffers,
             session_preference.SUITE: session_prefs,
             session_preference.ROUTERS: [session_router_init, *session_routers],
+            session_gossip.SUITE: gossip_pairs,
             client_lifetime.SUITE: direct_clients,
             client_errors.SUITE: error_clients,
             "transactions": txn + txn_clients + commit_examples + txn_write_examples + txn_fault_cases,
