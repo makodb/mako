@@ -86,6 +86,7 @@ def command_line():
                             help="workers for offline tests, use 1 for serial diagnostics")
     primary = run.add_argument("--suite", choices=["wire", "catalog", "bulk", "bulk-options", "bulk-upserts",
                                           "bulk-sizes", "bulk-counts", "bulk-pages", "bulk-faults",
+                                          "generated-ids",
                                           "aggregate", "client", "diagnostics",
                                           "command-directory", "explain",
                                           "storage", "stable", "metadata", "capped", "tail", "reads", "cursors",

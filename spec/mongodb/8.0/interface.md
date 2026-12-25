@@ -14792,6 +14792,17 @@ new message. Check that its local index resets to zero, both
 operation IDs agree, four inserts succeed and each destination
 has the expected number of documents.
 
+[Case 16](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/tests/README.md#L670-L681)
+checks [generated identifiers](mongo80/generated_ids.py) at command
+start. Use two user fields in nonalphabetic order. Require the first
+field to be a BSON ObjectId named `_id` followed by those two fields
+in their original order. Inspect `documents[0]` for insertOne and
+both collection bulk append APIs, and `ops[0].document` for client
+bulkWrite. The insertOne result and verbose client bulk map each
+report the corresponding identifier. For all four calls find the
+row by its original fields and compare its identifier with the
+monitored one.
+
 The [split error schedules](mongo80/bulk_split_errors.py) combine the
 [driver prose cases](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/tests/README.md#L181-L234)
 with two size batches of two inserts. Seed duplicate keys at original

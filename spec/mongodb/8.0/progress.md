@@ -12539,6 +12539,16 @@ three failures leave 73/76 primary size checks with all six
 release checks matched. All 3,282 tests, 14 count and 266 handle
 steps passed. No Mako run.
 
+**First-field order for generated ObjectIds**
+(`d9627aff8e35fe4e`, 16,249 histories, 4,628 rules, 2,209 documents).
+Check the monitored field sequence and the identity returned
+or read back through four C insertion paths. The initial export
+rejected a replica implicit session rule on a standalone. Use the
+ordinary collection reader there. All 3,284 offline tests, 38
+identifier steps and 485 collection bulk steps passed. The size
+suite passed 73/76 with the existing three differences and all
+six release controls matched. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

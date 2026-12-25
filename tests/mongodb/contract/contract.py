@@ -207,6 +207,7 @@ from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_
 from mongo80 import bulk as bulk_model, bulk_client, bulk_failures, bulk_handles, collection_bulk
 from mongo80 import bulk_counts, bulk_duplicates, bulk_faults, bulk_oversize, bulk_pages, bulk_sizes
 from mongo80 import bulk_namespace, bulk_payload
+from mongo80 import generated_ids
 from mongo80 import bulk_split_errors, bulk_upserts
 from mongo80 import collated_projections, collated_sets, collation_cases, merge_cases, output, output_client
 from mongo80 import catalog_client, catalog_options, crud_cases, facet_cases, index_cases as index_conditions
@@ -1165,6 +1166,10 @@ def validate(plans, rules, layer="wire"):
             if not same_pattern(plan, constraint_plans(layer).get(plan.name)):
                 raise ValueError(f"invalid operator constraint history {plan.name}")
         discovery = layer == "client" and discovery_program(plan)
+        if layer == "client" and (plan.name.startswith(("driver-generated_", "driver-cb_generated_")) or any(
+                {generated_ids.WRITE, generated_ids.READ}.intersection(s.rules)
+                for s in plan.steps)) and not generated_ids.registered(plan):
+            raise ValueError(f"invalid generated identifier in {plan.name}")
         if layer == "client" and (plan.name.startswith(bulk_namespace.PREFIX) or any(
                 {bulk_namespace.SPLIT, bulk_namespace.STORED}.intersection(s.rules)
                 for s in plan.steps)) and not bulk_namespace.registered(plan):
@@ -1504,6 +1509,7 @@ def validate(plans, rules, layer="wire"):
                                        s.request["api"].startswith(collection_bulk.PREFIX) for s in plan.steps):
             if batches is None:
                 batches = {p.name: p for p in (*collection_bulk.histories(), *published_collection_bulks(),
+                                                *generated_ids.histories(),
                                                 *monitored_batch_cases(), *command_log_cases(), *selection_cases(),
                                                 *literal_key_cases(), *update_cases(), *silent_hint_cases(), *runner_crud_cases(),
                                                 *concern_error_cases(), *published_retry_cases(), *overload_cases())}
@@ -3409,6 +3415,8 @@ def _suites():
     clients.extend(page_calls)
     handle_calls = list(bulk_handles.histories())
     clients.extend(handle_calls)
+    generated_calls = list(generated_ids.histories())
+    clients.extend(generated_calls)
     published_batches = published_collection_bulks()
     published_reads = list(stable_client.ordinary(estimated.histories(sources.rows("published_reads"))))
     clients.extend(published_reads)
@@ -3865,6 +3873,7 @@ def _suites():
             "bulk-pages": [rs[0], *page_calls],
             "bulk-faults": [p for p in native if getattr(p, "suite", None) == bulk_faults.SUITE],
             "bulk-handles": handle_calls,
+            "generated-ids": generated_calls,
             "collection-bulk": collection_batches,
             "published-bulk": published_batches,
             "published-reads": published_reads,

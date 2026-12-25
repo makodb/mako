@@ -2276,6 +2276,7 @@
 {"source": "libmongoc/src/libmongoc/doc/mongoc_bulkwriteopts_set_extra.rst", "lines": 18}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_bulkwriteopts_set_serverid.rst", "lines": 18}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_bulkwriteopts_set_writeconcern.rst", "lines": 18}
+{"source": "libmongoc/src/libmongoc/doc/mongoc_bulkwriteresult_insertresults.rst", "lines": 27}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_bulkwritereturn_t.rst", "lines": 30}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_change_stream_destroy.rst", "lines": 19}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_change_stream_error_document.rst", "lines": 31}
