@@ -132,7 +132,7 @@ def inspect(report, revision, verify_plans=False):
     inventory, = assertion_evidence.read_inventory(commit, files, ("commands",))
     deployments = {s["suite"]: s for s in report["suites"] if s["target"] == "mongodb"}
     require(set(report["commandEvidence"]["suites"]) <= deployments.keys(), "unknown command suite")
-    failed = {(f["history"], f["step"]) for s in deployments.values() for f in s["failures"]}
+    failed = {(f["history"], f["step"]) for s in deployments.values() for f in refs.not_passed(s)}
     data = reconcile(report["commandEvidence"], inventory, manifest, failed)
     if verify_plans:
         verify_current(report, failed)

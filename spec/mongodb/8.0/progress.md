@@ -13586,6 +13586,19 @@ All six reports replayed without unchecked positions.
 [Private C preparation](timing.md#focused-c-driver-checks) cut a
 174-program repeat from 86.47 to 15.44 seconds. No Mako run.
 
+**Driver prose and DNS deployment audit**
+(`6699c1660c`, contract `0cebd0a0765fda8b`, 19,578 histories,
+4,964 rules). All 3,571 offline checks passed. The [72 selections](validation/README.md#driver-prose-and-dns-deployments)
+account for 149,845 matched, 920 failed and 45 unchecked MongoDB
+steps plus 3,239 of 3,300 passing private programs. Preserve all
+interruptions and both unchecked public comparisons. On the frozen
+revision five isolated histories passed 246/246 steps including all
+45 missed positions. The lock alternative disagreed and three
+independent Node repeats exceeded the deadline. The revised
+indexes withhold missed positions and reproduced byte for byte.
+[Timings](timing.md#a-complete-mongodb-batch) separate the overlapping
+groups from the 97-minute MongoDB invocation. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

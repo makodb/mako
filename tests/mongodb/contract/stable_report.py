@@ -30,7 +30,7 @@ def reconcile(recorded, rows, names, selections, suites):
     for suite in suites:
         if suite["target"] == "mongodb":
             deployed.add(suite["suite"])
-            for failure in suite["failures"]:
+            for failure in refs.not_passed(suite):
                 k = failure["history"], failure["step"]
                 identity = failure["command"], failure["profile"]
                 require(missed.setdefault(k, identity) == identity, "inconsistent repeated command")

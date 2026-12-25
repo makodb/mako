@@ -153,6 +153,11 @@ TOPICS = (
     ("Binary rotation comment", "option.rotation_comment"),
     ("Draining a shard with the balancer paused", "owners.wait_balancer"),
     ("Router recovery counters", "route.recovered_count"),
+    ("Range cleanup on the original shard", "dedicated.orphans"),
+    ("Conflicting TLS option values", "client.uri_alias_conflict"),
+    ("Lock request metadata at a router", "locks.parity"),
+    ("Server version after a network failure", "client.sdam_network"),
+    ("Stale primary diagnostics", "client.sdam_stale_primary"),
     ("Lookup participant counters", "enlist.counters"),
     ("First attempt to change background compaction", "maint.stop maint.restart maint.immediate_stop"),
     ("Strict API admission of movePrimary", "api.primary"),
@@ -389,7 +394,11 @@ def published(suite, failed, names, rules, decisions):
     require(len(checks) == counts["checked"] and sum(c["matched"] is True for c in checks) == counts["matched"],
             "independent comparison totals disagree")
     sites = set()
-    for probe in checks:
+    pending = suite.get("uncheckedComparisons", [])
+    interrupted = {(f["history"], f["step"]) for f in not_passed(suite)
+                   if not f.get("continued") and not f.get("terminalReview")}
+    require(type(pending) is list, "invalid unchecked comparisons")
+    for number, probe in enumerate([*checks, *pending]):
         key, anchor = probe["rule"], probe["against"]
         loc = probe["history"], probe["step"]
         require(loc[0] in names and type(loc[1]) is int and loc[1] > 0 and loc not in sites,
@@ -400,9 +409,14 @@ def published(suite, failed, names, rules, decisions):
         record = key if anchor in decisions.get(key, {}).get("related", []) else anchor
         require(record in decisions and (record == key or key in decisions[anchor].get("related", [])),
                 "unlinked source decision")
-        require(type(probe["matched"]) is bool, "missing comparison verdict")
         if loc in failed:
             require(anchor in failed[loc], "independent comparison not bound to failed step")
+        if number >= len(checks):
+            require(set(probe) == {"history", "step", "rule", "against"} and loc in interrupted,
+                    "unchecked comparison must belong to an interruption")
+            yield key, record, dict(suite=suite["suite"], history=loc[0], step=loc[1])
+            continue
+        require(type(probe["matched"]) is bool, "missing comparison verdict")
         yield key, record, dict(suite=suite["suite"], history=loc[0], step=loc[1],
                                 stepPassed=loc not in failed, matched=probe["matched"])
 
@@ -456,10 +470,41 @@ def failure_evidence(topics, comparisons, failed_steps):
     return {"byTopic": grouped, "totals": totals, "failingSelections": len(first)}
 
 
+def not_passed(suite):
+    """Include withheld positions in every projection that infers success by subtraction."""
+    return [*suite["failures"], *suite.get("uncheckedPositions", [])]
+
+
+def verify_unchecked(suite, names):
+    """Require an explicit, contiguous suffix after a terminal failure in the same selection."""
+    steps = suite["steps"]
+    tail = suite.get("uncheckedPositions", [])
+    require(type(tail) is list and type(steps["uncheckedAfterFailure"]) is int
+            and steps["uncheckedAfterFailure"] == len(tail)
+            and steps["passed"] + steps["failed"] + len(tail) == steps["total"]
+            and steps["blocked"] == steps["unconfirmed"] == 0, "missing step verdict")
+    if not tail:
+        return
+    stopped = {}
+    for f in suite["failures"]:
+        if not f.get("continued") and not f.get("terminalReview"):
+            require(f["history"] not in stopped, "ambiguous stopped history")
+            stopped[f["history"]] = (f["step"], f["profile"])
+    observed = {(r["history"], r["step"]) for group in
+                ("failures", "publishedExamples", "publishedChecks", "sourceReviews") for r in suite.get(group, [])}
+    for row in tail:
+        require(type(row) is dict and set(row) == {"history", "step", "profile", "command"}
+                and type(row["history"]) is str and row["history"] in names and row["history"] in stopped
+                and type(row["step"]) is int and type(row["command"]) is str and row["command"],
+                "invalid unchecked location")
+        name, n = row["history"], row["step"]
+        require((name, n) not in observed and stopped[name] == (n - 1, row["profile"]),
+                "unchecked suffix overlaps a result or lacks its predecessor")
+        stopped[name] = n, row["profile"]
+
+
 def collect(report, files):
-    """Reject stale manifests or incomplete deployment runs before inferring
-    primary step passes from absence in the failure list.
-    """
+    """Require an explicit accounting for every deployed position."""
     require(report["format"] == "mongodb-reference-audit-v1", "unknown reference report")
     names, rules, decisions = specification(files, report)
     topics, comparisons = defaultdict(list), {}
@@ -474,9 +519,9 @@ def collect(report, files):
         deployment = target == "mongodb"
         if deployment:
             summary = suite["steps"]
-            require(summary["passed"] + summary["failed"] == summary["total"]
-                    and all(summary[k] == 0 for k in ("blocked", "uncheckedAfterFailure", "unconfirmed")),
-                    "missing step verdict")
+            verify_unchecked(suite, names)
+            if summary["uncheckedAfterFailure"]:
+                counts.update(unchecked=summary["uncheckedAfterFailure"])
             require(summary["failed"] == len(suite["failures"]), "failure count mismatch")
             counts.update(steps=summary["total"], failedSteps=summary["failed"])
             literal = suite.get("publishedExamples", [])
@@ -514,7 +559,10 @@ def collect(report, files):
             for rule, decision, info in published(suite, failed, names, rules, decisions):
                 group = comparisons.setdefault(rule, {"against": rules[rule]["publishedAgainst"],
                                                        "decision": decision, "sites": []})
-                group["sites"].append(info)
+                if "matched" in info:
+                    group["sites"].append(info)
+                else:
+                    group.setdefault("unchecked", []).append(info)
     require(set(comparisons) == {key for key, r in rules.items() if "publishedAgainst" in r},
             "missing public requirement")
     expected = {(target, suite) for target, suites in MINIMUM.items() for suite in suites}
@@ -533,7 +581,8 @@ def collect(report, files):
     require(expected <= groups, "incomplete selection")
     sizes = report["ruleEvidence"]["channels"]
     require(len(comparisons) == sizes["probes"]["rules"]
-            and sum(len(g["sites"]) for g in comparisons.values()) == sizes["probes"]["planned"]
+            and sum(len(g["sites"]) + len(g.get("unchecked", []))
+                    for g in comparisons.values()) == sizes["probes"]["planned"]
             and sum(t["matched"] for g in comparisons.values() for t in g["sites"]) == sizes["probes"]["passed"],
             "public coverage mismatch")
     require(examples["checked"] == sizes["examples"]["planned"] and examples["matched"] == sizes["examples"]["passed"],
@@ -578,7 +627,8 @@ def markdown(index, commit, files):
         f"Commit {fence}{commit}{fence} covers {index['selectionCount']} selections.",
         f"The contract digest begins with {fence}{index['contract'][:16]}{fence}.",
         "Each link opens the clause with its source references at that revision.", "",
-        f"- MongoDB passed {c['steps'] - c['failedSteps']:,} of {c['steps']:,} steps.",
+        f"- MongoDB passed {c['steps'] - c['failedSteps'] - c.get('unchecked', 0):,} of {c['steps']:,} steps.",
+        *([f"  Interruptions left {c['unchecked']} subsequent steps unchecked."] if c.get("unchecked") else []),
         f"  All {c['failedSteps']} failed steps are counted separately, including",
         "  checks of later state after an earlier failure.",
         f"- The private C driver passed {c['programs'] - c['failedPrograms']:,} of {c['programs']:,} programs.",
@@ -597,7 +647,7 @@ def markdown(index, commit, files):
         "position rules alongside the related clauses.", "",
         f"Of the {c['failedSteps']} failed MongoDB steps, a second predicate matched on",
         f"{breakdown['secondMatched']} responses and neither predicate matched on {breakdown['neitherMatched']}.",
-        f"The other {breakdown['noComparison']} steps had no second predicate. A second match",
+        f"The other {breakdown['noComparison']} steps had no second verdict. A second match",
         "preserves the primary failure and does not identify the cause.",
         f"Among these failures, {breakdown['afterEarlierFailure']} followed a previous failed",
         "step in the same selection and history. The later column overlaps",
@@ -615,10 +665,14 @@ def markdown(index, commit, files):
     probes = index["comparisons"]
     columns = ("both", "stepOnly", "publicOnly", "neither")
     total = [sum(row[k] for row in probes.values()) for k in columns]
+    unchecked = [f"- {link(rule)} in `{row['suite']}` at `{row['history']}` step {row['step']}"
+                 for rule, group in sorted(probes.items()) for row in group.get("unchecked", [])]
     e = index["examples"]
     lines.extend([
         "", "## Independent public requirements", "",
         f"Across {len(probes)} public rules, {total[0] + total[2]} of {sum(total)} comparisons matched.",
+        *(["", "These scheduled comparisons have no verdict and are excluded from the table totals.", "",
+           *unchecked, ""] if unchecked else []),
         f"Separately, {e['matched']} of {e['checked']} literal examples matched.",
         "Neither group adds steps. Each comparison below uses the response",
         "already checked by the primary step. A primary failure can concern",

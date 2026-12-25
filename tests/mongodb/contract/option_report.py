@@ -221,7 +221,7 @@ def inspect(report, revision):
     refs.collect(report, files)
     names, _, _ = refs.specification(files, report)
     inventory, = assertion_evidence.read_inventory(commit, files, ("commands",))
-    failed = [f for s in report["suites"] if s["target"] == "mongodb" for f in s["failures"]]
+    failed = [f for s in report["suites"] if s["target"] == "mongodb" for f in refs.not_passed(s)]
     manual = cells(inventory, refinements(files["mongo80/fields.py"]))
     result = reconcile(report["commandEvidence"], manual, names, failed)
     data = report["commandEvidence"]
@@ -324,7 +324,7 @@ def markdown(result):
     empty = [r for r in rows if not r.get("accepted", {}).get("passed")]
     lines.extend(["* " + link(row) for row in empty] or ["All paths have a matched positive request."])
     lines.extend(["", "## Uncredited rejections and pairs", "",
-                  "Each line identifies the failed steps in one planned witness. A missed",
+                  "Each line identifies uncredited steps in one planned witness. A missed",
                   "control can affect several pairs. Other successful attempts remain in",
                   "the table. The JSON lookup also lists uncredited ordinary requests.", ""])
     missed = []

@@ -2,8 +2,8 @@
 
 ## Latest full audit
 
-See [Handshake and server monitoring](#handshake-and-server-monitoring)
-at `3707dd9325` for the latest complete set of selections.
+See [Driver prose and DNS deployments](#driver-prose-and-dns-deployments)
+at `6699c1660c` for the latest complete set of selections.
 The [progress log](../progress.md) also records focused runs.
 Each audit applies only to its stated source, contract and harness.
 
@@ -1128,6 +1128,71 @@ file=spec/mongodb/8.0/validation/arguments-options.json
 python3 tests/mongodb/contract/reference_findings.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/option_report.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/assertion_evidence.py --revision 7e5c03f0e6 "$file"
+```
+
+## Driver prose and DNS deployments
+
+The [audit](prose-options.json) covers 19,578 histories at
+`6699c1660ca3986d2f4f16c2c2b324f60ff4bcf9`, contract `0cebd0a0765fda8b`.
+The 72 selections used MongoDB Community 8.0.38 and libmongoc 2.6.1.
+All 3,571 offline checks passed. See the [timing breakdown](../timing.md#a-complete-mongodb-batch).
+
+| Selection | Histories or programs passed | MongoDB steps passed |
+|---|---:|---:|
+| Main | 15,366 / 15,805 | 130,457 / 131,373 |
+| 26 supplemental | 1,928 / 1,977 | 19,388 / 19,437 |
+| 45 private C | 3,239 / 3,300 | Separate driver checks |
+
+MongoDB matched 149,845 of 150,810 steps. The [index](prose-findings.md)
+accounts for 920 failures across 488 scheduled histories. A second
+prediction matched on 730, neither matched on 57 and 133 lacked
+a second verdict. Of all failures, 432 followed an earlier failure
+in the same history. Of 4,964 rules, 4,488 matched everywhere,
+283 at some sites and 193 at none. No rule was unscheduled.
+
+Three histories stopped before the end. The router lock response
+lacked client information. A recovery counter missed its expected
+increment. Range cleanup timed out on a donor. Those interruptions
+left 1, 3 and 41 unchecked positions respectively. Withhold them
+from every coverage calculation. The [isolated repeats](prose-reruns.json)
+also include two transaction histories that continued after a
+counter difference. All 246 primary steps including setup passed
+on repeat. The separate `locks.router` prediction still differed.
+
+Of 2,363 planned independent comparisons, 2,361 had verdicts.
+In addition to the router lock result the Node observer could
+not check abort suppression after a timeout. The
+[three repeats](prose-timeouts.json) with the same frozen offline
+gate took 153,261, 153,031 and 155,482 microseconds for the operation.
+Each exceeded 150,000 and failed the suppression check. No repeat
+changes a verdict or count in the main audit.
+
+The [C comparisons](prose-private.md) account for 51 failed calls,
+10 peer interruptions and 91 calls blocked by missing URI handles.
+The [command report](prose-commands.md) records required C events
+and raw rejection evidence for all 158 active commands, with raw
+success for 154. See the [manual option paths](prose-coverage.md),
+[strict fields](prose-fields.md) and [accepted fields](prose-accepted.md).
+Of 6,303 [assertion sites](prose-assertions.json) with verdicts,
+6,294 matched and nine differed. Another 2,400 were gated and two
+ignored. These counts describe this revision only.
+
+To reconstruct the original reference summary, remove only
+`uncheckedPositions` and `uncheckedComparisons` from the selections,
+serialize with sorted keys and two spaces of indentation, then append
+a newline. The original SHA-256 was
+`4882024acc032ea56aee5b43c58ef6e36799d32450b83f0f658bec0a44ab8fc1`.
+Those arrays were computed from the schedules at the frozen
+revision. Replaying the schedule without crediting any failed or
+unchecked position reproduced the complete command evidence.
+
+```sh
+base=spec/mongodb/8.0/validation/prose
+for tool in reference_findings option_report assertion_evidence strict_report stable_report command_report private_profiles
+do
+  python3 tests/mongodb/contract/"$tool".py --revision 6699c1660c "$base-options.json"
+done
+python3 tests/mongodb/contract/reference_repeats.py --revision 6699c1660c "$base-options.json" "$base-reruns.json"
 ```
 
 ## Handshake and server monitoring

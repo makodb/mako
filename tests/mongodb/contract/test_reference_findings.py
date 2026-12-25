@@ -136,6 +136,53 @@ class Findings(unittest.TestCase):
             with self.assertRaises(ValueError):
                 findings.failure_evidence(deepcopy(index["topics"]), probes, 2)
 
+    def test_enumerated_tail_remains_separate_from_both_passes_and_failures(self):
+        self.live["steps"].update(uncheckedAfterFailure=2, total=6)
+        self.live["failures"][0]["continued"] = True
+        with self.assertRaisesRegex(ValueError, "step verdict"):
+            findings.collect(self.report, self.files)
+        positions = [{"history": "data", "step": n, "command": "find", "profile": "replica"} for n in (5, 6)]
+        self.live["uncheckedPositions"] = positions
+        index = findings.collect(self.report, self.files)
+        self.assertEqual(findings.not_passed(self.live), [*self.live["failures"], *positions])
+        self.assertEqual(index["counts"]["unchecked"], 2)
+        self.assertEqual(index["counts"]["failedSteps"], 2)
+        output = findings.markdown(index, "a" * 40, self.files)
+        self.assertIn("MongoDB passed 2 of 6", output)
+        self.assertIn("2 subsequent steps unchecked", output)
+        for change in ({"step": 5}, {"step": 7}, {"step": True}, {"command": ""}, {"history": "other"},
+                       {"profile": "standalone"}, {"unknown": 1}):
+            self.live["uncheckedPositions"] = [positions[0], {**positions[1], **change}]
+            with self.assertRaises(ValueError):
+                findings.collect(self.report, self.files)
+        self.live["uncheckedPositions"] = positions
+        self.live["failures"][1]["continued"] = True
+        with self.assertRaises(ValueError):
+            findings.collect(self.report, self.files)
+
+    def test_unchecked_comparison_is_neither_a_match_nor_a_failure(self):
+        probe = self.live["publishedChecks"].pop()
+        self.live["probes"]["publishedChecks"]["checked"] -= 1
+        with self.assertRaisesRegex(ValueError, "public coverage mismatch"):
+            findings.collect(self.report, self.files)
+        pending = {k: v for k, v in probe.items() if k != "matched"}
+        self.live["uncheckedComparisons"] = [pending]
+        index = findings.collect(self.report, self.files)
+        row = index["comparisons"]["public"]
+        self.assertEqual(len(row["sites"]), 3)
+        self.assertEqual(row["unchecked"], [{"suite": "all", "history": "data", "step": 4}])
+        self.assertEqual(index["failureEvidence"]["totals"]["noComparison"], 1)
+        self.assertEqual(index["failureEvidence"]["totals"]["neitherMatched"], 0)
+        self.assertIn("no verdict", findings.markdown(index, "f" * 40, self.files))
+        for bad in (probe, dict(pending, step=5), dict(pending, step=1)):
+            self.live["uncheckedComparisons"] = [bad]
+            with self.assertRaises(ValueError):
+                findings.collect(self.report, self.files)
+        self.live["uncheckedComparisons"] = [pending]
+        self.live["failures"][1]["continued"] = True
+        with self.assertRaisesRegex(ValueError, "interruption"):
+            findings.collect(self.report, self.files)
+
     def test_never_infer_a_pass_from_absence_in_an_incomplete_report(self):
         for key in ("blocked", "unconfirmed", "uncheckedAfterFailure"):
             edited = deepcopy(self.report)

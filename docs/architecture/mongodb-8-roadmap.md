@@ -349,6 +349,11 @@ of 148,887 steps. The 45 private C selections passed 3,239 of
 3,300 programs. Preserve both the initial and repeated sync-source
 observations when reviewing the evidence.
 
+The [driver prose audit](../../spec/mongodb/8.0/validation/README.md#driver-prose-and-dns-deployments)
+at `6699c1660c` covers 19,578 histories. MongoDB passed 149,845
+of 150,810 steps. The C driver passed 3,239 of 3,300 programs.
+Keep the 45 unchecked positions separate from the isolated repeats.
+
 The [reply conditions](../../spec/mongodb/8.0/README.md#reply-conditions)
 link optional fields and omissions to specific rules. Reconcile the
 confirmed field observations in each new audit. For a missing field

@@ -1,0 +1,292 @@
+{
+  "contract": "0cebd0a0765fda8b8454be726101102549237c695a821cf37ba94e18b1d6a253",
+  "harness": "9ab4acfe06a695de05a353c1441a86bdb92f3b51f26ded4ace4bac287d472ea6",
+  "history": "timeout_node_router_client",
+  "historySHA256": "578fbab919dc2801ed3d16c1784b6c8a7d0663123b725d7d0651ff5d400666a9",
+  "originalReportSHA256": "02e38bc4978a8a85f2550212468a8cc755b1ca9e8b0e4b82403aabd5f3a14237",
+  "repeats": [
+    {
+      "awaitData": [],
+      "blocked": [],
+      "compactionAttempts": [],
+      "elapsedUS": 153261,
+      "failed": 1,
+      "failures": [
+        {
+          "command": "abortTransaction",
+          "history": "timeout_node_router_client",
+          "obligations": [
+            "client.timeout_end_session"
+          ],
+          "profile": "test-routers",
+          "step": 1,
+          "terminalReview": true,
+          "type": "violation"
+        }
+      ],
+      "gridfsDeadlines": [],
+      "handshakeDeadlines": [],
+      "heartbeatSamples": [],
+      "mandatoryReviews": [],
+      "offlineTests": 3571,
+      "optionalReplies": [],
+      "partitions": [],
+      "passed": 1,
+      "probes": {
+        "publishedChecks": {
+          "checked": 1,
+          "matched": 0
+        },
+        "publishedExamples": {
+          "checked": 0,
+          "matched": 0
+        },
+        "sourceReviews": {
+          "checked": 0,
+          "matched": 0
+        }
+      },
+      "programs": 2,
+      "publishedChecks": [
+        {
+          "against": "client.timeout_end_session",
+          "history": "timeout_node_router_client",
+          "matched": false,
+          "rule": "client.timeout_end_suppress",
+          "step": 1
+        }
+      ],
+      "recoveryCounts": [],
+      "reportSHA256": "5ca366f5a23522898fab18fbb83cce26897c945cece7358e53aee2cfd0b4c876",
+      "routerSelections": [],
+      "scheduled": 2,
+      "selectionDeadlines": [],
+      "steps": {
+        "blocked": 0,
+        "failed": 1,
+        "passed": 22,
+        "total": 23,
+        "uncheckedAfterFailure": 0,
+        "unconfirmed": 0
+      },
+      "streamDeadlines": [],
+      "suite": "driver-helpers",
+      "tailDeadlines": [],
+      "target": "mongodb",
+      "timeUTC": "2026-12-25T20:55:13.422599+00:00",
+      "timeoutSamples": [],
+      "transactionDeadlines": [
+        {
+          "history": "timeout_node_router_client",
+          "sample": {
+            "abortStarted": true,
+            "disabled": true,
+            "elapsedUS": 153261,
+            "enabled": true,
+            "events": [
+              "abortTransaction.started",
+              "abortTransaction.failed"
+            ],
+            "faults": 1,
+            "result": "timeout"
+          }
+        }
+      ],
+      "transactionOutcomes": {
+        "decisions": {},
+        "observations": []
+      },
+      "vaultDeadlines": [],
+      "verdict": "failed"
+    },
+    {
+      "awaitData": [],
+      "blocked": [],
+      "compactionAttempts": [],
+      "elapsedUS": 153031,
+      "failed": 1,
+      "failures": [
+        {
+          "command": "abortTransaction",
+          "history": "timeout_node_router_client",
+          "obligations": [
+            "client.timeout_end_session"
+          ],
+          "profile": "test-routers",
+          "step": 1,
+          "terminalReview": true,
+          "type": "violation"
+        }
+      ],
+      "gridfsDeadlines": [],
+      "handshakeDeadlines": [],
+      "heartbeatSamples": [],
+      "mandatoryReviews": [],
+      "offlineTests": 3571,
+      "optionalReplies": [],
+      "partitions": [],
+      "passed": 1,
+      "probes": {
+        "publishedChecks": {
+          "checked": 1,
+          "matched": 0
+        },
+        "publishedExamples": {
+          "checked": 0,
+          "matched": 0
+        },
+        "sourceReviews": {
+          "checked": 0,
+          "matched": 0
+        }
+      },
+      "programs": 2,
+      "publishedChecks": [
+        {
+          "against": "client.timeout_end_session",
+          "history": "timeout_node_router_client",
+          "matched": false,
+          "rule": "client.timeout_end_suppress",
+          "step": 1
+        }
+      ],
+      "recoveryCounts": [],
+      "reportSHA256": "e42b7733ef180a60002de8fd9500b943f355d5af3689619949e2fb9d4248b943",
+      "routerSelections": [],
+      "scheduled": 2,
+      "selectionDeadlines": [],
+      "steps": {
+        "blocked": 0,
+        "failed": 1,
+        "passed": 22,
+        "total": 23,
+        "uncheckedAfterFailure": 0,
+        "unconfirmed": 0
+      },
+      "streamDeadlines": [],
+      "suite": "driver-helpers",
+      "tailDeadlines": [],
+      "target": "mongodb",
+      "timeUTC": "2026-12-25T20:57:42.444101+00:00",
+      "timeoutSamples": [],
+      "transactionDeadlines": [
+        {
+          "history": "timeout_node_router_client",
+          "sample": {
+            "abortStarted": true,
+            "disabled": true,
+            "elapsedUS": 153031,
+            "enabled": true,
+            "events": [
+              "abortTransaction.started",
+              "abortTransaction.failed"
+            ],
+            "faults": 1,
+            "result": "timeout"
+          }
+        }
+      ],
+      "transactionOutcomes": {
+        "decisions": {},
+        "observations": []
+      },
+      "vaultDeadlines": [],
+      "verdict": "failed"
+    },
+    {
+      "awaitData": [],
+      "blocked": [],
+      "compactionAttempts": [],
+      "elapsedUS": 155482,
+      "failed": 1,
+      "failures": [
+        {
+          "command": "abortTransaction",
+          "history": "timeout_node_router_client",
+          "obligations": [
+            "client.timeout_end_session"
+          ],
+          "profile": "test-routers",
+          "step": 1,
+          "terminalReview": true,
+          "type": "violation"
+        }
+      ],
+      "gridfsDeadlines": [],
+      "handshakeDeadlines": [],
+      "heartbeatSamples": [],
+      "mandatoryReviews": [],
+      "offlineTests": 3571,
+      "optionalReplies": [],
+      "partitions": [],
+      "passed": 1,
+      "probes": {
+        "publishedChecks": {
+          "checked": 1,
+          "matched": 0
+        },
+        "publishedExamples": {
+          "checked": 0,
+          "matched": 0
+        },
+        "sourceReviews": {
+          "checked": 0,
+          "matched": 0
+        }
+      },
+      "programs": 2,
+      "publishedChecks": [
+        {
+          "against": "client.timeout_end_session",
+          "history": "timeout_node_router_client",
+          "matched": false,
+          "rule": "client.timeout_end_suppress",
+          "step": 1
+        }
+      ],
+      "recoveryCounts": [],
+      "reportSHA256": "30e8818a8addb889db63cbb8acfe8cd3daa52a303f677b6abe0f170c0d7241f3",
+      "routerSelections": [],
+      "scheduled": 2,
+      "selectionDeadlines": [],
+      "steps": {
+        "blocked": 0,
+        "failed": 1,
+        "passed": 22,
+        "total": 23,
+        "uncheckedAfterFailure": 0,
+        "unconfirmed": 0
+      },
+      "streamDeadlines": [],
+      "suite": "driver-helpers",
+      "tailDeadlines": [],
+      "target": "mongodb",
+      "timeUTC": "2026-12-25T20:58:06.926708+00:00",
+      "timeoutSamples": [],
+      "transactionDeadlines": [
+        {
+          "history": "timeout_node_router_client",
+          "sample": {
+            "abortStarted": true,
+            "disabled": true,
+            "elapsedUS": 155482,
+            "enabled": true,
+            "events": [
+              "abortTransaction.started",
+              "abortTransaction.failed"
+            ],
+            "faults": 1,
+            "result": "timeout"
+          }
+        }
+      ],
+      "transactionOutcomes": {
+        "decisions": {},
+        "observations": []
+      },
+      "vaultDeadlines": [],
+      "verdict": "failed"
+    }
+  ],
+  "revision": "6699c1660ca3986d2f4f16c2c2b324f60ff4bcf9"
+}

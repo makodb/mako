@@ -87,3 +87,45 @@ the same host. Use `driver-model --suite library` for that scope.
 Named private suites can share one preparation with `--also-suite`.
 Full runs still compile the server histories. These savings apply
 to private C development and do not reduce server replay time.
+
+## A complete MongoDB batch
+
+The [driver prose audit](validation/README.md#driver-prose-and-dns-deployments)
+used a frozen checkout of `6699c1660c`. The December 25 batch
+started at 19:09 UTC, after the historical window above.
+It included the main suite, 26 supplemental suites and one focused
+SOCKS selection. The audit excludes that last duplicate selection.
+
+| Part of the invocation | Seconds |
+| --- | ---: |
+| Compilation and discovery | 67.326 |
+| 3,571 offline checks | 179.261 |
+| Main MongoDB suite | 2,433.016 |
+| Queryable encryption | 663.597 |
+| Driver helpers | 576.882 |
+| Preset resharding | 305.107 |
+| Chained replication | 271.287 |
+| Other 23 selections | 1,089.462 |
+| Remaining setup, orchestration and shutdown | 237.251 |
+| **Total** | **5,823.189** |
+
+The 45 private C selections ran alongside this batch. Their
+separate invocation took 175.295 seconds. Reconciliation and
+isolated repeats have their own durations.
+
+The 1,224 deployment groups in the main run used a combined
+16,290 seconds because independent groups run in parallel.
+The 23 groups that took over five minutes used 10,133 seconds.
+The three longest were `dedicated_load_move_restart` (1,238 s),
+`dedicated_auto_complete` (1,205 s) and `dedicated_load_move`
+(1,204 s). They check live cluster transitions. The manual gives
+[moveCollection](https://www.mongodb.com/docs/v8.0/reference/command/moveCollection/)
+a five-minute minimum and sets
+[orphanCleanupDelaySecs](https://www.mongodb.com/docs/v8.0/reference/parameters/#mongodb-parameter-param.orphanCleanupDelaySecs)
+to 900 seconds by default. A group can include several waits.
+These are end-to-end group measurements. They do not identify
+the exact time spent in any single command.
+
+Use the [configured cleanup checks](interface.md#automatic-evacuation-of-one-range)
+when debugging the shorter delay. Retain the default schedules
+in the full run.

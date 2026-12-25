@@ -29,6 +29,10 @@ class ReferenceReport(unittest.TestCase):
         r = audit.audit_one(self.key, [self.plan], self.report, self.rules, self.report["historySHA256"])
         self.assertEqual(r["steps"], {"total": 3, "passed": 1, "failed": 1, "uncheckedAfterFailure": 1,
                                       "unconfirmed": 0, "blocked": 0})
+        self.assertEqual(r["uncheckedPositions"],
+                         [{"history": "case", "profile": "standalone", "command": "ping", "step": 3}])
+        with self.assertRaisesRegex(ValueError, "schedule"):
+            audit.unexamined([self.plan], r["failures"], 2)
         self.assertNotIn("private diagnostic", json.dumps(r))
         self.assertEqual(r["failed"], 1)
         for edit in ({"passedSteps": 2}, {"histories": 2}, {"blocked": ["case"]}, {"inapplicable": ["case"]},

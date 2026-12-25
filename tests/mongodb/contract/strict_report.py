@@ -15,13 +15,13 @@ import strict_fields as strict
 
 
 def reconcile(recorded, rows, names, suites, *, cursor=False):
-    """Only infer matches from complete selections verified by reference_findings."""
+    """Withhold both failed and unexamined positions from positive evidence."""
     definitions = strict.definitions(rows)
     missed, probes = set(), {}
     for s in suites:
         if s["target"] != "mongodb":
             continue
-        for f in s["failures"]:
+        for f in refs.not_passed(s):
             name, n = f["history"], f["step"]
             if name not in definitions:
                 continue

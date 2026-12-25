@@ -21,6 +21,7 @@ import reply_observations
 import transaction_observations
 import rule_evidence
 import selection_target
+from unexamined import unexamined, withheld_reviews
 import window_target
 import lag_target
 import heartbeat_target
@@ -404,6 +405,8 @@ def server_summary(plans, report, registry, sites=None, credits=None):
             "steps": {"total": total, "passed": passed, "failed": rejected, "unconfirmed": pending,
                       "uncheckedAfterFailure": after, "blocked": unstarted},
             "failures": details, "probes": probes, "offlineTests": report["offlineChecks"]["tests"],
+            **({"uncheckedPositions": unexamined(plans, details, after)} if after else {}),
+            **withheld_reviews(plans, details, registry),
             "optionalReplies": reply_observations.summarize(report.get("optionalReplies", []), observed),
             "transactionOutcomes": transaction_observations.summarize(report.get("transactionOutcomes", []), observed),
             "routerSelections": selection_target.summarize(report.get("routerSelections", []), observed),

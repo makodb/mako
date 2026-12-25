@@ -251,6 +251,12 @@ MongoDB passed 148,013 of 148,887 steps and the private C driver
 passed 3,239 of 3,300 programs. The audit retains the original
 replica timeout and the separate run covering the 23 missed steps.
 
+The [driver prose audit](validation/README.md#driver-prose-and-dns-deployments)
+at `6699c1660c` covers 19,578 histories and all 72 selections.
+Of 150,810 MongoDB steps, 149,845 matched, 920 failed and 45 had
+no verdict after an interruption. All 45 were exercised on repeat.
+Of 3,300 private C programs, 3,239 matched.
+
 ## Evidence and decisions
 
 Use the pinned 8.0 manual, driver specifications and public C driver
