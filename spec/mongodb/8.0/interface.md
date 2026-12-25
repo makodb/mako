@@ -9512,6 +9512,21 @@ exactly one ordinary collection with empty options. These commands
 use no keys and do not perform encryption. The old cache name is
 also subject to the separate 8.0 removal check outside strict mode.
 
+#### Strict API cursor fields
+
+With strict version one, [open a cursor](mongo80/api_cursor_fields.py)
+on three documents sorted by identifier. Require one result and bind
+a nonzero BSON int64 cursor ID. Keep exactly the same API settings on
+both `getMore` calls. First supply `term` or `lastKnownCommittedOpTime`
+and require 323. Remove just that field. The original cursor must
+still deliver both remaining rows in order and close with an int64
+zero. Require the original namespace in both cursor replies. A separate
+sorted find must still return all three rows.
+
+The replication metadata here consists of fixed BSON inputs for a
+strict rejection on a standalone. The separate replica set trials
+with observed terms and committed times check actual await behavior.
+
 #### API continuation parameters
 
 Let P be either the empty set of API parameters or version `"1"` with

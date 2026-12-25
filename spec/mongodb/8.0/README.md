@@ -48,6 +48,28 @@ Use `--suite strict-catalog-fields` for [strict API catalog fields](interface.md
 and the state of collections and indexes after each operation.
 Use `--suite strict-encrypted-fields` for [strict API encrypted fields](interface.md#strict-api-encrypted-fields)
 and the priority of a missing required array.
+Use `--suite strict-cursor-fields` for [strict API cursor fields](interface.md#strict-api-cursor-fields)
+and reuse of the original cursor after a rejected continuation.
+
+The reference audit joins these five selections to the main raw and
+C histories. [Strict field evidence](../../../tests/mongodb/contract/strict_report.py)
+reconstructs the expected witness positions using the pinned release
+declarations and manifest. It verifies the recorded results against the
+failed positions of a complete audit. Supply a commit hash and the
+audit file in the two variables below.
+
+```sh
+python3 tests/mongodb/contract/strict_report.py --revision "$commit" "$file"
+```
+
+There are 90 first unstable paths among 141 unstable declarations.
+Of the 90, 87 admit a trial with one unstable branch. A required
+descendant can still affect the outcome. Three state names require
+another unstable branch. A rejection at the parent gives no separate
+evidence for the 51 descendants. The inventory covers the versioned
+command declarations in this release. Generic arguments are counted
+once, separately from command fields. Stable and internal counts do
+not imply acceptance or rejection of those fields.
 
 Use `--suite default-propagation` for [replica set defaults](interface.md#global-concern-defaults)
 across elections and restarts. Use `--module test_default_propagation`

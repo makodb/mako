@@ -913,7 +913,8 @@ def live_search_constraint(binary, port, plan, bindings):
     return _bound_calls(binary, port, plan, bindings)
 
 
-BOUND_CURSORS = ("driver-capped_type_getMore_", "driver-capped_type_killCursors_", "driver-cursor_collection_")
+BOUND_CURSORS = ("driver-capped_type_getMore_", "driver-capped_type_killCursors_", "driver-cursor_collection_",
+                 "driver-api_cursor_field_")
 
 
 ADMIN_CONFIGS = ("driver-admin_type_config", "driver-admin_type_config_force")
@@ -955,10 +956,13 @@ def live_admin_config(binary, port, plan, bindings):
 
 def live_cursor_command(binary, port, plan, bindings):
     """Use the live ID from the first batch, on the same client as the opening call."""
-    from mongo80 import capped_option_pairs, cursor_collection, stable_client
+    from mongo80 import api_cursor_fields, capped_option_pairs, cursor_collection, stable_client
     from mongo80.terms import same_pattern
-    module = cursor_collection if plan.name.startswith("driver-" + cursor_collection.PREFIX) else capped_option_pairs
-    candidates = stable_client.ordinary(module.histories(driver=True))
+    if plan.name.startswith("driver-" + api_cursor_fields.PREFIX):
+        candidates = api_cursor_fields.histories(driver=True)
+    else:
+        module = cursor_collection if plan.name.startswith("driver-" + cursor_collection.PREFIX) else capped_option_pairs
+        candidates = stable_client.ordinary(module.histories(driver=True))
     if not plan.name.startswith(BOUND_CURSORS) or not any(same_pattern(plan, p) for p in candidates):
         raise ValueError("a registered cursor command history is required")
     return _bound_calls(binary, port, plan, bindings)

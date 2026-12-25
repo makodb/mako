@@ -29,6 +29,8 @@ class MatrixTests(unittest.TestCase):
         for suite, plans in contract.local_cases().items():
             sites.local(suite, plans, [p.name for p in plans])
         result = sites.collect()
+        self.assertEqual(len(result["strictEvidence"]["sites"]), 208)
+        self.assertTrue(all(not site["missed"] for site in result["strictEvidence"]["sites"]))
         inputs = result["inputEvidence"]
         definitions = input_report.inventory(sources.rows("declarations"))
         input_report.reconcile(inputs, definitions, set(sites.programs), set(suites), {})

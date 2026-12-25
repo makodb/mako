@@ -11515,6 +11515,24 @@ All catalog observations passed. The ordinary catalog selection
 passed 296/296 steps and the stable selection passed all 97 primary
 steps with its four separate differences.
 
+**Strict API continuations and evidence**
+(`7cff709293e26ea1`, 12,425 histories, 4,387 rules, 2,170 documents).
+The exports agreed. A first C run tried to encode the cursor ID
+before the opening result was available and left 12 steps unchecked.
+The registered live cursor adapter now resolves both requests on the
+original client. The corrected runner passed 3,029 offline tests and
+gave a verdict on all 22 cursor steps, 14 passing. Both fields yielded
+a cursor on the wire and success in C. Reuse of the original handle
+failed on both paths. The raw replies gave code 43. All independent
+reads passed.
+
+Across the five strict field selections, 1,069 of 1,091 steps passed
+in 208 histories. All eight independent comparisons matched. These
+do not change the 22 primary failures. The stable selection passed
+97/97 primary steps with the existing four differences. The audit
+checks trial and control positions against the declaration inventory
+and tracks 51 descendants separately.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

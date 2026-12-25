@@ -13,6 +13,7 @@ import matrix
 import operator_usage
 import option_evidence
 import sources
+import strict_fields
 
 
 class Sites:
@@ -151,6 +152,7 @@ class Sites:
                 "planned": counts, "passed": passed, "paths": bindings, "commands": pages,
                 "replyConditions": conditions, "optionEvidence": options,
                 "inputEvidence": input_evidence.collect(self.programs, self.missed),
+                "strictEvidence": strict_fields.validate(self.programs, sources.rows("declarations"), self.missed),
                 "operators": operator_usage.audit(self.entries()),
                 "functions": self.functions()}
 
