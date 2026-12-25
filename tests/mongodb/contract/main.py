@@ -102,6 +102,7 @@ def command_line():
                                           "aggregate", "client", "diagnostics",
                                           "command-directory", "explain",
                                           "vector-storage",
+                                          "corpus-storage",
                                           "storage", "stable", "metadata", "capped", "tail", "reads", "cursors",
                                           "cursor-replies", "collation", "numeric-collation", "linguistic-collation",
                                           "collation-catalog",

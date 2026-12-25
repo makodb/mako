@@ -1382,12 +1382,13 @@ def invoke(binary, port, plan, *, trust=None, rtt=None, removal_peer=None):
     if removal_peer is not None:
         observations = grid_indices.results(plan, result.stdout)
     else:
-        observations = decode_results(result.stdout, len(steps), shard_maps=shard_maps)
+        corpus = any({"client.corpus_storage", "client.column_validation"}.intersection(s.rules) for s in steps)
+        observations = decode_results(result.stdout, len(steps), shard_maps=shard_maps, corpus=corpus)
     return project_observations(plan, steps, observations)
 
 
-def decode_results(data, count, *, shard_maps=()):
-    stream = bsoncodec.Reader(data)
+def decode_results(data, count, *, shard_maps=(), corpus=False):
+    stream = bsoncodec.Reader(data, corpus=corpus)
     observations = []
     for index in range(1, count + 1):
         try:

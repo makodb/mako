@@ -59,7 +59,7 @@ def reply(msg, request_id, negotiated=()):
     return message(msg, request_id, negotiated, allow_more=False)[0]
 
 
-def message(msg, request_id, negotiated, *, allow_more, shard_map=False, tls=False):
+def message(msg, request_id, negotiated, *, allow_more, shard_map=False, tls=False, corpus=False):
     if not 26 <= len(msg) <= MAX_FRAME:
         raise Violation("wire.frame invalid frame size")
     if struct.unpack_from("<i", msg, 12)[0] == OP_COMPRESSED:
@@ -78,7 +78,7 @@ def message(msg, request_id, negotiated, *, allow_more, shard_map=False, tls=Fal
     # None of the modeled replies has a document sequence.
     if msg[20] != 0:
         raise Violation("wire.body expected a single kind-0 command reply")
-    return decode(msg[21:], shard_map=shard_map), ident, bool(flags & 2)
+    return decode(msg[21:], shard_map=shard_map, corpus=corpus), ident, bool(flags & 2)
 
 
 def read_exact(connection, n):
@@ -183,6 +183,8 @@ class ResponseStream:
 
 
 def completion(connection, number, step):
+    if {"binary.corpus_storage", "binary.column_validation"}.intersection(step.rules):
+        return message(read_message(connection), number, (), allow_more=False, corpus=True)[0]
     if step.command == "getShardMap" and {"route.addresses", "dedicated.addresses"}.intersection(step.rules):
         return message(read_message(connection), number, (), allow_more=False, shard_map=True)[0]
     if type(step) is Greeting:

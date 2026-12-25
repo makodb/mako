@@ -13204,6 +13204,14 @@ parse differed. All five have published C exclusions. All 3,428
 offline tests and 46 MongoDB vector checks passed. Reproduced the
 earlier 734-program private report byte for byte. No Mako run.
 
+**BSON storage and column validation**
+(`5c71b0e2211ba7da`, 18,877 histories, 4,816 rules, 2,327 documents).
+Check all 737 valid BSON corpus examples as embedded documents
+through both OP_MSG and libmongoc. MongoDB preserved 736 payloads
+byte for byte. It rejected the non-column subtype 7 sample with
+code 378 and accepted a valid column under the same id. All 3,432
+offline tests, 132 storage and 46 vector steps passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

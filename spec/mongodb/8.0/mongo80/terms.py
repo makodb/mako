@@ -106,6 +106,16 @@ class RepeatedText:
 
 
 @dataclass(frozen=True)
+class CorpusDocument:
+    """A nested BSON document compared by bytes in the storage corpus."""
+    data: bytes
+
+    def __post_init__(self):
+        require(type(self.data) is bytes and len(self.data) >= 5 and self.data[-1] == 0
+                and int.from_bytes(self.data[:4], "little") == len(self.data), "corpus document boundary")
+
+
+@dataclass(frozen=True)
 class Code:
     """A BSON Code scalar, or Code With Scope when a document is supplied."""
     text: str

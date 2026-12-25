@@ -6,6 +6,9 @@ timestamps and non-generic binary values. No coercion through JSON.
 
 import secrets
 import struct
+from functools import cache
+
+from mongo80.terms import CorpusDocument
 
 from mongo80.terms import (Binary, BsonLimit, BulkOversize, Code, DBPointer, Decimal128, FreshPassword, Long, Millis,
                            MapFields, ObjectId, Regex, RepeatedText, Symbol, Timestamp, Undefined, Unsupported, Violation)
@@ -21,7 +24,17 @@ def cstring(s):
     return s.encode() + b"\x00"
 
 
+@cache
+def storage_samples():
+    import sources
+    return frozenset(bytes.fromhex(r["canonical_bson"]) for r in sources.rows("bson_corpus") if r["group"] == "valid")
+
+
 def element(value):
+    if type(value) is CorpusDocument:
+        if value.data not in storage_samples():
+            raise ValueError("unregistered BSON corpus document")
+        return 3, value.data
     if type(value) is BsonLimit:
         return value.value, b""
     if value is None:
@@ -96,7 +109,8 @@ def encode(doc):
 
 
 class Reader:
-    def __init__(self, data):
+    def __init__(self, data, *, corpus=False):
+        self.corpus = corpus
         self.data = data
         self.pos = 0
         self.end = len(data)
@@ -205,7 +219,16 @@ class Reader:
                 raise Violation(f"duplicate BSON key {key!r}")
             # Preserve every mapping entry on the three named paths only.
             # All framing, wrapper and nested metadata remain strict BSON.
-            if tag == 3 and driver_map and key == "reply":
+            if tag == 3 and self.corpus and key == "specimen":
+                # Keep NaN payloads, signed zero and embedded NULs in code as stored bytes.
+                size = self.number("i")
+                if size < 5 or self.pos + size - 4 >= self.end:
+                    raise Violation("invalid corpus document length")
+                raw = i32(size) + self.take(size - 4)
+                if raw[-1]:
+                    raise Violation("invalid corpus document terminator")
+                doc[key] = CorpusDocument(raw)
+            elif tag == 3 and driver_map and key == "reply":
                 doc[key] = self.document(depth + 1, shard_map=True)
             elif tag == 3 and shard_map and key in ("map", "hosts", "connStrings"):
                 doc[key] = self.document(depth + 1, pairs=True)
@@ -218,8 +241,8 @@ class Reader:
         return MapFields(tuple(entries)) if pairs else doc
 
 
-def decode(data, *, shard_map=False):
-    reader = Reader(data)
+def decode(data, *, shard_map=False, corpus=False):
+    reader = Reader(data, corpus=corpus)
     doc = reader.document(shard_map=shard_map)
     if reader.pos != reader.end:
         raise Violation("trailing BSON bytes")

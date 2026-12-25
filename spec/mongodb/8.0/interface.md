@@ -4957,6 +4957,27 @@ batch at the C boundary, independently check the second batch in the
 withheld reply, and require a socket error. Destruction can optionally
 send one killCursors for the original cursor on the same session.
 
+### BSON corpus storage
+
+Run `--suite corpus-storage` on MongoDB. Send all 737 entries
+from the valid sections of the [corpus](inventory/bson_corpus.jsonl)
+over OP_MSG and C simple commands. Place each sample in a nested
+document with an independent outer id. Read without projection,
+sorted by id, and check each embedded document byte for byte.
+The adapter keeps the designated field in BSON form only for
+these histories. This preserves NaN payloads, signed zero and null
+bytes in length-delimited code strings. No stored code is evaluated.
+
+Of the 737 examples, 736 are ordinary storage cases. Binary case
+9 tests a [generic subtype 7 value](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libbson/tests/json/bson_corpus/binary.json#L53-L57).
+The manual assigns subtype 7 to compressed time series data. This
+example has no end marker for a column. Under the release's
+[column validation rules](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/bson/bson_validate_test.cpp#L1066-L1120),
+require command error 378 and no inserted document. Then insert
+the [release's valid column](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/disk/validate_bson_inconsistency.js#L199-L225)
+using the same id and verify its exact contents. The generic input also
+retains its independent codec requirements.
+
 ### Direct BSON and Extended JSON conversion
 
 Use `driver-model --offline --suite bson-corpus` for all 995

@@ -3,6 +3,7 @@ import unittest
 
 import contract
 import bsoncodec
+from mongo80 import corpus_storage
 from mongo80.terms import Binary, Long, Millis, ObjectId, Violation, check
 import wire
 
@@ -31,7 +32,9 @@ class FramingTests(unittest.TestCase):
             for step in history.steps:
                 if not list(contract.handles(step.request)):
                     request = bsoncodec.prepare_request(step.request, generate=lambda _: "offline-marker")
-                    check(request, bsoncodec.decode(bsoncodec.encode(request)), {})
+                    corpus = bool({corpus_storage.RAW, corpus_storage.CLIENT,
+                                   corpus_storage.COLUMN_RULE, corpus_storage.COLUMN_CLIENT}.intersection(step.rules))
+                    check(request, bsoncodec.decode(bsoncodec.encode(request), corpus=corpus), {})
 
     def test_corruption(self):
         for raw in ("04000000", "0500000001", "050000000000", "0800000008610200",

@@ -217,6 +217,7 @@ from mongo80 import bson_vectors
 from mongo80 import vector_views
 from mongo80 import bson_prose
 from mongo80 import bson_corpus
+from mongo80 import corpus_storage
 from mongo80 import vector_helpers
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
 from mongo80 import bulk as bulk_model, bulk_client, bulk_failures, bulk_handles, collection_bulk
@@ -3078,6 +3079,8 @@ def _suites():
     vector_rows = sources.rows("bson_vectors")
     vector_wire = bson_vectors.history(vector_rows)
     plans.append(vector_wire)
+    corpus_wire, corpus_clients = corpus_storage.histories(sources.rows("bson_corpus"))
+    plans.extend(corpus_wire)
     index_conversion_wire = index_conversion.histories()
     plans.extend(index_conversion_wire)
     restricted_admin_wire = [restricted_admin.anonymous(), restricted_admin.malformed()]
@@ -3481,6 +3484,7 @@ def _suites():
     clients.extend(directory_clients)
     vector_command = bson_vectors.client(vector_rows)
     clients.append(vector_command)
+    clients.extend(corpus_clients)
     index_conversion_clients = list(stable_client.ordinary([index_conversion.client()]))
     clients.extend(index_conversion_clients)
     restricted_admin_clients = [restricted_admin.reader()]
@@ -3985,6 +3989,7 @@ def _suites():
             "identity-options": [*identity_options_wire, *identity_options_clients],
             command_directory.SUITE: [*directory_wire, *directory_clients],
             bson_vectors.SUITE: [vector_wire, vector_command],
+            corpus_storage.SUITE: [*corpus_wire, *corpus_clients],
             "index-conversion": [*index_conversion_wire, *index_conversion_clients, converted_restart],
             "restricted-admin": [*restricted_admin_wire, *restricted_admin_clients],
             forwarded_options.SUITE: forwarded_options_wire,
