@@ -12135,6 +12135,16 @@ computed image controls. The three find date inputs still differ
 on both paths, leaving 3,426/3,432 steps passing. All 114 private
 controls passed on this repeat. All 3,195 offline tests passed.
 
+**Matched positions and first array elements on modification**
+(`b5b248e60fcdc084`, 14,625 histories, 4,531 rules, 2,203 documents).
+Pin the release test for SERVER-6865. Three array predicates select
+the old or deleted element. Requesting the new positional image
+requires an error and unchanged data. The first remaining element
+after a pop is independent of the query. An empty array persists
+in storage and is omitted by the element projection. All 3,197
+offline tests and the three live selections passed with 56/56,
+42/42 and 2,114/2,114 steps.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

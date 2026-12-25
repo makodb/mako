@@ -10271,6 +10271,19 @@ report 2. Check a separate unprojected read after each operation for
 the stored marker sequence of 1, 2 and no row. Repeat with the C
 collection helper and require the corresponding command events.
 
+#### Array projections on modification images
+
+The [array cases](mongo80/array_images.py) run under `--suite array-images`.
+A query on a scalar array, a dotted path or an element condition
+selects the position for the original and removal images. Require
+the singleton at that position. The 8.0.38 test for SERVER-6865
+rejects the same positional projection with `new: true` without
+specifying an error code. Require a command error, match the driver
+code and verify storage before proceeding. A projection using
+`$elemMatch` can inspect the updated array. Pop the first element
+twice. Check the new first match and then omission of the empty
+array in the image, while the stored row retains the empty array.
+
 #### Stable shared arguments
 
 Use [explicit strict requests](mongo80/api_stable_shared.py) with each

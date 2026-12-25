@@ -405,6 +405,9 @@ def find_and_modify(data, request, rules, reject=None, default=None):
     if "fields" in request and (reason := projection.violation(request["fields"])):
         rules.add(reason)
         return fail()
+    if after and any(key.endswith(".$") for key in request.get("fields", {})):
+        rules.add("atomic.position_after")
+        return fail()
     if current_date.malformed(request.get("update")):
         rules.add("date.reject")
         return fail()

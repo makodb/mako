@@ -1658,6 +1658,7 @@
 {"source": "release/jstests/core/write/collection_uuid_write_commands.js", "lines": 99}
 {"source": "release/jstests/core/write/delete/batch_write_command_delete.js", "lines": 201}
 {"source": "release/jstests/core/write/find_and_modify/find_and_modify_pipeline_update.js", "lines": 99}
+{"source": "release/jstests/core/write/find_and_modify/find_and_modify_server6865.js", "lines": 289}
 {"source": "release/jstests/core/write/update/update_arrayFilters.js", "lines": 601}
 {"source": "release/jstests/core/write/update/update_numeric_field_name.js", "lines": 28}
 {"source": "release/jstests/core/write/update/update_with_pipeline.js", "lines": 292}
