@@ -153,6 +153,7 @@ TOPICS = (
      "client.stable_storage client.explicit_capped"),
     ("Stable cursor options", "api.stable_explain api.stable_kill client.stable_cursor"),
     ("Stable stream options", "api.stable_stream api.stream_expanded api.more_limit client.stable_stream"),
+    ("Stable hello options", "api.stable_hello api.stable_client_metadata api.stable_marker client.stable_hello"),
     ("Authentication error on checkout", "client.fault_auth_checkout"),
     ("Cursor checkout behind the load balancer", "client.fault_lb_cursor"),
     ("C cursor connection behind the load balancer",

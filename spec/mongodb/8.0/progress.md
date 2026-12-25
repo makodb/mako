@@ -11630,6 +11630,17 @@ differences. All 3,068 offline tests passed. The runner distinguishes
 a private MongoDB exit from a readiness timeout without adding logs to
 verdicts. No Mako run.
 
+**Stable hello requests**
+(`8630ac0c790131c9`, 12,910 histories, 4,426 rules, 2,175 documents).
+Check all 16 stable hello declarations on the wire and 11 in ordinary
+C events. Metadata, the internal range and a speculative marker have
+wire evidence only. The first offline run exposed a stale compressor
+inventory assertion. The corrected gate checks both empty offers and
+passed 3,072 tests. MongoDB passed all 48 new steps, 83 declaration
+steps and 140 stream and cursor steps. The older hello suite passed
+75/76 with the repeated-metadata error matching its alternative.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

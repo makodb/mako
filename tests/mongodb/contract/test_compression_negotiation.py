@@ -52,8 +52,12 @@ class CompressorSelections(unittest.TestCase):
                 self.assertTrue(all(s.compressor == next(iter(expected), None) for s in operations))
         with self.assertRaises(Unsupported):
             codec.arguments("compress-unknown")
-        # The hello grammar has one additional empty-offer and malformed-offer history.
-        self.assertEqual(len(contract.compressor_cases("wire")), 128 + 24 + 3 + 1)
+        # Extra empty offers in the ordinary grammar and strict v1 histories.
+        cases = contract.compressor_cases("wire")
+        for name in ("typed_hello_compression", "api_stable_hello_compression"):
+            self.assertEqual(cases[name].steps[0].request["compression"], [])
+        self.assertIs(cases["api_stable_hello_compression"].steps[0].request["apiStrict"], True)
+        self.assertEqual(len(cases), 128 + 24 + 3 + 2)
 
     def test_both_client_greetings_keep_the_offer_but_choose_the_first_shared_codec(self):
         self.assertEqual(len(contract.compressor_cases("client")), 6 + 2 * 128)

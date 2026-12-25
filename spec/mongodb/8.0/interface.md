@@ -9711,6 +9711,24 @@ code assigned. Bind a positive code on the C reply and require that
 code on the same call's server error. The control must exhaust the two
 remaining rows. In either case read the original data again.
 
+#### Stable hello requests
+
+[Send strict greetings](mongo80/api_stable_hello.py) with an empty
+compression list, shell flags, host information, a mechanism query for
+an absent account, the ordinary load-balancing flag, or a topology
+version paired with its wait parameter. Repeat without the option.
+Require the same connection on the wire. In both modes require a
+writable primary, wire version 25 and a typed topology version.
+
+Only the fresh wire connection can supply initial metadata or the
+internal wire range here. On the metadata connection require code
+186 for a second document, then check that a plain greeting and
+one carrying the C monitoring example's speculative marker succeed.
+This marker supplies no credentials and makes no authentication claim.
+Inspect the original application name and connection using unversioned
+diagnostic reads. The configured C path covers the eight ordinary
+option groups on a connection already initialized by the driver.
+
 #### API continuation parameters
 
 Let P be either the empty set of API parameters or version `"1"` with

@@ -107,6 +107,8 @@ Use `--suite stable-cursor-options` for [stable plans and cursor disposal](inter
 including a mixture of live and retired identifiers.
 Use `--suite stable-stream-options` for [stable watches and continuation limits](interface.md#stable-change-streams-and-continuation-limits)
 on change streams and ordinary sorted cursors.
+Use `--suite stable-hello-options` for [stable hello requests](interface.md#stable-hello-requests)
+on an initial wire connection and through a configured client.
 
 Use `--suite default-propagation` for [replica set defaults](interface.md#global-concern-defaults)
 across elections and restarts. Use `--module test_default_propagation`
