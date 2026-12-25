@@ -10417,6 +10417,24 @@ read all three rows. Delete the complement with the same negation
 used on the read. Check the counts and every surviving field. A
 different pair of survivors fails even when the counts agree.
 
+#### A failing expression in the second update stage
+
+Run `--suite pipeline-constraints` to check [429 operand
+restrictions](mongo80/pipeline_constraints.py) across the 151 ordinary
+expressions. Each test inserts one document with a zero counter. A
+valid two-stage update increments it and computes a value. Change only
+the assignment in the second stage, keeping the same query and counter
+increment. Require success at the command level, one error at item
+zero, zero matches and zero modifications. Preserve the expression's
+published code constraints where available.
+
+Check every field, including the previous computed value and the
+counter of one. The read uses no data from the second reply. Its
+verdict can therefore distinguish an unexpected acceptance with a
+visible change from a different error code. The raw C database
+helper must expose the item error in its BSON reply. Credit for the
+rejection requires the control and readback on both paths.
+
 #### Stable shared arguments
 
 Use [explicit strict requests](mongo80/api_stable_shared.py) with each

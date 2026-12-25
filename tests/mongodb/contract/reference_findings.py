@@ -127,6 +127,7 @@ TOPICS = (
     ("Sunday week and weekday inputs", "date.parse_sunday date.input_week_label"),
     ("Date format directives", "date.directives client.directives"),
     ("Repeated time zone", "date.double_zone date.input_zone_controls client.input_zone_controls"),
+    ("State after a second pipeline assignment", "write.assignment_preserved client.assignment_preserved"),
     ("Calendar year width", "date.layout_error date.input_year_controls client.input_year_controls"),
     ("Pool recovery entry counts", "client.fault_pool_monitor"),
     ("Time zone argument grammar", "calendar.zone_error calendar.z_option client.zone_arguments client.z_option"),
@@ -204,6 +205,8 @@ CLIENT_CASES = (
     (r"date_input_incomplete_week(day)?", "client.aggregate", "date.input_week_label"),
     (r"constraint_(?:find_)?expression_dateFromString_(zero|zone)", "client.constraint", "date.double_zone"),
     (r"constraint_(?:find_)?expression_dateFromString_digits_year", "client.constraint", "date.layout_error"),
+    (r"constraint_assignment_expression_dateFromString_(zero|zone)", "client.constraint_item", "date.double_zone"),
+    (r"constraint_assignment_expression_dateFromString_digits_year", "client.constraint_item", "date.layout_error"),
     (r"indexOfCP_(end|zero|equal)", "client.aggregate", "text.search_empty"),
 )
 

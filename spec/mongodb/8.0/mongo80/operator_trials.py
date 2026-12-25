@@ -143,6 +143,7 @@ def simple_command(step, profile):
 
 def monitored(plan):
     """Keep the driver and BSON failure predicates on the same command result."""
+    from . import pipeline_constraints
     calls = []
     for step in plan.steps:
         req, started = simple_command(step, plan.profile)
@@ -169,6 +170,8 @@ def monitored(plan):
             calls.append(SearchCall(rules, step.command, req, Contains(fields, ("error",)), peer=step.peer))
         else:
             call = Call(*args, Contains(fields, ("error",)))
+            if pipeline_constraints.PRESERVED in step.rules:
+                call = replace(call, rules=(*call.rules, pipeline_constraints.CLIENT))
             if step.review:
                 require(step.review.rule == "limits.positive_skip" and "limits.zero_skip" in step.rules,
                         "known zero skip comparison")
@@ -179,7 +182,7 @@ def monitored(plan):
 
 
 def programs(*, driver):
-    from . import find_constraints
+    from . import find_constraints, pipeline_constraints
     from . import diagnostic_constraints, expression_constraints, expression_domains, group_constraints
     from . import filter_constraints, query_constraints, rank_constraints, search_constraints, stage_constraints
     from . import stream_constraints
@@ -189,6 +192,7 @@ def programs(*, driver):
     yield from expression_constraints.cases(driver=driver)
     yield from expression_domains.cases(driver=driver)
     yield from find_constraints.cases(driver=driver)
+    yield from pipeline_constraints.cases(driver=driver)
     yield from update_constraints.cases(driver=driver)
     yield from filter_constraints.cases(driver=driver)
     yield from query_constraints.cases(driver=driver)

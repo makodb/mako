@@ -12319,6 +12319,17 @@ filters in C events. All 3,231 offline tests and all focused
 steps passed, including 2,114 predicate, 1,510 update and 906
 projection steps. No Mako run.
 
+**Atomic updates with invalid expressions**
+(`192e46320f9eab37`, 16,157 histories, 4,569 rules, 2,207 documents).
+Apply all 429 restrictions to a second update stage. Preserve
+the item code predicates and use a counter to detect any stored
+prefix. All 3,234 offline tests and 1,510 valid pipeline steps
+passed. The invalid update suite passed 3,420 of 3,432 steps and
+the projection suite passed 3,426 of 3,432. MongoDB accepted the
+two repeated zone cases and the short year on both paths. The
+six follow-up reads saw a second update. No steps were skipped.
+Keep the predicted errors and unchanged state. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

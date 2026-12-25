@@ -117,6 +117,7 @@ from mongo80 import index_metadata
 from mongo80 import image_collation
 from mongo80 import array_collation
 from mongo80 import find_constraints
+from mongo80 import pipeline_constraints
 from mongo80 import date_directives, round_boundaries, zone_arguments
 from mongo80 import request_metadata
 from mongo80 import hello_fields
@@ -3868,6 +3869,8 @@ def _suites():
             operator_trials.SUITE: constraints + constraint_clients,
             find_constraints.SUITE: [p for p in (*constraints, *constraint_clients)
                                      if p.name.removeprefix("driver-").startswith(find_constraints.PREFIX)],
+            pipeline_constraints.SUITE: [p for p in (*constraints, *constraint_clients)
+                                         if p.name.removeprefix("driver-").startswith(pipeline_constraints.PREFIX)],
             "joins": joins + join_clients,
             "settings": runtime + resets,
             "all": plans + clients + storage}

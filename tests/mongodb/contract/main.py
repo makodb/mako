@@ -115,6 +115,7 @@ def command_line():
                                           "collection-api",
                                           "views", "facet", "buckets", "array-expressions", "joins",
                                           *contract.AGGREGATE_FAMILIES, "windows", "operator-constraints", "find-constraints",
+                                          "pipeline-constraints",
                                           "roles", "users", "secure", "locks", "backup-barriers",
                                           "interrupt", "cache", "query-settings", "concern", "write-concern-options",
                                           "named-concerns", "routed-concerns",
