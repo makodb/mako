@@ -117,6 +117,7 @@ def command_line():
                                           "api-programs",
                                           "api-ping",
                                           "handshake-env",
+                                          "handshake-agents",
                                           "apm",
                                           "monitored-reads",
                                           "monitored-writes",

@@ -6064,6 +6064,17 @@ The [C release](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d845
 uses just the former. Both requirements run on the same handshake
 when only the latter is present.
 
+The `handshake-agents` suite applies the same isolation to
+all fourteen [published agent inputs](inventory/handshake_agents.jsonl).
+It also exercises every fixed variable separately, the generic
+fallback after whitespace and the 64-byte limit on both sides of a
+multibyte character. The
+[public table](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/mongodb-handshake/handshake.md#L328-L378)
+requires identification when a variable is populated. The
+[C serializer](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-handshake.c#L777-L825)
+has no agent field. Retain a separate C prediction for these
+cases. Both rules require omission without a signal.
+
 ### Initial DNS discovery
 
 Run `driver-model --offline --suite dns-seeds` and the separate

@@ -1,0 +1,14 @@
+{"source": "drivers/mongodb-handshake/tests/README.md", "first": 91, "last": 95, "test": 3, "case": 1, "variables": {"CLAUDECODE": "1"}, "agent": "claude_code"}
+{"source": "drivers/mongodb-handshake/tests/README.md", "first": 97, "last": 101, "test": 3, "case": 2, "variables": {"CURSOR_AGENT": "some-value-42"}, "agent": "cursor"}
+{"source": "drivers/mongodb-handshake/tests/README.md", "first": 103, "last": 108, "test": 3, "case": 3, "variables": {"CURSOR_AGENT": "1", "GEMINI_CLI": "1"}, "agent": "cursor"}
+{"source": "drivers/mongodb-handshake/tests/README.md", "first": 110, "last": 116, "test": 3, "case": 4, "variables": {"AI_AGENT": "custom-agent", "CLAUDECODE": "1"}, "agent": "claude_code"}
+{"source": "drivers/mongodb-handshake/tests/README.md", "first": 118, "last": 122, "test": 3, "case": 5, "variables": {"AI_AGENT": "custom-agent"}, "agent": "custom-agent"}
+{"source": "drivers/mongodb-handshake/tests/README.md", "first": 124, "last": 128, "test": 3, "case": 6, "variables": {"AI_AGENT": "true"}, "agent": "ai_agent"}
+{"source": "drivers/mongodb-handshake/tests/README.md", "first": 130, "last": 131, "test": 3, "case": 7, "variables": {"AI_AGENT": " true "}, "agent": "ai_agent"}
+{"source": "drivers/mongodb-handshake/tests/README.md", "first": 133, "last": 134, "test": 3, "case": 8, "variables": {"AI_AGENT": " Claude-Code_2-1-238_Agent "}, "agent": "claude-code_2-1-238_agent"}
+{"source": "drivers/mongodb-handshake/tests/README.md", "first": 136, "last": 137, "test": 3, "case": 9, "variables": {"AI_AGENT": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, "agent": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+{"source": "drivers/mongodb-handshake/tests/README.md", "first": 139, "last": 141, "test": 3, "case": 10, "variables": {"AI_AGENT": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaé"}, "agent": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+{"source": "drivers/mongodb-handshake/tests/README.md", "first": 143, "last": 144, "test": 3, "case": 11, "variables": {"AI_AGENT": ""}, "agent": null}
+{"source": "drivers/mongodb-handshake/tests/README.md", "first": 146, "last": 146, "test": 3, "case": 12, "variables": {"AI_AGENT": "   "}, "agent": null}
+{"source": "drivers/mongodb-handshake/tests/README.md", "first": 148, "last": 148, "test": 3, "case": 13, "variables": {}, "agent": null}
+{"source": "drivers/mongodb-handshake/tests/README.md", "first": 150, "last": 157, "test": 3, "case": 14, "variables": {"AWS_EXECUTION_ENV": "AWS_Lambda_java8", "AWS_REGION": "us-east-2", "CLAUDECODE": "1"}, "agent": "claude_code"}

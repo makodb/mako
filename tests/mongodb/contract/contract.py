@@ -713,7 +713,9 @@ def compressor_cases(layer):
 
 def registered_environment(plan):
     from mongo80.terms import same_pattern
-    return type(plan) is handshake_env.Program and any(same_pattern(plan, p) for p in handshake_env.histories())
+    return type(plan) is handshake_env.Program and any(
+        s.name == plan.name and same_pattern(plan, s)
+        for s in (*handshake_env.histories(), *handshake_env.agent_histories()))
 
 
 def registered_compression(plan, layer):
@@ -3381,6 +3383,8 @@ def _suites():
     clients.extend(api_pings)
     environments = handshake_env.histories()
     clients.extend(environments)
+    agents = handshake_env.agent_histories()
+    clients.extend(agents)
     command_callbacks = apm.histories()
     clients.extend(command_callbacks)
     observed_reads = monitored_cases()
@@ -4253,6 +4257,7 @@ def _suites():
             "api-programs": api_published,
             "api-ping": api_pings,
             handshake_env.SUITE: environments,
+            "handshake-agents": agents,
             "apm": command_callbacks,
             "monitored-reads": observed_reads,
             "monitored-writes": observed_writes,

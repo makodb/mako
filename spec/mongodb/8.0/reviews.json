@@ -388,6 +388,13 @@
       ],
       "reason": "The public table accepts either GCP signal. The C release reads K_SERVICE only. Keep both conditions on the same observed handshake."
     },
+    "client.handshake_agent_release": {
+      "kind": "driver",
+      "related": [
+        "client.handshake_agent"
+      ],
+      "reason": "The public agent identification table requires the first populated match. The C release serializes only provider and container fields. Evaluate both expectations on the initial handshake."
+    },
     "date.week_invalid": {
       "kind": "interpretation",
       "related": [

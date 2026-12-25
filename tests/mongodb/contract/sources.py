@@ -1336,6 +1336,7 @@ def inventory(offline, write):
                    "dns_examples": published_dns.extract(root),
                    "dns_public": published_dns.service_examples(docs),
                    "handshake_providers": handshake_tables.providers(docs),
+                   "handshake_agents": handshake_tables.agents(docs),
                    "dns_polling": published_dns.polling(docs[published_dns.POLLING]),
                    "dns_zone": ({"owner": owner, "answers": records}
                                 for owner, records in published_dns.zone(docs[published_dns.PROSE]).items()),

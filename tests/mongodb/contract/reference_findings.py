@@ -196,6 +196,7 @@ TOPICS = (
     ("Socket accept deadline", "client.socket_accept_ms"),
     ("Ordered writes after the first error", "client.split_stop"),
     ("Exhaust request", "client.exhaust_flag"),
+    ("First-handshake agent metadata", "client.handshake_agent"),
     ("Google Cloud function environment", "client.handshake_function_name"),
     ("Late application name", "client.metadata_late"),
     ("Handshake metadata tuple", "client.metadata_tuple client.metadata_alignment"),

@@ -19,7 +19,47 @@ FALLBACK = "client.handshake_conflict"
 LIMIT = "client.handshake_limit"
 CONTAINER = "client.handshake_container"
 GCP = "client.handshake_function_name"
-RULES = {PROVIDER, FALLBACK, LIMIT, CONTAINER, GCP}
+AGENT = "client.handshake_agent"
+UNSET = "client.handshake_agent_absent"
+GENERIC = "AI_AGENT"
+KNOWN = (
+    ("CLAUDECODE", "claude_code"), ("CLAUDE_CODE_ENTRYPOINT", "claude_code"), ("CURSOR_AGENT", "cursor"),
+    ("CODEX_SANDBOX", "codex_cli"), ("CLINE_ACTIVE", "cline"), ("GEMINI_CLI", "gemini_cli"),
+    ("AUGMENT_AGENT", "auggie_cli"), ("OPENCODE", "opencode_client"), ("OPENCODE_CLIENT", "opencode_client"),
+    ("TRAE_AI_SHELL_ID", "trae_ai"), ("GOOSE_TERMINAL", "goose"), ("GOOSE_AGENT", "goose"),
+)
+
+
+def agent(env):
+    for key, fixed in KNOWN:
+        if env.get(key, "").strip():
+            return fixed
+    generic = env.get(GENERIC, "").strip().lower()
+    if not generic:
+        return None
+    if generic in ("1", "true"):
+        return "ai_agent"
+    # Only the last character can be incomplete after encoding.
+    return generic.encode("utf-8")[:64].decode("utf-8", errors="ignore")
+
+
+def agent_inputs():
+    return ({"CLAUDECODE": "1"}, {"CURSOR_AGENT": "some-value-42"},
+            {"CURSOR_AGENT": "1", "GEMINI_CLI": "1"}, {GENERIC: "custom-agent", "CLAUDECODE": "1"},
+            {GENERIC: "custom-agent"}, {GENERIC: "true"}, {GENERIC: " true "},
+            {GENERIC: " Claude-Code_2-1-238_Agent "}, {GENERIC: "a" * 100}, {GENERIC: "a" * 63 + "é"},
+            {GENERIC: ""}, {GENERIC: "   "}, {}, {AWS: "AWS_Lambda_java8", "AWS_REGION": "us-east-2", "CLAUDECODE": "1"})
+
+
+def agent_histories():
+    cases = [*agent_inputs(), *({name: "synthetic"} for name, _ in KNOWN),
+             {GENERIC: "1"}, {GENERIC: "a" * 62 + "é!"}, {"CURSOR_AGENT": "  ", GENERIC: "Fallback"},
+             {GENERIC: "false"}]
+    return [program("agent_" + str(n), AGENT if agent(env) else UNSET, env)
+            for n, env in enumerate(cases, 1)]
+
+
+RULES = {PROVIDER, FALLBACK, LIMIT, CONTAINER, GCP, AGENT, UNSET}
 
 
 @dataclass(frozen=True)
@@ -59,6 +99,9 @@ def faas(env):
 
 def environment(env, docker):
     values = faas(env)
+    identity = agent(env)
+    if identity is not None:
+        values["agent"] = identity
     container = {"runtime": "docker"} if docker else {}
     if env.get(KUBE):
         container["orchestrator"] = "kubernetes"
@@ -67,7 +110,7 @@ def environment(env, docker):
     if len(values.get("region", "").encode()) >= 512:
         # The region alone cannot fit. The first reduction retains
         # the provider name and removes optional environment fields.
-        values = {"name": values["name"]}
+        values = {key: values[key] for key in ("name", "agent") if key in values}
     return {"docker": docker, **({"env": values} if values else {})}
 
 
@@ -88,6 +131,10 @@ def program(name, rule, env):
     if rule == GCP:
         release = {k: v for k, v in env.items() if k != "FUNCTION_NAME"}
         step = ComparedCall.alongside(step, "client.handshake_gcp_release",
+                                      Contains({**result.fields, "initialHandshake": [greeting(release)]}, result.absent))
+    if rule == AGENT:
+        release = {k: v for k, v in env.items() if k != GENERIC and k not in dict(KNOWN)}
+        step = ComparedCall.alongside(step, "client.handshake_agent_release",
                                       Contains({**result.fields, "initialHandshake": [greeting(release)]}, result.absent))
     return Program(PREFIX + name, (step,), variables=tuple(env.items()))
 

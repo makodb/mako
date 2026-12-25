@@ -13341,6 +13341,14 @@ all nine published cloud and container examples. Thirteen matched
 the public rules. The FUNCTION_NAME case matched the separate
 C release condition. All 93 compression checks passed. No Mako run.
 
+**Agent metadata in the first handshake**
+(`e1f92b30c6c5758e`, 19,306 histories, 4,859 rules, 2,394 documents).
+All 3,481 offline tests passed. Extract and check all fourteen
+published inputs and all twelve named variables in precedence order.
+MongoDB received the expected omissions in all three negative cases.
+For 27 populated cases the C release omitted the agent, matching
+the separate release check each time. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
