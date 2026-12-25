@@ -12163,6 +12163,16 @@ key order, exact ordinary fields and complete omission on a scan.
 All 58 metadata steps passed along with all 40 text and 56 array
 image steps. The offline gate passed all 3,201 tests.
 
+**Comparison rules on projected images**
+(`8c5f6fca58e8be39`, 14,645 histories, 4,538 rules, 2,205 documents).
+Use each terminal comparison example on find and both update
+images. Carry collection defaults into C predictions and require
+omission on the wire for inherited comparison, then check explicit
+overrides and the stored values. The 200 new MongoDB steps passed.
+The existing collation selection passed 2,996/2,996 and the index
+metadata and array controls passed 58/58 and 56/56. All 3,203
+offline tests passed.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -55,14 +55,16 @@ class AtomicClient(Client):
             args["opts"] = extra
         reject = self.catalog.constraint(self.data, set(), bypass)
         modeled = {k: v for k, v in extra.items() if k in ("let", "collation", "arrayFilters")}
-        reply = find_and_modify(self.data, {**cmd, **modeled}, set(), reject, indexes=self.catalog.indexes)
+        reply = find_and_modify(self.data, {**cmd, **modeled}, set(), reject,
+                                default=self.catalog.default_collation, indexes=self.catalog.indexes)
         error = {}
         if "code" in reply.fields:
             rules.append("client.atomic_error")
             error["error"] = Contains({"domain": "server", "code": reply.fields["code"],
                                        "message": Kind.NONEMPTY})
+        absent = ("collation",) if self.catalog.default_collation and "collation" not in extra else ()
         self.call("find_and_modify_with_opts", args, tuple(rules), [{**cmd, **extra}],
-                  success=not error, reply=reply, **error)
+                  success=not error, absent=absent, reply=reply, **error)
         return self.calls[-1]
 
 

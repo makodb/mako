@@ -1606,6 +1606,7 @@
 {"source": "release/jstests/core/query/nestedarr1.js", "lines": 42}
 {"source": "release/jstests/core/query/nestedobj1.js", "lines": 41}
 {"source": "release/jstests/core/query/plan_cache/plan_cache_clear.js", "lines": 401}
+{"source": "release/jstests/core/query/project/project_with_collation.js", "lines": 179}
 {"source": "release/jstests/core/query/project/projection_conflicts.js", "lines": 38}
 {"source": "release/jstests/core/query/project/projection_dotted_paths.js", "lines": 253}
 {"source": "release/jstests/core/query/project/projection_expr_mod.js", "lines": 76}

@@ -1,6 +1,6 @@
 """Find and findAndModify projections, including array operators and computed paths."""
 
-from . import project_paths, query
+from . import collated_values, project_paths, query
 from .predicate import condition, predicate
 from .terms import LastField, require
 
@@ -110,8 +110,11 @@ def apply(rows, spec, selector, rules, mode=None, *, scope=None):
     if not any(k.endswith(".$") or type(v) is dict and v.keys() & {"$slice", "$elemMatch"}
                for k, v in spec.items()):
         if not all(flag(v) for v in spec.values()) or any("." in k for k in spec):
-            require(not mode or mode["locale"] == "simple", "simple projection comparison")
-            return project_paths.render(rows, spec, rules, {} if scope is None else scope, "find")
+            effective = mode if mode and mode["locale"] != "simple" else None
+            if effective:
+                require(not scope and collated_values.supported(spec), "collated projection")
+            return project_paths.render(rows, spec, rules, {} if scope is None else scope, "find",
+                                        mode=effective)
     ordinary = {query.simple(k): int(bool(v)) for k, v in spec.items() if flag(v) and not k.endswith(".$")}
     if any(flag(v) and (type(v) is bool or v not in (0, 1)) for v in spec.values()):
         rules.add("projection.flags")

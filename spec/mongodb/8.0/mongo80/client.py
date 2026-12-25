@@ -219,7 +219,7 @@ class Client:
             result = Bag(rows)
         else:
             rows = reads.select(list(self.data.values()), {"find": self.collection, "filter": selector, **opts},
-                                set(), self.catalog.indexes)
+                                set(), self.catalog.indexes, default=self.catalog.default_collation)
             require(rows is not None, "successful driver selection")
             result = rows
         cmds = [{"find": self.collection, "filter": selector, **opts}]
@@ -237,6 +237,8 @@ class Client:
                              "batchSize": Long(size)})
             rules += ("client.more",)
         absent = () if "allowDiskUse" in opts else ("allowDiskUse",)
+        if self.catalog.default_collation and "collation" not in opts:
+            absent = (*absent, "collation")
         self.call("find_with_opts", {"filter": selector, "opts": opts}, rules, cmds, absent=absent, rows=result)
 
     def aggregate(self, stages, *, wrapped=False, sources=None, **opts):

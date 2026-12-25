@@ -10313,6 +10313,22 @@ ordinary fields and aggregation keeps neither. Check the explicit
 8.0.38 expected documents for each command. Other plans, releases
 and index representations can change this debugging output.
 
+#### Comparisons inside projected images
+
+Run `--suite image-collation` to reuse the
+[terminal projection inputs](mongo80/collated_projections.py)
+for [reads and modifications](mongo80/image_collation.py).
+The effective comparison comes from an explicit command option or
+the collection default. Select the first row in identifier order
+for each update. Compare its projected values against a full
+projected read, then distinguish the original and updated images
+with a stored marker. Require the original spelling of every value.
+
+The cases cover case folding, accents, numeric strings, nested
+expressions, set membership and literal text operations. Explicit
+simple collation reverts to binary comparison. Only the declared
+string and comparison domains have predictions.
+
 #### Stable shared arguments
 
 Use [explicit strict requests](mongo80/api_stable_shared.py) with each
