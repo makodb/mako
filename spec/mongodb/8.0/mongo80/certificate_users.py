@@ -189,6 +189,7 @@ def histories():
     yield speculative(False)
     yield speculative(True)
     yield versioned()
+    yield from strict_cases(driver=False)
     yield field_types()
     denied = step("x509.absent", EXTERNAL, login(), fail())
     yield History(WITHOUT_LEAF, (before, denied, before), replica.X509)
@@ -275,5 +276,34 @@ def explicit_login(named):
     return ClientHistory("driver-command_" + plan.name, tuple(steps), profile=plan.profile)
 
 
+def strict_cases(*, driver):
+    """Select Stable API v1 on a fresh connection to the registered test database."""
+    from . import api_strict_fields as api, declared_hello, operator_trials, stable, stable_client
+
+    for named in (False, True):
+        label = "x509_strict_" + ("named" if named else "inferred")
+        steps = [
+            step("api.v1", "admin", {"hello": 1}, declared_hello.command({}, driver=False).expect),
+            step("api.v1", EXTERNAL, login(named), ok(dbname=EXTERNAL, user=SUBJECT)),
+            step("api.v1", DATABASE, READ, empty()),
+            step("api.v1", "admin", {"hello": 1}, declared_hello.command({}, driver=False, repeat=True).expect),
+        ]
+        if not driver:
+            strict = tuple(replace(s, rules=(*s.rules, "x509.strict"),
+                                   request={**s.request, **stable.STRICT}) for s in steps)
+            yield History(label, strict, replica.X509)
+            continue
+        calls = [stable_client.configure(api.CONFIG)]
+        for s in steps:
+            request, event = operator_trials.simple_command(s, replica.X509)
+            sensitive = s.command == "authenticate"
+            if sensitive:
+                event = {**event, "command": {}}
+            expected = Contains({"success": True, "events": [event], "reply": s.expect}, ("error",))
+            call = Call(("client.x509_strict",), s.command, request, expected)
+            calls.append(call if sensitive else stable_client.annotate(call, api.CONFIG))
+        yield ClientHistory("driver-" + label, tuple(calls), profile=replica.X509)
+
+
 def all_clients():
-    return (*clients(), *settings(), explicit_login(False), explicit_login(True))
+    return (*clients(), *settings(), explicit_login(False), explicit_login(True), *strict_cases(driver=True))

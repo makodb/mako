@@ -3535,6 +3535,15 @@ both login forms with libmongoc. Confirm identity on the first
 application request and check the read and insert outcomes. The C
 monitor cannot establish the contents of an internal login exchange.
 
+On a separate fresh connection run both subject forms as explicit
+application commands using strict API version one. Require an initial
+greeting, the external identity in the helper reply, an authorized read
+and the original connection number on a final greeting. The C client
+sets the version before use. Both greetings and the read must expose
+the version fields. The login event must identify the command and
+database and hide its full body, including the API fields. Only the
+wire case supplies direct field evidence for that command.
+
 Run both identity forms with [client TLS options](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_client_set_ssl_opts.rst#L20-L35)
 and with [pool TLS options](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_client_pool_set_ssl_opts.rst#L20-L32).
 The initial connection string enables TLS but supplies an unrelated

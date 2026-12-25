@@ -12263,6 +12263,15 @@ connection. All 3,218 offline tests passed. All 61 strict greeting,
 106 shared option and 26 exchange steps passed. Both independent
 predictions of an internal exchange rejection differed. No Mako run.
 
+**Strict certificate application commands**
+(`c8cd9a25442dbd95`, 14,691 histories, 4,559 rules, 2,207 documents).
+The registered private certificate yields the same external subject
+when named and inferred. Require authorized reads and an unchanged
+connection number on strict wire and C paths. Verify a hidden C
+login event and visible version options on the other commands.
+All 3,220 offline tests and all focused steps passed (156 X.509,
+61 strict greetings, 82 sessions and 310 transactions). No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
