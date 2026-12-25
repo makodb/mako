@@ -2,8 +2,8 @@
 
 ## Latest full audit
 
-See [retry selection and pool events](#retry-selection-and-pool-events)
-at `2d6370acd0` for the latest complete set of selections.
+See [session reuse and clock propagation](#session-reuse-and-clock-propagation)
+at `3c90d0cda3` for the latest complete set of selections.
 The [progress log](../progress.md) also records focused runs.
 Each audit applies only to its stated source, contract and harness.
 
@@ -1067,6 +1067,50 @@ file=spec/mongodb/8.0/validation/arguments-options.json
 python3 tests/mongodb/contract/reference_findings.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/option_report.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/assertion_evidence.py --revision 7e5c03f0e6 "$file"
+```
+
+## Session reuse and clock propagation
+
+The [audit](sessions-options.json) covers 16,561 histories at
+`3c90d0cda3ef91d963137a70a98225fa1e9f549b`, contract `c76db21c48b16fc7`.
+All 3,367 offline tests passed. The 58 selections used MongoDB
+Community 8.0.38 and libmongoc 2.6.1.
+
+| Selection | Histories or programs passed | MongoDB steps passed |
+|---|---:|---:|
+| Main | 15,228 / 15,632 | 125,818 / 126,654 |
+| 26 supplemental | 1,578 / 1,585 | 17,226 / 17,233 |
+| 31 private C | 680 / 734 | Separate peer |
+
+Every scheduled MongoDB step had a verdict. The [comparison index](sessions-findings.md)
+counts 143,044 of 143,887 steps passed and 843 failed. A second
+prediction matched on 693 failures. Neither matched on 52. The
+remaining 98 had one prediction. In 432 cases an earlier step in
+the same history had already failed. Of the 4,756 rules, 4,330
+passed everywhere, 252 at some sites and 174 at none.
+
+Compared with the [retry run](#retry-selection-and-pool-events),
+six unused UUID comparisons differed and matched independent C
+predictions. The first pooled ping omitted the cluster clock as
+predicted by the C release. The public gossip prediction differed.
+The delayed ping cleared the minimum this time. The delayed insert
+took 79,819,314 ns against an 80 ms minimum. Both ten-second
+prepared transaction fsync waits expired.
+
+The [command report](sessions-commands.md) records passing required
+C events for all 158 active commands. The [manual options](sessions-coverage.md),
+[strict fields](sessions-fields.md) and [successful fields](sessions-accepted.md)
+use distinct denominators. Of 6,303 modeled [assertion sites](sessions-assertions.json),
+6,294 matched and nine differed. Another 2,400 sites were gated and
+two ignored. The [private C report](sessions-private.md) accounts
+for 54 failed programs.
+
+```sh
+file=spec/mongodb/8.0/validation/sessions-options.json
+for tool in reference_findings option_report assertion_evidence strict_report stable_report command_report private_profiles
+do
+  python3 tests/mongodb/contract/"$tool".py --revision 3c90d0cda3 "$file"
+done
 ```
 
 ## Retry selection and pool events

@@ -13054,9 +13054,18 @@ Eighteen entries have executable cases, with all five exclusions
 accounted for in the index. All 3,390 offline tests passed. The
 MongoDB session-prose selection passed 1,806 of 1,814 checks.
 Six unused UUID differences and two creation errors matched C
-predictions. One pooled clock prediction from C differed from the
-recorded start. All 192 session option and 763 cleanup checks
+predictions. The first pooled ping omitted the clock as C predicted.
+The public prediction differed. All 192 option and 763 cleanup checks
 passed. The separate support run repeated both creation errors.
+No Mako run.
+
+**Full session audit at `3c90d0cda3`**
+Verified all seven derived indexes against the immutable sources and
+reconstructed command evidence across 58 selections. MongoDB passed
+143,044 of 143,887 steps. Of the 843 failures, 693 matched a second
+source, 52 matched neither and 98 had one prediction. The private C
+driver passed 680 of 734 programs. Corrected the source attribution
+of the first pooled ping in the focused session report above.
 No Mako run.
 
 Open. Every declaration, option, operator and operational capability needs

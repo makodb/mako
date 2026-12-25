@@ -210,6 +210,12 @@ each of the 6,303 modeled published assertions has a verdict.
 The private C suites passed 680 of 734 programs. Both new
 retryable write differences have matching C predictions.
 
+The [session audit](validation/README.md#session-reuse-and-clock-propagation)
+at `3c90d0cda3` covers 16,561 histories and 4,756 rules.
+MongoDB passed 143,044 of 143,887 steps. Every scheduled step had a
+verdict. Six comparisons of unused UUIDs matched independent C
+predictions. The private C suites passed 680 of 734 programs.
+
 ## Evidence and decisions
 
 Use the pinned 8.0 manual, driver specifications and public C driver

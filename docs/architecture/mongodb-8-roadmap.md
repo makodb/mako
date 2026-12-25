@@ -310,6 +310,12 @@ MongoDB passed 142,061 of 142,899 steps. The private C suites
 passed 680 of 734 programs. Two delay checks ran short and both
 ten-second prepared transaction fsync waits expired.
 
+The [session audit](../../spec/mongodb/8.0/validation/README.md#session-reuse-and-clock-propagation)
+at `3c90d0cda3` covers 16,561 histories and 58 selections.
+MongoDB passed 143,044 of 143,887 steps and the private C suites
+passed 680 of 734 programs. Six unused UUID differences matched the
+independent C predictions. The first pooled ping omitted the clock.
+
 The [reply conditions](../../spec/mongodb/8.0/README.md#reply-conditions)
 link optional fields and omissions to specific rules. Reconcile the
 confirmed field observations in each new audit. For a missing field
