@@ -2,8 +2,8 @@
 
 ## Latest full audit
 
-See [BSON corpus and storage](#bson-corpus-and-storage)
-at `7d2ad5d45b` for the latest complete set of selections.
+See [URI diagnostics and command logging](#uri-diagnostics-and-command-logging)
+at `8eb51f6c72` for the latest complete set of selections.
 The [progress log](../progress.md) also records focused runs.
 Each audit applies only to its stated source, contract and harness.
 
@@ -1128,6 +1128,48 @@ file=spec/mongodb/8.0/validation/arguments-options.json
 python3 tests/mongodb/contract/reference_findings.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/option_report.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/assertion_evidence.py --revision 7e5c03f0e6 "$file"
+```
+
+## URI diagnostics and command logging
+
+The [audit](diagnostics-options.json) covers 19,062 histories at
+`8eb51f6c722809d75a44919f528d67f7a4259a49`, contract `09d9100706ce2669`.
+All 3,451 offline tests passed. The 65 selections used MongoDB
+Community 8.0.38 and libmongoc 2.6.1.
+
+| Selection | Histories or programs passed | MongoDB steps passed |
+|---|---:|---:|
+| Main | 15,355 / 15,761 | 130,491 / 131,329 |
+| 26 supplemental | 1,596 / 1,602 | 17,347 / 17,353 |
+| 38 private C | 3,035 / 3,094 | Separate driver checks |
+
+All 148,682 MongoDB steps had a verdict. Of the 844 differences in
+the [comparison index](diagnostics-findings.md), 695 matched a second
+prediction, 52 matched neither and 97 had one prediction. A previous
+step had already failed in 432 cases. Of 4,835 rules, 4,408 passed
+everywhere, 252 at some sites and 175 at none.
+
+The router recovery counter and sync source checks that differed
+in the [preceding audit](#bson-corpus-and-storage) passed here. Both
+prepared transaction fsync waits exceeded the deadline again.
+All new URI and logging histories passed. The
+[private driver report](diagnostics-private.md) records the same
+59 failing programs and tracks continuations after failed calls.
+
+The [command report](diagnostics-commands.md) records passing required
+C events for all 158 active commands and raw successes for 154.
+See the [manual options](diagnostics-coverage.md), [strict fields](diagnostics-fields.md)
+and [successful fields](diagnostics-accepted.md) for their individual
+denominators. Of 6,303 [assertion sites](diagnostics-assertions.json)
+with a verdict, 6,294 matched and nine differed. Another 2,400
+sites were gated and two ignored.
+
+```sh
+file=spec/mongodb/8.0/validation/diagnostics-options.json
+for tool in reference_findings option_report assertion_evidence strict_report stable_report command_report private_profiles
+do
+  python3 tests/mongodb/contract/"$tool".py --revision 8eb51f6c72 "$file"
+done
 ```
 
 ## BSON corpus and storage

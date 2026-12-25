@@ -234,6 +234,11 @@ steps, 144,657 passed, including all new storage checks. The 34
 private C selections passed 2,857 of 2,916 programs. Five corpus
 differences also appear in the C release's exclusion list.
 
+The [URI diagnostics and logging audit](validation/README.md#uri-diagnostics-and-command-logging)
+at `8eb51f6c72` covers 19,062 histories. MongoDB passed 147,838
+of 148,682 steps. The private C suites passed 3,035 of 3,094 programs.
+The two checks that varied in the preceding audit passed again.
+
 ## Evidence and decisions
 
 Use the pinned 8.0 manual, driver specifications and public C driver

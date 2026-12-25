@@ -13326,6 +13326,14 @@ router. All 3,473 offline tests, 143 local calls, 45 MongoDB
 balanced endpoint steps and 145 command log steps passed.
 No Mako run.
 
+**Full URI diagnostics and logging audit** at `8eb51f6c72`
+(19,062 histories, 4,835 rules, 65 selections). The 3,451 offline
+tests passed. MongoDB passed 147,838 of 148,682 steps. Of 844
+differences, 695 matched a second predicate. Private C programs
+passed 3,035 of 3,094. Verified all seven generated reports against
+the [saved audit](validation/README.md#uri-diagnostics-and-command-logging).
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

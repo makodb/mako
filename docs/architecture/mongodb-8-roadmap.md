@@ -332,6 +332,11 @@ at `7d2ad5d45b` covers 18,877 histories and 4,816 rules.
 MongoDB matched 144,657 of 145,503 steps. All the new storage
 checks passed. The private C suites passed 2,857 of 2,916 programs.
 
+The [URI diagnostics and logging audit](../../spec/mongodb/8.0/validation/README.md#uri-diagnostics-and-command-logging)
+at `8eb51f6c72` covers 19,062 histories and 4,835 rules.
+MongoDB matched 147,838 of 148,682 steps. The private C suites
+passed 3,035 of 3,094 programs.
+
 The [reply conditions](../../spec/mongodb/8.0/README.md#reply-conditions)
 link optional fields and omissions to specific rules. Reconcile the
 confirmed field observations in each new audit. For a missing field
