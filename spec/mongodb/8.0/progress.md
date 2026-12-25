@@ -13637,6 +13637,15 @@ run (195/196). All 196 passed on repeat. Private C passed 836 of
 All 4,255 calls received verdicts, with 136 differences. All five
 reports replayed. No Mako run.
 
+**UUID representations and subtype preservation**
+(`b4e340f96f82fa65`, 20,859 histories, 5,087 rules, 2,754 documents).
+The two manifests matched and all 3,633 offline checks passed.
+The [UUID programs](interface.md#uuid-conversion-and-binary-subtypes)
+passed 24/24 live steps and all eight C calls, including raw BSON
+readback for each pair and all four binary encodings. Private
+libbson prose passed 112 of 117 calls. Five existing Extended JSON
+cases differed. Both reports replayed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

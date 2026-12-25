@@ -412,6 +412,9 @@ def observe(port, plan, rust=None, legacy=None, node=None, java=None, *, trust=N
     if plan.suite == contract.dbrefs.SUITE:
         import dbref_target
         return dbref_target.observe(port, plan.steps[0].request)
+    if plan.suite == contract.uuid_binary.SUITE:
+        import uuid_target
+        return uuid_target.observe(port, plan.steps[0].request)
     if plan.suite in (handshake_helpers.SUITE, metadata_updates.SUITE, contract.timeout_prose.SELECTION):
         import handshake_target
         return handshake_target.observe(port, plan)

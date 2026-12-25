@@ -6501,6 +6501,51 @@ directory and runs the observer against loopback endpoints. Archive
 installation scripts never run. The first online run of a Node.js
 selection populates the cache for subsequent offline use.
 
+### UUID conversion and binary subtypes
+
+The [driver specification](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/bson-binary-uuid/uuid.md#test-plan)
+supplies one UUID and [13 BSON examples](inventory/uuid_vectors.jsonl).
+Let `u` be the 16 bytes of the canonical UUID in printed order.
+Encoding applies the permutation in the table. Each permutation is
+its own inverse. Decoding a matching subtype applies it again.
+
+| Representation | BSON subtype | Action on zero-based byte ranges of u |
+|---|---:|---|
+| standard | 4 | Keep the order. |
+| pythonLegacy | 3 | Keep the order. |
+| csharpLegacy | 3 | Reverse 0–3, 4–5 and 6–7 separately. |
+| javaLegacy | 3 | Reverse 0–7 and 8–15 separately. |
+
+In the [explicit API](mongo80/uuid_binary.py), omission selects
+standard. The unspecified value rejects both directions. A mismatched
+subtype also fails. Two distinct legacy modes have the same subtype.
+The reader must apply its own permutation even when that changes the
+identifier. Check six encodes and all 24 decodes in the write programs.
+
+For drivers already supporting implicit conversions, exercise the
+URI option `uuidRepresentation` with PyMongo. On a native identifier
+write, omission or unspecified requires a serialization error and
+an empty collection. Each other setting stores the exact subtype
+and bytes. In a separate read, insert standard and legacy binaries
+as a pair. Require the raw fields returned by MongoDB to match.
+With untyped documents, the driver returns a native UUID only for a
+matching subtype and a selected representation. Otherwise it retains
+binary data. These rules do not require a new driver to support
+implicit conversion or fix the behavior of strongly typed maps.
+
+The example at line 232 spells the option `charpLegacy`. Use the
+enumerated `csharpLegacy` from line 83. Lines 258 and 276 request
+repeats with different client settings. Exercise all three legacy
+encodings with all six settings and apply the type table at lines
+144–150 on every read. This includes the two repeat settings whose
+type requirements change when departing from unspecified.
+
+The [C interface](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libbson/src/bson/bson-types.h#L238-L244)
+accepts caller-ordered bytes. Require the complete 29-byte BSON
+document produced by `bson_append_binary` for each vector. Give
+`bson_iter_binary` a separately constructed input and compare both
+outputs, the numeric subtype and the payload.
+
 ### DBRefs and Extended JSON
 
 A [DBRef](https://www.mongodb.com/docs/v8.0/reference/database-references/#dbrefs)

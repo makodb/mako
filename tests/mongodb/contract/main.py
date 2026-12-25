@@ -121,6 +121,7 @@ def command_line():
                                           "trace-client",
                                           "generic-commands",
                                           "dbrefs",
+                                          "uuid-binary",
                                           "selection-samples",
                                           "max-staleness",
                                           "socks-client",

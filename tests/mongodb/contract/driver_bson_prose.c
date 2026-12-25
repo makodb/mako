@@ -75,6 +75,18 @@ static bool build(prose_state_t *s, const bson_t *req, const char *api, bson_t *
     const char *str;
     int len;
     bson_iter_t it;
+    if (!strcmp(api, "bson_append_binary")) {
+        if (!bson_iter_init_find(&it, req, "legacy") || !BSON_ITER_HOLDS_BOOL(&it)) return false;
+        bson_subtype_t type = bson_iter_bool(&it) ? BSON_SUBTYPE_UUID_DEPRECATED : BSON_SUBTYPE_UUID;
+        if (!bson_iter_init_find(&it, req, "payload") || !BSON_ITER_HOLDS_BINARY(&it)) return false;
+        uint32_t n;
+        bson_subtype_t payload;
+        const uint8_t *bytes;
+        bson_iter_binary(&it, &payload, &n, &bytes);
+        if (n != 16 || payload != BSON_SUBTYPE_BINARY) return false;
+        bool appended = bson_append_binary(&s->parent, "v", 1, type, bytes, n);
+        return result(out, appended, &s->parent);
+    }
     if (!strcmp(api, "bson_append_int32")) {
         if (!utf8(req, "key", &str, &len)
             || !bson_iter_init_find(&it, req, "number") || !BSON_ITER_HOLDS_INT32(&it)) return false;
@@ -106,6 +118,15 @@ static bool build(prose_state_t *s, const bson_t *req, const char *api, bson_t *
     }
     bson_t doc;
     if (!input_document(req, &doc)) return false;
+    if (!strcmp(api, "bson_iter_binary")) {
+        if (!bson_iter_init_find(&it, &doc, "v") || !BSON_ITER_HOLDS_BINARY(&it)) return false;
+        uint32_t n;
+        bson_subtype_t subtype;
+        const uint8_t *bytes;
+        bson_iter_binary(&it, &subtype, &n, &bytes);
+        return BSON_APPEND_INT32(out, "subtype", (int32_t)subtype)
+            && BSON_APPEND_BINARY(out, "payload", BSON_SUBTYPE_BINARY, bytes, n);
+    }
     if (!strcmp(api, "bson_append_iter")) {
         if (!bson_iter_init_find(&it, req, "position") || !BSON_ITER_HOLDS_INT32(&it)) return false;
         int32_t n = bson_iter_int32(&it);

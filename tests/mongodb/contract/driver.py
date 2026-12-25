@@ -288,9 +288,9 @@ def invoke_bson_corpus(binary, plan):
 @cache
 def _prose_inputs():
     from contract_export import canonical, term
-    from mongo80 import bson_prose, dbrefs
+    from mongo80 import bson_prose, dbrefs, uuid_binary
     import sources
-    programs = [*bson_prose.histories(), *dbrefs.validations(sources.rows("dbref_validation"))]
+    programs = [*bson_prose.histories(), *dbrefs.validations(sources.rows("dbref_validation")), *uuid_binary.local()]
     return {p.name: (p, canonical(term(p))) for p in programs}
 
 

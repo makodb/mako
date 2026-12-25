@@ -240,6 +240,7 @@ from mongo80 import oidc_human
 from mongo80 import trace_prose
 from mongo80 import generic_commands
 from mongo80 import dbrefs
+from mongo80 import uuid_binary
 from mongo80 import server_choice
 from mongo80 import discovery_phases
 from mongo80 import discovery_roles
@@ -2485,7 +2486,8 @@ def local_cases():
                             *discovery_roles.histories(sources.rows("discovery_fixtures"))],
             bson_time.SUITE: bson_time.histories(sources.rows("oid_times")),
             vector_views.SUITE: vector_views.histories(sources.rows("bson_vectors")),
-            bson_prose.SUITE: [*bson_prose.histories(), *dbrefs.validations(sources.rows("dbref_validation"))],
+            bson_prose.SUITE: [*bson_prose.histories(), *dbrefs.validations(sources.rows("dbref_validation")),
+                               *uuid_binary.local()],
             bson_corpus.SUITE: bson_corpus.histories(sources.rows("bson_corpus")),
             log_settings.SUITE: log_settings.histories(),
             uri_parser.SUITE: uri_parser.histories(sources.rows("uri_cases")),
@@ -4004,6 +4006,7 @@ def _suites():
             trace_prose.SUITE: [p for p in helpers if p.suite == trace_prose.SUITE],
             generic_commands.SUITE: [p for p in helpers if p.suite == generic_commands.SUITE],
             dbrefs.SUITE: [p for p in helpers if p.suite == dbrefs.SUITE],
+            uuid_binary.SUITE: [p for p in helpers if p.suite == uuid_binary.SUITE],
             server_choice.SUITE: [p for p in helpers if p.suite == server_choice.SUITE],
             lag_prose.SUITE: [p for p in helpers if p.suite == lag_prose.SUITE],
             socks_prose.SUITE: [p for p in helpers if p.suite == socks_prose.SUITE],

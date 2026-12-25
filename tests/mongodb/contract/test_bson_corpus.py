@@ -66,7 +66,7 @@ class BsonCorpus(unittest.TestCase):
         sites.local("bson-corpus", self.plans, [])
         sites.local("bson-prose", local["bson-prose"], [p.name for p in local["bson-prose"]])
         result = sites.functions()
-        self.assertEqual(result["libbsonProse"]["passed"], 15)
+        self.assertEqual(result["libbsonProse"]["passed"], len(sources.rows("bson_prose_api")))
         self.assertEqual(result["libbsonCorpus"]["passed"], 0)
         self.assertIn("bson_as_relaxed_extended_json", result["libbsonCorpus"]["uncredited"])
 

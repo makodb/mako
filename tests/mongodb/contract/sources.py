@@ -1320,6 +1320,7 @@ def inventory(offline, write):
         import socks_cases
         import generic_cases
         import dbref_cases
+        import uuid_cases
         import extended_cases
         import selection_cases
         import discovery_cases
@@ -1362,6 +1363,7 @@ def inventory(offline, write):
                    "socks_prose": socks_cases.rows(docs),
                    "generic_commands": generic_cases.rows(docs),
                    "dbrefs": dbref_cases.cases(docs),
+                   "uuid_vectors": uuid_cases.cases(docs),
                    "dbref_validation": dbref_cases.validations(root),
                    "extended_binary": extended_cases.examples(docs),
                    "selection_fixtures": selection_cases.rows(docs, root),
