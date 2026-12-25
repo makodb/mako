@@ -61,6 +61,30 @@ def departures(case):
     return issues
 
 
+def srv_hosts(root):
+    """Retain the ordered SRV host assertion tables from the C release."""
+    import ast
+
+    path = "src/libmongoc/tests/test-mongoc-uri.c"
+    source = (root / path).read_text()
+    start = source.index("test_mongoc_uri_srv(void)")
+    end = source.index("test_mongoc_uri_copy_srv_allowed_hosts_suffix(void)")
+    uri = None
+    for line, raw in enumerate(source[start:end].splitlines(), 1 + source.count("\n", 0, start)):
+        opening = re.match(r'uri = mongoc_uri_new(?:_with_error)?\(("[^"]+")', raw.strip())
+        if opening:
+            uri = ast.literal_eval("b" + opening[1]).decode("utf-8")
+            first = line
+        elif "mongoc_uri_destroy(uri)" in raw:
+            uri = None
+        elif re.match(r"(?:VALID|INVALID)", raw.strip()):
+            match = re.fullmatch(r'(VALID|INVALID(?:_LEVELS|_NAME|_SUFFIX)?)\(uri, "([^"]+)"\);(?: //.*)?', raw.strip())
+            if not match or not uri:
+                raise ValueError(f"review SRV test at {line}")
+            yield {"source": path, "first": first, "line": line, "uri": uri,
+                   "target": match[2], "assertion": match[1]}
+
+
 def typed_diagnostics(root):
     """Read literal C fixture arrays, preserving escape and position semantics."""
     import ast

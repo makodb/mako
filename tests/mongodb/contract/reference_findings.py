@@ -485,7 +485,7 @@ def collect(report, files):
     for rule, key in (("client.vector_const_view", "bson-vectors"), ("client.bson_duplicates", "bson-prose"),
                       ("client.corpus_canonical", "bson-corpus"), ("client.uri_sentinel", "uri-prose"),
                       ("client.uri_disclosure", "uri-disclosure"), ("client.uri_typed_message", "uri-typed"),
-                      ("client.uri_txt_precedence", "dns-txt")):
+                      ("client.uri_txt_precedence", "dns-txt"), ("client.uri_srv_domain", "dns-srv")):
         if rule in rules:
             expected.add(("driver-model", key))
     require(expected <= groups, "incomplete selection")

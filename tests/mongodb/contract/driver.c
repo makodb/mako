@@ -1232,6 +1232,7 @@ int main(int argc, char **argv) {
         return status;
     }
     if (argc == 2 && (!strcmp(argv[1], "--parse-uri") || !strcmp(argv[1], "--uri-prose") ||
+                      !strcmp(argv[1], "--dns-srv") ||
                       !strcmp(argv[1], "--uri-disclosure") || !strcmp(argv[1], "--dns-txt"))) {
         int status = driver_uri_main(argv[1]);
         mongoc_cleanup();

@@ -286,6 +286,21 @@ static void disclosure_call(parser_t *parser, const bson_t *req, bson_t *out) {
     bson_append_document_end(out, &result);
 }
 
+static void validate_answer(parser_t *parser, const bson_t *req, bson_t *out) {
+    if (!parser->uri || strcmp(text(req, "api"), "mongoc_uri_get_srv_hostname")) exit(2);
+    bson_error_t error = {0};
+    bool accepted = mongoc_uri_validate_srv_result(parser->uri, text(req, "srvAnswer"), &error);
+    bson_t value;
+    BSON_APPEND_DOCUMENT_BEGIN(out, "validation", &value);
+    BSON_APPEND_BOOL(&value, "accepted", accepted);
+    if (!accepted) {
+        bool resolution = error.domain == MONGOC_ERROR_STREAM && error.code == MONGOC_ERROR_STREAM_NAME_RESOLUTION;
+        BSON_APPEND_BOOL(&value, "nameResolution", resolution);
+        BSON_APPEND_UTF8(&value, "message", error.message);
+    }
+    bson_append_document_end(out, &value);
+}
+
 static void apply_txt(parser_t *parser, const bson_t *req, bson_t *out) {
     if (!parser->uri) exit(2);
     bson_t logs = BSON_INITIALIZER;
@@ -328,6 +343,7 @@ int driver_uri_main(const char *mode) {
         if (disclosure) {
             disclosure_call(&parser, req, &result);
         } else {
+            if (!strcmp(mode, "--dns-srv") && bson_has_field(req, "srvAnswer")) validate_answer(&parser, req, &result);
             if (!strcmp(mode, "--dns-txt") && bson_has_field(req, "txtRecord")) apply_txt(&parser, req, &result);
             parser.warned = false;
             /* Diagnostics are requested only for registered synthetic strings. */

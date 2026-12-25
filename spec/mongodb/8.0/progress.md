@@ -13267,6 +13267,14 @@ all 546 calls in 139 URI and TXT programs, including 90 client
 rejections. All 3,451 offline tests and all 145 MongoDB command
 logging steps passed. No Mako run.
 
+**SRV validation and copying**
+(`6864d4c80c6d27d6`, 19,096 histories, 4,839 rules, 2,327 documents).
+Check 81 SRV target decisions including all 55 assertions from the
+C release tables. Validate short service names, internationalized
+suffixes, reserved single labels and copying before resolution.
+All 3,454 offline tests, 173 local calls and 145 MongoDB command
+logging steps passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

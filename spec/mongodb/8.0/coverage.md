@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `09d9100706ce2669`. Regenerate with `coverage --matrix`.
+Snapshot `6864d4c80c6d27d6`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -723,7 +723,7 @@ The [failpoint suite](README.md#test-commands) defines 19 separate histories. Th
 
 ## Driver specification sources
 
-The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 16 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 2,470 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
+The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 19 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 2,438 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
 
 Explicit prose test sections appear below. The count is the number of distinct rules citing any line of that section.
 
@@ -743,14 +743,14 @@ Explicit prose test sections appear below. The count is the number of distinct r
 | [connection-string/tests/README.md lines 108–143](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/connection-string/tests/README.md#L108-L143) | 6 |
 | [crud/tests/README.md lines 11–1028](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/tests/README.md#L11-L1028) | 37 |
 | [gridfs/tests/README.md lines 30–58](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/gridfs/tests/README.md#L30-L58) | 1 |
-| [initial-dns-seedlist-discovery/initial-dns-seedlist-discovery.md lines 345–348](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/initial-dns-seedlist-discovery/initial-dns-seedlist-discovery.md#L345-L348) | 0 |
-| [initial-dns-seedlist-discovery/tests/README.md lines 19–206](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/initial-dns-seedlist-discovery/tests/README.md#L19-L206) | 0 |
+| [initial-dns-seedlist-discovery/initial-dns-seedlist-discovery.md lines 345–348](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/initial-dns-seedlist-discovery/initial-dns-seedlist-discovery.md#L345-L348) | 1 |
+| [initial-dns-seedlist-discovery/tests/README.md lines 19–206](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/initial-dns-seedlist-discovery/tests/README.md#L19-L206) | 2 |
 | [mongodb-handshake/tests/README.md lines 3–158](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/mongodb-handshake/tests/README.md#L3-L158) | 0 |
 | [mongodb-handshake/tests/README.md lines 159–671](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/mongodb-handshake/tests/README.md#L159-L671) | 0 |
 | [open-telemetry/open-telemetry.md lines 777–782](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/open-telemetry/open-telemetry.md#L777-L782) | 0 |
 | [open-telemetry/tests/README.md lines 36–332](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/open-telemetry/tests/README.md#L36-L332) | 0 |
 | [polling-srv-records-for-mongos-discovery/tests/README.md lines 31–252](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/polling-srv-records-for-mongos-discovery/tests/README.md#L31-L252) | 0 |
-| [public-suffix-list/tests/README.md lines 6–48](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/public-suffix-list/tests/README.md#L6-L48) | 0 |
+| [public-suffix-list/tests/README.md lines 6–48](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/public-suffix-list/tests/README.md#L6-L48) | 1 |
 | [retryable-reads/tests/README.md lines 13–322](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/retryable-reads/tests/README.md#L13-L322) | 14 |
 | [retryable-writes/tests/README.md lines 68–516](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/retryable-writes/tests/README.md#L68-L516) | 25 |
 | [server-discovery-and-monitoring/tests/README.md lines 151–239](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-discovery-and-monitoring/tests/README.md#L151-L239) | 0 |
@@ -867,6 +867,7 @@ Local C programs select 134 additional libmongoc entry points and 34 libbson fun
 | bson-prose | 8 | 29 | 13 |
 | bson-time | 7 | 57 | 6 |
 | bson-vectors | 26 | 94 | 11 |
+| dns-srv | 34 | 173 | 5 |
 | dns-txt | 15 | 50 | 6 |
 | driver-runtime | 1 | 13 | 7 |
 | library | 17 | 216 | 73 |

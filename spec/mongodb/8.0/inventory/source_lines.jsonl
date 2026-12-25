@@ -2726,6 +2726,7 @@
 {"source": "libmongoc/src/libmongoc/doc/mongoc_uri_get_hosts.rst", "lines": 27}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_uri_get_mechanism_properties.rst", "lines": 60}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_uri_get_option_as_int32.rst", "lines": 41}
+{"source": "libmongoc/src/libmongoc/doc/mongoc_uri_get_srv_hostname.rst", "lines": 27}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_uri_get_string.rst", "lines": 33}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_uri_new_with_error.rst", "lines": 67}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_uri_set_auth_mechanism.rst", "lines": 34}

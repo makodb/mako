@@ -6025,6 +6025,27 @@ emoji and a percent-encoded letter. A missing
 equals sign must report its query position. The obsolete SSL key
 in conflict with TLS must identify the canonical TLS key.
 
+### SRV service names and explicit suffixes
+
+Run `driver-model --offline --suite dns-srv`. The
+[C tables](inventory/srv_hosts.jsonl) supply 55 target assertions.
+Each must agree with the [label comparison](mongo80/dns_srv.py)
+before the driver runs. Validate the targets through the same
+[private routine](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-uri.c#L243-L318)
+the driver calls before inserting an SRV result. Check the original
+service through the public getter, including on a surviving URI
+copy. No socket or DNS lookup is needed.
+
+For the [initial discovery examples](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/initial-dns-seedlist-discovery/tests/README.md#prose-tests),
+this covers the host decisions in cases 1–4, 10, 12 and 15.
+The model handles the tested labels, including an internationalized
+suffix converted to Punycode. It does not implement general IDNA.
+The C driver has no public host validator callback for cases 5–9,
+11, 13 and 14. The [C test](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/test-mongoc-uri.c#L2845-L2848)
+also explicitly omits the optional public suffix lookup. Host
+acceptance alone cannot establish the actual seed list, an attempted
+connection or the absence of one.
+
 ### DNS TXT defaults and diagnostics
 
 Use `driver-model --offline --suite dns-txt` for the

@@ -296,6 +296,17 @@ def invoke_log_settings(binary, plan):
     return _invoke_direct(binary, expected, "--log-settings", "C log settings", env=env)
 
 
+def invoke_dns_srv(binary, plan):
+    import sources
+    from contract_export import canonical, term
+    from mongo80 import dns_srv
+    programs = dns_srv.histories(sources.rows("srv_hosts"))
+    expected = next((p for p in programs if p.name == plan.name), None)
+    if expected is None or canonical(term(plan)) != canonical(term(expected)):
+        raise ValueError("unregistered SRV program")
+    return _invoke_direct(binary, expected, "--dns-srv", "SRV observer")
+
+
 def invoke_dns_txt(binary, plan):
     from contract_export import canonical, term
     from mongo80 import dns_txt
