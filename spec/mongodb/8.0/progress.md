@@ -12292,6 +12292,16 @@ All 3,225 offline tests and 571 primary greeting, exchange,
 transaction and certificate steps passed. Eight external precedence
 checks matched and two internal alternatives differed. No Mako run.
 
+**Expressions in two-stage updates**
+(`4b29c765d731ffa8`, 14,997 histories, 4,564 rules, 2,207 documents).
+Compute all 151 projection expressions on two inputs in update_many.
+Check the old parent, a replaced scalar and a preserved sibling.
+Require an exact copy by the second stage. Repeating only that stage
+on one document must preserve stored array order and the random
+draw. Check the third row and both counts. All 3,228 offline tests,
+1,510 pipeline steps, 2,114 image steps and 906 projection steps
+passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

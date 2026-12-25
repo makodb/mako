@@ -484,7 +484,7 @@ class RecordAt:
 class Bind:
     name: str
     kind: ("Kind | TimeFloor | WallFloor | NamespaceIn | Metric | Advanced | WriteNumber | DifferentFrom "
-           "| RecordMean | RecordBatch | OneOf | Bag | Contains")
+           "| RecordMean | RecordBatch | OneOf | Bag | Contains | dict")
     fresh: bool = False
 
 

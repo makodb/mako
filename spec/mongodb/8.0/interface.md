@@ -10385,6 +10385,23 @@ unspecified. Permit precisely the four orders within those groups.
 Missing array inputs produce null. Check every stored row after
 each change and keep the original array order in storage.
 
+#### Computed update pipelines
+
+Run `--suite pipeline-expressions` to check each of the 151 ordinary
+expressions in a [two-stage update](mongo80/pipeline_expressions.py).
+Start with a scalar on one row, a document with a sibling on another
+and a third row outside the filter. Set a nested value and save its
+old parent in the same stage. Require the original parent on each row
+and preserve the sibling. The next stage copies the updated parent.
+
+Check both selected documents, the unchanged third row and two
+modifications. Bind each computed document only after its full
+expression predicate passes. Compare its copy with that binding.
+Repeat only the copy for the first row. Require one match, no
+modification and an identical final read. An unordered set result
+must keep its stored order on copying. A random value must remain
+the same across both reads. Repeat with the C collection helpers.
+
 #### Stable shared arguments
 
 Use [explicit strict requests](mongo80/api_stable_shared.py) with each
