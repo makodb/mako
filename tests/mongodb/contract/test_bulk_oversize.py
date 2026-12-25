@@ -27,8 +27,21 @@ class NoRoom(unittest.TestCase):
         with self.assertRaises(Unsupported):
             RepeatedText("c", 48_000_000)
 
+    def test_late_error_retains_the_full_prefix(self):
+        from mongo80.terms import Long
+        for plan in stable_client.ordinary(b.late(f) for f in ("document", "namespace")):
+            hello, call, count = plan.steps
+            self.assertEqual(call.request["repeatPrefix"], 100000)
+            self.assertEqual(len(call.request["models"]), 2)
+            self.assertTrue(call.expect.fields["exception"].fields["invalidArgument"])
+            self.assertEqual(len(call.expect.fields["events"]), 1)
+            self.assertEqual(call.expect.fields["result"]["insertedCount"], Long(100000))
+            self.assertEqual(count.expect.fields["reply"].fields["n"].value, 100000)
+            with self.assertRaisesRegex(ValueError, "invalid oversized"):
+                contract.validate([replace(plan, steps=(hello, call))], contract.rulebook(), "client")
+
     def test_require_no_command_and_a_live_control(self):
-        for plan in stable_client.ordinary(b.clients()):
+        for plan in stable_client.ordinary(b.history(f) for f in ("document", "namespace")):
             hello, call, empty, insert, check = plan.steps
             self.assertIsNone(call.command)
             self.assertEqual(call.expect.fields["events"], [])

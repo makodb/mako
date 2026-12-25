@@ -25,7 +25,18 @@ static void append(bulk_handles_t *h, const char *api, const bson_t *req, bson_t
     bson_error_t err = {0};
     bool appended;
     if (IS(mongoc_bulkwrite_append_insertone)) {
-        appended = mongoc_bulkwrite_append_insertone(h->bulk, ns, &doc, h->insertone, &err);
+        bson_iter_t it;
+        int32_t count = 1;
+        if (bson_iter_init_find(&it, req, "repeatAppend")) {
+            if (!BSON_ITER_HOLDS_INT32(&it) || bson_iter_int32(&it) != 100000) exit(2);
+            count = bson_iter_int32(&it);
+        }
+        int32_t accepted = 0;
+        while (accepted < count && mongoc_bulkwrite_append_insertone(h->bulk, ns, &doc, h->insertone, &err)) {
+            ++accepted;
+        }
+        appended = accepted == count;
+        if (count > 1) BSON_APPEND_INT32(out, "acceptedCount", accepted);
     } else if (IS(mongoc_bulkwrite_append_updateone)) {
         appended = mongoc_bulkwrite_append_updateone(h->bulk, ns, &filter, &doc, h->updateone, &err);
     } else if (IS(mongoc_bulkwrite_append_updatemany)) {

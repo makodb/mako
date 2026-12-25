@@ -161,12 +161,17 @@ void invoke_bulk(mongoc_client_t *client, mongoc_client_session_t *session,
     }
     bson_t items;
     subdoc(req, "models", &items);
+    const bool prefix = bson_iter_init_find(&it, req, "repeatPrefix");
+    if (prefix && (copies != 1 || !BSON_ITER_HOLDS_INT32(&it) || bson_iter_int32(&it) != 100000 ||
+                   bson_count_keys(&items) != 2)) exit(2);
     if (copies > 1 && bson_count_keys(&items) != 1) exit(2);
+    if (prefix) copies = 100000;
     bson_iter_init(&it, &items);
     while (bson_iter_next(&it)) {
         bson_t model;
         subdoc(&items, bson_iter_key(&it), &model);
         for (int32_t i = 0; i < copies; ++i) append_model(bulk, &model);
+        copies = 1;
         bson_destroy(&model);
     }
     bson_destroy(&items);

@@ -12498,6 +12498,17 @@ checks and 6/6 release comparisons. Retain the existing one-byte
 and two missing-result differences. All 3,275 tests, 14 count
 and 101 upsert steps passed. No Mako run.
 
+**Errors before and after bulk execution begins**
+(`d554cd7a78f51624`, 16,241 histories, 4,620 rules, 2,209 documents).
+The C builder rejects the replacement in prose case 19 during
+append. Verify all 100,000 earlier appends and the absence of
+stored data after disposal. Test partial results separately by
+placing an overlong document or namespace after the full batch.
+Both retained the 100,000 inserts. After refreshing source bounds,
+all 3,277 tests, 266 handle and 14 count steps passed. The size
+suite passed 58/61 with the same three failures and all six
+independent release predictions matched. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

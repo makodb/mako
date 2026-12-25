@@ -34,6 +34,19 @@ class BulkHandleTests(unittest.TestCase):
             check(method(p, "exception_error").expect, {"events": [], "failed": True,
                                                        "message": "failure", "invalidArgument": False}, {})
 
+    def test_rejection_after_all_appends_precedes_execute(self):
+        p = self.plans["invalid_suffix"]
+        first = method(p, "_append_insertone")
+        self.assertEqual(first.request["repeatAppend"], 100000)
+        self.assertEqual(first.expect.fields["acceptedCount"], 100000)
+        last = method(p, "_append_replaceone")
+        self.assertTrue(last.expect.fields["invalidArgument"])
+        self.assertFalse(last.expect.fields["appended"])
+        self.assertFalse(any(s.request["api"] == handles.PREFIX + "_execute" for s in p.steps))
+        self.assertEqual(p.steps[-1].expect.fields["reply"].fields["n"].value, 0)
+        with self.assertRaisesRegex(ValueError, "invalid bulk handle"):
+            contract.validate([replace(p, steps=p.steps[:-1])], contract.rulebook(), "client")
+
     def test_only_successes_have_indexed_results(self):
         for name, result, count, error in (("stopped", False, 0, "0"),
                                             ("partial", True, 1, "1"),

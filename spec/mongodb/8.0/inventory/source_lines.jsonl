@@ -2264,6 +2264,7 @@
 {"source": "libmongoc/src/libmongoc/doc/mongoc_bulk_operation_set_let.rst", "lines": 26}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_bulk_operation_set_server_id.rst", "lines": 26}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_bulk_operation_t.rst", "lines": 71}
+{"source": "libmongoc/src/libmongoc/doc/mongoc_bulkwrite_append_replaceone.rst", "lines": 23}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_bulkwrite_check_acknowledged.rst", "lines": 19}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_bulkwrite_execute.rst", "lines": 19}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_bulkwrite_new.rst", "lines": 19}

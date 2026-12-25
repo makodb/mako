@@ -208,6 +208,30 @@ def errors():
         yield b.submit({ns: seed.data})
 
 
+def invalid_after_prefix():
+    """The C builder rejects the last replacement before any execution."""
+    from dataclasses import replace
+
+    from . import bulk_counts
+    from .terms import Number, ok
+
+    b = Bulk("invalid_suffix")
+    coll = "bulk_invalid_suffix"
+    ns = "contract." + coll
+    b.calls.insert(0, bulk_counts.hello())
+    b.append("insertOne", ns, value={"a": "b"})
+    prefix = b.calls[-2]
+    appended = replace(prefix.expect, fields={**prefix.expect.fields, "acceptedCount": bulk_counts.MAX})
+    b.calls[-2] = replace(prefix, request={**prefix.request, "repeatAppend": bulk_counts.MAX},
+                          rules=(*prefix.rules, "client.bulk_eager_append"), expect=appended)
+    b.append("replaceOne", ns, query={}, value={"$a": "b"})
+    b.record("opts_destroy", "setting")
+    b.record("_destroy", "handle")
+    read = bulk_counts.command("client.bulk_unsubmitted", "contract",
+                               {"count": coll, "query": {"a": "b"}}, ok(n=Number(0, True)))
+    return ClientHistory("driver-" + b.name, (*b.calls, read))
+
+
 def histories():
     yield from local()
-    yield from stable_client.ordinary([mixed(), *errors()])
+    yield from stable_client.ordinary([mixed(), *errors(), invalid_after_prefix()])

@@ -1165,12 +1165,14 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError(f"invalid operator constraint history {plan.name}")
         discovery = layer == "client" and discovery_program(plan)
         if layer == "client" and (plan.name.startswith(bulk_oversize.PREFIX) or any(
-                bulk_oversize.RULE in s.rules for s in plan.steps)) and not bulk_oversize.registered(plan):
+                {bulk_oversize.RULE, "client.bulk_late_size", "client.bulk_late_prefix"}.intersection(s.rules)
+                for s in plan.steps)) and not bulk_oversize.registered(plan):
             raise ValueError(f"invalid oversized client bulk in {plan.name}")
         if layer == "client" and (plan.name.startswith((bulk_counts.PREFIX, bulk_duplicates.PREFIX)) or any(
-                "repeatModel" in s.request or "observeOperation" in s.request
+                "repeatModel" in s.request or "repeatPrefix" in s.request or "observeOperation" in s.request
                 or bulk_counts.SPLIT in s.rules or bulk_duplicates.RULE in s.rules
-                for s in plan.steps)) and not (bulk_counts.registered(plan) or bulk_duplicates.registered(plan)):
+                for s in plan.steps)) and not (bulk_counts.registered(plan) or bulk_duplicates.registered(plan)
+                                             or bulk_oversize.registered(plan)):
             raise ValueError(f"invalid repeated client bulk in {plan.name}")
         if layer == "client" and (type(plan) in (cursor_outage_client.Program, cursor_outage_client.Iteration)
                                   or plan.name.startswith("driver-cursor_outage_")
@@ -1481,7 +1483,8 @@ def validate(plans, rules, layer="wire"):
             if not error_program and not discovery and plan not in client_lifetime.histories():
                 raise ValueError(f"invalid single-client lifetime in {plan.name}")
         elif layer == "client" and any(
-                "bulkHandle" in s.request or s.request["api"] == "mongoc_client_bulkwrite_new" or
+                "repeatAppend" in s.request or "bulkHandle" in s.request or
+                s.request["api"] == "mongoc_client_bulkwrite_new" or
                 (s.request["api"].startswith(bulk_handles.PREFIX) and s.request["api"] != "mongoc_bulkwrite_execute")
                 for s in plan.steps):
             if plan not in bulk_handles.histories() and plan not in update_cases():

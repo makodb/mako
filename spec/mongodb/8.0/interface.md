@@ -14757,6 +14757,18 @@ empty control collection, insert a small valid row on the same client
 and read it back. A dedicated input type keeps these client arguments
 separate from the bounded text used in wire requests.
 
+[Case 19](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/tests/README.md#L759-L799)
+assumes a driver can discover an invalid replacement while executing
+the second batch. The C [builder](mongo80/bulk_handles.py) validates
+that replacement at append time. Check that it accepts the first
+100,000 inserts, rejects the replacement with a leading dollar key
+and leaves the collection empty when the caller destroys the builder.
+The exact delayed replacement case is unavailable through this API.
+Exercise a separate late error by appending either overlong input from
+case 12 after a full prefix. Require one monitored write, a local
+argument error, no server or individual write errors and a partial
+insert count of 100,000. Count those rows independently.
+
 The [split error schedules](mongo80/bulk_split_errors.py) combine the
 [driver prose cases](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/tests/README.md#L181-L234)
 with two size batches of two inserts. Seed duplicate keys at original
