@@ -9633,6 +9633,25 @@ version one strict throughout each state change and inspection.
   the request. Require it in the complete effective collation in
   the catalog and on the identity and secondary indexes.
 
+#### Stable index changes
+
+Build two ordinary indexes on an existing collection in strict
+version one. [Check the full catalog](mongo80/api_stable_indexes.py)
+before and after every change. Use the top-level version field and
+check both resulting definitions. On a single voting member use
+`majority`, `votingMembers`, one and zero as separate commit quorum
+values. If a reply includes the optional quorum, require the requested
+value. A direct C command must carry the direct connection's expected
+read preference in its event.
+
+Alternate the name and key selectors on the same index. Hide it,
+repeat the change, unhide it, enable TTL and change the interval.
+Check absence of old and new visibility fields on the repeated hide
+and absence of an old duration on conversion. The stored score is
+numeric and cannot expire as a date. In separate histories drop an
+index by name or by key, or drop both by array or wildcard. Require
+the exact surviving indexes and original document in each history.
+
 #### API continuation parameters
 
 Let P be either the empty set of API parameters or version `"1"` with

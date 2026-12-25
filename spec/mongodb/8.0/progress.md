@@ -11585,6 +11585,16 @@ suites passed 1,677/1,677. The stable suite passed its 97 release
 steps and retained all four differences with public requirements.
 All 3,045 offline tests passed. No Mako run.
 
+**Stable index changes**
+(`a1da3a7592a51c7d`, 12,862 histories, 4,409 rules, 2,171 documents).
+Both paths check the index catalog, surviving data, hide, repeated
+hide, unhide, TTL conversion, duration, selectors and commit quorums.
+All 170 steps passed across the 20 histories plus replica initiation
+on MongoDB 8.0.38. Catalog checks passed 669/669. All 8 prior cursor
+failures recur, with 8/8 alternate checks matching. The 97 stable
+steps retain the four public differences. All 3,048 offline tests
+passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

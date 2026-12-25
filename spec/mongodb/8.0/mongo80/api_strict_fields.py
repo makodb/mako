@@ -28,7 +28,8 @@ def monitored(plan, rule, second=None):
 
 
 def configured(plan, rule, config, second=None):
-    require(plan.profile == "standalone", "standalone application commands")
+    require(plan.profile in ("standalone", "replica"), "direct application commands")
+    direct = ("client.option_direct",) if plan.profile == "replica" else ()
     params = stable_client.api_fields(config).fields
     calls = [stable_client.configure(config)] if config is not None else []
     for step in plan.steps:
@@ -45,9 +46,9 @@ def configured(plan, rule, config, second=None):
                 return operator_trials.server_failure(reply, started)
             return Contains({"events": [started], "success": True, "reply": reply}, ("error",))
 
-        call = Call(("client.monitor", rule), step.command, req, result(step.expect))
+        call = Call(("client.monitor", rule, *direct), step.command, req, result(step.expect))
         if step.review:
             require(second, "independent client interpretation")
             call = ComparedCall.alongside(call, second, result(step.review.expect))
         calls.append(stable_client.annotate(call, config))
-    return ClientHistory("driver-" + plan.name, tuple(calls))
+    return ClientHistory("driver-" + plan.name, tuple(calls), profile=plan.profile)

@@ -79,6 +79,8 @@ Use `--suite stable-write-options` for [stable write options](interface.md#stabl
 and operation-specific bulk variants.
 Use `--suite stable-catalog-options` for [stable catalog options](interface.md#stable-catalog-options)
 and their effects on validation, views and inherited index collation.
+Use `--suite stable-index-options` for [stable index changes](interface.md#stable-index-changes)
+and numeric and named commit quorums.
 
 Use `--suite default-propagation` for [replica set defaults](interface.md#global-concern-defaults)
 across elections and restarts. Use `--module test_default_propagation`
