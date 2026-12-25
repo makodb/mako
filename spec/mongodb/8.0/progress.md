@@ -11995,6 +11995,16 @@ The rebuilt snapshot passed 3,171 offline tests, all 23 MongoDB
 audit, 99 failpoint, 29 standalone administration and 64 replica
 steps. These timing repeats leave the earlier observation intact.
 
+**Router administration from a C application**
+(`ef81553fed45a5dd`, 13,135 histories, 4,510 rules, 2,200 documents).
+The ordinary client covers eight requests with inapplicable scope
+or targets. A separate strict V1 client requires APIStrictError
+for seven commands. Preserve both rows and, for ordinary requests,
+the original shard listing. Lock down the absent removal target
+and exact programs. The rebuilt run passed 3,173 offline tests and
+58/58 router, 64/64 replica, 29/29 standalone administration and
+23/23 Community audit steps on MongoDB.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -10122,6 +10122,23 @@ failed C result and matching server error. An authorization failure
 does not satisfy this check. This supplies no evidence of an active
 Enterprise destination, configuration change or logged message.
 
+#### Monitored router admission
+
+Use `--suite monitored-router` for two [C histories](mongo80/monitored_router.py)
+on a private config shard. Leave every namespace quiescent. On the
+ordinary client use the application database for collection decisions
+and config transitions, an absent name for shard removal, and the
+router for the member-only cleanup. Require a command error and
+the corresponding C error on each call. Verify the original shard
+listing and the two stored rows after every rejection.
+
+Use a second client configured for strict version one. Verify the
+seven router commands on admin with code 323 and `APIStrictError`.
+Check the started API fields, both error channels and a successful
+ordered read after each refusal. The client supplies the version.
+The input command contains no version options. The raw overlapping
+operation histories separately exercise active migrations.
+
 #### Stable shared arguments
 
 Use [explicit strict requests](mongo80/api_stable_shared.py) with each

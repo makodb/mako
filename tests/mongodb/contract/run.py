@@ -403,6 +403,10 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
         independent = getattr(cases, "independent", None)
         return (index > 1 and (independent is None or independent(plan, index))
                 and any(p.name == plan.name and same_pattern(p, plan) for p in candidates))
+    if plan.name.startswith("driver-monitor_router_"):
+        from mongo80 import monitored_router
+        return (step.command in (*monitored_router.TRIALS, monitored_router.CLEAN)
+                and monitored_router.registered(plan))
     if plan.name.removeprefix("driver-").startswith("topology_repeat_primary_"):
         from mongo80 import monitored_replica
         return (step.command in monitored_replica.COMMANDS

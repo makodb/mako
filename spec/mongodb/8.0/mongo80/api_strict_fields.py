@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from . import operator_trials, stable, stable_client
+from . import operator_trials, replica, stable, stable_client
 from .client import Call, ClientHistory, ComparedCall
 from .terms import Contains, Kind, Number, OneOf, SourceReview, Step, require
 
@@ -28,7 +28,7 @@ def monitored(plan, rule, second=None):
 
 
 def configured(plan, rule, config, second=None):
-    require(plan.profile in ("standalone", "replica"), "direct application commands")
+    require(plan.profile in ("standalone", "replica", replica.ROUTER), "single endpoint application commands")
     direct = ("client.option_direct",) if plan.profile == "replica" else ()
     params = stable_client.api_fields(config).fields
     calls = [stable_client.configure(config)] if config is not None else []

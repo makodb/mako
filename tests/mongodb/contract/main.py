@@ -121,6 +121,7 @@ def command_line():
                                           "concern-rejections", "command-admission", "defaults", "default-propagation",
                                           "monitored-admin",
                                           "monitored-replica",
+                                          "monitored-router",
                                           "default-admission", "replica",
                                           "api-continuations", "api-commands", "operational-options",
                                           "api-exclusions", "reply-fields", "reply-conditions",

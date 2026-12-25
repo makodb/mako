@@ -169,7 +169,7 @@ from mongo80 import api_stable_session
 from mongo80 import api_stable_txn
 from mongo80 import api_stable_restrictions
 from mongo80 import api_stable_shared
-from mongo80 import monitored_admin, monitored_replica
+from mongo80 import monitored_admin, monitored_replica, monitored_router
 from mongo80 import applied_defaults, default_admission, default_propagation
 from mongo80.stable import histories as stable_histories
 from mongo80 import capped_option_pairs, catalog_option_pairs, diagnostic_option_pairs
@@ -1774,13 +1774,17 @@ def validate(plans, rules, layer="wire"):
             from mongo80.terms import same_pattern
             if layer != "wire" or not same_pattern(plan, read_admission_cases().get(plan.name)):
                 raise ValueError("invalid read concern schedule")
+        router_trial = plan.name.startswith("driver-" + monitored_router.PREFIX) or any(
+            monitored_router.SCOPE in s.rules or monitored_router.STRICT in s.rules for s in plan.steps)
+        if router_trial and (layer != "client" or not monitored_router.registered(plan)):
+            raise ValueError("invalid monitored router schedule")
         if any(s.command in ("addShard", "removeShard", "transitionToDedicatedConfigServer") for s in plan.steps):
             from mongo80.terms import same_pattern
             if layer == "client":
                 permitted = (next(stable_client.ordinary(registration_option_pairs.paired(driver=True))),)
             else:
                 permitted = cluster_maintenance() if layer == "wire" else ()
-            if not any(plan.name == case.name and same_pattern(plan, case) for case in permitted):
+            if not router_trial and not any(plan.name == case.name and same_pattern(plan, case) for case in permitted):
                 raise ValueError("invalid private cluster maintenance schedule")
         if plan.profile == replica.SECURE and layer == "wire":
             from mongo80.terms import same_pattern
@@ -1840,7 +1844,8 @@ def validate(plans, rules, layer="wire"):
             from mongo80.terms import same_pattern
             if layer != "wire" or not any(same_pattern(plan, p) for p in backup_barriers.conflicts()):
                 raise ValueError("invalid prepared backup schedule")
-        elif any(getattr(s, "start_before", 0) or {"reshape.observe", "reshape.local", "layout.clone"}.intersection(s.rules)
+        elif not router_trial and any(getattr(s, "start_before", 0) or
+                 {"reshape.observe", "reshape.local", "layout.clone"}.intersection(s.rules)
                  or s.command in ("commitReshardCollection", "abortReshardCollection", "abortMoveCollection",
                                   "abortUnshardCollection") for s in plan.steps):
             if layer != "wire" or plan not in (*redistribution.schedules(), redistribution.stop_unshard(),
@@ -3392,6 +3397,8 @@ def _suites():
     clients.extend(admin_events)
     replica_events = monitored_replica.history(driver=True)
     clients.append(replica_events)
+    router_events = list(monitored_router.histories())
+    clients.extend(router_events)
     hosted_clients = list(stable_client.ordinary(search_indexes.stage_clients()))
     clients.extend(hosted_clients)
     service_clients = list(stable_client.ordinary(search_service.clients()))
@@ -3699,6 +3706,7 @@ def _suites():
             api_exclusions.SUITE: api_exclusion_wire,
             monitored_admin.SUITE: admin_events,
             monitored_replica.SUITE: [replica.bootstrap(), replica_controls, replica_events],
+            monitored_router.SUITE: [routing.bootstrap(), *router_events],
             result_cases.SUITE: reply_fields,
             "reply-conditions": [p for p in plans + storage
                                  if any(reply_observations.selected(s) for s in p.steps)],
