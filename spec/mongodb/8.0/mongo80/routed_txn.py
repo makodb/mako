@@ -109,8 +109,10 @@ def observe(step, index, first=False, *, token=None, use=None):
     return replace(step, request={**step.request, "observeRouter": True}, expect=outcome)
 
 
-def client(commit, pair=False):
-    c = Commits(1 if commit else 0, True, prefix="paired_router" if pair else "router")
+def client(commit, pair=False, *, strict=False):
+    require(not (pair and strict), "strict recovery uses one router")
+    prefix = "stable_router" if strict else "paired_router" if pair else "router"
+    c = Commits(1 if commit else 0, True, prefix=prefix)
     owner(c, False)
     c.begin(w=None)
     c.inspect()

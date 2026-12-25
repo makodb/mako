@@ -113,6 +113,9 @@ Use `--suite stable-exchange-options` for [internal and external exchange reques
 and independent checks of the two IDL readings.
 Use `--suite stable-session-options` for [stable session selectors](interface.md#stable-session-selectors)
 with parent and child session identifiers.
+Use `--suite stable-transaction-options` for [strict transaction recovery](interface.md#strict-transaction-recovery)
+on one private router. The stable field audit separates the matched
+router event pairs from simple C commands.
 
 Use `--suite default-propagation` for [replica set defaults](interface.md#global-concern-defaults)
 across elections and restarts. Use `--module test_default_propagation`

@@ -165,6 +165,7 @@ from mongo80 import api_stable_stream
 from mongo80 import api_stable_hello
 from mongo80 import api_stable_exchange
 from mongo80 import api_stable_session
+from mongo80 import api_stable_txn
 from mongo80 import applied_defaults, default_admission, default_propagation
 from mongo80.stable import histories as stable_histories
 from mongo80 import capped_option_pairs, catalog_option_pairs, diagnostic_option_pairs
@@ -216,7 +217,7 @@ PRIVATE_SUITES = (*(m.SUITE for m in VOTER_CONTROLS), resharding_fields.CONTROL,
 STRICT_FIELDS = (api_read_fields, api_write_fields, api_catalog_fields, api_encrypted_fields, api_cursor_fields)
 API_OPTIONS = (*STRICT_FIELDS, api_cursor_controls, api_stable_reads, api_stable_writes, api_stable_catalog,
                api_stable_indexes, api_stable_storage, api_stable_cursor, api_stable_stream, api_stable_hello,
-               api_stable_exchange, api_stable_session)
+               api_stable_exchange, api_stable_session, api_stable_txn)
 
 OPTION_TYPES = {"read_type_": option_pairs, "write_type_": write_option_pairs,
                 "write_boundary_": write_boundaries, "index_type_": index_option_pairs,
@@ -674,7 +675,8 @@ def permitted_transactions(layer, sharded):
                     *stable_client.ordinary(participant_lookup.clients()), *transfer_cases())
         return (*shard_transactions.histories(), *shard_transactions.recovery(),
                 *shard_statistics.histories(), *participant_lookup.histories(), *interrupted_commits())
-    return tuple(routed_txn.clients() if layer == "client" else routed_txn.histories())
+    existing = routed_txn.clients() if layer == "client" else routed_txn.histories()
+    return (*existing, *api_stable_txn.histories(driver=layer == "client"))
 
 
 @cache
@@ -1222,7 +1224,9 @@ def validate(plans, rules, layer="wire"):
                                   any(key.startswith("child.") for s in plan.steps for key in s.rules)):
             from contract_export import canonical, term
             source = declared_transactions if plan.name.startswith(declared_transactions.PREFIX) else child_sessions
-            expected = next((p for p in source.histories() if p.name == plan.name), None)
+            cases = (api_stable_txn.histories(driver=False) if plan.name.startswith(api_stable_txn.PREFIX)
+                     else source.histories())
+            expected = next((p for p in cases if p.name == plan.name), None)
             if expected is None or canonical(term(plan)) != canonical(term(expected)):
                 raise ValueError(f"invalid child session in {plan.name}")
         elif plan.name.startswith(("driver-txn_router_", "driver-txn_paired_router_", "transactions-route_")) or any(

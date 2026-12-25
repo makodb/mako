@@ -11660,6 +11660,16 @@ MongoDB passed all 82 steps including replica initiation, plus 809
 session, 26 exchange and 48 hello steps. The two exchange alternatives
 still differ. All 3,077 offline tests passed. No Mako run.
 
+**Strict transaction recovery**
+(`ef136defc8925db2`, 12,934 histories, 4,434 rules, 2,176 documents).
+Check commit and abort through a single-shard router for parent and
+child identities. For a configured C client require the latest recovery
+token, the original router and succeeded events paired by request ID.
+The acceptance report distinguishes opaque C tokens from a verified
+shard field on the wire. All 82 new steps including deployment setup
+and 2,286 accompanying steps passed on MongoDB 8.0.38. All 3,079
+offline tests passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

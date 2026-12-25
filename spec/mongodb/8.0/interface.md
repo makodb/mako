@@ -9764,6 +9764,25 @@ the selected owner in each explicit management argument on both
 paths. The final read omits that owner. No check requires synchronous
 eviction of the session record.
 
+#### Strict transaction recovery
+
+On [a private single-shard router](mongo80/api_stable_txn.py)
+create a collection and write inside a transaction. Repeat using a
+parent session, a child UUID, and a child UUID with a retryable parent
+number. Keep the outer transaction number distinct from the parent
+number. The write must identify the recovery shard. Forward that
+token on completion. The outside read must see the write only after
+commit. The session setup is unversioned.
+
+For the C transaction helper, configure strict version one before
+any session action. Insert and read, saving the recovery document
+after each. Require the second document on the terminal event and
+the same server through the body and completion. Each start must
+pair with a success by request ID and server. This matters for
+abort because a local success alone cannot establish the wire
+outcome. Require the final read to show the correct committed state.
+The C contract treats the token as opaque.
+
 #### API continuation parameters
 
 Let P be either the empty set of API parameters or version `"1"` with

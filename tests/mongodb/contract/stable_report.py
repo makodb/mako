@@ -44,7 +44,7 @@ def reconcile(recorded, rows, names, selections, suites):
                 and cmd in candidates and site["suite"] in selections and site["mode"] in stable.KINDS,
                 "invalid, duplicated or unordered stable API position")
         previous = key
-        origin = site["suite"], site["profile"], site["mode"] == "client"
+        origin = site["suite"], site["profile"], site["mode"] in ("client", "routed")
         require(type(site["profile"]) is str and site["profile"] and origins.setdefault(name, origin) == origin,
                 "inconsistent stable API history")
         hits = site["fields"]
@@ -52,6 +52,8 @@ def reconcile(recorded, rows, names, selections, suites):
                 and required <= set(hits) <= set(candidates[cmd]), "invalid stable field attribution")
         if site["mode"] == "sequence":
             require(cmd in ("insert", "update", "delete", "bulkWrite"), "non-write sequence")
+        if site["mode"] == "routed":
+            require(cmd in stable.ROUTED and site["profile"] == "router", "invalid routed transaction event")
         for i in hits:
             op = fields[i]["operation"]
             if op:
@@ -109,7 +111,7 @@ def summary(data):
         complete = {k for s in data["sites"] if s["complete"] for k in s["fields"]} & keys
         total[kind] = {"declarations": len(keys), "planned": len(planned), "passed": len(covered),
                        "complete": len(complete), "both": len((by_mode["inline"] | by_mode["sequence"])
-                                                             & by_mode["client"]),
+                                                             & (by_mode["client"] | by_mode["routed"])),
                        **{mode: len(v) for mode, v in by_mode.items()}}
     total["sites"] = len(data["sites"])
     total["passed"] = sum(s["passed"] for s in data["sites"])
@@ -135,20 +137,22 @@ def markdown(data):
              "concern errors receive no credit. A pass proves acceptance of the tested",
              "value and context. Some fields may be ignored. Full history credit",
              "requires a step in a history with every primary check passing.", "",
-             "The C column requires a single mandatory command-started event on a",
-             "successful simple command and a positive server reply. Optional fields,",
+             "The simple C column requires one mandatory command-started event and a",
+             "positive server reply. Routed C calls require matching started and",
+             "succeeded events on one server, including for abort. A recovery token",
+             "checked as an opaque document earns no credit for its contents. Optional fields,",
              "redacted bodies and unobserved settings receive no C credit. Shared",
              "generic arguments count once, separately from command-local declarations.",
              "A local declaration owns an overlapping spelling. Each bulk write variant",
              "requires a matching operation tag in the same array element.", "",
-             "| Scope | Declarations | Planned | Passed | Complete history | Inline | Sequence | C | Wire and C |",
-             "|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
+             "| Scope | Declarations | Planned | Passed | Complete history | Inline | Sequence | Simple C | Routed C | Wire and C |",
+             "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
     for kind in ("local", "generic"):
         row = counts[kind]
         lines.append(f"| {kind} | {row['declarations']} | {row['planned']} | {row['passed']} | {row['complete']} | "
-                     f"{row['inline']} | {row['sequence']} | {row['client']} | {row['both']} |")
+                     f"{row['inline']} | {row['sequence']} | {row['client']} | {row['routed']} | {row['both']} |")
     lines += ["", "## Successful steps per command", "",
-              "| Command | Inline | Sequence | C |", "|---|---:|---:|---:|"]
+              "| Command | Inline | Sequence | Simple C | Routed C |", "|---|---:|---:|---:|---:|"]
     for cmd in data["commands"]:
         lines.append(f"| `{cmd}` | " + " | ".join(str(commands[cmd, mode]) for mode in stable.KINDS) + " |")
     lines += ["", "## Declaration evidence", "",
@@ -156,8 +160,8 @@ def markdown(data):
               "one witness in the manifest, preferring a complete history. A dash means",
               "no qualifying step. The JSON form lists the exact history and step for",
               "each occurrence. The first excluded ancestor is shown where applicable.", "",
-              "| Command | Declaration | Symbol | Inline | Sequence | C | Notes |",
-              "|---|---|---|---:|---:|---:|---|"]
+              "| Command | Declaration | Symbol | Inline | Sequence | Simple C | Routed C | Notes |",
+              "|---|---|---|---:|---:|---:|---:|---|"]
 
     def cell(i, mode):
         sites = grouped[i, mode]

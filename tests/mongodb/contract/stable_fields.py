@@ -6,7 +6,10 @@ import json
 import release_idl
 
 
-KINDS = ("inline", "sequence", "client")
+KINDS = ("inline", "sequence", "client", "routed")
+ROUTED = {"insert": "mongoc_collection_insert_one", "find": "mongoc_collection_find_with_opts",
+          "commitTransaction": "mongoc_client_session_commit_transaction",
+          "abortTransaction": "mongoc_client_session_abort_transaction"}
 OPERATIONS = {"BulkWriteUpdateOp": "update", "BulkWriteDeleteOp": "delete", "BulkWriteInsertOp": "insert"}
 
 
@@ -70,6 +73,30 @@ def present(body, path, operation=None):
     return False
 
 
+def routed_success(step, result):
+    """A helper's success alone does not prove a successful wire transaction."""
+    from mongo80.terms import Bind, Ref
+    phases = result.get("routerEvents")
+    if (step.command not in ROUTED or step.request.get("api") != ROUTED[step.command]
+            or type(phases) is not list or len(phases) != 2):
+        return False
+    begin, end = map(document, phases)
+    if (begin.get("phase") != "started" or end.get("phase") != "succeeded"
+            or any(item.get("commandName") != step.command for item in (begin, end))):
+        return False
+    for key in ("requestId", "server"):
+        start = begin.get(key)
+        if type(start) not in (Bind, Ref) or end.get(key) != Ref(start.name, start.kind):
+            return False
+    if step.command == "insert":
+        return document(result.get("reply")).get("insertedCount") == 1
+    if step.command == "find":
+        return type(result.get("rows")) is list
+    if step.command == "commitTransaction":
+        return positive(step.command, result.get("reply"))
+    return True
+
+
 def admitted(step):
     """A successful strict command on the wire or a single required C event with a matching reply."""
     from mongo80.terms import Step
@@ -77,8 +104,6 @@ def admitted(step):
     if type(step) is Step:
         mode = "sequence" if step.sequence else "inline"
     else:
-        if request.get("api") != "mongoc_database_command_simple":
-            return
         result = document(reply)
         events = result.get("events")
         if result.get("success") is not True or type(events) is not list or len(events) != 1:
@@ -86,13 +111,20 @@ def admitted(step):
         event = document(events[0])
         if event.get("name") != step.command:
             return
+        if request.get("observeRouter") is True:
+            if not routed_success(step, result):
+                return
+            mode = "routed"
+        elif request.get("api") == "mongoc_database_command_simple":
+            mode = "client"
+        else:
+            return
         request = document(event.get("command"))
         reply = result.get("reply")
-        mode = "client"
     if (not request or next(iter(request)) != step.command
             or request.get("apiStrict") is not True or request.get("apiVersion") != "1"):
         return
-    if positive(step.command, reply):
+    if mode == "routed" or positive(step.command, reply):
         return mode, request
 
 
