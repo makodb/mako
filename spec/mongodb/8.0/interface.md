@@ -14748,6 +14748,15 @@ Check each monitored payload, merged counts, verbose indexes or summary
 omissions and the stored identifier sets. These are client batching
 thresholds within the protocol envelope. No oversized document is needed.
 
+For [case 12](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/tests/README.md#L563-L608)
+the first operation cannot fit in an empty message. The [caller](mongo80/bulk_oversize.py)
+supplies either a document field or a namespace suffix of 48,000,000
+ASCII bytes. Require a local invalid argument, zero command starts,
+no server error document, no result and no item errors. Check an
+empty control collection, insert a small valid row on the same client
+and read it back. A dedicated input type keeps these client arguments
+separate from the bounded text used in wire requests.
+
 The [split error schedules](mongo80/bulk_split_errors.py) combine the
 [driver prose cases](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/tests/README.md#L181-L234)
 with two size batches of two inserts. Seed duplicate keys at original

@@ -7,7 +7,7 @@ timestamps and non-generic binary values. No coercion through JSON.
 import secrets
 import struct
 
-from mongo80.terms import (Binary, BsonLimit, Code, DBPointer, Decimal128, FreshPassword, Long, Millis,
+from mongo80.terms import (Binary, BsonLimit, BulkOversize, Code, DBPointer, Decimal128, FreshPassword, Long, Millis,
                            MapFields, ObjectId, Regex, RepeatedText, Symbol, Timestamp, Undefined, Unsupported, Violation)
 
 
@@ -34,6 +34,9 @@ def element(value):
         return 18, struct.pack("<q", value)
     if type(value) is float:
         return 1, struct.pack("<d", value)
+    if type(value) is BulkOversize:
+        prefix, char = (b"contract.", b"c") if value.field == "namespace" else (b"", b"b")
+        return 2, i32(len(prefix) + value.size + 1) + prefix + char * value.size + b"\x00"
     if type(value) is RepeatedText:
         return 2, i32(value.size + 1) + value.char.encode() * value.size + b"\x00"
     if type(value) is str:

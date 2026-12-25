@@ -12488,6 +12488,16 @@ collection retain the single success and 99,999 write errors when
 the second command fails. Verify counts independently. All 3,272
 offline tests, 14 count and 45 bulk fault steps passed. No Mako run.
 
+**An insert too large for an empty message**
+(`3a831cd92c84c654`, 16,238 histories, 4,616 rules, 2,209 documents).
+Check two case 12 inputs independently. The driver refused a
+48,000,000-byte field and a namespace suffix of the same length
+without sending a bulk command. Empty collection, small insert
+and readback checks passed. The size suite passed 52/55 primary
+checks and 6/6 release comparisons. Retain the existing one-byte
+and two missing-result differences. All 3,275 tests, 14 count
+and 101 upsert steps passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

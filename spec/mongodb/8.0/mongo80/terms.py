@@ -84,6 +84,17 @@ class DecimalResult:
 
 
 @dataclass(frozen=True)
+class BulkOversize:
+    """Only the two pre-dispatch inputs of CRUD prose case 12."""
+    field: str
+    size: int = 48_000_000
+
+    def __post_init__(self):
+        require(type(self.field) is str and self.field in ("namespace", "document")
+                and type(self.size) is int and self.size == 48_000_000, "fixed client bulk limit case")
+
+
+@dataclass(frozen=True)
 class RepeatedText:
     """Exact large ASCII string, expanded only for BSON transport."""
     char: str
