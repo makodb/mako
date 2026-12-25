@@ -247,6 +247,12 @@ identifies paired wire and C successes for 195 command-specific
 and 13 shared stable declarations. Separate restrictions account
 for 20 declarations without a scheduled strict success.
 
+The [private driver audit](../../spec/mongodb/8.0/validation/README.md#private-driver-profiles-and-command-evidence)
+at `fabe32b8c7` covers 121,597 MongoDB steps. Each of the 54 failed
+private C programs has a separate passing release control.
+The [command index](../../spec/mongodb/8.0/validation/profiles-commands.md)
+credits required C events for 138 of 158 active command pages.
+
 The [reply conditions](../../spec/mongodb/8.0/README.md#reply-conditions)
 link optional fields and omissions to specific rules. Reconcile the
 confirmed field observations in each new audit. For a missing field

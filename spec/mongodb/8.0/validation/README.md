@@ -974,6 +974,60 @@ python3 tests/mongodb/contract/option_report.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/assertion_evidence.py --revision 7e5c03f0e6 "$file"
 ```
 
+## Private driver profiles and command evidence
+
+The [combined audit](profiles-options.json) covers
+`fabe32b8c734754e0380a6cd26b22d4b06ef7abf`, digest `24df54eede7f5b08`.
+MongoDB 8.0.38 and libmongoc 2.6.1 ran 58 selections with 12,981
+distinct histories. The MongoDB selections passed 3,107 offline tests.
+
+| Selection | Histories or programs passed | MongoDB steps passed |
+|---|---:|---:|
+| Main | 11,829 / 12,200 | 106,648 / 107,443 |
+| 26 supplemental | 1,332 / 1,336 | 14,150 / 14,154 |
+| 31 private C | 665 / 719 | — |
+
+The [private program index](profiles-private.md) checks 56 public
+programs against separate release controls. Both passed in two
+pairs. Only the release control passed in the other 54. All 22
+additional URI fixtures excluded by the published C runner passed
+their release controls. Of 4,713 private calls, 4,568 passed,
+44 failed, ten were interrupted and 91 lacked a URI handle.
+
+The [command index](profiles-commands.md) covers 158 active pages.
+All have a passing expected command error, 154 have a passing
+success and 138 have a mandatory C event on a passing call.
+The [strict successes](profiles-accepted.md) show 212 local and
+20 shared declarations in passing histories. The wire and C paths
+both cover 197 local and 16 shared declarations. See the
+[unstable fields](profiles-fields.md) and the [manual options](profiles-coverage.md)
+for negative controls. There are 455 passing manual paths and 373
+passing single-field pairs.
+
+The [comparison index](profiles-findings.md) accounts for 799 failed
+MongoDB steps and 54 failed private programs across 64 topics.
+All MongoDB steps have verdicts. Of 375 affected history selections,
+some have multiple failures. There were 424 failures after an earlier
+failure. Among 1,809 independent checks, both expectations matched in
+219 cases, only the primary in 1,038, only the second in 500 and
+neither in 52. Another 247 failed steps had no second expectation.
+The disabled chaining check passed on this run. Both prepared fsync
+deadlines were missed. All ten literal examples passed.
+
+All 4,452 rules were scheduled. Of these 4,073 passed everywhere,
+213 in part and 166 nowhere. Nine of 6,303 executable published
+assertion sites differed. Separate checks for conditional cases
+passed 290 local and 48 server controls, with 37 cases lacking
+a separate control.
+
+```sh
+file=spec/mongodb/8.0/validation/profiles-options.json
+for tool in reference_findings option_report assertion_evidence strict_report stable_report command_report private_profiles
+do
+  python3 tests/mongodb/contract/"$tool".py --revision fabe32b8c7 "$file"
+done
+```
+
 ## Stable declaration acceptance
 
 The [command report](stable-commands.md) accounts for all 161 pages.

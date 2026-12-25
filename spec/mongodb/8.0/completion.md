@@ -135,6 +135,13 @@ shows strict successes for 212 of 232 command-specific declarations
 and all 20 shared arguments. All 32 distinct restriction pairs passed.
 There were 800 failed MongoDB steps and 54 failed private programs.
 
+The [private driver audit](validation/README.md#private-driver-profiles-and-command-evidence)
+at `fabe32b8c7` covers 12,981 histories and 4,452 rules. MongoDB passed
+120,798 of 121,597 steps. The [private index](validation/profiles-private.md)
+records 54 program failures, each alongside a passing release control.
+Both wire and C paths have strict successes for 197 local declarations
+and 16 shared arguments.
+
 ## Evidence and decisions
 
 Use the pinned 8.0 manual, driver specifications and public C driver
