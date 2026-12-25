@@ -2,14 +2,16 @@ import unittest
 
 import contract
 import sources
-from mongo80 import query_stats as stats
+from mongo80 import query_grants, query_stats as stats
 from mongo80.terms import GrantedActions, Violation, check
 
 
 class QueryStatsTests(unittest.TestCase):
-    def test_only_invalid_or_unauthorized_statistics_requests(self):
+    def test_invalid_and_unauthorized_requests_accompany_all_access_decisions(self):
         plans = contract.compile_plans("query-stats")
-        requests = [step for p in plans for step in p.steps if step.command == "aggregate"]
+        decisions = [p for p in plans if p.name.startswith(query_grants.PREFIX)]
+        self.assertEqual({p.name: p for p in decisions}, {p.name: p for p in query_grants.histories()})
+        requests = [step for p in plans if p not in decisions for step in p.steps if step.command == "aggregate"]
         self.assertEqual(len(requests), 6)
         for attempt in requests:
             if "api" in attempt.request:

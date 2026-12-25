@@ -122,6 +122,16 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "client.stats_action": {
+      "kind": "interpretation",
+      "reason": "The privilege catalog grants both read modes with queryStatsReadTransformed alone. The stage page also requires queryStatsRead. Keep both response predictions on the same two calls and check the other four grant sets independently.",
+      "related": [
+        "client.stats_stage",
+        "client.stats_identity",
+        "client.stats_admitted",
+        "client.stats_forbidden"
+      ]
+    },
     "api.exchange_unstable": {
       "kind": "interpretation",
       "reason": "The response comment calls exchange unstable while the explicit request field and structure are marked stable. Apply the strict exclusion reading separately to the same internal producer result. Ordinary clients still face the external restriction.",

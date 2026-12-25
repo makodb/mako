@@ -93,6 +93,7 @@ TOPICS = (
     ("Bulk write schema on a standalone", "option.bulk_unsupported"),
     ("Fractional sample size", "sample.fraction"),
     ("Arithmetic query plan", "arithmetic.plan arithmetic.mode arithmetic.scan arithmetic.group"),
+    ("Reading statistics with only queryStatsReadTransformed", "client.stats_stage"),
     ("Rounding at the limits of int32", "places.negative places.signed_edge client.arithmetic_round"),
     ("Directed rounding and decimal infinity", "directed.infinite directed.edge client.arithmetic_directed"),
     ("Discarded Decimal128 digits in numeric text", "convert.round_decimal client.round_decimal"),

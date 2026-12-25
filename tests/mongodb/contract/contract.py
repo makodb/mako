@@ -29,7 +29,7 @@ from mongo80 import fulltext_cases
 from mongo80 import map_reduce
 from mongo80 import fail_points, scripting_cases, server_discovery, server_faults, server_routers
 from mongo80 import stream_split
-from mongo80 import query_stats
+from mongo80 import query_stats, query_grants
 from mongo80 import operator_clients, operator_trials
 from mongo80 import maintenance
 from mongo80 import index_quorum
@@ -1180,6 +1180,10 @@ def validate(plans, rules, layer="wire"):
             from mongo80.terms import same_pattern
             if not same_pattern(plan, qualified_roles.Scenario(layer == "client").finish()):
                 raise ValueError(f"invalid qualified role schedule in {plan.name}")
+        if plan.name.startswith(query_grants.PREFIX) or any(query_grants.IDENTITY in s.rules for s in plan.steps):
+            from mongo80.terms import same_pattern
+            if layer != "client" or not any(same_pattern(plan, p) for p in query_grants.histories()):
+                raise ValueError("unregistered statistics privilege program")
         cursor_catalog = any("client.cursor_role_catalog" in s.rules for s in plan.steps)
         if cursor_catalog:
             from mongo80.terms import same_pattern
@@ -3340,6 +3344,8 @@ def _suites():
     clients.extend(script_clients)
     stats_access = query_stats.access()
     clients.append(stats_access)
+    stats_privileges = query_grants.histories()
+    clients.extend(stats_privileges)
     maintenance_clients = [*stable_client.ordinary(maintenance.clients()), maintenance.retrying(), maintenance.permissions()]
     clients.extend(maintenance_clients)
     quorum_clients = list(stable_client.ordinary([index_quorum.client()]))
@@ -3472,7 +3478,7 @@ def _suites():
             "text-search": text_wire + text_clients + [text_restart],
             "map-reduce": mapreduce_wire + mapreduce_clients + [mapreduce_restart],
             "scripting": script_wire + script_clients,
-            "query-stats": [*stats_wire, stats_access],
+            "query-stats": [*stats_wire, stats_access, *stats_privileges],
             "driver-operators": operator_driver,
             "maintenance": maintenance_wire + maintenance_clients + [maintenance_restart],
             "index-quorum": [create_quorum] + quorum_wire + quorum_clients,

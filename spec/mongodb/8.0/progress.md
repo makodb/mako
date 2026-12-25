@@ -11806,6 +11806,21 @@ steps in ten histories. All six logging modes passed. The twelve
 independent checks of the manual timestamp example still disagreed,
 giving the selection a public difference. No Mako validation.
 
+**Query statistics with one or both privileges**
+(`4dfad905792a37ad`, 13,014 histories, 4,468 rules, 2,189 documents).
+Run each combination of five grant sets and two identifier treatments
+on a separate authenticated server. Verify the principal and grants,
+then use a false final match to exclude sampled rows. Check the stage
+page and privilege catalog independently on the two calls with only
+the transformed read action. Keep all six earlier histories.
+
+All 3,124 offline tests passed. MongoDB 8.0.38 matched 94/96 steps
+and 14/16 histories. The ordinary request with only queryStatsRead
+failed its admission check. With only queryStatsReadTransformed the
+ordinary request matched the denial and the transformed request
+matched the separate admission check. Neither source predicts this
+whole matrix. No account payloads were retained. No Mako validation.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

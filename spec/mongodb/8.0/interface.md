@@ -13801,11 +13801,29 @@ request. The account with `clusterMonitor` must report both cluster
 actions. Check the role catalog and the authenticated connection
 independently.
 
-The [privilege reference](https://www.mongodb.com/docs/v8.0/reference/privilege-actions/)
-describes the transformed action as sufficient for both forms. The
-stage page says a transformation needs both actions. Keep the case
-with only the transformed action open. This profile makes no claims
-about successful result documents, their availability or their format.
+Use `--suite query-stats` for the [ten access decisions](mongo80/query_grants.py).
+Each has its own private authenticated deployment. Create one role
+with the selected actions or use the indicated built-in role. Verify
+the identity and grants on the connection making the request. Include
+a constant false match after the stage to suppress all sampled rows.
+On admission require a successful C call and a closed empty admin
+cursor. On denial require a failed call, code 13 and no cursor.
+
+| Grant | Plain identifiers | Transformed identifiers |
+|---|---|---|
+| No role | Deny | Deny |
+| `queryStatsRead` | Admit | Deny |
+| `queryStatsReadTransformed` | Disputed | Disputed |
+| Both actions | Admit | Admit |
+| `clusterMonitor` | Admit | Admit |
+
+The [stage requirements](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/queryStats/)
+require the ordinary action for both forms. The [privilege catalog](https://www.mongodb.com/docs/v8.0/reference/privilege-actions/)
+allows both forms with the transformed action alone. For that row,
+test denial as the primary prediction and admission independently
+against each complete call. A disagreement has no effect on the other
+eight checks. The [release monitor example](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/auth/lib/commands_lib.js#L6997-L7009)
+supplies both positive inputs for the built-in role.
 
 ### Sampled query statistics and logs
 
