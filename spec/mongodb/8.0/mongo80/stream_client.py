@@ -49,11 +49,11 @@ class WatchClient(Client):
                         absent=("message", "reply"))
 
     def watch(self, extra=None, *, lookup=False, invalid=False, batch_size=1, scope="collection",
-              images=Images()):
+              images=Images(), namespace_binding="watchNamespace"):
         require(not self.opened, "one live stream")
         require(scope in ("collection", "database", "client"), "public watch scope")
         self.db = "admin" if scope == "client" else "contract"
-        self.ns = self.db + "." + self.collection if scope == "collection" else Ref("watchNamespace")
+        self.ns = self.db + "." + self.collection if scope == "collection" else Ref(namespace_binding)
         self.source = self.collection if scope == "collection" else CollectionOf(self.ns, self.db)
         require(type(batch_size) is int and batch_size in (0, 1, 3, 5), "registered initial batch size")
         self.batch_size = batch_size
@@ -138,7 +138,7 @@ class WatchClient(Client):
         self.status()
         self.check_token()
 
-    def finish(self):
+    def close(self):
         require(self.opened, "watch before closing")
         if self.token:
             cmd = {"killCursors": self.source, "cursors": [self.cursor], "lsid": {"id": self.lsid}}
@@ -146,6 +146,9 @@ class WatchClient(Client):
         else:
             self.stream("change_stream_destroy", "client.stream_error")
         self.opened = False
+
+    def finish(self):
+        self.close()
         self.find({}, sort={"_id": 1})
         return replace(super().finish(), profile="replica")
 

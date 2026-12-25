@@ -229,7 +229,7 @@ from mongo80 import stream_expired, stream_members, stream_routed
 from mongo80 import stream_initial, stream_positions, watch_catalog, watch_changes, watch_resume
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import session_atomic, session_catalog, session_commands, session_methods, session_namespaces
-from mongo80 import session_gridfs
+from mongo80 import session_gridfs, session_watch
 from mongo80 import session_buffer, session_fork, session_gossip, session_heartbeat, session_preference, session_reuse
 from mongo80 import concerns, replica, retry, retry_client, session_access, session_client, sessions
 from mongo80 import session_store
@@ -2093,7 +2093,7 @@ def validate(plans, rules, layer="wire"):
                 logins = local_logins[step.router if cache_session else 0]
                 if session_method:
                     if type(slot) is not int or slot != 1 or not {
-                            session_methods.FOREIGN, session_gridfs.HANDLES}.intersection(step.rules):
+                            session_methods.FOREIGN, session_gridfs.HANDLES, session_watch.INVALID}.intersection(step.rules):
                         raise ValueError("invalid second session client")
                 elif qe:
                     if type(slot) is not int or slot != 1:
@@ -3493,6 +3493,8 @@ def _suites():
     clients.extend(atomic_sessions)
     gridfs_sessions = list(session_gridfs.histories())
     clients.extend(gridfs_sessions)
+    watch_sessions = list(session_watch.histories())
+    clients.extend(watch_sessions)
     direct_clients = client_lifetime.histories()
     clients.extend(direct_clients)
     error_clients = client_errors.histories()
@@ -4041,6 +4043,7 @@ def _suites():
             session_namespaces.SUITE: namespace_sessions,
             session_atomic.SUITE: atomic_sessions,
             session_gridfs.SUITE: gridfs_sessions,
+            session_watch.SUITE: watch_sessions,
             client_lifetime.SUITE: direct_clients,
             client_errors.SUITE: error_clients,
             "transactions": txn + txn_clients + commit_examples + txn_write_examples + txn_fault_cases,

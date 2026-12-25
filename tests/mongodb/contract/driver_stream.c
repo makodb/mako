@@ -74,6 +74,7 @@ bool invoke_stream(mongoc_client_t *client, mongoc_change_stream_t **stream,
         bool failed = mongoc_change_stream_error_document(*stream, &error, &reply);
         BSON_APPEND_BOOL(output, "hasError", failed);
         if (failed) {
+            if (bson_has_field(req, "sessionWatch")) command_issue(output, &error);
             BSON_APPEND_UTF8(output, "message", error.message);
             BSON_APPEND_INT32(output, "code", (int32_t)error.code);
             BSON_APPEND_UTF8(output, "domain", error.domain == MONGOC_ERROR_SERVER ? "server" : "other");

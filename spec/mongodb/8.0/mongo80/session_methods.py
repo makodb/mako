@@ -57,13 +57,14 @@ def begin(c):
              value={"sessionId": Bind(OPTION.name, OPTION.kind)})
 
 
-def mark(step, explicit, owner, rule=PAIR):
+def mark(step, explicit, owner, rule=PAIR, *, bind_implicit=None):
     event, = step.expect.fields["events"]
     body = event["command"]
     fields = dict(body.fields)
     if not explicit:
         # The original explicit session stays checked out on the same client.
-        fields["lsid"] = {"id": DifferentFrom(Ref(owner.name, Kind.UUID4))}
+        other = DifferentFrom(Ref(owner.name, Kind.UUID4))
+        fields["lsid"] = {"id": Bind(bind_implicit, other) if bind_implicit else other}
     command = Contains(fields, (*body.absent, "sessionId"))
     value = {**step.expect.fields, "events": [{**event, "command": command}]}
     return replace(step, rules=(*step.rules, rule), expect=replace(step.expect, fields=value))
@@ -106,8 +107,8 @@ def registered(plan):
 
 
 def families():
-    from . import session_atomic, session_catalog, session_commands, session_gridfs, session_namespaces
-    return session_atomic, session_catalog, session_commands, session_gridfs, session_namespaces
+    from . import session_atomic, session_catalog, session_commands, session_gridfs, session_namespaces, session_watch
+    return session_atomic, session_catalog, session_commands, session_gridfs, session_namespaces, session_watch
 
 
 def prefixes():
@@ -115,11 +116,12 @@ def prefixes():
 
 
 def selected(plan):
-    from . import session_gridfs, session_namespaces
+    from . import session_gridfs, session_namespaces, session_watch
     tags = {PAIR, FOREIGN, RELEASED, session_namespaces.FIXTURE, session_gridfs.HANDLES,
-            *(m.PAIR for m in families())}
+            session_watch.INVALID, *(m.PAIR for m in families())}
+    options = {"methodCommand", "sessionDatabase", "sessionLookup", "sessionWatch"}
     return plan.name.startswith(prefixes()) or any(
-        tags.intersection(s.rules) or {"methodCommand", "sessionDatabase", "sessionLookup"}.intersection(s.request)
+        tags.intersection(s.rules) or options.intersection(s.request)
         for s in plan.steps)
 
 

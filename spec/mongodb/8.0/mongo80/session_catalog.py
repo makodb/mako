@@ -37,7 +37,7 @@ class Catalog(SessionClient, CatalogClient):
         return item
 
 
-def argument(c, call, explicit, *, rule=PAIR):
+def argument(c, call, explicit, *, rule=PAIR, bind_implicit=None):
     request = call.request
     if explicit:
         opts = {**request.get("opts", {}), "sessionId": session_methods.OPTION}
@@ -46,7 +46,8 @@ def argument(c, call, explicit, *, rule=PAIR):
     cmd = event["command"]
     body = Contains({**cmd.fields, "lsid": {"id": Ref(c.active.name, Kind.UUID4)}}, (*cmd.absent, "txnNumber"))
     expect = replace(call.expect, fields={**call.expect.fields, "events": [{**event, "command": body}]})
-    marked = session_methods.mark(replace(call, request=request, expect=expect), explicit, c.active)
+    marked = session_methods.mark(replace(call, request=request, expect=expect), explicit, c.active,
+                                  bind_implicit=bind_implicit)
     return replace(marked, rules=call.rules if rule in call.rules else (*call.rules, rule))
 
 

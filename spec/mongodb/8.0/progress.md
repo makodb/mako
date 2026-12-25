@@ -13003,6 +13003,15 @@ command. All 3,376 offline tests and 34 new checks passed, along
 with 537 file, 357 retry, 112 collection and 175 generic command
 steps. No Mako run.
 
+**Session lifetimes on all three watch scopes**
+(`bf70bfd9d13c9c14`, 16,605 histories, 4,768 rules, 2,324 documents).
+Carry the same explicit or implicit session from the opening
+aggregate through getMore and killCursors. Read creation errors
+from the returned handle before and after trying to advance it.
+All 3,378 offline tests and 97 new checks passed, along with
+1,974 stream, 695 watch, 34 GridFS and 86 catalog steps.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
