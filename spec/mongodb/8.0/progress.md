@@ -12392,6 +12392,16 @@ source reading matched exactly these four steps. Date input and
 calendar input passed 61/67 and 68/90 steps. All 3,248 offline
 tests passed and all live steps were checked. No Mako run.
 
+**Multi updates with upsert**
+(`39fff2252f38ae02`, 16,207 histories, 4,594 rules, 2,208 documents).
+Check inserting, changing and no-op multi updates in two collections.
+Retain per-item counts and global totals across cursor pages, summary
+output and the C updateMany API. Use disjoint keys when unordered and
+read each namespace between rounds. The CLI initially lacked the new
+suite name. With it registered all 3,251 offline tests passed. MongoDB
+passed all 101 new steps, all 35 bulk option steps and all 93 wire bulk
+steps. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

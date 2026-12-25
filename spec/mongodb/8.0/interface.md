@@ -14667,7 +14667,8 @@ D[j]. Accumulate six int32 counters for errors, inserts, matches, changes,
 upserts and deletions. A newly inserted upsert increments only the upsert
 counter. A matched no-op increments only the match counter. In ordered
 execution, keep the successful prefix and stop on the first failure.
-Unordered histories use independent inserts with distinct target keys.
+Unordered histories use independent targets. For point upserts, require
+distinct pairs of namespace and integer identifier.
 
 The cursor retains original operation indexes. Filtering to errors leaves
 the counters and committed state unchanged. Check paginated ordered
@@ -14688,8 +14689,19 @@ describes matches. The [C parser](https://github.com/mongodb/mongo-c-driver/blob
 passes `n` to the per-item `matchedCount`. The published
 [8.0 upsert test](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/crud/unified/client-bulkWrite-update-options.json#L766-L830)
 requires one for each individual upsert and zero aggregate matches.
-Adopt that precise interpretation for single updates. Size-based splitting,
-multi-upsert counts and encryption remain open.
+Adopt that interpretation for single updates. For
+[multi updates with upsert](mongo80/bulk_upserts.py), combine the
+[updateMany option](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/bulk-write.md#L96-L143)
+with the [inserting upsert example](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/write/bulk/bulk_write_update_cursor.js#L117-L134).
+Let M be the matching set before an operation and C the subset changed.
+For nonempty M the item contributes (|M|, |C|, 0) to the batch match,
+change and upsert totals. The item reports |M| and |C| and omits
+`upserted`. For empty M insert a single row using an equality key.
+Contribute (0, 0, 1) and report one affected row, zero changes and its
+key. Reuse a key across namespaces and check mixed hits and misses,
+then repeats, ordered continuations and suppressed successes. Read
+both collections after each batch. Size splitting, generated upsert
+identifiers and live encrypted client bulks remain separate questions.
 
 The [C bulk transition](mongo80/bulk_client.py) compiles a list of public
 models to operations with a first-use namespace table. Its defaults are

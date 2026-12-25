@@ -322,7 +322,10 @@ def update(data, request, rules, reject=None, default=None):
             apply = modifications(op["u"], rules, op["q"], op.get("arrayFilters"), mode)
         if multi:
             rules.add("update.multi")
-        if upsert:
+        if upsert and multi and selected and op["q"] == {}:
+            # Every row matches. No need to predict a generated identifier.
+            rules.add("update.upsert")
+        elif upsert:
             if filtered.active(op["u"]):
                 filtered.equality(op["q"])
                 require(op["q"]["_id"] not in data or selected, "conflicting array upsert key")

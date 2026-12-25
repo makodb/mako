@@ -79,6 +79,8 @@ def execute(state, args, default_concern=None, catalogs=None):
     event = {"name": "bulkWrite", "database": "admin", "command": Contains(command, omitted)}
     expected = {"events": [event], "success": not counts["nErrors"]}
     rules = ["client.monitor", "client.bulk_models", "client.bulk_options", "client.bulk_counts"]
+    if any(op.get("upsert") and op.get("multi") for op in ops):
+        rules.append("client.bulk_multi_upsert")
     if any(set(op).intersection(("arrayFilters", "collation", "sort", "hint")) for op in ops):
         rules.append("client.bulk_per_item")
     if opts:

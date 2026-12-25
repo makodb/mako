@@ -77,7 +77,8 @@ def item(data, op, index, counts, rules, scope, reject):
                ["multi", "upsert", "upsertSupplied", "sort", "arrayFilters", "hint", "constants", "collation"])
         change = {"q": op["filter"], "u": op["updateMods"], "multi": op.get("multi", False),
                   "upsert": op.get("upsert", False)}
-        require(not (change["upsert"] and change["multi"]), "only single upserts")
+        if change["upsert"] and change["multi"]:
+            rules.add("bulk.multi_upsert")
         for key in ("collation", "sort", "arrayFilters", "constants", "upsertSupplied"):
             if key in op:
                 change["c" if key == "constants" else key] = op[key]
@@ -106,7 +107,8 @@ def item(data, op, index, counts, rules, scope, reject):
         result["nModified"] = modified
         absent.remove("nModified")
         if reply.get("upserted"):
-            rules.add("bulk.upsert")
+            if not change["multi"]:
+                rules.add("bulk.upsert")
             counts["nUpserted"] += 1
             result["upserted"] = {"_id": reply["upserted"][0].fields["_id"]}
             absent.remove("upserted")
@@ -149,9 +151,11 @@ def transition(states, namespace_count, operations, ordered, rules, opts=None, c
         used.add(ns)
         if ordered is False:
             if kind == "update":
-                require(next(iter(operations[0])) == "update" and op.get("upsertSupplied") is True
-                        and "filter" in op and op.get("multi", False) is False,
-                        "independent supplied updates only")
+                supplied = op.get("upsertSupplied") is True and op.get("multi", False) is False
+                modifier = (op.get("upsert") is True and type(op.get("updateMods")) is dict
+                            and set(op["updateMods"]) in ({"$set"}, {"$inc"}))
+                require(next(iter(operations[0])) == "update" and "filter" in op
+                        and (supplied or modifier), "independent point upserts only")
                 key = (ns, writes.independent_key(op["filter"]))
                 require(key not in independent, "unordered upsert conflict")
             elif kind == "delete":
