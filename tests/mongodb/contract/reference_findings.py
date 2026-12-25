@@ -214,6 +214,7 @@ TOPICS = (
     ("Trace context when logging", "client.trace_retry client.trace_insert client.trace_selection "
      "client.trace_checkout client.trace_transaction client.trace_monitor"),
     ("Proxy client configuration and hello", "client.socks_hello client.socks_refused client.socks_methods"),
+    ("Generic cursor command read preference", "client.command_cursor_nearest client.command_cursor_nearest_string"),
     ("Tailable cursor timing options", "client.timeout_tail_options"),
     ("Change stream deadlines", "client.timeout_stream_block client.timeout_stream_await client.timeout_stream_resume"),
     ("GridFS lifetime across idle time", "client.timeout_grid_lifetime"),

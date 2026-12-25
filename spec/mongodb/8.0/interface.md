@@ -6267,6 +6267,56 @@ directory and runs the observer against loopback endpoints. Archive
 installation scripts never run. The first online run of a Node.js
 selection populates the cache for subsequent offline use.
 
+### Generic commands and cursors
+
+The [model](mongo80/generic_commands.py) separates the supplied BSON
+document from the arguments that the driver owns. The
+[interface](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/run-command/run-command.md)
+leaves collisions with driver-managed fields undefined. Treat the
+command as opaque. Do not infer retryability from its name. A database
+default cannot supply a missing command concern. A caller-supplied
+concern in the document must survive. The first transaction command
+gets its nondefault read concern from the transaction. No check relies
+on inspecting the driver's internal parsing decisions.
+
+Run `run mongodb --suite generic-commands` for the [21 indexed
+cases](inventory/generic_commands.jsonl) and nine additional controls.
+The extractor checks the topology, fixture, operation arguments and
+expected event structure against both source files. The
+[C adapter](../../../tests/mongodb/contract/driver_command.c) passes
+writable BSON through `mongoc_database_command_with_opts`, compares
+input bytes after return and records the monitored command separately
+from each reply. Both retry options are on. One test closes the socket
+on the first ping and counts fail point entries. Inserts have a separate
+readback. The transaction callback uses a fresh session, with and
+without snapshot read concern.
+
+The [cursor observer](../../../tests/mongodb/contract/command_observer.cjs)
+uses the pinned Node.js driver for the optional
+[`runCursorCommand` API](https://github.com/mongodb/node-mongodb-native/blob/v7.1.0/src/cursor/run_command_cursor.ts).
+libmongoc's low-level constructor takes a reply and explicit server
+information. A successful C construction alone cannot establish
+selection, session ownership or connection pinning by this helper.
+The observer matches each continuation and kill against the previous
+reply ID. It checks the server, logical session, returned rows and
+when the implicit session ends. A private load balancer checks that
+one connection serves each live cursor and is returned on close or
+exhaustion. With unread buffered data, the Node driver can report
+[`closed` as false](https://github.com/mongodb/node-mongodb-native/blob/v7.1.0/src/cursor/abstract_cursor.ts#L413-L426)
+even after releasing the server cursor. Observe the kill and pool
+events in this case.
+
+The published continuation time limit case explicitly ignores the
+outcome and later events. Only the first two command starts are
+required there. Other cases check full command sequences. A separate
+pair compares the same nearest preference supplied as an object or
+[a string](https://github.com/mongodb/node-mongodb-native/blob/v7.1.0/src/read_preference.ts#L7).
+Both require the same preference on the replica set command. Deadline
+checks constrain the presence and upper bound of server time limits.
+The behavior of a caller-supplied `maxTimeMS` together with
+`timeoutMS` depends on the driver and carries no cross-driver
+prediction here.
+
 ### SOCKS5 client examples
 
 Run `--suite socks-client` on the MongoDB reference target. The

@@ -736,6 +736,13 @@ Reports go under
 
 ### Driver helpers
 
+The [generic command checks](interface.md#generic-commands-and-cursors)
+use libmongoc and the pinned Node driver for the optional cursor API.
+Run `run mongodb --suite generic-commands` to isolate these histories.
+The [index](inventory/generic_commands.jsonl) links each upstream test
+to one history. Additional cases cover transaction and command concerns,
+changing cursor options, read preference forms and operation deadlines.
+
 Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite driver-helpers`.
 Choose `durable` or `mongodb` for an independent run. This suite
 uses the same verified Python archives as [pool events](#pool-events).

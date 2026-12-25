@@ -384,7 +384,7 @@ def plain_validation(port, req):
             "connected": connected, "ping": ping, "events": listener.events}
 
 
-def observe(port, plan, rust=None, legacy=None, node=None, java=None, *, trust=None):
+def observe(port, plan, rust=None, legacy=None, node=None, java=None, *, trust=None, adapter=None):
     import contract
     from mongo80 import vector_helpers
     from mongo80 import handshake_helpers, metadata_updates, plain_validation as plain
@@ -406,6 +406,9 @@ def observe(port, plan, rust=None, legacy=None, node=None, java=None, *, trust=N
     if plan.suite == contract.socks_prose.SUITE:
         import socks_target
         return socks_target.observe(port, plan.steps[0].request, java, trust)
+    if plan.suite == contract.generic_commands.SUITE:
+        import generic_target
+        return generic_target.observe(ports, plan, adapter, node)
     if plan.suite in (handshake_helpers.SUITE, metadata_updates.SUITE, contract.timeout_prose.SELECTION):
         import handshake_target
         return handshake_target.observe(port, plan)

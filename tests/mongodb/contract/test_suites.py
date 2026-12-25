@@ -132,6 +132,7 @@ class SuiteTests(unittest.TestCase):
                             "timeout-key-vault": helpers,
                             "oidc-human": helpers,
                             "trace-client": helpers,
+                            "generic-commands": helpers,
                             "socks-client": helpers,
                             "timeout-selection": helpers,
                             "timeout-handshakes": separate[monitor.SUITE],

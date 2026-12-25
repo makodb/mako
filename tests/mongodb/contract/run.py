@@ -85,7 +85,7 @@ def selected(suite, case):
                                contract.heartbeat_prose.SUITE, contract.timeout_transactions.SUITE,
                                contract.timeout_gridfs.SUITE, contract.timeout_streams.SUITE,
                                contract.timeout_tailable.SUITE, contract.timeout_vault.SUITE,
-                               contract.trace_prose.SUITE)
+                               contract.trace_prose.SUITE, contract.generic_commands.SUITE)
                      or any(type(p) is server_faults.Native for p in plans))
                 and not any(p.name == model.INIT for p in plans)):
             plans = [model.bootstrap(), *plans]
@@ -775,8 +775,10 @@ def execute(target, plans, deployment, report, adapter):
                 index = 1
                 port = deployment.router_ports if plan.profile == server_routers.PROFILE else deployment.port
                 tools = adapter if isinstance(adapter, Adapters) else Adapters(adapter)
+                if plan.profile == replica.BALANCED:
+                    port = deployment.balanced["multiple"]
                 actual = helper_target.observe(port, plan, tools.rust, tools.legacy, tools.node, tools.java,
-                                               trust=deployment.trust if secure else None)
+                                               trust=deployment.trust if secure else None, adapter=tools.driver)
                 if plan.suite == contract.timeout_vault.SUITE:
                     report["vaultDeadlines"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.timeout_tailable.SUITE:
@@ -1434,6 +1436,7 @@ def deployment_groups(plans):
             if not secure:
                 allowed.update({p.name: p for p in (*balanced.wire_cases()[1:], balanced.client())})
                 allowed.update({p.name: p for p in balanced_logs.histories()})
+                allowed.update({p.name: p for p in contract.generic_commands.histories() if p.profile == profile})
             if any(p.name not in allowed or not same_pattern(p, allowed[p.name]) for p in cases):
                 raise ValueError("unregistered load balanced program")
             if not cases:

@@ -13537,6 +13537,17 @@ now use the existing bounded worker pool. All 3,571 offline tests and
 186/186 proxy steps passed, with the live selection taking 19.835s
 versus 136.337s on the preceding harness. No Mako run.
 
+**Generic database commands and live cursor continuation**
+(`17f0a878f0f68d13`, 19,608 histories, 4,994 rules, 2,396 documents).
+Both manifest generations agreed and all 3,578 offline tests passed.
+The [21 published cases](inventory/generic_commands.jsonl) and eight
+of nine additional controls passed on MongoDB 8.0.38. The isolated
+selection passed 457 of 458 steps including deployment setup. On a
+single-member replica set, Node driver 7.1.0 attached nearest from a
+ReadPreference instance and omitted the field for its string spelling.
+Both predictions are retained. The report replay found no unconfirmed,
+blocked or unexamined steps. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

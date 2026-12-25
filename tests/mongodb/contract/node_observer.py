@@ -65,7 +65,7 @@ def execute(binary, ports, req):
     if binary is None or type(ports) is not tuple or len(ports) not in (1, 2) or any(
             type(p) is not int or not 0 < p < 65536 for p in ports):
         raise ValueError("missing private Node observer or endpoint")
-    script = sources.HOME / "timeout_observer.cjs"
+    script = sources.HOME / ("command_observer.cjs" if req.get("genericCommand") else "timeout_observer.cjs")
     options = {"port": ports[0], "direct": len(ports) == 1, "request": req}
     root = Path(binary).parent.parent
     with script.open("rb") as program:
@@ -73,5 +73,5 @@ def execute(binary, ports, req):
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 env={"HOME": str(root)}, cwd=root, timeout=30)
     if result.returncode:
-        raise ValueError("private Node deadline observer failed: " + result.stderr.decode(errors="replace")[:160])
+        raise ValueError(f"private Node observer {script.name} failed: " + result.stderr.decode(errors="replace")[:160])
     return json.loads(result.stdout)

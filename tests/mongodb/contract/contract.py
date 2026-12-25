@@ -237,6 +237,7 @@ from mongo80 import timeout_tailable
 from mongo80 import timeout_vault
 from mongo80 import oidc_human
 from mongo80 import trace_prose
+from mongo80 import generic_commands
 from mongo80 import socks_prose
 from mongo80 import timeout_auth
 from mongo80 import handshake_mechanisms
@@ -3989,6 +3990,7 @@ def _suites():
             timeout_vault.SUITE: [p for p in helpers if p.suite == timeout_vault.SUITE],
             oidc_human.SUITE: [p for p in helpers if p.suite == oidc_human.SUITE],
             trace_prose.SUITE: [p for p in helpers if p.suite == trace_prose.SUITE],
+            generic_commands.SUITE: [p for p in helpers if p.suite == generic_commands.SUITE],
             socks_prose.SUITE: [p for p in helpers if p.suite == socks_prose.SUITE],
             timeout_prose.SELECTION: [p for p in helpers if p.suite == timeout_prose.SELECTION],
             **transaction_suites,

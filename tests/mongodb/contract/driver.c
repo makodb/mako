@@ -1468,6 +1468,10 @@ int main(int argc, char **argv) {
                 !bson_has_field(req, "vault") || bson_has_field(req, "queryable")))) return 2;
             invoke_vault(actor->client, actors[1].client, &monitor, req, &result);
 #endif
+        } else if (bson_has_field(req, "genericProbe")) {
+            if (pooled || actor != actors || actor->session ||
+                strcmp(text(req, "api"), "mongoc_database_command_with_opts")) return 2;
+            invoke_generic(actor->client, req, &result);
         } else if (bson_has_field(req, "inspectNamespace")) {
             inspect_namespace(actor->client, req, &result);
         } else if (bson_has_field(req, "bulkHandle")) {

@@ -32,6 +32,7 @@ void BSON_CALL capture_entry(const mongoc_structured_log_entry_t *entry, void *d
 
 typedef struct pool_observer pool_observer_t;
 mongoc_server_api_t *read_api_options(const bson_t *req);
+void invoke_generic(mongoc_client_t *client, const bson_t *req, bson_t *out);
 pool_observer_t *pool_begin(bool x509);
 mongoc_uri_t *account_uri(const char *base, const bson_t *req);
 void private_certificate(mongoc_client_t *client, mongoc_client_pool_t *pool);

@@ -97,6 +97,7 @@ def compile_adapter(directory, offline, *, encryption=False, trace=False, dns=Fa
         HOME / "driver_uri_options.c", HOME / "driver_socket.c",
         HOME / "driver_description.c", HOME / "driver_settings.c", HOME / "driver_policy.c",
         HOME / "driver_owner.c", HOME / "driver_modify.c", HOME / "driver_txn_opts.c", HOME / "driver_callback.c",
+        HOME / "driver_command.c",
     ]
     if encryption:
         cflags.append("-DMONGODB_ENCRYPTION_ADAPTER")
@@ -762,6 +763,15 @@ def command_timeout(plan):
 
 def connection_string(port, plan, trust):
     import contract
+    if any("genericProbe" in s.request for s in plan.steps):
+        from mongo80 import generic_commands
+        from mongo80.terms import same_pattern
+        if (type(port) is not int or not 0 < port < 65536 or trust is not None or
+                not any(same_pattern(plan, p) for p in generic_commands.commands())):
+            raise ValueError("generic command requires a reviewed private program")
+        topology = f"replicaSet={replica.SET_NAME}" if plan.profile == server_faults.PROFILE else "directConnection=true"
+        return (f"mongodb://127.0.0.1:{port}/?{topology}&retryWrites=true&retryReads=true"
+                "&serverSelectionTimeoutMS=5000&socketTimeoutMS=10000")
     if plan.name.startswith(session_fork.PREFIX) or any(
             {"forkIdentity", "forkSession"}.intersection(s.request) for s in plan.steps):
         if type(port) is not int or not 0 < port < 65536 or trust is not None or not session_fork.registered(plan):

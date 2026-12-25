@@ -117,6 +117,7 @@ def command_line():
                                           "timeout-key-vault",
                                           "oidc-human",
                                           "trace-client",
+                                          "generic-commands",
                                           "socks-client",
                                           "timeout-selection",
                                           "timeout-handshakes",
