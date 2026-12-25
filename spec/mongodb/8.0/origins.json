@@ -21,6 +21,116 @@
   "ietf": {
     "url": "https://www.ietf.org/archive/id/draft-fge-json-schema-validation-00.txt"
   },
+  "javaObserver": [
+    {
+      "name": "temurin-jre",
+      "version": "21.0.13.1+2",
+      "url": "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jre_x64_linux_hotspot_21.0.13.1_2.tar.gz",
+      "sha256": "18f44fab9065217f3ba61d0eef8a7b5f3c3713aa7293001b0d4ac10ede3850f0"
+    },
+    {
+      "name": "ecj",
+      "version": "3.47.0",
+      "url": "https://repo.maven.apache.org/maven2/org/eclipse/jdt/ecj/3.47.0/ecj-3.47.0.jar",
+      "sha256": "3f3b20eb897228435ed74d7f15de7a2ca637af3156a46e1000a61230bde70562"
+    },
+    {
+      "name": "bson",
+      "version": "5.17.0",
+      "url": "https://repo.maven.apache.org/maven2/org/mongodb/bson/5.17.0/bson-5.17.0.jar",
+      "sha256": "9f62e82e455f836ab077758a08a9f2d96cbce0eaf9a96cb809426bea2491b993"
+    },
+    {
+      "name": "mongodb-driver-core",
+      "version": "5.17.0",
+      "url": "https://repo.maven.apache.org/maven2/org/mongodb/mongodb-driver-core/5.17.0/mongodb-driver-core-5.17.0.jar",
+      "sha256": "107e3e5a4d13571f47b1659a6eab6e01285184fb6f1beba1552231fdc63d487d"
+    },
+    {
+      "name": "mongodb-driver-sync",
+      "version": "5.17.0",
+      "url": "https://repo.maven.apache.org/maven2/org/mongodb/mongodb-driver-sync/5.17.0/mongodb-driver-sync-5.17.0.jar",
+      "sha256": "52b22b8c92558254185d953be28fce9052c3c170aa8b48944a4f937198420091"
+    },
+    {
+      "name": "micrometer-commons",
+      "version": "1.17.1",
+      "url": "https://repo.maven.apache.org/maven2/io/micrometer/micrometer-commons/1.17.1/micrometer-commons-1.17.1.jar",
+      "sha256": "f2cee6ef046e72eec8128474c7f58c6217173b45ae373c30de0289f2a56ab0fd"
+    },
+    {
+      "name": "micrometer-observation",
+      "version": "1.17.1",
+      "url": "https://repo.maven.apache.org/maven2/io/micrometer/micrometer-observation/1.17.1/micrometer-observation-1.17.1.jar",
+      "sha256": "eb34f0cd84a879393ae5c21160fc06385ccdc74f36a4d1e31b199f59acfdaf71"
+    },
+    {
+      "name": "micrometer-tracing",
+      "version": "1.7.1",
+      "url": "https://repo.maven.apache.org/maven2/io/micrometer/micrometer-tracing/1.7.1/micrometer-tracing-1.7.1.jar",
+      "sha256": "435e97807c1e14ae66e6265a0f713b1525e51b8f3531e63b09d9697494010d89"
+    },
+    {
+      "name": "micrometer-tracing-bridge-otel",
+      "version": "1.7.1",
+      "url": "https://repo.maven.apache.org/maven2/io/micrometer/micrometer-tracing-bridge-otel/1.7.1/micrometer-tracing-bridge-otel-1.7.1.jar",
+      "sha256": "3c9de2464049c10ed2f2575de51c15dab79cbe4487ec13e65687e57db9c233b6"
+    },
+    {
+      "name": "context-propagation",
+      "version": "1.2.1",
+      "url": "https://repo.maven.apache.org/maven2/io/micrometer/context-propagation/1.2.1/context-propagation-1.2.1.jar",
+      "sha256": "5b69e2100640879ccf4b20673ced86de560b8e217b55542f85a53d3563b72aaa"
+    },
+    {
+      "name": "slf4j-api",
+      "version": "1.7.36",
+      "url": "https://repo.maven.apache.org/maven2/org/slf4j/slf4j-api/1.7.36/slf4j-api-1.7.36.jar",
+      "sha256": "d3ef575e3e4979678dc01bf1dcce51021493b4d11fb7f1be8ad982877c16a1c0"
+    },
+    {
+      "name": "slf4j-jdk14",
+      "version": "1.7.36",
+      "url": "https://repo.maven.apache.org/maven2/org/slf4j/slf4j-jdk14/1.7.36/slf4j-jdk14-1.7.36.jar",
+      "sha256": "5bf64690af4e59876b8902bb0db3dd39c686a40abfed97d3837eeeec7a2922ac"
+    },
+    {
+      "name": "opentelemetry-api",
+      "version": "1.62.0",
+      "url": "https://repo.maven.apache.org/maven2/io/opentelemetry/opentelemetry-api/1.62.0/opentelemetry-api-1.62.0.jar",
+      "sha256": "d58143928c049233653e6bf1282ff8a767ebdd5e6a82b3f336158c30e40b431d"
+    },
+    {
+      "name": "opentelemetry-context",
+      "version": "1.62.0",
+      "url": "https://repo.maven.apache.org/maven2/io/opentelemetry/opentelemetry-context/1.62.0/opentelemetry-context-1.62.0.jar",
+      "sha256": "8ec86c3609222b9b6307bf40154c1f1c288d1f18ada0155409e7797adbdbe517"
+    },
+    {
+      "name": "opentelemetry-sdk-common",
+      "version": "1.62.0",
+      "url": "https://repo.maven.apache.org/maven2/io/opentelemetry/opentelemetry-sdk-common/1.62.0/opentelemetry-sdk-common-1.62.0.jar",
+      "sha256": "bf9d13df9a50e49a5db664ba8ebfad79f73f03219d2ac6f6709d432f6896eba0"
+    },
+    {
+      "name": "opentelemetry-sdk-trace",
+      "version": "1.62.0",
+      "url": "https://repo.maven.apache.org/maven2/io/opentelemetry/opentelemetry-sdk-trace/1.62.0/opentelemetry-sdk-trace-1.62.0.jar",
+      "sha256": "fb6c0953b229a6da1db813135ae11a621bf9da56b7356c1e93049ed4b088c232"
+    },
+    {
+      "name": "opentelemetry-semconv",
+      "version": "1.41.1",
+      "url": "https://repo.maven.apache.org/maven2/io/opentelemetry/semconv/opentelemetry-semconv/1.41.1/opentelemetry-semconv-1.41.1.jar",
+      "sha256": "636ad7dac093d22fb84bf8d928ef836694f2d63c92d72b3df21b86002e8becef"
+    },
+    {
+      "name": "opentelemetry-common",
+      "version": "1.62.0",
+      "url": "https://repo.maven.apache.org/maven2/io/opentelemetry/opentelemetry-common/1.62.0/opentelemetry-common-1.62.0.jar",
+      "sha256": "d6310bebde67d65c1519696728d8604005315ed08ab14071956fc0826fd71815"
+    }
+  ],
   "nodeEncryption": [
     {
       "name": "mongodb-client-encryption",

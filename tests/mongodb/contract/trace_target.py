@@ -1,0 +1,49 @@
+"""Run one closed driver operation and observe only trace relationships."""
+
+import secrets
+import socket
+
+from mongo80 import trace_prose as model, trace_samples
+from mongo80.terms import same_pattern
+import java_observer
+import pool_target
+import timeout_stream_target
+
+
+def observe(port, req, java):
+    if (java is None or type(port) is not int or not 0 < port < 65536
+            or not any(same_pattern(req, p.steps[0].request) for p in model.histories())):
+        raise ValueError("unregistered tracing program")
+    from pymongo import MongoClient
+    action = req["action"]
+    with MongoClient("127.0.0.1", port, directConnection=True, serverSelectionTimeoutMS=6000) as admin:
+        db, coll = admin[req["database"]], req["collection"]
+        if "documents" in req:
+            db[coll].insert_many([dict(d) for d in req["documents"]])
+        elif action == "transaction":
+            db.create_collection(coll)
+        if action == "checkout":
+            password = secrets.token_urlsafe(32)
+            admin.admin.command({"createUser": model.APP, "pwd": password, "roles": [{"db": db.name, "role": "read"}],
+                                 "mechanisms": ["SCRAM-SHA-256"]})
+            req = {**req, "secret": password}
+        if action == "selection":
+            # A reserved, non-listening endpoint avoids DNS and port reuse.
+            with socket.socket() as unavailable:
+                unavailable.bind(("127.0.0.1", 0))
+                raw = java_observer.execute(java, unavailable.getsockname()[1], req, req["environment"])
+        elif "install" in req:
+            control = pool_target.Control(admin, req)
+            control.enable(True)
+            try:
+                raw = java_observer.execute(java, port, req, req["environment"])
+            finally:
+                control.enable(False)
+        else:
+            raw = java_observer.execute(java, port, req, req["environment"])
+        sample = trace_samples.measure(action, raw)
+        if "install" in req:
+            sample["faults"] = timeout_stream_target.entries(control)
+        if action in ("insert", "monitor", "transaction"):
+            sample["stored"] = list(db[coll].find({}))
+        return sample

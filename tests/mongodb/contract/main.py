@@ -109,6 +109,7 @@ def command_line():
                                           "timeout-tailable",
                                           "timeout-key-vault",
                                           "oidc-human",
+                                          "trace-client",
                                           "timeout-selection",
                                           "timeout-handshakes",
                                           "retry-routers", "retry-sequences", "retry-members", "retry-pool", "retry-cmap",

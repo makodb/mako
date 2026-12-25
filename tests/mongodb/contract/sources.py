@@ -1316,6 +1316,7 @@ def inventory(offline, write):
         import timeout_cases
         import vault_cases
         import oidc_cases
+        import trace_cases
         vault_examples = vault_cases.fixtures(docs, root)
         import release_idl
         if (root / "VERSION_CURRENT").read_text().strip() != C_DRIVER["version"]:
@@ -1350,6 +1351,7 @@ def inventory(offline, write):
                    "vault_prose": vault_examples,
                    "encryption_prose": vault_cases.numbered(docs, vault_examples, qe_inputs),
                    "oidc_prose": oidc_cases.numbered(docs, root),
+                   "trace_prose": trace_cases.numbered(docs),
                    "dns_polling": published_dns.polling(docs[published_dns.POLLING]),
                    "dns_zone": ({"owner": owner, "answers": records}
                                 for owner, records in published_dns.zone(docs[published_dns.PROSE]).items()),

@@ -6267,6 +6267,48 @@ directory and runs the observer against loopback endpoints. Archive
 installation scripts never run. The first online run of a Node.js
 selection populates the cache for subsequent offline use.
 
+### OpenTelemetry client examples
+
+The [numbered index](inventory/trace_prose.jsonl) tracks the 15
+[prose tests](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/open-telemetry/tests/README.md#prose-tests).
+Run `--suite trace-client --also-suite command-logs --also-suite selection-logs`.
+The first suite checks the synchronous Java client on a private 8.0
+server. The other two check C driver messages with tracing disabled.
+The driver specification supplies the tracing requirements. C citations
+identify the operation, callback or log being observed. The pinned
+C driver exposes no corresponding tracing API.
+
+* [Cases 1–2](mongo80/trace_prose.py) start a process per setting.
+  The application installs an in-memory tracer. Case 1 varies
+  `OTEL_JAVA_INSTRUMENTATION_MONGODB_ENABLED` without registering a
+  per-client observer. With no attached registry, failure to observe
+  a span leaves global enablement unconfirmed. Case 2 attaches the
+  registry, varies the language query text limit, and checks only
+  the presence of command text. Separate controls explicitly register
+  the observer and enable command text with the client API.
+* Cases 3–4 record the cursor ID after the second result, the outgoing
+  ID and the final zero. The command attribute, operation attribute
+  and sibling relationship inside a transaction have separate checks.
+  Cases 5–6 compare the recorded exception class to `error.type` on
+  each applicable span. A server response code cannot stand in for
+  the operation exception.
+* [Cases 10–13](mongo80/trace_samples.py) use synchronous log callbacks
+  to sample the current trace and span. Require the right context for
+  each command attempt, selection and checkout, including failures,
+  and the transaction's nested insert. A bound, non-listening port
+  supplies the unavailable server. The SCRAM example uses a fresh
+  local user and a single targeted disconnect. For background activity
+  require a real heartbeat after completion before checking isolation.
+* [Conditional checks](mongo80/trace_conditions.py) for 7–9 require
+  MongoDB 9.0 or later and a server file exporter. Tests 14–15 require
+  driver-managed log output. Java delegates to a logging framework.
+  C command and selection callbacks check the omission of all three
+  context fields when disabled. Enabled and unsampled fields, connection
+  messages and the enabled callback still need an applicable observer.
+  Synthetic counterexamples test the predicates and receive no live
+  credit. Asynchronous clients and broader topology combinations
+  remain outside these projections.
+
 ### OIDC machine and human examples
 
 The [case index](inventory/oidc_prose.jsonl) tracks 17 machine and 17

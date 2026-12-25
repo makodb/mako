@@ -28,6 +28,7 @@ GROUPS = "client.log_bulk"
 DRIVER = "client.log_driver_id"
 RULES = {CONFIGURE, OBSERVE, REJECT, UNACK, GROUPS, DRIVER}
 LENGTH = 4096
+CONTEXT = ("trace_id", "span_id", "trace_flags")
 
 
 def local(api, result=None, **kwargs):
@@ -66,7 +67,7 @@ def message(callback, *, command=None, silent=False, driver_id=False):
               "databaseName": database, "serverHost": Kind.NONEMPTY, "serverPort": Kind.POSITIVE,
               "serverConnectionId": SameInteger(Ref("connection", Kind.POSITIVE)),
               "requestId": SameInteger(request), "operationId": operation}
-    absent = ["serviceId"]
+    absent = ["serviceId", *CONTEXT]
     if driver_id:
         # The pinned C runner excludes the driver-side CMAP identifier.
         # Validate its type when supplied and keep the presence assertion open.

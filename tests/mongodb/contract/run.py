@@ -56,6 +56,7 @@ class Adapters(NamedTuple):
     rust: Path | None = None
     legacy: Path | None = None
     node: Path | None = None
+    java: Path | None = None
 
 
 def record(report):
@@ -83,7 +84,8 @@ def selected(suite, case):
                                "retry-cmap", "transaction-pool", contract.selection_prose.SUITE,
                                contract.heartbeat_prose.SUITE, contract.timeout_transactions.SUITE,
                                contract.timeout_gridfs.SUITE, contract.timeout_streams.SUITE,
-                               contract.timeout_tailable.SUITE, contract.timeout_vault.SUITE)
+                               contract.timeout_tailable.SUITE, contract.timeout_vault.SUITE,
+                               contract.trace_prose.SUITE)
                      or any(type(p) is server_faults.Native for p in plans))
                 and not any(p.name == model.INIT for p in plans)):
             plans = [model.bootstrap(), *plans]
@@ -773,7 +775,7 @@ def execute(target, plans, deployment, report, adapter):
                 index = 1
                 port = deployment.router_ports if plan.profile == server_routers.PROFILE else deployment.port
                 tools = adapter if isinstance(adapter, Adapters) else Adapters(adapter)
-                actual = helper_target.observe(port, plan, tools.rust, tools.legacy, tools.node)
+                actual = helper_target.observe(port, plan, tools.rust, tools.legacy, tools.node, tools.java)
                 if plan.suite == contract.timeout_vault.SUITE:
                     report["vaultDeadlines"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.timeout_tailable.SUITE:
@@ -1836,8 +1838,14 @@ def evaluate(args, checked=None):
             if any(type(h) is driver_helpers.Program and h.steps[0].request.get("keyVault") for h in plans):
                 import node_encryption
                 report.update(node_encryption.prepare(node, args.offline))
-        if shell or rust or legacy or node:
-            adapter = Adapters(adapter, shell, rust, legacy, node)
+        java = None
+        if any(type(h) is driver_helpers.Program and h.steps[0].request.get("observer") == "java" for h in plans):
+            import java_observer
+            java = java_observer.prepare(tools, args.offline)
+            report["javaObserver"] = java_observer.identity()
+            report["javaRuntimeSHA256"] = targets.binary_id(java)
+        if shell or rust or legacy or node or java:
+            adapter = Adapters(adapter, shell, rust, legacy, node, java)
         start = time.monotonic()
         with ExitStack() as guards:
             if args.suite in (auth_monitor.SUITE, contract.timeout_auth.SUITE):

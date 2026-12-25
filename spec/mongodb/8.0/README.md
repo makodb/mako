@@ -778,6 +778,21 @@ the archive digest and runs the pure Python files from the zip in a
 separate interpreter with site packages disabled. This adds a single
 archive to the offline cache. No package installation is required.
 
+### Java trace observer
+
+Use `run mongodb --suite trace-client` for the
+[trace relationships](interface.md#opentelemetry-client-examples).
+This selection and `driver-helpers` use the
+[synchronous Java driver](https://www.mongodb.com/docs/drivers/java/sync/current/logging-monitoring/open-telemetry/)
+5.17.0, Micrometer and an in-memory OpenTelemetry exporter. The first
+run obtains the [pinned dependencies](origins.json), including an
+x86-64 Linux Temurin 21 runtime and the Eclipse compiler. The
+[observer](../../../tests/mongodb/contract/java_observer.py) extracts
+the verified runtime into a temporary directory and compiles the
+reviewed source there with annotation processing disabled. No system
+JDK or external collector is needed. Subsequent runs accept `--offline`.
+The report records each archive identity and the executable digest.
+
 ### Pool events
 
 Run `scripts/mongodb_container.sh bash scripts/test_mongodb.sh run memory --suite pool-events`

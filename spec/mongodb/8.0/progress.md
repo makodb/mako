@@ -13505,6 +13505,18 @@ records all 34 numbered examples and flags the two Azure VM cases.
 Authentication replies use a private peer. No identity service or
 Mako validation ran.
 
+**OpenTelemetry client observations**
+(`814bcfeb77bed3d9`, 19,532 histories, 4,961 rules, 2,394 documents).
+The three selections shared 3,558 passing offline tests. The C command
+and selection suites passed 145 and 67 steps respectively, including
+the checks for omitted context fields. The Java tracing selection
+passed 63 of 69 steps. Eleven of 17 client programs passed. The other
+six left two environment settings, separate getMore operation spans
+and the two error-type comparisons unconfirmed. The explicit controls
+for registration, payload capture and the outgoing command cursor ID
+passed. All 15 numbered sections have [source links](inventory/trace_prose.jsonl).
+The server exporter cases require 9.0 or later. No Mako validation ran.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

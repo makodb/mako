@@ -72,7 +72,7 @@ def entry(message, operation, operation_id, *, selector=Kind.DOCUMENT):
     calls = {log.ENTRY + "get_component": 2, log.COMPONENT: "serverSelection",
              log.ENTRY + "get_level": 6 if waiting else 7,
              log.LEVEL: "Informational" if waiting else "Debug",
-             log.ENTRY + "get_message_string": message, log.DATA: Contains(fields)}
+             log.ENTRY + "get_message_string": message, log.DATA: Contains(fields, log.CONTEXT)}
     return {"calls": calls, "parsed": {}}
 
 
