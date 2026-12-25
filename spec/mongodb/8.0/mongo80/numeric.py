@@ -91,8 +91,16 @@ def remainder(x, y):
     if zero:
         raise ExpressionFailure("modulus.zero", (16610, 4848403))
     if Decimal128 in (type(x), type(y)):
-        left, right = arithmetic.decimal(x), arithmetic.decimal(y)
-        require(left.is_finite() and right.is_finite(), "finite decimal modulus")
+        def operand(n):
+            if type(n) is float and not isfinite(n):
+                return Decimal.from_float(n)
+            return arithmetic.decimal(n)
+
+        left, right = operand(x), operand(y)
+        if not left.is_finite() or right.is_nan():
+            return arithmetic.encode(Decimal("NaN"))
+        if right.is_infinite():
+            return arithmetic.encode(left)
         result = arithmetic.context().remainder(left, right)
         require(result.is_finite(), "bounded decimal quotient")
         return arithmetic.encode(result)

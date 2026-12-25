@@ -259,6 +259,24 @@ def failed_call(target, plan, index, step, actual, report, error):
     record_failure(target, report["failures"], plan, index, step, error, continued=not terminal, terminal=terminal)
 
 
+def issued_resharding(plan, index):
+    """A private decision whose next reply is from the earlier dispatch."""
+    from mongo80 import admission, redistribution
+    if type(index) is not int or not 0 < index < len(plan.steps):
+        return False
+    decision, original = plan.steps[index - 1:index + 1]
+    if not (getattr(decision, "request", None) and getattr(original, "request", None)
+            and decision.command in ("commitReshardCollection", "abortReshardCollection")
+            and original.command == "reshardCollection" and getattr(original, "start_before", 0) > 1):
+        return False
+    if resharding_fields.issued(plan, index):
+        return True
+    if {"reshape.commit", "reshape.abort"}.isdisjoint(decision.rules):
+        return False
+    schedules = (*redistribution.schedules(), *redistribution.cloned(), *admission.campaigns())
+    return any(plan.name == h.name and same_pattern(plan, h) for h in schedules)
+
+
 def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
     """Can the rest be checked after a fully decoded response failed its predicate?
 
@@ -290,8 +308,8 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
         # have their complete input and create no new bindings.
         from mongo80 import hello_fields
         return index > 1 and same_pattern(plan, hello_fields.typed_repeats())
-    if "reshape.commit" in step.rules:
-        return bool(step.request and plan.steps[index].request) and resharding_fields.issued(plan, index)
+    if {"reshape.commit", "reshape.abort"}.intersection(step.rules):
+        return issued_resharding(plan, index)
     from mongo80 import declared_shared
     if {declared_shared.METADATA, declared_shared.VERSION, declared_shared.PARTICIPANT}.intersection(step.rules):
         return declared_shared.independent(plan, index)
@@ -308,6 +326,9 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
     if base.startswith("calendar_input_"):
         from mongo80 import calendar_input
         return calendar_input.independent(plan, index)
+    if base.startswith("remainder_"):
+        from mongo80 import remainder_cases
+        return remainder_cases.independent(plan, index)
     if base.startswith("arithmetic_plan_"):
         from mongo80 import arithmetic_plans
         return arithmetic_plans.independent(plan, index)
@@ -949,21 +970,23 @@ def execute(target, plans, deployment, report, adapter):
                                 removed_early = True
                                 continue
                             matched = None
-                        elif step.command == "commitReshardCollection" and resharding_fields.issued(plan, index):
+                        elif (step.command in ("commitReshardCollection", "abortReshardCollection")
+                              and issued_resharding(plan, index)):
                             if pending or set(inflight) != {index + 1}:
                                 raise ValueError("missing outstanding replacement")
                             reply = wire.observe(connection, index, step, env)
                             try:
                                 check(step.expect, reply, env)
                             except Violation as error:
-                                # A missing coordinator still fails the commit. Read
+                                # A missing coordinator still fails the decision. Read
                                 # the original socket before any state assertions.
                                 try:
                                     check(fail(339), reply, {})
                                 except Violation:
                                     raise error from None
                                 record_failure(target, failures, plan, index, step, error, continued=True)
-                                failures[-1]["commitCode"] = 339
+                                key = "commitCode" if step.command == "commitReshardCollection" else "abortCode"
+                                failures[-1][key] = 339
                                 continue
                             matched = None
                         elif type(step) is owners.PausedDrain and removed_early:

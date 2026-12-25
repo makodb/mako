@@ -313,11 +313,12 @@ def server_summary(plans, report, registry, sites=None, credits=None):
         if first:
             require(type(f["compactionBusy"]) is bool, "invalid first-attempt compaction result")
             details[-1]["compactionBusy"] = f["compactionBusy"]
-        missing = f.get("continued") is True and f["command"] == "commitReshardCollection"
-        require(missing == ("commitCode" in f), "wrong missing-coordinator failure")
-        if missing:
-            require(type(f["commitCode"]) is int and f["commitCode"] == 339, "invalid missing-coordinator code")
-            details[-1]["commitCode"] = f["commitCode"]
+        for cmd, key in (("commitReshardCollection", "commitCode"), ("abortReshardCollection", "abortCode")):
+            missing = f.get("continued") is True and f["command"] == cmd
+            require(missing == (key in f), "wrong missing-coordinator failure")
+            if missing:
+                require(type(f[key]) is int and f[key] == 339, "invalid missing-coordinator code")
+                details[-1][key] = f[key]
         if f.get("continued"):
             details[-1]["continued"] = True
         if f.get("terminalReview"):

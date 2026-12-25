@@ -131,6 +131,7 @@ def command_line():
                                           "cluster-parameters", "read-limits", "router", "placement", "ranges",
                                           "refinement",
                                           "redistribution", "reshard-control", "reshard-clock", "unsharding",
+                                          "reshard-decisions",
                                           "routing-admin",
                                           "transactions", "commit-programs", "transaction-writes", "transaction-faults",
                                           "callbacks", "retry", "snapshot", "concern-errors", "write-retries",

@@ -300,10 +300,14 @@ class RedistributionTests(unittest.TestCase):
             sent.append("complete")
             return {"ok": 1}
 
+        def observe(conn, number, step, env):
+            regular(conn, number, step, env)
+            return {"ok": 1}
+
         profile = Mock(profile=replica.ROUTER, router_port=24001, port=24000)
         report = {"failures": [], "passedHistories": 0, "passedSteps": 0}
         with patch.object(wire, "connect", side_effect=[normal, peer]) as connect, \
-                patch.object(wire, "exchange", side_effect=regular), \
+                patch.object(wire, "exchange", side_effect=regular), patch.object(wire, "observe", side_effect=observe), \
                 patch.object(wire, "dispatch", side_effect=dispatch), patch.object(wire, "receive", side_effect=receive):
             run.execute("memory", [plan], profile, report, None)
         self.assertEqual(connect.call_args_list, [call(profile.router_port), call(profile.router_port)])

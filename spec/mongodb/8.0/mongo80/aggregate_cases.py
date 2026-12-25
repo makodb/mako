@@ -6,8 +6,8 @@ from .model import Model
 from .terms import Bag, Contains, Long, SourceReview, ok, require, same_pattern
 
 
-def run(name, documents, pipelines):
-    m = Model("aggregate-" + name, "agg_" + name)
+def run(name, documents, pipelines, *, database="contract"):
+    m = Model("aggregate-" + name, "agg_" + name, database)
     c = m.collection
     m.issue({"insert": c, "documents": documents}, sequence="documents")
     for stages in pipelines:

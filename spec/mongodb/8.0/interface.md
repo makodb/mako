@@ -2203,12 +2203,33 @@ the new key, both retries and replacement identity stay observable.
 
 The [commit command](https://www.mongodb.com/docs/v8.0/reference/command/commitReshardCollection/)
 and the original request each require success. In a registered
-replacement schedule a decoded error 339 (`NoSuchReshardCollection`)
-fails the commit. The runner still reads the already dispatched
+replacement, paired decision or option schedule a decoded error
+339 (`NoSuchReshardCollection`) fails the commit or abort. The
+runner still reads the already dispatched
 replacement on its original socket. Only if that reply passes can
 the runner check the remaining catalog and document assertions.
 No second request substitutes for either result. Missing replies
-and all other commit failures stop the history.
+and all other decision failures stop the history. No history gets
+credit for an unsuccessful decision, including when the subsequent
+checks on the initial request and the collection all pass.
+
+#### Resharding decision timing
+
+For commit, abort and cancellation of forced redistribution on
+the original key, run [paired schedules](mongo80/redistribution.py).
+Both observe the live command with `$currentOp` and insert an
+application record before sending the decision. One sends it
+immediately. The other follows the release's [clone timestamp
+wait](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/sharding/libs/resharding_test_fixture.js#L1295-L1306)
+for the namespace on the coordinator. A populated row must have
+a positive BSON timestamp. This wait is separate from observing
+the running operation. Require decision success in both cases.
+
+In the second schedule require the [published cancellation code](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/sharding/resharding_abort_command.js#L176-L189)
+341 on the original request after an abort. No post-decision
+race is requested. Confirm preservation of the concurrent row,
+the old index protection and the later write. On commit, require
+success on the original socket and the new key's support index.
 
 On a collection with a French default, check the locale and
 strength in the catalog before and after resharding. Reject
@@ -6866,8 +6887,30 @@ The [cases](mongo80/numeric_cases.py) cover exact binary quotients,
 perfect squares, small powers, logarithms of exact powers, the
 exponential at zero, null operands and selected invalid domains.
 They include a C cursor and nested map and reduce expressions.
-General real powers, nonfinite decimal remainder, cancellation after
+General real powers, unbounded decimal quotients, cancellation after
 intermediate overflow and precision-sensitive transcendental values remain open.
+
+#### Nonfinite and conditional remainders
+
+The [remainder cases](mongo80/remainder_cases.py) apply the wider
+type rule to [published binary special cases](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/expressions/expression_mod.js#L94-L100).
+This extrapolation to Decimal128 is an inference. Of 57 ordered
+operand pairs each includes a decimal and a nonfinite operand.
+For an infinite divisor and finite dividend preserve the dividend's
+numeric value at decimal width. Include an integer one above
+`2^53`. For a NaN divisor or nonfinite dividend expect decimal NaN.
+Compare the numerical class, leaving quantum and NaN payload open.
+
+For four dividend types and six forms of zero, leave the field
+remainder in the unused branch of both conditional syntaxes, a
+later switch condition and the last coalescing expression. Require
+the exact original field in each result. Separately project a
+missing or null dividend with the same zero and require null.
+For a selected zero divisor use the [published coalescing case](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/ifnull.js#L77-L79)
+and apply its error group to the other two operators with the
+same fields. Bind each C error to that call's reply. Read back
+the full collection on both paths. The selected operands are
+binary doubles. The decimal zero checks retain their own verdicts.
 
 ### Trigonometric and hyperbolic expressions
 

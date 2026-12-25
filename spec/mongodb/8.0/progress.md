@@ -11703,6 +11703,24 @@ for shared options, restrictions, sessions and routed transactions.
 Of 99 encrypted-field steps, 93 passed. All six failures matched
 the separate error ordering. No Mako validation ran.
 
+**Decimal remainders and resharding decisions**
+(`14e9b7963bada94d`, 12,974 histories, 4,450 rules, 2,181 documents).
+The remainder histories require Decimal128 values over 57 pairs with
+nonfinite operands and test both lazy and selected branches with zero
+divisors. An early run of the raw and C programs reused a collection.
+Three inserts failed and eight checks did not run. Give each program
+its own database before checking its results. Register the decision
+suite explicitly in the runner. Keep the original resharding schedules,
+add a separate wait for the clone timestamp and require the exact
+decision reply on the original connection before checking later state.
+
+All 3,098 offline tests passed. MongoDB 8.0.38 matched 22/22 remainder,
+153/153 decision and 378/378 field steps. The other arithmetic checks
+remained at 270/284 numeric, 855/1,053 plan and 58/60 rounding steps.
+The alternative requirements matched 75/75 plan and 2/20 boundary
+checks. The zero divisor and result width differences remain open.
+No Mako validation.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

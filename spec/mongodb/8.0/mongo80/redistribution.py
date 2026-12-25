@@ -50,10 +50,13 @@ def observe(namespace, key):
     return replace(live, pending=cursor([]))
 
 
-def overlap(action, *, admission=False):
+def overlap(action, *, admission=False, after_clone=False):
     from .admission import router_options
+    from .resharding_fields import clone_ready
     require(action in ("commit", "abort", "redistribute"), "private resharding schedule")
-    p = Refinement(("admit_" if admission else "reshape_") + action)
+    require(not (admission and after_clone), "separate option and coordinator schedules")
+    prefix = "admit_" if admission else "clone_" if after_clone else "reshape_"
+    p = Refinement(prefix + action)
     steps = p.m.steps
     steps.append(toggle(False))
     body = command(p, same=action == "redistribute")
@@ -66,11 +69,17 @@ def overlap(action, *, admission=False):
     start = len(steps)
     steps.append(observe(p.ns, body["key"]))
     p.insert((4, 15))
+    if after_clone:
+        # The namespace can appear in currentOp before a timestamp
+        # has been chosen. Keep the original immediate case as well.
+        steps.append(replace(clone_ready(p.ns), rules=(*WIRE, "reshape.ready")))
     decision = "abortReshardCollection" if cancel else "commitReshardCollection"
     if admission:
         steps.extend(router_options({decision: p.ns}))
     steps.append(admin("reshape.abort" if cancel else "reshape.commit", {decision: p.ns}, ok()))
     result = admin("reshape.cancelled" if cancel else "reshape.replace", body, fail() if cancel else ok())
+    if after_clone and cancel:
+        result = replace(result, rules=(*result.rules, "reshape.abort_code"), expect=fail(341))
     if action == "redistribute":
         result = replace(result, rules=(*result.rules, "reshape.force"))
     steps.append(replace(result, start_before=len(steps) - start))
@@ -242,10 +251,15 @@ def schedules():
     return tuple(overlap(name) for name in ("commit", "abort", "redistribute"))
 
 
+def cloned():
+    return tuple(overlap(name, after_clone=True) for name in ("commit", "abort", "redistribute"))
+
+
 def histories():
     yield from invalid()
     yield unshard("explicit", True)
     yield from schedules()
+    yield from cloned()
     yield stop_unshard()
     yield automatic()
 

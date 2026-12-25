@@ -105,6 +105,7 @@ from mongo80 import exchange
 from mongo80 import cursor_metrics
 from mongo80 import index_replies
 from mongo80 import arithmetic_plans, calendar_input, epoch_controls, objectid_seconds, renard_cases, scale_controls
+from mongo80 import remainder_cases
 from mongo80 import date_directives, round_boundaries, zone_arguments
 from mongo80 import request_metadata
 from mongo80 import hello_fields
@@ -290,6 +291,7 @@ AGGREGATE_FAMILIES = {
     "date-math": date_math_cases,
     "epoch-parts": epoch_controls,
     "arithmetic-plans": arithmetic_plans,
+    "remainder-expressions": remainder_cases,
     "calendar-input": calendar_input,
     "zone-arguments": zone_arguments,
     "round-boundaries": round_boundaries,
@@ -1820,7 +1822,7 @@ def validate(plans, rules, layer="wire"):
                  or s.command in ("commitReshardCollection", "abortReshardCollection", "abortMoveCollection",
                                   "abortUnshardCollection") for s in plan.steps):
             if layer != "wire" or plan not in (*redistribution.schedules(), redistribution.stop_unshard(),
-                                              *admission.campaigns(),
+                                              *admission.campaigns(), *redistribution.cloned(),
                                               *resharding_fields.active(), resharding_fields.submit("preset"),
                                               reshard_recovery.history(),
                                               collection_move.move(), collection_move.move(cancel=True),
@@ -1950,7 +1952,7 @@ def validate(plans, rules, layer="wire"):
                         raise ValueError(f"invalid outcome agreement in {plan.name}")
                     agreements.setdefault(name, []).append((index, len(step.expect.choices)))
                 if (not replica_restart and not {"interrupt.observe", "reshape.observe",
-                                                  "reshape.local", "layout.clone"}.intersection(step.rules)
+                                                  "reshape.local", "layout.clone", "reshape.ready"}.intersection(step.rules)
                         and (step.pending or {"stream.await", "expiry.await", "session.sync", *retention.WAITS,
                                               *observed_queries.WAITS, sample_markers.WAIT,
                                               sample_markers.READY, sample_markers.MEMBER}.intersection(step.rules))):
@@ -3639,6 +3641,7 @@ def _suites():
             "routing-admin": routing_admin_wire + routing_admin_clients,
             "redistribution": changes, "unsharding": [h for h in changes if unshards(h)],
             "reshard-control": controls, "reshard-clock": [timed],
+            "reshard-decisions": [*redistribution.schedules(), *redistribution.cloned()],
             "refinement": refinement_wire + refinement_clients,
             "placement": placement + placement_clients,
             "ranges": ranges + range_clients,

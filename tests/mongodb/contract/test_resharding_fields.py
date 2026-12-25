@@ -82,6 +82,49 @@ class ReshardingFields(unittest.TestCase):
             final.assert_called_once_with(*sent.call_args.args[:3])
         return report, final.called
 
+    def test_observe_each_pending_reply_after_a_confirmed_missing_coordinator(self):
+        from mongo80 import admission, redistribution
+        missing = {"ok": 0, "code": 339, "errmsg": "no such resharding operation"}
+        aborted = {"ok": 0, "code": 341, "errmsg": "cancelled"}
+        schedules = (*redistribution.schedules(), *redistribution.cloned(), *admission.campaigns()[:2])
+        for h in schedules:
+            index, = [i for i in range(1, len(h.steps)) if run.issued_resharding(h, i)]
+            self.assertTrue(run.independent_tail(h, index))
+            decision, pending = h.steps[index - 1:index + 1]
+            self.assertGreater(pending.start_before, 1)
+            self.assertEqual(pending.command, "reshardCollection")
+            commit = decision.command == "commitReshardCollection"
+            key, other = ("commitCode", "abortCode") if commit else ("abortCode", "commitCode")
+            plans = [layout.routing.bootstrap(), h]
+            report, read = self.execute(h, missing, {"ok": 1} if commit else aborted)
+            self.assertTrue(read)
+            summary = reference_report.server_summary(plans, report, {})
+            f, = summary["failures"]
+            self.assertEqual((f["step"], f["command"], f[key]), (index, decision.command, 339))
+            self.assertTrue(f["continued"])
+            self.assertNotIn(other, f)
+            self.assertEqual(summary["steps"]["passed"], report["steps"] - 1)
+            self.assertEqual(summary["steps"]["uncheckedAfterFailure"], 0)
+            self.assertEqual(summary["passed"], 1)
+            bad = {**report["failures"][0], other: 339}
+            with self.assertRaisesRegex(ValueError, "missing-coordinator"):
+                reference_report.server_summary(plans, {**report, "failures": [bad]}, {})
+            # If the original reply fails there is no basis for checking
+            # the assumed collection state or for replaying either command.
+            report, read = self.execute(h, missing, aborted if commit else {"ok": 1})
+            self.assertTrue(read)
+            summary = reference_report.server_summary(plans, report, {})
+            self.assertEqual(summary["steps"]["failed"], 2)
+            self.assertEqual(summary["steps"]["uncheckedAfterFailure"], len(h.steps) - index - 1)
+            report, read = self.execute(h, {**missing, "code": 72}, {"ok": 1})
+            self.assertFalse(read)
+            self.assertNotIn(key, report["failures"][0])
+            for step in (decision, pending):
+                modified = replace(step, request={**step.request, step.command: "other.collection"})
+                altered = replace(h, steps=tuple(modified if s is step else s for s in h.steps))
+                self.assertFalse(run.issued_resharding(altered, index))
+                self.assertFalse(run.independent_tail(altered, index))
+
     def test_missing_coordinator_cannot_pass_or_mask_a_failed_replacement(self):
         plan = layout.submit("clone")
         plans = [layout.routing.bootstrap(), plan]
