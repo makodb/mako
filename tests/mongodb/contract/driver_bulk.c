@@ -153,13 +153,20 @@ void invoke_bulk(mongoc_client_t *client, mongoc_client_session_t *session,
     if (bson_iter_init_find(&it, req, "verboseResults")) {
         mongoc_bulkwriteopts_set_verboseresults(opts, bson_iter_bool(&it));
     }
+    int32_t copies = 1;
+    if (bson_iter_init_find(&it, req, "repeatModel")) {
+        if (!BSON_ITER_HOLDS_INT32(&it)) exit(2);
+        copies = bson_iter_int32(&it);
+        if (copies != 100000 && copies != 100001) exit(2);
+    }
     bson_t items;
     subdoc(req, "models", &items);
+    if (copies > 1 && bson_count_keys(&items) != 1) exit(2);
     bson_iter_init(&it, &items);
     while (bson_iter_next(&it)) {
         bson_t model;
         subdoc(&items, bson_iter_key(&it), &model);
-        append_model(bulk, &model);
+        for (int32_t i = 0; i < copies; ++i) append_model(bulk, &model);
         bson_destroy(&model);
     }
     bson_destroy(&items);

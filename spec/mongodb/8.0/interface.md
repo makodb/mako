@@ -14751,6 +14751,21 @@ therefore predicts no result in ordered mode. Check it alongside the
 merged prediction of two successes for summary and verbose output.
 Both require the same error and identical stored keys.
 
+#### Splitting client bulk writes by operation count
+
+Run [CRUD prose test 3](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/tests/README.md#L68-L95)
+and an exact-limit control. The [two inputs](mongo80/bulk_counts.py)
+are frozen before connecting. Check the limits advertised by `hello`
+against the standalone profile. Repeat a single insert model on one C
+bulk handle 100,000 or 100,001 times. Its input document has just
+`a = "b"`. The driver supplies a leading ObjectId for each document.
+Check every operation in the monitored sequence with a compact
+predicate. Require one full command at the limit and one additional
+single-operation command above it. Both commands must carry the same
+[operation ID](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/command-logging-and-monitoring/command-logging-and-monitoring.md#L83-L87).
+Require the merged int64 insert total with no detail maps or exception,
+then count the rows with the supplied field using a separate command.
+
 #### Client bulk handle lifetime
 
 The [handle model](mongo80/bulk_handles.py) expands a bulk into

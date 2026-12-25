@@ -205,7 +205,7 @@ from mongo80 import capped, configured, database_hash, diagnostics, explain, log
 from mongo80 import backup_barriers, command_directory
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
 from mongo80 import bulk as bulk_model, bulk_client, bulk_failures, bulk_handles, collection_bulk
-from mongo80 import bulk_sizes, bulk_split_errors, bulk_upserts
+from mongo80 import bulk_counts, bulk_sizes, bulk_split_errors, bulk_upserts
 from mongo80 import collated_projections, collated_sets, collation_cases, merge_cases, output, output_client
 from mongo80 import catalog_client, catalog_options, crud_cases, facet_cases, index_cases as index_conditions
 from mongo80 import array_cases, bucket_cases, join_cases, numeric_cases, object_cases, view_cases, window_cases
@@ -1161,6 +1161,10 @@ def validate(plans, rules, layer="wire"):
             if not same_pattern(plan, constraint_plans(layer).get(plan.name)):
                 raise ValueError(f"invalid operator constraint history {plan.name}")
         discovery = layer == "client" and discovery_program(plan)
+        if layer == "client" and (plan.name.startswith(bulk_counts.PREFIX) or any(
+                "repeatModel" in s.request or "observeOperation" in s.request or bulk_counts.SPLIT in s.rules
+                for s in plan.steps)) and not bulk_counts.registered(plan):
+            raise ValueError(f"invalid repeated client bulk in {plan.name}")
         if layer == "client" and (type(plan) in (cursor_outage_client.Program, cursor_outage_client.Iteration)
                                   or plan.name.startswith("driver-cursor_outage_")
                                   or any(cursor_outage_client.RULES.intersection(s.rules)
@@ -3374,6 +3378,8 @@ def _suites():
     size_calls = list(stable_client.ordinary(bulk_sizes.clients()))
     size_calls.extend(stable_client.ordinary(bulk_split_errors.clients()))
     clients.extend(size_calls)
+    count_calls = list(stable_client.ordinary(bulk_counts.clients()))
+    clients.extend(count_calls)
     handle_calls = list(bulk_handles.histories())
     clients.extend(handle_calls)
     published_batches = published_collection_bulks()
@@ -3828,6 +3834,7 @@ def _suites():
             "bulk-options": bulk_options + bulk_option_calls,
             "bulk-upserts": upsert_batches + upsert_calls,
             "bulk-sizes": size_calls,
+            "bulk-counts": count_calls,
             "bulk-handles": handle_calls,
             "collection-bulk": collection_batches,
             "published-bulk": published_batches,

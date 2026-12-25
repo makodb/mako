@@ -469,6 +469,15 @@ class DistributedBytes:
 
 
 @dataclass(frozen=True)
+class BulkGenerated:
+    """One homogeneous insert sequence with client-generated keys."""
+    count: int
+
+    def __post_init__(self):
+        require(type(self.count) is int and 1 <= self.count <= 100_000, "bounded generated inserts")
+
+
+@dataclass(frozen=True)
 class RecordBatch:
     """All ascending integer document keys paired with distinct physical int64 IDs."""
     count: int
@@ -1469,6 +1478,20 @@ def _match(pattern, value, env, path):
         _match(pattern.previous.kind, value, env, path)
         if value == resolve(pattern.previous, env):
             raise Violation(f"{path} reused {pattern.previous.name}")
+        return
+    if type(pattern) is BulkGenerated:
+        if type(value) is not list or len(value) != pattern.count:
+            raise Violation(f"{path} expected {pattern.count} generated inserts")
+        seen = set()
+        for i, op in enumerate(value):
+            if (type(op) is not dict or tuple(op) != ("insert", "document")
+                    or type(op["insert"]) is not int or op["insert"] != 0):
+                raise Violation(f"{path}[{i}] incorrect insert shape or namespace")
+            row = op["document"]
+            if (type(row) is not dict or tuple(row) != ("_id", "a") or row["a"] != "b"
+                    or not Kind.OBJECT_ID.accepts(row["_id"]) or row["_id"].data in seen):
+                raise Violation(f"{path}[{i}] expected fresh ObjectId first and original field")
+            seen.add(row["_id"].data)
         return
     if type(pattern) is RecordBatch:
         _match([{"_id": i, "$recordId": Kind.INT64} for i in range(pattern.count)], value, env, path)

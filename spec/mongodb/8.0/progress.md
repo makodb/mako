@@ -12432,6 +12432,15 @@ passed 42/45 primary steps and 6/6 separate comparisons. All 101
 upsert and 27 error steps and all 3,257 offline tests passed.
 No Mako run.
 
+**Write count limits for the client bulk API**
+(`e93fc5802f0fc4b5`, 16,221 histories, 4,601 rules, 2,209 documents).
+Use the driver prose input at 100,001 inserts with a control at
+100,000. Check hello limits, one generated leading ObjectId per
+document, shared operation ID, results and a separate count.
+All six steps passed. All 3,260 offline tests and 101 upsert
+steps passed. Size and error controls retained three differences
+in 45 steps with six matching release predictions. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

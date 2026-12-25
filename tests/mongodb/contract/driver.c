@@ -27,6 +27,7 @@ typedef struct {
     bool attempt_errors;
     bool router;
     bool selected;
+    bool operation;
 } monitor_t;
 
 /* The library's default handler may write retry diagnostics to stdout,
@@ -106,6 +107,9 @@ static void record_started(const mongoc_apm_command_started_t *event, const char
         BSON_APPEND_UTF8(&row, "database", mongoc_apm_command_started_get_database_name(event));
         BSON_APPEND_DOCUMENT(&row, "command", mongoc_apm_command_started_get_command(event));
         if (pool) BSON_APPEND_UTF8(&row, "pool", pool);
+        if (monitor->operation) {
+            BSON_APPEND_INT64(&row, "operationId", mongoc_apm_command_started_get_operation_id(event));
+        }
         if (monitor->selected) {
             BSON_APPEND_INT64(&row, "server", mongoc_apm_command_started_get_server_id(event));
         }
@@ -1077,6 +1081,7 @@ int main(int argc, char **argv) {
         monitor.attempt_errors = oidc || bson_has_field(req, "observeAttemptErrors");
         monitor.router = bson_has_field(req, "observeRouter");
         monitor.selected = bson_has_field(req, "observeSelected");
+        monitor.operation = bson_has_field(req, "observeOperation");
         monitor.metadata = monitor.cursor || monitor.write_result || monitor.snapshot || monitor.attempts ||
                            monitor.server_replies ||
                            monitor.router || bson_has_field(req, "observeTimes")

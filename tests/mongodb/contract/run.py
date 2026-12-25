@@ -286,6 +286,9 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
     """
     if type(index) is not int or not 0 < index < len(plan.steps):
         return False
+    if not sync_timeout and not chaining and plan.name.startswith("driver-bulk-count-"):
+        from mongo80 import bulk_counts
+        return index == 2 and bulk_counts.registered(plan)
     if not sync_timeout and not chaining and plan.name.startswith("driver-split-errors-"):
         from mongo80 import bulk_split_errors
         return bulk_split_errors.independent(plan, index)
