@@ -51,7 +51,7 @@ def tokenize(phrase, sensitive, marks, language):
                 continue
             require(word.lower() in ("blueberry", "blueberries", "blue", "green", "tea", "cake",
                                      "lemon", "mint", "red", "cafe", "café", "caféine", "cafeine",
-                                     "fruit", "tart"),
+                                     "fruit", "tart", "one", "two", "four"),
                     "bounded English suffix vocabulary")
             if word == "blueberries":
                 word = "blueberry"
@@ -114,6 +114,34 @@ def search(rows, indexes, selector, rules):
         return bool(words & include)
 
     return [r for r in rows if matches(r)]
+
+
+def modification(data, indexes, request, rules):
+    """Exact winners and scores for the two published nonretryable text fixtures."""
+    records = {1: "one", 2: "two", 3: "one two", 4: "four"}
+    require(indexes and [s for s in indexes.values() if "text" in s["key"].values()]
+            == [{"name": "numbers_text", "key": {"numbers": "text"}}], "one default text index")
+    require({k: row.get("numbers") for k, row in data.items()} == records and
+            all(set(row) <= {"_id", "numbers", "addedField"} for row in data.values()),
+            "published text inputs")
+    fields(request["query"], ["$text"])
+    term = request["query"]["$text"]
+    fields(term, ["$search"])
+    vectors = {"four": ({4}, 4, 1.1), "one two": ({1, 2, 3}, 3, 1.5)}
+    require(term["$search"] in vectors, "published search")
+    ids, winner, score = vectors[term["$search"]]
+    matched = search(list(data.values()), indexes, request["query"], rules)
+    require({row["_id"] for row in matched} == ids, "text match before selecting the image")
+    expected_sort = {"score": SCORE} if len(ids) > 1 else None
+    require(request.get("sort") == expected_sort, "metadata order for competing matches")
+    require("fields" not in request or request["fields"] == {"score": SCORE}, "score projection")
+    require("fields" in request or expected_sort, "project or sort by score")
+    if "update" in request:
+        require(request["update"] in ([{"$set": {"addedField": 1}}],
+                                     [{"$set": {"addedField": {"$add": ["$addedField", 1]}}}]),
+                "unchanged text index keys")
+    rules.add("atomic.text_score")
+    return [data[winner]], score
 
 
 def select(rows, indexes, selector, sort, projection, rules, aggregate=False):

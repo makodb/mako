@@ -55,7 +55,7 @@ class AtomicClient(Client):
             args["opts"] = extra
         reject = self.catalog.constraint(self.data, set(), bypass)
         modeled = {k: v for k, v in extra.items() if k in ("let", "collation", "arrayFilters")}
-        reply = find_and_modify(self.data, {**cmd, **modeled}, set(), reject)
+        reply = find_and_modify(self.data, {**cmd, **modeled}, set(), reject, indexes=self.catalog.indexes)
         error = {}
         if "code" in reply.fields:
             rules.append("client.atomic_error")

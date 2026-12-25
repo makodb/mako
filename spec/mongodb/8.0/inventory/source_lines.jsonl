@@ -1564,6 +1564,7 @@
 {"source": "release/jstests/core/fsync.js", "lines": 137}
 {"source": "release/jstests/core/hostinfo.js", "lines": 70}
 {"source": "release/jstests/core/index/fts/fts6.js", "lines": 16}
+{"source": "release/jstests/core/index/fts/fts_find_and_modify.js", "lines": 124}
 {"source": "release/jstests/core/index/fts/fts_index.js", "lines": 278}
 {"source": "release/jstests/core/index/geo/geo_allowedcomparisons.js", "lines": 102}
 {"source": "release/jstests/core/index/geo/geo_s2intersection.js", "lines": 163}

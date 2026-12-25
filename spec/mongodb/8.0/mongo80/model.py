@@ -192,7 +192,8 @@ class Model:
             require(type(bypass) is bool, "boolean bypass only")
             reject = state.catalog.constraint(state.data, rules, bypass)
             state.durable = False
-            result = writes.find_and_modify(state.data, request, rules, reject, default)
+            result = writes.find_and_modify(state.data, request, rules, reject, default,
+                                            indexes=state.catalog.indexes)
             state.catalog.exists |= bool(state.data)
             return result, None
         if command == "killCursors":

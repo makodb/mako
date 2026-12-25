@@ -12145,6 +12145,16 @@ in storage and is omitted by the element projection. All 3,197
 offline tests and the three live selections passed with 56/56,
 42/42 and 2,114/2,114 steps.
 
+**Text scores on selected images**
+(`4ce00711fa72b533`, 14,629 histories, 4,533 rules, 2,204 documents).
+Use the two published text-search winners and exact scores on
+unsharded nonretryable modifications. Verify metadata order and
+score projection independently, including update pipelines and
+full reads of storage. All 3,199 offline tests, 40 text image
+steps and 56 array and 42 computed controls passed. The separate
+text-search selection passed 88/88 release steps. Both independent
+public predictions on the disjunction still differed.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

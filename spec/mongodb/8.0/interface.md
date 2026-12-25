@@ -10284,6 +10284,19 @@ code and verify storage before proceeding. A projection using
 twice. Check the new first match and then omission of the empty
 array in the image, while the stored row retains the empty array.
 
+#### Text metadata on modification images
+
+Use `--suite text-images` for the [two named searches](mongo80/text_images.py)
+in the 8.0.38 nonretryable fixture. Build the default text index on
+the four published inputs. The single-term search for `four` selects
+document 4 with a score of 1.1. For `one two`, three documents
+match and a text score sort selects document 3 with a score of 1.5.
+Require those exact scores only on requests that project them.
+Check the original and updated values, the removal image and all
+rows after each change. Require the C command event for every
+modification. The profile excludes other text and index inputs,
+changes to the indexed field, retryable writes and sharded execution.
+
 #### Stable shared arguments
 
 Use [explicit strict requests](mongo80/api_stable_shared.py) with each

@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 
-from . import collation, current_date, filtered, projection, write_paths
+from . import collation, current_date, filtered, fulltext, projection, write_paths
 from .array_updates import ARRAY, compile_change
 from .bson_types import comparison_key
 from .expressions import bindings, selector as expression_selector
@@ -390,7 +390,7 @@ def delete(data, request, rules, default=None):
     return ok(n=Number(n, True))
 
 
-def find_and_modify(data, request, rules, reject=None, default=None):
+def find_and_modify(data, request, rules, reject=None, default=None, *, indexes=None):
     fields(request, ["findAndModify"],
            ["query", "sort", "update", "remove", "new", "upsert", "fields", "arrayFilters", "let", "collation"])
     scope = variables(request, rules)
@@ -414,7 +414,12 @@ def find_and_modify(data, request, rules, reject=None, default=None):
     require(not mode or remove or type(request["update"]) is dict and set(request["update"]) == {"$set"}
             and ("arrayFilters" not in request or filtered.active(request["update"])),
             "collated remove or assignment only")
-    selected = choose(data, selector, request.get("sort"), False, rules, scope, mode, upsert=upsert)
+    score = None
+    if fulltext.has_text(selector):
+        require(not (upsert or mode or scope), "simple text image")
+        selected, score = fulltext.modification(data, indexes, request, rules)
+    else:
+        selected = choose(data, selector, request.get("sort"), False, rules, scope, mode, upsert=upsert)
     before = selected[0] if selected else None
     value = before
     status = {"n": Number(len(selected), True)}
@@ -459,7 +464,9 @@ def find_and_modify(data, request, rules, reject=None, default=None):
                 status.update(n=Number(1, True), upserted=post["_id"])
             if after:
                 value = post
-    if "fields" in request:
+    if score is not None and "fields" in request:
+        value = {**value, "score": score}
+    elif "fields" in request:
         projected = projection.apply([value] if value is not None else [], request["fields"], selector, rules,
                                      mode, scope=scope)
         value = projected[0] if projected else None
