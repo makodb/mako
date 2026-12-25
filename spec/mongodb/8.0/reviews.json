@@ -402,6 +402,13 @@
       ],
       "reason": "The CSOT endSession test expects a public timeout. The transactions spec requires drivers to ignore errors from the implicit abort when ending a session. Check both predictions against one delayed abort without crediting a normal return as a timeout."
     },
+    "client.timeout_tail_ordinary": {
+      "kind": "interpretation",
+      "related": [
+        "client.timeout_tail_block"
+      ],
+      "reason": "The prose test drops the collection and inserts a document before requesting tailable iteration. The manual specifies capped collections. Preserve the original procedure and check rejection independently. Test the required iteration again on an explicitly capped collection."
+    },
     "date.week_invalid": {
       "kind": "interpretation",
       "related": [

@@ -21,6 +21,88 @@
   "ietf": {
     "url": "https://www.ietf.org/archive/id/draft-fge-json-schema-validation-00.txt"
   },
+  "nodeEncryption": [
+    {
+      "name": "mongodb-client-encryption",
+      "version": "7.0.0",
+      "url": "https://registry.npmjs.org/mongodb-client-encryption/-/mongodb-client-encryption-7.0.0.tgz",
+      "sha256": "4170688f9b745234346f33419394f54f0ad930bc9d83e56720b5b67dd8a2528e"
+    },
+    {
+      "name": "node-addon-api",
+      "version": "8.5.0",
+      "url": "https://registry.npmjs.org/node-addon-api/-/node-addon-api-8.5.0.tgz",
+      "sha256": "d12f07c8162283b6213551855f1da8dac162331374629830b5e640f130f07910"
+    }
+  ],
+  "nodeObserver": [
+    {
+      "name": "@mongodb-js/saslprep",
+      "version": "1.6.7",
+      "url": "https://registry.npmjs.org/@mongodb-js/saslprep/-/saslprep-1.6.7.tgz",
+      "sha256": "85664249daa72e2f0fec487c6efbb602169a8760dde7601f6e26c7d89b57b17b"
+    },
+    {
+      "name": "bson",
+      "version": "7.4.0",
+      "url": "https://registry.npmjs.org/bson/-/bson-7.4.0.tgz",
+      "sha256": "fe52eefa7bd953426353202ccd24f291eb383574f28047454430d30ff6ab5b9f"
+    },
+    {
+      "name": "memory-pager",
+      "version": "1.5.0",
+      "url": "https://registry.npmjs.org/memory-pager/-/memory-pager-1.5.0.tgz",
+      "sha256": "c2ce7062e76fc526fdc001dc253cf3bbc908c107998ed792092a4c4c3c47d398"
+    },
+    {
+      "name": "mongodb",
+      "version": "7.1.0",
+      "url": "https://registry.npmjs.org/mongodb/-/mongodb-7.1.0.tgz",
+      "sha256": "442a27b8b4250fcae4710b9a981a352f33e6ae7365b18460ea8269262dc5236b"
+    },
+    {
+      "name": "mongodb-connection-string-url",
+      "version": "7.0.3",
+      "url": "https://registry.npmjs.org/mongodb-connection-string-url/-/mongodb-connection-string-url-7.0.3.tgz",
+      "sha256": "dfe7cff4c5fb46a2937632ba2ad15f41a33959fa2b2e57bb156e8d4b595fa239"
+    },
+    {
+      "name": "punycode",
+      "version": "2.3.1",
+      "url": "https://registry.npmjs.org/punycode/-/punycode-2.3.1.tgz",
+      "sha256": "e4ce59f9fbac44349abab87279ab658f6b4614916bec5e088ae3be9323e193bb"
+    },
+    {
+      "name": "sparse-bitfield",
+      "version": "3.0.3",
+      "url": "https://registry.npmjs.org/sparse-bitfield/-/sparse-bitfield-3.0.3.tgz",
+      "sha256": "54c15bf813909eba25f07e1aae22b863a60db6ccbcd3996e4d073a356adb3c87"
+    },
+    {
+      "name": "tr46",
+      "version": "6.0.0",
+      "url": "https://registry.npmjs.org/tr46/-/tr46-6.0.0.tgz",
+      "sha256": "8737146639e92140a7bf77090b8a09539ec7610b60fcf9a412567cb7280e2881"
+    },
+    {
+      "name": "webidl-conversions",
+      "version": "8.0.1",
+      "url": "https://registry.npmjs.org/webidl-conversions/-/webidl-conversions-8.0.1.tgz",
+      "sha256": "016809c2063e0f2066d11deec4fa7d563455b454fab66c3563ab5b52cccbb9e9"
+    },
+    {
+      "name": "whatwg-url",
+      "version": "15.1.0",
+      "url": "https://registry.npmjs.org/whatwg-url/-/whatwg-url-15.1.0.tgz",
+      "sha256": "278537dd22cd3614905472d13a1c8bab79d5f136b21f7e1e6bd3a9701a6e8bdd"
+    },
+    {
+      "name": "node",
+      "version": "24.15.0",
+      "url": "https://nodejs.org/dist/v24.15.0/node-v24.15.0-linux-x64.tar.xz",
+      "sha256": "472655581fb851559730c48763e0c9d3bc25975c59d518003fc0849d3e4ba0f6"
+    }
+  ],
   "poolObserver": [
     {
       "url": "https://files.pythonhosted.org/packages/03/0f/113c5e2f4f12d6beb964276c73fbcf0a82fcbbe46700046c0ab32d95de0a/pymongo-4.20.3-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",

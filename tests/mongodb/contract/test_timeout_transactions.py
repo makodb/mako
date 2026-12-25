@@ -61,7 +61,11 @@ class TransactionDeadlineTests(unittest.TestCase):
 
     def test_deployments(self):
         plans = model.histories()
-        self.assertEqual(len({p.name for p in plans}), 6)
+        self.assertEqual(len({p.name for p in plans}), 14)
+        for profile in {p.profile for p in plans}:
+            steps = [p.steps[0] for p in plans if p.profile == profile]
+            self.assertEqual([s.request["mode"] for s in steps if s.request.get("observer") == "node"],
+                             ["client", "session", "operation", "callback"])
         self.assertEqual(len({p.profile for p in plans}), 2)
         for p in plans:
             step, = p.steps

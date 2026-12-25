@@ -13464,6 +13464,22 @@ In the reconciled audit MongoDB matched 148,013 steps. Of 874 differences,
 One pool recovery counter remains unconfirmed. The private C driver
 passed 3,239 programs. No Mako run.
 
+**Session, cursor and key vault deadlines**
+(`3711b6afe0caab0a`, 19,465 histories, 4,897 rules, 2,394 documents).
+All 3,530 offline checks passed. The [timeout inventory](inventory/timeout_prose.jsonl)
+maps 47 histories to ten numbered sections. The mongocryptd check
+remains gated. Four selections passed 785 of 808 MongoDB steps
+including setup. The three ordinary tailable finds matched the
+separate server rejection check. All capped iterations passed.
+Two blocking change streams issued one getMore and four invalid
+await settings were accepted. The recovery tests passed.
+Python suppressed four abort errors and retried two callbacks to
+success. Node.js returned six endSession timeouts after 152–154 ms,
+past the 150 ms limit. Both Node.js callback timeouts passed.
+Seven of nine vault operations met every check. On standalone, one
+expired before the find and one during setup. Neither demonstrated
+the intended server delay. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

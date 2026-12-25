@@ -55,6 +55,7 @@ class Adapters(NamedTuple):
     shell: Path | None = None
     rust: Path | None = None
     legacy: Path | None = None
+    node: Path | None = None
 
 
 def record(report):
@@ -81,7 +82,8 @@ def selected(suite, case):
                 and (suite in (model.SUITE, server_discovery.SUITE, pool_faults.SUITE, driver_helpers.SUITE,
                                "retry-cmap", "transaction-pool", contract.selection_prose.SUITE,
                                contract.heartbeat_prose.SUITE, contract.timeout_transactions.SUITE,
-                               contract.timeout_gridfs.SUITE)
+                               contract.timeout_gridfs.SUITE, contract.timeout_streams.SUITE,
+                               contract.timeout_tailable.SUITE, contract.timeout_vault.SUITE)
                      or any(type(p) is server_faults.Native for p in plans))
                 and not any(p.name == model.INIT for p in plans)):
             plans = [model.bootstrap(), *plans]
@@ -770,7 +772,13 @@ def execute(target, plans, deployment, report, adapter):
                 index = 1
                 port = deployment.router_ports if plan.profile == server_routers.PROFILE else deployment.port
                 tools = adapter if isinstance(adapter, Adapters) else Adapters(adapter)
-                actual = helper_target.observe(port, plan, tools.rust, tools.legacy)
+                actual = helper_target.observe(port, plan, tools.rust, tools.legacy, tools.node)
+                if plan.suite == contract.timeout_vault.SUITE:
+                    report["vaultDeadlines"].append({"history": plan.name, "sample": actual})
+                if plan.suite == contract.timeout_tailable.SUITE:
+                    report["tailDeadlines"].append({"history": plan.name, "sample": actual})
+                if plan.suite == contract.timeout_streams.SUITE:
+                    report["streamDeadlines"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.timeout_gridfs.SUITE:
                     report["gridfsDeadlines"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.timeout_transactions.SUITE:
@@ -1598,7 +1606,8 @@ def empty_counts():
             "interruptedCommits": [], "publishedExamples": [], "historyTimes": [], "optionalReplies": [],
             "recoveryCounts": [], "awaitData": [], "partitions": [], "compactionAttempts": [],
             "transactionOutcomes": [], "routerSelections": [], "heartbeatSamples": [], "timeoutSamples": [],
-            "handshakeDeadlines": [], "selectionDeadlines": [], "transactionDeadlines": [], "gridfsDeadlines": []}
+            "handshakeDeadlines": [], "selectionDeadlines": [], "transactionDeadlines": [], "gridfsDeadlines": [],
+            "streamDeadlines": [], "tailDeadlines": [], "vaultDeadlines": []}
 
 
 def private_replacement(plan):
@@ -1709,7 +1718,7 @@ def evaluate_groups(target, binary, groups, adapter):
                       "interruptedCommits", "publishedExamples", "optionalReplies", "recoveryCounts", "awaitData",
                       "partitions", "compactionAttempts", "transactionOutcomes", "routerSelections",
                       "heartbeatSamples", "timeoutSamples", "handshakeDeadlines", "selectionDeadlines",
-                      "transactionDeadlines", "gridfsDeadlines"):
+                      "transactionDeadlines", "gridfsDeadlines", "streamDeadlines", "tailDeadlines", "vaultDeadlines"):
             summary[field] += result[field]
         witnesses.update(result["passingWitnesses"])
     summary["passingWitnesses"] = dict(witnesses)
@@ -1817,8 +1826,17 @@ def evaluate(args, checked=None):
             legacy = map_observer.prepare(tools, args.offline)
             report["mapHelperSHA256"] = targets.binary_id(legacy)
             report["mapHelperVersion"] = map_observer.RELEASE["version"]
-        if shell or rust or legacy:
-            adapter = Adapters(adapter, shell, rust, legacy)
+        node = None
+        if any(type(h) is driver_helpers.Program and h.steps[0].request.get("observer") == "node" for h in plans):
+            import node_observer
+            node = node_observer.prepare(tools, args.offline)
+            report["nodeObserver"] = node_observer.identity()
+            report["nodeRuntimeSHA256"] = targets.binary_id(node)
+            if any(type(h) is driver_helpers.Program and h.steps[0].request.get("keyVault") for h in plans):
+                import node_encryption
+                report.update(node_encryption.prepare(node, args.offline))
+        if shell or rust or legacy or node:
+            adapter = Adapters(adapter, shell, rust, legacy, node)
         start = time.monotonic()
         with ExitStack() as guards:
             if args.suite in (auth_monitor.SUITE, contract.timeout_auth.SUITE):

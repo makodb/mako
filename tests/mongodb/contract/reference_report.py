@@ -23,6 +23,9 @@ import rule_evidence
 import selection_target
 import heartbeat_target
 import timeout_target
+import timeout_vault_target
+import timeout_tailable_target
+import timeout_stream_target
 import timeout_gridfs_target
 import timeout_transaction_target
 import timeout_auth_target
@@ -407,6 +410,10 @@ def server_summary(plans, report, registry, sites=None, credits=None):
             "handshakeDeadlines": timeout_auth_target.summarize(report.get("handshakeDeadlines", []), tasks, observed),
             "selectionDeadlines": timeout_target.selection_summary(report.get("selectionDeadlines", []), tasks, observed),
             "gridfsDeadlines": timeout_gridfs_target.summarize(report.get("gridfsDeadlines", []), tasks, observed),
+            "streamDeadlines": timeout_stream_target.summarize(report.get("streamDeadlines", []), tasks, observed),
+            "vaultDeadlines": timeout_vault_target.summarize(report.get("vaultDeadlines", []), tasks, observed),
+            "tailDeadlines": timeout_tailable_target.summarize(
+                report.get("tailDeadlines", []), tasks, observed, report.get("publishedChecks", [])),
             "transactionDeadlines": timeout_transaction_target.summarize(
                 report.get("transactionDeadlines", []), tasks, observed, report.get("publishedChecks", [])),
             "awaitData": await_window(report.get("awaitData", []), observed),
@@ -443,6 +450,16 @@ def audit_one(key, plans, report, registry, hashes, sites=None, credits=None):
             require("routerBinarySHA256" in report, "missing router identity")
         if suite in contract.OBSERVER_SUITES:
             require("poolObserver" in report, "missing public observer identity")
+        if any(type(p) is contract.driver_helpers.Program and p.steps[0].request.get("observer") == "node"
+               for p in plans):
+            import node_observer
+            require(report.get("nodeObserver") == node_observer.identity()
+                    and SHA.fullmatch(report.get("nodeRuntimeSHA256", "")), "wrong Node observer identity")
+            if any(type(p) is contract.driver_helpers.Program and p.steps[0].request.get("keyVault") for p in plans):
+                import node_encryption
+                require(report.get("nodeEncryption") == node_encryption.identity()
+                        and SHA.fullmatch(report.get("libmongocryptSHA256", ""))
+                        and SHA.fullmatch(report.get("nodeEncryptionSHA256", "")), "wrong Node encryption identity")
         examples = run.example_verdict([p for _, group in run.deployments(plans) for p in group], report)
         require(report.get("publishedExampleVerdict") == examples, "inconsistent published examples")
         open_issue = bool(reviews or report["sourceReviews"] or examples == "different")

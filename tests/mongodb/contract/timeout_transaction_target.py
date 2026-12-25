@@ -4,7 +4,8 @@ import time
 from contextlib import nullcontext
 
 from mongo80 import timeout_transactions as model
-from mongo80.terms import Violation, check, same_pattern
+from mongo80.terms import Violation, same_pattern
+import deadline_samples
 import pool_target
 
 
@@ -69,7 +70,7 @@ def exercise(client, req, events):
             session.end_session()
 
 
-def observe(ports, req):
+def observe(ports, req, node=None):
     if (type(ports) is not tuple or len(ports) not in (1, 2)
             or any(type(p) is not int or not 0 < p < 65536 for p in ports)
             or not any(same_pattern(req, p.steps[0].request) for p in model.histories())):
@@ -88,8 +89,12 @@ def observe(ports, req):
         control = pool_target.Control(internal, req)
         control.enable(True)
         try:
-            with MongoClient("127.0.0.1", ports[0], event_listeners=[events], **limits, **options) as client:
-                sample = exercise(client, req, events)
+            if req.get("observer") == "node":
+                import node_observer
+                sample = node_observer.execute(node, ports, req)
+            else:
+                with MongoClient("127.0.0.1", ports[0], event_listeners=[events], **limits, **options) as client:
+                    sample = exercise(client, req, events)
         finally:
             control.enable(False)
         before, after = control.results["install"], control.results["off"]
@@ -97,44 +102,20 @@ def observe(ports, req):
                 "faults": int(after["count"]) - int(before["count"]), **sample}
 
 
-def summarize(records, tasks, observed, published):
-    """Re-evaluate both published results, even on a failed primary check."""
-    from mongo80.client import ComparedCall
-    import wire
-
-    plans = {p.name: p.steps[0] for p in tasks if getattr(p, "suite", None) == model.SUITE}
-    passed = {name for name, _, _ in observed if name in plans}
-    secondary = {r["history"]: r["matched"] for r in published if r["history"] in plans}
+def validate(step, sample, compared):
     names = {"insert", "abortTransaction"}
     events = {c + "." + s for c in names for s in ("started", "failed", "succeeded")}
-    seen = set()
-    for row in records:
-        if (type(row) is not dict or set(row) != {"history", "sample"} or row["history"] not in plans
-                or row["history"] in seen):
-            raise ValueError("unexpected transaction deadline observation")
-        name, sample = row["history"], row["sample"]
-        step = plans[name]
-        seen.add(name)
-        keys = {"enabled", "disabled", "faults", "events", "result", "elapsedUS"}
-        compared = type(step) is ComparedCall
-        if compared:
-            keys.add("abortStarted")
-        if (type(sample) is not dict or set(sample) != keys
-                or any(type(sample[k]) is not bool for k in ("enabled", "disabled"))
-                or any(type(sample[k]) is not int or sample[k] < 0 for k in ("elapsedUS", "faults"))
-                or sample["result"] not in ("success", "timeout", "other")
-                or type(sample["events"]) is not list or any(e not in events for e in sample["events"])
-                or compared and sample["abortStarted"] is not (model.STARTED in sample["events"])):
-            raise ValueError("invalid transaction deadline sample")
-        if compared and secondary.get(name) is not wire.comparison(step.review, sample):
-            raise ValueError("wrong session cleanup comparison")
-        try:
-            check(step.expect, sample, {})
-            matched = True
-        except Violation:
-            matched = False
-        if matched != (name in passed):
-            raise ValueError("transaction deadline disagrees with verdict")
-    if (passed | secondary.keys()) - seen:
-        raise ValueError("missing transaction deadline sample")
-    return records
+    keys = {"enabled", "disabled", "faults", "events", "result", "elapsedUS"}
+    if compared:
+        keys.add("abortStarted")
+    if (type(sample) is not dict or set(sample) != keys
+            or any(type(sample[k]) is not bool for k in ("enabled", "disabled"))
+            or any(type(sample[k]) is not int or sample[k] < 0 for k in ("elapsedUS", "faults"))
+            or sample["result"] not in ("success", "timeout", "other")
+            or type(sample["events"]) is not list or any(e not in events for e in sample["events"])
+            or compared and sample["abortStarted"] is not (model.STARTED in sample["events"])):
+        raise ValueError("invalid transaction deadline sample")
+
+
+def summarize(records, tasks, observed, published):
+    return deadline_samples.compare(records, tasks, observed, published, model.SUITE, validate)

@@ -6228,6 +6228,66 @@ control ping to the private server is outside the timed interval.
 Preserve elapsed time and event counts in `selectionDeadlines`
 even on a missed deadline.
 
+### Cursor, GridFS and session deadlines
+
+The [timeout tests](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/client-side-operations-timeout/tests/README.md#prose-tests)
+and [timeout specification](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/client-side-operations-timeout/client-side-operations-timeout.md)
+define the predictions below. Timings and command events come from
+separate live driver runs. A delayed command alone cannot establish
+that the driver returned a timeout to the application.
+
+| Selection | Request and required observation |
+|---|---|
+| [timeout-tailable](mongo80/timeout_tailable.py) | After an initial document, block on the next document with 20 ms for that iteration. Require two delayed getMore commands and a timeout. No command in this non-awaitData sequence carries maxTimeMS. |
+| [timeout-streams](mongo80/timeout_streams.py) | Open a live change stream and require a timeout on the blocking next call after two getMore requests. Separately verify that the next call after a timeout attempts to resume and propagates a non-resumable aggregate error. |
+| [timeout-gridfs](mongo80/timeout_gridfs.py) | Time out a close, abort and read, each with its own fresh bucket. Require both file and chunk finds in order during the download. Independently let 225 ms elapse during a 150 ms stream lifetime. Require the next operation to time out before further blocking file work. |
+| [timeout-transactions](mongo80/timeout_transactions.py) | Check a 150 ms limit inherited from the client, inherited from a session default or applied to endSession. If a transaction callback times out, refresh the abort budget and require the two failed commands in order. |
+
+The published tailable setup drops the collection and inserts a
+document. It omits the [capped collection](https://www.mongodb.com/docs/v8.0/core/tailable-cursors/)
+required for a tailable cursor. Evaluate the original recipe with
+a second predicate for server rejection. Use a distinct history
+with a capped collection to exercise the iteration. Test invalid
+lifetime and await-time settings separately.
+
+For an active transaction, the [transactions specification](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions/transactions.md#endsession-changes)
+requires suppressing errors from the implicit abort. The
+[timeout test](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/client-side-operations-timeout/tests/README.md#9-endsession)
+requires a public timeout within 150 ms. Check the same observation
+against each predicate independently. Success after a failed abort
+can meet the first. A late timeout can miss both.
+
+The Python driver supplies the change stream, GridFS and session
+tests, including an operation-scoped timeout. It has no separate
+session default. The [Node.js observer](../../../tests/mongodb/contract/timeout_observer.cjs)
+exercises all three session timeout settings and blocking tailable
+iteration. The runner verifies [pinned archives](origins.json) for
+Node.js 24.15.0 and driver 7.1.0, extracts them into an isolated
+directory and runs the observer against loopback endpoints. Archive
+installation scripts never run. The first online run of a Node.js
+selection populates the cache for subsequent offline use.
+
+### Explicit encryption deadlines
+
+The [timeout inventory](inventory/timeout_prose.jsonl) links
+47 histories to ten of the eleven numbered prose sections. The
+second section requires a separate mongocryptd process. Its ping
+and the absence of maxTimeMS remain untested.
+
+In [timeout-key-vault](mongo80/timeout_vault.py), use the public
+local provider fixture and a 10 ms client limit. Delay a single
+key insert or lookup by 15 ms. Require a timeout, a command start
+in the correct namespace and one entry into the server delay.
+For decryption, open a fresh client and ClientEncryption after
+preparing the ciphertext. Record whether setup finished before
+enabling the delay. A slow setup or expiry before command dispatch
+leaves the corresponding server assertion unconfirmed.
+
+The [native binding](../../../tests/mongodb/contract/node_encryption.py)
+builds mongodb-client-encryption 7.0.0 against the same pinned
+libmongocrypt 1.21.3 as the C adapter. The three operations use
+explicit encryption and require no automatic query analysis.
+
 ### Initial DNS discovery
 
 Run `driver-model --offline --suite dns-seeds` and the separate

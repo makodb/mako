@@ -384,7 +384,7 @@ def plain_validation(port, req):
             "connected": connected, "ping": ping, "events": listener.events}
 
 
-def observe(port, plan, rust=None, legacy=None):
+def observe(port, plan, rust=None, legacy=None, node=None):
     import contract
     from mongo80 import vector_helpers
     from mongo80 import handshake_helpers, metadata_updates, plain_validation as plain
@@ -407,12 +407,21 @@ def observe(port, plan, rust=None, legacy=None):
         req = step.request
         if plan.suite == plain.SUITE:
             return plain_validation(port, req)
+        if plan.suite == contract.timeout_vault.SUITE:
+            import timeout_vault_target
+            return timeout_vault_target.observe(ports, req, node)
+        if plan.suite == contract.timeout_tailable.SUITE:
+            import timeout_tailable_target
+            return timeout_tailable_target.observe(ports, req, node)
+        if plan.suite == contract.timeout_streams.SUITE:
+            import timeout_stream_target
+            return timeout_stream_target.observe(ports, req)
         if plan.suite == contract.timeout_gridfs.SUITE:
             import timeout_gridfs_target
             return timeout_gridfs_target.observe(ports, req)
         if plan.suite == contract.timeout_transactions.SUITE:
             import timeout_transaction_target
-            return timeout_transaction_target.observe(ports, req)
+            return timeout_transaction_target.observe(ports, req, node)
         if plan.suite == contract.timeout_prose.BATCHES:
             import timeout_target
             return timeout_target.batches(port, req)

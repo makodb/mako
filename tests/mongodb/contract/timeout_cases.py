@@ -47,3 +47,54 @@ def gridfs(docs):
         if row.get(key) != step.request[key] or step.request["timeoutMS"] != 150:
             raise ValueError("review GridFS document or delay")
     return rows
+
+
+def programs():
+    from mongo80 import timeout_auth as auth
+    from mongo80 import timeout_gridfs as grid, timeout_prose as ops
+    from mongo80 import timeout_streams as streams, timeout_tailable as tails
+    from mongo80 import timeout_transactions as sessions, timeout_vault as vault
+
+    result = {i: [] for i in range(1, 12)}
+    for p in ops.histories():
+        result[8 if p.suite == ops.SELECTION else p.index].append(p)
+    for p in auth.histories():
+        result[4 if p.index < 2 else 8].append(p)
+    result[3].extend(vault.histories())
+    result[5].extend(p for p in tails.histories() if p.steps[0].request["mode"] == "ordinary")
+    result[5].extend(p for p in streams.histories() if p.steps[0].request["action"] == "block")
+    for p in (*grid.histories(), *sessions.histories()):
+        if p.suite != grid.SUITE or "idleMS" not in p.steps[0].request:
+            result[p.index].append(p)
+    return result
+
+
+def numbered(docs):
+    text = docs[PROSE]
+    lines = text.splitlines()
+    limit = lines.index("## Unit Tests")
+    headings = [(i, re.fullmatch(r"### (\d+)\. (.+)", line))
+                for i, line in enumerate(lines[:limit]) if line.startswith("### ")]
+    entries = []
+    seen = set()
+    for (start, heading), (num, plans) in zip(headings, programs().items(), strict=True):
+        if not heading or int(heading[1]) != num:
+            raise ValueError("review timeout prose numbering")
+        stop = headings[num][0] if num < len(headings) else limit
+        row = {"source": PROSE, "case": num, "heading": heading[2], "first": start + 1, "last": stop,
+               "suites": sorted({p.suite for p in plans}), "histories": [p.name for p in plans]}
+        if num == 2:
+            section = "\n".join(lines[start:stop])
+            uri, = re.findall(r"`(mongodb://localhost:23000/\?timeoutMS=1000)`", section)
+            if "mongocryptd" not in section or "did not contain a `maxTimeMS`" not in section or plans:
+                raise ValueError("review mongocryptd prerequisite")
+            row.update(requires="mongocryptd", uri=uri, database="admin",
+                       command={"ping": 1}, absent=["maxTimeMS"])
+        elif not plans:
+            raise ValueError("missing timeout prose history")
+        for p in plans:
+            if p.name in seen:
+                raise ValueError("repeated timeout witness " + p.name)
+            seen.add(p.name)
+        entries.append(row)
+    return entries

@@ -232,6 +232,9 @@ from mongo80 import heartbeat_prose
 from mongo80 import timeout_prose
 from mongo80 import timeout_transactions
 from mongo80 import timeout_gridfs
+from mongo80 import timeout_streams
+from mongo80 import timeout_tailable
+from mongo80 import timeout_vault
 from mongo80 import timeout_auth
 from mongo80 import handshake_mechanisms
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
@@ -392,7 +395,7 @@ def harness_id(home=sources.HOME):
     """Identify the runner, scheduler, adapters and offline tests separately."""
     sha = hashlib.sha256()
     root = home.parents[2]
-    files = [p for p in home.iterdir() if p.suffix in (".py", ".h", ".c") and p.is_file()]
+    files = [p for p in home.iterdir() if p.suffix in (".py", ".h", ".c", ".cjs") and p.is_file()]
     files.extend((home / "rust-observer").glob("Cargo.*"))
     files.extend(home.glob("dns-resolv.conf"))
     files.extend((home / "rust-observer/src").rglob("*.rs"))
@@ -3960,6 +3963,9 @@ def _suites():
             timeout_prose.BATCHES: [p for p in helpers if p.suite == timeout_prose.BATCHES],
             timeout_transactions.SUITE: [p for p in helpers if p.suite == timeout_transactions.SUITE],
             timeout_gridfs.SUITE: [p for p in helpers if p.suite == timeout_gridfs.SUITE],
+            timeout_streams.SUITE: [p for p in helpers if p.suite == timeout_streams.SUITE],
+            timeout_tailable.SUITE: [p for p in helpers if p.suite == timeout_tailable.SUITE],
+            timeout_vault.SUITE: [p for p in helpers if p.suite == timeout_vault.SUITE],
             timeout_prose.SELECTION: [p for p in helpers if p.suite == timeout_prose.SELECTION],
             **transaction_suites,
             auth_retries.SUITE: authenticated,
