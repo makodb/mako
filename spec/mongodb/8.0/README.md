@@ -25,6 +25,11 @@ consult the [source and executable links](inventory/crud_prose.jsonl).
 Run both the ordinary and fault selections to exercise their distinct
 requirements. The index records C interface limitations and removals.
 
+For the [change stream tests](interface.md#numbered-change-stream-prose-tests),
+the [topology index](inventory/stream_prose.jsonl) maps 13 active
+requirements to 25 applicable replica and router cases. Run the
+ordinary selection and both fault selections.
+
 The separate [prerequisite contracts](prerequisites.md) specify cases
 which need an environment unavailable to the current audit. They have
 their own canonical export, evidence, rejected examples and digest.

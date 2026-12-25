@@ -1134,6 +1134,7 @@ def inventory(offline, write):
         import published_output
         import published_crud
         import crud_prose
+        import stream_prose
         import published_updates
         import published_responses
         import unified
@@ -1312,6 +1313,7 @@ def inventory(offline, write):
                    "preferred_outputs": output_inputs,
                    "crud_programs": crud_inputs,
                    "crud_prose": crud_prose.extract(docs[crud_prose.PROSE], (root / crud_prose.TEST).read_text()),
+                   "stream_prose": stream_prose.extract(docs[stream_prose.PROSE], (root / stream_prose.TEST).read_text()),
                    "api_programs": api_inputs,
                    "api_transactions": api_transactions,
                    "monitored_reads": monitored,

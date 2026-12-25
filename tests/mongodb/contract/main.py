@@ -86,7 +86,7 @@ def command_line():
                             help="workers for offline tests, use 1 for serial diagnostics")
     primary = run.add_argument("--suite", choices=["wire", "catalog", "bulk", "bulk-options", "bulk-upserts",
                                           "bulk-sizes", "bulk-counts", "bulk-pages", "bulk-faults",
-                                          "stream-recovery", "stream-router-faults",
+                                          "stream-prose", "stream-recovery", "stream-router-faults",
                                           "crud-prose", "crud-prose-faults",
                                           "generated-ids", "insert-validation", "insert-faults",
                                           "name-validation", "namespace-errors", "namespace-router",

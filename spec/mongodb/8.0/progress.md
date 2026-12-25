@@ -12739,6 +12739,15 @@ index, six report tables and the assertion index. Preserve the
 router counter mismatch and twenty passing repeats on fresh
 pairs. No Mako run.
 
+**Numbered change stream tests**
+(`5455b1caa14cead5`, 16,482 histories, 4,699 rules, 2,209 documents).
+Trace all 19 numbered entries in the change stream test plan.
+Six were removed upstream. Require rule sites for all 25 applicable
+replica and router combinations across 13 active entries, including
+the case without a numbered C test. All 3,325 offline tests and 304
+stream, 56 replica recovery, 50 router recovery and 161 CRUD prose
+steps passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

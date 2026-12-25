@@ -15,6 +15,7 @@ import sys
 
 import sources
 import crud_prose
+import stream_prose
 import unified
 
 sys.path.insert(0, str(sources.SPEC))
@@ -3664,6 +3665,8 @@ def _suites():
     native = native_programs(rules, programs)
     prose, prose_faults = crud_prose.validate(sources.rows("crud_prose"), clients, native, rules)
     targets = native_programs(rules, programs, server_routers)
+    watches, watch_faults, watch_router_faults = stream_prose.validate(
+        sources.rows("stream_prose"), clients, native, targets, rules)
     discovery = native_programs(rules, programs, server_discovery)
     deployed = {p.name: p.profile for p in
                 plans + clients + storage + pools + native + targets + discovery + controlled + helpers
@@ -3974,8 +3977,9 @@ def _suites():
             "crud-prose": [rs[0], *prose],
             "crud-prose-faults": prose_faults,
             "bulk-faults": [p for p in native if getattr(p, "suite", None) == bulk_faults.SUITE],
-            "stream-recovery": [p for p in native if getattr(p, "suite", None) == stream_recovery.SUITE],
-            "stream-router-faults": [p for p in targets if stream_router_faults.selected(p)],
+            "stream-prose": [rs[0], routing.bootstrap(), voter_wire[0], *watches],
+            "stream-recovery": watch_faults,
+            "stream-router-faults": watch_router_faults,
             "bulk-handles": handle_calls,
             "generated-ids": generated_calls,
             "insert-validation": insert_validation,

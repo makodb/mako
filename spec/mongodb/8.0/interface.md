@@ -3780,6 +3780,50 @@ pre-image missing at delete time fails delivery. Account for the
 cursor during cleanup, allowing the error itself to close it. These
 short histories exclude expiration and truncation of retained history.
 
+### Numbered change stream prose tests
+
+The [topology index](inventory/stream_prose.jsonl) follows all
+[19 entries](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/change-streams/tests/README.md#L163-L248).
+The extractor checks source order, explicit removals, the topology
+exception and C functions with their registrations. Test 19 uses the
+published large-event scenario with the public C API. The pinned
+[C file](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/tests/test-mongoc-change-stream.c)
+has no corresponding numbered registration. Shared registrations
+and histories count once. A link describes a check and confers
+no passing verdict by itself.
+
+| Entries | Required observations |
+|---|---|
+| 1, 7, 11, 13 | Keep a live cursor after an empty opening. Expose each intermediate event identifier and the last post-batch position. |
+| 2 | Project away the token. Check server error 280, its non-resumable label, the previous position and absence of a retry. |
+| 3, 17, 18 | Kill the cursor and require error 43. Preserve the session, pipeline and options. Use startAfter before delivery, then resumeAfter. |
+| 4, 8 | Disable retryable reads. An aggregate failure is terminal. A failed kill during resume permits the new aggregate. Match each start and completion by request ID. |
+| 6 | Check the actual member role on a three-member replica set. Through mongos require the original nearest preference on both aggregates. |
+| 14 | For a nonempty first batch, check the getter before iteration for two token options and an inclusive time. Exclude mongos as specified. |
+| 19 | With pre-images enabled, update a ten MiB value. Require two ordered fragments with distinct ordinal fields. |
+| 5, 9, 10, 12, 15, 16 | Removed upstream. No executable or passing credit. |
+
+The ordinary selection uses 17 client histories and three deployment
+setups. A router can return clean empty batches while a queued event
+is pending. Within the fixture's 64-call window, each such batch must
+carry the same live cursor and a post-batch token matching the getter
+byte for byte. Check the following continuation and still require
+delivery. The call limit belongs to the test fixture.
+
+Each control selection adds three programs to a private deployment.
+The router controls use one endpoint of the test pair, so both
+control commands and the application share a router. The successful
+resume on that quiescent cursor returns an empty batch with no error.
+On the replica it returns the queued insert. The links distinguish
+these controlled scenarios from the unified test inventory.
+
+```sh
+for suite in stream-prose stream-recovery stream-router-faults
+do
+  scripts/mongodb_container.sh bash scripts/test_mongodb.sh run mongodb --offline --suite "$suite"
+done
+```
+
 ### Published watch programs
 
 The [runner examples](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/unified/poc-change-streams.json)
@@ -14721,7 +14765,7 @@ The [time-series example](https://github.com/mongodb/mongo/blob/11d6674e73e4b360
 preserves empty metadata and measurement timestamps even with the
 option false. Read every stored row after the metadata change.
 
-### Numbered CRUD prose tests
+## Numbered CRUD prose tests
 
 The [numbered inventory](inventory/crud_prose.jsonl) binds each
 [public test](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/tests/README.md)
