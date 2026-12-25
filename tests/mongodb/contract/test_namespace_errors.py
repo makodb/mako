@@ -42,6 +42,23 @@ class NamespaceErrors(unittest.TestCase):
                     if step.command == "renameCollection":
                         self.assertTrue(step.request["to"].startswith(db + "."))
 
+    def test_router_scope_and_operand_forms(self):
+        plans = list(n.routers(driver=False))
+        self.assertEqual(len(plans), 46)
+        self.assertEqual({p.profile for p in plans}, {"router"})
+        self.assertFalse(any(s.command in n.LOCAL_ONLY for p in plans for s in p.steps))
+        routed = {p.steps[1].command: p for p in plans if n.ROUTED in p.steps[1].rules}
+        self.assertEqual(set(routed), {"enableSharding", "mergeChunks", "shardCollection", "split",
+                                       "moveChunk", "movePrimary", "updateZoneKeyRange"})
+        for command, plan in routed.items():
+            prefix = plan.steps[0].request["$db"] + "." if command in (
+                "mergeChunks", "shardCollection", "split") else ""
+            for name, step in zip(n.NAMES, plan.steps[1::2], strict=True):
+                self.assertEqual(step.request["$db"], "admin")
+                self.assertEqual(step.request[command], prefix + name)
+        with self.assertRaisesRegex(ValueError, "invalid namespace rejection"):
+            contract.validate([replace(plans[0], profile="standalone")], contract.rulebook(), "wire")
+
     def test_server_and_driver_codes_must_match(self):
         p = next(p for p in n.selected(True) if p.name.endswith("_insert"))
         for name, call in zip(n.NAMES, p.steps[1::2], strict=True):

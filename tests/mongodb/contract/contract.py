@@ -1169,11 +1169,13 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError(f"invalid operator constraint history {plan.name}")
         discovery = layer == "client" and discovery_program(plan)
         if plan.name.removeprefix("driver-").startswith(namespace_errors.PREFIX) or any(
-                namespace_errors.CLIENT in s.rules or any(k.startswith("namespace.") for k in s.rules)
+                {namespace_errors.CLIENT, namespace_errors.ROUTE_CLIENT}.intersection(s.rules)
+                or any(k.startswith("namespace.") for k in s.rules)
                 for s in plan.steps):
             from mongo80.terms import same_pattern
             if namespace_cases is None:
-                namespace_cases = {p.name: p for p in namespace_errors.selected(layer == "client")}
+                namespace_cases = {p.name: p for routed in (False, True)
+                                   for p in namespace_errors.selected(layer == "client", routed)}
             if not same_pattern(plan, namespace_cases.get(plan.name)):
                 raise ValueError(f"invalid namespace rejection in {plan.name}")
         if layer == "client" and (plan.name.startswith(name_validation.PREFIX) or any(
@@ -3017,6 +3019,8 @@ def _suites():
     plans.extend(identifiers)
     namespace_wire = namespace_errors.selected(False)
     plans.extend(namespace_wire)
+    namespace_routed = namespace_errors.selected(False, router=True)
+    plans.extend(namespace_routed)
     encrypted_metadata_wire = list(encrypted_metadata.histories())
     plans.extend(encrypted_metadata_wire)
     router_options_wire = list(router_options.histories())
@@ -3451,6 +3455,8 @@ def _suites():
     clients.extend(name_checks)
     namespace_client = namespace_errors.selected(True)
     clients.extend(namespace_client)
+    namespace_routed_client = namespace_errors.selected(True, router=True)
+    clients.extend(namespace_routed_client)
     published_batches = published_collection_bulks()
     published_reads = list(stable_client.ordinary(estimated.histories(sources.rows("published_reads"))))
     clients.extend(published_reads)
@@ -3911,6 +3917,7 @@ def _suites():
             "insert-validation": insert_validation,
             "name-validation": name_checks,
             "namespace-errors": namespace_wire + namespace_client,
+            "namespace-router": [routing.bootstrap(), *namespace_routed, *namespace_routed_client],
             "insert-faults": [p for p in native if getattr(p, "suite", None) == insert_details.SUITE],
             "collection-bulk": collection_batches,
             "published-bulk": published_batches,

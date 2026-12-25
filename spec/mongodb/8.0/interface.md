@@ -14869,6 +14869,16 @@ include the database of the populated collection. Use the admin
 database for rename and cleanup commands. For `filemd5.root`, test
 the two strings containing NUL and require code 73 specifically.
 
+On the [single-shard router](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/core/commands_namespace_parsing.js#L207-L250),
+repeat the 39 shared namespace positions on both paths. Exclude
+the two capped copy positions, compact, reIndex and cleanupOrphaned
+as in the release fixture. Check seven more admin commands. Use
+fully qualified names for mergeChunks, shardCollection and split.
+Use the unqualified forms from the published cases for enableSharding,
+moveChunk, movePrimary and updateZoneKeyRange. Keep the same error
+codes and data checks. The private server test command godinsert is
+outside this public command inventory.
+
 The [split error schedules](mongo80/bulk_split_errors.py) combine the
 [driver prose cases](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/tests/README.md#L181-L234)
 with two size batches of two inserts. Seed duplicate keys at original

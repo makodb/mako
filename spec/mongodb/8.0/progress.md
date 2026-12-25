@@ -12604,6 +12604,14 @@ the prefix contents. All 3,294 tests, 612 namespace, 21 name
 and 4,693 GridFS steps passed. GridFS still matches 15 of 58
 independent public checks. No Mako run.
 
+**Routed collection name validation**
+(`50b9f3b6902b40b6`, 16,436 histories, 4,651 rules, 2,209 documents).
+Exercise 46 placements through mongos, including seven
+sharding-specific inputs. Retain independent replies, C errors
+and destination checks for each empty and NUL-containing name.
+All 3,295 tests, 680 routed steps, 612 standalone namespace
+steps and 21 C name steps passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
