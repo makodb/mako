@@ -747,6 +747,10 @@ Use `run mongodb --offline --suite selection-samples` for PyMongo's
 in-memory distributions, original fractional samples and a live
 nearest read. The existing `router-selection` suite measures live load.
 
+Run `run mongodb --offline --suite enumerate-collections` for
+[collection names and cursor metadata](interface.md#collection-enumeration-by-topology)
+on standalone, primary, direct secondary and mongos connections.
+
 Run `run mongodb --offline --suite uuid-binary` for the
 [UUID representations](interface.md#uuid-conversion-and-binary-subtypes)
 and `driver-model --offline --suite bson-prose` for the matching C

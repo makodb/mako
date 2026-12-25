@@ -135,6 +135,7 @@ class SuiteTests(unittest.TestCase):
                             "generic-commands": helpers,
                             "dbrefs": helpers,
                             "uuid-binary": helpers,
+                            "enumerate-collections": helpers,
                             "selection-samples": helpers,
                             "max-staleness": helpers,
                             "socks-client": helpers,

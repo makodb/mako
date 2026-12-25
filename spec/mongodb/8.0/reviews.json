@@ -395,6 +395,20 @@
       ],
       "reason": "The public agent identification table requires the first populated match. The C release serializes only provider and container fields. Evaluate both expectations on the initial handshake."
     },
+    "client.list_collections_capped_261": {
+      "kind": "driver",
+      "related": [
+        "client.list_collections_capped"
+      ],
+      "reason": "The names test requires the capped name. The C helper enables nameOnly by default even with a filter on options.capped. The manual limits available fields to name and type. Check for an empty array separately and test the explicit false control."
+    },
+    "client.list_collections_pages_261": {
+      "kind": "driver",
+      "related": [
+        "client.list_collections_pages"
+      ],
+      "reason": "Collection enumeration prohibits sending the inherited comment on getMore. The C command cursor uses its general comment rule. Check each interpretation on the same command stream and require full readback in both."
+    },
     "client.timeout_end_suppress": {
       "kind": "interpretation",
       "related": [

@@ -123,6 +123,7 @@ def command_line():
                                           "generic-commands",
                                           "dbrefs",
                                           "uuid-binary",
+                                          "enumerate-collections",
                                           "selection-samples",
                                           "max-staleness",
                                           "socks-client",

@@ -790,6 +790,9 @@ def command_timeout(plan):
 
 def connection_string(port, plan, trust):
     import contract
+    if any("observeCatalogMember" in s.request for s in plan.steps):
+        import enumeration_target
+        return enumeration_target.uri(port, plan, trust)
     if any("genericProbe" in s.request for s in plan.steps):
         from mongo80 import generic_commands
         from mongo80.terms import same_pattern

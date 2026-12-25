@@ -392,11 +392,16 @@ def observe(port, plan, rust=None, legacy=None, node=None, java=None, *, trust=N
     if type(plan) is not driver_helpers.Program or not any(
             p.name == plan.name and same_pattern(plan, p) for p in contract.helper_programs()):
         raise ValueError("unreviewed public helper program")
+    from mongo80 import replica
     routed = plan.profile == server_routers.PROFILE
-    ports = port if routed else (port,)
-    if (type(ports) is not tuple or len(ports) != (2 if routed else 1)
+    pair = routed or plan.profile == replica.VOTERS
+    ports = port if pair else (port,)
+    if (type(ports) is not tuple or len(ports) != (2 if pair else 1)
             or any(type(p) is not int or not 0 < p < 65536 for p in ports) or len(set(ports)) != len(ports)):
         raise ValueError("invalid private helper ports")
+    if plan.suite == contract.enumerate_collections.SUITE:
+        import enumeration_target
+        return enumeration_target.observe(ports, plan, adapter)
     if plan.suite == contract.oidc_human.SUITE:
         import oidc_human_target
         return oidc_human_target.observe(port, plan.steps[0].request)

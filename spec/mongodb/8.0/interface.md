@@ -15159,6 +15159,46 @@ cannot use the pending index. Restore the absent voter and join with
 metadata and no second index from the rejected group. Check an
 idempotent repeat after commit.
 
+### Collection enumeration by topology
+
+The [published test plan](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/enumerate-collections/enumerate-collections.md#test-plan)
+requires an ordinary and a capped collection in a new database.
+Give each one an index on `rank` and an inserted row. In a voting
+group wait for all three acknowledgments. The [programs](mongo80/enumerate_collections.py)
+observe the host and server id from the C command-started events.
+Compare the host with the independently established deployment role.
+
+| Client | Expected target |
+|---|---|
+| Standalone | The single server |
+| Replica set, secondary seed and secondary read preference | Elected primary |
+| Direct connection to the secondary | Connected secondary |
+| Router | The selected mongos |
+
+For each topology run four probes in separate databases and processes.
+Require the same endpoint and server id through exhaustion.
+
+* Retrieve the complete array of names. Exact unordered membership
+  rejects missing names, extra names, duplicates and index namespaces.
+* Pass `{"options.capped": true}` without specifying `nameOnly`.
+  The public array test requires just the capped name. The [C helper](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-database.c#L716-L749)
+  supplies `nameOnly: true`. The [manual](https://www.mongodb.com/docs/v8.0/reference/command/listCollections/)
+  limits the filter to name and type in that form. Separately check
+  for the empty array this predicts.
+* Set `nameOnly: false` explicitly with the same filter. Require the
+  capped name and the unchanged option in the outgoing command.
+* Use the cursor helper with a first batch of one and a BSON comment.
+  Return both names, types, options, UUIDs and primary index models.
+  The index documents must omit `ns`. Require at least one getMore.
+  The [enumeration rule](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/enumerate-collections/enumerate-collections.md#L81-L94)
+  prohibits sending the inherited comment again. Independently
+  check the [general C cursor behavior](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-cursor.c#L1574-L1593)
+  that copies it on every continuation.
+
+These checks cover a string-array helper and an untyped document
+cursor. They impose no language-specific collection class or
+statically typed index model requirements.
+
 ### Release catalog declarations and private storage profiles
 
 The [declaration cases](mongo80/catalog_declarations.py) verify both

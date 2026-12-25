@@ -13665,6 +13665,15 @@ took 162.1 seconds after sharing coverage and deferring cycle scans,
 down from 247.7 seconds. The complete pair of live runs had identical
 binary hashes, history digests, witness counts and verdicts. No Mako run.
 
+**Collection enumeration by topology**
+(`a3f2f3a13b0d26cb`, 20,883 histories, 5,094 rules, 2,754 documents).
+Both manifests agreed and all 3,643 offline checks passed. The
+[four configurations](interface.md#collection-enumeration-by-topology)
+checked 168 steps. Of these, 160 passed. Each configuration disagreed
+with the public guidance on filtering capped names and forwarding
+comments. All eight alternate predictions matched. Nothing was
+skipped and the report replayed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
