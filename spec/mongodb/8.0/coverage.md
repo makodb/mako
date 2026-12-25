@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `50b9f3b6902b40b6`. Regenerate with `coverage --matrix`.
+Snapshot `048443881777e2fa`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -111,7 +111,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Sampled-que
 | secure-router | 4 | 0 | 10 | 0 | 0 | 0 | 130 | 0 | 0 | 126 | 0 |
 | session-store | 16 | 1 | 122 | 0 | 0 | 0 | 36 | 0 | 0 | 16 | 0 |
 | shard-candidate | 10 | 0 | 160 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| standalone | 11057 | 29 | 35418 | 0 | 6 | 1 | 34114 | 0 | 3336 | 28732 | 1 |
+| standalone | 11065 | 29 | 35418 | 0 | 6 | 1 | 34146 | 0 | 3336 | 28759 | 1 |
 | tls-files | 6 | 0 | 39 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | two-routers | 77 | 0 | 90 | 0 | 0 | 0 | 925 | 0 | 86 | 395 | 0 |
 | two-shard-routers | 9 | 0 | 105 | 0 | 0 | 0 | 228 | 0 | 0 | 102 | 0 |
@@ -411,7 +411,7 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 | `compact` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 18 | 0 | 0 | 0 | 0 | 0 | 11 | 12 | 16 | 4/4 |
 | `compactStructuredEncryptionData` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 23 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 12 | 12 | 14 | 1/1 |
 | `convertToCapped` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 10 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 21 | 0 | 0 | 0 | 0 | 0 | 22 | 16 | 17 | 3/3 |
-| `create` | partial | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 654 | 4 | 252 | 0 | 4 | 16 | 0 | 0 | 0 | 0 | 0 | 630 | 0 | 0 | 4 | 43 | 6 | 1312 | 303 | 1823 | 22/22 |
+| `create` | partial | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 654 | 4 | 252 | 0 | 4 | 16 | 0 | 0 | 0 | 0 | 0 | 630 | 0 | 0 | 4 | 43 | 6 | 1312 | 303 | 1828 | 22/22 |
 | `createIndexes` | partial | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 249 | 0 | 117 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 656 | 0 | 0 | 4 | 131 | 11 | 1057 | 114 | 767 | 24/24 |
 | `currentOp` | partial, [deprecated 6.2](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/currentOp.txt#L21) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 55 | 0 | 0 | 0 | 14 | 0 | 63 | 6 | 17 | 4/4 |
 | `drop` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 26 | 0 | 16 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 35 | 0 | 0 | 0 | 16 | 0 | 81 | 12 | 134 | 2/2 |
@@ -450,7 +450,7 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 | Command | Status | balanced-routers | certificate-users | columnstore-enabled | compress-disabled | compress-snappy | compress-snappy-zlib | compress-snappy-zstd | compress-zlib | compress-zstd | compress-zstd-zlib | compute | configured | depth-hundred | depth-minimum | historical-series | key-vault-replica | key-vault-write-concern | log-rename | log-reopen | no-scripting | oidc-local-peer | preset-router | private-shutdown | queryable-encryption | rank-fusion | replica | replicated-record-ids | router | sampled-queries | sampling | search-peer | secure | secure-replica | secure-router | session-store | shard-candidate | standalone | tls-files | two-routers | two-shard-routers | two-shards | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `aggregate` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 29 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 6 | 0 | 0 | 72 | 402 | 0 | 363 | 27 | 13 | 51 | 0 | 0 | 0 | 62 | 0 | 6806 | 0 | 0 | 4 | 383 | 41 | 5669 | 2592 | 6276 | 12/12 |
-| `count` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 24 | 0 | 71 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 293 | 0 | 0 | 0 | 43 | 14 | 375 | 70 | 116 | 8/8 |
+| `count` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 24 | 0 | 71 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 293 | 0 | 0 | 0 | 43 | 14 | 375 | 70 | 124 | 8/8 |
 | `distinct` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 27 | 0 | 50 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 212 | 0 | 0 | 0 | 15 | 14 | 276 | 42 | 194 | 7/7 |
 | `mapReduce` | partial, [deprecated 5.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/fact-use-aggregation-not-map-reduce.rst#L1) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 12 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 83 | 0 | 0 | 0 | 16 | 0 | 46 | 69 | 73 | 15/15 |
 
@@ -521,11 +521,11 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 
 | Command | Status | balanced-routers | certificate-users | columnstore-enabled | compress-disabled | compress-snappy | compress-snappy-zlib | compress-snappy-zstd | compress-zlib | compress-zstd | compress-zstd-zlib | compute | configured | depth-hundred | depth-minimum | historical-series | key-vault-replica | key-vault-write-concern | log-rename | log-reopen | no-scripting | oidc-local-peer | preset-router | private-shutdown | queryable-encryption | rank-fusion | replica | replicated-record-ids | router | sampled-queries | sampling | search-peer | secure | secure-replica | secure-router | session-store | shard-candidate | standalone | tls-files | two-routers | two-shard-routers | two-shards | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 35 | 0 | 30 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 231 | 0 | 0 | 0 | 0 | 0 | 217 | 81 | 269 | 21/21 |
+| `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 35 | 0 | 30 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 231 | 0 | 0 | 0 | 0 | 0 | 217 | 81 | 272 | 21/21 |
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 51 | 0 | 175 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 370 | 0 | 0 | 0 | 21 | 6 | 447 | 173 | 491 | 10/10 |
 | `find` | partial | 0 | 54 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 4 | 5 | 8 | 0 | 11 | 1 | 0 | 37 | 1692 | 5 | 1536 | 17 | 2 | 11 | 0 | 0 | 0 | 6 | 0 | 11160 | 0 | 14 | 13 | 5680 | 331 | 19484 | 1231 | 12740 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 48 | 0 | 262 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 807 | 0 | 0 | 0 | 19 | 5 | 920 | 221 | 897 | 15/15 |
-| `insert` | partial | 0 | 8 | 0 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 3 | 1 | 0 | 37 | 1341 | 2 | 663 | 10 | 2 | 16 | 0 | 0 | 0 | 1 | 0 | 5839 | 0 | 8 | 24 | 616 | 158 | 8459 | 368 | 7275 | 6/6 |
+| `insert` | partial | 0 | 8 | 0 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 3 | 1 | 0 | 37 | 1341 | 2 | 663 | 10 | 2 | 16 | 0 | 0 | 0 | 1 | 0 | 5839 | 0 | 8 | 24 | 616 | 158 | 8459 | 368 | 7278 | 6/6 |
 | `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 85 | 0 | 181 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 2015 | 0 | 4 | 0 | 506 | 6 | 2614 | 183 | 2246 | 16/16 |
 
 ### Replication Commands
@@ -534,7 +534,7 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `appendOplogNote` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 15 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 12 | 3 | 3 | 1/1 |
 | `applyOps` | partial, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/applyOps.txt#L22) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 41 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 18 | 28 | 1 | — |
-| `hello` | partial | 10 | 6 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | 0 | 1 | 0 | 62 | 0 | 99 | 10 | 4 | 0 | 47 | 2 | 2 | 2 | 43 | 236 | 28 | 3 | 5 | 321 | 90 | 1042 | 45 | 178 | — |
+| `hello` | partial | 10 | 6 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 2 | 0 | 1 | 0 | 62 | 0 | 99 | 10 | 4 | 0 | 47 | 2 | 2 | 2 | 43 | 236 | 28 | 3 | 5 | 321 | 90 | 1042 | 45 | 186 | — |
 | `replSetAbortPrimaryCatchUp` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 1 | 6 | 1 | — |
 | `replSetFreeze` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 9 | 11 | 6 | 2 | — |
 | `replSetGetConfig` | partial | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 1 | 0 | 35 | 0 | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | 2 | 0 | 0 | 1 | 2 | 2 | 26 | 73 | 3 | 19 | 2/2 |

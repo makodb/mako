@@ -14781,6 +14781,16 @@ acknowledgment flag, no exception and no result object. An explicit
 countDocuments on the same standalone connection must return three
 in both cases.
 
+The [driver specification](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/bulk-write.md#L946-L954)
+removed the explicit size check for unacknowledged writes. Keep
+[libmongoc 2.6.1's case 10](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/tests/test-mongoc-crud.c#L882-L951)
+as a separate release requirement. For the [C size guard](mongo80/bulk_silent.py)
+the generated ObjectId costs 17 bytes and an explicit int32 key
+costs nine. Exactly 16 MiB of BSON must fit. Check the stored field's
+byte count. With one extra byte or the original overlong input,
+require no command, a diagnostic naming both sizes, no result and
+an unchanged collection. Check insert and replacement separately.
+
 [Case 11](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/tests/README.md#L383-L562)
 isolates the namespace charge. The [two requests](mongo80/bulk_namespace.py)
 use separate seven-byte names for the first collection to keep

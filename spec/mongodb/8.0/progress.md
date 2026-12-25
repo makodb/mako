@@ -12612,6 +12612,15 @@ and destination checks for each empty and NUL-containing name.
 All 3,295 tests, 680 routed steps, 612 standalone namespace
 steps and 21 C name steps passed. No Mako run.
 
+**Unacknowledged writes at the document limit**
+(`048443881777e2fa`, 16,444 histories, 4,654 rules, 2,209 documents).
+Keep retired CRUD case 10 as a libmongoc 2.6.1 check. Count the
+generated or supplied identifier bytes and check replacement
+documents independently. All 32 new steps, 3,297 offline tests,
+14 count and 45 fault steps passed. The size suite passed 105
+of 108 steps and all six independent comparisons. The earlier
+split and two missing partial results still differ. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

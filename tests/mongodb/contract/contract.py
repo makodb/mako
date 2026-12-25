@@ -206,7 +206,7 @@ from mongo80 import backup_barriers, command_directory
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
 from mongo80 import bulk as bulk_model, bulk_client, bulk_failures, bulk_handles, collection_bulk
 from mongo80 import bulk_counts, bulk_duplicates, bulk_faults, bulk_oversize, bulk_pages, bulk_sizes
-from mongo80 import bulk_namespace, bulk_payload
+from mongo80 import bulk_namespace, bulk_payload, bulk_silent
 from mongo80 import generated_ids, insert_details
 from mongo80 import name_validation, namespace_errors
 from mongo80 import bulk_split_errors, bulk_upserts
@@ -1196,9 +1196,14 @@ def validate(plans, rules, layer="wire"):
                 {bulk_namespace.SPLIT, bulk_namespace.STORED}.intersection(s.rules)
                 for s in plan.steps)) and not bulk_namespace.registered(plan):
             raise ValueError(f"invalid bulk namespace in {plan.name}")
+        if layer == "client" and (plan.name.startswith(bulk_silent.PREFIX) or any(
+                {bulk_silent.REFUSE, bulk_silent.ALLOW, bulk_silent.STORED}.intersection(s.rules)
+                for s in plan.steps)) and not bulk_silent.registered(plan):
+            raise ValueError(f"invalid unacknowledged size check in {plan.name}")
         if layer == "client" and (plan.name.startswith(bulk_payload.PREFIX) or any(
                 "checkAcknowledged" in s.request or {bulk_payload.WRITE, bulk_payload.UNACK, bulk_payload.COUNT,
-                "client.bulk_precreate"}.intersection(s.rules) for s in plan.steps)) and not bulk_payload.registered(plan):
+                "client.bulk_precreate"}.intersection(s.rules) for s in plan.steps)) and not (
+                    bulk_payload.registered(plan) or bulk_silent.registered(plan)):
             raise ValueError(f"invalid bulk payload in {plan.name}")
         if layer == "client" and (plan.name.startswith(bulk_oversize.PREFIX) or any(
                 {bulk_oversize.RULE, "client.bulk_late_size", "client.bulk_late_prefix"}.intersection(s.rules)
@@ -3438,6 +3443,7 @@ def _suites():
     size_calls.extend(stable_client.ordinary(bulk_split_errors.clients()))
     size_calls.extend(stable_client.ordinary(bulk_oversize.clients()))
     size_calls.extend(stable_client.ordinary(bulk_payload.clients()))
+    size_calls.extend(stable_client.ordinary(bulk_silent.clients()))
     size_calls.extend(stable_client.ordinary(bulk_namespace.clients()))
     clients.extend(size_calls)
     count_calls = list(stable_client.ordinary(bulk_counts.clients()))
