@@ -65,14 +65,18 @@ class Findings(unittest.TestCase):
         site = {"history": "failpoint_delay", "command": "insert", "profile": "test-commands",
                 "continued": True, "step": 5, "type": "violation", "obligations": list(rules)}
         self.assertEqual(findings.position(suite, site, rules)[0], "Needs classification")
-        for step, command, minimum in ((5, "insert", 80), (2, "ping", 500)):
+        from mongo80 import fail_points
+        plan, = (p for p in fail_points.histories() if p.name == "failpoint_delay")
+        measured = [(i, s.command, s.elapsed.minimum) for i, s in enumerate(plan.steps, 1) if s.elapsed]
+        self.assertEqual(measured, [(3, "ping", 500), (5, "insert", 80)])
+        for step, command, minimum in measured:
             timed = dict(site, step=step, command=command, elapsedNS=minimum * 1_000_000 - 1)
             title, result = findings.position(suite, timed, rules)
             self.assertEqual(title, "Minimum wait for a blocked command")
             self.assertEqual(result["rules"], ["failpoint.block"])
             self.assertEqual(result["positionRules"], list(rules))
             self.assertEqual((result["minimumMS"], result["elapsedNS"]), (minimum, timed["elapsedNS"]))
-            for bad in (dict(step=4), dict(profile="router"), dict(history="timing"), dict(continued=False),
+            for bad in (dict(step=2), dict(step=4), dict(profile="router"), dict(history="timing"), dict(continued=False),
                         dict(elapsedNS=minimum * 1_000_000), dict(elapsedNS=-1), dict(elapsedNS=False),
                         dict(obligations=["failpoint.error"]), dict(compactionBusy=True)):
                 with self.assertRaises(ValueError):

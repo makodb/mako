@@ -305,7 +305,9 @@ def position(suite, failure, rules):
     if "elapsedNS" in failure:
         # The reference report has already validated this against the frozen probe.
         # Only a measured short wait identifies which assertion on this step failed.
-        delays = {(2, "ping"): 500, (5, "insert"): 80}
+        # The ping is dispatched before the control wait. Its reply and
+        # elapsed interval belong to position three in the frozen history.
+        delays = {(3, "ping"): 500, (5, "insert"): 80}
         minimum = delays.get((site.get("step"), site.get("command")))
         elapsed = failure["elapsedNS"]
         require(name == "failpoint_delay" and site["suite"] == "failpoints" and site["channel"] == "step"

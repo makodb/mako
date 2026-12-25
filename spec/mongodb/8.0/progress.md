@@ -12968,6 +12968,15 @@ offline tests and 86 new steps passed. The 112 collection and
 on path updates. Twelve of 28 independent predictions matched.
 No Mako run.
 
+**Session ownership on namespace changes and delayed reply evidence**
+(`a8a3fb4c1842c0b0`, 16,597 histories, 4,763 rules, 2,324 documents).
+Check the session on creation, deletion and renaming of private
+collections and deletion of two disposable databases. Verify names
+and the renamed handles. Attribute delayed ping timing to the reply
+after the overlap check. Keep both short waits as failures.
+All 3,374 offline tests and all 429 namespace, catalog, collection
+and generic command steps passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

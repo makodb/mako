@@ -199,7 +199,9 @@ bool invoke_catalog(mongoc_client_t *client, mongoc_collection_t *coll, const bs
         bool causal = !strcmp(name, "contract_causal_disposable") && bson_has_field(req, "useSession");
         bool concern = !strcmp(name, "contract_ack_disposable") &&
                        (bson_has_field(req, "injectConcern") || bson_has_field(req, "observeServerReplies"));
-        if (!causal && !concern) {
+        bool session = bson_has_field(req, "sessionDatabase") &&
+                       (!strcmp(name, "catalog_session_first") || !strcmp(name, "catalog_session_second"));
+        if (!causal && !concern && !session) {
             exit(2);
         }
         mongoc_database_t *db = mongoc_client_get_database(client, name);

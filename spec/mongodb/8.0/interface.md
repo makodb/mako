@@ -5067,6 +5067,13 @@ removal and enumeration. Filter by the known database or collection.
 Use separate index keys for successive writes and check the resulting
 index list and seed document after the rejection cases.
 
+Use `--suite session-namespaces` for create, drop, renameCollection
+and dropDatabase. Each pair acts on two private namespaces. Read
+through the updated handle immediately after each rename. Check all
+source and target names after testing the wrong client and the
+disposed session. The database-drop program accepts just two fixed
+fixture databases and requires its complete registered schedule.
+
 ### Session ownership across fork
 
 Run `--suite session-fork` for [tests 12 and 13](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/sessions/tests/README.md#L154-L173).

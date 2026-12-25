@@ -101,17 +101,20 @@ def registered(plan):
 
 
 def prefixes():
-    from . import session_catalog, session_commands
-    return PREFIX, session_commands.PREFIX, session_catalog.PREFIX
+    from . import session_catalog, session_commands, session_namespaces
+    return PREFIX, session_commands.PREFIX, session_catalog.PREFIX, session_namespaces.PREFIX
 
 
 def selected(plan):
-    from . import session_catalog, session_commands
-    tags = {PAIR, FOREIGN, RELEASED, session_commands.PAIR, session_catalog.PAIR}
+    from . import session_catalog, session_commands, session_namespaces
+    tags = {PAIR, FOREIGN, RELEASED, session_commands.PAIR, session_catalog.PAIR,
+            session_namespaces.FIXTURE, session_namespaces.PAIR}
     return plan.name.startswith(prefixes()) or any(
-        tags.intersection(s.rules) or "methodCommand" in s.request for s in plan.steps)
+        tags.intersection(s.rules) or {"methodCommand", "sessionDatabase"}.intersection(s.request)
+        for s in plan.steps)
 
 
 def approved(plan):
-    from . import session_catalog, session_commands
-    return registered(plan) or session_commands.registered(plan) or session_catalog.registered(plan)
+    from . import session_catalog, session_commands, session_namespaces
+    return (registered(plan) or session_commands.registered(plan) or session_catalog.registered(plan)
+            or session_namespaces.registered(plan))
