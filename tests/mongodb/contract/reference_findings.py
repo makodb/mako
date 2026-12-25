@@ -139,6 +139,7 @@ TOPICS = (
     ("Strict API admission of movePrimary", "api.primary"),
     ("Primary after the strict API command", "api.unchanged"),
     ("Strict version one read fields", "api.unstable_read client.strict_read"),
+    ("Strict version one write fields", "api.unstable_write api.strict_write client.strict_write"),
     ("Authentication error on checkout", "client.fault_auth_checkout"),
     ("Cursor checkout behind the load balancer", "client.fault_lb_cursor"),
     ("C cursor connection behind the load balancer",

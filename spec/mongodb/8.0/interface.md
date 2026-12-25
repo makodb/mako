@@ -9454,6 +9454,24 @@ document. Check both options and the absence of the deprecation flag
 in the started event, then the C result, reply and matching server
 error on rejection. Keep raw and C data in separate namespaces.
 
+#### Strict API write fields
+
+On 22 [write paths](mongo80/api_write_fields.py), require a command
+error with code 323 and name `APIStrictError` before any operation.
+Read back the single initial row. Remove only the excluded field and
+repeat the same strict write. Check the reply including the preimage
+or per-item bulk results where applicable. Read the final collection
+in identifier order. The counter changes by one on successful update,
+which distinguishes duplicate execution.
+
+Use the ordinary inline form for the raw and C paths. Repeat all 18
+eligible raw cases with the named OP_MSG sequences and preserve that
+encoding for the successful control. In the two-sequence bulk command
+the excluded sort is on the second operation. The first operation
+would insert a different identifier. No partial insertion is allowed.
+For an excluded `userRoles` nested in `runtimeConstants`, preserve
+the wall and cluster times in the successful control.
+
 #### API continuation parameters
 
 Let P be either the empty set of API parameters or version `"1"` with

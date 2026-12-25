@@ -11479,6 +11479,16 @@ succeeded. Only fields had an independent ignore prediction. It
 matched twice. Every control passed, as did all 97 primary steps
 in the stable selection. Its four separate comparisons still failed.
 
+**Strict API write fields**
+(`9211682348d1470a`, 12,355 histories, 4,375 rules, 2,170 documents).
+Both manifest exports agreed. The offline checks passed 3,015 tests.
+All 332 steps passed in the 62 strict write histories. Both inline
+forms and all 18 additional sequence trials preserved the original
+row on rejection and produced the specified final documents after
+the control write. The read selection repeated its eight count
+differences in 342 steps. The stable selection passed 97/97 primary
+steps with the same four separate differences.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

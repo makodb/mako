@@ -42,6 +42,8 @@ later history.
 
 Use `--suite strict-read-fields` to check [strict API field boundaries](interface.md#strict-api-field-boundaries)
 on the wire and with a versioned C client.
+Use `--suite strict-write-fields` to check [strict API write fields](interface.md#strict-api-write-fields)
+with inline documents and named OP_MSG sequences.
 
 Use `--suite default-propagation` for [replica set defaults](interface.md#global-concern-defaults)
 across elections and restarts. Use `--module test_default_propagation`
