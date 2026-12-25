@@ -10329,6 +10329,22 @@ expressions, set membership and literal text operations. Explicit
 simple collation reverts to binary comparison. Only the declared
 string and comparison domains have predictions.
 
+#### Collated array projections
+
+The [array collation cases](mongo80/array_collation.py) run under
+`--suite array-collation`. Compare words with English secondary
+strength on the command, overriding a case-sensitive collection
+default, or inherited from the collection. Require the original
+spelling at the matched position in the read, original update image
+and deleted image. Skip scalar array entries when matching a field
+of an embedded document.
+
+For the four published elements, `$sortArray` must put both spellings
+of A before both spellings of B. The 8.0 manual leaves stability
+unspecified. Permit precisely the four orders within those groups.
+Missing array inputs produce null. Check every stored row after
+each change and keep the original array order in storage.
+
 #### Stable shared arguments
 
 Use [explicit strict requests](mongo80/api_stable_shared.py) with each

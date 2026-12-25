@@ -73,6 +73,19 @@ def representatives(items, mode, rules):
     return [values[0] if len(values) == 1 else OneOf(tuple(values)) for values in groups.values()]
 
 
+def element_match(condition, mode, rules):
+    """One word inside an embedded document in the case-insensitive array example."""
+    require(mode == {"locale": "en_US", "strength": 2} and type(condition) is dict
+            and set(condition) == {"$elemMatch"}, "secondary-strength English element match")
+    target = condition["$elemMatch"]
+    require(type(target) is dict and len(target) == 1, "one word in the element")
+    key, = target
+    require(type(key) is str and key.isalpha() and type(target[key]) is str, "word equality")
+    word_rules(mode, rules)
+    rules.add("collation.array_match")
+    return lambda item: type(item) is dict and equivalent(item.get(key), target[key], mode)
+
+
 def matcher(selector, rules, mode, *, expression=None):
     if not mode or mode["locale"] == "simple":
         return predicate(selector, rules, expression=expression)
@@ -80,6 +93,13 @@ def matcher(selector, rules, mode, *, expression=None):
         return numeric_strings.matcher(selector, mode["numericOrdering"], rules)
     if selector and linguistic.enabled(mode):
         return linguistic.matcher(selector, mode, rules)
+    if type(selector) is dict and any(type(v) is dict and "$elemMatch" in v for v in selector.values()):
+        arrays = [k for k, v in selector.items() if type(v) is dict]
+        require(len(arrays) == 1 and type(arrays[0]) is str and arrays[0].isalpha(), "one collated array predicate")
+        field, = arrays
+        element = element_match(selector[field], mode, rules)
+        other = matcher({k: v for k, v in selector.items() if k != field}, rules, mode)
+        return lambda row: (other(row) and type(row.get(field)) is list and any(map(element, row[field])))
     require(type(selector) is dict and all(type(field) is str and field and not field.startswith("$")
             and "." not in field and type(arg) in (str, int) for field, arg in selector.items()),
             "direct equality on scalar fields")

@@ -12173,6 +12173,16 @@ The existing collation selection passed 2,996/2,996 and the index
 metadata and array controls passed 58/58 and 56/56. All 3,203
 offline tests passed.
 
+**Collated positions and tied array sort keys**
+(`2d576c3a783e6946`, 14,651 histories, 4,542 rules, 2,205 documents).
+Use the published English arrays for explicit, overriding and
+inherited comparisons. Check the selected position, missing sort
+inputs, the deletion image and spelling. Exactly four of 24
+permutations preserve both equivalence classes. The six new
+histories passed 70/70 steps. The projected collation and existing
+controls passed 200/200 and 2,996/2,996. The offline gate passed
+all 3,205 tests.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

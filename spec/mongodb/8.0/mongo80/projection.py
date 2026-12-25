@@ -1,8 +1,8 @@
 """Find and findAndModify projections, including array operators and computed paths."""
 
-from . import collated_values, project_paths, query
+from . import collated_values, collation, project_paths, query
 from .predicate import condition, predicate
-from .terms import LastField, require
+from .terms import LastField, OneOf, require
 
 
 def flag(value):
@@ -101,6 +101,31 @@ def element(spec, rules):
     return lambda item: type(item) is dict and matches(item)
 
 
+def collated_sort(rows, spec, rules, mode):
+    """The two English equivalence classes have unspecified internal order."""
+    require(mode == {"locale": "en_US", "strength": 2}, "documented English array sort")
+    source = {"$sortArray": {"input": "$array", "sortBy": {"str": 1}}}
+    require(spec.get("sortedArray") == source, "direct array projection")
+    keep = {k: v for k, v in spec.items() if k != "sortedArray"}
+    require(keep in ({}, {"_id": 1, "str": 1}), "documented sibling fields")
+    rules.add("collation.array_sort")
+    out = []
+    for row in rows:
+        base = {"_id": row["_id"], **({"str": row["str"]} if keep else {})}
+        items = row.get("array")
+        if items is None:
+            out.append({**base, "sortedArray": None})
+            continue
+        require(type(items) is list and len(items) == 4 and
+                all(type(v) is dict and set(v) == {"str"} and type(v["str"]) is str for v in items)
+                and {v["str"] for v in items} == {"a", "A", "b", "B"}, "two pairs of equivalent words")
+        first, last = ([v for v in items if collation.equivalent(v["str"], key, mode)]
+                       for key in ("a", "b"))
+        out.append(OneOf(tuple({**base, "sortedArray": left + right}
+                               for left in (first, first[::-1]) for right in (last, last[::-1]))))
+    return out
+
+
 def apply(rows, spec, selector, rules, mode=None, *, scope=None):
     """Return None for a required command failure, never for an unmodeled input."""
     if reason := violation(spec):
@@ -111,6 +136,9 @@ def apply(rows, spec, selector, rules, mode=None, *, scope=None):
                for k, v in spec.items()):
         if not all(flag(v) for v in spec.values()) or any("." in k for k in spec):
             effective = mode if mode and mode["locale"] != "simple" else None
+            if effective and type(spec.get("sortedArray")) is dict and "$sortArray" in spec["sortedArray"]:
+                require(not scope, "no variables on array sort")
+                return collated_sort(rows, spec, rules, effective)
             if effective:
                 require(not scope and collated_values.supported(spec), "collated projection")
             return project_paths.render(rows, spec, rules, {} if scope is None else scope, "find",
@@ -121,7 +149,8 @@ def apply(rows, spec, selector, rules, mode=None, *, scope=None):
     extra = spec.keys() - ordinary.keys()
     if not extra:
         return query.project(rows, ordinary, rules)
-    require(not mode and len(extra) == 1, "one array projection with simple comparison")
+    require(len(extra) == 1 and (not mode or next(iter(extra)).endswith(".$")),
+            "one array projection with simple comparison or collated position")
     key, = extra
     expr = spec[key]
     is_positional = key.endswith(".$")
@@ -145,7 +174,17 @@ def apply(rows, spec, selector, rules, mode=None, *, scope=None):
     require(len(path) == 1 and all(v or k == "_id" for k, v in ordinary.items()), "inclusion with array")
     if is_positional:
         require(flag(expr) and expr, "positional inclusion")
-        choose = positional(selector, field, rules)
+        if mode:
+            require(field in selector and not scope, "one collated position from the matched array")
+            matches = collation.element_match(selector[field], mode, rules)
+            rules.add("collation.array_position")
+
+            def choose(row):
+                selected = [item for item in row[field] if matches(item)]
+                require(selected, "collated match required")
+                return selected[:1]
+        else:
+            choose = positional(selector, field, rules)
     else:
         query.fields(expr, ["$elemMatch"])
         matches = element(expr["$elemMatch"], rules)
