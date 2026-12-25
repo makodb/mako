@@ -13548,6 +13548,19 @@ ReadPreference instance and omitted the field for its string spelling.
 Both predictions are retained. The report replay found no unconfirmed,
 blocked or unexamined steps. No Mako run.
 
+**DBRef models, key validation and Extended JSON**
+(`e398549c44306265`, 19,704 histories, 5,025 rules, 2,397 documents).
+Both manifest generations matched and all 3,590 offline tests
+passed. The [DBRef checks](interface.md#dbrefs-and-extended-json)
+passed 32/33 MongoDB steps. The explicit null database survived
+storage, but PyMongo decoded the value as a reference. All 19
+published model examples and four explicit lookups passed.
+Private C passed 66 of 71 programs and 104 of 109 calls, including
+the 17 DBRef validation fixtures. Numeric $type, integer overflow
+in both directions and the 100- and 200-level parser recommendations
+differed. Both isolated reports replayed with no unchecked steps.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -5,7 +5,8 @@ import re
 
 PROSE = {
     "bson.h": ("append_int32", "append_document_begin", "append_document_end", "append_regex_w_len",
-               "append_iter", "validate_with_error", "as_relaxed_extended_json", "init_from_json"),
+               "append_iter", "validate_with_error", "validate_with_error_and_offset",
+               "as_relaxed_extended_json", "as_canonical_extended_json", "init_from_json"),
     "bson-iter.h": ("iter_next", "iter_find", "iter_find_w_len", "iter_find_case", "iter_find_descendant"),
 }
 

@@ -118,6 +118,7 @@ def command_line():
                                           "oidc-human",
                                           "trace-client",
                                           "generic-commands",
+                                          "dbrefs",
                                           "socks-client",
                                           "timeout-selection",
                                           "timeout-handshakes",

@@ -238,6 +238,7 @@ from mongo80 import timeout_vault
 from mongo80 import oidc_human
 from mongo80 import trace_prose
 from mongo80 import generic_commands
+from mongo80 import dbrefs
 from mongo80 import socks_prose
 from mongo80 import timeout_auth
 from mongo80 import handshake_mechanisms
@@ -2477,7 +2478,7 @@ def local_cases():
             library.SUITE: library.histories(),
             bson_time.SUITE: bson_time.histories(sources.rows("oid_times")),
             vector_views.SUITE: vector_views.histories(sources.rows("bson_vectors")),
-            bson_prose.SUITE: bson_prose.histories(),
+            bson_prose.SUITE: [*bson_prose.histories(), *dbrefs.validations(sources.rows("dbref_validation"))],
             bson_corpus.SUITE: bson_corpus.histories(sources.rows("bson_corpus")),
             log_settings.SUITE: log_settings.histories(),
             uri_parser.SUITE: uri_parser.histories(sources.rows("uri_cases")),
@@ -2583,6 +2584,9 @@ def isolated():
                 if node.module == "datetime" and [a.name for a in node.names] == ["datetime", "timezone"]:
                     continue
                 if node.module == "json" and [alias.name for alias in node.names] == ["loads"]:
+                    continue
+                if (path.name == "extended_json.py" and node.module == "json"
+                        and [alias.name for alias in node.names] == ["dumps"]):
                     continue
                 if node.module == "base64" and [alias.name for alias in node.names] in (
                         ["b64decode"], ["b64decode", "b64encode"]):
@@ -3991,6 +3995,7 @@ def _suites():
             oidc_human.SUITE: [p for p in helpers if p.suite == oidc_human.SUITE],
             trace_prose.SUITE: [p for p in helpers if p.suite == trace_prose.SUITE],
             generic_commands.SUITE: [p for p in helpers if p.suite == generic_commands.SUITE],
+            dbrefs.SUITE: [p for p in helpers if p.suite == dbrefs.SUITE],
             socks_prose.SUITE: [p for p in helpers if p.suite == socks_prose.SUITE],
             timeout_prose.SELECTION: [p for p in helpers if p.suite == timeout_prose.SELECTION],
             **transaction_suites,

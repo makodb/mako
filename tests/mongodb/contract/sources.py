@@ -1319,6 +1319,8 @@ def inventory(offline, write):
         import trace_cases
         import socks_cases
         import generic_cases
+        import dbref_cases
+        import extended_cases
         vault_examples = vault_cases.fixtures(docs, root)
         import release_idl
         if (root / "VERSION_CURRENT").read_text().strip() != C_DRIVER["version"]:
@@ -1356,6 +1358,9 @@ def inventory(offline, write):
                    "trace_prose": trace_cases.numbered(docs),
                    "socks_prose": socks_cases.rows(docs),
                    "generic_commands": generic_cases.rows(docs),
+                   "dbrefs": dbref_cases.cases(docs),
+                   "dbref_validation": dbref_cases.validations(root),
+                   "extended_binary": extended_cases.examples(docs),
                    "dns_polling": published_dns.polling(docs[published_dns.POLLING]),
                    "dns_zone": ({"owner": owner, "answers": records}
                                 for owner, records in published_dns.zone(docs[published_dns.PROSE]).items()),

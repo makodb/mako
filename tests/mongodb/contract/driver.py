@@ -273,13 +273,26 @@ def invoke_bson_corpus(binary, plan):
     return results
 
 
+@cache
+def _prose_inputs():
+    from contract_export import canonical, term
+    from mongo80 import bson_prose, dbrefs
+    import sources
+    programs = [*bson_prose.histories(), *dbrefs.validations(sources.rows("dbref_validation"))]
+    return {p.name: (p, canonical(term(p))) for p in programs}
+
+
 def invoke_bson_prose(binary, plan):
     from contract_export import canonical, term
-    from mongo80 import bson_prose
-    expected = next((p for p in bson_prose.histories() if p.name == plan.name), None)
-    if expected is None or canonical(term(plan)) != canonical(term(expected)):
+    import extended_cases
+    expected = _prose_inputs().get(plan.name)
+    if expected is None or canonical(term(plan)) != expected[1] or canonical(term(expected[0])) != expected[1]:
         raise ValueError("unregistered libbson prose program")
-    return _invoke_direct(binary, expected, "--bson-prose", "libbson prose")
+    actual = extended_cases.prepare(expected[0])
+    results = _invoke_direct(binary, actual, "--bson-prose", "libbson prose")
+    for step, row in zip(expected[0].steps, results, strict=True):
+        extended_cases.project(step.request, row)
+    return results
 
 
 def invoke_bson_vectors(binary, plan):

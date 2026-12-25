@@ -114,6 +114,18 @@ static bool build(prose_state_t *s, const bson_t *req, const char *api, bson_t *
         bool appended = bson_append_iter(&s->parent, NULL, -1, &it);
         return result(out, appended, &s->parent);
     }
+    if (!strcmp(api, "bson_validate_with_error_and_offset")) {
+        if (!bson_iter_init_find(&it, req, "flags") || !BSON_ITER_HOLDS_INT32(&it)) return false;
+        bson_error_t err = {0};
+        size_t offset = SIZE_MAX;
+        bool valid = bson_validate_with_error_and_offset(&doc, (bson_validate_flags_t)bson_iter_int32(&it),
+                                                         &offset, &err);
+        return BSON_APPEND_BOOL(out, "accepted", valid)
+            && BSON_APPEND_INT32(out, "code", (int32_t)err.code)
+            && BSON_APPEND_UTF8(out, "message", err.message)
+            && (valid || (offset <= INT32_MAX && BSON_APPEND_INT32(out, "offset", (int32_t)offset)
+                          && BSON_APPEND_BOOL(out, "invalid", err.domain == BSON_ERROR_INVALID)));
+    }
     if (!strcmp(api, "bson_validate_with_error")) {
         if (!bson_iter_init_find(&it, req, "flags") || !BSON_ITER_HOLDS_INT32(&it)) return false;
         bson_error_t err = {0};
@@ -137,9 +149,11 @@ static bool observe(prose_state_t *s, const bson_t *req, bson_t *reply) {
     bson_t doc;
     if (strstr(api, "bson_iter_find") == api)
         return input_document(req, &doc) && lookup(req, api, &doc, reply);
-    if (!strcmp(api, "bson_as_relaxed_extended_json")) {
+    bool canonical = !strcmp(api, "bson_as_canonical_extended_json");
+    if (canonical || !strcmp(api, "bson_as_relaxed_extended_json")) {
         if (!input_document(req, &doc)) return false;
-        char *json = bson_as_relaxed_extended_json(&doc, NULL);
+        char *json = canonical ? bson_as_canonical_extended_json(&doc, NULL)
+                               : bson_as_relaxed_extended_json(&doc, NULL);
         bool ok = json && BSON_APPEND_UTF8(reply, "value", json);
         bson_free(json);
         return ok;

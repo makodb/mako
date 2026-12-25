@@ -6267,6 +6267,55 @@ directory and runs the observer against loopback endpoints. Archive
 installation scripts never run. The first online run of a Node.js
 selection populates the cache for subsequent offline use.
 
+### DBRefs and Extended JSON
+
+A [DBRef](https://www.mongodb.com/docs/v8.0/reference/database-references/#dbrefs)
+is an embedded document. Encoding writes a collection string in
+`$ref`, an identifier of any BSON type in `$id`, an optional database
+string in `$db`, then any other fields. A reference within a database
+can omit the database field. This convention is separate from BSON
+DBPointer. Reading a reference does not fetch another document.
+
+The [model](mongo80/dbrefs.py) links the [19 published inputs](inventory/dbrefs.jsonl)
+to all 38 source locations, including expected reorderings. The
+[prose plan](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/dbref/dbref.md#test-plan)
+uses native BSON values. The MongoDB fixture inserts a raw document
+with its own leading identifier. It compares server bytes separately
+from inspecting the model's attributes, exposed document and encoded
+field order. An out-of-order model must normalize when encoded.
+An invalid model must remain an ordinary document on implicit decode.
+The [Python driver](https://github.com/mongodb/mongo-python-driver/blob/4.20.3/bson/dbref.py)
+supports implicit decoding and construction from individual fields.
+These tests do not claim coverage for an explicit decoder taking an
+arbitrary document. Four further cases observe
+[`Database.dereference`](https://github.com/mongodb/mongo-python-driver/blob/4.20.3/pymongo/synchronous/database.py#L1435-L1473)
+including a missing target and a database mismatch. The latter is a
+Python helper restriction.
+
+The C driver has no such model. The [private C programs](inventory/dbref_validation.jsonl)
+use the original bytes and predicates from 17 libbson release cases.
+Each compares default validation with the release's selected key
+flags. Rejections check the error domain, flag, diagnostic and byte
+offset. A document may be valid BSON and still violate the optional
+key restrictions.
+
+The [Extended JSON checks](mongo80/extended_json.py) supplement the
+published BSON corpus. They keep the canonical and relaxed forms
+distinct, including loss of width for small integers. They check
+wrapper order independence, invalid wrapper shapes, ordinary dollar
+keys, query operators, timestamps, dates, binary data and the depth
+recommendations. The C adapter compares finite wrapped doubles by
+their binary64 value and checks the top-level key sequence separately.
+The relaxed epoch example includes a zero fractional part, which
+the conversion table recommends omitting.
+
+The [subtype inventory](inventory/extended_binary.jsonl) records a
+discrepancy in the [example](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/extended-json/extended-json.md#canonical-extended-json-example).
+Python's numeric argument 80 represents hexadecimal 50. The printed
+JSON subtype `"80"` represents decimal 128. Parsing the printed text
+and rendering the language input are separate obligations. A match
+on both cannot establish that the two input values are equal.
+
 ### Generic commands and cursors
 
 The [model](mongo80/generic_commands.py) separates the supplied BSON

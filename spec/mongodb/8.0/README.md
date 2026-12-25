@@ -736,6 +736,11 @@ Reports go under
 
 ### Driver helpers
 
+Run `run mongodb --suite dbrefs` to check raw reference documents,
+model conversion and explicit lookups. Pair this with
+`driver-model --suite bson-prose` to exercise the separate
+[libbson key and Extended JSON checks](interface.md#dbrefs-and-extended-json).
+
 The [generic command checks](interface.md#generic-commands-and-cursors)
 use libmongoc and the pinned Node driver for the optional cursor API.
 Run `run mongodb --suite generic-commands` to isolate these histories.

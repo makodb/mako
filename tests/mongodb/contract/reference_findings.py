@@ -85,6 +85,9 @@ def specification(files, report):
 TOPICS = (
     ("Canonical BSON and Extended JSON", "client.corpus_canonical"),
     ("Extended JSON parse errors", "client.corpus_parse_error"),
+    ("Extended JSON query operators", "client.ejson_query"),
+    ("Extended JSON number outside signed int64", "client.ejson_overflow"),
+    ("Extended JSON nesting recommendations", "client.ejson_read_depth client.ejson_write_depth"),
     ("Other direct BSON conversions", "client.corpus_relaxed client.corpus_degenerate client.corpus_deprecated "
      "client.corpus_decode_error client.corpus_decimal_error"),
     ("Null array updates", "path.already_null client.null_clear"),
@@ -215,6 +218,7 @@ TOPICS = (
      "client.trace_checkout client.trace_transaction client.trace_monitor"),
     ("Proxy client configuration and hello", "client.socks_hello client.socks_refused client.socks_methods"),
     ("Generic cursor command read preference", "client.command_cursor_nearest client.command_cursor_nearest_string"),
+    ("DBRef database field present with null", "client.dbref_null_db"),
     ("Tailable cursor timing options", "client.timeout_tail_options"),
     ("Change stream deadlines", "client.timeout_stream_block client.timeout_stream_await client.timeout_stream_resume"),
     ("GridFS lifetime across idle time", "client.timeout_grid_lifetime"),

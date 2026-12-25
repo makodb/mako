@@ -133,6 +133,7 @@ class SuiteTests(unittest.TestCase):
                             "oidc-human": helpers,
                             "trace-client": helpers,
                             "generic-commands": helpers,
+                            "dbrefs": helpers,
                             "socks-client": helpers,
                             "timeout-selection": helpers,
                             "timeout-handshakes": separate[monitor.SUITE],
