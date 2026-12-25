@@ -22,6 +22,7 @@ import transaction_observations
 import rule_evidence
 import selection_target
 import heartbeat_target
+import timeout_target
 import run
 import sources
 import targets
@@ -399,6 +400,7 @@ def server_summary(plans, report, registry, sites=None, credits=None):
             "transactionOutcomes": transaction_observations.summarize(report.get("transactionOutcomes", []), observed),
             "routerSelections": selection_target.summarize(report.get("routerSelections", []), observed),
             "heartbeatSamples": heartbeat_target.summarize(report.get("heartbeatSamples", []), observed),
+            "timeoutSamples": timeout_target.summarize(report.get("timeoutSamples", []), observed),
             "awaitData": await_window(report.get("awaitData", []), observed),
             "partitions": partition_window(report.get("partitions", []), observed),
             "compactionAttempts": compaction_attempts(report.get("compactionAttempts", []), observed),

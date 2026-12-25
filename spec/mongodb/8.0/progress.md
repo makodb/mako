@@ -13394,6 +13394,14 @@ between 500 and 501 ms. Each delayed server estimate crossed
 250 ms within five seconds. The private heartbeat event prefix
 and all 23 two-router selection steps passed. No Mako run.
 
+**Operation timeout across batches**
+(`82cd93c62c47674a`, 19,405 histories, 4,877 rules, 2,394 documents).
+All 3,505 offline tests and both live deadline programs passed.
+Command budgets decreased from 1,995 to 745 ms on insert and
+1,996 to 550 ms on bulkWrite. The bulk exception exposed a
+nested timeout and two confirmed inserts with its own timeout
+flag false. Both delay counters increased by two. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

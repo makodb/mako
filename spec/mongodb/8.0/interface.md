@@ -6179,6 +6179,31 @@ The test requires the heartbeat start callback before acceptance,
 then the greeting and the failure callback. A different client
 pings MongoDB to verify the ordinary connection.
 
+### Client-side deadlines across batches
+
+The `timeout-batches` programs run
+[prose cases 1 and 11](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/client-side-operations-timeout/tests/README.md#prose-tests)
+on separate private MongoDB 8.0 standalones. One call sends
+fifty one-MiB payloads via `insertMany`. The other sends three
+client bulk inserts of strings 500 bytes shorter than the maximum
+BSON size. The [programs](mongo80/timeout_prose.py) freeze the
+count and sizes using the published limits and require a matching
+hello before constructing the payloads.
+
+Both calls use 2,000 ms for the entire operation. Each of the two
+commands incurs a 1,010 ms server delay. Require two server entries
+and two matching command starts with decreasing `maxTimeMS`.
+Allow at most 991 ms on the second command, including a millisecond
+for rounding. The internal client installs and removes the delay
+without a client-side operation timeout.
+
+For the [partial bulk result](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/bulk-write.md#L822-L837),
+require the timeout in the bulk exception's `error` member, its
+text within the exception message, two acknowledged inserts and
+no item or concern errors. Save the wrapper's own timeout flag as
+a separate observation in `timeoutSamples`. No assertion about
+the server's final handling of the interrupted batch follows.
+
 ### Initial DNS discovery
 
 Run `driver-model --offline --suite dns-seeds` and the separate

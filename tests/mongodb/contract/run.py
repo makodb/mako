@@ -777,6 +777,9 @@ def execute(target, plans, deployment, report, adapter):
                 if plan.suite == contract.heartbeat_prose.SUITE:
                     import heartbeat_target
                     report["heartbeatSamples"].append(heartbeat_target.measurement(plan, actual))
+                if plan.suite == contract.timeout_prose.BATCHES:
+                    import timeout_target
+                    report["timeoutSamples"].append(timeout_target.measurement(plan, actual))
                 passed.update(step.rules)
                 report["passedSteps"] += 1
             elif type(plan) is pool_events.Program and plan.profile in replica.PROXIED:
@@ -1573,7 +1576,7 @@ def empty_counts():
             "failures": [], "sourceReviews": [], "blocked": [], "responseStreams": [],
             "interruptedCommits": [], "publishedExamples": [], "historyTimes": [], "optionalReplies": [],
             "recoveryCounts": [], "awaitData": [], "partitions": [], "compactionAttempts": [],
-            "transactionOutcomes": [], "routerSelections": [], "heartbeatSamples": []}
+            "transactionOutcomes": [], "routerSelections": [], "heartbeatSamples": [], "timeoutSamples": []}
 
 
 def private_replacement(plan):
@@ -1683,7 +1686,7 @@ def evaluate_groups(target, binary, groups, adapter):
         for field in ("passedHistories", "passedSteps", "failures", "sourceReviews", "blocked", "responseStreams",
                       "interruptedCommits", "publishedExamples", "optionalReplies", "recoveryCounts", "awaitData",
                       "partitions", "compactionAttempts", "transactionOutcomes", "routerSelections",
-                      "heartbeatSamples"):
+                      "heartbeatSamples", "timeoutSamples"):
             summary[field] += result[field]
         witnesses.update(result["passingWitnesses"])
     summary["passingWitnesses"] = dict(witnesses)

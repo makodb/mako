@@ -124,6 +124,7 @@ class SuiteTests(unittest.TestCase):
                             "plain-validation": helpers,
                             "router-selection": helpers,
                             "heartbeat-prose": helpers,
+                            "timeout-batches": helpers,
                             "retry-cmap": helpers,
                             "insert-faults": native,
                             "crud-prose-faults": native,

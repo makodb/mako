@@ -229,6 +229,7 @@ from mongo80 import metadata_updates
 from mongo80 import plain_validation
 from mongo80 import selection_prose
 from mongo80 import heartbeat_prose
+from mongo80 import timeout_prose
 from mongo80 import handshake_mechanisms
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
 from mongo80 import bulk as bulk_model, bulk_client, bulk_failures, bulk_handles, collection_bulk
@@ -3942,6 +3943,7 @@ def _suites():
             plain_validation.SUITE: [p for p in helpers if p.suite == plain_validation.SUITE],
             selection_prose.SUITE: [p for p in helpers if p.suite == selection_prose.SUITE],
             heartbeat_prose.SUITE: [p for p in helpers if p.suite == heartbeat_prose.SUITE],
+            timeout_prose.BATCHES: [p for p in helpers if p.suite == timeout_prose.BATCHES],
             **transaction_suites,
             auth_retries.SUITE: authenticated,
             auth_monitor.SUITE: monitored,

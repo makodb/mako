@@ -200,6 +200,7 @@ TOPICS = (
      "client.helper_metadata_duplicate client.helper_metadata_empty client.helper_metadata_pressure "
      "client.helper_metadata_alignment client.helper_metadata_delimiter"),
     ("Streamed heartbeats and round trips", "client.helper_heartbeat_period client.helper_heartbeat_rtt"),
+    ("Multi-batch operation deadline", "client.timeout_insert_batches client.timeout_bulk_batches"),
     ("Heartbeat callback before connect", "client.helper_heartbeat_start"),
     ("Two-router selection under load", "client.helper_router_load"),
     ("PLAIN options outside a URI", "client.helper_plain_nul"),
