@@ -38,7 +38,8 @@ def catchup_selection(group):
 def chaining_selection(group):
     from mongo80 import read_isolation
     if not any(isinstance(p, isolation_client.Program)
-               or p.name in (sync_chaining.NAME, sync_chaining.DISABLED, sync_chaining.LAGGED, *read_isolation.NAMES)
+               or p.name in (sync_chaining.NAME, sync_chaining.DISABLED, *sync_chaining.PAUSED,
+                             sync_chaining.LAGGED, *read_isolation.NAMES)
                or any(isinstance(s, (sync_chaining.Controlled, isolation_client.Controlled)) for s in p.steps)
                for p in group):
         return False

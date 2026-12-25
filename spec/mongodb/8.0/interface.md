@@ -2509,6 +2509,19 @@ uses another write to trigger reevaluation. This later observation
 cannot establish what happened immediately after the request.
 A malformed or inconsistent first reply stops the schedule.
 
+Two more [disabled histories](mongo80/sync_chaining.py) hold the
+primary reachable and pause the right follower's producer. In each
+case both followers initially have three markers. Request the left
+follower once. Place marker four either before or after that request.
+Use two acknowledgments and prove the left follower has marker four
+while the requester still has three, then release the producer. This
+ordering changes which member is ahead at the instant of the request
+without changing either the requester or its configuration. The
+first status after the right follower catches up must identify the
+primary. Keep a coherent different source as a failed sample. Check
+the same configuration and override, replicate a fifth marker and
+separately require convergence. No retry replaces the initial sample.
+
 The [partitioned source test](mongo80/partition_source.py) uses the
 [release's disconnected pair](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/replsets/no_chaining.js)
 on three private voters. Only member 0 is electable. Keep chaining

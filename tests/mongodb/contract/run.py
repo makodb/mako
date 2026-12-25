@@ -235,8 +235,8 @@ def backup_deadline(plan, index, connection, port, env):
 
 def sync_observation(plan, index):
     """A bounded read of a selection expected to converge on the primary."""
-    if plan.name == sync_chaining.DISABLED:
-        return (type(index) is int and index == len(plan.steps) and same_pattern(plan, sync_chaining.disabled()))
+    if plan.name in (sync_chaining.DISABLED, *sync_chaining.PAUSED):
+        return type(index) is int and index == len(plan.steps) and sync_chaining.disabled_case(plan)
     return (type(index) is int and 0 < index <= len(plan.steps)
             and plan.name == "voter_sync_primary" and "voter.sync_status" in plan.steps[index - 1].rules
             and plan.steps[index - 1].pending is not None and same_pattern(plan, voters.sync_primary()))
@@ -297,8 +297,7 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
         return bulk_sizes.independent(plan, index)
     if chaining:
         # These five checks parse no data from the rejected source sample.
-        return (not sync_timeout and plan.name == sync_chaining.DISABLED and index == len(plan.steps) - 5
-                and same_pattern(plan, sync_chaining.disabled()))
+        return not sync_timeout and index == len(plan.steps) - 5 and sync_chaining.disabled_case(plan)
     if sync_timeout:
         # Only the second convergence check leaves just one independent
         # read. Its socket and member identity belong to the primary.

@@ -12462,6 +12462,16 @@ suite registry after its first offline check failed. All 3,266
 tests, 30 bulk fault, 38 page and 2,443 server fault steps passed.
 No Mako run.
 
+**Donor selection around a paused member**
+(`d8a1889e4900faef`, 16,231 histories, 4,609 rules, 2,209 documents).
+Both new histories passed. Request the other secondary while the
+recipient is paused before or after the marker write and require
+the primary on resumption and again after the next write. In the
+existing voter case, step 29 again reported the requested secondary.
+The later primary check passed. Keep the first prediction and record
+502/503 chaining steps, no blocked or unchecked steps. All 3,268
+tests, 38 bulk page and 30 bulk fault steps passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

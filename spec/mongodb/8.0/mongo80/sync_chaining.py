@@ -10,6 +10,7 @@ from .terms import Bag, Bind, ConfigReplyVersion, ConfigVersion, Contains, Histo
 SUITE = "sync-chaining"
 NAME = "voter_secondary_chaining"
 DISABLED = "voter_chaining_disabled"
+PAUSED = ("voter_chain_current", "voter_chain_ahead")
 LAGGED = "voter_lag_warning"
 STOPPED = Ref("stoppedApplied", Kind.LOGICAL_TIME)
 OVERRIDE = "enableOverrideClusterChainingSetting"
@@ -140,6 +141,39 @@ def disabled():
                               final), replica.VOTERS)
 
 
+def paused(ahead):
+    """Move the same write across one request while the requester is paused."""
+    require(type(ahead) is bool, "one ordering for the fourth marker")
+    rows = list(baseline())
+    rule = "chain.donor_ahead" if ahead else "chain.donor_current"
+    # The baseline already paused left once. Pause right for the first
+    # time on a new three-member set, with the primary still reachable.
+    rows.append(controlled(read("right", 3), *primary_catchup.pause("right")))
+    choose = select("right", "left", rule)
+    if not ahead:
+        rows.append(choose)
+    marker = {"insert": COLL, "documents": [ROWS[3]], "$db": voters.DB,
+              "writeConcern": {"w": 2, "wtimeout": 15000}}
+    rows.extend((voters.MemberStep((*voters.WIRE, rule), marker, ok(n=Number(1, True))),
+                 read("left", 4, catchup=True), read("right", 3)))
+    if ahead:
+        rows.append(choose)
+    rows.append(controlled(read("right", 4, catchup=True), primary_catchup.resume("right")))
+    first = source("right", "primary", wait=False)
+    final = source("right", "primary")
+    rows.extend((replace(first, rules=(*first.rules, rule)), config(), parameter("right", False),
+                 write(5), read("right", 5, catchup=True), replace(final, rules=(*final.rules, "chain.recheck"))))
+    return History(PAUSED[int(ahead)], tuple(rows), replica.VOTERS)
+
+
+def disabled_case(plan):
+    """Recognize only the exact schedules with separate status and convergence checks."""
+    from .terms import same_pattern
+    if plan.name == DISABLED:
+        return same_pattern(plan, disabled())
+    return plan.name in PAUSED and same_pattern(plan, paused(plan.name == PAUSED[1]))
+
+
 def operations():
     yield from baseline()
     yield from advance()
@@ -204,4 +238,5 @@ def lagged():
 
 def histories():
     from . import committed_reads, read_isolation
-    return [history(), disabled(), lagged(), *read_isolation.histories(), *committed_reads.histories()]
+    return [history(), disabled(), paused(False), paused(True), lagged(),
+            *read_isolation.histories(), *committed_reads.histories()]

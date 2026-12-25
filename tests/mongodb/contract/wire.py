@@ -285,12 +285,14 @@ def exchange(connection, number, step, env, *, workload=None, moving=None, check
             break
         except Violation as error:
             if not step.pending:
-                if "chain.ignored" in step.rules and step.command == "replSetGetStatus":
+                if (step.command == "replSetGetStatus"
+                        and {"chain.ignored", "chain.donor_ahead", "chain.donor_current"}.intersection(step.rules)):
                     # Classify only complete, coherent status replies. Never
                     # weaken the manual's required primary or record addresses.
-                    for source, label in (("right", "requested secondary"), (None, "no source")):
+                    requested = "right" if step.via == "left" else "left"
+                    for source, label in ((requested, "requested secondary"), (None, "no source")):
                         try:
-                            check(voters.source_status("left", source), value, dict(env))
+                            check(voters.source_status(step.via, source), value, dict(env))
                         except Violation:
                             continue
                         raise ChainingMismatch(label) from error

@@ -177,7 +177,7 @@ TOPICS = (
      "client.balance_cursor client.balance_destroy client.balance_buffer client.balance_control "
      "client.balance_dropped client.balance_rejected client.balance_release client.balance_reconnect"),
     ("Load-balanced service generation", "client.fault_lb_generation"),
-    ("Primary source with chaining disabled", "chain.ignored chain.recheck"),
+    ("Primary source with chaining disabled", "chain.ignored chain.recheck chain.donor_current chain.donor_ahead"),
     ("Selection of the primary as a sync source", "voter.sync_status"),
     ("Connection string parsing", "client.uri_exception_canonical client.uri_exception_negative "
                                   "client.uri_exception_eager client.uri_exception_dotted"),

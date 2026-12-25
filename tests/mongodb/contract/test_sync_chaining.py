@@ -139,6 +139,46 @@ class Chaining(unittest.TestCase):
             self.assertNotIn("observed", str(result.exception))
             read.assert_called_once()
 
+    def test_only_the_marker_moves_across_the_request(self):
+        for ahead in (False, True):
+            p = model.paused(ahead)
+            self.assertTrue(model.disabled_case(p))
+            self.assertTrue(voter_target.chaining_selection([self.setup, p]))
+            self.assertEqual(p.steps[:25], self.plan.steps[:25])
+            start, *middle, resume = p.steps[25:-6]
+            self.assertEqual(start.before, primary_catchup.pause("right"))
+            self.assertEqual(resume.before, (primary_catchup.resume("right"),))
+            request = middle.pop(-1 if ahead else 0)
+            self.assertEqual(request.via, "right")
+            self.assertEqual(request.request["replSetSyncFrom"], voters.MEMBERS["left"])
+            marker, donor, requester = middle
+            self.assertEqual(marker.request["writeConcern"]["w"], 2)
+            self.assertEqual(donor, model.read("left", 4, catchup=True))
+            self.assertEqual(requester, model.read("right", 3))
+            self.assertIsNone(p.steps[-6].pending)
+            self.assertEqual(p.steps[-6].expect, voters.source_status("right", "primary"))
+            self.assertTrue(run.independent_tail(p, len(p.steps) - 5, chaining=True))
+            self.assertTrue(run.sync_observation(p, len(p.steps)))
+            changed = replace(p, steps=(*p.steps[:-1], p.steps[-6]))
+            self.assertFalse(run.independent_tail(changed, len(p.steps) - 5, chaining=True))
+            self.assertFalse(run.sync_observation(changed, len(p.steps)))
+
+    def test_coherent_peer_on_the_right_follower(self):
+        env = voters.bindings(ADDRESSES, {"primary": 0, "left": 1, "right": 2})
+        target = {"syncSourceId": 1, "syncSourceHost": ADDRESSES[1]}
+        members = [{"name": name} for name in ADDRESSES]
+        members[2].update({"_id": 2, "self": True, "state": 2, "stateStr": "SECONDARY", **target})
+        reply = {"set": replica.SET_NAME, "myState": 2, "ok": 1, "members": members, **target}
+        for ahead in (False, True):
+            s = model.paused(ahead).steps[-6]
+            with patch("wire.observe", return_value=reply) as read, self.assertRaises(wire.ChainingMismatch):
+                wire.exchange(None, 32, s, env)
+            read.assert_called_once()
+            with (patch("wire.observe", return_value={**reply, "syncSourceId": 0}),
+                  self.assertRaises(wire.ReplyMismatch) as error):
+                wire.exchange(None, 32, s, env)
+            self.assertNotIsInstance(error.exception, wire.ChainingMismatch)
+
     def test_local_override_and_disabled_chaining(self):
         controls = [s for s in self.plan.steps if s.command == "setParameter"]
         self.assertEqual([(s.via, s.request[model.OVERRIDE]) for s in controls], [("right", True), ("right", False)])
