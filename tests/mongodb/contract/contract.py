@@ -829,6 +829,20 @@ def read_admission_cases():
 
 
 @cache
+def member_cases():
+    """Rebuild independent reference schedules once for the config member checks."""
+    plans = (routing_admin.refresh("member", True), routing_admin.cleanup(),
+             routing_admin.cleanup_ordinary(), api_exclusions.router(),
+             *bucket_rewrites.histories(), *sample_markers.original_cases(),
+             *placement_versions.histories(), *participant_options.histories(),
+             *shared_arguments.histories())
+    by_name = {p.name: p for p in plans}
+    if len(by_name) != len(plans):
+        raise ValueError("duplicate config member schedule")
+    return by_name
+
+
+@cache
 def cluster_maintenance():
     return (routing_admin.registration(), routing_admin.dedicated(), owners.bootstrap(),
             registration_option_pairs.register(),
@@ -2177,6 +2191,7 @@ def validate(plans, rules, layer="wire"):
                          else forwarded_options.histories())
             if layer != "wire" or not any(p.name == plan.name and same_pattern(p, plan) for p in originals):
                 raise ValueError("invalid forwarded option schedule")
+        checked_member = False
         for index, step in enumerate(plan.steps):
             if getattr(step, "on_member", False) and plan.profile not in (
                     *replica.MULTI_SHARD, replica.ROUTERS, replica.SECURE_ROUTER, replica.PRESET, *replica.PROXIED) and (
@@ -2184,12 +2199,12 @@ def validate(plans, rules, layer="wire"):
                     or plan.name not in read_admission_cases() and plan.name not in applied_cases()
                     and not marked and not forwarded and not single_primary and not plan.name.startswith("prepared_")
                     and plan.name != replica.ROUTER_INIT and step.command != "shardingState"
-                    and plan not in (routing_admin.refresh("member", True), routing_admin.cleanup(),
-                                     routing_admin.cleanup_ordinary(), api_exclusions.router())
-                    and plan not in bucket_rewrites.histories() and plan not in sample_markers.original_cases()
-                    and plan not in placement_versions.histories() and plan not in participant_options.histories()
-                    and plan not in shared_arguments.histories()):
-                raise ValueError("invalid config member request")
+                    and not checked_member):
+                from mongo80.terms import same_pattern
+                if (layer != "wire" or plan.profile != replica.ROUTER
+                        or not same_pattern(plan, member_cases().get(plan.name))):
+                    raise ValueError("invalid config member request")
+                checked_member = True
             if layer == "client" and "clientSlot" in step.request:
                 slot = step.request["clientSlot"]
                 logins = local_logins[step.router if cache_session else 0]

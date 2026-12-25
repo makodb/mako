@@ -13760,6 +13760,18 @@ collation steps passed. The separate run of the [nine new histories](interface.m
 repeated 116 steps included in that total, covering both build
 orders and both deletion targets. Both reports replayed. No Mako run.
 
+**Check configuration member histories once per plan**
+(`dfcd8504fbfc39e4`, 21,016 histories, 5,122 rules, 2,754 documents).
+The two regenerated manifests were byte-identical to the prior
+revision. The validator indexes 70 separately built schedules and
+checks the complete plan, including BSON widths and key order. One
+sampled compilation used 64.34 CPU seconds against 66.82 before, a
+small change on a shared host. All 3,678 offline tests passed. Six
+MongoDB selections replayed. Of 3,539 steps excluding 116 duplicates,
+3,535 passed. The four shared option differences all matched their
+independent predictions. Six other independent predictions differed.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

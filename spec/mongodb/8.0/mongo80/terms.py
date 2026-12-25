@@ -2050,16 +2050,29 @@ def _match(pattern, value, env, path):
 
 def same_pattern(left, right):
     """Structural equality of predicates, keeping numeric widths and BSON field order."""
-    if type(left) is not type(right):
+    cls = type(left)
+    if cls is not type(right):
         return False
+    if cls is str or cls is int or cls is Long or cls is bool or left is None or cls is bytes:
+        return left == right
+    if cls is dict:
+        if len(left) != len(right):
+            return False
+        for (k, a), (other, b) in zip(left.items(), right.items()):
+            if not same_pattern(k, other) or not same_pattern(a, b):
+                return False
+        return True
+    if cls is tuple or cls is list:
+        if len(left) != len(right):
+            return False
+        for a, b in zip(left, right):
+            if not same_pattern(a, b):
+                return False
+        return True
+    if cls is float:
+        return left == right or (isnan(left) and isnan(right))
     if is_dataclass(left):
         return all(same_pattern(getattr(left, f.name), getattr(right, f.name)) for f in fields(left))
-    if type(left) is dict:
-        return same_pattern(tuple(left.items()), tuple(right.items()))
-    if type(left) in (tuple, list):
-        return len(left) == len(right) and all(same_pattern(a, b) for a, b in zip(left, right))
-    if type(left) is float and isnan(left) and isnan(right):
-        return True
     return left == right
 
 
