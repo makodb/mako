@@ -494,6 +494,8 @@ def exercise_local(binary, plan):
         values = driver.invoke_sockets(binary, plan)
     elif plan in contract.local_cases()[contract.tls_streams.SUITE]:
         values = driver.invoke_tls(binary, plan)
+    elif plan in driver.dns_programs():
+        values = driver.invoke_dns(binary, plan)
     elif plan in contract.local_cases()[contract.dns_srv.SUITE]:
         values = driver.invoke_dns_srv(binary, plan)
     elif plan in contract.local_cases()[contract.dns_txt.SUITE]:
@@ -567,8 +569,11 @@ def run(args):
     registry = contract.rulebook()
     reports = []
     with tempfile.TemporaryDirectory() as directory:
-        binary = driver.compile_adapter(directory, args.offline)
+        dns = {p.name for p in driver.dns_programs()}
+        with_dns = any(p.name in dns for cases in groups.values() for _, p, _ in cases)
+        binary = driver.compile_adapter(directory, args.offline, dns=with_dns)
         identity = targets.binary_id(binary)
+        dns_identity = targets.binary_id(binary.with_name("driver-dns")) if with_dns else None
         preparation = time.monotonic() - start
         for key, compiled in groups.items():
             began = time.monotonic()
@@ -578,6 +583,8 @@ def run(args):
                       "harnessSHA256": harness, "timeUTC": datetime.now(timezone.utc).isoformat(),
                       "historySHA256": {p.name: hashes[p.name] for p in plans},
                       "mandatoryReviews": reviews, "cases": {}, "failures": [], "driverSHA256": identity}
+            if any(p.name in dns for p in plans):
+                report["dnsAdapterSHA256"] = dns_identity
             evaluate(binary, compiled, report)
             report["secondsIncludingStartup"] = round(preparation + time.monotonic() - began, 3)
             report["sharedPreparationSeconds"] = round(preparation, 3)
@@ -585,6 +592,8 @@ def run(args):
             reports.append(report)
         if identity != targets.binary_id(binary):
             raise RuntimeError("C adapter changed during the driver-model run")
+        if with_dns and dns_identity != targets.binary_id(binary.with_name("driver-dns")):
+            raise RuntimeError("DNS observer changed during the driver-model run")
     if (version, harness) != (contract.contract_id(), contract.harness_id()):
         raise RuntimeError("specification or harness changed during the driver-model run")
     for report in reports:

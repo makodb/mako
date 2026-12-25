@@ -13291,6 +13291,15 @@ The private C suites passed 2,857 of 2,916 programs. Five
 corpus differences are also C release exclusions. Verified all
 seven reports and reconstructed command evidence. No Mako run.
 
+**Initial SRV and TXT discovery**
+(`b06b74196c7fe6bf`, 19,178 histories, 4,844 rules, 2,328 documents).
+Join the release's 64 cases to the public DNS zone. Check the
+two conflicting custom-service inputs separately. The 65 seed
+programs passed all 133 calls. Of four additional ordering checks,
+the driver rejected two URI-only conflicts before both required
+lookups. All 3,462 offline tests and 145 MongoDB command logging
+steps passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

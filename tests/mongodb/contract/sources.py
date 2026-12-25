@@ -1310,6 +1310,7 @@ def inventory(offline, write):
         conditional.summarize(unified_rows, sites, conditional_cases, qe_inputs, vault_inputs)
         import published_uri
         import public_suffix_cases
+        import published_dns
         import release_idl
         if (root / "VERSION_CURRENT").read_text().strip() != C_DRIVER["version"]:
             raise ValueError("libmongoc release file disagrees with the archive pin")
@@ -1331,6 +1332,9 @@ def inventory(offline, write):
                    "uri_typed": published_uri.typed_diagnostics(root),
                    "srv_hosts": published_uri.srv_hosts(root),
                    "suffix_examples": public_suffix_cases.extract(docs),
+                   "dns_examples": published_dns.extract(root),
+                   "dns_zone": ({"owner": owner, "answers": records}
+                                for owner, records in published_dns.zone(docs[published_dns.PROSE]).items()),
                    "uri_option_types": published_uri.option_types(root),
                    "examples": audited, "unified": unified_rows, "assertions": sites,
                    "runner_skips": skips,

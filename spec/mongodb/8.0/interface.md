@@ -6046,6 +6046,35 @@ also explicitly omits the optional public suffix lookup. Host
 acceptance alone cannot establish the actual seed list, an attempted
 connection or the absence of one.
 
+### Initial DNS discovery
+
+Run `driver-model --offline --suite dns-seeds` and the separate
+`dns-order` suite. The [model](mongo80/dns_seeds.py) combines the
+[64 C cases](inventory/dns_examples.jsonl) with the
+[published DNS zone](inventory/dns_zone.jsonl). The latter is
+extracted from the [driver test setup](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/initial-dns-seedlist-discovery/tests/README.md#test-setup).
+Check initial C client construction, unscanned server addresses,
+every published option and the decoded components. Count each
+allowed random subset by exact membership. The [C exclusion](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/test-mongoc-dns.c#L258-L260)
+for an explicit authentication source is retained and exercised.
+
+The [custom service fixture](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/tests/json/initial_dns_seedlist_discovery/replica-set/srv-service-name.json)
+lists ports 27017 and 27018. The zone lists only port 27017.
+The two histories explicitly use different answers for the same
+service, yielding 65 discovery programs. Rejection and validation
+order are distinct claims. In the four [positive host limit conflicts](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/initial-dns-seedlist-discovery/initial-dns-seedlist-discovery.md#uri-validation),
+the C release rejects the two URI-only conflicts before looking
+up either record. The model requires both queries first.
+
+The [dedicated C executable](../../../tests/mongodb/contract/dns_observer.c)
+supplies the resolver symbol used at client construction and
+records each lookup. It handles no network requests. The resolver
+boundary supplies joined strings and reports multiple TXT records
+or missing SRV answers as lookup failures. This leaves real DNS
+decoding, ping, TLS and eventual topology convergence for separate
+validation. Reports with these programs include the additional
+observer digest.
+
 ### Public suffix lookup
 
 The [six direct examples](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/public-suffix-list/tests/README.md#prose-tests)

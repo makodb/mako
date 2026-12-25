@@ -59,7 +59,9 @@ def adapter_env(binary):
     return build_driver.env()
 
 
-def compile_adapter(directory, offline, *, encryption=False, trace=False):
+def compile_adapter(directory, offline, *, encryption=False, trace=False, dns=False):
+    if dns and (trace or encryption):
+        raise ValueError("DNS observer requires the ordinary driver")
     if trace and encryption:
         raise ValueError("the URI trace adapter has no encryption library")
     build = vault_build if encryption else build_driver
@@ -112,6 +114,13 @@ def compile_adapter(directory, offline, *, encryption=False, trace=False):
         with ThreadPoolExecutor(max_workers=4) as pool:
             objects = list(pool.map(compile_unit, sources))
         subprocess.run(["cc", "-pthread", *objects, "-o", binary, *flags("--libs")], check=True, env=env)
+        if dns:
+            # This private header isn't installed. Match the Release build.
+            config = (source_root / "common/src/common-config.h.in").read_text()
+            (Path(work) / "common-config.h").write_text(config.replace("@MONGOC_ENABLE_DEBUG_ASSERTIONS@", "0"))
+            # Confine the in-memory resolver to a separate executable.
+            subprocess.run(["cc", *cflags, *test_headers, "-isystem", work, HOME / "dns_observer.c",
+                            "-o", binary.with_name("driver-dns"), *flags("--libs")], check=True, env=env)
     return binary
 
 
@@ -294,6 +303,20 @@ def invoke_log_settings(binary, plan):
     env = {k: v for k, v in build_driver.env().items() if not k.startswith("MONGODB_LOG_")}
     env.update(expected.environment)
     return _invoke_direct(binary, expected, "--log-settings", "C log settings", env=env)
+
+
+def dns_programs():
+    import contract
+    return (p for key in (contract.dns_seeds.SUITE, contract.dns_seeds.ORDER)
+            for p in contract.local_cases()[key])
+
+
+def invoke_dns(binary, plan):
+    from contract_export import canonical, term
+    expected = next((p for p in dns_programs() if p.name == plan.name), None)
+    if expected is None or canonical(term(expected)) != canonical(term(plan)):
+        raise ValueError("unregistered DNS program")
+    return _invoke_direct(Path(binary).with_name("driver-dns"), expected, "--mock", "DNS observer")
 
 
 def invoke_dns_srv(binary, plan):
