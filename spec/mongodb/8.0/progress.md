@@ -12302,6 +12302,14 @@ draw. Check the third row and both counts. All 3,228 offline tests,
 1,510 pipeline steps, 2,114 image steps and 906 projection steps
 passed. No Mako run.
 
+**Projections and modification images**
+The 58 selections at `fee7328d7a` cover 14,651 histories.
+MongoDB passed 130,089 of 130,907 steps. All steps have verdicts.
+The private driver passed 665 of 719 programs. All 4,542 rules
+were scheduled. Rebuilding the complete command evidence from
+the frozen manifest and the recorded positions matched the audit.
+Verified the seven indexes byte for byte. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

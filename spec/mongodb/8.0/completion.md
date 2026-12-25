@@ -155,6 +155,12 @@ exit and three with Enterprise-only successes. MongoDB passed
 123,104 of 123,917 steps. The private driver passed 665 of 719
 programs. All 4,512 rules were scheduled.
 
+The [projection audit](validation/README.md#projections-and-modification-images)
+at `fee7328d7a` covers 14,651 histories. MongoDB passed 130,089
+of 130,907 steps. All six new projection disagreements involve
+date parsing. The private driver passed 665 of 719 programs.
+All 4,542 rules were scheduled.
+
 ## Evidence and decisions
 
 Use the pinned 8.0 manual, driver specifications and public C driver

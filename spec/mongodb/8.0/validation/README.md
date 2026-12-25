@@ -974,6 +974,56 @@ python3 tests/mongodb/contract/option_report.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/assertion_evidence.py --revision 7e5c03f0e6 "$file"
 ```
 
+## Projections and modification images
+
+The [audit](projections-options.json) at
+`fee7328d7a10951b39e2fed005351d50315b2ce0` has digest `2d576c3a783e6946`.
+It covers 14,651 histories in 58 selections on MongoDB 8.0.38 and
+libmongoc 2.6.1. All 3,205 offline tests passed.
+
+| Selection | Histories or programs passed | MongoDB steps passed |
+|---|---:|---:|
+| Main | 13,427 / 13,816 | 114,707 / 115,520 |
+| 26 supplemental | 1,450 / 1,455 | 15,382 / 15,387 |
+| 31 private C | 665 / 719 | — |
+
+The [comparison index](projections-findings.md) groups 818 failed
+steps and 54 failed programs into 69 topics. All scheduled MongoDB
+steps have verdicts. There are 394 affected history selections and
+424 failures after earlier failures. Of 1,823 comparisons, 219
+matched both predictions, 1,039 the primary only, 513 the second only
+and 52 neither. Another 253 failed steps had no second prediction.
+
+Six new differences are the same three date expressions in wire
+and C projections. The server accepted both repeated time zone
+inputs and the year width case. The disabled chaining check also
+differed. The transaction lookup metric and failpoint minimum wait
+passed in this run. Both prepared fsync deadlines expired.
+
+All 4,542 rules were scheduled. Of these 4,147 passed everywhere,
+228 in part and 167 nowhere. All 158 active commands have a passing
+required C event. The [command index](projections-commands.md)
+counts 35,968 passing required events out of 36,298.
+See [manual options](projections-coverage.md),
+[restricted fields](projections-fields.md) and
+[successful strict fields](projections-accepted.md). The last index
+has wire and C successes for 197 of 212 scheduled command fields
+and 17 of 20 generic fields.
+
+Nine of 6,303 executable [assertions](projections-assertions.json)
+differed. At this revision 292 conditional cases had passing
+explicit controls, 48 had passing server controls and 35 lacked
+either. [Private C checks](projections-private.md) retain the
+54 disagreements separately from their passing release controls.
+
+```sh
+file=spec/mongodb/8.0/validation/projections-options.json
+for tool in reference_findings option_report assertion_evidence strict_report stable_report command_report private_profiles
+do
+  python3 tests/mongodb/contract/"$tool".py --revision fee7328d7a "$file"
+done
+```
+
 ## Required C events for every active command
 
 The [audit](events-options.json) at

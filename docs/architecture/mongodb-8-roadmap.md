@@ -262,6 +262,12 @@ at `5b437416fe` confirms passing required C events on all 158 active
 commands. There are 813 MongoDB step disagreements and 54 failed
 private C programs. Keep the independent comparisons visible.
 
+The [projection audit](../../spec/mongodb/8.0/validation/README.md#projections-and-modification-images)
+at `fee7328d7a` covers all 14,651 histories and 4,542 rules.
+MongoDB passed 130,089 of 130,907 steps. The private driver passed
+665 of 719 programs. Three date parsing cases were also accepted
+in find projections on both paths.
+
 The [reply conditions](../../spec/mongodb/8.0/README.md#reply-conditions)
 link optional fields and omissions to specific rules. Reconcile the
 confirmed field observations in each new audit. For a missing field
