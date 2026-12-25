@@ -10488,6 +10488,18 @@ the same monitored events. A successful second reading gives no
 credit for a required rejection. Nonzero offsets, regional names
 and incomplete dates do not receive this alternative.
 
+#### Sunday week layouts on collection cursors
+
+Run `--suite date-input` for the [Sunday input cases](mongo80/date_input_cases.py).
+The table reading predicts the four complete dates and a conversion
+fallback on an incomplete date with either trailing `%U` or `%w`.
+The separate syntax interpretation requires 18536 even before the
+fallback. In the C collection cursor case require a matching event,
+no rows, a server error and the same code in the
+[cursor error document](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/doc/mongoc_cursor_error_document.rst#L23-L47).
+Read every source row after either outcome. The incomplete date with
+neither directive is a positive control for the fallback.
+
 #### Stable shared arguments
 
 Use [explicit strict requests](mongo80/api_stable_shared.py) with each

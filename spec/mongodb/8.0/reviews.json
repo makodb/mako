@@ -316,6 +316,23 @@
       ],
       "reason": "The C command makes the same distinction between a successful UTC result and failure with server code 40485. Preserve the required monitored event on both readings."
     },
+    "date.week_invalid": {
+      "kind": "interpretation",
+      "related": [
+        "date.week_layout",
+        "date.sunday_syntax"
+      ],
+      "reason": "Use the existing unsupported directive interpretation on the complete calendar examples and on each missing-day example. The syntax check precedes conversion and cannot be hidden by onError."
+    },
+    "client.week_invalid": {
+      "kind": "driver",
+      "related": [
+        "client.week_layout",
+        "date.week_invalid",
+        "client.sunday_syntax"
+      ],
+      "reason": "Test a server syntax error on collection cursor iteration independently of the database command comparison. Require the original server error document, the C error and no returned rows."
+    },
     "date.redundant_utc": {
       "kind": "interpretation",
       "related": [

@@ -12373,6 +12373,15 @@ calendar inputs and operator constraints passed 48/72, 68/90 and
 16,192/16,216 steps with no omissions. All 3,244 offline tests passed.
 No Mako run.
 
+**Sunday week and weekday input syntax**
+(`df83ecd1ad811392`, 16,157 histories, 4,590 rules, 2,208 documents).
+Separate a conversion fallback from a rejected format and require
+the C cursor error document, code and empty rows on rejection.
+All six week input cases failed their original requirements and
+matched the independent syntax rejection. All 3,246 offline tests
+passed. Date input, directives and calendar input passed 61/67,
+256/272 and 68/90 steps without omissions. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

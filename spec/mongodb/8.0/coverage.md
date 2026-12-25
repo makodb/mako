@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `9fc64cc97c9ed247`. Regenerate with `coverage --matrix`.
+Snapshot `df83ecd1ad811392`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -111,7 +111,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Sampled-que
 | secure-router | 4 | 0 | 10 | 0 | 0 | 0 | 130 | 0 | 0 | 126 | 0 |
 | session-store | 16 | 1 | 122 | 0 | 0 | 0 | 36 | 0 | 0 | 16 | 0 |
 | shard-candidate | 10 | 0 | 160 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| standalone | 10883 | 29 | 34492 | 0 | 6 | 1 | 33010 | 0 | 3336 | 27668 | 0 |
+| standalone | 10883 | 29 | 34492 | 0 | 6 | 1 | 33014 | 0 | 3336 | 27672 | 0 |
 | tls-files | 6 | 0 | 39 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | two-routers | 77 | 0 | 90 | 0 | 0 | 0 | 925 | 0 | 86 | 395 | 0 |
 | two-shard-routers | 9 | 0 | 105 | 0 | 0 | 0 | 228 | 0 | 0 | 102 | 0 |
@@ -213,6 +213,7 @@ Of 117 original questions, 117 have [recorded decisions](reviews.json) and 0 rem
 - `client.stats_action` has 2 independent public checks alongside `client.stats_stage`. The privilege catalog grants both read modes with queryStatsReadTransformed alone. The stage page also requires queryStatsRead. Keep both response predictions on the same two calls and check the other four grant sets independently.
 - `client.sunday_syntax` has 8 independent public checks alongside `client.directives`. An unrecognized format must fail the command. A fallback returned as a cursor row fails this separate interpretation, as does a client-side error.
 - `client.truncate_decimal` has 6 independent public checks alongside `client.round_decimal`. Test the two decimal modes on a C cursor. Compare complete rows under each reading while holding the request, events and stored text fixed.
+- `client.week_invalid` has 3 independent public checks alongside `client.week_layout`. Test a server syntax error on collection cursor iteration independently of the database command comparison. Require the original server error document, the C error and no returned rows.
 - `client.z_alternative` has 21 independent public checks alongside `client.z_option`. The C command makes the same distinction between a successful UTC result and failure with server code 40485. Preserve the required monitored event on both readings.
 - `cluster.single` has 4 independent public checks alongside `cluster.one_effect`. Only one parameter can be applied by this command. For a compound input outside the documented domain check rejection with no change or success with exactly one requested effect, in both input orders. Keep the stronger rejection and unchanged-catalog predictions as separate checks. No authority was found for a tie-break.
 - `cluster.standalone` has 4 independent public checks alongside `cluster.local_set`. The release starts a standalone for cluster parameter testing and explicitly sets and reads change stream options. Check identity, update and reset both modeled names with joint readback. Preserve the broader exclusion on each attempt.
@@ -232,6 +233,7 @@ Of 117 original questions, 117 have [recorded decisions](reviews.json) and 0 rem
 - `date.redundant_utc` has 6 independent public checks alongside `date.double_zone`. The control covers a redundant UTC indication with a fallback. Transfer that reading to the complete expression without a fallback. Require the same UTC instant and test no nonzero or regional zone as equivalent.
 - `date.signed_shift` has 32 independent public checks alongside `date.parts_shift`. The calendar field is nonnegative and the signed remainder follows the dividend. Compare a shifted second plus each component using the same result. The signed expression is a diagnostic inference. The documented date displacement retains the calendar portion.
 - `date.sunday_syntax` has 8 independent public checks alongside `date.directives`. The manual lists %U and %w for input. The release treats an unknown directive as a syntax failure even with a conversion fallback. Test that alternative independently for the two Sunday fields. The release error example uses a different directive.
+- `date.week_invalid` has 3 independent public checks alongside `date.week_layout`. Use the existing unsupported directive interpretation on the complete calendar examples and on each missing-day example. The syntax check precedes conversion and cannot be hidden by onError.
 - `declaration.common_read` has 7 independent public checks alongside `declaration.common_fields`. The non-strict common request object omits these fields or gives them an unrestricted BSON type. Check the ordinary ordered read independently of the typed generic rejection, without assuming any reply metadata.
 - `declaration.find_legacy_strict` has 1 independent public check alongside `declaration.find_omission`. The find request specifies a custom document serializer that ignores null at $queryOptions. Use its command-specific behavior for the primary predicate. Check the generic object requirement and TypeMismatch independently on the same response.
 - `declaration.find_manual` has 6 independent public checks alongside `declaration.find_omission`. The manual lists document options on find. A null value is outside that BSON type. Keep a separate TypeMismatch prediction alongside the command declaration's omission description.
@@ -519,7 +521,7 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 35 | 0 | 30 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 215 | 0 | 0 | 0 | 0 | 0 | 201 | 81 | 213 | 21/21 |
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 51 | 0 | 172 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 367 | 0 | 0 | 0 | 21 | 6 | 447 | 167 | 485 | 10/10 |
-| `find` | partial | 0 | 54 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 4 | 5 | 8 | 0 | 11 | 1 | 0 | 37 | 1692 | 5 | 1396 | 17 | 2 | 11 | 0 | 0 | 0 | 6 | 0 | 10973 | 0 | 14 | 13 | 5680 | 307 | 19139 | 1225 | 12368 | 22/22 |
+| `find` | partial | 0 | 54 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 4 | 5 | 8 | 0 | 11 | 1 | 0 | 37 | 1692 | 5 | 1396 | 17 | 2 | 11 | 0 | 0 | 0 | 6 | 0 | 10973 | 0 | 14 | 13 | 5680 | 307 | 19139 | 1225 | 12372 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 48 | 0 | 259 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 804 | 0 | 0 | 0 | 19 | 5 | 920 | 215 | 891 | 15/15 |
 | `insert` | partial | 0 | 8 | 0 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 3 | 1 | 0 | 37 | 1341 | 2 | 614 | 10 | 2 | 16 | 0 | 0 | 0 | 1 | 0 | 5771 | 0 | 8 | 24 | 616 | 148 | 8338 | 362 | 7138 | 6/6 |
 | `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 85 | 0 | 178 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 2012 | 0 | 4 | 0 | 506 | 6 | 2614 | 177 | 2240 | 16/16 |

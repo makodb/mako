@@ -1,13 +1,20 @@
 """Date inputs derived from the manual format table and 8.0 parser tests."""
 
+from dataclasses import replace
+
+from . import operator_trials, stable_client
 from .aggregate_cases import published, run
 from .array_cases import project
 from .calendar import Civil, DAY
-from .client import Client
+from .client import Client, ClientHistory, ComparedCall
 from .conversion_cases import docs
 from .date_form_cases import parse
 from .date_forms import MONTHS
-from .terms import Millis, Undefined
+from .terms import Contains, Kind, Millis, Undefined, same_pattern
+
+
+WEEK_LABELS = ("sunday", "incomplete_week", "incomplete_weekday")
+ORDER = {"_id": 1}
 
 
 def layouts(*pairs):
@@ -70,7 +77,13 @@ def ordinal():
 def histories():
     yield ordinal()
     for label, rows, pipeline in cases():
-        yield run("parse_" + label, rows, [pipeline])
+        h = run("parse_" + label, rows, [pipeline])
+        if label in WEEK_LABELS:
+            insert, query, read = h.steps
+            query = replace(query, rules=(*query.rules, "date.week_layout"))
+            h = published(replace(h, steps=(insert, query, read)), "date.week_invalid",
+                          operator_trials.failure(18536))
+        yield h
 
 
 def clients():
@@ -79,4 +92,27 @@ def clients():
         client.insert(rows, many=True)
         batch = {"months": 5, "offsets": 3, "iso": 2}.get(label)
         client.aggregate(pipeline, **({"batchSize": batch} if batch else {}))
+        if label in WEEK_LABELS:
+            query = client.calls[-1]
+            primary = replace(query, rules=(*query.rules, "client.week_layout"))
+            # The cursor error and its raw server reply must agree.
+            error = Contains({"domain": "server", "code": 18536, "message": Kind.NONEMPTY})
+            failure = Contains({"events": query.expect.fields["events"], "success": False, "rows": [],
+                                "error": error, "errorReply": operator_trials.failure(18536)})
+            client.calls[-1] = ComparedCall.alongside(primary, "client.week_invalid", failure)
+            client.find({}, sort=ORDER)
+        elif label == "incomplete_control":
+            client.find({}, sort=ORDER)
         yield client.finish()
+
+
+def independent(plan, index):
+    """Only the complete registered syntax comparisons have an independent final read."""
+    if index != 2 or len(plan.steps) != 3 or plan.steps[-1].command != "find":
+        return False
+    driver = type(plan) is ClientHistory
+    prefix = "driver-date_input_" if driver else "aggregate-parse_"
+    if plan.name not in (prefix + label for label in WEEK_LABELS):
+        return False
+    plans = stable_client.ordinary(clients()) if driver else histories()
+    return any(other.name == plan.name and same_pattern(plan, other) for other in plans)

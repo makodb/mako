@@ -327,6 +327,10 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
     if base.startswith("calendar_input_"):
         from mongo80 import calendar_input
         return calendar_input.independent(plan, index)
+    if plan.name.startswith(("driver-date_input_", "aggregate-parse_")) and getattr(step, "review", None):
+        from mongo80 import date_input_cases
+        if step.review.rule in ("date.week_invalid", "client.week_invalid"):
+            return date_input_cases.independent(plan, index)
     if base.startswith("remainder_"):
         from mongo80 import remainder_cases
         return remainder_cases.independent(plan, index)
