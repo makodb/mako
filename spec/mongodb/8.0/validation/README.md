@@ -7,6 +7,52 @@ at `69d06f9ee4` for the latest complete set of selections.
 The [progress log](../progress.md) also records focused runs.
 Each audit applies only to its stated source, contract and harness.
 
+## Retry selection and backoff
+
+The [first run](retry-paths.json) and [repeat](retry-paths-check.json)
+used the 20 C driver programs in `retry-routers`, `retry-sequences`
+and `retry-members` at `58e6cd54d8`. Each execution included three
+bootstrap histories. Of 179 public checks, 177 passed. A missing
+error message left the C insert error code unset. A bulk write
+with an earlier concern error produced no result object. The two
+independent C release predictions matched in each run.
+
+In each run the [probe](retry_paths.py) built the pinned libmongoc
+archive privately with GCC coverage enabled. Across 24 reselections,
+ten retries called the sleep function and 14 advanced the generator
+without a sleep. Both mixed overload sequences took each path once.
+All six router programs and the overloaded read with retargeting
+enabled added the first server to the deprioritized list. Every
+single-router retry used the fallback. A new scan can visit a filter
+more than once before a single retry. These are execution counts,
+not elapsed time estimates. They supplement the public event checks
+and never change their verdicts.
+
+Run the verifier against the pinned harness in the build container.
+For a new measurement, replace `--verify` and its filename with
+`--measure` and use the same cached dependencies as the validation
+suites. The probe writes JSON to standard output.
+
+```sh
+python3 - <<'CHECK_RETRIES'
+from pathlib import Path
+from subprocess import run
+from tempfile import TemporaryDirectory, TemporaryFile
+
+here = Path("spec/mongodb/8.0/validation")
+with TemporaryDirectory(dir=".") as root, TemporaryFile() as archive:
+    run(["git", "archive", "58e6cd54d8", "--", "scripts/test_mongodb.sh",
+         "scripts/mongodb_in_container.sh", "spec/mongodb/8.0",
+         "tests/mongodb/reference.json", "tests/mongodb/contract"], stdout=archive, check=True)
+    archive.seek(0)
+    run(["tar", "-C", root, "-xf", "-"], stdin=archive, check=True)
+    for sample in ("retry-paths.json", "retry-paths-check.json"):
+        run(["scripts/mongodb_container.sh", "env",
+             f"PYTHONPATH={root}/spec/mongodb/8.0:{root}/tests/mongodb/contract",
+             "python3", "-B", here / "retry_paths.py", "--verify", here / sample], check=True)
+CHECK_RETRIES
+```
+
 ## Starting audit
 
 The [starting audit](baseline.json) covers all 3,903 distinct symbolic

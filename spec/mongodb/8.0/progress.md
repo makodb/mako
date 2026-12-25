@@ -12817,6 +12817,12 @@ steps, 413 discovery steps and 40 replica member steps passed.
 Two of 76 sequence steps still differ, both matching the independent C
 predictions. No Mako run.
 
+**Measured C driver retry paths**
+At `58e6cd54d8`, instrument the pinned C driver twice in private builds.
+Both 20-program runs took the expected branches on 24 reselections.
+Each matched 177 of 179 public checks and both independent predictions.
+The verifier rejected 120 changed counters per archive. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
