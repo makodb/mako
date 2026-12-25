@@ -6679,7 +6679,20 @@ requested units, `s` the start and `e` the end. Use `s` when
 and [code-point](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/aggregation/expressions/indexof_codepoints.js#L188-L200)
 examples cover an empty input and an interior start. The byte test
 also covers the final boundary. Check the extension to code points
-and zero-width ranges in dedicated histories.
+and zero-width ranges in dedicated histories. For starts in range,
+the [slice equivalence](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/aggregation/expressions/indexof_codepoints.js#L25-L44)
+supports that prediction. A slice of length zero gives the empty
+string. Finding an empty string there gives relative offset 0 and
+absolute offset `s`. Project the slice and both offsets separately,
+including a combining mark, a supplementary character and a NUL.
+
+Also check the inference from [exclusive end positions](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/aggregation/expressions/indexof_codepoints.js#L169-L175).
+On a nonempty string require an actual code point at the start of
+the match, so `s < min(e, n)`. Retain 0 for an empty input with a
+zero start. Score this second prediction for the final position
+and equal bounds at 0 and 1, on the same raw and C cursor results.
+Neither inference is an explicit ruling on those three boundaries.
+Both keep the byte search rules unchanged.
 
 On an unbounded search, missing, undefined and null inputs return null
 even with a non-string needle. Otherwise reject a non-string haystack

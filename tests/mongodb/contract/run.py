@@ -423,6 +423,11 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
         if type(plan) is ClientHistory:
             original = next(stable_client.ordinary([original]))
         return index == 2 and step.command == "aggregate" and same_pattern(plan, original)
+    if plan.name.removeprefix("aggregate-") in text_cases.ENDPOINTS:
+        return (index == 2 and step.command == "aggregate"
+                and any(same_pattern(plan, text_cases.search_wire(name, rows, pipeline))
+                        for name, rows, pipeline in text_cases.search_cases()
+                        if plan.name == "aggregate-" + name))
     if plan.name in ("aggregate-replacement_unicode", "driver-replacement_unicode"):
         from mongo80 import text_transform_cases as cases
         original = (next(stable_client.ordinary([cases.boundary_client()]))
@@ -461,7 +466,7 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
     if type(plan) is ClientHistory:
         # The adapter has already completed and decoded the full batch.
         # None of these requests consumes an earlier callback or result.
-        if plan.name.startswith(("driver-indexOfCP_", "driver-indexOfBytes_")):
+        if plan.name.startswith(("driver-indexOfCP_", "driver-indexOfBytes_")) or plan.name == "driver-cp_slice_equivalence":
             return (index == 2 and step.command == "aggregate" and plan.steps[-1].command == "find"
                     and any(same_pattern(p, plan) for p in stable_client.ordinary(text_cases.clients())
                             if p.name == plan.name))

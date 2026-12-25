@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from .aggregate_cases import published, run
+from .aggregate_cases import compare_aggregate, published, run
 from .array_cases import project
 from .client import Client
 from .terms import Binary, Contains, Long, Millis, ObjectId, SourceReview, Undefined, fail, ok
@@ -87,9 +87,51 @@ def search_cases():
             after={op: ["$v", "x", Long(1), 4.0]})
 
 
+    # The release examples relate a bounded search to an unbounded
+    # search on a slice. Keep that second operation independently checkable.
+    controls = [{"_id": i, "v": v, "start": start, "end": end}
+                for i, (v, start, end) in enumerate((
+                    ("", 0, 0), ("a", 0, 0), ("∫x", 1, 1), ("a🚀b", 3, 3),
+                    ("a\0b", 1, 2), ("e\u0301", 1, 8), ("🚀", 1, 4)), 1)]
+    cut = {"$substrCP": ["$v", "$start", {"$subtract": ["$end", "$start"]}]}
+    yield "cp_slice_equivalence", controls, project(
+        slice=cut, relative={"$indexOfCP": [cut, ""]},
+        absolute={"$add": ["$start", {"$indexOfCP": [cut, ""]}]})
+
+
+ENDPOINTS = ("indexOfCP_end", "indexOfCP_equal", "indexOfCP_zero")
+
+
+def positions(name, rows):
+    """Search starts on a code point, with the empty input identity."""
+    def locate(text, start, end):
+        if not text and start == 0:
+            return 0
+        return start if start < min(end, len(text)) else -1
+
+    result = []
+    for row in rows:
+        text = row["v"]
+        bounds = {
+            "indexOfCP_end": {"atEnd": (len(text), len(text)), "beyond": (99, 99)},
+            "indexOfCP_equal": {"equal": (1, 1)},
+            "indexOfCP_zero": {"zero": (0, 0)},
+        }
+        offsets = {k: locate(text, *pair) for k, pair in bounds[name].items()}
+        result.append({"_id": row["_id"], **offsets})
+    return result
+
+
+def search_wire(name, rows, pipeline):
+    h = run(name, rows, [pipeline])
+    if name in ENDPOINTS:
+        return published(h, "text.search_positions", positions(name, rows))
+    return h
+
+
 def histories():
     for name, rows, pipeline in search_cases():
-        yield run(name, rows, [pipeline])
+        yield search_wire(name, rows, pipeline)
     yield run("unicode", samples(), [lengths(), slices(), locate()])
     yield run("size", sizes(), [measure()])
     strings = [{"_id": 1}, {"_id": 2, "v": None}, {"_id": 3, "v": ""}]
@@ -137,6 +179,8 @@ def clients():
         client = Client(name)
         client.insert(rows, many=True)
         client.aggregate(pipeline, batchSize=2)
+        if name in ENDPOINTS:
+            compare_aggregate(client, positions(name, rows), "client.search_empty", "client.search_positions")
         client.find({}, sort={"_id": 1})
         yield client.finish()
     c = Client("unicode")

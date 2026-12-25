@@ -11821,6 +11821,21 @@ ordinary request matched the denial and the transformed request
 matched the separate admission check. Neither source predicts this
 whole matrix. No account payloads were retained. No Mako validation.
 
+**Empty code point searches at a boundary**
+(`20cb2963a3a84520`, 13,016 histories, 4,471 rules, 2,189 documents).
+For an empty needle at the last code point boundary or equal start
+and end, compare the closed interval extension to a search requiring
+a code point at the start. Keep the empty input example. Check the
+release slice equivalence separately at seven positions and require
+the original data after a disagreement.
+
+All 3,126 offline tests passed. MongoDB 8.0.38 passed 169/175 steps
+in the text selection. Both slice histories passed. All six direct
+endpoint searches disagreed with the closed interval extension and
+matched the alternate prediction across the complete raw and C rows.
+The other six independent public examples still differed. No unchecked
+steps. No Mako validation.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

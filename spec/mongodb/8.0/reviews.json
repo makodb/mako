@@ -122,6 +122,20 @@
     "window.covariance_single"
   ],
   "supplemental": {
+    "text.search_positions": {
+      "kind": "interpretation",
+      "reason": "The release checks a slice equivalence and excludes nonempty matches starting at the upper bound. Compare starts on code points with the closed interval extension on identical empty-needle searches. Neither example directly specifies the final position on a nonempty string.",
+      "related": [
+        "text.search_empty"
+      ]
+    },
+    "client.search_positions": {
+      "kind": "interpretation",
+      "reason": "The release checks a slice equivalence and excludes nonempty matches starting at the upper bound. Compare starts on code points with the closed interval extension on identical empty-needle searches. Neither example directly specifies the final position on a nonempty string.",
+      "related": [
+        "client.search_empty"
+      ]
+    },
     "client.stats_action": {
       "kind": "interpretation",
       "reason": "The privilege catalog grants both read modes with queryStatsReadTransformed alone. The stage page also requires queryStatsRead. Keep both response predictions on the same two calls and check the other four grant sets independently.",

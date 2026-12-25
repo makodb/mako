@@ -14,6 +14,41 @@ def evaluate(name, args, **row):
 
 
 class TextEdges(unittest.TestCase):
+    def test_endpoint_comparisons_keep_the_same_rows_and_ground_readback(self):
+        wire = {p.name.removeprefix("aggregate-"): p for p in text_cases.histories()}
+        driver = {p.name.removeprefix("driver-"): p for p in stable_client.ordinary(text_cases.clients())}
+        for name, field, closed, positions in (
+                ("indexOfCP_end", "atEnd", [0, 3, 2, 3, 3], [0, -1, -1, -1, -1]),
+                ("indexOfCP_equal", "equal", [-1, 1, 1, 1, 1], [-1] * 5),
+                ("indexOfCP_zero", "zero", [0] * 5, [0, -1, -1, -1, -1])):
+            raw, call = wire[name].steps[1], driver[name].steps[1]
+            self.assertEqual(raw.review.rule, "text.search_positions")
+            self.assertEqual(call.review.rule, "client.search_positions")
+            for operation, counterpart, expected in ((raw, call, closed), (raw.review, call.review, positions)):
+                rows = operation.expect.fields["cursor"].fields["firstBatch"]
+                self.assertEqual(rows, counterpart.expect.fields["rows"])
+                self.assertEqual([row[field] for row in rows], expected)
+                if field == "atEnd":
+                    self.assertEqual([row["beyond"] for row in rows], [-1] * 5)
+            self.assertTrue(run.independent_tail(wire[name], 2))
+            self.assertFalse(run.independent_tail(wire[name], 1))
+            changed = replace(raw, review=replace(raw.review, expect=raw.expect))
+            self.assertFalse(run.independent_tail(replace(wire[name], steps=(
+                wire[name].steps[0], changed, wire[name].steps[2])), 2))
+
+    def test_slice_equivalence_has_its_own_offsets_and_zero_length_controls(self):
+        plan = next(p for p in text_cases.histories() if p.name == "aggregate-cp_slice_equivalence")
+        step = plan.steps[1]
+        self.assertIsNone(step.review)
+        rows = step.expect.fields["cursor"].fields["firstBatch"]
+        self.assertEqual([r["slice"] for r in rows], ["", "", "", "", "\0", "\u0301", ""])
+        self.assertEqual([r["relative"] for r in rows], [0] * 7)
+        self.assertEqual([r["absolute"] for r in rows], [0, 0, 1, 3, 1, 1, 1])
+        client = next(p for p in stable_client.ordinary(text_cases.clients())
+                      if p.name == "driver-cp_slice_equivalence")
+        self.assertEqual(client.steps[1].expect.fields["rows"], rows)
+        self.assertTrue(run.independent_tail(client, 2))
+
     def test_independent_readback_requires_the_exact_driver_search_schedule(self):
         plans = [p for p in stable_client.ordinary(text_cases.clients()) if p.name.startswith("driver-indexOf")]
         self.assertEqual(len(plans), 12)
