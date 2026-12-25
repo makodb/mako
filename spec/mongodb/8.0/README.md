@@ -116,6 +116,8 @@ with parent and child session identifiers.
 Use `--suite stable-transaction-options` for [strict transaction recovery](interface.md#strict-transaction-recovery)
 on one private router. The stable field audit separates the matched
 router event pairs from simple C commands.
+Use `--suite stable-restrictions` for [stable fields with restricted use](interface.md#stable-fields-with-restricted-use)
+on an ordinary create and unprepared transaction completion.
 
 Use `--suite default-propagation` for [replica set defaults](interface.md#global-concern-defaults)
 across elections and restarts. Use `--module test_default_propagation`

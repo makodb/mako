@@ -11670,6 +11670,16 @@ shard field on the wire. All 82 new steps including deployment setup
 and 2,286 accompanying steps passed on MongoDB 8.0.38. All 3,079
 offline tests passed. No Mako run.
 
+**Stable fields with restricted use**
+(`cefc23decf91b49b`, 12,942 histories, 4,437 rules, 2,176 documents).
+Added explicit strict controls for both Boolean values of `create.temp`
+and for an unprepared commit with a timestamp. The tests check absence
+or visibility after each failure and successful use with the field omitted.
+MongoDB passed all 61 restriction steps, 240 prepared transaction steps,
+82 session steps, 82 routed transaction steps and 26 exchange steps.
+The two separate exchange interpretations remain unresolved. All 3,081
+offline checks passed. No Mako validation ran.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

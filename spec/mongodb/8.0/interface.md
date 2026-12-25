@@ -9783,6 +9783,24 @@ abort because a local success alone cannot establish the wire
 outcome. Require the final read to show the correct committed state.
 The C contract treats the token as opaque.
 
+#### Stable fields with restricted use
+
+A stable declaration alone cannot confer permission or supply a
+missing precondition. [Check both Boolean values](mongo80/api_stable_restrictions.py)
+of the internal temporary collection option from ordinary clients.
+Each attempt must fail, leave a fresh database empty, and allow the
+same create command after omission. Require an ordinary collection
+with empty options and its identity index.
+
+Use an unprepared transaction with matched strict settings. Check
+that the write is private before commit. A positive BSON timestamp
+and a zero timestamp both require code 72. An integer requires 14.
+Allow abort to succeed or report an absent transaction after failure.
+Require the final committed view to remain empty. A separate omission
+control commits normally and exposes the row. The prepared controls
+are in the separate `prepared` suite. Their preparation command
+provides no strict v1 acceptance credit.
+
 #### API continuation parameters
 
 Let P be either the empty set of API parameters or version `"1"` with

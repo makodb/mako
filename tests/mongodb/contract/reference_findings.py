@@ -158,6 +158,7 @@ TOPICS = (
      "client.stable_exchange"),
     ("Stable session selectors", "api.stable_session client.stable_session"),
     ("Stable transaction recovery", "api.stable_recovery client.stable_recovery"),
+    ("Stable fields with restricted use", "api.stable_temporary api.stable_timestamp client.stable_temporary"),
     ("Authentication error on checkout", "client.fault_auth_checkout"),
     ("Cursor checkout behind the load balancer", "client.fault_lb_cursor"),
     ("C cursor connection behind the load balancer",
