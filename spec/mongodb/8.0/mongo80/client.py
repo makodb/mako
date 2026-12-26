@@ -123,6 +123,7 @@ class Client:
                                request, expect))
 
     def insert(self, docs, many=False, ordered=None):
+        require(many or len(docs) == 1, "insert_one takes exactly one document")
         cmd = {"insert": self.collection, "documents": docs}
         args = {"documents": docs} if many else {"document": docs[0]}
         if ordered is not None:

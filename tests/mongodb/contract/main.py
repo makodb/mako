@@ -148,6 +148,7 @@ def command_line():
                                           "encryption-options",
                                           "stream-positions", "stream-members", "stream-routed",
                                           "stream-deferred",
+                                          "aggregate-stream",
                                           "aggregate", "client", "diagnostics",
                                           "command-directory", "explain",
                                           "vector-storage",

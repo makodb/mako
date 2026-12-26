@@ -14552,6 +14552,16 @@ changes neither the public rule nor the verdict. All eleven reports
 replayed, two manifests agreed and 3,916 offline checks passed.
 No Mako run.
 
+**Separate ordinary cursor delivery from automatic change stream resumption**
+(`bf82e49fb2cace41`, 23,170 histories, 5,446 rules, 2,776 documents).
+The collection aggregate helper delivered both filtered and unfiltered
+changes after an empty batch. MongoDB matched all 235 steps in 31
+histories across the two suites. All 16 private cursor programs matched
+136 calls, including ordinary failures and watch resumption. The
+[driver review](driver-review.md) now has 85 open entries. All four
+manifest generations agreed in pairs, both live reports and the private
+report replayed, and 3,919 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

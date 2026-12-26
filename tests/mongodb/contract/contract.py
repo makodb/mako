@@ -86,6 +86,7 @@ from mongo80 import runner_crud, runner_sensitive, runner_sessions, runner_trans
 from mongo80 import implicit_reads, retry_errors
 from mongo80 import retry_clocks
 from mongo80 import idle_connection
+from mongo80 import stream_fallback
 from mongo80 import commit_programs, transaction_catalog, transaction_faults, transaction_writes
 from mongo80 import legacy_hello
 from mongo80 import bson_time, client_compression, driver_runtime, library, socket_calls, tls_streams
@@ -293,6 +294,7 @@ from mongo80 import cross_rename, routed_restart, stream_restart, stream_shardin
 from mongo80 import stream_expired, stream_members, stream_routed
 from mongo80 import stream_initial, stream_positions, watch_catalog, watch_changes, watch_resume
 from mongo80 import stream_deferred
+from mongo80 import aggregate_stream
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import session_atomic, session_catalog, session_commands, session_methods, session_namespaces
 from mongo80 import session_bulk, session_checkout, session_gridfs, session_watch
@@ -1372,6 +1374,10 @@ def validate(plans, rules, layer="wire"):
                 set(stream_initial.RULES).intersection(s.rules) for s in plan.steps)
                 ) and not stream_initial.registered(plan):
             raise ValueError(f"invalid initial change stream batch in {plan.name}")
+        if layer == "client" and (plan.name.startswith(aggregate_stream.PREFIX) or any(
+                s.request.get("api") == "mongoc_collection_aggregate" and "keepCursor" in s.request
+                for s in plan.steps)) and not aggregate_stream.registered(plan):
+            raise ValueError("unregistered ordinary stream cursor")
         if layer == "client" and (plan.name.startswith(stream_deferred.PREFIX) or any(
                 stream_deferred.SETTING in s.request or set(stream_deferred.RULES).intersection(s.rules)
                 for s in plan.steps)) and not stream_deferred.registered(plan):
@@ -2603,6 +2609,8 @@ DRIVER_SUITES = {"insert_many": (client_batches, {"insert"}), "exhaust": (client
                  "implicit-reads": (implicit_reads, {"find", "endSessions"}),
                  "retry-clocks": (retry_clocks, {"find", "endSessions"}),
                  idle_connection.SUITE: (idle_connection, {"find", "ping", "hello"}),
+                 stream_fallback.SUITE: (stream_fallback, {"aggregate", "find", "getMore",
+                                                           "killCursors", "endSessions"}),
                  "count": (estimated, {"count"}),
                  "bulk-errors": (bulk_failures, {"bulkWrite"}),
                  "write-errors": (retry_errors, {"insert", "delete", "update", "findAndModify", "endSessions"}),
@@ -3905,6 +3913,8 @@ def _suites():
     event_clients.extend(position_clients)
     deferred_streams = stream_deferred.histories()
     event_clients.extend(deferred_streams)
+    ordinary_streams = aggregate_stream.histories()
+    event_clients.extend(ordinary_streams)
     routed_streams = list(stream_routed.histories())
     event_clients.extend(routed_streams)
     split_clients = list(stable_client.ordinary(stream_split.clients()))
@@ -4527,6 +4537,7 @@ def _suites():
             "streams": events + event_clients,
             "stream-positions": [rs[0], *position_clients],
             stream_deferred.SUITE: [rs[0], *deferred_streams],
+            aggregate_stream.SUITE: [rs[0], *ordinary_streams],
             "stream-members": [voter_wire[0], *member_clients],
             "stream-routed": [routing.bootstrap(), *routed_streams],
             "stream-restart": restarts,

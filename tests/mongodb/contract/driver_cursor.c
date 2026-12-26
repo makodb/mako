@@ -35,6 +35,17 @@ bool invoke_cursor(mongoc_client_t *client, cursor_pair_t *pair, uint32_t select
         mongoc_collection_destroy(coll);
         bson_destroy(&filter);
         bson_destroy(&opts);
+    } else if (!strcmp(api, "mongoc_collection_aggregate") && bson_has_field(req, "keepCursor")) {
+        if (*cursor) exit(2);
+        bson_t opts, pipeline;
+        subdoc(req, "opts", &opts);
+        subdoc(req, "pipeline", &pipeline);
+        mongoc_collection_t *coll = mongoc_client_get_collection(client, "contract", text(req, "collection"));
+        *cursor = mongoc_collection_aggregate(coll, MONGOC_QUERY_NONE, &pipeline, &opts, NULL);
+        BSON_APPEND_BOOL(out, "success", *cursor != NULL);
+        mongoc_collection_destroy(coll);
+        bson_destroy(&pipeline);
+        bson_destroy(&opts);
     } else if (!strcmp(api, "mongoc_cursor_new_from_command_reply_with_opts")) {
         if (*cursor || !bson_has_field(req, "reply")) {
             exit(2);

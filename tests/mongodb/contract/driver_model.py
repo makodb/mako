@@ -27,6 +27,7 @@ from mongo80 import grid_rejection
 from mongo80 import implicit_reads, retry_errors, runner_cases
 from mongo80 import retry_clocks
 from mongo80 import idle_connection
+from mongo80 import stream_fallback
 from mongo80.terms import Contains, Violation, check
 import run as deployments
 import sources
@@ -286,6 +287,9 @@ class Peer(socketserver.BaseRequestHandler):
                         clock_exchange(peer, message, event)
                     elif peer.idle:
                         verify_command(message, event, limits, peer.bindings, ("find", "ping"))
+                    elif peer.stream_fallback:
+                        verify_command(message, event, limits, peer.bindings,
+                                       ("aggregate", "find", "getMore", "killCursors", "endSessions"))
                     elif peer.bulk:
                         verify_bulk(message, event, limits, peer.bindings)
                     elif peer.grid:
@@ -438,6 +442,7 @@ def exercise(binary, case, plan, replies):
         peer.retirement = isinstance(case, session_sweep.Case)
         peer.retry_clocks = isinstance(case, retry_clocks.Case)
         peer.idle = isinstance(case, idle_connection.Case)
+        peer.stream_fallback = isinstance(case, stream_fallback.Case)
         peer.clock_reads = []
         peer.inspect_indices = case is grid_removal.DIAGNOSTIC
         if peer.inspect_indices:
@@ -498,6 +503,10 @@ def exercise(binary, case, plan, replies):
         if not bindings or peer.bindings != bindings:
             raise Violation("logical session differs between the retry and command events")
         return {"requests": peer.received, "attempts": 2, "reads": len(peer.clock_reads)}
+    if peer.stream_fallback:
+        if set(bindings) != {"monitorSession"} or bindings != peer.bindings:
+            raise Violation("live cursor session differs between peer and command events")
+        return {"requests": peer.received, "events": len(events)}
     if peer.retirement:
         if not bindings or bindings != peer.bindings:
             raise Violation("session identifiers differ between the peer and the command events")
