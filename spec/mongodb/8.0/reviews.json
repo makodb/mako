@@ -637,6 +637,15 @@
         "client.index_selector"
       ]
     },
+    "client.fault_clock_261": {
+      "kind": "driver",
+      "reason": "The read retry rationale discusses a newly prepared command reflecting an error's newer clocks. The C cursor retry path reuses its prepared fields while issuing a separate request. Test both predicates against the same advancing server error and successful retry.",
+      "related": [
+        "client.fault_clock_refresh",
+        "client.retry_clock_refresh",
+        "client.retry_clock_261"
+      ]
+    },
     "api.primary_execution": {
       "kind": "interpretation",
       "reason": "The manual, version list and declaration support strict refusal. A separate application of the ordinary move postcondition tests what happened if the command executed. It grants no admission to version one.",

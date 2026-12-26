@@ -14341,6 +14341,16 @@ controls passed. MongoDB matched 74 of 76 retry-sequence steps and both
 independent error predictions. All three reports replayed, both manifests
 agreed and 3,863 offline checks passed. No Mako run.
 
+**Check clock gossip on an actual replica after an independent insert**
+(`0959019912de58a4`, 22,762 histories, 5,353 rules, 2,774 documents).
+The [driver review](driver-review.md) covers 1,098 of 3,857 flagged
+lines. Across all six combinations of read concern and session, the
+controlled failure advanced the cluster clock. The retry used a new
+request ID and retained the earlier signed clock. MongoDB and the C
+driver matched 64 of 70 steps. All six separate C release predictions
+matched the same observations. The report replayed, both manifests
+agreed and 3,866 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

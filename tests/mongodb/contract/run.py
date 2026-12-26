@@ -341,7 +341,9 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
     if type(plan) is server_faults.Native:
         # The complete native batch was decoded before checking this step. The
         # disable uses the original baseline. The readback needs no call output.
-        from mongo80 import retry_sequences
+        from mongo80 import retry_sequences, server_retry_clocks
+        if plan.suite == server_retry_clocks.SUITE:
+            return not sync_timeout and not chaining and server_retry_clocks.independent(plan, index)
         return (not sync_timeout and not chaining and index == 3 and plan.suite in retry_sequences.SUITES
                 and any(p.name == plan.name and same_pattern(p, plan) for p in retry_sequences.histories()))
     if not sync_timeout and not chaining and plan.name.startswith("driver-fork_session_"):

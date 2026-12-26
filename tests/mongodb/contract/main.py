@@ -139,6 +139,7 @@ def command_line():
                                           "timeout-selection",
                                           "timeout-handshakes",
                                           "retry-routers", "retry-sequences", "retry-members", "retry-pool", "retry-cmap",
+                                          "retry-clock-faults",
                                           "crud-prose", "crud-prose-faults",
                                           "generated-ids", "insert-validation", "insert-faults",
                                           "name-validation", "namespace-errors", "namespace-router",

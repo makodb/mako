@@ -65,13 +65,19 @@
     {"lines":[21,22],"status":"context","rules":[],"note":"Interpret the document's normative vocabulary."},
     {"lines":[119],"status":"case","rules":["client.fault_adaptive_default","client.fault_adaptive_one","client.fault_adaptive_zero"],"note":"Exercise the default adaptive retry maximum and explicit limits of one and zero."},
     {"lines":[130],"status":"case","rules":["client.overload_read","client.overload_more","client.overload_run"],"note":"Gate reads on retryReads with separate operation categories."},
-    {"lines":[132,139,165],"status":"open","rules":[],"note":"Bound jitter and exponential delay, override with a positive baseBackoffMS and verify ordinary retries bypass overload backoff."},
+    {"lines":[132,165],"status":"partial","rules":["client.fault_adaptive_insert","client.fault_retry_read_limit","client.fault_retry_write_limit"],"note":"Check zero and unit jitter on inserts. Still require direct evidence of exactly one backoff on mixed overload and ordinary errors."},
+    {"lines":[139],"status":"open","rules":[],"note":"Isolate the driver interpretation of positive baseBackoffMS independently of the 9.0 server parameter."},
     {"lines":[143,144],"status":"case","rules":["client.fault_retry_member_other","client.fault_retry_member_enabled","client.fault_retry_member_default"],"note":"Use repeated actual server selection to distinguish enabled overload retargeting from ordinary retries and the default."},
     {"lines":[148,151,153,163],"status":"partial","rules":["client.overload_statement","client.overload_abort","client.overload_commit","client.overload_write","client.overload_terminal"],"note":"Check transaction and write eligibility and final propagation. Multiple interacting deadlines need independent controls."},
     {"lines":[170],"status":"partial","rules":["client.fault_retry_read_limit","client.fault_retry_write_limit"],"note":"Exercise ordinary failures after overload has limited the retry budget. A client operation deadline with time remaining still needs a separate assertion."},
     {"lines":[236],"status":"case","rules":["client.helper_metadata_pressure"],"note":"Verify the requested backpressure version in connection metadata."},
     {"lines":[247,264,265,278,280],"status":"design","rules":[],"note":"Retry-decision logging is optional. Release, user migration and upgrade guidance are public documentation obligations."},
     {"lines":[254,256],"status":"partial","rules":["client.overload_events"],"note":"Check a started and correlated terminal event per attempt, preserving the difference between callback delivery and logged messages."}
+  ],
+  "client-backpressure/tests/README.md": [
+    {"lines":[17],"status":"case","rules":["client.fault_adaptive_insert"],"note":"Combine the two successive insert schedules with the pinned fixed-jitter duration pairs in validation/backoff.json. Ordinary attempt counts alone give no timing evidence."},
+    {"lines":[66,96],"status":"case","rules":["client.fault_adaptive_default","client.fault_adaptive_one","client.fault_adaptive_zero"],"note":"Check cap, explicit override and zero budget with matched error labels and server entry counts."},
+    {"lines":[125,187],"status":"other version","rules":[],"note":"The baseBackoffMS server parameter test and its tolerance require a 9.0 or later deployment."}
   ],
   "collation/collation.md": [
     {"lines":[12],"status":"case","rules":["client.collated_read","client.collated_write","client.collated_atomic","client.crud_client_bulk_item"],"note":"Check operation-level collation in reads, writes, atomic changes and write models."},
@@ -310,9 +316,16 @@
     {"lines":[213,219],"status":"partial","rules":["client.retry_clock_refresh","client.retry_clock_261","client.implicit_retry"],"note":"Check equivalent command bodies and session identity, including metadata that can change after the first reply. Capability changes require a separate topology."},
     {"lines":[240],"status":"open","rules":[],"note":"A client operation timeout with time remaining needs its own repeated read loop beyond the ordinary one retry."},
     {"lines":[250],"status":"open","rules":[],"note":"Compare any server identity exposed by the failure to its originating attempt, including when an earlier failure takes precedence."},
-    {"lines":[255,533],"status":"partial","rules":["client.retry_clock_control","client.retry_clock_refresh","client.retry_clock_261"],"note":"Require distinct wire request IDs. Keep the clock refresh interpretation separate from the C release prediction that an already prepared cursor preserves old fields on the retry."},
+    {"lines":[255,533],"status":"dispute","rules":["client.retry_clock_control","client.retry_clock_refresh","client.retry_clock_261","client.fault_clock_refresh","client.fault_clock_261"],"note":"Require distinct wire request IDs. Keep the clock refresh interpretation separate from the C release prediction that an already prepared cursor preserves old fields on the retry."},
     {"lines":[384,401,402,404,407,408],"status":"design","rules":[],"note":"Optional retry logging and public documentation, including migration and command-runner guidance, are driver deliverables."},
     {"lines":[391,394],"status":"partial","rules":["client.read_retry","client.fault_read_router_same","client.overload_events"],"note":"Check started and terminal event pairing across attempts. Logging delivery at every enabled level is a separate assertion."}
+  ],
+  "retryable-reads/tests/README.md": [
+    {"lines":[17],"status":"partial","rules":["client.fault_retry_pool_control","client.fault_retry_pool_read"],"note":"Check the one-client pool and competing workers with the server-controlled interruption. Separate the exact pool event series from command outcomes."},
+    {"lines":[64,96],"status":"case","rules":["client.fault_read_router_other","client.fault_read_router_same"],"note":"Exercise two available mongos addresses and single-router fallback on the isolated sharded profile."},
+    {"lines":[132,162,192],"status":"case","rules":["client.fault_retry_member_other","client.fault_retry_member_default","client.fault_retry_member_ordinary","client.fault_retry_member_enabled"],"note":"Use a voting deployment and vary primary errors and retargeting to identify each selected member."},
+    {"lines":[222],"status":"case","rules":["client.fault_retry_read_limit"],"note":"Run mixed overload and ordinary server errors and check the read attempt limit and subsequent cleanup."},
+    {"lines":[273],"status":"partial","rules":["client.fault_retry_read_limit"],"note":"Use the same sequence for retry eligibility. Counting the attempts alone cannot establish how many applied a delay."}
   ],
   "retryable-writes/retryable-writes.md": [
     {"lines":[28,29],"status":"context","rules":[],"note":"Interpret the document's normative vocabulary."},
@@ -338,6 +351,13 @@
     {"lines":[468],"status":"partial","rules":["client.write_attempt","client.retry_groups","client.fault_retry_modify"],"note":"Keep one transaction identity across attempts. Independently advance the cluster time on a failed write to test refreshed gossip."},
     {"lines":[481],"status":"design","rules":[],"note":"Logging of an explicit retry decision is optional."},
     {"lines":[488,491,496,501,502],"status":"partial","rules":["client.apm_concern","client.apm_groups","client.fault_retry_router_other","client.overload_events"],"note":"Check paired attempts, request identity and common operation identity, including the successful command containing a concern failure. Dedicated logging and independent counter tests remain."}
+  ],
+  "retryable-writes/tests/README.md": [
+    {"lines":[85],"status":"other version","rules":[],"note":"The old storage engine is unavailable on this server profile. Keep a private peer control for driver message conversion."},
+    {"lines":[90],"status":"partial","rules":["client.fault_retry_pool_control","client.fault_retry_pool_write"],"note":"Run competing write workers on the private pool. Check the command attempts and final state independently of the complete pool event stream."},
+    {"lines":[129,136,170],"status":"dispute","rules":["client.fault_retry_change","client.fault_retry_original","client.fault_retry_unset","client.fault_retry_message"],"note":"Change the scheduled failure on the first matching success callback. Distinguish the original reply without a concern message from the release fixture with a message."},
+    {"lines":[187,226],"status":"case","rules":["client.fault_retry_router_other","client.fault_retry_router_same","client.fault_retry_router_labelled"],"note":"Check the alternate and fallback router choices on sharded deployments with retryable writes enabled."},
+    {"lines":[265,273],"status":"case","rules":["client.fault_retry_change","client.fault_retry_latest","client.fault_retry_first","client.fault_retry_mixed"],"note":"Reconfigure on the first matching command failure on a replica set and check the returned error across the label combinations."}
   ],
   "run-command/run-command.md": [
     {"lines":[14,15],"status":"context","rules":[],"note":"Use the normative vocabulary for the two command APIs."},
