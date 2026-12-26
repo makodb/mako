@@ -1,12 +1,11 @@
 """Logical distinct values and independently sourced 8.0 index exceptions."""
 
-from . import decimal128, stable_client
+from . import decimal128
 from .bson_types import comparison_key
-from .client import Call, ClientHistory, ComparedCall
-from .operator_trials import server_failure, simple_command
+from .collection_schedule import CollectionSchedule
 from .predicate import members, path_values, predicate
-from .terms import Bag, Contains, History, Number, OneOf, OrderedDocument, SourceReview, Step
-from .terms import TextIncludes, Undefined, ok, require, same_pattern
+from .terms import Bag, Contains, Number, OneOf, OrderedDocument
+from .terms import TextIncludes, Undefined, fail, ok, require, same_pattern
 
 
 SUITE = "distinct-values"
@@ -69,43 +68,9 @@ def example(row):
     return docs, key, query, required(groups), indexed
 
 
-class Schedule:
+class Schedule(CollectionSchedule):
     def __init__(self, label, driver):
-        self.driver = driver
-        self.name = "distinct_" + label
-        self.table = ("dc_" if driver else "dw_") + label
-        self.steps = []
-
-    def issue(self, action, body, reply, alternate=None, *, error=False):
-        prefix = "client.distinct_" if self.driver else "distinct."
-        rule = prefix + action
-        review = SourceReview(prefix + "independent", alternate) if alternate is not None else None
-        step = Step(("wire.frame", "wire.body", rule), {**body, "$db": "contract"}, reply, review=review)
-        if not self.driver:
-            self.steps.append(step)
-            return
-        request, started = simple_command(step, "standalone")
-
-        def result(prediction):
-            if error:
-                return server_failure(prediction, started)
-            return Contains({"events": [started], "success": True, "reply": prediction}, ("error",))
-
-        call = Call(("client.monitor", rule), step.command, request, result(reply))
-        if review:
-            call = ComparedCall.alongside(call, review.rule, result(review.expect))
-        self.steps.append(stable_client.annotate(call, None))
-
-    def load(self, docs):
-        if docs:
-            self.issue("setup", {"insert": self.table, "documents": docs}, ok(n=len(docs)))
-        else:
-            self.issue("setup", {"create": self.table}, ok())
-
-    def index(self, key, *, sparse=False):
-        name = "_".join(f"{f}_{v}" for f, v in key.items())
-        spec = {"name": name, "key": key, **({"sparse": True} if sparse else {})}
-        self.issue("setup", {"createIndexes": self.table, "indexes": [spec]}, ok())
+        super().__init__("distinct", "d", label, driver)
 
     def read(self, key, query, expected, *, indexed=None, view=None, hint=None):
         request = {"distinct": view or self.table, "key": key, "query": query}
@@ -115,11 +80,6 @@ class Schedule:
             self.issue("indexed", request, ok(values=indexed), ok(values=expected))
         else:
             self.issue("values", request, ok(values=expected))
-
-    def finish(self):
-        if self.driver:
-            return ClientHistory("driver-" + self.name, tuple(self.steps))
-        return History(self.name, tuple(self.steps))
 
 
 def trial(row, driver, view):
@@ -180,9 +140,23 @@ def hints(driver):
     return s.finish()
 
 
+def syntax(driver):
+    s = Schedule("syntax", driver)
+    s.load([{"_id": i, "a": v} for i, v in enumerate([None, 1, 1, 2, 3])])
+    request = {"distinct": s.table, "key": "a"}
+    valid = ok(values=Bag([None, 1, 2, 3]))
+    for changes, code in (({"key": {"a": 1}}, 14), ({"query": "a"}, 14), ({"key": "a\0b"}, 31032)):
+        s.issue("syntax", {**request, **changes}, fail(code), error=True,
+                invalid_type=next(iter(changes)) if code == 14 else None)
+        s.issue("values", request, valid)
+    s.issue("values", {**request, "query": {}}, valid)
+    return s.finish()
+
+
 def histories(rows, *, driver):
     for row in rows:
         for view in (False, True):
             yield trial(row, driver, view)
     yield multikey(driver)
     yield hints(driver)
+    yield syntax(driver)

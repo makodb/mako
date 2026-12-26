@@ -177,7 +177,7 @@ def command_line():
                                           "output", "merge", "crud-options", "index-options", "index-conditions",
                                           "collection-api",
                                           "views", "facet", "buckets", "array-expressions", "joins",
-                                          "distinct-values",
+                                          "distinct-values", "projection-indexes",
                                           *contract.AGGREGATE_FAMILIES, "windows", "operator-constraints", "find-constraints",
                                           "pipeline-constraints", "date-constraints",
                                           "roles", "users", "secure", "locks", "backup-barriers",

@@ -2141,6 +2141,7 @@
 {"source": "release/jstests/core/query/distinct/distinct_hint.js", "lines": 98}
 {"source": "release/jstests/core/query/distinct/distinct_multikey_dotted_path.js", "lines": 206}
 {"source": "release/jstests/core/query/distinct/distinct_semantics.js", "lines": 249}
+{"source": "release/jstests/core/query/distinct/distinct_syntax.js", "lines": 50}
 {"source": "release/jstests/core/query/dotted_path_in_null.js", "lines": 19}
 {"source": "release/jstests/core/query/double_decimal_compare.js", "lines": 34}
 {"source": "release/jstests/core/query/expr/expr.js", "lines": 323}

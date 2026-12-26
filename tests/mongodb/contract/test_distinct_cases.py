@@ -71,11 +71,25 @@ class DistinctCases(unittest.TestCase):
                 check(step.expect, {"ok": 0, "code": 2, "errmsg": "unrelated"}, {})
         check(cases[-1].expect, {"ok": 1, "values": [1]}, {})
 
+    def test_omitted_query_after_each_rejection(self):
+        steps = dc.syntax(False).steps
+        contract.ledger.options([dc.syntax(False)])
+        self.assertEqual([s.invalid_type for s in steps[1:6:2]], ["key", "query", None])
+        self.assertEqual(steps[5].request["key"], "a\0b")
+        for step, code in zip(steps[1:6:2], (14, 14, 31032), strict=True):
+            check(step.expect, {"ok": 0, "code": code, "errmsg": "invalid"}, {})
+            with self.assertRaises(Violation):
+                check(step.expect, {"ok": 0, "code": code + 1, "errmsg": "invalid"}, {})
+        for step in steps[2:7:2]:
+            self.assertNotIn("query", step.request)
+            check(step.expect, {"ok": 1, "values": [2, 1, 3, None]}, {})
+        self.assertEqual(steps[-1].request["query"], {})
+
     def test_both_complete_schedules_validate_before_dispatch(self):
         registry = contract.rulebook()
         for driver in (False, True):
             plans = list(dc.histories(self.rows, driver=driver))
-            self.assertEqual(len(plans), 48)
+            self.assertEqual(len(plans), 49)
             used = {k for p in plans for s in p.steps for k in s.rules}
             used.update(s.review.rule for p in plans for s in p.steps if getattr(s, "review", None))
             contract.validate(plans, {k: registry[k] for k in used}, "client" if driver else "wire")

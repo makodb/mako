@@ -16279,6 +16279,63 @@ constrains results under these index choices. It makes no assertion
 about the winning plan, general index selection, query settings,
 sharded collections or collation-dependent representatives.
 
+The [command syntax cases](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/query/distinct/distinct_syntax.js#L12-L50)
+reject a document key and a string predicate with TypeMismatch (14),
+and an embedded NUL in the key with 31032. Check the same response
+code on the C error. After each failure omit the predicate. A final
+empty predicate must return the same four distinct values, including
+one null and just one instance of the duplicated number.
+
+### Covered projections and missing keys
+
+Use a point filter on `_id` and an ascending compound index on
+that field and either `a` or `a.b`. Force each index order on a
+separate, unsharded collection. The
+[8.0 regression test](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/query/project/projection_semantics.js#L165-L213)
+describes SERVER-23229 and excludes several missing paths from
+its indexed examples. The following are testable predictions for
+those examples. They do not require a plan for all queries.
+
+For the document projection use the [field projection rules](https://www.mongodb.com/docs/v8.0/tutorial/project-fields-from-query-results/).
+Keep a missing field absent, retain an empty containing document
+and omit a scalar on a path that still has components to traverse.
+For a covered key use every component needed to reconstruct the
+requested path. A missing key and a null value both supply null.
+For instance projecting `a.b` without `_id` from `{a: {}}` gives
+`{a: {}}` from the stored document and `{a: {b: null}}` from the key.
+Test each projection with and without `_id`. Pair a natural
+`find` with `$match` followed by `$project` as document controls.
+
+For every hinted find also explain the command with execution
+statistics. Check one returned row and a positive number of keys.
+The [covered query criterion](https://www.mongodb.com/docs/v8.0/reference/explain-results/#covered-queries)
+predicts zero documents examined. Scope the chosen access predictions
+to these small collections without other secondary indexes.
+
+| Bound on first field | Fields returned | Projection | Documents examined |
+|---|---|---|---|
+| Yes | Scalar keys only | Key | 0 |
+| Yes | Also an unindexed field | Document | 1 |
+| Yes | Indexed path after inserting arrays | Document | 1 |
+| No | Any of these | Document | Population |
+
+The first pilot predicted that either index order would suffice.
+It encountered a fetch with the equality test above the index scan
+when the filter omitted the prefix. Preserve both predictions for
+that order. The [index prefix rule](https://www.mongodb.com/docs/v8.0/core/indexes/index-types/index-compound/#index-prefixes)
+motivates testing a full scan with one fetch per document. The
+precise work count is a hypothesis for this fixture. It is not
+guaranteed by the manual. Compare the document and key projections
+independently on each scalar result where they differ.
+
+Insert arrays after the first comparison, then query every row
+again, including earlier scalar inputs. Projecting a
+[multikey array field](https://www.mongodb.com/docs/v8.0/core/indexes/index-types/index-multikey/#covered-queries)
+requires data from the original document. Check each batch and
+the closed cursor over both OP_MSG and monitored C database calls.
+The fixture uses regular indexes only, without columnstore indexes
+or additional planner flags.
+
 ## Audit prerequisites
 
 The [configuration checks](mongo80/audit.py) use a self-managed

@@ -13871,6 +13871,17 @@ projections differed on the indexed exceptions. Views and collation
 passed 205 and 3,112 steps, with two separate differences on views.
 All three reports replayed. No Mako run.
 
+**Missing projections, key order and distinct arguments**
+(`287740b0d3571298`, 21,302 histories, 5,178 rules, 2,758 documents).
+Both manifests agreed and 3,719 tests passed. Eight
+[projection histories](interface.md#covered-projections-and-missing-keys)
+passed 664 steps including execution statistics. All 168 independent
+checks differed. The alternate predicted equivalent work for either
+key order in 120 cases and a different document in 48. Distinct
+syntax, values and hints passed 440 steps with the same 16 separate
+differences. The two projection controls passed 193 and 69 steps.
+All four reports replayed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

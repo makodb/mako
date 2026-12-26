@@ -465,6 +465,48 @@
       ],
       "reason": "The server-selection document requires code 160 below 90. The release parser tests accept zero and require rejection of minus one without an exact code. Check both positions independently of the connection-string sentinel."
     },
+    "cover.any_order": {
+      "kind": "interpretation",
+      "related": [
+        "cover.examine"
+      ],
+      "reason": "The all-fields reading predicts equivalent work for either index order. Preserve that initial prediction when the point predicate omits the first field. The prefix-based reading predicts a full fetch."
+    },
+    "client.cover_any_order": {
+      "kind": "interpretation",
+      "related": [
+        "client.cover_examine"
+      ],
+      "reason": "The all-fields reading predicts equivalent work for either index order. Preserve that initial prediction when the point predicate omits the first field. The prefix-based reading predicts a full fetch."
+    },
+    "cover.nonprefix": {
+      "kind": "interpretation",
+      "related": [
+        "cover.document"
+      ],
+      "reason": "The initial prediction treats an index containing both fields as sufficient to return a key even with no predicate on the prefix. Compare that prediction against the document result."
+    },
+    "client.cover_nonprefix": {
+      "kind": "interpretation",
+      "related": [
+        "client.cover_document"
+      ],
+      "reason": "The initial prediction treats an index containing both fields as sufficient to return a key even with no predicate on the prefix. Compare that prediction against the document result."
+    },
+    "cover.independent": {
+      "kind": "interpretation",
+      "related": [
+        "cover.key"
+      ],
+      "reason": "The ordinary field projection omits a missing component. Retain this reading on the same matched row as the SERVER-23229 covered-key example."
+    },
+    "client.cover_independent": {
+      "kind": "interpretation",
+      "related": [
+        "client.cover_key"
+      ],
+      "reason": "The ordinary field projection omits a missing component. Retain this reading on the same matched row as the SERVER-23229 covered-key example."
+    },
     "distinct.independent": {
       "kind": "interpretation",
       "related": [
