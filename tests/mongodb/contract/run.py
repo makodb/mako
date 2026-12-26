@@ -884,6 +884,8 @@ def execute(target, plans, deployment, report, adapter):
                     report["vaultDeadlines"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.server_choice.SUITE:
                     report["selectionSamples"].append({"history": plan.name, "sample": actual})
+                if plan.suite == contract.catalog_deadlines.SUITE:
+                    report["catalogDeadlines"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.timeout_tailable.SUITE:
                     report["tailDeadlines"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.timeout_streams.SUITE:
@@ -1790,7 +1792,7 @@ def empty_counts():
             "transactionOutcomes": [], "routerSelections": [], "heartbeatSamples": [], "timeoutSamples": [],
             "handshakeDeadlines": [], "selectionDeadlines": [], "transactionDeadlines": [], "gridfsDeadlines": [],
             "streamDeadlines": [], "tailDeadlines": [], "vaultDeadlines": [], "selectionSamples": [],
-            "stalenessSamples": []}
+            "catalogDeadlines": [], "stalenessSamples": []}
 
 
 def private_replacement(plan):
@@ -1911,7 +1913,7 @@ def evaluate_groups(target, binary, groups, adapter):
                       "partitions", "compactionAttempts", "transactionOutcomes", "routerSelections",
                       "heartbeatSamples", "timeoutSamples", "handshakeDeadlines", "selectionDeadlines",
                       "transactionDeadlines", "gridfsDeadlines", "streamDeadlines", "tailDeadlines", "vaultDeadlines",
-                      "selectionSamples", "stalenessSamples"):
+                      "catalogDeadlines", "selectionSamples", "stalenessSamples"):
             summary[field] += result[field]
         witnesses.update(result["passingWitnesses"])
     summary["passingWitnesses"] = dict(witnesses)

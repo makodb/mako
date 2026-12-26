@@ -241,6 +241,13 @@ TOPICS = (
     ("Traced cursor iteration", "client.span_cursor_gather client.span_cursor_driven client.span_cursor_finish "
      "client.span_cursor_command_ids client.span_cursor_operation_ids client.span_cursor_types client.span_cursor_close "
      "client.span_cursor_sent client.span_cursor_sent_type client.span_cursor_error"),
+    ("Catalog cursor deadlines", "client.deadline_index_default client.deadline_index_lifetime "
+     "client.deadline_index_iteration client.deadline_index_buffered client.deadline_index_missing "
+     "client.deadline_collection_default client.deadline_collection_lifetime client.deadline_collection_iteration "
+     "client.deadline_collection_buffered client.deadline_collection_missing"),
+    ("Catalog cursor cleanup", "client.deadline_index_close client.deadline_index_override "
+     "client.deadline_index_implicit client.deadline_index_bound client.deadline_collection_close "
+     "client.deadline_collection_override client.deadline_collection_implicit client.deadline_collection_bound"),
     ("Trace exception types", "client.trace_network client.trace_server"),
     ("Trace error placement and redaction", "client.span_retry_clean client.span_retry_first "
      "client.span_server_code client.span_server_app client.span_server_record client.span_network_command "

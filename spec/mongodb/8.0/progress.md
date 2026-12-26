@@ -14685,6 +14685,18 @@ identifiers or type. This includes the failed getMore before cleanup.
 The four tracing suites matched 80 of 103 steps. All reports replayed,
 two manifests agreed and 3,956 offline checks passed. No Mako run.
 
+**Measure catalog cursor budgets and cleanup after expiry**
+(`9e9bd1922cb68422`, 23,321 histories, 5,530 rules, 2,776 documents).
+The Node observer matched all 18 index and collection cursor checks.
+Iteration, lifetime and buffered results differed as predicted. A
+600 ms delayed kill failed after 206 to 211 ms on refreshed budgets
+and succeeded after 606 to 678 ms with explicit 1500 ms overrides.
+The existing tailable suite matched 101 of 105 steps. Three ordinary
+collection alternatives matched. The capped router trial timed out
+on the first getMore, one earlier than the prior audit. Both reports
+replayed, two manifests agreed and 3,960 offline checks passed.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
