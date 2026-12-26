@@ -1,13 +1,89 @@
 # MongoDB 8.0 compatibility roadmap
 
-**Active phase** — Follow the [interface completion plan](../../spec/mongodb/8.0/completion.md).
-Validate the formal specification against MongoDB 8.0 and the pinned C
-driver. Mako implementation and validation are deferred for this phase.
+**The next deliverable is V1 of the core document database specification.**
+An application should be able to connect with a real driver, create a
+collection and indexes, query and update documents, and commit or abort a
+transaction. The specification must predict what the application observes
+when these operations succeed, fail or have to be retried.
 
-The [versioned interface contract](../../spec/mongodb/8.0/README.md) governs
-development on `feature/mongodb-8` from checkpoint `f053e95be` onward.
-The [earlier plan](mongodb-8-plan.md) and [handoff](mongodb-8-status.md)
-describe the implementation we inherited. They carry no conformance credit.
+Work is paused. On resumption, start with [M1](#milestones-and-exit-conditions).
+Use MongoDB Community 8.0.38 and libmongoc 2.6.1 for reference validation.
+Mako implementation and validation remain a separate, later phase. V1 is
+our release name. MongoDB Stable API v1 is a request setting with its own
+[rules](../../spec/mongodb/8.0/interface.md#stable-api-selection).
+
+## Proposed V1 scope
+
+Use a standalone server for ordinary document operations and a single-member
+replica set for transactions, retryable writes and other session-dependent
+behavior. Check each deployment's advertised capabilities and the documented
+response when a feature is unavailable. Include authenticated access with
+preconfigured users, TLS and permission failures.
+
+These **32 command names** are the starting point for M1. Each row needs a
+list of supported options, operators, defaults, errors and effects. For
+`aggregate`, list each stage and expression that the profile promises.
+
+| Application task | Candidate commands | Behaviors to specify first |
+|---|---|---|
+| Connect and identify the server | `hello`, `ping`, `buildInfo`, `connectionStatus` | BSON types and size limits, OP_MSG framing and sequences, driver handshake, SCRAM and identity |
+| Manage collections | `listDatabases`, `listCollections`, `create`, `collMod`, `renameCollection`, `drop`, `dropDatabase` | Namespace visibility, validation rules, conflicts and persistence |
+| Write documents | `insert`, `update`, `delete`, `findAndModify`, `bulkWrite` | Replacement and modifier updates, upsert, array filters, return images, ordered and unordered failures |
+| Read and aggregate | `find`, `getMore`, `killCursors`, `count`, `distinct`, `aggregate`, `explain` | Null and missing values, comparisons, projection, sort, pagination, cursor ownership, filtering, grouping and joins |
+| Manage indexes | `createIndexes`, `listIndexes`, `dropIndexes` | Single and compound keys, uniqueness, multikey behavior and effects of failed builds |
+| Maintain sessions and transactions | `startSession`, `refreshSessions`, `endSessions`, `killSessions`, `commitTransaction`, `abortTransaction` | Session identity, concerns, retries, isolation, write conflicts and uncertain commit results |
+
+Include the wire exchanges, driver calls and observable errors needed for
+these workflows even when they lack a standalone command page. For example,
+include the SCRAM conversation and the fields that start a transaction on
+its first operation. Keep fixture setup separate from public capabilities.
+
+## Milestones and exit conditions
+
+| Milestone | Deliverable | Exit condition |
+|---|---|---|
+| **M1. Freeze the scope** | A versioned [scope register](../../spec/mongodb/8.0/completion.md#v1-scope-register) and initial report of missing evidence | Classify each candidate command, option, operator and driver requirement. Give every required behavior an ID and applicable profiles, including behaviors with no test yet. |
+| **M2. Connect and exchange documents** | Raw BSON and C driver cases for connection, authentication, reads, writes and cursors | Check successful requests, batch boundaries, item errors and resulting documents. Distinguish rejection by the server from local errors before dispatch. |
+| **M3. Verify document semantics** | The selected query, update, aggregation, catalog and index rules | Check each form at its boundaries. Verify partial writes and the absence of unintended changes after rejection. Check indexed and unindexed reads against the specified result and ordering guarantees. |
+| **M4. Verify transactions and recovery** | Stateful histories for sessions, concerns, retries, commit, abort and restart | Check visibility from a second client, interruption before and after commit, duplicate prevention on retry, and durable readback after restart. |
+| **M5. Resolve differences** | A decision for each V1 disagreement or missing observation | Every required outcome has an authoritative interpretation and a reproducible check. No unresolved source conflict or missing prerequisite remains in V1. |
+| **M6. Publish V1** | Frozen sources, rules, history manifest, selection list, reports and explicit exclusions | The [release checks](../../spec/mongodb/8.0/completion.md#v1-release-checks) pass on one revision. Publish the precise profiles and behaviors another implementation can test against. |
+
+After M1, work on independent parts of M2 and M3 together. Start M4 with
+the read and write operations already covered. Record discrepancies as
+they appear so M5 is a final review of the remaining cases.
+
+## What can wait
+
+- **V1.1 candidates.** Keep [GridFS](../../spec/mongodb/8.0/interface.md#gridfs),
+  its driver tests and the deprecated `filemd5` command as an optional
+  compatibility suite. Defer large-file performance, stream failure
+  handling, legacy helpers and specialized storage workloads. V1 still
+  requires ordinary binary documents, compound unique indexes and ordered
+  cursor reads. A defect in any of those shared operations needs a core
+  case even if a GridFS test exposed it. V1 requires no dedicated file store.
+- **V2 candidates.** Track multi-member elections, secondary reads,
+  sharding, cross-shard transactions, balancing, migrations and advanced
+  cluster administration separately.
+- **Separate profiles.** Keep Atlas services, Enterprise auditing,
+  client-side field level encryption, Queryable Encryption and external
+  providers outside V1. Driver internals, telemetry and exhaustive test
+  runner behavior only affect V1 when they change a required application
+  observation. Retain compatibility checks for legacy exchanges still
+  needed by a supported client.
+
+## How to measure progress
+
+At `567cc08fb5` the [full contract](../../spec/mongodb/8.0/progress.md)
+contained 5,927 rules and 23,889 histories. The [last full audit](../../spec/mongodb/8.0/validation/reviewed-checkpoint.md)
+tested an earlier revision with 5,905 rules. Its 596 rules lacking full
+evidence overlap with the [driver review](../../spec/mongodb/8.0/driver-review.md).
+Both inventories include optional work. **V1 coverage is unknown until M1.**
+
+For each milestone, report how many required behaviors passed every
+applicable check and how many remain. List missing cases, blocked runs
+and disagreements separately. Keep optional results in their own report.
+Count each shared behavior once.
 
 ## One contract, independent checks
 
@@ -17,9 +93,9 @@ describe the implementation we inherited. They carry no conformance credit.
                   review and formalize rules
                               |
                  versioned executable contract
-                   /             |            \
-           Mako in memory    Mako durable    MongoDB 8.0
-              verdict          verdict         verdict
+                   /                        \
+        V1 reference validation        Later implementation
+        MongoDB 8.0 + real driver      Mako in memory and durable
 ```
 
 - The [8.0 manual](https://www.mongodb.com/docs/v8.0/reference/command/)
@@ -43,7 +119,19 @@ describe the implementation we inherited. They carry no conformance credit.
   source review, never a rewrite from observed output. Fix Mako only against a
   reviewed rule. Land contract changes separately from implementation changes.
 
-## Milestones and exit conditions
+## Full compatibility backlog
+
+The notes below preserve the broader plan and historical checkpoints.
+Their milestone numbers belong to the earlier full-interface effort.
+Only the V1 scope register determines which of these items block V1.
+The [earlier implementation plan](mongodb-8-plan.md) and [handoff](mongodb-8-status.md)
+describe the implementation inherited at `f053e95be` and carry no
+conformance credit.
+
+<details>
+<summary>Full-interface milestones, audit history and follow-up work</summary>
+
+### Original milestones
 
 1. **Source inventory.** Freeze the manual, applicable driver specifications
    and libmongoc. Extract command, field, operator and client entry points
@@ -677,7 +765,19 @@ An execution verdict belongs to a specific contract, adapter and profile.
    for ordinary index differences and repairs. Track live verification
    of each diagnostic separately from offline examples.
 
+</details>
+
 ## Working cadence
+
+For V1, select the next missing behavior from the scope register.
+Start with [focused offline checks](../../spec/mongodb/8.0/README.md#quick-offline-iteration)
+and group related live selections in a single invocation. Use the
+[reference procedure](../../spec/mongodb/8.0/completion.md#iteration)
+at checkpoints. Preserve individual failures on a mixed run even if the
+overall exit status includes failures outside V1.
+
+<details>
+<summary>Full-suite scheduling, later Mako runs and distributed deployments</summary>
 
 Inspect the [compiled contract](../../spec/mongodb/8.0/README.md#inspect-a-contract-before-execution)
 with `export --case NAME`. Each named history has a digest covering
@@ -876,3 +976,5 @@ removed command. Nine command-level deprecations carry separate
 annotations. Keep these labels independent of conformance. In particular,
 deprecated behavior can still matter to an 8.0 client. Check prerequisites
 and deployment scope individually for every remaining page.
+
+</details>

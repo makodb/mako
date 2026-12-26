@@ -1,12 +1,14 @@
 # MongoDB 8.0 interface contract
 
-The [active plan](completion.md) covers the specification and its
-independent MongoDB and C driver audits. The deployment commands for
-Mako below are retained for the later implementation phase.
+Start with the [core V1 roadmap](../../../docs/architecture/mongodb-8-roadmap.md)
+and [release checklist](completion.md#v1-release-checks). V1 covers a
+defined subset of the interface below. The first milestone will freeze
+its [scope register](completion.md#v1-scope-register). GridFS stays in
+the specification as optional coverage. The Mako deployment commands
+below apply to a later implementation phase.
 
-Start with the [latest full reference audit](validation/README.md#latest-full-audit)
-for measured coverage, then check the [milestones](completion.md#milestones)
-and the [remaining limits](interface.md#domain-and-obligations-still-open).
+The [latest full reference audit](validation/README.md#latest-full-audit)
+measures the broader contract. See the [remaining limits](interface.md#domain-and-obligations-still-open).
 Focused results on later revisions appear in the [progress log](progress.md).
 
 The [source review checkpoint](validation/reviewed-checkpoint.md)

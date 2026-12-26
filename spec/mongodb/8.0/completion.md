@@ -1,16 +1,86 @@
 # MongoDB 8.0 interface completion plan
 
-The current work is specification and MongoDB validation only. The
-[roadmap](../../../docs/architecture/mongodb-8-roadmap.md) retains the
-longer implementation plan. Keep Mako development and validation on
-hold. The starting point is commit `44b526e77`, contract
+## Milestones
+
+The [V1 roadmap](../../../docs/architecture/mongodb-8-roadmap.md#milestones-and-exit-conditions)
+sets the scope and exit conditions for the core document database
+specification. Work is paused before M1. The next task is to identify
+required behaviors in the existing contract. Mako implementation and
+validation remain on hold.
+
+## V1 scope register
+
+For M1, check in a versioned register alongside the [rules](rules.json).
+Start from the [proposed command list](../../../docs/architecture/mongodb-8-roadmap.md#proposed-v1-scope)
+and reconcile it with the [command inventory](inventory/commands.jsonl),
+[operator roles](coverage.md#operator-pages), [driver review](driver-review.md)
+and [published assertions](coverage.md#published-assertions).
+
+1. Give each observable behavior a stable ID. Record its source, command
+   or driver method, option or operator, preconditions, required result
+   and applicable deployments. Include obligations missing from the rules.
+2. Classify it as **required**, **optional**, **out of scope** or
+   **undecided**. Record a reason for exclusions and split entries that
+   mix profiles. Resolve all undecided entries before freezing V1.
+3. Link the rule IDs, named [histories](histories.sha256), relevant steps
+   or calls and required evidence for each profile. Review setup and
+   cleanup dependencies. Leave missing links visible as work to do.
+4. Publish the initial counts and the ordered list of missing cases.
+   Version later scope changes with a rationale and show what changed
+   in the totals. A failed check alone cannot justify an exclusion.
+
+For example, a GridFS upload can exercise both a compound unique index
+and cleanup after a partial stream write. Give duplicate-key rejection
+and its stored effects an independent V1 case. Count driver-specific
+cleanup under optional GridFS. Selecting all `insert` histories or
+discarding a whole driver suite would lose that distinction.
+
+Start with a batched read to check the register before expanding it.
+Link `find.batch` and `cursor.open` to the first batch. Follow the handle
+through `cursor.more` and `cursor.end` to exhaustion. In a separate case,
+kill the live handle under `cursor.kill` and verify that a subsequent
+`getMore` fails under `cursor.closed`. A successful first batch alone
+leaves this workflow open.
+
+## V1 release checks
+
+Use this checklist for M2 through M6. These are planned checks. The
+existing [full audit](validation/README.md#latest-full-audit) covers
+the broader inventory and has no V1 verdict.
+
+- [ ] **M1.** Publish the reviewed register and its selection list.
+  Account for every required behavior, including those with no evidence.
+- [ ] **M2–M4.** Every required behavior has sourced success and rejection
+  cases where applicable, boundary examples, and checks for permitted
+  state changes. Verify writes with an independent read. Include
+  counterexamples that the offline checker must reject.
+- [ ] **M5.** Resolve disagreements against the [source hierarchy](#evidence-and-decisions).
+  Retain conflicting predictions and their original outcomes. Identify
+  the controlling rule for each release and deployment before rerunning
+  it. Passing an alternative gives no credit to the failed rule.
+- [ ] **M6.** Reproduce source extraction and the history manifest under
+  two hash seeds on a frozen revision. Run the complete offline checks.
+  Record the selection list, source and harness digests, versions and
+  report hashes.
+- [ ] **M6.** Reconcile the register with MongoDB and real C driver
+  reports from that revision. Require a passing verdict at every
+  required position on each applicable profile. A private peer can
+  establish driver behavior only. Missing, interrupted, skipped or
+  unobserved required checks block release.
+- [ ] **M6.** Publish the scope register, executable specification,
+  reproduction instructions and evidence by profile. List exclusions
+  and optional failures separately. Only then hand the frozen contract
+  to a future Mako implementation phase.
+
+## Full-interface checkpoints
+
+The full audit baseline was commit `44b526e77`, contract
 `04eb770d7eb64168`, with 2,529 rules and 3,903 histories. The
 [reference audit](validation/README.md) accounts for the baseline
 and the [decision ledger](reviews.json) tracks the original 117 questions.
 
-See the [latest full audit](validation/README.md#latest-full-audit)
-and [milestones](#milestones) for the current scope. The following
-checkpoints preserve the history of the reference runs.
+These historical counts describe the full reference runs. See the
+[iteration procedure](#iteration) for focused checks.
 
 The [CRUD argument audit](validation/crud-arguments.md) accounts for
 each declared single-option position on the 8.0 method and write model
@@ -320,7 +390,10 @@ for each new distinction. Preserve BSON types, document order where
 significant and identity across calls. Freeze the complete generated
 history before running the corresponding live check.
 
-## Milestones
+## Earlier full-interface milestones
+
+These milestones describe the original full-interface effort.
+Use the [V1 release checks](#v1-release-checks) for the core release.
 
 1. **Reproduce the baseline.** Verify source extraction and the history
    manifest offline. Run the default MongoDB audit, the separate
@@ -471,27 +544,27 @@ cannot by itself distinguish the driver from its telemetry bridge.
 
 ## Iteration
 
-Work on one source family at a time. Start with the missing raw command
-and high-impact conflicts. Validate focused cases after each freeze,
-then run the full suite at checkpoints. Moving a failure into an
-unexecuted profile, omitting an observation or broadening a predicate
-without a controlling source cannot close a gap. Re-run the relevant
-checks after every change to their source or adapter.
+After M1, work on one required family at a time. Prioritize data integrity
+and cases that block other checks. Validate focused cases after each
+freeze, then run all V1 selections at release checkpoints. Moving a
+failure into an unexecuted profile, omitting an observation or broadening
+a predicate without a controlling source cannot close a gap. Re-run the
+relevant checks after every change to their source or adapter.
 
 Batch related changes after checking the affected programs in
 isolation. For example, [regenerate the manifest and matrix](README.md)
-and stage the reviewed files. Exercise the local encryption examples
-and vault deadlines in one invocation.
+and stage the reviewed files. Exercise CRUD and bulk result pages in
+one invocation.
 
 ```sh
 scripts/mongodb_container.sh --staged bash scripts/test_mongodb.sh run mongodb --offline \
-  --suite encryption-prose --also-suite timeout-key-vault
+  --suite crud-prose --also-suite bulk-pages
 ```
 
 Each selection starts its own process, runs its own deployments
 and writes a separate report. The selections share the compilation
-and offline checks. Run the full inventory when a milestone is
-ready for publication or a shared change needs broad coverage.
+and offline checks. Run the [full reference inventory](#full-reference-run)
+for broader regression coverage when a shared change warrants it.
 Keep failures, interruptions and any subsequent retries distinct.
 
 ### Time spent in validation
@@ -514,6 +587,10 @@ recorded activity. They do not indicate how much time the developer
 spent waiting.
 
 ### Full reference run
+
+This procedure includes profiles beyond V1. It can supply evidence for
+V1 after reconciliation with the scope register. Keep tests with
+[unmet prerequisites](prerequisites.md) separate.
 
 The MongoDB runner checks the container's cgroup v2 process quota
 before starting independent deployments. For a limit of 2,048 tasks,
