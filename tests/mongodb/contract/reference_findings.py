@@ -77,7 +77,7 @@ def specification(files, report):
     rules = {row["id"]: row for row in registry}
     require(len(rules) == len(registry) == report["ruleEvidence"]["registered"], "rule inventory mismatch")
     ledger = json.loads(files["reviews.json"])
-    decisions = {**ledger["decisions"], **ledger.get("supplemental", {})}
+    decisions = {**ledger["decisions"], **ledger.get("supplemental", {}), **ledger.get("retained", {})}
     return names, rules, decisions
 
 

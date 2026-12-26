@@ -383,6 +383,11 @@ def markdown(report):
            f"[recorded decisions](reviews.json) and {len(audit['remaining'])} remain open. "
            f"{len(audit['additional'])} new questions are open. A decision identifies the applicable "
            "rule. Its live result is recorded separately.")
+    if audit.get("retained"):
+        count = sum(d["checks"] for d in audit["retained"].values())
+        yield (f"The ledger retains {len(audit['retained'])} primary rules after {count} missed checks "
+               "at their cited audits. These decisions explain which requirement to keep. "
+               "They provide no passing credit and do not replace independent comparisons.")
     yield ""
     decisions = {**audit["decisions"], **audit["supplemental"]}
     for key, record in sorted(report["publishedChecks"].items()):

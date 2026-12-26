@@ -23,8 +23,21 @@ def audit(rules, ledger=None):
     if (set(supplemental).intersection(initial) or set(supplemental) - rules.keys()
             or any("publishedAgainst" not in rules[key] for key in supplemental)):
         raise ValueError("supplemental decisions must identify new published comparisons")
+    # A decision to keep a failed primary predicate cannot substitute for
+    # a decision about a competing prediction, nor count as a passing site.
+    retained = ledger.get("retained", {})
+    for key, decision in retained.items():
+        if (key not in rules or key in initial or key in supplemental or key in outstanding
+                or "publishedAgainst" in rules[key]
+                or set(decision) != {"audit", "checks", "kind", "suite", "witness", "reason", "related"}
+                or decision["kind"] not in ("driver", "profile", "requirement")
+                or not all(type(decision[k]) is str and decision[k].strip()
+                           for k in ("suite", "audit", "witness", "reason"))
+                or decision["witness"] != rules[key].get("witness")
+                or type(decision["checks"]) is not int or decision["checks"] <= 0):
+            raise ValueError(f"invalid retained primary decision for {key}")
     resolved = {**decisions, **supplemental}
-    for key, decision in resolved.items():
+    for key, decision in {**resolved, **retained}.items():
         links = decision.get("related", [])
         if (decision.get("kind") not in DECISIONS or not decision.get("reason", "").strip()
                 or set(links) - rules.keys() or key in links or len(links) != len(set(links))):
@@ -46,7 +59,7 @@ def audit(rules, ledger=None):
     return {"opened": len(initial), "remaining": sorted(set(initial) & outstanding),
             "additional": sorted(outstanding - set(initial)), "decisions": decisions,
             "byKind": dict(Counter(row["kind"] for row in decisions.values())),
-            "supplemental": supplemental}
+            "supplemental": supplemental, "retained": retained}
 
 
 def split(observations, rules):

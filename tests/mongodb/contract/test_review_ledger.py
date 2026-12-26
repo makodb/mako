@@ -1,6 +1,7 @@
 from copy import deepcopy
 from dataclasses import replace
 import json
+import re
 import unittest
 
 import contract
@@ -10,6 +11,38 @@ import sources
 
 
 class ReviewTests(unittest.TestCase):
+    def test_retained_checks_reconcile_to_the_published_group(self):
+        data = review_ledger.audit(contract.rulebook())["retained"]
+        path = sources.SPEC / "validation" / "bindings-rules.md"
+        group = path.read_text().split("## No passing check, no decision link\n")[1].split("\n## ")[0]
+        expected = {}
+        for line in group.splitlines():
+            if line.startswith("| [`"):
+                key = line.split("`")[1]
+                missed = re.search(r"\| 0 / (\d+) \| (steps|programs) \| `([^`]+)`", line)
+                self.assertIsNotNone(missed, line)
+                self.assertNotIn(key, expected)
+                expected[key] = int(missed[1]), missed[3]
+        self.assertEqual(len(expected), 22)
+        self.assertEqual({k: (d["checks"], d["suite"]) for k, d in data.items()
+                          if d["audit"] == "bindings"}, expected)
+
+    def test_retained_never_replaces_initial_or_independent_questions(self):
+        rules = contract.rulebook()
+        data = json.loads((sources.SPEC / "reviews.json").read_text())
+        key = "client.oidc_srv_uri"
+        for delta in ({"checks": False}, {"checks": -1}, {"witness": "driver-local"},
+                      {"related": [key]}, {"kind": "correction"}, {"reason": ""}):
+            edited = deepcopy(data)
+            edited["retained"][key].update(delta)
+            with self.assertRaises(ValueError):
+                review_ledger.audit(rules, edited)
+        for target in ("api.required", "client.faas_service_only", "unknown"):
+            edited = deepcopy(data)
+            edited["retained"][target] = edited["retained"][key]
+            with self.assertRaisesRegex(ValueError, "retained"):
+                review_ledger.audit(rules, edited)
+
     def test_initial_questions_cannot_disappear(self):
         rules = contract.rulebook()
         data = json.loads((sources.SPEC / "reviews.json").read_text())

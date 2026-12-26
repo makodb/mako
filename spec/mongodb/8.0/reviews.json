@@ -121,6 +121,247 @@
     "view.single_accept",
     "window.covariance_single"
   ],
+  "retained": {
+    "client.command_cursor_nearest_string": {
+      "kind": "profile",
+      "audit": "bindings",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.command_cursor_nearest"
+      ],
+      "reason": "Keep mode equivalence for helpers that accept both string and read preference object forms. The Node.js object control and a C cursor built from an existing reply cannot establish how the string selects the initial server."
+    },
+    "client.dbref_null_db": {
+      "kind": "requirement",
+      "audit": "bindings",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [],
+      "reason": "Keep the string requirement for a present database name. A typed DBRef from PyMongo for a BSON null does not satisfy implicit decoding as an ordinary document."
+    },
+    "client.ejson_overflow": {
+      "kind": "driver",
+      "audit": "bindings",
+      "suite": "bson-prose",
+      "witness": "driver-local",
+      "checks": 2,
+      "related": [
+        "client.ejson_range_261"
+      ],
+      "reason": "Keep the public binary64 prediction beyond signed 64-bit range. The paired C reader rejection and its range diagnostic describe a separate release behavior."
+    },
+    "client.ejson_read_depth": {
+      "kind": "profile",
+      "audit": "bindings",
+      "suite": "bson-prose",
+      "witness": "driver-local",
+      "checks": 2,
+      "related": [
+        "client.ejson_depth_261"
+      ],
+      "reason": "Keep the recommended 100 and 200 document depths as capability checks. The C reader limit has a separate boundary and rejection prediction. This recommendation is not a required minimum for a server."
+    },
+    "client.fault_auth_checkout": {
+      "kind": "requirement",
+      "audit": "bindings",
+      "suite": "authentication-monitoring",
+      "witness": "authentication-monitoring",
+      "checks": 1,
+      "related": [],
+      "reason": "Keep the required checkout, pool clear and close ordering. PyMongo delivered close before clear. The C pool lacks an equivalent checkout failure event."
+    },
+    "client.fault_timeout_background": {
+      "kind": "requirement",
+      "audit": "bindings",
+      "suite": "authentication-monitoring",
+      "witness": "authentication-monitoring",
+      "checks": 1,
+      "related": [
+        "client.fault_timeout_background_refresh"
+      ],
+      "reason": "Keep the background close and time bound. Only creation was seen before the deadline. A separate refreshed budget reached readiness and cannot satisfy the close condition."
+    },
+    "client.fault_timeout_handshake_selection": {
+      "kind": "requirement",
+      "audit": "bindings",
+      "suite": "authentication-monitoring",
+      "witness": "authentication-monitoring",
+      "checks": 2,
+      "related": [],
+      "reason": "Keep the 15 ms bound for both placements of the shorter deadline. A timeout outcome and one fault entry cannot substitute for a measured upper bound."
+    },
+    "client.helper_environment_priority": {
+      "kind": "requirement",
+      "audit": "bindings",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.handshake_provider"
+      ],
+      "reason": "Keep Vercel precedence when both AWS Lambda and Vercel signals are present. The supplemental PyMongo greeting missed this prediction. Check C metadata independently."
+    },
+    "client.oidc_human_uri": {
+      "kind": "requirement",
+      "audit": "bindings",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 2,
+      "related": [
+        "client.oidc_srv_uri"
+      ],
+      "reason": "Keep the URI prohibition with and without a supplied callback. A configuration failure that does not identify the prohibited setting cannot establish the URI-only case."
+    },
+    "client.oidc_srv_uri": {
+      "kind": "requirement",
+      "audit": "bindings",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.oidc_srv_control",
+        "client.oidc_human_uri"
+      ],
+      "reason": "Keep the literal SRV constructor separate from the loopback variants. With the human callback supplied, reject the URI option during construction. Deferred networking and zero callbacks alone cannot prove rejection."
+    },
+    "client.sdam_disconnect": {
+      "kind": "driver",
+      "audit": "bindings",
+      "suite": "library",
+      "witness": "driver-local",
+      "checks": 1,
+      "related": [
+        "client.sdam_version_261"
+      ],
+      "reason": "Keep the public null topology version after the monitor disconnect. The C release retains the previous hello token. Judge each outcome only under its own stated profile."
+    },
+    "client.sdam_stale_primary": {
+      "kind": "driver",
+      "audit": "bindings",
+      "suite": "library",
+      "witness": "driver-local",
+      "checks": 15,
+      "related": [
+        "client.sdam_diagnostic_261"
+      ],
+      "reason": "Keep the specified Unknown role and diagnostic together. The release checks for displaced and stale primaries explain the diagnostic differences without removing the public requirement."
+    },
+    "client.timeout_grid_lifetime": {
+      "kind": "requirement",
+      "audit": "bindings",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 3,
+      "related": [
+        "client.timeout_grid_abort",
+        "client.timeout_grid_close",
+        "client.timeout_grid_read"
+      ],
+      "reason": "Preserve the lifetime starting at stream construction. Successful close, abort or read after caller idle do not show that the original budget expired. Delayed operations are independent controls."
+    },
+    "client.timeout_no_server": {
+      "kind": "requirement",
+      "audit": "bindings",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 4,
+      "related": [],
+      "reason": "Keep the published selection time bound and absence of a started ping together. The unavailable seeds raised selection timeouts after approximately half a second, beyond the required window."
+    },
+    "client.timeout_stream_await": {
+      "kind": "requirement",
+      "audit": "bindings",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 4,
+      "related": [
+        "client.timeout_stream_resume"
+      ],
+      "reason": "Keep local rejection before aggregate when maxAwaitTimeMS reaches or exceeds the positive timeout. Both deployed topologies began aggregation in both cases."
+    },
+    "client.timeout_stream_block": {
+      "kind": "requirement",
+      "audit": "bindings",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 2,
+      "related": [
+        "client.timeout_stream_resume"
+      ],
+      "reason": "Keep two getMore attempts and delay entries for a blocking iteration. Each observer timed out after only one. Resumption is a separate control."
+    },
+    "client.trace_cursor": {
+      "kind": "profile",
+      "audit": "bindings",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.trace_command_cursor"
+      ],
+      "reason": "Keep the cursor attribute on the operation tied to the sent cursor ID even when the final reply closes it. A correct command attribute is independent evidence."
+    },
+    "client.trace_network": {
+      "kind": "profile",
+      "audit": "bindings",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.trace_retry"
+      ],
+      "reason": "Check the network exception separately on command and operation spans. A failed request alone does not demonstrate the Java observer recorded both specified types."
+    },
+    "client.trace_on": {
+      "kind": "profile",
+      "audit": "bindings",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.trace_registered",
+        "client.trace_off"
+      ],
+      "reason": "Retain the language-level tracing activation check with no client override. The explicit Java client setting is a positive control only."
+    },
+    "client.trace_payload": {
+      "kind": "profile",
+      "audit": "bindings",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.trace_explicit",
+        "client.trace_omitted"
+      ],
+      "reason": "Keep the environment-level payload setting separate from explicit client opt-in. Command success cannot establish query text capture."
+    },
+    "client.trace_server": {
+      "kind": "profile",
+      "audit": "bindings",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.trace_network"
+      ],
+      "reason": "Keep the command status and operation exception class distinct in the Java observer. A valid error reply from the server cannot stand in for span data."
+    },
+    "client.trace_siblings": {
+      "kind": "profile",
+      "audit": "bindings",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.trace_transaction"
+      ],
+      "reason": "Check the find and getMore operations as sibling spans in the callback. Consuming all documents and committing prove neither the parent nor the relationship."
+    }
+  },
   "supplemental": {
     "api.exchange_precedence": {
       "kind": "interpretation",

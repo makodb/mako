@@ -14541,6 +14541,17 @@ one diagnostic did not identify the prohibited setting. The report
 replayed, two manifests agreed and 3,914 offline checks passed.
 No Mako run.
 
+**Retain the 22 unlinked primary requirements and replay their exact misses**
+(`1d832e0cc2d989b5`, 23,152 histories, 5,437 rules, 2,776 documents).
+The [ledger](reviews.json) explains the 22 primary rules with no passing
+example or decision link at the [last audit](validation/bindings-rules.md#no-passing-check-no-decision-link).
+Replays reproduced all 49 distinct missed positions. Nine deployment
+suites matched 967 of 996 steps. The library and BSON suites matched
+8,175 of 8,324 calls, including 20 misses from this group. Retention
+changes neither the public rule nor the verdict. All eleven reports
+replayed, two manifests agreed and 3,916 offline checks passed.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
