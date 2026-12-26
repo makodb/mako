@@ -50,7 +50,10 @@ def revision_files(revision):
     require(bool(re.fullmatch("[a-f0-9]{9,40}", revision)), "use the commit hash")
     commit = subprocess.check_output(
         ["git", "rev-parse", "--verify", revision + "^{commit}"], cwd=ROOT, text=True).strip()
-    data = subprocess.check_output(["git", "archive", "--format=tar", commit, "--", PREFIX], cwd=ROOT)
+    # Neither directory can match the root files or model modules read below.
+    # Read only explicitly requested inventory files via assertion_evidence.
+    skip = [":(exclude)" + PREFIX + name for name in ("inventory", "validation")]
+    data = subprocess.check_output(["git", "archive", "--format=tar", commit, "--", PREFIX, *skip], cwd=ROOT)
     files = {}
     with tarfile.open(fileobj=io.BytesIO(data)) as archive:
         for member in archive:

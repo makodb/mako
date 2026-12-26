@@ -306,3 +306,15 @@ the exact time spent in any single command.
 Use the [configured cleanup checks](interface.md#automatic-evacuation-of-one-range)
 when debugging the shorter delay. Retain the default schedules
 in the full run.
+
+## Reading historical checks
+
+The comparison tools read the root specification and its Python
+model at a Git revision. Excluding `inventory` and `validation`
+from that archive cut the input from 167,280,640 to 13,496,320 bytes
+at `7d8cd2afcc`. Each of the 802 selected files had the same SHA-256
+in both archives. The median time to extract and hash those files
+fell from 0.831 to 0.333 seconds in three interleaved trials per
+method. The tools still fetch individual inventories by their
+committed path and verify their digests. This change affects only
+analysis of a saved audit.

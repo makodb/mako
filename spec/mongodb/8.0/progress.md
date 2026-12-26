@@ -13985,6 +13985,15 @@ passed 26 steps. The two security controls passed 519 primary steps,
 with six independent session differences retained. All three reports
 replayed. No Mako run.
 
+**First differences and option controls in one report**
+(`dbc0509ccd7fba94`, 21,560 histories, 5,216 rules, 2,759 documents, unchanged).
+The [checkpoint tool](../../../tests/mongodb/contract/checkpoint_report.py)
+reconciled the full audit at `6699c1660c`. Of 488 first differences,
+343 had a second match, 39 had two mismatches and 106 lacked a second
+verdict. Later differences accounted for another 432 positions.
+All 31 focused tests passed. The [archive check](timing.md#reading-historical-checks)
+matched all 802 selected files. This changes reporting only. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

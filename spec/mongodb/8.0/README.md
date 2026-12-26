@@ -94,6 +94,17 @@ audit file in the two variables below.
 python3 tests/mongodb/contract/strict_report.py --revision "$commit" "$file"
 ```
 
+The [validation checkpoint](../../../tests/mongodb/contract/checkpoint_report.py)
+summarizes one full reference run. Use it to track partial rule
+evidence, the first difference in each scheduled history and options
+whose controls still lack passing evidence. The report keeps later
+failures and disagreements between sources separate. It does not
+execute any commands on a database.
+
+```sh
+python3 tests/mongodb/contract/checkpoint_report.py --revision "$commit" "$file"
+```
+
 [Command outcomes](../../../tests/mongodb/contract/command_report.py)
 joins every command page to its scope, raw outcomes and mandatory C
 command events. A passing error check counts as error evidence. A
