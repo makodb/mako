@@ -2,6 +2,7 @@
 
 from itertools import product
 
+from . import standalone_transactions
 from .model import Model
 from .terms import Binary, Long, Millis, ObjectId
 
@@ -271,7 +272,7 @@ def pipeline_writes():
 
 def histories():
     return [*smoke(), *batches(), *reads(), *selectors(), *mutations(), *array_writes(),
-            *pipeline_writes(), *bounded()]
+            *pipeline_writes(), *bounded(), *standalone_transactions.histories()]
 
 
 def storage_histories():

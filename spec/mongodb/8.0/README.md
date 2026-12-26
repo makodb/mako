@@ -2,8 +2,8 @@
 
 Start with the [core V1 roadmap](../../../docs/architecture/mongodb-8-roadmap.md)
 and [release checklist](completion.md#v1-release-checks). V1 covers a
-defined subset of the interface below. The first milestone will freeze
-its [scope register](completion.md#v1-scope-register). GridFS stays in
+defined subset of the interface below. See the [V1 scope register](v1/README.md)
+for the required behaviors. GridFS stays in
 the specification as optional coverage. The Mako deployment commands
 below apply to a later implementation phase.
 

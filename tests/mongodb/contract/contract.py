@@ -42,7 +42,7 @@ from mongo80 import map_reduce
 from mongo80 import fail_points, scripting_cases, server_discovery, server_faults, server_routers
 from mongo80 import stream_split
 from mongo80 import query_stats, query_grants
-from mongo80 import calendar_grids, covered_paths, distinct_cases, element_cases
+from mongo80 import calendar_grids, compound_unique, covered_paths, distinct_cases, element_cases
 from mongo80 import operator_clients, operator_trials
 from mongo80 import maintenance
 from mongo80 import index_quorum
@@ -92,7 +92,7 @@ from mongo80 import retry_selection
 from mongo80 import runner_bounds
 from mongo80 import monitor_progress
 from mongo80 import background_auth
-from mongo80 import commit_programs, transaction_catalog, transaction_faults, transaction_writes
+from mongo80 import commit_programs, transaction_catalog, transaction_commit_loss, transaction_faults, transaction_writes
 from mongo80 import legacy_hello
 from mongo80 import bson_time, client_compression, driver_runtime, library, socket_calls, tls_streams
 from mongo80 import message_inputs, message_sections
@@ -475,7 +475,7 @@ def contract_id_with_manifest(candidate):
     """Preview a generated manifest without replacing the reviewed file."""
     sha = hashlib.sha256()
     files = [*sources.SPEC.glob("*.json"), *sources.SPEC.glob("*.sha256"),
-             *sources.SPEC.glob("mongo80/*.py")]
+             *sources.SPEC.glob("mongo80/*.py"), *sources.SPEC.glob("v1/*.json")]
     history = sources.SPEC / "histories.sha256"
     if candidate is not None and history not in files:
         files.append(history)
@@ -772,6 +772,7 @@ def driver_events(plan, step, seen, drops):
         raise ValueError(f"{plan.name} invalid optional command event")
     names = [(e.pattern if type(e) is IfPresent else e)["name"] for e in events]
     checks = {"client.retry_lost": (True, False, [step.command] * 2),
+              transaction_commit_loss.LOSS: (False, False, ["commitTransaction"] * 2),
               "client.stream_resume": (False, False, ["getMore", "killCursors", "aggregate", "getMore"]),
               "client.read_retry": (False, True, [step.command] * 2),
               "client.read_disabled": (False, False, ["find"]),
@@ -1493,6 +1494,11 @@ def validate(plans, rules, layer="wire"):
             for s in plan.steps))
         if catalog_txn and plan not in runner_transactions.histories():
             raise ValueError(f"invalid catalog transaction in {plan.name}")
+        commit_loss = layer == "client" and (plan.name == transaction_commit_loss.NAME or any(
+            transaction_commit_loss.LOSS in s.rules or transaction_commit_loss.OBSERVER in s.rules
+            for s in plan.steps))
+        if commit_loss and plan != transaction_commit_loss.history():
+            raise ValueError(f"invalid commit reply loss in {plan.name}")
         count_view = layer == "client" and (plan.name == "driver-estimate_estimatedDocumentCount_5"
                                              or any(estimated.CLEAN in s.rules for s in plan.steps))
         if count_view and plan not in stable_client.ordinary(
@@ -1527,7 +1533,7 @@ def validate(plans, rules, layer="wire"):
         if priming and not distinct_priming.registered(plan):
             raise ValueError(f"invalid distinct priming in {plan.name}")
         watch = layer == "client" and not priming and not (catalog_txn or count_view or qe or session_method
-                                           or aborted_upload or primary_move) and (
+                                           or aborted_upload or primary_move or commit_loss) and (
                                        plan.name.startswith("driver-stream_published_")
                                        or any(watch_rules.intersection(s.rules)
                                               or {"iterateWatch", "watchFault", "observeResume",
@@ -2400,6 +2406,9 @@ def validate(plans, rules, layer="wire"):
                 elif qe or type(plan) is key_vault.Program:
                     if type(slot) is not int or slot != 1:
                         raise ValueError("invalid encryption client slot")
+                elif commit_loss:
+                    if type(slot) is not int or slot != 1 or transaction_commit_loss.OBSERVER not in step.rules:
+                        raise ValueError(f"invalid commit observer in {plan.name}")
                 elif catalog_txn:
                     if type(slot) is not int or slot != 1 or runner_transactions.OBSERVER not in step.rules:
                         raise ValueError(f"invalid catalog observer in {plan.name}")
@@ -3232,6 +3241,8 @@ def _suites():
     plans.extend(distinct_wire)
     cover_wire = list(covered_paths.histories(driver=False))
     plans.extend(cover_wire)
+    tuple_wire = list(compound_unique.histories(driver=False))
+    plans.extend(tuple_wire)
     element_rows = sources.rows("element_cases")
     element_wire = list(element_cases.histories(element_rows, driver=False))
     plans.extend(element_wire)
@@ -3948,6 +3959,7 @@ def _suites():
     txn_clients.extend(txn_rejections)
     catalog_transactions = runner_transactions.histories()
     txn_clients.extend(catalog_transactions)
+    txn_clients.append(transaction_commit_loss.history())
     callbacks = [*callback_client.histories(), *runner_callbacks.histories()]
     txn_clients.extend(callbacks)
     clients.extend(txn_clients)
@@ -4173,6 +4185,8 @@ def _suites():
     clients.extend(distinct_clients)
     cover_clients = list(covered_paths.histories(driver=True))
     clients.extend(cover_clients)
+    tuple_clients = list(compound_unique.histories(driver=True))
+    clients.extend(tuple_clients)
     element_clients = list(element_cases.histories(element_rows, driver=True))
     clients.extend(element_clients)
     calendar_clients = list(calendar_grids.histories(driver=True))
@@ -4757,6 +4771,7 @@ def _suites():
             operator_trials.SUITE: constraints + constraint_clients,
             distinct_cases.SUITE: distinct_wire + distinct_clients,
             covered_paths.SUITE: cover_wire + cover_clients,
+            compound_unique.SUITE: tuple_wire + tuple_clients,
             element_cases.SUITE: element_wire + element_clients,
             calendar_grids.SUITE: calendar_wire + calendar_clients,
             date_readings.SUITE: [p for p in (*constraints, *constraint_clients) if date_readings.selected(p)],
@@ -4772,6 +4787,9 @@ def _suites():
 def compile_plans(suite="wire"):
     # Reuse immutable inputs only within this invocation. The runner checks
     # the contract fingerprint again before publishing a verdict.
+    if suite == "core-v1":
+        import core_v1
+        return core_v1.select(_suites())
     return _suites()[suite]
 
 

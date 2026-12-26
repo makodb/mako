@@ -1,0 +1,1469 @@
+[
+  {
+    "id": "semantics.null-paths",
+    "commands": [
+      "find",
+      "aggregate",
+      "createIndexes"
+    ],
+    "behavior": "On a dotted path distinguish a missing child in an embedded document from a skipped scalar, empty intermediate array, null and empty leaf array. Compare selected identifiers across scans, hints and $match.",
+    "rules": [
+      "paths.missing",
+      "paths.hint",
+      "paths.index",
+      "query.exists",
+      "query.null",
+      "query.ne",
+      "query.membership",
+      "query.type",
+      "query.size",
+      "client.projection"
+    ],
+    "histories": [
+      "paths_nullable",
+      "driver-paths_nullable"
+    ]
+  },
+  {
+    "id": "semantics.numeric-paths",
+    "commands": [
+      "find",
+      "aggregate",
+      "createIndexes"
+    ],
+    "behavior": "In the numeric component cases test the array position and eligible same-named fields. Keep selected terminal arrays whole where required and test $elemMatch against one immediate element.",
+    "rules": [
+      "paths.numeric",
+      "paths.position",
+      "paths.all_elements",
+      "path.index_position",
+      "query.path",
+      "query.element",
+      "query.eq",
+      "client.find"
+    ],
+    "histories": [
+      "paths_numeric",
+      "driver-paths_numeric",
+      "paths_nested",
+      "driver-paths_nested"
+    ]
+  },
+  {
+    "id": "semantics.comparison",
+    "commands": [
+      "find",
+      "aggregate"
+    ],
+    "behavior": "Compare arrays lexicographically and embedded objects in stored field order. Apply separate bounds independently unless $elemMatch binds them. A named multikey hint must preserve every sorted identifier from the scan.",
+    "rules": [
+      "compound.hint",
+      "compound.nested",
+      "compound.documents",
+      "compound.arrays",
+      "query.order",
+      "query.all",
+      "query.element",
+      "client.aggregate"
+    ],
+    "histories": [
+      "compound_nested",
+      "driver-compound_nested",
+      "compound_documents",
+      "driver-compound_documents",
+      "compound_arrays",
+      "driver-compound_arrays"
+    ]
+  },
+  {
+    "id": "semantics.endpoints",
+    "commands": [
+      "find",
+      "aggregate"
+    ],
+    "behavior": "Check strict and inclusive bounds at MinKey and MaxKey across types. Strict null bounds match nothing. Inclusive null bounds also match missing values and eligible null members, keeping BSON Undefined distinct.",
+    "rules": [
+      "compound.null",
+      "compound.limits",
+      "query.boundary",
+      "query.null_range",
+      "compound.hint",
+      "client.aggregate"
+    ],
+    "histories": [
+      "compound_null",
+      "driver-compound_null",
+      "compound_limits",
+      "driver-compound_limits"
+    ]
+  },
+  {
+    "id": "semantics.bson-order",
+    "commands": [
+      "find",
+      "aggregate",
+      "createIndexes"
+    ],
+    "behavior": "On the mixed scalar data require the specified BSON order and numeric equivalence in both directions, with the specified tie breaker. Compare type predicates, expression comparisons and extrema with and without the secondary index.",
+    "rules": [
+      "query.bson_order",
+      "query.type_code",
+      "query.sort",
+      "find.hint",
+      "expr.bson_order",
+      "acc.min",
+      "acc.max"
+    ],
+    "histories": [
+      "bson_sort_scan",
+      "bson_sort_indexed"
+    ]
+  },
+  {
+    "id": "semantics.query-errors",
+    "commands": [
+      "find"
+    ],
+    "behavior": "Reject scalar membership lists, malformed logical clauses, unknown numeric type code, negative array size and a zero divisor. Require each valid control and unchanged sorted collection through both interfaces.",
+    "rules": [
+      "limits.query_list",
+      "limits.query_logic",
+      "limits.query_type",
+      "limits.query_size",
+      "limits.query_mod",
+      "client.constraint"
+    ],
+    "histories": [
+      "constraint_query_in_scalar",
+      "driver-constraint_query_in_scalar",
+      "constraint_query_nin_scalar",
+      "driver-constraint_query_nin_scalar",
+      "constraint_query_all_scalar",
+      "driver-constraint_query_all_scalar",
+      "constraint_query_and_empty",
+      "driver-constraint_query_and_empty",
+      "constraint_query_or_member",
+      "driver-constraint_query_or_member",
+      "constraint_query_nor_type",
+      "driver-constraint_query_nor_type",
+      "constraint_query_type_unknown",
+      "driver-constraint_query_type_unknown",
+      "constraint_query_size_negative",
+      "driver-constraint_query_size_negative",
+      "constraint_query_mod_divisor",
+      "driver-constraint_query_mod_divisor"
+    ]
+  },
+  {
+    "id": "semantics.expression",
+    "commands": [
+      "find",
+      "aggregate",
+      "count",
+      "distinct"
+    ],
+    "behavior": "In $expr compare complete operands across BSON types, including ordered arrays and missing distinct from null. Conjoin expressions with ordinary fields and logical branches. Apply the same predicate to reads, counts and distinct inputs.",
+    "rules": [
+      "selector.logical",
+      "selector.whole",
+      "read.expression",
+      "expr.compare",
+      "expr.multiply",
+      "expr.cond",
+      "expr.and",
+      "expr.or",
+      "stage.expression",
+      "client.count"
+    ],
+    "histories": [
+      "selector_fields",
+      "driver-selector_fields",
+      "selector_whole",
+      "driver-selector_whole"
+    ]
+  },
+  {
+    "id": "semantics.expression-writes",
+    "commands": [
+      "find",
+      "aggregate",
+      "update",
+      "delete",
+      "findAndModify"
+    ],
+    "behavior": "Resolve command variables in nested predicates. Reject undefined variables and prohibited expression placements. In ordered updates and deletes an unbound variable in item one returns 17276, retaining the committed prefix and skipping the suffix.",
+    "rules": [
+      "write.expression",
+      "write.variables",
+      "find.let",
+      "aggregate.let",
+      "selector.element",
+      "selector.restricted",
+      "selector.unbound",
+      "selector.prefix",
+      "client.write_let"
+    ],
+    "histories": [
+      "selector_bound",
+      "driver-selector_bound",
+      "selector_change",
+      "selector_invalid",
+      "selector_prefix_update",
+      "selector_prefix_delete"
+    ]
+  },
+  {
+    "id": "semantics.nested-projection",
+    "commands": [
+      "find",
+      "aggregate"
+    ],
+    "behavior": "Traverse nested arrays during inclusion or exclusion. Inclusion retains eligible descendants and empty structures. Exclusion preserves unrelated members. Missing ancestors stay absent. Check both dotted and embedded forms.",
+    "rules": [
+      "project.keep",
+      "project.drop",
+      "project.forms",
+      "projection.flags",
+      "query.project",
+      "stage.project",
+      "client.projection"
+    ],
+    "histories": [
+      "project_nested",
+      "driver-project_nested"
+    ]
+  },
+  {
+    "id": "semantics.projection-images",
+    "commands": [
+      "find",
+      "findAndModify"
+    ],
+    "behavior": "Apply the selected $slice or $elemMatch to the requested atomic image. Preserve the stored shape of unaffected fields and verify the actual row set separately.",
+    "rules": [
+      "projection.edges",
+      "projection.window",
+      "projection.element",
+      "projection.order",
+      "atomic.value"
+    ],
+    "histories": [
+      "projection-images"
+    ]
+  },
+  {
+    "id": "semantics.path-edits",
+    "commands": [
+      "update"
+    ],
+    "behavior": "Interpret a canonical numeric segment as an offset inside an array and a key inside an object. Extend by padding with null, preserve sibling fields and count repeated identical writes as no change. Unset clears a slot without extending or shortening the array.",
+    "rules": [
+      "modify.path",
+      "path.position",
+      "path.pad",
+      "path.clear",
+      "path.unset",
+      "client.update"
+    ],
+    "histories": [
+      "write_path_address_extend",
+      "driver-write_path_address_extend",
+      "write_path_address_padding",
+      "driver-write_path_address_padding",
+      "write_path_address_object",
+      "driver-write_path_address_object",
+      "write_path_null_missing",
+      "driver-write_path_null_missing"
+    ]
+  },
+  {
+    "id": "semantics.path-rejections",
+    "commands": [
+      "update"
+    ],
+    "behavior": "Refuse descent through a scalar, changes to _id and invalid numeric modifiers as single item errors. Require zero matched and modified, a successful command envelope and unchanged control documents.",
+    "rules": [
+      "path.invalid",
+      "limits.immutable",
+      "limits.amount",
+      "limits.item",
+      "client.constraint_item"
+    ],
+    "histories": [
+      "constraint_update_set_scalar",
+      "driver-constraint_update_set_scalar",
+      "constraint_update_set_identifier",
+      "driver-constraint_update_set_identifier",
+      "constraint_update_unset_identifier",
+      "driver-constraint_update_unset_identifier",
+      "constraint_update_inc_text",
+      "driver-constraint_update_inc_text",
+      "constraint_update_inc_value",
+      "driver-constraint_update_inc_value",
+      "constraint_update_mul_array",
+      "driver-constraint_update_mul_array",
+      "constraint_update_mul_value",
+      "driver-constraint_update_mul_value"
+    ]
+  },
+  {
+    "id": "semantics.array-arguments",
+    "commands": [
+      "update"
+    ],
+    "behavior": "Reject string array targets, non-array $each, an unknown $push option and zero $pop. Check the surviving array contents after every control and failed statement.",
+    "rules": [
+      "limits.target",
+      "limits.each",
+      "limits.pop",
+      "limits.item",
+      "client.constraint_item"
+    ],
+    "histories": [
+      "constraint_update_addToSet_target",
+      "driver-constraint_update_addToSet_target",
+      "constraint_update_pop_target",
+      "driver-constraint_update_pop_target",
+      "constraint_update_push_target",
+      "driver-constraint_update_push_target",
+      "constraint_update_pull_target",
+      "driver-constraint_update_pull_target",
+      "constraint_update_pullAll_target",
+      "driver-constraint_update_pullAll_target",
+      "constraint_update_each_push",
+      "driver-constraint_update_each_push",
+      "constraint_update_each_addToSet",
+      "driver-constraint_update_each_addToSet",
+      "constraint_update_push_extra",
+      "driver-constraint_update_push_extra",
+      "constraint_update_pop_zero",
+      "driver-constraint_update_pop_zero"
+    ]
+  },
+  {
+    "id": "semantics.nested-filters",
+    "commands": [
+      "update",
+      "findAndModify"
+    ],
+    "behavior": "Apply each named or all-elements selector at its own depth. Select from each parent with the complete logical filter. Check the exact changed positions, document counts and returned post-image.",
+    "rules": [
+      "modify.filtered",
+      "modify.position",
+      "modify.nested",
+      "modify.filter_logic",
+      "update.multi",
+      "client.array_filters",
+      "client.atomic_filters",
+      "client.atomic"
+    ],
+    "histories": [
+      "array_multiple",
+      "driver-array_multiple",
+      "array_no_change",
+      "driver-array_no_change",
+      "array_before_empty",
+      "driver-array_before_empty",
+      "array_matrix",
+      "driver-array_matrix",
+      "array_after_matrix",
+      "driver-array_after_matrix",
+      "array_all_then_named",
+      "driver-array_all_then_named",
+      "array_after_named_then_all",
+      "driver-array_after_named_then_all",
+      "array_or",
+      "driver-array_or",
+      "array_after_and",
+      "driver-array_after_and",
+      "array_nor",
+      "driver-array_nor"
+    ]
+  },
+  {
+    "id": "semantics.filtered-unset",
+    "commands": [
+      "update",
+      "findAndModify"
+    ],
+    "behavior": "Unset of a selected element writes null in its position. Unset of its child removes just that field. Preserve all other positions and siblings.",
+    "rules": [
+      "modify.filter_unset",
+      "modify.unset",
+      "modify.filtered",
+      "client.array_filters",
+      "client.atomic_filters"
+    ],
+    "histories": [
+      "array_unset_some",
+      "driver-array_unset_some",
+      "array_after_unset_some",
+      "driver-array_after_unset_some",
+      "array_unset_child",
+      "driver-array_unset_child",
+      "array_after_unset_child",
+      "driver-array_after_unset_child"
+    ]
+  },
+  {
+    "id": "semantics.inner-arrays",
+    "commands": [
+      "update",
+      "findAndModify"
+    ],
+    "behavior": "Apply $pop, $pull, $pullAll, $push with $each and $addToSet only to selected inner arrays. Retain unselected rows and elements. Compare unordered additions as membership where required.",
+    "rules": [
+      "modify.filter_array",
+      "modify.pop",
+      "modify.pull",
+      "modify.push",
+      "modify.set_add",
+      "client.array_filters",
+      "client.atomic_filters"
+    ],
+    "histories": [
+      "array_pop_some",
+      "driver-array_pop_some",
+      "array_after_pullAll_some",
+      "driver-array_after_pullAll_some",
+      "array_push_each_some",
+      "driver-array_push_each_some",
+      "array_after_set_add_some",
+      "driver-array_after_set_add_some",
+      "array_pull_some",
+      "driver-array_pull_some"
+    ]
+  },
+  {
+    "id": "semantics.merge-conflicts",
+    "commands": [
+      "update",
+      "findAndModify"
+    ],
+    "behavior": "Resolve filters against the preimage and allow disjoint edits. If two paths reach the same leaf, reject the entire document with code 40 even after an earlier position was eligible. Check item versus command failure and unchanged data.",
+    "rules": [
+      "modify.filter_merge",
+      "modify.filter_conflict",
+      "client.filter_conflict",
+      "client.atomic_error",
+      "client.array_filters",
+      "client.atomic_filters"
+    ],
+    "histories": [
+      "array_outer_disjoint",
+      "driver-array_outer_disjoint",
+      "array_after_inner_disjoint",
+      "driver-array_after_inner_disjoint",
+      "array_sibling",
+      "driver-array_sibling",
+      "array_two_modifiers",
+      "driver-array_two_modifiers",
+      "array_after_two_modifiers",
+      "driver-array_after_two_modifiers",
+      "array_same_field",
+      "driver-array_same_field",
+      "array_after_same_field",
+      "driver-array_after_same_field",
+      "array_intersect",
+      "driver-array_intersect",
+      "array_after_intersect",
+      "driver-array_after_intersect",
+      "array_late_collision",
+      "driver-array_late_collision",
+      "array_after_late_collision",
+      "driver-array_after_late_collision"
+    ]
+  },
+  {
+    "id": "semantics.filtered-upsert",
+    "commands": [
+      "update",
+      "findAndModify"
+    ],
+    "behavior": "Seed the inserted array from exact equality, then modify the selected positions, including insert-only changes. Report the inserted key. Without the required array equality fail with code 2 and insert nothing.",
+    "rules": [
+      "modify.filter_insert",
+      "modify.initial",
+      "update.upsert",
+      "atomic.upsert",
+      "limits.filter_equality",
+      "client.array_filters",
+      "client.filter_command",
+      "client.atomic",
+      "client.constraint_item"
+    ],
+    "histories": [
+      "array_upsert_set_some",
+      "driver-array_upsert_set_some",
+      "array_after_upsert_setOnInsert_all",
+      "driver-array_after_upsert_setOnInsert_all",
+      "constraint_update_filtered_statement_insert",
+      "driver-constraint_update_filtered_statement_insert",
+      "constraint_update_filtered_atomic_insert",
+      "driver-constraint_update_filtered_atomic_insert"
+    ]
+  },
+  {
+    "id": "semantics.filter-bindings",
+    "commands": [
+      "update",
+      "findAndModify"
+    ],
+    "behavior": "Reject unbound or repeated positional placeholders, absent or scalar array targets, repeated, unused or ambiguous filter bindings and arrayFilters on pipeline writes. Preserve the valid control and distinguish item errors from atomic command errors.",
+    "rules": [
+      "limits.position",
+      "limits.array_path",
+      "limits.filter_binding",
+      "limits.filter_pipeline",
+      "limits.filter_command",
+      "client.filter_command",
+      "client.constraint_item"
+    ],
+    "histories": [
+      "constraint_update_positional_unmatched",
+      "driver-constraint_update_positional_unmatched",
+      "constraint_update_positional_repeated",
+      "driver-constraint_update_positional_repeated",
+      "constraint_update_all_missing",
+      "driver-constraint_update_all_missing",
+      "constraint_update_filtered_scalar",
+      "driver-constraint_update_filtered_scalar",
+      "constraint_update_filtered_statement_repeated",
+      "driver-constraint_update_filtered_statement_repeated",
+      "constraint_update_filtered_atomic_unused",
+      "driver-constraint_update_filtered_atomic_unused",
+      "constraint_update_filtered_statement_distinct",
+      "driver-constraint_update_filtered_statement_distinct",
+      "constraint_update_filtered_atomic_no_name",
+      "driver-constraint_update_filtered_atomic_no_name",
+      "constraint_pipeline_set_statement_array_filter",
+      "driver-constraint_pipeline_set_statement_array_filter",
+      "constraint_pipeline_set_atomic_array_filter",
+      "driver-constraint_pipeline_set_atomic_array_filter"
+    ]
+  },
+  {
+    "id": "semantics.counts",
+    "commands": [
+      "count",
+      "aggregate"
+    ],
+    "behavior": "For a filtered count apply skip then positive limit. Require countDocuments to compile those bounds into the aggregation pipeline. On a fresh quiescent collection check the unfiltered int64 estimate and forwarding of zero maxTimeMS.",
+    "rules": [
+      "read.count",
+      "client.crud_legacy_count",
+      "client.crud_count",
+      "client.crud_estimate"
+    ],
+    "histories": [
+      "query-window",
+      "driver-arg_Collection_count_skip_omit",
+      "driver-arg_Collection_count_skip_set",
+      "driver-arg_Collection_count_limit_omit",
+      "driver-arg_Collection_count_limit_set",
+      "driver-arg_Collection_countDocuments_skip_omit",
+      "driver-arg_Collection_countDocuments_skip_set",
+      "driver-arg_Collection_countDocuments_limit_omit",
+      "driver-arg_Collection_countDocuments_limit_set",
+      "driver-arg_Collection_estimatedDocumentCount_maxTimeMS_omit",
+      "driver-arg_Collection_estimatedDocumentCount_maxTimeMS_set"
+    ]
+  },
+  {
+    "id": "semantics.distinct",
+    "commands": [
+      "distinct"
+    ],
+    "behavior": "Filter documents before traversing the key, expand terminal arrays by one level and return one contributing value per BSON comparison class in any order. Repeat on an ordinary table before indexing, with a natural hint and after indexing.",
+    "rules": [
+      "distinct.values",
+      "client.distinct_values"
+    ],
+    "histories": [
+      "distinct_table_1",
+      "driver-distinct_table_1",
+      "distinct_table_5",
+      "driver-distinct_table_5",
+      "distinct_table_9",
+      "driver-distinct_table_9",
+      "distinct_table_10",
+      "driver-distinct_table_10",
+      "distinct_table_11",
+      "driver-distinct_table_11",
+      "distinct_table_12",
+      "driver-distinct_table_12",
+      "distinct_table_14",
+      "driver-distinct_table_14",
+      "distinct_table_15",
+      "driver-distinct_table_15",
+      "distinct_table_16",
+      "driver-distinct_table_16",
+      "distinct_table_17",
+      "driver-distinct_table_17",
+      "distinct_table_19",
+      "driver-distinct_table_19",
+      "distinct_table_21",
+      "driver-distinct_table_21"
+    ]
+  },
+  {
+    "id": "semantics.distinct-hints",
+    "commands": [
+      "distinct"
+    ],
+    "behavior": "Test omission and an empty query, ordinary hint forms and a forced sparse scan with no indexed values. Invalid names and key patterns require BadValue with a diagnostic. An unhinted follow-up must work.",
+    "rules": [
+      "distinct.hint_error",
+      "distinct.values",
+      "client.distinct_hint_error",
+      "client.distinct_values"
+    ],
+    "histories": [
+      "distinct_hints",
+      "driver-distinct_hints"
+    ]
+  },
+  {
+    "id": "semantics.read-options",
+    "commands": [
+      "count",
+      "distinct"
+    ],
+    "behavior": "Reject generic binary in place of count query, skip or limit and distinct key, query or hint. Require a positive command code and message, the typed control result and unchanged data.",
+    "rules": [
+      "option.count",
+      "option.distinct",
+      "option.type",
+      "client.option_pair"
+    ],
+    "histories": [
+      "read_type_count_query",
+      "driver-read_type_count_query",
+      "read_type_count_skip",
+      "driver-read_type_count_skip",
+      "read_type_count_limit",
+      "driver-read_type_count_limit",
+      "read_type_distinct_key",
+      "driver-read_type_distinct_key",
+      "read_type_distinct_query",
+      "driver-read_type_distinct_query",
+      "read_type_distinct_hint",
+      "driver-read_type_distinct_hint"
+    ]
+  },
+  {
+    "id": "semantics.pipeline",
+    "commands": [
+      "aggregate",
+      "getMore"
+    ],
+    "behavior": "Apply filtering, sorting, windowing and projection in pipeline order across batches. Accept _id hints by name or key, structured comments, zero maxTimeMS and both allowDiskUse settings on the small option cases.",
+    "rules": [
+      "aggregate.read",
+      "aggregate.options",
+      "stage.match",
+      "stage.project",
+      "stage.sort",
+      "stage.skip",
+      "stage.limit",
+      "cursor.more",
+      "client.aggregate",
+      "client.agg_batches",
+      "client.agg_disk"
+    ],
+    "histories": [
+      "aggregate-stream",
+      "aggregate-options",
+      "driver-aggregate",
+      "driver-crud_aggregate_0"
+    ]
+  },
+  {
+    "id": "semantics.pipeline-types",
+    "commands": [
+      "aggregate"
+    ],
+    "behavior": "Reject generic binary substituted for the pipeline, cursor, let, hint, disk flag or time bound. Compare the control reply and unchanged rows through raw BSON and C.",
+    "rules": [
+      "option.aggregate",
+      "option.type",
+      "client.option_pair"
+    ],
+    "histories": [
+      "read_type_aggregate_pipeline",
+      "driver-read_type_aggregate_pipeline",
+      "read_type_aggregate_cursor",
+      "driver-read_type_aggregate_cursor",
+      "read_type_aggregate_let",
+      "driver-read_type_aggregate_let",
+      "read_type_aggregate_hint",
+      "driver-read_type_aggregate_hint",
+      "read_type_aggregate_allowDiskUse",
+      "driver-read_type_aggregate_allowDiskUse",
+      "read_type_aggregate_maxTimeMS",
+      "driver-read_type_aggregate_maxTimeMS"
+    ]
+  },
+  {
+    "id": "semantics.stage-bounds",
+    "commands": [
+      "aggregate"
+    ],
+    "behavior": "Exercise positive signed 64-bit bounds, excessive and negative counts, fractional skip and zero limit. Reject malformed match, empty or mixed projection and empty or zero-direction sort while retaining the valid controls.",
+    "rules": [
+      "limits.stage_range",
+      "limits.stage_limit",
+      "limits.stage_sort",
+      "limits.stage_match",
+      "limits.stage_project",
+      "client.constraint"
+    ],
+    "histories": [
+      "constraint_pipeline_skip_negative",
+      "driver-constraint_pipeline_skip_negative",
+      "constraint_pipeline_skip_overflow",
+      "driver-constraint_pipeline_skip_overflow",
+      "constraint_pipeline_skip_fraction",
+      "driver-constraint_pipeline_skip_fraction",
+      "constraint_pipeline_limit_negative",
+      "driver-constraint_pipeline_limit_negative",
+      "constraint_pipeline_limit_zero",
+      "driver-constraint_pipeline_limit_zero",
+      "constraint_pipeline_limit_overflow",
+      "driver-constraint_pipeline_limit_overflow",
+      "constraint_pipeline_sort_empty",
+      "driver-constraint_pipeline_sort_empty",
+      "constraint_pipeline_sort_zero",
+      "driver-constraint_pipeline_sort_zero",
+      "constraint_pipeline_match_scalar",
+      "driver-constraint_pipeline_match_scalar",
+      "constraint_pipeline_project_empty",
+      "driver-constraint_pipeline_project_empty",
+      "constraint_pipeline_project_mix",
+      "driver-constraint_pipeline_project_mix"
+    ]
+  },
+  {
+    "id": "semantics.transforms",
+    "commands": [
+      "aggregate"
+    ],
+    "behavior": "Resolve each stage against its own input document, distinguish literals, variables, references and removal, and expose changes to the next stage. Check null fallbacks, selected conditional branches, scalar comparisons, field removal and replacement roots.",
+    "rules": [
+      "stage.addfields",
+      "stage.computed",
+      "stage.project",
+      "stage.set",
+      "stage.unset",
+      "stage.replaceroot",
+      "stage.replacewith",
+      "expr.path",
+      "expr.literal",
+      "expr.variables",
+      "expr.ifnull",
+      "expr.compare",
+      "expr.cond",
+      "expr.switch",
+      "client.operator_pipeline"
+    ],
+    "histories": [
+      "aggregate-transform",
+      "aggregate-conditional",
+      "driver-operator_transform",
+      "driver-operator_conditional"
+    ]
+  },
+  {
+    "id": "semantics.transform-errors",
+    "commands": [
+      "aggregate"
+    ],
+    "behavior": "Reject a string assignment stage, empty unset, absent newRoot and a non-document replacement result. Preserve input documents and check C errors and messages.",
+    "rules": [
+      "limits.stage_fields",
+      "limits.stage_unset",
+      "limits.stage_root",
+      "limits.root_value",
+      "client.constraint"
+    ],
+    "histories": [
+      "constraint_pipeline_addFields_string",
+      "driver-constraint_pipeline_addFields_string",
+      "constraint_pipeline_set_string",
+      "driver-constraint_pipeline_set_string",
+      "constraint_pipeline_unset_empty",
+      "driver-constraint_pipeline_unset_empty",
+      "constraint_pipeline_replaceRoot_missing",
+      "driver-constraint_pipeline_replaceRoot_missing",
+      "constraint_pipeline_replaceWith_type",
+      "driver-constraint_pipeline_replaceWith_type"
+    ]
+  },
+  {
+    "id": "semantics.arithmetic",
+    "commands": [
+      "aggregate"
+    ],
+    "behavior": "Evaluate bounded numeric and Boolean expressions in projections. Check result types on the selected promotions, truth conversion including nested array elements, and exact sorted rows.",
+    "rules": [
+      "expr.abs",
+      "expr.add",
+      "expr.subtract",
+      "expr.multiply",
+      "expr.divide",
+      "expr.mod",
+      "expr.pow",
+      "expr.not",
+      "expr.and",
+      "expr.or",
+      "expr.anyelementtrue",
+      "expr.allelementstrue",
+      "client.operator_pipeline"
+    ],
+    "histories": [
+      "aggregate-arithmetic",
+      "aggregate-promotion",
+      "aggregate-boolean",
+      "driver-operator_promotion",
+      "driver-operator_boolean"
+    ]
+  },
+  {
+    "id": "semantics.array-expressions",
+    "commands": [
+      "aggregate"
+    ],
+    "behavior": "Check array offsets, slices, bounded searches, transforms and folds on missing, null, empty, repeated and nested input. Enforce variable scope, order, clipping and zip padding. Reject the listed invalid types, limits, positions, defaults and steps.",
+    "rules": [
+      "expr.arrayelemat",
+      "expr.size",
+      "expr.isarray",
+      "expr.in",
+      "expr.indexofarray",
+      "expr.slice",
+      "expr.range",
+      "expr.zip",
+      "expr.reversearray",
+      "expr.sortarray",
+      "expr.concatarrays",
+      "expr.map",
+      "expr.filter",
+      "expr.reduce",
+      "client.operator_pipeline"
+    ],
+    "histories": [
+      "aggregate-array_ops",
+      "aggregate-array_null",
+      "aggregate-array_nested",
+      "aggregate-array_sort",
+      "aggregate-bad_array_types",
+      "aggregate-bad_array_args",
+      "driver-operator_array_ops",
+      "driver-operator_array_null"
+    ]
+  },
+  {
+    "id": "semantics.group",
+    "commands": [
+      "aggregate"
+    ],
+    "behavior": "Group by a field, dotted field or constant. Check numeric promotion, null and missing inputs, no numeric values, count and extrema. Stage $count emits no document on empty input. $sortByCount orders by decreasing frequency with ties unordered.",
+    "rules": [
+      "stage.group",
+      "stage.count",
+      "stage.sortbycount",
+      "acc.count",
+      "acc.sum",
+      "acc.avg",
+      "acc.min",
+      "acc.max",
+      "client.operator_pipeline"
+    ],
+    "histories": [
+      "aggregate-totals",
+      "aggregate-numeric",
+      "aggregate-nulls",
+      "driver-operator_totals"
+    ]
+  },
+  {
+    "id": "semantics.ordered-group",
+    "commands": [
+      "aggregate"
+    ],
+    "behavior": "After ascending or descending identifier sort, check the first and last values and bounded prefixes and suffixes per group. $push preserves repetitions and order. $addToSet checks unique membership.",
+    "rules": [
+      "stage.group",
+      "acc.first",
+      "acc.last",
+      "acc.firstn",
+      "acc.lastn",
+      "acc.push",
+      "acc.addtoset",
+      "client.operator_pipeline"
+    ],
+    "histories": [
+      "aggregate-sequence",
+      "driver-operator_sequence"
+    ]
+  },
+  {
+    "id": "semantics.group-errors",
+    "commands": [
+      "aggregate"
+    ],
+    "behavior": "Reject missing group key, invalid group document, bare scalar output and incorrect array syntax for unary accumulators. Reject empty, dotted and dollar-prefixed count output names.",
+    "rules": [
+      "limits.stage_count",
+      "limits.stage_group",
+      "limits.unary",
+      "client.constraint"
+    ],
+    "histories": [
+      "constraint_pipeline_group_id",
+      "driver-constraint_pipeline_group_id",
+      "constraint_pipeline_group_value",
+      "driver-constraint_pipeline_group_value",
+      "constraint_pipeline_group_scalar",
+      "driver-constraint_pipeline_group_scalar",
+      "constraint_group_sum_two",
+      "driver-constraint_group_sum_two",
+      "constraint_group_avg_empty",
+      "driver-constraint_group_avg_empty",
+      "constraint_group_push_singleton",
+      "driver-constraint_group_push_singleton",
+      "constraint_pipeline_count_empty",
+      "driver-constraint_pipeline_count_empty",
+      "constraint_pipeline_count_dot",
+      "driver-constraint_pipeline_count_dot",
+      "constraint_pipeline_count_path",
+      "driver-constraint_pipeline_count_path"
+    ]
+  },
+  {
+    "id": "semantics.unwind",
+    "commands": [
+      "aggregate",
+      "getMore"
+    ],
+    "behavior": "Expand each occurrence preserving duplicates, scalar and position behavior, including across batches. Distinguish default dropping from preservation of null, missing and empty arrays. Reject a bad path, preserve flag or index option.",
+    "rules": [
+      "stage.unwind",
+      "unwind.index",
+      "unwind.preserve",
+      "unwind.scalar",
+      "stage.group",
+      "cursor.more",
+      "limits.stage_unwind",
+      "client.constraint"
+    ],
+    "histories": [
+      "aggregate-unwind",
+      "aggregate-indexed",
+      "aggregate-nested",
+      "constraint_pipeline_unwind_prefix",
+      "driver-constraint_pipeline_unwind_prefix",
+      "constraint_pipeline_unwind_preserve",
+      "driver-constraint_pipeline_unwind_preserve",
+      "constraint_pipeline_unwind_index_type",
+      "driver-constraint_pipeline_unwind_index_type"
+    ]
+  },
+  {
+    "id": "semantics.joins",
+    "commands": [
+      "aggregate"
+    ],
+    "behavior": "Retain every local row and replace the destination with matching foreign documents or an empty array. Treat a missing equality key as null. Constrain order only with an explicit sort. Check bound variables through correlated and nested pipelines and unchanged source collections.",
+    "rules": [
+      "stage.lookup",
+      "lookup.equality",
+      "lookup.null",
+      "lookup.array",
+      "lookup.bindings",
+      "lookup.concise",
+      "stage.expression",
+      "aggregate.let"
+    ],
+    "histories": [
+      "join_equal",
+      "join_correlated"
+    ]
+  },
+  {
+    "id": "semantics.join-indexes",
+    "commands": [
+      "aggregate",
+      "createIndexes"
+    ],
+    "behavior": "Check top-level and dotted multikey equality on both sides with and without a foreign index in either direction. Require each matching document once. Check membership and sorted results under the specified disk settings.",
+    "rules": [
+      "lookup.indexed",
+      "lookup.scan",
+      "lookup.foreign_array",
+      "lookup.terminals",
+      "lookup.branches",
+      "lookup.paths",
+      "aggregate.options"
+    ],
+    "histories": [
+      "join_multi_top_direct_asc",
+      "join_multi_top_direct_desc",
+      "join_multi_path_direct_asc",
+      "join_multi_path_direct_desc"
+    ]
+  },
+  {
+    "id": "semantics.explain-reads",
+    "commands": [
+      "explain"
+    ],
+    "behavior": "Explain find, count and distinct at each verbosity including omission. Require namespace and winning plan, execution counters where requested and candidate statistics according to plan competition. Reject invalid verbosity.",
+    "rules": [
+      "explain.plan",
+      "explain.stats",
+      "explain.returned",
+      "explain.invalid",
+      "explain.candidates",
+      "client.explain",
+      "option.explain_value",
+      "client.diagnostic_pair"
+    ],
+    "histories": [
+      "explain_read",
+      "explain_indexed",
+      "driver-explain",
+      "diagnostic_type_explain_verbosity",
+      "driver-diagnostic_type_explain_verbosity"
+    ]
+  },
+  {
+    "id": "semantics.explain-pipeline",
+    "commands": [
+      "explain",
+      "aggregate"
+    ],
+    "behavior": "Accept a query tree or a staged plan beginning with a cursor. Check verbosity, counts and the separate aggregate explain flag including its strict API boundary. A subsequent ordinary cursor must remain usable.",
+    "rules": [
+      "explain.aggregate",
+      "aggregate.explain",
+      "aggregate.normal",
+      "aggregate.strict_explain",
+      "client.explain_aggregate"
+    ],
+    "histories": [
+      "explain_pipeline",
+      "driver-explain_pipeline"
+    ]
+  },
+  {
+    "id": "semantics.explain-writes",
+    "commands": [
+      "explain",
+      "find"
+    ],
+    "behavior": "Explain a multi update, upsert, delete, atomic update and atomic removal. Read back every original document after each hypothetical change in every verbosity mode.",
+    "rules": [
+      "explain.plan",
+      "explain.write",
+      "explain.unchanged"
+    ],
+    "histories": [
+      "explain_change_0",
+      "explain_change_1",
+      "explain_change_2",
+      "explain_change_3",
+      "explain_change_4"
+    ]
+  },
+  {
+    "id": "semantics.lifecycle",
+    "commands": [
+      "create",
+      "listCollections",
+      "listDatabases",
+      "createIndexes",
+      "listIndexes",
+      "renameCollection",
+      "drop",
+      "dropDatabase",
+      "find"
+    ],
+    "behavior": "Ordinary creation initializes _id. Repeating the same create and named index build preserves the data and index count. Verify namespace changes, empty recreation with only _id and removal of the private database.",
+    "rules": [
+      "catalog.create",
+      "catalog.collections",
+      "catalog.databases",
+      "catalog.build",
+      "catalog.indexes",
+      "catalog.rename",
+      "catalog.drop",
+      "catalog.drop_database",
+      "find.read"
+    ],
+    "histories": [
+      "catalog-lifecycle"
+    ]
+  },
+  {
+    "id": "semantics.discovery",
+    "commands": [
+      "listDatabases",
+      "listCollections",
+      "drop",
+      "dropDatabase"
+    ],
+    "behavior": "Check exact-name filters and nameOnly projections, full collection metadata, both authorization flags with access control disabled, BSON comments and disappearance after drop. Require C database cursor and name-vector responses on admin.",
+    "rules": [
+      "catalog.databases",
+      "catalog.collections",
+      "catalog.identity",
+      "catalog.visibility",
+      "catalog.comment",
+      "client.database_names",
+      "client.database_list"
+    ],
+    "histories": [
+      "indexes_visible",
+      "driver-database_helpers"
+    ]
+  },
+  {
+    "id": "semantics.catalog-helpers",
+    "commands": [
+      "listCollections",
+      "createIndexes",
+      "listIndexes",
+      "dropIndexes",
+      "drop"
+    ],
+    "behavior": "C helpers distinguish names, cursor rows and existence. Require emitted ordered keys, supplied and derived names, one acknowledged index batch, visibility after index or collection removal and an empty index cursor for an absent collection.",
+    "rules": [
+      "client.collection_list",
+      "client.collection_exists",
+      "client.collection_names",
+      "client.index_create",
+      "client.index_list",
+      "client.index_absent",
+      "client.index_drop"
+    ],
+    "histories": [
+      "driver-index_helpers"
+    ]
+  },
+  {
+    "id": "semantics.catalog-types",
+    "commands": [
+      "create",
+      "listDatabases",
+      "listCollections",
+      "renameCollection",
+      "drop",
+      "dropDatabase"
+    ],
+    "behavior": "Substitute generic binary for a validator, listing filter, dropTarget or removal write concern. Require command failure, preserved prior state and the expected effect of the typed control. Check C server error codes.",
+    "rules": [
+      "option.catalog_type",
+      "option.catalog_visible",
+      "option.catalog_create",
+      "option.catalog_rename",
+      "option.catalog_remove",
+      "client.catalog_pair"
+    ],
+    "histories": [
+      "catalog_type_create_validator",
+      "driver-catalog_type_create_validator",
+      "catalog_type_listDatabases_filter",
+      "driver-catalog_type_listDatabases_filter",
+      "catalog_type_listCollections_filter",
+      "driver-catalog_type_listCollections_filter",
+      "catalog_type_renameCollection_dropTarget",
+      "driver-catalog_type_renameCollection_dropTarget",
+      "catalog_type_drop_writeConcern",
+      "driver-catalog_type_drop_writeConcern",
+      "catalog_type_dropDatabase_writeConcern",
+      "driver-catalog_type_dropDatabase_writeConcern"
+    ]
+  },
+  {
+    "id": "semantics.rename",
+    "commands": [
+      "renameCollection",
+      "listCollections",
+      "find",
+      "listIndexes",
+      "getMore"
+    ],
+    "behavior": "Require admin for a same-database move. Preserve the UUID, documents and indexes and invalidate the open source cursor. An occupied target survives unless dropTarget is true. Check C handle names and local invalid-name rejection before dispatch.",
+    "rules": [
+      "catalog.rename",
+      "rename.request",
+      "rename.boundary",
+      "rename.occupied",
+      "rename.contents",
+      "rename.names",
+      "rename.invalidate",
+      "client.rename",
+      "client.rename_local"
+    ],
+    "histories": [
+      "rename_free",
+      "driver-rename_free",
+      "rename_replace",
+      "driver-rename_replace",
+      "rename_invalidate"
+    ]
+  },
+  {
+    "id": "semantics.validation",
+    "commands": [
+      "create",
+      "collMod",
+      "insert",
+      "update",
+      "findAndModify"
+    ],
+    "behavior": "Enforce the score predicate on proposed documents under strict error policy. Reject invalid writes with 121 without modifying the target. Respect explicit bypass for that write, allow warn and check atomic rejection details.",
+    "rules": [
+      "validation.configure",
+      "validation.bypass",
+      "validation.reject",
+      "validation.warn",
+      "atomic.validation",
+      "client.atomic_error"
+    ],
+    "histories": [
+      "validation-policy",
+      "atomic-validation",
+      "driver-reject"
+    ]
+  },
+  {
+    "id": "semantics.schema",
+    "commands": [
+      "collMod",
+      "insert",
+      "update",
+      "findAndModify"
+    ],
+    "behavior": "Apply the specified required numeric half-step field schema. Moderate validation permits editing an existing invalid row but protects a repaired row. Strict validation applies even to a previously invalid row. Verify post-images and atomic errors.",
+    "rules": [
+      "validation.configure",
+      "validation.moderate",
+      "validation.reject",
+      "validation.bypass",
+      "schema.match",
+      "schema.bson_type",
+      "schema.json_type",
+      "schema.objects",
+      "schema.numeric",
+      "schema.annotation",
+      "client.atomic_error"
+    ],
+    "histories": [
+      "schema_strict",
+      "schema_moderate",
+      "driver-schema_moderate"
+    ]
+  },
+  {
+    "id": "semantics.index-pages",
+    "commands": [
+      "createIndexes",
+      "listIndexes",
+      "getMore",
+      "killCursors"
+    ],
+    "behavior": "Create named ordinary, unique and hidden indexes together. Require each definition exactly once across positive batches of one or two and exhaustion. Killing a partial enumeration invalidates its cursor and a new listing still sees every index.",
+    "rules": [
+      "catalog.build",
+      "catalog.build_hidden",
+      "catalog.page",
+      "catalog.indexes",
+      "catalog.comment",
+      "cursor.kill",
+      "cursor.closed"
+    ],
+    "histories": [
+      "indexes_pages_1",
+      "indexes_pages_2",
+      "indexes_kill"
+    ]
+  },
+  {
+    "id": "semantics.index-types",
+    "commands": [
+      "createIndexes",
+      "listIndexes",
+      "dropIndexes"
+    ],
+    "behavior": "Reject generic binary for indexes, cursor batchSize or index selection. Check catalog contents around the rejected request and accepted control on both interfaces.",
+    "rules": [
+      "option.index_build",
+      "option.index_list",
+      "option.index_drop",
+      "option.index_type",
+      "client.index_pair"
+    ],
+    "histories": [
+      "index_type_createIndexes_indexes",
+      "driver-index_type_createIndexes_indexes",
+      "index_type_listIndexes_cursor_batchSize",
+      "driver-index_type_listIndexes_cursor_batchSize",
+      "index_type_dropIndexes_index",
+      "driver-index_type_dropIndexes_index"
+    ]
+  },
+  {
+    "id": "semantics.scalar-unique",
+    "commands": [
+      "createIndexes",
+      "insert",
+      "update",
+      "collMod",
+      "dropIndexes",
+      "listIndexes"
+    ],
+    "behavior": "Treat missing and null as colliding on a regular unique scalar index. Sparse uniqueness omits missing but includes null. Reject duplicate inserts and updates, including while hidden. A dropped unique constraint releases its keys.",
+    "rules": [
+      "catalog.unique",
+      "catalog.sparse",
+      "catalog.hidden",
+      "catalog.drop_index",
+      "catalog.indexes"
+    ],
+    "histories": [
+      "unique-dense",
+      "unique-sparse",
+      "catalog-unique"
+    ]
+  },
+  {
+    "id": "semantics.hidden",
+    "commands": [
+      "createIndexes",
+      "listIndexes",
+      "collMod",
+      "find",
+      "insert"
+    ],
+    "behavior": "List and maintain an initially hidden unique index. Enforce uniqueness while rejecting name and pattern hints. After reveal require both hints to return the eligible rows including the intervening insert.",
+    "rules": [
+      "catalog.build_hidden",
+      "catalog.hidden",
+      "catalog.unique",
+      "find.hidden_hint",
+      "find.hint"
+    ],
+    "histories": [
+      "indexes_hidden"
+    ]
+  },
+  {
+    "id": "semantics.failed-build",
+    "commands": [
+      "createIndexes",
+      "listIndexes",
+      "insert",
+      "update",
+      "findAndModify",
+      "find"
+    ],
+    "behavior": "Reject a scalar unique build over duplicate keys without publishing an index. Check subsequent hint and replacement behavior and the C duplicate-key atomic upsert failure with stored readback.",
+    "rules": [
+      "catalog.unique_build",
+      "catalog.indexes",
+      "atomic.hint",
+      "atomic.replace",
+      "client.atomic_error"
+    ],
+    "histories": [
+      "unique-build",
+      "driver-crud_findOneAndUpdate-errorResponse_0"
+    ]
+  },
+  {
+    "id": "semantics.compound-unique",
+    "commands": [
+      "createIndexes",
+      "listIndexes",
+      "insert",
+      "update",
+      "find"
+    ],
+    "behavior": "Enforce each tenant and slot pair across distinct documents, once per document even with a repeated array member. Require the ordered prefix, index 1 duplicate, atomic rejection of a conflicting array update, no-op counts, key release, failed build, repair, rebuild and exact catalog and document readback.",
+    "rules": [
+      "tuple.setup",
+      "tuple.build",
+      "tuple.catalog",
+      "tuple.insert",
+      "tuple.update",
+      "tuple.read",
+      "client.tuple_setup",
+      "client.tuple_build",
+      "client.tuple_catalog",
+      "client.tuple_insert",
+      "client.tuple_update",
+      "client.tuple_read"
+    ],
+    "histories": [
+      "tuple_write",
+      "driver-tuple_write",
+      "tuple_build",
+      "driver-tuple_build"
+    ]
+  },
+  {
+    "id": "semantics.drop-indexes",
+    "commands": [
+      "dropIndexes",
+      "listIndexes",
+      "find"
+    ],
+    "behavior": "Drop a secondary by name, unambiguous key pattern, one or two names, or all by star. Reject the primary and an array containing a missing name without partial removal. Verify the exact remaining definitions and every document.",
+    "rules": [
+      "catalog.drop_index",
+      "catalog.drop_key",
+      "catalog.drop_array",
+      "catalog.drop_denied",
+      "catalog.indexes"
+    ],
+    "histories": [
+      "index_removal_name",
+      "index_removal_pattern",
+      "index_removal_one",
+      "index_removal_both",
+      "index_removal_all",
+      "index_removal_missing",
+      "index_removal_primary"
+    ]
+  },
+  {
+    "id": "semantics.ddl-restart",
+    "commands": [
+      "renameCollection",
+      "listCollections",
+      "listIndexes",
+      "createIndexes",
+      "collMod",
+      "find",
+      "update"
+    ],
+    "behavior": "After explicit flushing and a standalone restart from the same store, check the replacement namespace, original UUID, documents and indexes, hidden unique-key enforcement and the moderate validator. Require later reveal and strict validation to take effect.",
+    "rules": [
+      "storage.recover",
+      "rename.names",
+      "rename.contents",
+      "catalog.build_hidden",
+      "catalog.unique",
+      "find.hidden_hint",
+      "validation.moderate",
+      "validation.reject"
+    ],
+    "histories": [
+      "rename_restart",
+      "indexes_hidden_restart",
+      "schema_reopen"
+    ]
+  }
+]

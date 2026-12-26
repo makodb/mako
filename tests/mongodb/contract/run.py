@@ -88,7 +88,7 @@ def selected(suite, case):
         return plans
     for model in (server_faults, server_routers):
         if (any(p.profile == model.PROFILE for p in plans)
-                and (suite in (model.SUITE, server_discovery.SUITE, pool_faults.SUITE, driver_helpers.SUITE,
+                and (suite in ("core-v1", model.SUITE, server_discovery.SUITE, pool_faults.SUITE, driver_helpers.SUITE,
                                "retry-cmap", "transaction-pool", contract.selection_prose.SUITE,
                                contract.heartbeat_prose.SUITE, contract.timeout_transactions.SUITE,
                                contract.budget_sessions.SUITE,
@@ -2257,7 +2257,7 @@ def evaluate(args, checked=None, *, return_path=False):
     if checked is not None and checked != (version, harness):
         raise RuntimeError("specification or harness changed between MongoDB suites")
     plans = selected(args.suite, args.case)
-    if args.suite in (*contract.PRIVATE_SUITES, *contract.OBSERVER_SUITES) and args.target != "mongodb":
+    if args.suite in ("core-v1", *contract.PRIVATE_SUITES, *contract.OBSERVER_SUITES) and args.target != "mongodb":
         raise ValueError(f"{args.suite} requires a private MongoDB replica fixture")
     excluded = []
     if args.target != "mongodb":

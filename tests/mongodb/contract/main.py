@@ -86,6 +86,8 @@ def command_line():
     model.add_argument("--also-suite", choices=private, action="append", default=[],
                        help="check another complete private suite with the same adapter build")
     model.add_argument("--case", help="one driver-model case")
+    v1 = actions.add_parser("core-v1", help="derive the core register or verify a complete reference run")
+    v1.add_argument("--report", help="reconcile the full saved MongoDB and C driver report")
     audit = actions.add_parser("reference-report", help="verify complete MongoDB and private driver reports")
     crud = actions.add_parser("crud-report", help="verify a complete CRUD argument report and print paired Markdown")
     crud.add_argument("--report", required=True, help="saved crud-arguments report")
@@ -102,7 +104,7 @@ def command_line():
     for action in (checks, run, boundaries):
         action.add_argument("--check-jobs", type=int, choices=range(1, 9), default=offline_checks.DEFAULT_JOBS,
                             help="workers for offline tests, use 1 for serial diagnostics")
-    primary = run.add_argument("--suite", choices=["wire", "catalog", "bulk", "bulk-options", "bulk-upserts",
+    primary = run.add_argument("--suite", choices=["wire", "core-v1", "catalog", "bulk", "bulk-options", "bulk-upserts",
                                           "bulk-sizes", "bulk-counts", "bulk-pages", "bulk-faults",
                                           "stream-prose", "stream-recovery", "stream-router-faults",
                                           "adaptive-retries",
@@ -218,7 +220,7 @@ def command_line():
                                           "output", "merge", "crud-options", "index-options", "index-conditions",
                                           "collection-api",
                                           "views", "facet", "buckets", "array-expressions", "joins",
-                                          "distinct-values", "projection-indexes", "element-projection",
+                                          "distinct-values", "projection-indexes", "compound-unique", "element-projection",
                                           "calendar-grids",
                                           *contract.AGGREGATE_FAMILIES, "windows", "operator-constraints", "find-constraints",
                                           "pipeline-constraints", "date-constraints",
@@ -516,6 +518,9 @@ def main():
         else:
             build_driver.build(args.offline)
             print(json.dumps(build_driver.audit(), indent=2))
+    elif args.action == "core-v1":
+        import core_v1
+        core_v1.main(args.report)
     elif args.action == "reference-report":
         import reference_report
         print(json.dumps(reference_report.publish(args.directory), indent=2, sort_keys=True))

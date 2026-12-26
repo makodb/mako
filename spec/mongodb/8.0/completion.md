@@ -4,13 +4,12 @@
 
 The [V1 roadmap](../../../docs/architecture/mongodb-8-roadmap.md#milestones-and-exit-conditions)
 sets the scope and exit conditions for the core document database
-specification. Work is paused before M1. The next task is to identify
-required behaviors in the existing contract. Mako implementation and
-validation remain on hold.
+specification. The [V1 register](v1/README.md) freezes 142 required
+behaviors. Mako implementation and validation remain on hold.
 
 ## V1 scope register
 
-For M1, check in a versioned register alongside the [rules](rules.json).
+The versioned [register](v1/register.json) references the [rules](rules.json).
 Start from the [proposed command list](../../../docs/architecture/mongodb-8-roadmap.md#proposed-v1-scope)
 and reconcile it with the [command inventory](inventory/commands.jsonl),
 [operator roles](coverage.md#operator-pages), [driver review](driver-review.md)
@@ -44,11 +43,11 @@ leaves this workflow open.
 
 ## V1 release checks
 
-Use this checklist for M2 through M6. These are planned checks. The
+Use this checklist for M2 through M6. The
 existing [full audit](validation/README.md#latest-full-audit) covers
 the broader inventory and has no V1 verdict.
 
-- [ ] **M1.** Publish the reviewed register and its selection list.
+- [x] **M1.** Publish the reviewed register and its selection list.
   Account for every required behavior, including those with no evidence.
 - [ ] **M2–M4.** Every required behavior has sourced success and rejection
   cases where applicable, boundary examples, and checks for permitted

@@ -6,7 +6,7 @@ collection and indexes, query and update documents, and commit or abort a
 transaction. The specification must predict what the application observes
 when these operations succeed, fail or have to be retried.
 
-Work is paused. On resumption, start with [M1](#milestones-and-exit-conditions).
+[M1](../../spec/mongodb/8.0/v1/README.md) freezes 142 required behaviors.
 Use MongoDB Community 8.0.38 and libmongoc 2.6.1 for reference validation.
 Mako implementation and validation remain a separate, later phase. V1 is
 our release name. MongoDB Stable API v1 is a request setting with its own
@@ -78,7 +78,8 @@ At `567cc08fb5` the [full contract](../../spec/mongodb/8.0/progress.md)
 contained 5,927 rules and 23,889 histories. The [last full audit](../../spec/mongodb/8.0/validation/reviewed-checkpoint.md)
 tested an earlier revision with 5,905 rules. Its 596 rules lacking full
 evidence overlap with the [driver review](../../spec/mongodb/8.0/driver-review.md).
-Both inventories include optional work. **V1 coverage is unknown until M1.**
+Both inventories include optional work. The V1 denominator comes from
+the [separate register](../../spec/mongodb/8.0/v1/register.json).
 
 For each milestone, report how many required behaviors passed every
 applicable check and how many remain. List missing cases, blocked runs
