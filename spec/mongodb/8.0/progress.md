@@ -14473,6 +14473,17 @@ The private settings and redaction programs matched all 364 calls.
 All reports replayed, two manifests agreed and 3,902 offline checks
 passed. No Mako run.
 
+**Attribute implicit and explicit operation timeout counters**
+(`e13f8b5f1c83fcd9`, 23,035 histories, 5,419 rules, 2,776 documents).
+The [driver review](driver-review.md) covers 2,870 of 3,857 flagged
+lines. On four measured workloads an explicit limit equal to the 1 ms
+default charged the operation counter. Omission charged the cluster
+counter. Successful controls and the reset changed neither. MongoDB
+matched all 477 read-limit and 34 socket steps. Eleven existing
+independent interpretations of snapshot waits and unauthenticated
+defaults differed. Both reports replayed, two manifests agreed and
+3,904 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

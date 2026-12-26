@@ -302,6 +302,7 @@ from mongo80 import session_buffer, session_fork, session_gossip, session_heartb
 from mongo80 import concern_helpers, concerns, replica, retry, retry_client, session_access, session_client, sessions
 from mongo80 import session_store
 from mongo80 import cluster_parameters, expiry, oplog, read_limits, transaction_client, transactions, write_block
+from mongo80 import timeout_counters
 from mongo80.terms import Bind, CatalogPage, Contains, Elements, FreshPassword, IfPresent, Kind, Number, OneOf, Ref
 from mongo80.terms import RecoveryResult, SamplePage
 from mongo80.terms import InterruptCommit, Long, ProcessExit
@@ -3805,7 +3806,7 @@ def _suites():
     clients.extend(block_clients)
     parameter_clients = [*stable_client.ordinary(cluster_parameters.clients()), cluster_parameters.permissions()]
     clients.extend(parameter_clients)
-    limit_clients = list(read_limits.clients())
+    limit_clients = [*read_limits.clients(), *timeout_counters.histories()]
     clients.extend(limit_clients)
     barrier_clients = list(stable_client.ordinary(locks.clients()))
     clients.extend(barrier_clients)

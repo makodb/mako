@@ -2043,6 +2043,7 @@
 {"source": "release/jstests/auth/builtin_roles.js", "lines": 123}
 {"source": "release/jstests/auth/bypass_default_max_time_ms.js", "lines": 211}
 {"source": "release/jstests/auth/default_max_time_ms_aggregate.js", "lines": 126}
+{"source": "release/jstests/auth/default_max_time_ms_metrics.js", "lines": 123}
 {"source": "release/jstests/auth/default_max_time_ms_sharded_with_hedged_reads.js", "lines": 126}
 {"source": "release/jstests/auth/getMore.js", "lines": 260}
 {"source": "release/jstests/auth/kill_sessions_logging.js", "lines": 73}

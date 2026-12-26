@@ -66,7 +66,7 @@ class ReadLimitTests(unittest.TestCase):
 
     def test_default_limit_requires_control_and_restores_result(self):
         groups = list(run.deployments(run.selected("read-limits", None)))
-        self.assertEqual(len(groups), 19)
+        self.assertEqual(len(groups), 23)
         for name in ("find", "aggregate", "distinct", "count"):
             h = limits.workload(name)
             _, start, unlimited, stop, control, configure, observe, timed, again, reset, last = h.steps
