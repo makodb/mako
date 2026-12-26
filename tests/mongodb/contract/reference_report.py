@@ -45,6 +45,8 @@ import srv_rescan_target
 import retry_origin_target
 import waiter_target
 import establishment_target
+import cooldown_target
+import foreground_target
 import retry_budget_target
 import timeout_stream_target
 import timeout_gridfs_target
@@ -455,6 +457,9 @@ def server_summary(plans, report, registry, sites=None, credits=None):
             "retryOrigins": retry_origin_target.summarize(report.get("retryOrigins", []), tasks, observed),
             "selectionWaiters": waiter_target.summarize(report.get("selectionWaiters", []), tasks, observed),
             "establishmentLimits": establishment_target.summarize(report.get("establishmentLimits", []), tasks, observed),
+            "scanCooldown": cooldown_target.summarize(report.get("scanCooldown", []), tasks, observed),
+            "foregroundChecks": foreground_target.summarize(
+                report.get("foregroundChecks", []), tasks, observed, report.get("publishedChecks", [])),
             "retryBudgets": retry_budget_target.summarize(report.get("retryBudgets", []), tasks, observed),
             "sessionBudgets": session_budget_target.summarize(report.get("sessionBudgets", []), tasks, observed),
             "inheritedBudgets": budget_target.summarize(

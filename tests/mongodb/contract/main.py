@@ -140,6 +140,8 @@ def command_line():
                                           "retry-origin",
                                           "selection-waiters",
                                           "establishment-limits",
+                                          "scan-cooldown",
+                                          "foreground-checks",
                                           "retry-deadlines",
                                           "generic-commands",
                                           "dbrefs",

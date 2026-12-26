@@ -95,6 +95,7 @@ def selected(suite, case):
                                contract.logical_end.SUITE,
                                contract.srv_rescans.SUITE,
                                contract.retry_origin.SUITE,
+                               contract.scan_cooldown.SUITE,
                                contract.retry_budget.SUITE,
                                contract.timeout_gridfs.SUITE, contract.timeout_streams.SUITE,
                                contract.timeout_tailable.SUITE, contract.timeout_vault.SUITE,
@@ -882,6 +883,9 @@ def execute(target, plans, deployment, report, adapter):
                 elif plan.suite == contract.scram_prose.SUITE:
                     import scram_target
                     actual = scram_target.observe(deployment, plan, tools.driver)
+                elif plan.suite == contract.foreground_checks.SUITE:
+                    import foreground_target
+                    actual = foreground_target.observe(deployment, plan, tools.driver)
                 elif plan.suite == contract.background_auth.SUITE:
                     import background_auth_target
                     actual = background_auth_target.observe(deployment, plan, tools.driver)
@@ -921,6 +925,10 @@ def execute(target, plans, deployment, report, adapter):
                     report["selectionWaiters"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.establishment_limits.SUITE:
                     report["establishmentLimits"].append({"history": plan.name, "sample": actual})
+                if plan.suite == contract.scan_cooldown.SUITE:
+                    report["scanCooldown"].append({"history": plan.name, "sample": actual})
+                if plan.suite == contract.foreground_checks.SUITE:
+                    report["foregroundChecks"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.retry_budget.SUITE:
                     report["retryBudgets"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.budget_sessions.SUITE:
@@ -1606,6 +1614,7 @@ def deployment_groups(plans):
             continue
         if profile == replica.AUTH_SINGLE:
             allowed = {p.name: p for p in (*contract.monitoring_programs(), *contract.scram_prose.histories(),
+                                           *contract.foreground_checks.histories(),
                                            *contract.background_auth.histories())}
             if any(p.name not in allowed or not same_pattern(p, allowed[p.name]) for p in group):
                 raise ValueError("invalid authenticated monitoring schedule or authentication fixture")
@@ -1889,6 +1898,8 @@ def empty_counts():
             "retryOrigins": [],
             "selectionWaiters": [],
             "establishmentLimits": [],
+            "scanCooldown": [],
+            "foregroundChecks": [],
             "retryBudgets": [], "stalenessSamples": []}
 
 
@@ -2024,6 +2035,8 @@ def evaluate_groups(target, binary, groups, adapter):
                       "retryOrigins",
                       "selectionWaiters",
                       "establishmentLimits",
+                      "scanCooldown",
+                      "foregroundChecks",
                       "retryBudgets", "selectionSamples", "stalenessSamples"):
             summary[field] += result[field]
         witnesses.update(result["passingWitnesses"])

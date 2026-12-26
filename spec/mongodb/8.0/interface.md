@@ -18833,6 +18833,46 @@ Drain for one second, disable the limiter and check the readback
 on a pre-existing control connection. CMAP does not identify the
 precise packet on which the handshake failed.
 
+### Single-threaded scans
+
+The [cooldown schedules](mongo80/scan_cooldown.py) drop a real
+initial handshake response and record monotonic time at the local
+relay. With a single scan per operation, send a ping at the start
+and try again at 900, 4,200 and 5,350 ms. Require cumulative
+greeting counts of 1, 1, 1 and 2 on the failed seed. No application
+command reaches the standalone before recovery. An attempted
+`cooldownMS=1` override must leave this schedule intact. With a
+second, healthy router, require a fresh scan there at every attempt
+and use that router until the other seed becomes eligible again.
+In the repeated-scan case allow one selection to run through the
+interval. Bound the second greeting by 5,000 and 6,400 ms. The
+upper bound is test tolerance for scheduling. Count both monitored
+ping starts and messages seen by the relays.
+
+The [foreground checks](mongo80/foreground_checks.py) run a C
+client against an authenticated TLS standalone. Record the
+`hello.connectionId` before and after a polling interval. While
+the control is active the application asks only for `dbStats`.
+Require one entry into the configured heartbeat failure, authorized
+reads before and after it, and an identified connection on both
+sides. Neither a password nor an authentication transcript is
+part of the report.
+
+| Check | Same connection | Successful logins |
+|---|---|---:|
+| Healthy | Yes | 1 |
+| SystemOverloadedError | Yes | 1 |
+| SystemOverloadedError plus RetryableError | Yes | 1 |
+| Socket closed by server | No | 2 |
+| Unlabeled command error, general monitoring procedure | No | 2 |
+| Same error, complete reply retained by C scanner | Yes | 1 |
+
+The final two rows are independent predictions for the same
+observation. The general procedure calls for closing on command
+errors. The C transport can return a complete document to the
+scanner even when the server sets `ok` to zero. The single-threaded
+exception specifically covers the overload label.
+
 ## Domain and obligations still open
 
 The wire ceiling is fixed to 25. Default size advertisements have

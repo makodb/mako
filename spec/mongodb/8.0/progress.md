@@ -14898,6 +14898,18 @@ reasons and reconciles every checkout start. Both reports passed
 live and on replay, two manifests agreed and 4,039 offline checks
 passed. No Mako run.
 
+**Measure foreground rescan timing and connection reuse after a failed heartbeat**
+(`91d07cfc047380da`, 23,556 histories, 5,786 rules, 2,810 documents).
+All 26 cooldown steps including router setup passed. Continuous
+selection reconnected after 5.002 seconds. The second router
+remained eligible while the first cooled down. Four of five
+authenticated checks passed. The two overload variants kept the
+connection and used one login. The ordinary command error did too,
+contrary to the general monitoring procedure and in agreement with
+the independent C scanner prediction. A forced disconnect required
+a new connection and a second login. Both reports replayed, two
+manifests agreed and 4,048 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

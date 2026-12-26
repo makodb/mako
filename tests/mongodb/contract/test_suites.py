@@ -159,6 +159,8 @@ class SuiteTests(unittest.TestCase):
                             "retry-origin": helpers,
                             "selection-waiters": helpers,
                             "establishment-limits": helpers,
+                            "scan-cooldown": helpers,
+                            "foreground-checks": helpers,
                             "retry-deadlines": helpers,
                             "generic-commands": helpers,
                             "dbrefs": helpers,

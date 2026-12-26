@@ -368,6 +368,12 @@ TOPICS = (
      "client.selection_waiters_1 client.selection_waiters_4 client.selection_waiters_12"),
     ("Pool continuity on rate limits",
      "client.establishment_plain client.establishment_tls"),
+    ("Cooldown on a failed scanner",
+     "client.scan_cooldown_rescan client.scan_cooldown_auto client.scan_cooldown_option "
+     "client.scan_cooldown_pair"),
+    ("Foreground monitoring under backpressure",
+     "client.foreground_healthy client.foreground_overload client.foreground_retryable "
+     "client.foreground_command client.foreground_closed"),
     ("Trace exception types", "client.trace_network client.trace_server"),
     ("Trace error placement and redaction", "client.span_retry_clean client.span_retry_first "
      "client.span_server_code client.span_server_app client.span_server_record client.span_network_command "

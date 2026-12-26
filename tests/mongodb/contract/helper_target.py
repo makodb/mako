@@ -435,6 +435,9 @@ def observe(port, plan, rust=None, legacy=None, node=None, java=None, *, trust=N
     if plan.suite == contract.establishment_limits.SUITE:
         import establishment_target
         return establishment_target.observe(ports, plan, trust)
+    if plan.suite == contract.scan_cooldown.SUITE:
+        import cooldown_target
+        return cooldown_target.observe(ports, plan, adapter)
     if plan.suite == contract.retry_budget.SUITE:
         import retry_budget_target
         return retry_budget_target.observe(ports, plan.steps[0].request)
