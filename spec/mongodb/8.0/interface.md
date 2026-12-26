@@ -9731,8 +9731,25 @@ also check a step with 22 fractional digits, a sorted prefix with a
 step of one thousandth, and code 5876900 for explicit decimal bounds
 with a double step over doubles. Use `--suite gaps` to check the
 raw cursor, monitored C batches, error reply and unchanged data.
-Nested paths, calendar increments, arbitrary mixed numeric axes and
-server resource limits remain open.
+
+The [calendar grid suite](mongo80/calendar_grids.py) evaluates
+the [explicit](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/aggregation/sources/densify/explicit_range.js)
+and [full](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/aggregation/sources/densify/full_range.js)
+examples across seven axes and six step sizes. When an explicit range
+has no input and no partition keys, generate its grid from the bounds.
+Pass through null and missing values without using them to calculate
+the extent. Keep every original on or between grid points.
+
+For a month, quarter or year, advance the preceding grid point in UTC
+using the calendar adjustment of
+[`$dateAdd`](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/dateAdd/).
+For example, the monthly grid starting January 31, 2024 reaches
+February 29 and then March 29. Require code 6053600 for
+[mixed units](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/aggregation/sources/densify/mixed_units.js)
+in full ranges. Run `--suite calendar-grids` to check the wire
+and monitored C predictions, with a final read of the original rows.
+Nested paths, arbitrary mixed numeric axes and server resource limits
+remain open.
 
 ### Selecting values from arrays, groups and windows
 

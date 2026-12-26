@@ -13994,6 +13994,14 @@ verdict. Later differences accounted for another 432 positions.
 All 31 focused tests passed. The [archive check](timing.md#reading-historical-checks)
 matched all 802 selected files. This changes reporting only. No Mako run.
 
+**Full and explicit date and number grids**
+(`52c90924afb916ed`, 21,754 histories, 5,222 rules, 2,764 documents).
+Both manifests agreed. All 3,759 offline tests and all 1,846 steps
+of the [calendar grids](mongo80/calendar_grids.py) passed. In the prior
+gap suite 151 of 155 steps matched. Four differences on the first
+occupied point of a second partition and five independent prediction
+differences remain. Both reports replayed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

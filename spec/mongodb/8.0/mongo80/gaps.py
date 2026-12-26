@@ -1,7 +1,7 @@
 """Finite, in-memory specification of fill and densification stages."""
 
 from . import series
-from .date_math import WIDTH
+from .date_math import MONTHS, WIDTH, shift
 from .expressions import ExpressionFailure, MISSING, value
 from .query import fields, simple
 from .terms import CarryRows, Decimal128, Millis, require
@@ -107,6 +107,15 @@ def fill(rows, arg, rules, scope, *, ordered=False):
     return result
 
 
+def calendar_axis(lower, upper, unit, step):
+    points = []
+    while lower < upper:
+        require(len(points) < 128, "bounded expansion")
+        points.append(lower)
+        lower = shift(lower, unit, step, "UTC", set()).value
+    return points
+
+
 def densify(rows, arg, rules, scope):
     fields(arg, ["field", "range"], ["partitionByFields"])
     field = arg["field"]
@@ -118,27 +127,37 @@ def densify(rows, arg, rules, scope):
     spec = arg["range"]
     fields(spec, ["bounds", "step"], ["unit"])
     bounds, step = spec["bounds"], spec["step"]
-    present = [r[field] for r in rows if field in r]
+    present = [r[field] for r in rows if r.get(field) is not None]
     if present and all(type(v) in (float, Decimal128) for v in present):
         from .numeric_grid import grid
 
         require(not keys and "unit" not in spec and len(rows) == len(present),
                 "one numeric partition without missing coordinates or units")
         return grid(rows, field, step, bounds, rules)
-    require(present and all(type(x) in (int, Millis) for x in present), "nonempty date or int32 series")
-    if len(set(map(type, present))) != 1 or ("unit" in spec) != (type(present[0]) is Millis):
+    axis_values = present
+    if not present:
+        require(not keys and type(bounds) is list and len(bounds) == 2, "unpartitioned explicit grid")
+        axis_values = bounds
+        rules.add("gaps.empty_grid")
+    if any(field in row and row[field] is None for row in rows):
+        rules.add("gaps.null_axis")
+    require(all(type(x) in (int, Millis) for x in axis_values), "date or int32 series")
+    if len(set(map(type, axis_values))) != 1 or ("unit" in spec) != (type(axis_values[0]) is Millis):
         raise ExpressionFailure("gaps.axis")
-    dates = type(present[0]) is Millis
+    dates = type(axis_values[0]) is Millis
     if dates and type(step) is float and not step.is_integer():
         raise ExpressionFailure("gaps.time_step")
     require(type(step) is int and step > 0, "positive integral steps")
-    if dates:
+    calendar = dates and spec["unit"] in MONTHS
+    if calendar:
+        rules.add("gaps.calendar")
+    elif dates:
         require(spec["unit"] in WIDTH, "fixed UTC date step")
         step *= WIDTH[spec["unit"]]
         rules.add("gaps.dates")
     if type(bounds) is list:
         require(len(bounds) == 2, "explicit bounds pair")
-        if any(type(x) is not type(present[0]) for x in bounds):
+        if any(type(x) is not type(axis_values[0]) for x in bounds):
             raise ExpressionFailure("gaps.bounds_type")
         start, stop = map(coordinate, bounds)
         require(start <= stop, "ordered bounds")
@@ -148,16 +167,16 @@ def densify(rows, arg, rules, scope):
         rules.add("gaps." + bounds)
     all_values = [coordinate(x) for x in present]
     result = list(rows)
-    for group, members in partitions(rows, keys, arg, rules, scope).items():
-        positions = {coordinate(r[field]) for r in members if field in r}
-        require(positions, "nonempty partition")
-        if type(bounds) is list:
-            axis = range(start, stop, step)
-        else:
+    groups = partitions(rows, keys, arg, rules, scope) if keys else {(): rows}
+    for group, members in groups.items():
+        positions = {coordinate(r[field]) for r in members if r.get(field) is not None}
+        require(positions or not keys, "nonempty partition")
+        if type(bounds) is not list:
             extent = all_values if bounds == "full" else positions
-            axis = range(min(extent), max(extent) + 1, step)
-            if bounds == "full" and min(positions) == min(extent) + step:
+            start, stop = min(extent), max(extent) + 1
+            if not calendar and bounds == "full" and min(positions) == start + step:
                 rules.add("gaps.occupied")
+        axis = calendar_axis(start, stop, spec["unit"], step) if calendar else range(start, stop, step)
         require(len(axis) <= 128, "bounded expansion")
         for x in axis:
             if x not in positions:

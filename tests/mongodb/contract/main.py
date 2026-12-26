@@ -179,6 +179,7 @@ def command_line():
                                           "collection-api",
                                           "views", "facet", "buckets", "array-expressions", "joins",
                                           "distinct-values", "projection-indexes", "element-projection",
+                                          "calendar-grids",
                                           *contract.AGGREGATE_FAMILIES, "windows", "operator-constraints", "find-constraints",
                                           "pipeline-constraints", "date-constraints",
                                           "roles", "users", "secure", "operation-access", "locks", "backup-barriers",
