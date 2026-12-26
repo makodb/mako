@@ -1283,6 +1283,7 @@ def validate(plans, rules, layer="wire"):
     encrypted = None
     used = Counter()
     batches = None
+    argument_batches = None
     causal_cases_by_name = None
     snapshots = None
     commits = None
@@ -1784,15 +1785,22 @@ def validate(plans, rules, layer="wire"):
         elif layer == "client" and not qe and any("client.collection_choice" in s.rules or
                                        s.request["api"] == collection_bulk.CREATE or
                                        s.request["api"].startswith(collection_bulk.PREFIX) for s in plan.steps):
-            if batches is None:
+            argument_bulk = plan.name.startswith("driver-" + crud_pairs.PREFIX)
+            if argument_bulk:
+                if argument_batches is None:
+                    table = crud_surface.index(sources.rows("crud_bindings"))
+                    argument_batches = {p.name: p for p in crud_pairs.collection_batches(table)}
+                if argument_batches.get(plan.name) != plan:
+                    raise ValueError(f"invalid collection argument lifetime in {plan.name}")
+            elif batches is None:
                 batches = {p.name: p for p in (*collection_bulk.histories(), *published_collection_bulks(),
-                                                *crud_pairs.collection_batches(crud_surface.index(sources.rows("crud_bindings"))),
                                                 *message_sections.histories(),
                                                 *generated_ids.histories(),
                                                 *monitored_batch_cases(), *command_log_cases(), *selection_cases(),
                                                 *literal_key_cases(), *update_cases(), *silent_hint_cases(), *runner_crud_cases(),
                                                 *concern_error_cases(), *published_retry_cases(), *overload_cases())}
-            if not (paired or versioned_program or causal_program or session_method) and batches.get(plan.name) != plan:
+            if (not (argument_bulk or paired or versioned_program or causal_program or session_method)
+                    and batches.get(plan.name) != plan):
                 raise ValueError(f"invalid collection bulk lifetime in {plan.name}")
         elif layer == "client" and (type(plan) is descriptions.View
                                     or any(s.request["api"] in descriptions.APIS.values() for s in plan.steps)):

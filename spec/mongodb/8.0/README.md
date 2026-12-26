@@ -39,6 +39,13 @@ consult the [source and executable links](inventory/crud_prose.jsonl).
 Run both the ordinary and fault selections to exercise their distinct
 requirements. The index records C interface limitations and removals.
 
+For [CRUD arguments](interface.md#matched-crud-arguments), run
+`run mongodb --suite crud-arguments`. Rebuild the paired results with
+`crud-report --report REPORT.json --revision COMMIT` on the same
+checkout. Supply the full source commit for the individual history
+links. The [declarations](coverage.md#crud-driver-signatures) also
+list fields unavailable on 8.0 and the exclusion specific to count.
+
 The [retry index](inventory/retry_prose.jsonl) links the eight read
 and ten write scenarios to C test registrations and the five
 [focused selections](interface.md#numbered-retry-prose-tests).

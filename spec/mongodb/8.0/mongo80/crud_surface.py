@@ -6,6 +6,7 @@ COLLECTION = "Collection"
 CLIENT = "MongoClient"
 PUBLIC = "available"
 NEWER = "later server"
+EXCLUDED = "excluded by method"
 REJECT = "server error"
 DEPRECATED = "deprecated"
 

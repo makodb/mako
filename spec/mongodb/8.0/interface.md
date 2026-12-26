@@ -17499,6 +17499,28 @@ a command observation and the named rule at the selected position.
 The matrix checks that both complete histories were scheduled. A
 scheduled pair and a passing pair are different measurements.
 
+The two CRUD documents give 211 option positions across the
+bindings. Exercise the 177 current and six deprecated positions and
+the invalid multi-update sort. The remaining 27 positions have no
+set case in the 8.0 schedule. Of these, 20 rawData and six
+querySettings positions require later versions. Sharing CountOptions
+does not authorize querySettings for count, even on a later version.
+The [count restriction](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L422-L426)
+applies to this last position. Require omission of these later or
+excluded names on the first application command in each history,
+including calls made by bulk execution on behalf of a model. This is
+a check on the emitted command for admitted inputs. It makes no claim
+about how C functions handle attempts to pass options from later
+releases.
+
+The [report](../../../tests/mongodb/contract/crud_report.py) rebuilds
+all pairs and raw controls, verifies their digests and the run's
+accounting, then checks each side against the failed-history list.
+Both whole histories must pass, including setup and readback, before
+a pair receives credit. Count an expected error as a match only when
+it occurs in the required form. Account separately for competing
+public predictions at the same calls.
+
 The [read cases](mongo80/crud_find.py) run through the collection
 find helper. In the findOne shape always specify a single batch and
 limit one. For the regular cursor check two continuations at size two,

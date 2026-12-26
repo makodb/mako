@@ -189,7 +189,10 @@ for name in MODELS.values():
 
 def option(field, key):
     from mongo80 import crud_surface as surface
-    if field.get("since") in ("9.0", "8.2"):
+    if key == "Collection.count" and field["name"] == "querySettings":
+        # CountOptions is shared. The server version only applies to countDocuments.
+        state = surface.EXCLUDED
+    elif field.get("since") in ("9.0", "8.2"):
         state = surface.NEWER
     elif key == "Collection.updateMany" and field["name"] == "sort":
         state = surface.REJECT
@@ -308,13 +311,17 @@ def markdown(data):
     if any(row["negative"] for row in data["bindings"]):
         yield "The separate updateMany sort contrast includes a required server error and raw command controls."
     yield ""
-    yield "| Declaration | Current | Deprecated | Later | Error | Submitted | Paired | C route |"
-    yield "|---|---:|---:|---:|---:|---:|---:|---|"
+    yield ("The excluded querySettings position is shared through CountOptions. Only countDocuments can use it "
+           "on a later server. All application commands in these pairs exclude rawData and any declared "
+           "querySettings field.")
+    yield ""
+    yield "| Declaration | Current | Deprecated | Later | Excluded | Error | Submitted | Paired | C route |"
+    yield "|---|---:|---:|---:|---:|---:|---:|---:|---|"
     for row in data["bindings"]:
         url = "https://github.com/mongodb/specifications/blob/" + REVISION + "/source/" + row["source"][8:]
         label = "[`" + row["method"] + "`](" + url + "#L" + str(row["line"]) + ")"
         counts = [row["states"].get(key, 0) for key in (surface.PUBLIC, surface.DEPRECATED,
-                                                        surface.NEWER, surface.REJECT)]
+                                                        surface.NEWER, surface.EXCLUDED, surface.REJECT)]
         symbols = ", ".join("`" + s + "`" for s in row["symbols"])
         yield ("| " + label + " | " + " | ".join(map(str, counts))
                + f" | {len(row['submitted'])} | {len(row['paired'])} | {symbols} |")

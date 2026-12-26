@@ -27,7 +27,8 @@ class CrudPairs(unittest.TestCase):
         self.assertEqual(sum(len(data[k]) for k in methods), 76)
         for key in methods:
             options = self.table[key]["options"]
-            self.assertCountEqual(data[key], [f["name"] for f in options if f["state"] != crud_surface.NEWER])
+            self.assertCountEqual(data[key], [f["name"] for f in options
+                                              if f["state"] not in (crud_surface.NEWER, crud_surface.EXCLUDED)])
         with self.assertRaises(Unsupported):
             crud_pairs.summary(self.table, self.plans[:-1])
         with self.assertRaises(Unsupported):
@@ -97,8 +98,27 @@ class CrudPairs(unittest.TestCase):
                          {"Collection.WriteModel.insertOne", "MongoClient.WriteModel.insertOne"})
         for key in self.table:
             self.assertCountEqual(data[key], [f["name"] for f in self.table[key]["options"]
-                                              if f["state"] != crud_surface.NEWER])
+                                              if f["state"] not in (crud_surface.NEWER, crud_surface.EXCLUDED)])
         self.assertEqual(sum(len(cols) for cols in data.values()), 184)
+
+    def test_later_fields_are_absent_on_primary_and_competing_commands(self):
+        from mongo80.terms import Violation, check
+        def status(key):
+            return next(f["state"] for f in self.table["Collection." + key]["options"] if f["name"] == "querySettings")
+        self.assertEqual(status("count"), crud_surface.EXCLUDED)
+        self.assertEqual(status("countDocuments"), crud_surface.NEWER)
+        for plan in self.plans:
+            call, = [s for s in plan.steps if crud_pairs.VERSION in s.rules]
+            for result in [call.expect] + ([call.review.expect] if hasattr(call, "review") else []):
+                cmd = result.fields["events"][0]["command"]
+                self.assertIn("rawData", cmd.absent)
+                if call.command in ("find", "aggregate", "distinct") or plan.name.startswith("driver-arg_Collection_count_"):
+                    self.assertIn("querySettings", cmd.absent)
+        cmd = self.call("count", "skip").expect.fields["events"][0]["command"]
+        check(cmd, dict(cmd.fields), {})
+        for key in ("querySettings", "rawData"):
+            with self.assertRaises(Violation):
+                check(cmd, {**cmd.fields, key: False}, {})
 
     def test_two_types_of_bulk_keep_documents_and_results_separate(self):
         for receiver in ("Collection", "MongoClient"):
@@ -143,7 +163,7 @@ class CrudPairs(unittest.TestCase):
         for method in crud_writes.SAMPLES:
             key = "Collection." + method
             self.assertCountEqual(data[key], [f["name"] for f in self.table[key]["options"]
-                                              if f["state"] != crud_surface.NEWER])
+                                              if f["state"] not in (crud_surface.NEWER, crud_surface.EXCLUDED)])
         for field in ("comment", "bypassDocumentValidation", "let", "hint", "collation", "sort", "upsert"):
             step = self.call("updateOne", field)
             cmd = step.expect.fields["events"][0]["command"]

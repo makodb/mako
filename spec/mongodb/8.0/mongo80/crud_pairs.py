@@ -5,8 +5,31 @@ from dataclasses import dataclass, replace
 from . import crud_surface, stable_client
 from .terms import require
 
+VERSION = "client.crud_version_fields"
+
 SUITE = "crud-arguments"
 PREFIX = "arg_"
+
+
+def version_guard(table, binding, call):
+    """No later application field in the original command of any admitted call."""
+    parent = binding
+    if binding["receiver"].endswith(".WriteModel"):
+        parent = table[binding["receiver"].split(".")[0] + ".bulkWrite"]
+    names = {f["name"] for f in parent["options"] if f["state"] in (crud_surface.NEWER, crud_surface.EXCLUDED)}
+    require("rawData" in names and names <= {"rawData", "querySettings"}, "review later driver options")
+
+    def constrain(result):
+        first, *other = result.fields["events"]
+        cmd = first["command"]
+        require(first["name"] == call.command and not cmd.fields.keys() & names, "later field in 8.0 command")
+        absent = (*cmd.absent, *sorted(names - set(cmd.absent)))
+        events = [{**first, "command": replace(cmd, absent=absent)}, *other]
+        return replace(result, fields={**result.fields, "events": events})
+
+    if hasattr(call, "review"):
+        call = replace(call, review=replace(call.review, expect=constrain(call.review.expect)))
+    return replace(call, expect=constrain(call.expect), rules=(*call.rules, VERSION))
 
 
 @dataclass(frozen=True)
@@ -53,7 +76,7 @@ class Pair:
                 require(call.request["api"] in symbols, "bound C function")
             require(call.command and call.expect.fields["events"], "a monitored application command")
             require(self.rule not in call.rules, "one attachment per target")
-            call = replace(call, rules=(*call.rules, self.rule))
+            call = version_guard(table, binding, replace(call, rules=(*call.rules, self.rule)))
             yield replace(plan, steps=(*plan.steps[:index], call, *plan.steps[index+1:]))
 
 

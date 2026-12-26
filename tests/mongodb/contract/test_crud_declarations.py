@@ -48,8 +48,8 @@ class CrudTypes(unittest.TestCase):
                                       sources.rows("crud_programs"))
         self.assertEqual((data["declarations"], data["programs"], data["modalLines"]), (56, 109, 102))
         self.assertEqual(data["members"], {"method": 20, "field": 236, "constant": 5})
-        self.assertEqual(data["options"], {surface.DEPRECATED: 6, surface.PUBLIC: 177, surface.NEWER: 27,
-                                           surface.REJECT: 1})
+        self.assertEqual(data["options"], {surface.DEPRECATED: 6, surface.PUBLIC: 177, surface.NEWER: 26,
+                                           surface.EXCLUDED: 1, surface.REJECT: 1})
         self.assertEqual(sum(r["model"] for r in data["bindings"]), 12)
         self.assertEqual(sum(bool(r["examples"]) for r in data["bindings"]), 20)
         self.assertEqual(sum(r["examples"] for r in data["bindings"]), 180)

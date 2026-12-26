@@ -14198,6 +14198,19 @@ bulk, bulk API and published program selections passed their
 153, 485, 747 and 345 steps. All five selections replayed. Both
 manifests agreed and all 3,828 offline checks passed. No Mako run.
 
+**Verify complete histories for both sides of a CRUD argument**
+(`05d9ee0f6aaf254e`, 22,207 histories, 5,307 rules, 2,772 documents).
+Separate 26 future positions from the explicit count exclusion.
+Require the later and excluded fields absent on the 368 monitored
+application commands. The [argument audit](../../../tests/mongodb/contract/crud_report.py)
+reconstructs the pair and raw control schedules, verifies the
+frozen selection and links the two positions per argument.
+All 183 eligible option pairs and the separate rejection pair
+passed, with 1,612 primary steps and three independent differences.
+Collection bulk and published CRUD also passed all 485 and 345
+steps. All three reports replayed, both manifests agreed and all
+3,832 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

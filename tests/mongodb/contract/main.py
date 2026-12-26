@@ -86,6 +86,9 @@ def command_line():
                        help="check another complete private suite with the same adapter build")
     model.add_argument("--case", help="one driver-model case")
     audit = actions.add_parser("reference-report", help="verify complete MongoDB and private driver reports")
+    crud = actions.add_parser("crud-report", help="verify a complete CRUD argument report and print paired Markdown")
+    crud.add_argument("--report", required=True, help="saved crud-arguments report")
+    crud.add_argument("--revision", required=True, help="full source commit for history links")
     timing = actions.add_parser("timings", help="account for overlapping intervals in saved local reports")
     timing.add_argument("--since", help="ISO start with time zone (default 24 hours before the end)")
     timing.add_argument("--until", help="ISO end with time zone (default now)")
@@ -412,6 +415,9 @@ def main():
     args = command_line().parse_args()
     if args.action == "sources":
         sources.inventory(args.offline, args.write_inventory)
+    elif args.action == "crud-report":
+        import crud_report
+        print(crud_report.render(args.report, args.revision))
     elif args.action == "timings":
         import run_times
         print(json.dumps(run_times.report(sources.CACHE / "reports", args.since, args.until, args.saved_by),
