@@ -13977,6 +13977,14 @@ matched. The two controls retained ten binary option differences
 and three independent prediction differences across 448 steps.
 All three reports replayed. No Mako run.
 
+**Authenticated currentOp and an idle peer**
+(`dbc0509ccd7fba94`, 21,560 histories, 5,216 rules, 2,759 documents).
+Both manifests agreed and 3,752 tests passed. The
+[currentOp access checks](interface.md#access-to-active-and-idle-operations)
+passed 26 steps. The two security controls passed 519 primary steps,
+with six independent session differences retained. All three reports
+replayed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

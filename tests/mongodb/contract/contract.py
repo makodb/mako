@@ -207,6 +207,7 @@ from mongo80 import applied_defaults, default_admission, default_propagation
 from mongo80.stable import histories as stable_histories
 from mongo80 import capped_option_pairs, catalog_option_pairs, diagnostic_option_pairs
 from mongo80 import diagnostic_values
+from mongo80 import operation_access
 from mongo80 import identity_option_pairs, index_option_pairs, map_option_pairs, option_pairs
 from mongo80 import declared_find_documents
 from mongo80 import declared_boolean_writes, declared_routing_booleans
@@ -3574,6 +3575,8 @@ def _suites():
     clients.extend(user_clients)
     secure_clients = list(secure.clients())
     clients.extend(secure_clients)
+    operation_clients = [operation_access.run()]
+    clients.extend(operation_clients)
     database_helpers = list(database_api.histories())
     clients.extend(database_helpers)
     cert_clients = [certificates.permissions()]
@@ -4330,6 +4333,7 @@ def _suites():
             "secure": encrypted + secure_clients,
             database_api.SUITE: database_helpers,
             "session-access": access_setup + owner_clients,
+            operation_access.SUITE: access_setup + operation_clients,
             "write-block": blocks + block_clients,
             "locks": barriers + barrier_clients,
             backup_barriers.SUITE: backup_wire + backup_clients,

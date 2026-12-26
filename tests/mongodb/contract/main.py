@@ -181,7 +181,7 @@ def command_line():
                                           "distinct-values", "projection-indexes", "element-projection",
                                           *contract.AGGREGATE_FAMILIES, "windows", "operator-constraints", "find-constraints",
                                           "pipeline-constraints", "date-constraints",
-                                          "roles", "users", "secure", "locks", "backup-barriers",
+                                          "roles", "users", "secure", "operation-access", "locks", "backup-barriers",
                                           "interrupt", "cache", "query-settings", "concern", "write-concern-options",
                                           "concern-helpers",
                                           "named-concerns", "routed-concerns",

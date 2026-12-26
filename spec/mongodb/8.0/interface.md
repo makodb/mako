@@ -18044,6 +18044,28 @@ requires positive depth in this domain and decrements it once. Each
 reply reports the post-transition count. The C simple command path
 checks both nested acquisitions and both releases.
 
+### Access to active and idle operations
+
+The [currentOp access program](mongo80/operation_access.py) uses a
+private primary and two C clients. After creating the first user,
+require error 13 even with `$ownOps: true` on an unauthenticated
+connection. For an authenticated user without privileges require
+the same error when `$ownOps` is omitted or false. With true or
+the manual's integer one require the active caller and check each
+row's effective user and authentication database. Repeat the checks
+while a second authenticated connection is idle.
+
+On that second connection verify the monitor has the cluster
+`inprog` action. Request `active: false` with `$ownOps: false`.
+Switch `$all` off, on and off. Require an empty result when off
+and an idle row belonging to the first user when on. The
+[published release test](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/sharding/query/aggregation_currentop.js#L359-L386)
+uses this filter. The existing raw command cases still check the
+manual's conflicting filter precedence. Restrict the monitor back
+to its own active operations and check its identity too.
+
+### Backup lock timeout profiles
+
 The [timeout cases](mongo80/backup_barriers.py) retain both spellings
 from the [8.0 reference](https://www.mongodb.com/docs/v8.0/reference/command/fsync/).
 The field table uses `fsyncLockAcquisitionTimeoutMillis`. The syntax
