@@ -13939,6 +13939,17 @@ passed 193 steps on raw commands and C calls. Three controls
 passed 926 steps with all 168 independent covered index
 differences retained. All four reports replayed. No Mako run.
 
+**Timing of DNS rejection for conflicting seed list settings**
+(`de2f1c19a693bf82`, 21,534 histories, 5,204 rules, 2,759 documents).
+Both manifests agreed and 11 focused tests passed. The
+[constructor comparisons](interface.md#initial-dns-discovery)
+matched both TXT-only controls. All four explicit URI conflicts
+differed on lookup order and matched the separate release prediction.
+All 65 discovery programs passed. Four TLS option and one ObjectId
+difference also matched separate programs. The comparison index
+now verifies these local pairs. All four private reports replayed.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

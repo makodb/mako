@@ -7133,8 +7133,14 @@ lists ports 27017 and 27018. The zone lists only port 27017.
 The two histories explicitly use different answers for the same
 service, yielding 65 discovery programs. Rejection and validation
 order are distinct claims. In the four [positive host limit conflicts](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/initial-dns-seedlist-discovery/initial-dns-seedlist-discovery.md#uri-validation),
-the C release rejects the two URI-only conflicts before looking
-up either record. The model requires both queries first.
+the public rule requires both queries first. For the two TXT-only
+conflicts, repeat the constructor with the same host and DNS replies
+and add just the conflicting URI option. The [C constructor](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-client.c#L950-L964)
+parses the URI before creating the client. Its [SRV option checks](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-uri.c#L3825-L3842)
+therefore predict immediate rejection without either lookup when
+the conflict is explicit in the URI. For each of those four inputs
+a separate program checks that prediction. Both predictions require
+client construction to fail.
 
 The [dedicated C executable](../../../tests/mongodb/contract/dns_observer.c)
 supplies the resolver symbol used at client construction and

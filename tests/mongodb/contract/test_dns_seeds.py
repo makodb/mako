@@ -55,9 +55,26 @@ class DnsTests(unittest.TestCase):
     def test_query_order_has_a_separate_obligation(self):
         plans = model.order(self.rows, self.zone)
         self.assertEqual(plans, contract.local_cases()[model.ORDER])
-        self.assertEqual(len(plans), 4)
+        self.assertEqual(len(plans), 10)
+        public = {p.name: p.steps[0] for p in plans if not p.name.endswith("_261")}
+        self.assertEqual(len(public), 6)
         failure = {"events": [], "success": False, "lookups": []}
         for p in plans:
+            if p.name.endswith("_261"):
+                alternative = p.steps[0]
+                primary = public[p.name.removesuffix("_261")]
+                self.assertEqual(primary.request, alternative.request)
+                self.assertEqual(alternative.rules, ("client.uri_dns_parse_261",))
+                check(alternative.expect, failure, {})
+                with self.assertRaises(Violation):
+                    check(alternative.expect, {**failure, "lookups": primary.expect.fields["lookups"]}, {})
+                continue
+            if p.name.endswith("_both"):
+                other = public[p.name.removesuffix("_both") + "_order"].request
+                request = p.steps[0].request
+                key = request["uri"].rsplit("&", 1)[-1]
+                self.assertIn(key, other["text"][0].split("&"))
+                self.assertEqual(request, {**other, "uri": other["uri"] + "&" + key})
             check(p.steps[0].expect, {**failure, "lookups": p.steps[0].expect.fields["lookups"]}, {})
             with self.assertRaises(Violation):
                 check(p.steps[0].expect, failure, {})

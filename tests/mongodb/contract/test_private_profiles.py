@@ -17,7 +17,8 @@ def programs():
             if case.name.endswith("_261") or case.name + "_261" in names:
                 entries[case.name] = (suite, case, *case.compile())
     for suite, group in contract.local_cases().items():
-        if suite in ("uri-parser", "uri-release", "uri-controls", "socket-calls"):
+        if suite in ("uri-parser", "uri-release", "uri-controls", "socket-calls", "uri-settings", "dns-order",
+                     "bson-time"):
             for plan in group:
                 entries[plan.name] = (suite, None, plan, ())
     return entries
@@ -45,6 +46,23 @@ class PrivateProfilesTest(unittest.TestCase):
             profiles.peer_relation(public, (suite, case, plan, public[3]))
         with self.assertRaisesRegex(ValueError, "before the additional"):
             profiles.peer_relation(public, (suite, case, plan, ({"ok": 0}, *script[1:])))
+
+    def test_local_program_pairs_bind_inputs_and_one_differing_result(self):
+        counts = {"dns-order": 4, "uri-settings": 4, "bson-time": 1}
+        for key, count in counts.items():
+            pairs = [p for p in profiles.comparisons(self.entries, {})["pairs"] if p["suite"] == key]
+            self.assertEqual(len(pairs), count)
+            for pair in pairs:
+                before = self.entries[pair["history"]]
+                suite, case, plan, script = self.entries[pair["release"]]
+                step = plan.steps[0]
+                mutated = replace(step, request={**step.request, "x": True})
+                changed = replace(plan, steps=(mutated, *plan.steps[1:]))
+                with self.assertRaisesRegex(ValueError, "different local call input"):
+                    profiles.local_relation(before, (suite, case, changed, script))
+                if key != "uri-settings":
+                    with self.assertRaisesRegex(ValueError, "one different"):
+                        profiles.local_relation(before, before)
 
     def test_socket_and_exclusions(self):
         d = profiles.comparisons(self.entries, {})

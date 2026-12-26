@@ -91,7 +91,24 @@ def order(rows, records):
         uri = row["test"]["uri"]
         dns = answers(records, uri)
         require(row["test"]["error"] and dns["records"], "conflicting positive srvMaxHosts")
-        step = call("client_new", "dns_order", inputs={"uri": uri, **dns},
-                    success=False, lookups=[dns["service"], dns["host"]])
-        result.append(ClientHistory(plan_name(row) + "_order", (step,), profile=PROFILE))
+        key, value = {"replica-set": ("replicaSet", "repl0"), "load-balanced": ("loadBalanced", "true")}[row["group"]]
+        conflict = key + "=" + value
+        setting = uri.partition("?")[2].split("&")
+        explicit = conflict in setting
+        require("srvMaxHosts=1" in setting and explicit != row["name"].endswith("-txt")
+                and explicit != any(conflict in s.split("&") for s in dns["text"]), "source of conflicting option")
+
+        def compare(name, connection):
+            inputs = {"uri": connection, **dns}
+            public = call("client_new", "dns_order", inputs=inputs,
+                          success=False, lookups=[dns["service"], dns["host"]])
+            result.append(ClientHistory(name, (public,), profile=PROFILE))
+            if conflict in connection.partition("?")[2].split("&"):
+                release = call("client_new", "dns_parse_261", inputs=inputs, success=False, lookups=[])
+                result.append(ClientHistory(name + "_261", (release,), profile=PROFILE))
+
+        compare(plan_name(row) + "_order", uri)
+        if not explicit:
+            # Hold the published TXT and SRV replies fixed. Add only the conflicting URI setting.
+            compare(plan_name(row) + "_both", uri + "&" + conflict)
     return result

@@ -105,6 +105,32 @@ def parser_relation(original, release):
     return "same URI constructor input"
 
 
+def local_relation(original, release):
+    """Require a single disputed result on the same local C invocation."""
+    from mongo80.terms import same_pattern as same
+
+    suite, case, first, script = original
+    other, peer, second, replies = release
+    require(suite == other and case is None and peer is None and not script and not replies
+            and same(replace(first, name=second.name, steps=second.steps), second), "local program settings")
+    if suite == "uri-settings":
+        require(len(first.steps) == 1 and len(second.steps) == 3
+                and [s.request["api"] for s in second.steps] == [
+                    "mongoc_uri_new_with_error", "mongoc_uri_get_tls", "mongoc_uri_destroy"]
+                and first.steps[0].expect.fields["success"] is False
+                and second.steps[0].expect.fields["success"] is True, "unexpected duplicate option control")
+    else:
+        require(len(first.steps) == len(second.steps), "different local call count")
+    disputed = 0
+    for a, b in zip(first.steps, second.steps):
+        require(same(replace(a, expect=b.expect, rules=b.rules), b), "different local call input")
+        disputed += not same(a.expect, b.expect)
+    require(disputed == 1, "expected one different local prediction")
+    if suite == "uri-settings":
+        return "same URI constructor input with release getter"
+    return "same local inputs and calls"
+
+
 def deadline_relation(primary, release):
     from mongo80.terms import same_pattern
 
@@ -161,6 +187,11 @@ def comparisons(entries, failed):
                 continue
             require(name not in skipped, "excluded parser has a public verdict")
             relation = parser_relation(entries[base], release)
+        elif (suite == "uri-settings" and name.startswith("uri_constraints_repeat_")
+              or suite in ("bson-time", "dns-order") and name.endswith("_261")):
+            base = name.removesuffix("_261").replace("uri_constraints_repeat_", "uri_constraints_", 1)
+            require(base in entries, "missing public local program")
+            relation = local_relation(entries[base], release)
         elif suite == "library" and name.endswith("_261"):
             from driver_tail import description_difference
             base = name.removesuffix("_261")
