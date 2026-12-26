@@ -418,6 +418,20 @@ still have no passing evidence at that checkpoint.
 
 ### Community draft review
 
+The [monitor exception review](validation/monitors-exceptions.md)
+separates the first difference in each suite and history from later
+comparisons. Of 636 first differences, 493 have a matching second
+prediction. The remaining 143 need a closer look. The review links
+each to its source and gives a proposed check. A single question can
+affect many histories or rules. Every failing position still counts.
+
+| Work | Topics | First differences without a matching second prediction |
+|---|---:|---:|
+| Numerical, type and plan boundaries | 12 | 53 |
+| Command outcomes and state changes | 7 | 13 |
+| Deadlines and convergence | 13 | 35 |
+| Driver calls and observer events | 16 | 42 |
+
 At `31e83853d2` the [driver review](driver-review.md) gives each
 of the 1,038 groups a disposition. Of these, 369 have cases for the
 stated slice, 414 have partial coverage, 38 have disputed predictions

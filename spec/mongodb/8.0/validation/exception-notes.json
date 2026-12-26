@@ -1,0 +1,437 @@
+{
+  "Preferred bucket boundaries": {
+    "kind": "Boundary",
+    "rules": [
+      "bucket.root_series",
+      "bucket.series",
+      "client.bucket_root_series",
+      "client.bucket_series"
+    ],
+    "decision": "Use the cited nominal series for the primary endpoints. Keep the rounded root computation independent.",
+    "check": "Split each failing multi-key case by selected endpoint. Compare the predecessor and successor separately at the same scale."
+  },
+  "Isolated R40 intervals": {
+    "kind": "Boundary",
+    "rules": [
+      "bucket.r40_formula",
+      "bucket.r40_nominal",
+      "client.bucket_r40_formula",
+      "client.bucket_r40_nominal"
+    ],
+    "decision": "All three dated R40 tables include 3.35. A rounded fortieth root has a separate verdict. Neither calculation can import a returned edge.",
+    "check": "At the 3.15 to 3.55 transition check the lower and upper neighbors separately with exact integer keys. Keep the preceding and following intervals as controls."
+  },
+  "Consecutive preferred bucket intervals": {
+    "kind": "Boundary",
+    "rules": [
+      "bucket.chain",
+      "client.bucket_chain"
+    ],
+    "decision": "The shared cut must separate adjacent interior keys even when the two candidate tables disagree on the numeric cut.",
+    "check": "Localize the first violated adjacency. Test that pair alone and in the full decade, with the same sorted input."
+  },
+  "Preferred intervals at two decimal scales": {
+    "kind": "Boundary",
+    "rules": [
+      "bucket.coefficient",
+      "bucket.decade",
+      "client.bucket_coefficient",
+      "client.bucket_decade"
+    ],
+    "decision": "Membership, tolerance of decimal endpoints and exact binary64 coefficient products are distinct requirements.",
+    "check": "Report the first incorrect edge and its error in units of the last place at each scale. Check the ordered identifiers independently."
+  },
+  "Fractional sample size": {
+    "kind": "Boundary",
+    "rules": [
+      "sample.fraction"
+    ],
+    "decision": "The manual calls size an integer. The public zero and negative cases supply no conversion for a positive fraction.",
+    "check": "Pair the raw request with a monitored C request. Compare 1, 1.0, 1.5 and 2 on identical populations. Use cardinality and membership without comparing random selections."
+  },
+  "Percentiles at nonpositive maxima": {
+    "kind": "Boundary",
+    "rules": [
+      "client.quantile_maximum",
+      "quantile.maximum"
+    ],
+    "decision": "The release percentile tests require actual extrema even for approximate interior quantiles. Keep the endpoint positions exact.",
+    "check": "Separate all-negative, zero and positive singletons, then add one smaller value to each. Test repeated endpoints on both transport paths."
+  },
+  "Existing first row in a densified partition": {
+    "kind": "Boundary",
+    "rules": [
+      "client.occupied",
+      "gaps.occupied"
+    ],
+    "decision": "An existing row at the first occupied step must survive exactly once when the partition is backfilled from the global minimum.",
+    "check": "Compare explicit and full bounds on the same two partitions. Check synthetic and stored rows separately for both dates and integers."
+  },
+  "Removable sum type": {
+    "kind": "Boundary",
+    "rules": [
+      "client.promoted_size",
+      "client.removable_size",
+      "window.promoted_size",
+      "window.removable_size"
+    ],
+    "decision": "The removable sum tests specify exact BSON widths. The public promotion rule supplies a distinct prediction.",
+    "check": "Separate width transitions on admission, eviction and signed overflow. Check each frame on both engine profiles."
+  },
+  "Single-value deviation on the classic engine": {
+    "kind": "Boundary",
+    "rules": [
+      "window.classic_zero"
+    ],
+    "decision": "The classic population deviation example requires a double zero for one numeric input. Empty and nonnumeric inputs remain separate.",
+    "check": "Check numeric equality, BSON width and null independently in otherwise identical single-row and empty windows."
+  },
+  "Repeated time zone": {
+    "kind": "Boundary",
+    "rules": [
+      "client.input_zone_controls",
+      "client.input_zone_equivalent",
+      "date.input_zone_controls",
+      "date.input_zone_equivalent"
+    ],
+    "decision": "Keep rejection with the parse fallback separate from accepting a redundant UTC name. Neither reading authorizes discarding a nonzero offset.",
+    "check": "Isolate one suffix and zone per history. Check the standalone Z and explicit timezone controls before testing their combination."
+  },
+  "Sampling plan": {
+    "kind": "Boundary",
+    "rules": [
+      "client.sample_plan",
+      "sample.scan_plan"
+    ],
+    "decision": "The manual uses strictly below five percent for the random cursor. The release examples on either side leave equality untested.",
+    "check": "Check 49, 50 and 51 of 1,000 with one unchanged namespace. Verify the selected stage and its source independently of output size."
+  },
+  "Reconfiguration with binary force": {
+    "kind": "State",
+    "rules": [
+      "client.admin_option",
+      "option.admin_type"
+    ],
+    "decision": "The documented Boolean force field has a type check and a separate configuration postcondition. A stale control can follow an accepted bad request.",
+    "check": "Read the installed version after the binary request and before a control. Run the valid control from a fresh replica configuration as well."
+  },
+  "Stepdown with binary force": {
+    "kind": "State",
+    "rules": [
+      "client.step_option",
+      "option.operation_type"
+    ],
+    "decision": "The stepdown Boolean and the resulting primary state are distinct obligations. A later loss of primary can affect the valid control.",
+    "check": "Isolate binary and Boolean attempts on fresh single-member sets. Observe command status and member state separately before recovery."
+  },
+  "Rotation comment in the log": {
+    "kind": "State",
+    "rules": [
+      "log.comment"
+    ],
+    "decision": "The rotation comment must be present in the specified log output. A slow-command record only establishes diagnostic visibility.",
+    "check": "Compare rename and reopen with the same selectors, bytes and diagnostic settings. Track the destination file and assess the rotation record separately."
+  },
+  "Query statistics privileges": {
+    "kind": "State",
+    "rules": [
+      "client.stats_admitted"
+    ],
+    "decision": "The plain query statistics grant should admit the untransformed request. The disputed transformed-only grant is a separate experiment.",
+    "check": "Check grants, authenticated identity, command status and empty cursor independently. Keep the row-suppressing filter in place."
+  },
+  "Selection of the primary as a sync source": {
+    "kind": "Window",
+    "rules": [
+      "voter.sync_status"
+    ],
+    "decision": "The requested primary must appear as the secondary’s source in both status locations within the declared interval.",
+    "check": "Report the last address and member ID as categories before and after the replicated write. Separate a missing source from selection of a different peer."
+  },
+  "Hashed key selection": {
+    "kind": "State",
+    "rules": [
+      "chunk.clear_hashed"
+    ],
+    "decision": "The explicit hashed-key restriction on find remains in force even on a chunk without a jumbo marker.",
+    "check": "Compare find and bounds on the same hashed range. Check command status independently of whether the marker was already absent."
+  },
+  "Prepared transaction and backup deadline": {
+    "kind": "Window",
+    "rules": [
+      "backup.wait"
+    ],
+    "decision": "The field-table spelling must cause an error before the conflicting prepared write is released. A client timeout supplies no server verdict.",
+    "check": "Compare the request deadline with lock acquisition after an independent release. Preserve response ordering and distinguish a missed upper bound from an early error."
+  },
+  "Prepared transaction and syntax deadline": {
+    "kind": "Window",
+    "rules": [
+      "backup.syntax_wait"
+    ],
+    "decision": "The shorter syntax spelling has its own deadline experiment. The field table is the source for the unit.",
+    "check": "Contrast syntax and table spellings under the same conflict, with a no-conflict control and a separately timed observer."
+  },
+  "Prepared transaction and default acquisition interval": {
+    "kind": "Window",
+    "rules": [
+      "backup.default_wait"
+    ],
+    "decision": "For omission and the two explicit default spellings, keep the 90-second claim separate from short-deadline behavior.",
+    "check": "Bound the wait on both sides. Record whether the error preceded release and verify cleanup, including any lock acquired after release."
+  },
+  "Draining a shard with the balancer paused": {
+    "kind": "State",
+    "rules": [
+      "owners.wait_balancer"
+    ],
+    "decision": "With balancing disabled the removal request should remain ongoing even with no remaining ownership. Check status and actual membership independently.",
+    "check": "Keep a zero-responsibility shard and a shard with one remaining responsibility as separate controls. Verify the balancer state at each removal poll."
+  },
+  "Lookup participant counters": {
+    "kind": "State",
+    "rules": [
+      "enlist.counters"
+    ],
+    "decision": "Check the lookup participant count and commit category against the router’s own baseline. Later metrics can change without changing the result rows.",
+    "check": "Separate lookup targeting, participant enlistment and commit counters. Poll only the initiating router during a quiescent interval."
+  },
+  "Local sampling plans": {
+    "kind": "Boundary",
+    "rules": [
+      "client.sample_local_plan",
+      "sample.local_plan"
+    ],
+    "decision": "For the split sample, test the strict five percent threshold on each shard. The final merger cannot establish local plan selection.",
+    "check": "Vary the requested sample just below, at and above ten per 200-row shard. Identify the failing local source before checking the merge plan."
+  },
+  "Session cleanup deadline and abort suppression": {
+    "kind": "Window",
+    "rules": [
+      "client.timeout_end_session",
+      "client.timeout_end_suppress"
+    ],
+    "decision": "The timeout example requires a surfaced timeout. The session cleanup text independently requires suppressing abort errors.",
+    "check": "Separate abort start, server delay entry, elapsed budget and the public return status on replica and router profiles. Check whether either predicate fails before timing."
+  },
+  "Abort deadline after callback timeout": {
+    "kind": "Window",
+    "rules": [
+      "client.timeout_callback_abort"
+    ],
+    "decision": "A timed-out transaction callback can still attempt abort with a fresh budget. Both event pairs and both delay entries matter.",
+    "check": "Compare the failed write and abort attempts individually. Use a single delayed abort control to distinguish suppressed errors from skipped work."
+  },
+  "Change stream deadlines": {
+    "kind": "Window",
+    "rules": [
+      "client.timeout_stream_await",
+      "client.timeout_stream_block"
+    ],
+    "decision": "A blocking stream read spends a total deadline. The maxAwaitTimeMS constructor constraint is separately testable without waiting.",
+    "check": "Group by open-time rejection versus iteration. On a valid open count getMore starts and time the blocking call on both topologies."
+  },
+  "Cursor operation spans": {
+    "kind": "Observer",
+    "rules": [
+      "client.trace_cursor",
+      "client.trace_siblings"
+    ],
+    "decision": "The transaction parent and the live cursor identifier have distinct lifetimes. A final zero reply cannot replace a sent identifier.",
+    "check": "Use the Java span tree to check parent links separately from the requested cursor and the final reply."
+  },
+  "Transaction session defaults and callback budgets": {
+    "kind": "Window",
+    "rules": [
+      "client.session_budget_callback_client",
+      "client.session_budget_callback_operation",
+      "client.session_budget_callback_session"
+    ],
+    "decision": "A transaction callback shares the selected client, session or operation budget across its constituent calls.",
+    "check": "Compare remaining time at the first operation, after the pause and at commit. Keep visibility and durability checks independent of the clock."
+  },
+  "Generic cursor command read preference": {
+    "kind": "Observer",
+    "rules": [
+      "client.command_cursor_nearest_string"
+    ],
+    "decision": "The string form of nearest is conditional on support for that spelling. The object form remains the transport control.",
+    "check": "Distinguish local argument rejection from a changed outgoing preference. On a dispatched command check cursor continuation against the selected server."
+  },
+  "Deadline without a selectable server": {
+    "kind": "Window",
+    "rules": [
+      "client.timeout_no_server"
+    ],
+    "decision": "Retain the published 15 ms server-selection limit and the requirement for no ping event.",
+    "check": "Measure client construction and ping separately. Distinguish selection timeout type from elapsed time on an unresolvable private seed."
+  },
+  "Driver helper cloud precedence": {
+    "kind": "Observer",
+    "rules": [
+      "client.helper_environment_priority"
+    ],
+    "decision": "When both cloud environments are present the handshake rule selects Vercel. The polling and application sockets each need a verdict.",
+    "check": "Check provider, region and memory field presence on each private handshake, with single-provider controls. Use only synthetic environment inputs."
+  },
+  "GridFS lifetime across idle time": {
+    "kind": "Window",
+    "rules": [
+      "client.timeout_grid_lifetime"
+    ],
+    "decision": "The GridFS deadline covers caller idle time after stream creation. Check upload termination and download reads individually.",
+    "check": "Separate a local timeout from a late file command, then check partial-file cleanup using a fresh operation."
+  },
+  "Human OIDC options in connection strings": {
+    "kind": "Observer",
+    "rules": [
+      "client.oidc_human_uri",
+      "client.oidc_srv_uri"
+    ],
+    "decision": "Human OIDC host restrictions supplied by URI must cause a configuration error before the callback. Error attribution is separate.",
+    "check": "Check constructor result, option name and callback count independently on the direct and deferred SRV forms. Keep external resolution disabled."
+  },
+  "Tracing and query text settings": {
+    "kind": "Observer",
+    "rules": [
+      "client.trace_on",
+      "client.trace_payload"
+    ],
+    "decision": "Tracing activation and query text export have separate switches. The control client has an installed application tracer.",
+    "check": "Compare environment-only, explicit client and disabled settings in new Java processes. Check span presence before checking payload visibility."
+  },
+  "Trace exception types": {
+    "kind": "Observer",
+    "rules": [
+      "client.trace_network",
+      "client.trace_server"
+    ],
+    "decision": "Server codes on command spans differ from exception classes at the operation boundary. Network failures have no server code.",
+    "check": "Compare each span with its own recorded exception category and the application error. Distinguish absent attributes from a wrong type."
+  },
+  "Find trace configuration and span fields": {
+    "kind": "Observer",
+    "rules": [
+      "client.span_document",
+      "client.span_endpoint",
+      "client.span_kind",
+      "client.span_omissions"
+    ],
+    "decision": "The find contract covers the port type, span kind and filtered query text. Treat the observation bridge as a distinct boundary.",
+    "check": "Check the exported endpoint type, presence of parseable text, omitted fields and equality of allowed fields separately. Retain no query payload."
+  },
+  "Trace error placement and redaction": {
+    "kind": "Observer",
+    "rules": [
+      "client.span_network_app",
+      "client.span_network_command",
+      "client.span_retry_first",
+      "client.span_server_app",
+      "client.span_server_code"
+    ],
+    "decision": "A retry can succeed while its first command span still carries a failure. Operation and command error attribution stay separate.",
+    "check": "Match each failed attempt to its event. Check status, server code and application exception category independently, with a no-retry control."
+  },
+  "Traced cursor iteration": {
+    "kind": "Observer",
+    "rules": [
+      "client.span_cursor_command_ids",
+      "client.span_cursor_driven",
+      "client.span_cursor_error",
+      "client.span_cursor_finish",
+      "client.span_cursor_gather",
+      "client.span_cursor_operation_ids",
+      "client.span_cursor_sent_type",
+      "client.span_cursor_types"
+    ],
+    "decision": "Caller-driven iteration and gathering all records in a single call have separate span ownership requirements.",
+    "check": "Partition by iteration mode. Check completion after each batch, linkage, sent versus returned IDs and error placement independently of cleanup."
+  },
+  "Operation timeout inheritance": {
+    "kind": "Observer",
+    "rules": [
+      "client.budget_negative_collection",
+      "client.budget_negative_database",
+      "client.budget_negative_operation"
+    ],
+    "decision": "A negative timeout must fail locally at each applicable Node option scope before a find starts.",
+    "check": "Distinguish rejection at option binding from dispatch and from an immediate timeout. Test zero and positive values at the same scope."
+  },
+  "Pool establishment and shutdown": {
+    "kind": "Observer",
+    "rules": [
+      "client.pool_lifetime_socket_idle",
+      "client.pool_lifetime_socket_one"
+    ],
+    "decision": "The pool closure ordering applies to idle connections and separately to checked-out connections when returned.",
+    "check": "Compare per-connection event order and close reason with zero and one held connection. Check the five-held control independently."
+  },
+  "Socket deadlines and partial replies": {
+    "kind": "Window",
+    "rules": [
+      "client.socket_clock_encoder",
+      "client.socket_clock_written"
+    ],
+    "decision": "The deadline applies between encoding, writing and reading. A written request can leave a connection unsafe for reuse.",
+    "check": "Check write and read counts, checkout status and connection reuse independently for each inserted delay. Preserve the follow-up request."
+  },
+  "Structured connection logs": {
+    "kind": "Observer",
+    "rules": [
+      "client.pool_log_zero",
+      "client.pool_log_zero_idle",
+      "client.pool_log_zero_minimum",
+      "client.pool_log_zero_wait"
+    ],
+    "decision": "An explicit zero is a supplied pool setting. The structured creation log and pool events have separate obligations.",
+    "check": "Contrast explicit zero with omission for each setting. Distinguish logging omission from constructor rejection or a changed runtime limit."
+  },
+  "DBRef database field present with null": {
+    "kind": "Observer",
+    "rules": [
+      "client.dbref_null_db"
+    ],
+    "decision": "A present null database is distinct from an absent database in the DBRef decoding rule.",
+    "check": "Compare null, absent and string values with ordinary BSON decoding. Check whether both the resulting type and field presence survive."
+  },
+  "Authentication error on checkout": {
+    "kind": "Observer",
+    "rules": [
+      "client.fault_auth_checkout"
+    ],
+    "decision": "The authentication checkout case requires ordered pool-clear and close events in addition to an error.",
+    "check": "Locate the earliest missing or reordered event. Preserve the checkout identity and separate connection-close reason from checkout failure."
+  },
+  "Background authentication deadlines": {
+    "kind": "Window",
+    "rules": [
+      "client.fault_timeout_background"
+    ],
+    "decision": "A background connection has no waiting operation whose deadline can determine its authentication outcome.",
+    "check": "Check the delayed continuation count, readiness and closure before any foreground checkout. Compare with an undelayed control."
+  },
+  "Connection handshake timing": {
+    "kind": "Window",
+    "rules": [
+      "client.fault_timeout_handshake_selection"
+    ],
+    "decision": "The authentication delay falls between the operation and selection limits. Which limit expires can change the public result.",
+    "check": "Check the two orders independently. Record handshake completion and operation start separately from wall-clock time."
+  },
+  "Cursor checkout behind the load balancer": {
+    "kind": "Observer",
+    "rules": [
+      "client.fault_lb_cursor"
+    ],
+    "decision": "A load-balanced cursor must retain its checkout until exhaustion, explicit close or a terminal error as applicable.",
+    "check": "Use the published operation location to distinguish an unexpected cursor result from checkout accounting. Check final pool state separately."
+  },
+  "Load-balanced service generation": {
+    "kind": "Observer",
+    "rules": [
+      "client.fault_lb_generation"
+    ],
+    "decision": "A stale service generation and a handshake error have different implications for pool clearing.",
+    "check": "Separate the two services and outstanding cursors. Check event order and service identity before assigning a generation mismatch."
+  }
+}

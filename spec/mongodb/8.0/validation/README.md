@@ -6,6 +6,8 @@ See [Monitors and credential lifetimes](#monitors-and-credential-lifetimes)
 at `b1e42006ed` for the latest complete set of selections.
 The [checkpoint](monitors-checkpoint.md) summarizes 5,771 rules.
 The [rule index](monitors-rules.md) links 583 with incomplete evidence.
+The [exception review](monitors-exceptions.md) locates 143 first
+differences with no matching second prediction in 48 topics.
 The [first run](monitors-initial.md) preserves 60 blocked steps.
 The [driver review](monitors-driver.md) distinguishes source
 coverage from evidence for the linked rules.
