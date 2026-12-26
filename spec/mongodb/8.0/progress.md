@@ -14233,6 +14233,18 @@ selections passed 53, 485, 34, 612 and 680 steps. All five reports
 replayed. Both manifests agreed and all 3,835 offline checks passed.
 No Mako run.
 
+**Explicit cursor setters and the signed option conversion**
+(`67f3141752d65005`, 22,221 histories, 5,312 rules, 2,772 documents).
+[Ten setter sequences](mongo80/setter_mapping.py) distinguish
+explicit zeroes, omission, a negative limit and independent batch
+sizes. Require exact rows at each step. A zero initial batch binds
+the live id across two commands in one call. The published signed
+conversion agreed at three first advances and differed at seven.
+The read and cursor selections share those ten histories. They
+passed 1,381 and 929 primary steps with 23 of 91 and three of ten
+separate predictions matched. Both reports replayed, both manifests
+agreed and all 3,838 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

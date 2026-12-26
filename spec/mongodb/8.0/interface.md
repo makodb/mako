@@ -13776,6 +13776,26 @@ Express the
 optional findOne shape separately with an explicit single batch and
 limit one, without a batch size.
 
+For a newly created cursor distinguish omitted fields from setter
+calls with zero. The [signed input conversion](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/find_getmore_killcursors_commands/find_getmore_killcursors_commands.md#L153-L177)
+selects a single batch when either signed argument is negative.
+Use absolute values. When a single batch and a nonzero limit are
+requested, the size becomes the absolute limit. Omit zero values
+and a false singleBatch. This pure conversion accepts a negative
+batch size. The [C batch setter](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/doc/mongoc_cursor_set_batch_size.rst#L11-L23)
+takes an unsigned argument, so no negative batch is submitted there.
+
+The [setter calls](mongo80/setter_mapping.py) use a separate
+[release prediction](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-cursor.c#L1264-L1337).
+Keep explicit zeroes, and convert a negative limit without replacing
+the independent size. On a nonnegative or absent limit with zero size,
+the [first batch](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/find.txt#L130-L156)
+is empty. Check the find and getMore within the first advance,
+binding the id and checking both namespaces, batches and the final
+zero id. On each of the ten inputs compare the first advance with
+the signed conversion separately. Reach the end and inspect every
+row through the C cursor under the release prediction.
+
 The selected server has a separate opaque identifier. Bind it from
 the client's server description on a single endpoint. The
 [setter](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-cursor.c#L1341-L1367)

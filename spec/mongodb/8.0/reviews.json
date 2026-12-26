@@ -581,6 +581,13 @@
         "client.limit_batches"
       ]
     },
+    "client.setter_mapping": {
+      "kind": "driver",
+      "reason": "The older transformation derives both fields from signed inputs and omits explicit zeroes. The release setters store the two fields independently. These are predictions for a signed limit and an unsigned batch setter before the first next call. A negative batch is outside that public C interface.",
+      "related": [
+        "client.setter_find"
+      ]
+    },
     "client.cursor_adjusted": {
       "kind": "driver",
       "reason": "CRUD requires increasing an equal batch size. The C collection helper forwards options and its cursor loop schedules a final getMore if needed. Check the different event and cleanup requirements on the same helper result, including empty input.",

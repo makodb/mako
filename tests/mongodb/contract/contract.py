@@ -261,7 +261,7 @@ from mongo80 import socks_prose
 from mongo80 import timeout_auth
 from mongo80 import handshake_mechanisms
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
-from mongo80 import limit_cases
+from mongo80 import limit_cases, setter_mapping
 from mongo80 import bulk as bulk_model, bulk_client, bulk_failures, bulk_handles, collection_bulk
 from mongo80 import bulk_counts, bulk_duplicates, bulk_faults, bulk_oversize, bulk_pages, bulk_sizes
 from mongo80 import bulk_namespace, bulk_payload, bulk_silent
@@ -1759,6 +1759,9 @@ def validate(plans, rules, layer="wire"):
                                      for s in plan.steps):
             if plan not in stable_client.ordinary(cursor_client.affinity()):
                 raise ValueError(f"invalid cursor ownership in {plan.name}")
+        if layer == "client" and (plan.name.startswith(setter_mapping.PREFIX) or any(
+                setter_mapping.COMMAND in s.rules for s in plan.steps)) and not setter_mapping.registered(plan):
+            raise ValueError(f"invalid cursor setter mapping in {plan.name}")
         if layer == "client" and any(s.request["api"] == "mongoc_cursor_new_from_command_reply_with_opts"
                                      for s in plan.steps):
             if plan != cursor_client.replies():
@@ -3870,7 +3873,7 @@ def _suites():
     tail_clients = list(stable_client.ordinary(tail_client.histories()))
     clients.extend(tail_clients)
     cursor_reply = cursor_client.replies()
-    cursor_calls = [*stable_client.ordinary(cursor_client.histories()),
+    cursor_calls = [*stable_client.ordinary(cursor_client.histories()), *setter_mapping.histories(),
                     *stable_client.ordinary(cursor_client.affinity()), cursor_reply]
     find_clients = [*stable_client.ordinary(find_cases.clients()), *stable_client.ordinary(limit_cases.clients()),
                     *cursor_calls]

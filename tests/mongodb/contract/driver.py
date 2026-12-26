@@ -894,6 +894,12 @@ def connection_string(port, plan, trust):
                 or not insert_details.registered(plan)):
             raise ValueError("unregistered insert validation observation")
         controls.remove("observeServerReplies")
+    if any("client.setter_find" in s.rules for s in plan.steps):
+        from mongo80 import setter_mapping
+        if (type(port) is not int or not 0 < port < 65536 or trust is not None
+                or not setter_mapping.registered(plan)):
+            raise ValueError("unregistered cursor setter observation")
+        controls.remove("observeServerReplies")
     if any("client.bulk_pages" in s.rules for s in plan.steps):
         from mongo80 import bulk_pages
         if (type(port) is not int or not 0 < port < 65536 or trust is not None
