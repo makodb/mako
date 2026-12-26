@@ -871,6 +871,9 @@ def execute(target, plans, deployment, report, adapter):
                 elif plan.suite == contract.scram_prose.SUITE:
                     import scram_target
                     actual = scram_target.observe(deployment, plan, tools.driver)
+                elif plan.suite == contract.background_auth.SUITE:
+                    import background_auth_target
+                    actual = background_auth_target.observe(deployment, plan, tools.driver)
                 elif plan.suite == contract.secondary_seeds.SUITE:
                     import secondary_target
                     actual = secondary_target.observe(port, plan, tools.driver)
@@ -1517,7 +1520,8 @@ def deployment_groups(plans):
                 yield profile, [plan]
             continue
         if profile == replica.AUTH_SINGLE:
-            allowed = {p.name: p for p in (*contract.monitoring_programs(), *contract.scram_prose.histories())}
+            allowed = {p.name: p for p in (*contract.monitoring_programs(), *contract.scram_prose.histories(),
+                                           *contract.background_auth.histories())}
             if any(p.name not in allowed or not same_pattern(p, allowed[p.name]) for p in group):
                 raise ValueError("invalid authenticated monitoring schedule or authentication fixture")
             for p in group:
@@ -1992,7 +1996,7 @@ def evaluate(args, checked=None, *, return_path=False):
             identity = "helperDriver" if args.suite == driver_helpers.SUITE else "poolObserver"
             report[identity] = pool_target.prepare(args.offline)
         adapter = None
-        if any("api" in h.steps[0].request for h in plans):
+        if contract.native_required(plans):
             encryption = contract.encryption_required(plans)
             if encryption:
                 import vault_build

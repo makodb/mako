@@ -90,6 +90,7 @@ from mongo80 import stream_fallback
 from mongo80 import retry_selection
 from mongo80 import runner_bounds
 from mongo80 import monitor_progress
+from mongo80 import background_auth
 from mongo80 import commit_programs, transaction_catalog, transaction_faults, transaction_writes
 from mongo80 import legacy_hello
 from mongo80 import bson_time, client_compression, driver_runtime, library, socket_calls, tls_streams
@@ -1247,6 +1248,12 @@ def discovery_program(plan):
     if expected is None or canonical(term(plan)) != canonical(term(expected)):
         raise ValueError(f"invalid discovery callback schedule in {plan.name}")
     return True
+
+
+def native_required(plans):
+    """Pooled authentication programs wrap the C calls in an observer schedule."""
+    return any("api" in p.steps[0].request or getattr(p, "suite", None) == background_auth.SUITE
+               for p in plans)
 
 
 def encryption_required(plans):
@@ -4265,6 +4272,7 @@ def _suites():
             catalog_enumeration.SUITE: [p for p in helpers if p.suite == catalog_enumeration.SUITE],
             ocsp_prose.SUITE: [p for p in helpers if p.suite == ocsp_prose.SUITE],
             scram_prose.SUITE: [p for p in helpers if p.suite == scram_prose.SUITE],
+            background_auth.SUITE: [p for p in helpers if p.suite == background_auth.SUITE],
             secondary_seeds.SUITE: [p for p in helpers if p.suite == secondary_seeds.SUITE],
             server_choice.SUITE: [p for p in helpers if p.suite == server_choice.SUITE],
             lag_prose.SUITE: [p for p in helpers if p.suite == lag_prose.SUITE],

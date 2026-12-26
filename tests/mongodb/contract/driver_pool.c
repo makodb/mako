@@ -756,7 +756,8 @@ bool pool_control(pool_observer_t *state, const char *uri, mongoc_client_t **cli
     if (!strcmp(api, "mongoc_client_pool_new_with_error") || !strcmp(api, "mongoc_client_pool_new")) {
         if (state->pool || *client) exit(2);
         bson_error_t error = {0};
-        mongoc_uri_t *options = state->x509 ? account_uri(uri, req) : mongoc_uri_new_with_error(uri, &error);
+        const bool account = state->x509 || bson_has_field(req, "monitorAccount");
+        mongoc_uri_t *options = account ? account_uri(uri, req) : mongoc_uri_new_with_error(uri, &error);
         if (!options) exit(2);
         state->pool = !strcmp(api, "mongoc_client_pool_new") ? mongoc_client_pool_new(options)
             : mongoc_client_pool_new_with_error(options, &error);

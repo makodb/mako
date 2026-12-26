@@ -34,12 +34,15 @@ def opening(case, name, supplied):
     return dict(req, username=name, password=supplied)
 
 
-def sample(admin):
+def sample(admin, *, include_attempts=False):
     stats = admin.command({"serverStatus": 1})["security"]["authentication"]
     rows = stats["mechanisms"]
-    return {"discovery": int(stats["saslSupportedMechsReceived"]),
-            "speculative": {k: int(rows[k]["speculativeAuthenticate"]["received"]) for k in model.MECHANISMS},
-            "authenticated": {k: int(rows[k]["authenticate"]["successful"]) for k in model.MECHANISMS}}
+    result = {"discovery": int(stats["saslSupportedMechsReceived"]),
+              "speculative": {k: int(rows[k]["speculativeAuthenticate"]["received"]) for k in model.MECHANISMS},
+              "authenticated": {k: int(rows[k]["authenticate"]["successful"]) for k in model.MECHANISMS}}
+    if include_attempts:
+        result["attempts"] = {k: int(rows[k]["authenticate"]["received"]) for k in model.MECHANISMS}
+    return result
 
 
 def delta(before, after):

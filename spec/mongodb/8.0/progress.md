@@ -14623,6 +14623,16 @@ matched 58 of 58 steps. A separate heartbeat clock prediction still
 differed. Both reports replayed, two manifests agreed and 3,934
 offline checks passed. No Mako run.
 
+**Isolate authentication counters on monitoring and application sockets**
+(`76eb7ac365e8e0f3`, 23,269 histories, 5,474 rules, 2,776 documents).
+After two confirmed polling heartbeats on a new one-client pool,
+server counters had no negotiation, speculative login or SCRAM
+attempts. Each dbStats authenticated once. Both suites matched 32
+of 32 checks. The [driver review](driver-review.md) has 74 open
+entries. Both reports replayed, two manifests agreed and 3,937 offline
+checks passed after registering the helper and its native adapter.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

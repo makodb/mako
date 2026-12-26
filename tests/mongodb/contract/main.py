@@ -131,7 +131,7 @@ def command_line():
                                           "enumerate-collections",
                                           "enumerate-catalog",
                                           "ocsp",
-                                          "scram-negotiation",
+                                          "scram-negotiation", "monitor-auth",
                                           "secondary-seeds",
                                           "selection-samples",
                                           "max-staleness",

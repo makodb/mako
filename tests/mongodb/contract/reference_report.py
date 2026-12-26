@@ -439,7 +439,7 @@ def audit_one(key, plans, report, registry, hashes, sites=None, credits=None):
     if target == "mongodb":
         result = server_summary(plans, report, registry, sites, credits)
         require(report["offlineChecks"]["tests"] > 0, "missing offline checks")
-        if any("api" in p.steps[0].request for p in plans):
+        if contract.native_required(plans):
             runtime, = contract.local_cases()[contract.driver_runtime.SUITE]
             require(report.get("driverRuntime") == {"calls": len(runtime.steps), "history": runtime.name,
                     "historySHA256": hashes[runtime.name], "libmongoc": sources.C_DRIVER["version"]},

@@ -1375,8 +1375,8 @@ def _live_calls(binary, uri, plan, request, *, action=None, heartbeat_pool=False
             raise ValueError("expected a monitor progress program")
         args.append("--pool")
     elif heartbeat_pool:
-        from mongo80 import session_heartbeat
-        if not session_heartbeat.pooled(plan):
+        from mongo80 import background_auth, session_heartbeat
+        if not background_auth.pooled(plan) and not session_heartbeat.pooled(plan):
             raise ValueError("expected a pooled heartbeat clock program")
         args.append("--pool")
     channel, peer = socket.socketpair()
