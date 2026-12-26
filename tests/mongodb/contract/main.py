@@ -154,6 +154,7 @@ def command_line():
                                           "oidc-files",
                                           "oidc-providers",
                                           "aws-conversation",
+                                          "aws-refresh",
                                           "retry-deadlines",
                                           "generic-commands",
                                           "dbrefs",

@@ -1391,6 +1391,20 @@ int main(int argc, char **argv) {
             actor = &actors[bson_iter_int32(&it)];
         }
         bson_t result = BSON_INITIALIZER, events = BSON_INITIALIZER;
+        if (bson_has_field(req, "refreshFixture")) {
+            /* A dedicated loopback process, after both clients were constructed. */
+            const char *current = getenv("AWS_ACCESS_KEY_ID");
+            const char *mode = text(req, "refreshFixture");
+            if (pooled || actor != actors + 1 || !actor->client || !current ||
+                strcmp(current, "fixtureEnvironment") || !bson_has_field(req, "authCheck") ||
+                strcmp(text(req, "api"), "mongoc_collection_find_with_opts") ||
+                setenv("AWS_ACCESS_KEY_ID", "fixtureReplacement", 1)) return 2;
+            if (!strcmp(mode, "add")) {
+                if (setenv("AWS_SESSION_TOKEN", "contractTemporaryFixture", 1)) return 2;
+            } else if (!strcmp(mode, "remove")) {
+                if (unsetenv("AWS_SESSION_TOKEN")) return 2;
+            } else return 2;
+        }
         if (bson_has_field(req, "apiUriOptions")) {
             BSON_APPEND_INT32(&result, "unsupportedUriOptions", initial_uri_warnings);
         }

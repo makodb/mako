@@ -15064,6 +15064,15 @@ reached MongoDB. These observations use synthetic labels and make no
 claim about AWS service acceptance. The report replayed, both
 manifests agreed and 4,126 offline checks passed. No Mako run.
 
+**Check environment refresh after creating a second client**
+(`49a3fa3878962c87`, 23,710 histories, 5,894 rules, 2,811 documents).
+All three same-process C checks matched for adding a session token,
+removing it and authorizing after a rejection. All used local inputs
+and a private peer. Dynamic endpoint caches still have model evidence
+only. The other 19 cases reproduced the URI precedence difference
+with a matching independent C prediction. Both reports replayed,
+both manifests agreed and 4,131 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

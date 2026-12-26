@@ -19182,6 +19182,28 @@ and incorrect server nonce length or prefix before a continuation.
 The model covers ASCII hosts. It does not verify the signature,
 randomness quality, a real identity or cloud deployment eligibility.
 
+### Credential refresh and provider lifetime
+
+Resolve a custom provider when available. In the manual chain, use
+a valid cached endpoint result before checking changed environment
+variables. On a miss check the environment, then the paired web
+identity inputs, then container or instance metadata. Keep a source
+label and absolute expiry only for an endpoint result. Renew when
+the remaining lifetime is at most five minutes. Each miss can begin
+a request. A completion can replace the entire entry at once, and
+authentication failure clears it.
+
+The C test creates two clients in one process. Change the synthetic
+identifier and token presence after constructing the second client
+and before its read. Require a new authorization with the changed
+values. In one schedule the peer rejects the first authorization
+with code 18. Check that the read was withheld, then exercise the
+second client. These runs test changes to environment inputs. They
+provide no endpoint cache observations. In particular, the C code
+holds a lock during some endpoint fetches, while the published
+manual-cache rule permits concurrent misses. The expiry and race
+examples are conditional model checks.
+
 ## Domain and obligations still open
 
 The wire ceiling is fixed to 25. Default size advertisements have

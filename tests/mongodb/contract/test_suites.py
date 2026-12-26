@@ -173,6 +173,7 @@ class SuiteTests(unittest.TestCase):
                             "oidc-files": helpers,
                             "oidc-providers": helpers,
                             "aws-conversation": helpers,
+                            "aws-refresh": helpers,
                             "retry-deadlines": helpers,
                             "generic-commands": helpers,
                             "dbrefs": helpers,

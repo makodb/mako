@@ -23,6 +23,7 @@ from mongo80.terms import Binary, Violation, same_pattern
 
 KEY = "fixtureEnvironment"
 URI_KEY = "fixtureURI"
+UPDATED = "fixtureReplacement"
 DUMMY = "contractFixtureOnly"
 URI_DUMMY = "contractUriFixtureOnly"
 SESSION = "contractTemporaryFixture"
@@ -73,10 +74,10 @@ def summary(doc):
         raise Violation("wrong AWS continuation shape")
     # Inspect only the public scope fields. Do not retain the authorization value.
     scope = re.match(r"AWS4-HMAC-SHA256 Credential=([^/]+)/([0-9]{8})/([^/]+)/sts/aws4_request,", fields["a"])
-    if (not scope or scope[1] not in (KEY, URI_KEY) or scope[2] != fields["d"][:8]
+    if (not scope or scope[1] not in (KEY, URI_KEY, UPDATED) or scope[2] != fields["d"][:8]
             or not re.fullmatch(r"[a-z0-9-]{1,63}", scope[3])):
         raise Violation("wrong fixture identity, service or time")
-    return {"source": "uri" if scope[1] == URI_KEY else "environment",
+    return {"source": {URI_KEY: "uri", KEY: "environment", UPDATED: "updated"}[scope[1]],
             "region": scope[3], "temporary": "t" in fields, "final": True}
 
 
@@ -88,7 +89,14 @@ class Handler(socketserver.BaseRequestHandler):
     def handle(self):
         self.request.settimeout(5)
         server = self.server
-        state, case = server.state, server.case
+        case = server.case
+        if getattr(server, "rotation", False):
+            if len(server.samples) >= 2:
+                raise Violation("extra authorization attempt")
+            state = initial()
+            server.samples.append(state)
+        else:
+            state = server.state
         for i in range(5):
             raw = loss.frame(self.request)
             if not raw:
@@ -114,6 +122,8 @@ class Handler(socketserver.BaseRequestHandler):
             elif name == "saslContinue":
                 state.update(summary(doc))
                 response = oidc.SASL
+                if case == "denied" and len(server.samples) == 1:
+                    response = {"ok": 0, "code": 18, "errmsg": "authentication failed"}
             elif name == "find" and state["final"] and doc.get("find") == "docs" and doc.get("filter") == {}:
                 with wire.connect(server.port) as conn:
                     response = oidc_target.command(conn, {"find": "docs", "filter": {}, "$db": "aws_test"})
@@ -123,6 +133,8 @@ class Handler(socketserver.BaseRequestHandler):
                 raise Violation("unexpected AWS conversation stage")
             state["wire"].append(name)
             self.request.sendall(wire.answer(raw, i + 1, response, greeting=legacy))
+            if name == "find" or response.get("code") == 18:
+                return
         raise Violation("AWS conversation exceeded fixture length")
 
 
@@ -131,12 +143,16 @@ class Peer(socketserver.TCPServer):
         self.failed = True
 
 
+def initial():
+    return {"wire": [], "first": False, "final": False, "source": "none", "region": None,
+            "temporary": False, "hidden": True}
+
+
 def observe(port, plan, adapter):
     if type(port) is not int or not 0 < port <= 65535 or not any(same_pattern(plan, p) for p in model.histories()):
         raise ValueError("registered AWS test required")
     case = plan.steps[0].request["example"]
-    state = {"wire": [], "first": False, "final": False, "source": "none", "region": None,
-             "temporary": False, "hidden": True}
+    state = initial()
     with Peer(("127.0.0.1", 0), Handler) as local:
         local.case, local.port, local.state, local.failed = case, port, state, False
         prefix = URI_KEY + ":" + URI_DUMMY + "@" if case == "uri" else ""
@@ -163,11 +179,11 @@ def observe(port, plan, adapter):
             "authError": result.get("error", {}).get("clientAuthenticate", False)}
 
 
-def validate(step, sample, compared):
+def validate(step, sample, compared, *, refreshed=False):
     flags = {"success", "authError", "hidden", "first", "final", "temporary"}
     if (type(sample) is not dict or set(sample) != {*flags, "events", "wire", "source", "region"}
             or any(type(sample[k]) is not bool for k in flags)
-            or sample["source"] not in ("environment", "uri", "none")
+            or sample["source"] not in (("updated", "none") if refreshed else ("environment", "uri", "none"))
             or sample["region"] not in (None, "us-east-1", "us-west-2", "eu-west-1", "test")
             or type(sample["wire"]) is not list or type(sample["events"]) is not list
             or any(k not in ("hello", "saslStart", "saslContinue", "find") for k in sample["wire"])
