@@ -3276,6 +3276,7 @@
 {"source": "libmongoc/src/libmongoc/src/mongoc/mongoc-log.h", "lines": 133}
 {"source": "libmongoc/src/libmongoc/src/mongoc/mongoc-oidc-cache.c", "lines": 338}
 {"source": "libmongoc/src/libmongoc/src/mongoc/mongoc-oidc-callback.h", "lines": 86}
+{"source": "libmongoc/src/libmongoc/src/mongoc/mongoc-oidc-env.c", "lines": 271}
 {"source": "libmongoc/src/libmongoc/src/mongoc/mongoc-openssl.c", "lines": 1101}
 {"source": "libmongoc/src/libmongoc/src/mongoc/mongoc-optional.c", "lines": 53}
 {"source": "libmongoc/src/libmongoc/src/mongoc/mongoc-optional.h", "lines": 50}

@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `e13f8b5f1c83fcd9`. Regenerate with `coverage --matrix`.
+Snapshot `5de041b528c6c699`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -791,7 +791,7 @@ The [failpoint suite](README.md#test-commands) defines 19 separate histories. Th
 
 ## Driver specification sources
 
-The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 32 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 1,662 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
+The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 32 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 1,633 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
 
 Explicit prose test sections appear below. The count is the number of distinct rules citing any line of that section.
 
@@ -881,7 +881,7 @@ Of 42 headings, 18 have an example that cites the plan directly, 22 point to a f
 
 ### Driver requirement review
 
-The [line review](driver-review.md) accounts for 2,870 of 3,857 candidate lines in 78 of 92 documents containing these terms. The total includes 246 lines in code blocks. A line can contain more than one requirement or just part of one. Review status is separate from execution and pass rates.
+The [line review](driver-review.md) accounts for 3,128 of 3,857 candidate lines in 82 of 92 documents containing these terms. The total includes 246 lines in code blocks. A line can contain more than one requirement or just part of one. Review status is separate from execution and pass rates.
 
 ### CRUD driver signatures
 
@@ -1051,11 +1051,11 @@ Local C programs select 133 additional libmongoc entry points and 43 libbson fun
 | uri-parser | 313 | 1057 | 21 |
 | uri-prose | 14 | 32 | 7 |
 | uri-release | 60 | 153 | 9 |
-| uri-settings | 285 | 1332 | 47 |
+| uri-settings | 348 | 1530 | 47 |
 | uri-typed | 25 | 49 | 4 |
 
 
-The separate `driver-model` check has 224 cases covering 72 rules against a synthetic peer. They are excluded from deployment, command and call totals.
+The separate `driver-model` check has 232 cases covering 73 rules against a synthetic peer. They are excluded from deployment, command and call totals.
 
 | Driver suite | C entry point | Cases |
 |---|---|---|
@@ -1070,7 +1070,7 @@ The separate `driver-model` check has 224 cases covering 72 rules against a synt
 | grid-removal | `mongoc_client_get_gridfs, mongoc_gridfs_remove_by_filename, mongoc_gridfs_destroy` | 4 |
 | grid-status | `mongoc_client_get_gridfs, mongoc_gridfs_find_one_by_filename, mongoc_stream_gridfs_new, mongoc_stream_flush, mongoc_stream_close, mongoc_stream_destroy, mongoc_gridfs_file_get_id, mongoc_gridfs_file_destroy, mongoc_gridfs_destroy` | 4 |
 | grid-write | `mongoc_gridfs_bucket_new, mongoc_gridfs_bucket_download_to_stream, mongoc_gridfs_bucket_destroy` | 7 |
-| handshake-mechanisms | `mongoc_client_append_metadata, mongoc_client_set_appname, mongoc_database_command_simple, mongoc_apm_callbacks_new, mongoc_apm_set_command_started_cb, mongoc_apm_set_command_succeeded_cb, mongoc_apm_set_command_failed_cb, mongoc_client_set_apm_callbacks, mongoc_apm_callbacks_destroy` | 6 |
+| handshake-mechanisms | `mongoc_client_append_metadata, mongoc_client_set_appname, mongoc_database_command_simple, mongoc_apm_callbacks_new, mongoc_apm_set_command_started_cb, mongoc_apm_set_command_succeeded_cb, mongoc_apm_set_command_failed_cb, mongoc_client_set_apm_callbacks, mongoc_apm_callbacks_destroy` | 14 |
 | heartbeat-outage | `mongoc_client_pool_new_with_error, mongoc_client_pool_set_error_api, mongoc_client_pool_set_apm_callbacks, mongoc_client_pool_set_structured_log_opts, mongoc_client_pool_pop, mongoc_client_pool_push, mongoc_client_pool_destroy, mongoc_structured_log_get_level_name, mongoc_structured_log_get_component_name, mongoc_structured_log_entry_get_message_string, mongoc_structured_log_entry_message_as_bson, mongoc_structured_log_entry_get_level, mongoc_structured_log_entry_get_component, mongoc_apm_server_heartbeat_failed_get_awaited` | 3 |
 | idle-connection | `mongoc_collection_find_with_opts, mongoc_apm_callbacks_new, mongoc_apm_set_server_changed_cb, mongoc_client_set_apm_callbacks, mongoc_apm_callbacks_destroy, mongoc_client_destroy` | 12 |
 | implicit-reads | `mongoc_collection_find_with_opts` | 5 |

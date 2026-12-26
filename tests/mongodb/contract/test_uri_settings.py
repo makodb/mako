@@ -59,7 +59,7 @@ class UriSettingsTests(unittest.TestCase):
             return value
 
         self.assertEqual(len(self.plans), len(self.by_name))
-        self.assertEqual(len(self.plans), 285)
+        self.assertEqual(len(self.plans), 348)
         self.assertEqual(sum(p.name.startswith("uri_constraints_") for p in self.plans), 138)
         for plan in self.plans:
             self.assertEqual(len(list(driver.inputs(plan))), len(plan.steps))

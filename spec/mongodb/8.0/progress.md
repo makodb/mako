@@ -14484,6 +14484,17 @@ independent interpretations of snapshot waits and unauthenticated
 defaults differed. Both reports replayed, two manifests agreed and
 3,904 offline checks passed. No Mako run.
 
+**Separate URI parsing and authentication at handshake**
+(`5de041b528c6c699`, 23,106 histories, 5,427 rules, 2,776 documents).
+The [driver review](driver-review.md) covers 3,128 of 3,857 flagged
+lines. The C driver accepted all 63 new predictions for parsing local
+URIs and matched 112 of 112 mechanism handshake calls. A database path
+or an explicit source alone did not initiate authentication. Five of
+1,530 URI checks and three of 116 metadata checks still differ,
+including two interrupted peer conversations. All 163 MongoDB protocol
+steps passed. All reports replayed, two manifests agreed and 3,906
+offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

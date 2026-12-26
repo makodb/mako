@@ -53,6 +53,8 @@ def greeting(msg, *, metadata=False, balance=False, oidc=False, environment=Fals
             raise Violation("missing client metadata")
         # The caller checks this transient projection on a private peer or relay.
         extra["clientBytes"] = len(encode(client))
+        if metadata:
+            extra["authFields"] = [k for k in ("saslSupportedMechs", "speculativeAuthenticate") if k in doc]
         if updates:
             # Keep the remaining metadata in memory only for an exact
             # BSON comparison within the same isolated process.

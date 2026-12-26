@@ -93,6 +93,7 @@ from mongo80 import message_inputs, message_sections
 from mongo80 import compression_ping
 from mongo80 import uri_parser, uri_settings, wire_compression
 from mongo80 import uri_constraints, uri_literals
+from mongo80 import uri_mechanisms
 from mongo80 import uri_controls, uri_disclosure, uri_prose, uri_release
 from mongo80 import uri_typed
 from mongo80 import dns_srv, dns_txt, public_suffix
@@ -2641,7 +2642,8 @@ def local_cases():
             uri_release.SUITE: uri_release.histories(sources.rows("uri_cases")),
             uri_controls.SUITE: uri_controls.histories(sources.rows("uri_cases")),
             uri_settings.SUITE: [*uri_settings.histories(sources.rows("uri_option_types")),
-                                 *uri_constraints.histories(), *uri_literals.histories()],
+                                 *uri_constraints.histories(), *uri_literals.histories(),
+                                 *uri_mechanisms.histories()],
             uri_prose.SUITE: uri_prose.histories(),
             uri_disclosure.SUITE: uri_disclosure.registered(sources.rows("uri_disclosure")),
             uri_typed.SUITE: uri_typed.histories(sources.rows("uri_typed")),

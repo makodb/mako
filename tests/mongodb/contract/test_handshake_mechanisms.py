@@ -7,7 +7,7 @@ from mongo80.terms import Violation, check
 
 class HandshakeMechanismTests(unittest.TestCase):
     def test_only_the_greeting_advertises_mechanisms(self):
-        for case in model.CASES:
+        for case in model.RESPONSES:
             plan, replies = case.compile()
             body, = [step for step in plan.steps if step.command]
             self.assertEqual(body.request["command"], {"ping": 1})
@@ -21,7 +21,7 @@ class HandshakeMechanismTests(unittest.TestCase):
                     check(body.expect, bad, {})
 
     def test_handshake_response_is_frozen(self):
-        limits = [contract_export.term(case.hello()) for case in model.CASES]
+        limits = [contract_export.term(case.hello()) for case in model.RESPONSES]
         self.assertEqual(len(limits), 6)
         for i, doc in enumerate(limits):
             self.assertNotIn(doc, limits[:i])

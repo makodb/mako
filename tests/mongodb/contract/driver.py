@@ -24,6 +24,7 @@ from mongo80 import stream_members, stream_routed, stream_router_faults
 from mongo80 import key_vault, maintenance, oidc, queryable, stream_expired, stream_initial
 import client_frames
 from mongo80 import handshake_env
+from mongo80 import handshake_mechanisms
 from mongo80 import log_output
 import loss
 import monitor_relay
@@ -1003,6 +1004,11 @@ def connection_string(port, plan, trust):
     timeout = plan.selection_timeout_ms if pooled else plan.selection_ms if election else 5000
     socket_ms = (plan.socket_ms if type(plan) is monitor_recovery.Recovery and plan.socket_ms else wait * 1000)
     uri = f"mongodb://{seeds}/?directConnection={direct}&retryWrites={retry}&retryReads={reads}"
+    if plan.name.startswith(handshake_mechanisms.PREFIX):
+        database, source = handshake_mechanisms.settings(plan)
+        uri = uri.replace("/?", "/" + database + "?", 1)
+        if source is not None:
+            uri += "&authSource=" + quote(source, safe="")
     if plan.name.startswith(transaction_selection.PREFIX) or any(
             {"sampleRouters", "observeTxnHost"}.intersection(s.request) for s in plan.steps):
         if not transaction_selection.registered(plan):
