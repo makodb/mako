@@ -92,8 +92,14 @@ def item(data, op, index, counts, rules, scope, reject):
             rules.add("bulk.pipeline")
         elif not any(k.startswith("$") for k in op["updateMods"]):
             rules.add("bulk.replace")
-        reply = writes.update(data, {"update": "c", "updates": [change], **scope}, set(), reject).fields
+        changes = set()
+        reply = writes.update(data, {"update": "c", "updates": [change], **scope}, changes, reject).fields
         if "writeErrors" in reply:
+            if "update.unbound_filter" in changes:
+                rules.add("bulk.unbound_filter")
+                counts["nErrors"] += 1
+                return Contains({"ok": Number(0), "idx": index, "n": 0, "nModified": 0,
+                                 "code": 2, "errmsg": Kind.NONEMPTY}, ("upserted",))
             if op.get("upsertSupplied") and reply["writeErrors"][0].fields["code"].value == 9:
                 rules.add("bulk.supplied_error")
                 counts["nErrors"] += 1

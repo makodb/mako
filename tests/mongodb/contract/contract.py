@@ -72,7 +72,7 @@ from mongo80 import boundaries, client_batches, client_exhaust
 from mongo80 import descriptions, client_settings, client_owners, client_modify, client_txn_opts
 from mongo80 import callback_client, client_commit, estimated, stored_keys, update_programs
 from mongo80 import api_peer, api_programs, api_uri, crud_programs, preferred_output, silent_hints, write_responses
-from mongo80 import crud_pairs, crud_surface, crud_writes
+from mongo80 import crud_bulk, crud_pairs, crud_surface, crud_writes
 from mongo80 import apm, client_metadata, monitored_concern, monitored_reads, monitored_writes, private_events
 from mongo80 import command_logs, discovery_callbacks, discovery_logs, monitored_batches, private_logs, selection_logs
 from mongo80 import log_limits
@@ -1786,6 +1786,7 @@ def validate(plans, rules, layer="wire"):
                                        s.request["api"].startswith(collection_bulk.PREFIX) for s in plan.steps):
             if batches is None:
                 batches = {p.name: p for p in (*collection_bulk.histories(), *published_collection_bulks(),
+                                                *crud_pairs.collection_batches(crud_surface.index(sources.rows("crud_bindings"))),
                                                 *message_sections.histories(),
                                                 *generated_ids.histories(),
                                                 *monitored_batch_cases(), *command_log_cases(), *selection_cases(),
@@ -3023,8 +3024,8 @@ def _suites():
     bit_filters = list(bit_cases.queries())
     find_wire.extend(bit_filters)
     crud_wire = list(crud_cases.histories())
-    sort_controls = list(crud_writes.wire_sort())
-    crud_wire.extend(sort_controls)
+    argument_wire = [*crud_writes.wire_sort(), *crud_bulk.wire()]
+    crud_wire.extend(argument_wire)
     dated = list(date_cases.histories())
     crud_wire.extend(dated)
     collated = [*collation_cases.histories(), *collated_sets.histories(), *collated_projections.programs(False)]
@@ -4503,7 +4504,7 @@ def _suites():
             "silent-hints": hinted_silent,
             "preferred-outputs": preferred,
             "crud-programs": promoted,
-            crud_pairs.SUITE: sort_controls + crud_contrasts,
+            crud_pairs.SUITE: argument_wire + crud_contrasts,
             "api-programs": api_published,
             "api-ping": api_pings,
             api_uri.SUITE: api_connections,

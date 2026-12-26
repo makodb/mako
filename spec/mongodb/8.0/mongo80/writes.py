@@ -286,6 +286,13 @@ def update(data, request, rules, reject=None, default=None):
                 "collated assignment only")
         multi, upsert = op.get("multi", False), op.get("upsert", False)
         require(type(multi) is bool and type(upsert) is bool, "boolean update options")
+        if (len(operations) == 1 and not upsert and set(op) <= {"q", "u", "multi", "upsert"}
+                and filtered.unbound_assignment(op["u"])):
+            fields(op["q"], [], ["_id"])
+            require(op["q"] == {} and multi or type(op["q"].get("_id")) is int, "ordinary array assignment")
+            rules.add("update.unbound_filter")
+            errors.append(write_error(index, 2))
+            break
         local = scope
         supplied = op.get("upsertSupplied", False)
         require(type(supplied) is bool, "boolean supplied upsert flag")

@@ -17548,6 +17548,25 @@ instead produces an indexed item error with code 2 on an ordinary
 update. On findAndModify the same missing filter rejects the command.
 Verify no change after each rejection.
 
+Two [bulk routes](mongo80/crud_bulk.py) complete the single-option
+controls. In a collection bulk, bind the append call to its public
+C declaration. Require a queued operation, check the ordinary write
+on execution and verify the resulting rows after destruction. Omit
+ordered on the control constructor. In a client bulk, the
+[C adapter](../../../tests/mongodb/contract/driver_bulk.c) dispatches
+the tagged model while handling the execute request. Check the
+driver's command against the exact ops and nsInfo arrays, including
+the mapping of each supplied namespace to an integer index.
+
+Use a duplicate before another insert to distinguish default ordering
+from explicit false. For verbose client results check the insert,
+update and delete result maps keyed by their indices. On both routes,
+a missing named filter in an array update yields code 2 at index zero
+and leaves both documents intact. Exercise the ordinary update and
+bulkWrite commands independently with and without the filter.
+The two insert models have no per-model options. They occur as
+operands of the ordering controls.
+
 ## Published CRUD programs
 
 The [extractor](../../../tests/mongodb/contract/published_crud.py) checks

@@ -14,7 +14,7 @@ class CrudPairs(unittest.TestCase):
         cls.by_name = {p.name: p for p in cls.plans}
 
     def call(self, method, field, present=True, receiver="Collection"):
-        prefix = f"driver-arg_{receiver}_{method}_{field}_"
+        prefix = f"driver-arg_{receiver}_{method}_{field}_".replace(".", "_")
         plan = self.by_name[prefix + ("set" if present else "omit")]
         step, = [s for s in plan.steps if any(k.startswith("client.crud_") for k in s.rules)]
         return step
@@ -87,6 +87,55 @@ class CrudPairs(unittest.TestCase):
                     self.assertEqual(e["command"].fields["maxTimeMS"], 37)
             else:
                 self.assertFalse(hasattr(deadline, "review"))
+
+    def test_all_eligible_positions_and_the_invalid_sort_have_controls(self):
+        data = crud_pairs.summary(self.table, self.plans)
+        self.assertEqual(len(self.plans), 368)
+        self.assertEqual(sum(len(p.steps) for p in self.plans), 1576)
+        self.assertEqual(sum(bool(cols) for cols in data.values()), 30)
+        self.assertEqual({key for key, cols in data.items() if not cols},
+                         {"Collection.WriteModel.insertOne", "MongoClient.WriteModel.insertOne"})
+        for key in self.table:
+            self.assertCountEqual(data[key], [f["name"] for f in self.table[key]["options"]
+                                              if f["state"] != crud_surface.NEWER])
+        self.assertEqual(sum(len(cols) for cols in data.values()), 184)
+
+    def test_two_types_of_bulk_keep_documents_and_results_separate(self):
+        for receiver in ("Collection", "MongoClient"):
+            call = self.call("bulkWrite", "ordered", receiver=receiver)
+            event, = call.expect.fields["events"]
+            self.assertIs(event["command"].fields["ordered"], False)
+            default = self.call("bulkWrite", "ordered", False, receiver)
+            self.assertTrue(default.expect.fields["events"][0]["command"].fields["ordered"])
+            if receiver == "Collection":
+                self.assertEqual(event["name"], "insert")
+                self.assertEqual(call.expect.fields["reply"].fields["nInserted"], 1)
+                self.assertEqual(default.expect.fields["reply"].fields["nInserted"], 0)
+            else:
+                self.assertEqual(event["name"], "bulkWrite")
+                self.assertEqual(call.expect.fields["result"]["insertedCount"], 1)
+                self.assertIn("result", default.expect.absent)
+        verbose = self.call("bulkWrite", "verboseResults", receiver="MongoClient")
+        self.assertFalse(verbose.expect.fields["events"][0]["command"].fields["errorsOnly"])
+        for i, op in enumerate(("insert", "update", "delete")):
+            self.assertEqual(list(verbose.expect.fields["result"][op + "Results"]), [str(i)])
+
+    def test_missing_or_matched_filters_use_the_model_owning_the_command(self):
+        from mongo80 import crud_bulk
+        for method in ("updateOne", "updateMany"):
+            key = "WriteModel." + method
+            collection = self.call(key, "arrayFilters", False)
+            client = self.call(key, "arrayFilters", False, "MongoClient")
+            self.assertEqual(collection.request["api"], "mongoc_bulk_operation_execute")
+            self.assertEqual(collection.expect.fields["code"], 2)
+            self.assertEqual(client.request["api"], "mongoc_bulkwrite_execute")
+            self.assertEqual(client.expect.fields["exception"]["writeErrors"]["0"]["code"], 2)
+            self.assertEqual(self.call(key, "arrayFilters").expect.fields["reply"].fields["writeErrors"], [])
+            self.assertTrue(self.call(key, "arrayFilters", receiver="MongoClient").expect.fields["success"])
+        plans = list(crud_bulk.wire())
+        self.assertEqual(len(plans), 8)
+        self.assertEqual(sum("update.unbound_filter" in s.rules for p in plans for s in p.steps), 2)
+        self.assertEqual(sum("bulk.unbound_filter" in s.rules for p in plans for s in p.steps), 2)
 
     def test_collection_writes_read_back_state_even_after_failure(self):
         from mongo80 import crud_writes

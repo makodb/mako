@@ -14186,6 +14186,18 @@ and one error-array interpretation differed. All three selections
 replayed, both manifests agreed and all 3,825 offline checks passed.
 No Mako run.
 
+**Complete single-option schedule for the CRUD declarations**
+(`5cd9898975daa910`, 22,207 histories, 5,306 rules, 2,772 documents).
+[Two bulk APIs](mongo80/crud_bulk.py) add ten operation options
+and 34 per-model options. The combined selection now covers all
+183 current or deprecated positions and the separate multi-sort
+rejection. The 368 C histories and 12 raw controls passed all
+1,612 primary steps. Two await recommendations and the C error
+array description still differed. The CRUD option, collection
+bulk, bulk API and published program selections passed their
+153, 485, 747 and 345 steps. All five selections replayed. Both
+manifests agreed and all 3,828 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

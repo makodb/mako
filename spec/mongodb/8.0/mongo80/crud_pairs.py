@@ -37,7 +37,20 @@ class Pair:
             require(selected[0][0] == self.key and (self.field in selected[0][1]) == present, "option selection")
             plan, index = self.compiler(name, binding, args)
             call = plan.steps[index]
-            require(plan.name == "driver-" + name and call.request["api"] in symbols, "bound C function")
+            require(plan.name == "driver-" + name, "bound driver program")
+            if binding["receiver"] == "Collection.WriteModel":
+                require(index > 0 and plan.steps[index-1].request["api"] in symbols and
+                        call.request["api"] == "mongoc_bulk_operation_execute", "collection bulk builder")
+            elif binding["receiver"] == "MongoClient.WriteModel":
+                # invoke_bulk dispatches the tagged model in the same C request.
+                require(call.request["api"] == "mongoc_bulkwrite_execute" and
+                        symbols == {"mongoc_bulkwrite_append_" + binding["operation"].lower()}, "client bulk builder")
+                model, = call.request["models"]
+                fields = dict(model[binding["operation"]])
+                require(fields.pop("namespace") == "contract." + plan.steps[0].request["collection"]
+                        and fields == args, "model operands and namespace")
+            else:
+                require(call.request["api"] in symbols, "bound C function")
             require(call.command and call.expect.fields["events"], "a monitored application command")
             require(self.rule not in call.rules, "one attachment per target")
             call = replace(call, rules=(*call.rules, self.rule))
@@ -45,11 +58,18 @@ class Pair:
 
 
 def selections():
-    from . import crud_aggregate, crud_counts, crud_find, crud_writes
+    from . import crud_aggregate, crud_bulk, crud_counts, crud_find, crud_writes
     yield from crud_find.pairs()
     yield from crud_counts.pairs()
     yield from crud_aggregate.pairs()
     yield from crud_writes.pairs()
+    yield from crud_bulk.pairs()
+
+
+def collection_batches(table):
+    from . import crud_bulk
+    return stable_client.ordinary(plan for p in crud_bulk.pairs() if p.key.startswith("Collection.")
+                                  for plan in p.histories(table))
 
 
 def programs(table):

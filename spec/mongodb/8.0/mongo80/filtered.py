@@ -18,6 +18,19 @@ def active(update):
         for spec in update.values())
 
 
+def unbound_assignment(update):
+    """One integer assignment to a single named component, without arrayFilters."""
+    if (type(update) is not dict or set(update) != {"$set"} or type(update["$set"]) is not dict
+            or len(update["$set"]) != 1):
+        return False
+    (key, value), = update["$set"].items()
+    if type(value) is not int or type(key) is not str or key.count(".") != 1 or ".$[" not in key:
+        return False
+    names = set()
+    components(key, names, set())
+    return len(names) == 1 and all(n.isascii() and n.isalnum() and n[0].islower() for n in names)
+
+
 def roots(doc):
     require(type(doc) is dict and doc, "nonempty array predicate")
     for field, cond in doc.items():
