@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `4306058fe85b698b`. Regenerate with `coverage --matrix`.
+Snapshot `5e59b67b8dbc7a7b`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -113,7 +113,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Sampled-que
 | secure-router | 4 | 0 | 10 | 0 | 0 | 0 | 130 | 0 | 0 | 126 | 0 | 0 |
 | session-store | 16 | 1 | 122 | 0 | 0 | 0 | 36 | 0 | 0 | 16 | 0 | 0 |
 | shard-candidate | 10 | 0 | 160 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| standalone | 12722 | 29 | 38051 | 0 | 6 | 1 | 44897 | 0 | 7164 | 34150 | 1 | 114 |
+| standalone | 12758 | 29 | 38051 | 0 | 6 | 1 | 45185 | 0 | 7272 | 34222 | 1 | 114 |
 | tls-files | 6 | 0 | 39 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | two-routers | 79 | 0 | 90 | 0 | 0 | 0 | 1401 | 0 | 86 | 551 | 0 | 0 |
 | two-shard-routers | 9 | 0 | 105 | 0 | 0 | 0 | 228 | 0 | 0 | 102 | 0 | 0 |
@@ -197,6 +197,7 @@ Of 117 original questions, 117 have [recorded decisions](reviews.json) and 0 rem
 - `client.directed_type` has 24 independent public checks alongside `client.directed_value`. BSON distinguishes a Decimal128 result from a double in both database replies and drained collection cursors. Require the same requests and complete success on the type and value comparisons.
 - `client.distinct_independent` has 8 independent public checks alongside `client.distinct_indexed`. The release test records six index exceptions to the ordinary distinct result. Preserve its unindexed expectation on the very same reply to measure when index independence fails.
 - `client.exchange_precedence` has 4 independent public checks alongside `client.stable_exchange`. The release assertion allows two codes. Its explanation predicts BadValue first. Apply both checks separately to the command reply and public C error.
+- `client.faas_service_only` has 4 independent public checks alongside `client.faas_function`. Automatic monitoring uses the provider detector. The public handshake table lists two Google markers and the pinned C release checks only K_SERVICE. Compare both monitoring predictions on the same process with FUNCTION_NAME alone.
 - `client.find_strict_document` has 7 independent public checks alongside `client.find_documents`. Apply the document-only prediction independently to the C simple command. Check the null in the started event and the matching TypeMismatch codes in the reply and the driver error.
 - `client.generic_sequences` has 8 independent public checks alongside `client.generic_body`. OP_MSG requires document sequences for multi-entry bulk writes. RunCommand describes forwarding a caller's command without inspecting its fields. Test whether the batch rule extends to explicit write arrays submitted through the generic command API. Both readings preserve the caller's BSON.
 - `client.grid_entire_download` has 20 independent public checks alongside `client.grid_copy_blocks`. The public download helper promises the full contents on success. The pinned copy loop tests for a negative result only and moves to the next block on a positive short write. Check both contracts on the same destination and read the stored file again.
@@ -594,10 +595,10 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 | Command | Status | balanced-routers | certificate-users | columnstore-enabled | compress-disabled | compress-snappy | compress-snappy-zlib | compress-snappy-zstd | compress-zlib | compress-zstd | compress-zstd-zlib | compute | configured | depth-hundred | depth-minimum | historical-series | key-vault-replica | key-vault-write-concern | log-rename | log-reopen | no-scripting | oidc-local-peer | ping-both | ping-snappy | preset-router | private-shutdown | queryable-encryption | rank-fusion | replica | replicated-record-ids | router | sampled-queries | sampling | search-peer | secure | secure-replica | secure-router | session-store | shard-candidate | standalone | tls-files | two-routers | two-shard-routers | two-shards | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 35 | 0 | 30 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 245 | 0 | 0 | 0 | 0 | 0 | 231 | 81 | 332 | 21/21 |
-| `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 51 | 0 | 175 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 378 | 0 | 0 | 0 | 21 | 6 | 455 | 173 | 580 | 10/10 |
+| `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 51 | 0 | 175 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 378 | 0 | 0 | 0 | 21 | 6 | 455 | 173 | 616 | 10/10 |
 | `find` | partial | 10 | 54 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 4 | 5 | 8 | 0 | 0 | 0 | 11 | 1 | 0 | 37 | 1696 | 5 | 1618 | 17 | 2 | 11 | 0 | 0 | 0 | 6 | 0 | 11851 | 0 | 14 | 13 | 5680 | 332 | 20243 | 1260 | 15027 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 48 | 0 | 262 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 807 | 0 | 0 | 0 | 19 | 5 | 920 | 221 | 987 | 15/15 |
-| `insert` | partial | 10 | 8 | 0 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0 | 3 | 1 | 0 | 37 | 1344 | 2 | 739 | 10 | 2 | 16 | 0 | 0 | 0 | 1 | 0 | 6302 | 0 | 8 | 24 | 616 | 160 | 9012 | 369 | 8718 | 6/6 |
+| `insert` | partial | 10 | 8 | 0 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0 | 3 | 1 | 0 | 37 | 1344 | 2 | 739 | 10 | 2 | 16 | 0 | 0 | 0 | 1 | 0 | 6302 | 0 | 8 | 24 | 616 | 160 | 9012 | 369 | 8754 | 6/6 |
 | `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 85 | 0 | 181 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 2035 | 0 | 4 | 0 | 506 | 6 | 2633 | 184 | 2441 | 16/16 |
 
 ### Replication Commands
@@ -791,7 +792,7 @@ The [failpoint suite](README.md#test-commands) defines 19 separate histories. Th
 
 ## Driver specification sources
 
-The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 32 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 1,629 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
+The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 32 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 1,624 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
 
 Explicit prose test sections appear below. The count is the number of distinct rules citing any line of that section.
 
@@ -881,7 +882,7 @@ Of 42 headings, 18 have an example that cites the plan directly, 22 point to a f
 
 ### Driver requirement review
 
-The [line review](driver-review.md) accounts for 3,355 of 3,857 candidate lines in 86 of 92 documents containing these terms. The total includes 246 lines in code blocks. A line can contain more than one requirement or just part of one. Review status is separate from execution and pass rates.
+The [line review](driver-review.md) accounts for 3,410 of 3,857 candidate lines in 90 of 92 documents containing these terms. The total includes 246 lines in code blocks. A line can contain more than one requirement or just part of one. Review status is separate from execution and pass rates.
 
 ### CRUD driver signatures
 

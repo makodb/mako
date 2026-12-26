@@ -21,7 +21,7 @@ class HeartbeatModes(unittest.TestCase):
                 model.history(i)
         for plan in plans:
             options = parse_qs(urlparse(driver.connection_string(11001, plan, None)).query)
-            self.assertEqual(options["serverMonitoringMode"], [plan.mode])
+            self.assertEqual(options.get("serverMonitoringMode"), [plan.mode] if plan.mode else None)
             self.assertEqual(options.get("heartbeatFrequencyMS"), [str(plan.heartbeat_ms)] if plan.heartbeat_ms else None)
             with self.assertRaises(ValueError):
                 driver.connection_string(11001, replace(plan, heartbeat_ms=1234), None)

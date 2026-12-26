@@ -717,6 +717,15 @@
       ],
       "reason": "The manual describes inactive sessions holding transactional locks. The release test measures completion using the router abort counter, without asserting immediate removal from the session listing. Test that stronger interpretation independently after the count changes."
     },
+    "client.faas_service_only": {
+      "kind": "driver",
+      "related": [
+        "client.faas_function",
+        "client.handshake_function_name",
+        "client.handshake_gcp_release"
+      ],
+      "reason": "Automatic monitoring uses the provider detector. The public handshake table lists two Google markers and the pinned C release checks only K_SERVICE. Compare both monitoring predictions on the same process with FUNCTION_NAME alone."
+    },
     "api.primary_execution": {
       "kind": "interpretation",
       "reason": "The manual, version list and declaration support strict refusal. A separate application of the ordinary move postcondition tests what happened if the command executed. It grants no admission to version one.",

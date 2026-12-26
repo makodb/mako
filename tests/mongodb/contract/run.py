@@ -304,6 +304,7 @@ def failed_call(target, plan, index, step, actual, report, error):
     from mongo80 import session_reuse
     terminal = terminal_review(plan, index)
     if (type(plan) not in (ClientHistory, server_faults.Native) and not session_reuse.independent(plan, index)
+            and not contract.heartbeat_modes.independent(plan, index)
             and not (terminal and contract.registered_environment(plan))
             or not (terminal or independent_tail(plan, index))):
         raise error
@@ -339,6 +340,8 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
     """
     if type(index) is not int or not 0 < index < len(plan.steps):
         return False
+    if type(plan) is contract.heartbeat_modes.Monitor:
+        return not sync_timeout and not chaining and contract.heartbeat_modes.independent(plan, index)
     if type(plan) is server_faults.Native:
         # The complete native batch was decoded before checking this step. The
         # disable uses the original baseline. The readback needs no call output.

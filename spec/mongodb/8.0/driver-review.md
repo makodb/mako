@@ -1,18 +1,18 @@
 # Driver requirement review
 
-The [ledger](driver-review.json) classifies 3,355 of 3,857 candidate lines from the [pinned driver sources](README.md#driver-specification-sources). 502 still need line review. This count measures the review queue. Some sentences span several lines, some lines include multiple duties and requirements without uppercase terms are outside this index.
+The [ledger](driver-review.json) classifies 3,410 of 3,857 candidate lines from the [pinned driver sources](README.md#driver-specification-sources). 447 still need line review. This count measures the review queue. Some sentences span several lines, some lines include multiple duties and requirements without uppercase terms are outside this index.
 
 The [scanner](../../../tests/mongodb/contract/driver_scope.py) includes 246 lines in code blocks. It excludes headings and change logs. A complete document review here means every candidate has a disposition. It cannot establish conformance.
 
 | Status | Lines | Meaning |
 |---|---:|---|
 | case | 833 | The named rules exercise the stated slice. Check the audit for outcomes. |
-| partial | 1,304 | The note identifies a remaining behavior or limitation alongside applicable cases. |
+| partial | 1,309 | The note identifies a remaining behavior or limitation alongside applicable cases. |
 | dispute | 90 | The named rules include an independent prediction for a disputed interpretation. |
-| open | 331 | This behavior still needs an executable specification or applicable evidence. |
+| open | 341 | This behavior still needs an executable specification or applicable evidence. |
 | other version | 41 | Only a version or protocol outside the 8.0 profile is involved. |
-| design | 596 | The text concerns public API design, type choices or documentation. |
-| context | 160 | Definitions, explanatory material or instructions to the test author. |
+| design | 632 | The text concerns public API design, type choices or documentation. |
+| context | 164 | Definitions, explanatory material or instructions to the test author. |
 
 The rules link these observations to the [registry](rules.json). Consult the [reference audit](validation/README.md) at its stated revision for measured outcomes. Regenerate with `bash scripts/test_mongodb.sh driver-review`.
 
@@ -21,10 +21,6 @@ The rules link these observations to the [registry](rules.json). Consult the [re
 | Source | Kind | Lines | In code | Reviewed |
 |---|---|---:|---:|---:|
 | [unified-test-format/unified-test-format.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/unified-test-format/unified-test-format.md) | specification | 446 | 0 | 0 |
-| [serverless-testing/README.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/serverless-testing/README.md) | infrastructure | 18 | 0 | 0 |
-| [benchmarking/odm-benchmarking.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/benchmarking/odm-benchmarking.md) | benchmark | 16 | 0 | 0 |
-| [faas-automated-testing/faas-automated-testing.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/faas-automated-testing/faas-automated-testing.md) | infrastructure | 14 | 0 | 0 |
-| [atlas-sfp-testing/atlas-sfp-testing.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/atlas-sfp-testing/atlas-sfp-testing.md) | infrastructure | 7 | 0 | 0 |
 | [unified-test-format/tests/README.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/unified-test-format/tests/README.md) | tests | 1 | 0 | 0 |
 | [auth/auth.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/auth/auth.md) | specification | 220 | 0 | 220 |
 | [connection-monitoring-and-pooling/connection-monitoring-and-pooling.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/connection-monitoring-and-pooling/connection-monitoring-and-pooling.md) | specification | 152 | 14 | 152 |
@@ -74,11 +70,14 @@ The rules link these observations to the [registry](rules.json). Consult the [re
 | [mongodb-handshake/tests/README.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/mongodb-handshake/tests/README.md) | tests | 21 | 0 | 21 |
 | [socks5-support/socks5.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/socks5-support/socks5.md) | specification | 21 | 0 | 21 |
 | [compression/OP_COMPRESSED.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/compression/OP_COMPRESSED.md) | specification | 18 | 0 | 18 |
+| [serverless-testing/README.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/serverless-testing/README.md) | infrastructure | 18 | 0 | 18 |
+| [benchmarking/odm-benchmarking.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/benchmarking/odm-benchmarking.md) | benchmark | 16 | 0 | 16 |
 | [bson-binary-vector/bson-binary-vector.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/bson-binary-vector/bson-binary-vector.md) | specification | 16 | 0 | 16 |
 | [public-suffix-list/public-suffix-list.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/public-suffix-list/public-suffix-list.md) | specification | 16 | 0 | 16 |
 | [uri-options/uri-options.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/uri-options/uri-options.md) | specification | 16 | 0 | 16 |
 | [ocsp-support/tests/README.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/ocsp-support/tests/README.md) | tests | 15 | 0 | 15 |
 | [sessions/snapshot-sessions.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/sessions/snapshot-sessions.md) | specification | 15 | 0 | 15 |
+| [faas-automated-testing/faas-automated-testing.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/faas-automated-testing/faas-automated-testing.md) | infrastructure | 14 | 0 | 14 |
 | [transactions/tests/legacy-test-format.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions/tests/legacy-test-format.md) | tests | 14 | 0 | 14 |
 | [bson-objectid/objectid.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/bson-objectid/objectid.md) | specification | 13 | 0 | 13 |
 | [server-selection/server-selection-tests.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-selection/server-selection-tests.md) | tests | 13 | 0 | 13 |
@@ -94,6 +93,7 @@ The rules link these observations to the [registry](rules.json). Consult the [re
 | [retryable-writes/tests/README.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/retryable-writes/tests/README.md) | tests | 9 | 0 | 9 |
 | [sessions/tests/README.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/sessions/tests/README.md) | tests | 9 | 0 | 9 |
 | [retryable-reads/tests/README.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/retryable-reads/tests/README.md) | tests | 8 | 0 | 8 |
+| [atlas-sfp-testing/atlas-sfp-testing.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/atlas-sfp-testing/atlas-sfp-testing.md) | infrastructure | 7 | 0 | 7 |
 | [connection-monitoring-and-pooling/tests/cmap-format/README.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/connection-monitoring-and-pooling/tests/cmap-format/README.md) | tests | 7 | 0 | 7 |
 | [connection-string/tests/README.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/connection-string/tests/README.md) | tests | 7 | 0 | 7 |
 | [connection-monitoring-and-pooling/tests/README.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/connection-monitoring-and-pooling/tests/README.md) | tests | 6 | 0 | 6 |
@@ -112,6 +112,14 @@ The rules link these observations to the [registry](rules.json). Consult the [re
 | [connections-survive-step-down/tests/README.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/connections-survive-step-down/tests/README.md) | tests | 1 | 0 | 1 |
 | [driver-mantras.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/driver-mantras.md) | guidance | 1 | 0 | 1 |
 | [open-telemetry/tests/README.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/open-telemetry/tests/README.md) | tests | 1 | 0 | 1 |
+
+## atlas-sfp-testing/atlas-sfp-testing.md
+
+| Source lines | Status | Interpretation and scope | Rules |
+|---|---|---|---|
+| [10](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/atlas-sfp-testing/atlas-sfp-testing.md#L10), [63](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/atlas-sfp-testing/atlas-sfp-testing.md#L63), [94](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/atlas-sfp-testing/atlas-sfp-testing.md#L94) | open | The proxy-specific connection and authentication matrix requires the corresponding hosted cluster. | — |
+| [16–17](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/atlas-sfp-testing/atlas-sfp-testing.md#L16-L17) | context | The introduction defines the requirement keywords. | — |
+| [57](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/atlas-sfp-testing/atlas-sfp-testing.md#L57), [59](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/atlas-sfp-testing/atlas-sfp-testing.md#L59) | design | Distinct per-run collection names and unconditional teardown apply to the hosted test fixture. | — |
 
 ## auth/auth.md
 
@@ -174,6 +182,12 @@ The rules link these observations to the [registry](rules.json). Consult the [re
 | [13](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/auth/tests/mongodb-oidc.md#L13), [21](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/auth/tests/mongodb-oidc.md#L21), [34](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/auth/tests/mongodb-oidc.md#L34), [293–294](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/auth/tests/mongodb-oidc.md#L293-L294) | partial | Exercise the supported private callback examples. Actual provider deployments and the complete integration suite remain open. | `client.oidc_flow`, `client.oidc_human_principal`, `client.oidc_human_reauth`, `client.oidc_pooled_callback` |
 | [38](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/auth/tests/mongodb-oidc.md#L38), [273](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/auth/tests/mongodb-oidc.md#L273), [296](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/auth/tests/mongodb-oidc.md#L296), [299](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/auth/tests/mongodb-oidc.md#L299), [364](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/auth/tests/mongodb-oidc.md#L364) | design | Isolation, unique application names and environment gates on the external test runner. | — |
 | [302](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/auth/tests/mongodb-oidc.md#L302), [312](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/auth/tests/mongodb-oidc.md#L312) | partial | Use isolated single and multiple identity-provider scenarios, including an ambiguous principal. No external identity provider was contacted. | `client.oidc_human_principal`, `client.oidc_human_ambiguous` |
+
+## benchmarking/odm-benchmarking.md
+
+| Source lines | Status | Interpretation and scope | Rules |
+|---|---|---|---|
+| [62–63](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/benchmarking/odm-benchmarking.md#L62-L63), [107](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/benchmarking/odm-benchmarking.md#L107), [112–113](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/benchmarking/odm-benchmarking.md#L112-L113), [150](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/benchmarking/odm-benchmarking.md#L150), [220](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/benchmarking/odm-benchmarking.md#L220), [225](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/benchmarking/odm-benchmarking.md#L225), [281](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/benchmarking/odm-benchmarking.md#L281), [367](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/benchmarking/odm-benchmarking.md#L367), [372–374](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/benchmarking/odm-benchmarking.md#L372-L374), [379](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/benchmarking/odm-benchmarking.md#L379), [381](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/benchmarking/odm-benchmarking.md#L381), [392](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/benchmarking/odm-benchmarking.md#L392) | design | ODM performance comparison, benchmark data, hardware, versioning, timing and reporting conventions are separate from driver command semantics. | — |
 
 ## bson-binary-encrypted/binary-encrypted.md
 
@@ -702,6 +716,15 @@ The rules link these observations to the [registry](rules.json). Consult the [re
 | [288](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/extended-json/extended-json.md#L288), [290](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/extended-json/extended-json.md#L290) | design | Mapping a native language type to its corresponding BSON type concerns a separate codec interface. | — |
 | [295](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/extended-json/extended-json.md#L295), [301](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/extended-json/extended-json.md#L301), [304–305](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/extended-json/extended-json.md#L304-L305) | design | Format names and deprecation policy for generic methods concern public API design. | — |
 | [317](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/extended-json/extended-json.md#L317) | context | Use the query ambiguity guidance when interpreting dollar-prefixed values. | `client.ejson_query`, `client.ejson_ordinary` |
+
+## faas-automated-testing/faas-automated-testing.md
+
+| Source lines | Status | Interpretation and scope | Rules |
+|---|---|---|---|
+| [14–15](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/faas-automated-testing/faas-automated-testing.md#L14-L15) | context | The introductory text defines requirement keywords. | — |
+| [41](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/faas-automated-testing/faas-automated-testing.md#L41), [127](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/faas-automated-testing/faas-automated-testing.md#L127), [202–203](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/faas-automated-testing/faas-automated-testing.md#L202-L203), [243](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/faas-automated-testing/faas-automated-testing.md#L243), [320–321](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/faas-automated-testing/faas-automated-testing.md#L320-L321) | design | Cloud account, function tooling and deployment setup, address substitution, secret storage and scheduling requirements. | — |
+| [208–209](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/faas-automated-testing/faas-automated-testing.md#L208-L209), [214](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/faas-automated-testing/faas-automated-testing.md#L214), [216](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/faas-automated-testing/faas-automated-testing.md#L216) | partial | Use local process markers, check out a client and perform the single insert and delete. A hosted invocation, connection counts, durations and function JSON output are separate. | `client.faas_monitor`, `client.faas_writes` |
+| [218](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/faas-automated-testing/faas-automated-testing.md#L218) | partial | Check the prefix and absence of awaited heartbeat events through destruction for defaults under recognized process markers. Preserve the provider disagreement. Hosted runtime coverage remains open. | `client.faas_poll`, `client.faas_function`, `client.faas_service_only` |
 
 ## find_getmore_killcursors_commands/find_getmore_killcursors_commands.md
 
@@ -1316,6 +1339,13 @@ The rules link these observations to the [registry](rules.json). Consult the [re
 |---|---|---|---|
 | [53–54](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-selection/tests/README.md#L53-L54) | case | Compare complete candidate and latency windows for reads and writes. | `client.select_suitable`, `client.select_writes` |
 | [58](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-selection/tests/README.md#L58), [84](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-selection/tests/README.md#L84) | case | Check in-window distributions with exact zero and one frequency bounds. | `client.select_frequencies` |
+
+## serverless-testing/README.md
+
+| Source lines | Status | Interpretation and scope | Rules |
+|---|---|---|---|
+| [15](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/serverless-testing/README.md#L15), [19–21](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/serverless-testing/README.md#L19-L21), [28](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/serverless-testing/README.md#L28), [40](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/serverless-testing/README.md#L40), [48](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/serverless-testing/README.md#L48), [51](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/serverless-testing/README.md#L51), [57–58](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/serverless-testing/README.md#L57-L58), [62](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/serverless-testing/README.md#L62) | design | Hosted instance lifetime, runner configuration, authenticated URI and credential management apply to the Atlas test environment. | — |
+| [74](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/serverless-testing/README.md#L74), [77](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/serverless-testing/README.md#L77), [91](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/serverless-testing/README.md#L91), [96](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/serverless-testing/README.md#L96), [100](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/serverless-testing/README.md#L100), [106–107](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/serverless-testing/README.md#L106-L107) | open | The hosted suite, analyzer selection and proxy-specific eligibility matrix require their own deployment. Community evidence cannot establish these results. | — |
 
 ## sessions/driver-sessions.md
 

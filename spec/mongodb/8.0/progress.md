@@ -14506,6 +14506,18 @@ each successful handshake. All 120 setting and 55 vault namespace steps
 and all 286 local TLS calls passed. All reports replayed, two manifests
 agreed and 3,908 offline checks passed. No Mako run.
 
+**Check function detection against monitored writes**
+(`5e59b67b8dbc7a7b`, 23,152 histories, 5,437 rules, 2,776 documents).
+The [driver review](driver-review.md) covers 3,410 of 3,857 flagged
+lines. Thirty-six local process profiles cover nine sets of environment
+variables and four monitoring mode choices. Each issued an insert and
+delete against MongoDB. Of 315 steps including the baseline, 311 passed.
+With only FUNCTION_NAME set the public rule predicts polling and the
+release predicts streaming for default and automatic monitoring. All
+four independent checks agreed with the release. The report replayed,
+two manifests agreed and 3,910 offline checks passed. No hosted function
+or Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -27,6 +27,7 @@ struct pool_observer {
     uint32_t beat_successes;
     uint32_t beat_failures;
     uint32_t awaited;
+    bool any_awaited;
     uint32_t descriptions;
     uint32_t unknown;
     uint32_t from_standalone, from_unknown;
@@ -290,6 +291,7 @@ static void beat(pool_observer_t *state, const char *key, bool awaited, uint32_t
     pthread_mutex_lock(&state->lock);
     (*counter)++;
     if (awaited && counter == &state->beat_starts) state->awaited++;
+    if (awaited) state->any_awaited = true;
     append_event(&state->heartbeats, state->beats++, &row);
     pthread_cond_signal(&state->change);
     pthread_mutex_unlock(&state->lock);
@@ -868,6 +870,10 @@ bool pool_control(pool_observer_t *state, const char *uri, mongoc_client_t **cli
         }
         mongoc_client_pool_destroy(state->pool);
         state->pool = NULL;
+        if (bson_has_field(req, "summarizeHeartbeats")) {
+            if (!state->observe_beats) exit(2);
+            BSON_APPEND_BOOL(out, "anyAwaited", state->any_awaited);
+        }
         if ((state->observe_lifecycle || state->copy_at) && !BSON_APPEND_ARRAY(out, "discovery", &state->lifecycle))
             exit(2);
         ok = true;

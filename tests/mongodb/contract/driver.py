@@ -1027,7 +1027,8 @@ def connection_string(port, plan, trust):
     if type(plan) is heartbeat_modes.Monitor:
         if plan not in heartbeat_modes.histories():
             raise ValueError("invalid monitoring mode profile")
-        uri += "&serverMonitoringMode=" + plan.mode
+        if plan.mode is not None:
+            uri += "&serverMonitoringMode=" + plan.mode
         if plan.heartbeat_ms is not None:
             uri += f"&heartbeatFrequencyMS={plan.heartbeat_ms}"
     if type(plan) is topology_logs.Journal and plan.application:
@@ -1549,9 +1550,11 @@ def invoke(binary, port, plan, *, trust=None, rtt=None, removal_peer=None):
             env = handshake_settings(env, plan)
         if server_discovery.matches(plan) or type(plan) in (
                 heartbeat_modes.Monitor, monitor_recovery.Recovery, primary_change.Election):
-            # The published cases require a non-serverless process.
-            for key in ("AWS_EXECUTION_ENV", "AWS_LAMBDA_RUNTIME_API", "VERCEL", "FUNCTIONS_WORKER_RUNTIME", "K_SERVICE"):
+            # Use only the selected fixture's provider signals.
+            for key in {k for variables in heartbeat_modes.FAAS.values() for k in variables}:
                 env.pop(key, None)
+            if type(plan) is heartbeat_modes.Monitor and plan.environment:
+                env.update(heartbeat_modes.FAAS[plan.environment])
         native_poll = server_discovery.matches(plan) and any(server_recovery.CHECKOUT in s.rules for s in steps)
         if native_poll or type(plan) is monitor_recovery.Recovery and plan.checkout:
             if rtt is None:

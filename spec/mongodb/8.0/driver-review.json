@@ -1,4 +1,9 @@
 {
+  "atlas-sfp-testing/atlas-sfp-testing.md": [
+    {"lines":[10,63,94],"status":"open","rules":[],"note":"The proxy-specific connection and authentication matrix requires the corresponding hosted cluster."},
+    {"lines":[16,17],"status":"context","rules":[],"note":"The introduction defines the requirement keywords."},
+    {"lines":[57,59],"status":"design","rules":[],"note":"Distinct per-run collection names and unconditional teardown apply to the hosted test fixture."}
+  ],
   "auth/auth.md": [
     {"lines":[15,16],"status":"context","rules":[],"note":"Convention for interpreting uppercase words in the authentication specification."},
     {"lines":[56,113,134],"status":"design","rules":[],"note":"Language-specific credential type, API naming and placement at client configuration."},
@@ -48,6 +53,9 @@
     {"lines":[13,21,34,293,294],"status":"partial","rules":["client.oidc_flow","client.oidc_human_principal","client.oidc_human_reauth","client.oidc_pooled_callback"],"note":"Exercise the supported private callback examples. Actual provider deployments and the complete integration suite remain open."},
     {"lines":[38,273,296,299,364],"status":"design","rules":[],"note":"Isolation, unique application names and environment gates on the external test runner."},
     {"lines":[302,312],"status":"partial","rules":["client.oidc_human_principal","client.oidc_human_ambiguous"],"note":"Use isolated single and multiple identity-provider scenarios, including an ambiguous principal. No external identity provider was contacted."}
+  ],
+  "benchmarking/odm-benchmarking.md": [
+    {"lines":[62,63,107,112,113,150,220,225,281,367,372,373,374,379,381,392],"status":"design","rules":[],"note":"ODM performance comparison, benchmark data, hardware, versioning, timing and reporting conventions are separate from driver command semantics."}
   ],
   "bson-binary-encrypted/binary-encrypted.md": [
     {"lines":[17,18],"status":"context","rules":[],"note":"This document defines a binary layout. The marker count only captures its normative vocabulary. Consult the encryption scope for layout and deployment evidence."}
@@ -474,6 +482,12 @@
     {"lines":[288,290],"status":"design","rules":[],"note":"Mapping a native language type to its corresponding BSON type concerns a separate codec interface."},
     {"lines":[295,301,304,305],"status":"design","rules":[],"note":"Format names and deprecation policy for generic methods concern public API design."},
     {"lines":[317],"status":"context","rules":["client.ejson_query","client.ejson_ordinary"],"note":"Use the query ambiguity guidance when interpreting dollar-prefixed values."}
+  ],
+  "faas-automated-testing/faas-automated-testing.md": [
+    {"lines":[14,15],"status":"context","rules":[],"note":"The introductory text defines requirement keywords."},
+    {"lines":[41,127,202,203,243,320,321],"status":"design","rules":[],"note":"Cloud account, function tooling and deployment setup, address substitution, secret storage and scheduling requirements."},
+    {"lines":[208,209,214,216],"status":"partial","rules":["client.faas_monitor","client.faas_writes"],"note":"Use local process markers, check out a client and perform the single insert and delete. A hosted invocation, connection counts, durations and function JSON output are separate."},
+    {"lines":[218],"status":"partial","rules":["client.faas_poll","client.faas_function","client.faas_service_only"],"note":"Check the prefix and absence of awaited heartbeat events through destruction for defaults under recognized process markers. Preserve the provider disagreement. Hosted runtime coverage remains open."}
   ],
   "find_getmore_killcursors_commands/find_getmore_killcursors_commands.md": [
     {"lines":[15,16,36],"status":"context","rules":[],"note":"The terminology and code documentation guidance apply to readers of the specification."},
@@ -977,6 +991,10 @@
   "server-selection/tests/README.md": [
     {"lines":[53,54],"status":"case","rules":["client.select_suitable","client.select_writes"],"note":"Compare complete candidate and latency windows for reads and writes."},
     {"lines":[58,84],"status":"case","rules":["client.select_frequencies"],"note":"Check in-window distributions with exact zero and one frequency bounds."}
+  ],
+  "serverless-testing/README.md": [
+    {"lines":[15,19,20,21,28,40,48,51,57,58,62],"status":"design","rules":[],"note":"Hosted instance lifetime, runner configuration, authenticated URI and credential management apply to the Atlas test environment."},
+    {"lines":[74,77,91,96,100,106,107],"status":"open","rules":[],"note":"The hosted suite, analyzer selection and proxy-specific eligibility matrix require their own deployment. Community evidence cannot establish these results."}
   ],
   "sessions/driver-sessions.md": [
     {"lines":[16,704,712],"status":"case","rules":["client.session_gossip","client.generic_gossip"],"note":"Enable cluster-time gossip when a deployment supplies cluster time and distinguish the client and session values."},
