@@ -19145,6 +19145,26 @@ The constructor programs never request a key or connect to a provider.
 They prove no TLS handshake or certificate property. The automatic
 fixture disables automatic encryption to avoid a separate analyzer.
 
+### Callback transport and KMS identity
+
+For a separate transport observation the C driver requests a data
+key from a local KMIP fixture. The callback checks the service host
+and port. It connects only to an assigned loopback port. For HTTP
+and HTTPS the peer accepts exactly one fixed CONNECT destination and
+never forwards traffic. The HTTPS peer has its own certificate and
+authority for `localhost`. Inside the stream the KMS certificate uses
+`kmip.example.test` and a different authority. Record both server
+names, count verified client certificates and observe whether any
+application data arrived. Retain no application bytes.
+
+The base and named provider each have a valid mutual TLS example.
+Test the wrong name, wrong authority and absent client certificate
+on all three routes. The peer closes without a KMIP response. In
+every case require a method error, no application command and an
+empty vault on independent readback. This validates the transport
+and failure boundaries. The successful AWS proxy cases still require
+their published service prerequisites.
+
 ## Domain and obligations still open
 
 The wire ceiling is fixed to 25. Default size advertisements have

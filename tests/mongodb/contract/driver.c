@@ -3,6 +3,7 @@
  * work (including cursor iteration and command monitoring) uses libmongoc. */
 #include "driver.h"
 #ifdef MONGODB_ENCRYPTION_ADAPTER
+void kmip_stream(mongoc_client_t *client, const bson_t *req, bson_t *out);
 void kms_tls_constructor(mongoc_client_t *client, const bson_t *req, bson_t *out);
 int observed_child(int argc, char **argv);
 void automatic_batch(mongoc_client_t *client, const bson_t *req, bson_t *out);
@@ -1579,6 +1580,9 @@ int main(int argc, char **argv) {
             invoke_oidc(actor->client, req, &result);
             BSON_APPEND_BOOL(&result, "loggedError", logged_error);
 #ifdef MONGODB_ENCRYPTION_ADAPTER
+        } else if (bson_has_field(req, "kmipStream")) {
+            if (actor != actors || pooled || actor->session || !vault_closed()) return 2;
+            kmip_stream(actor->client, req, &result);
         } else if (bson_has_field(req, "kmsTLS")) {
             if (actor != actors || pooled || actor->session || !vault_closed()) return 2;
             kms_tls_constructor(actor->client, req, &result);

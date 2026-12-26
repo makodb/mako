@@ -1125,6 +1125,13 @@ def execute(target, plans, deployment, report, adapter):
                             deployment.transition(step)
                         check_public_result(plan, index, step, advance(), env, report, passed)
                         report["passedSteps"] += 1
+            elif type(plan) is key_vault.Program and step.request.get("kmipStream") is True:
+                import kmip_target
+                native = adapter.driver if isinstance(adapter, Adapters) else adapter
+                index = 1
+                actual = kmip_target.observe(native, deployment.port, plan)
+                report["kmipStreams"].append({"history": plan.name, "sample": actual})
+                check_vault_observation(target, plan, index, step, actual, env, report, passed)
             elif type(plan) is key_vault.Program and step.request.get("automaticBatch") is True:
                 import automatic_target
                 native = adapter.driver if isinstance(adapter, Adapters) else adapter
@@ -1970,6 +1977,7 @@ def empty_counts():
             "ocspPaths": [],
             "ocspStaples": [],
             "scramReconnects": [],
+            "kmipStreams": [],
             "automaticBatches": [],
             "oidcFiles": [],
             "oidcProviders": [],
@@ -2157,6 +2165,7 @@ def evaluate_groups(target, binary, groups, adapter):
                       "ocspPaths",
                       "ocspStaples",
                       "scramReconnects",
+                      "kmipStreams",
                       "automaticBatches",
                       "oidcFiles",
                       "oidcProviders",

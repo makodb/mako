@@ -15044,6 +15044,16 @@ cases passed, including named providers. The key vault report
 replayed with 2,480 of 2,485 steps passing. Two manifests agreed
 and 4,118 offline checks passed. No Mako run.
 
+**Check KMS identity through local and nested TLS**
+(`08244ec525a5b7cc`, 23,688 histories, 5,882 rules, 2,811 documents).
+All 15 KMIP observations passed across direct loopback, HTTP and
+HTTPS CONNECT. The driver authenticated the service independently
+of the proxy. A bad name, an unrelated CA and a missing client
+certificate stopped application traffic. The peer never supplied
+a key. All vault reads were empty. The report replayed with the
+five previous differences. Two manifests agreed and 4,121 offline
+checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

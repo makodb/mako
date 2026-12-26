@@ -3145,6 +3145,7 @@
 {"source": "libmongoc/src/libmongoc/doc/mongoc_handshake_data_append.rst", "lines": 84}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_init.rst", "lines": 17}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_kms_connect_callback_new.rst", "lines": 36}
+{"source": "libmongoc/src/libmongoc/doc/mongoc_kms_connect_callback_new_with_user_data.rst", "lines": 34}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_kms_connect_callback_params_set_error.rst", "lines": 38}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_oidc_callback_params_cancel_with_timeout.rst", "lines": 33}
 {"source": "libmongoc/src/libmongoc/doc/mongoc_oidc_callback_params_get_username.rst", "lines": 35}
