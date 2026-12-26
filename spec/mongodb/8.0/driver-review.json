@@ -282,10 +282,10 @@
   ],
   "compression/OP_COMPRESSED.md": [
     {"lines":[16,17],"status":"context","rules":[],"note":"Use the document's normative vocabulary for compression."},
-    {"lines":[28,43],"status":"partial","rules":["wire.negotiate","client.codec_hello"],"note":"Check offers with and without configured codecs. Keep the empty-array recommendation separate from an absent field."},
+    {"lines":[28,43],"status":"case","rules":["wire.negotiate","client.codec_hello","client.codec_filtered"],"note":"Inspect compression as an array on the physical greeting. A missing argument differs from the required empty list in the no-codec case."},
     {"lines":[77,79,81,84],"status":"case","rules":["wire.negotiate","wire.reply_codec","client.codec_intersection"],"note":"Check the first shared codec, no intersection and decoding according to each incoming message."},
-    {"lines":[93,94],"status":"partial","rules":["client.uri_set","client.codec_hello"],"note":"Inspect accepted URI options and advertised names. The precise warnings for every unknown codec need dedicated cases."},
-    {"lines":[109],"status":"open","rules":[],"note":"Check the warning recommendation when a zlib level is specified without enabling zlib."},
+    {"lines":[93,94],"status":"case","rules":["client.uri_set","client.uri_codec_warning","client.codec_filtered","client.codec_hello"],"note":"Require one C warning per unsupported occurrence, retain supported names in order and inspect what reaches the server, including the empty and disjoint cases."},
+    {"lines":[109],"status":"case","rules":["client.uri_level"],"note":"Check four levels with no compressor, two other codecs and zlib. Separate the stored zero, typed fallback and absence of warnings."},
     {"lines":[166,360],"status":"case","rules":["wire.reply_codec","wire.stream_codec","client.codec_data"],"note":"Decode plain and compressed messages independently in ordinary and streaming exchanges."},
     {"lines":[168],"status":"design","rules":[],"note":"The list of legacy opcodes a driver may choose to support adds no new required 8.0 command."},
     {"lines":[171,176,179],"status":"partial","rules":["wire.envelope","client.codec_hello","client.codec_data"],"note":"Require plain handshakes and compression for eligible traffic. Independent command checks are still needed for every excluded command."},

@@ -16,6 +16,28 @@ class UriSettingsTests(unittest.TestCase):
         cls.plans = contract.local_cases()[uri_settings.SUITE]
         cls.by_name = {p.name.removeprefix("uri_settings_"): p for p in cls.plans}
 
+    def test_compressor_diagnostics_and_zero_fallback(self):
+        plans = list(uri_settings.codecs())
+        self.assertEqual(len(plans), 19)
+        for plan in plans:
+            first, names, *other = plan.steps
+            result = first.expect.fields
+            self.assertTrue(first.request["inspectDiagnostics"])
+            self.assertEqual(bool(result["diagnostics"]), result["warned"])
+            if "_level_" in plan.name:
+                self.assertEqual(result["diagnostics"], [])
+                self.assertEqual(len(other), 3)
+                level = int(plan.name.rsplit("_", 1)[1])
+                self.assertEqual(other[0].expect.fields["value"], {"zlibcompressionlevel": level})
+                self.assertEqual(other[1].expect.fields["value"], level or other[1].request["fallback"])
+            else:
+                entries = first.request["uri"].split("=")[-1].split(",")
+                kept = names.expect.fields["value"]
+                self.assertEqual(len(result["diagnostics"]), len(entries) - len(kept))
+                if len(result["diagnostics"]) > 1:
+                    with self.assertRaises(Violation):
+                        check(result["diagnostics"], result["diagnostics"][:1], {}, "collapsed warnings")
+
     def test_public_classifications_are_overlapping(self):
         rows = sources.rows("uri_option_types")
         self.assertEqual(len({r["option"] for r in rows}), 51)
@@ -59,7 +81,7 @@ class UriSettingsTests(unittest.TestCase):
             return value
 
         self.assertEqual(len(self.plans), len(self.by_name))
-        self.assertEqual(len(self.plans), 348)
+        self.assertEqual(len(self.plans), 348 + 19)
         self.assertEqual(sum(p.name.startswith("uri_constraints_") for p in self.plans), 138)
         for plan in self.plans:
             self.assertEqual(len(list(driver.inputs(plan))), len(plan.steps))

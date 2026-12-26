@@ -13,18 +13,21 @@ from mongo80.terms import Violation, check
 class CompressionPing(unittest.TestCase):
     def test_profiles_and_offers(self):
         plans = model.histories()
-        self.assertEqual(len(plans), 5)
+        self.assertEqual(len(plans), 17)
         self.assertEqual(model.arguments(model.ONE), ["--networkMessageCompressors", "snappy", "-vvv"])
-        selected = [1, None, 1, 1, 2]
+        selected = [1, None, 1, 1, 2, 1, 1, 1, 1, None, None, 2, 2, 1, 1, None, None]
         for p, codec in zip(plans, selected, strict=True):
             call, = p.steps
             offer = call.request["compressorOffer"]
             self.assertIn("&compressors=" + offer, driver.connection_string(27118, p, None))
-            self.assertEqual(call.expect.fields["unsupportedCompressor"], offer == "snoopy")
+            self.assertEqual(call.expect.fields["unsupportedCompressor"], offer == "snoopy" or offer in model.MIXED)
             trace = call.expect.fields["transport"]
             self.assertEqual(trace["requests"], [{"name": "ping", "codec": codec}])
-            if codec is None:
-                self.assertEqual(trace["handshakes"][0]["compression"], [])
+            offered = [k for k in offer.split(",") if k in ("zlib", "snappy", "zstd")]
+            self.assertEqual(trace["handshakes"][0]["compression"], offered)
+            if not offered:
+                with self.assertRaises(Violation):
+                    check(trace["handshakes"], [{**trace["handshakes"][0], "compression": None}], {}, "empty list")
             self.assertTrue(contract.registered_compression(p, "client"))
             edited = replace(call, request={**call.request, "compressorOffer": "zstd"})
             with self.assertRaisesRegex(ValueError, "unregistered ping"):

@@ -64,7 +64,7 @@ class CompressorSelections(unittest.TestCase):
         sizes = {name for name in registered if name.startswith("driver-message-")}
         self.assertEqual(sizes, {"driver-message-one", "driver-message-two", "driver-message-large"})
         pings = {name for name in registered if name.startswith(("driver-ping-both-", "driver-ping-snappy-"))}
-        self.assertEqual(len(pings), 5)
+        self.assertEqual(len(pings), 5 + 2 * 6)
         inputs = {name for name in registered if name.startswith("driver-input-")}
         self.assertEqual(inputs, {"driver-input-" + greeting + codec_name
                                   for greeting in ("api_", "legacy_")

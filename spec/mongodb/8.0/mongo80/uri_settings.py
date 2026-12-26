@@ -178,6 +178,36 @@ def owned_copy():
         getter("hosts", "clone", [{"host": "host.example.test", "port": 27017}]), destroy())
 
 
+def codecs():
+    from .compression_ping import MIXED
+    for label, names in (("none", []), ("other", ["snappy", "zstd"]), ("enabled", ["zlib"])):
+        for level in (-1, 0, 1, 9):
+            key = "zlibCompressionLevel"
+            options = [f"{key}={level}"]
+            if names:
+                options.append("compressors=" + ",".join(names))
+            uri = DEFAULT + "?" + "&".join(options)
+            yield program(f"level_{label}_{level}",
+                          call("uri_new", "level", inputs={"uri": uri, "inspectDiagnostics": True},
+                               warned=False, diagnostics=[]),
+                          getter("compressors", "level", names),
+                          getter("options", "level", {"zlibcompressionlevel": level}),
+                          call("uri_get_option_as_int32", "level", inputs={"option": key, "fallback": 17},
+                               value=level if level else 17, warned=False), destroy())
+    warning = {"level": "warning", "text": 'Unsupported compressor in URI option "compressors"'}
+    supported = {"snappy", "zlib", "zstd"}
+    for offer in (*MIXED, "snappy,zstd,zlib"):
+        entries = offer.split(",")
+        names = [entry for entry in entries if entry in supported]
+        count = len(entries) - len(names)
+        uri = DEFAULT + "?compressors=" + offer
+        yield program("warning_" + offer.replace(",", "_"),
+                      call("uri_new", "codec_warning", inputs={"uri": uri, "inspectDiagnostics": True},
+                           warned=bool(count), diagnostics=[warning] * count),
+                      getter("compressors", "codec_warning", names), destroy())
+
+
 def histories(rows):
     from .uri_names import names
-    return (*types(rows), *constructors(), *typed(), *dedicated(), owned_copy(), *names(program, new, destroy))
+    return (*types(rows), *constructors(), *typed(), *dedicated(), owned_copy(), *names(program, new, destroy),
+            *codecs())

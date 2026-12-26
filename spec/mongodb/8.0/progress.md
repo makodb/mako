@@ -14573,6 +14573,16 @@ The live retry clock controls repeated 64 of 70 steps and six of six
 alternate checks. All three reports replayed, two manifests agreed
 and 3,922 offline checks passed. No Mako run.
 
+**Check compressor warnings, numeric levels and actual greetings**
+(`695fc9480b501449`, 23,223 histories, 5,456 rules, 2,776 documents).
+All 19 new URI cases passed. They separate the stored zero from the
+integer getter fallback and require an individual warning for each
+unknown name. The full settings suite matched 1,606 of 1,611 calls.
+Both live suites matched all 110 steps. The separate zlib order example
+still differed. All reports replayed, two manifests agreed and 3,923
+offline checks passed. The [driver review](driver-review.md) has 81
+open entries. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
