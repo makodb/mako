@@ -261,6 +261,7 @@ from mongo80 import socks_prose
 from mongo80 import timeout_auth
 from mongo80 import handshake_mechanisms
 from mongo80 import cursor_client, find_cases, settings, statistics, tail, tail_client, usage
+from mongo80 import limit_cases
 from mongo80 import bulk as bulk_model, bulk_client, bulk_failures, bulk_handles, collection_bulk
 from mongo80 import bulk_counts, bulk_duplicates, bulk_faults, bulk_oversize, bulk_pages, bulk_sizes
 from mongo80 import bulk_namespace, bulk_payload, bulk_silent
@@ -686,13 +687,17 @@ def driver_events(plan, step, seen, drops):
     routed_watch = plan.profile == replica.ROUTER and (
         watch_catalog.SHARD in step.rules or plan.name.startswith(stream_routed.PREFIX))
     member_watch = plan.profile == replica.VOTERS and plan.name.startswith(stream_members.PREFIX)
-    cursor = "client.series_cursor" in step.rules
+    limit_cursor = limit_cases.BATCHES in step.rules
+    cursor = "client.series_cursor" in step.rules or limit_cursor
     if (cursor != ("observeCursor" in step.request) or cursor and (
             stream or clock or step.request["observeCursor"] is not True
             or step.request["api"] != "mongoc_collection_find_with_opts"
-            or len(step.expect.fields.get("batches", ())) != 2
-            or [e["name"] for e in events] != ["find", "getMore"])):
-        raise ValueError(f"{plan.name} incomplete measurement cursor observations")
+            or len(step.expect.fields.get("batches", ())) != len(events)
+            or not events or not limit_cursor and len(events) != 2
+            or limit_cursor and plan not in stable_client.ordinary(limit_cases.clients())
+            or [e["name"] for e in events] != ["find", *(["getMore"] * (len(events) - 1))])):
+        subject = "limit cursor" if limit_cursor else "measurement cursor"
+        raise ValueError(f"{plan.name} incomplete {subject} observations")
     if ((stream or cursor) != ("batches" in step.expect.fields) or stream != ("observeStream" in step.request)
             or stream and (len(step.expect.fields["batches"]) != (2 if resume else 1)
                            or plan.profile != "replica" and not (routed_watch or member_watch) or clock)):
@@ -3012,7 +3017,7 @@ def _suites():
             # Register each profile only after its bootstrap.
             topology_options.get(p.profile, runtime).append(p)
     resets = [*settings.recovery(), configured.startup(True)]
-    find_wire = list(find_cases.histories())
+    find_wire = [*find_cases.histories(), *limit_cases.histories()]
     projections = list(projection_cases.histories())
     find_wire.extend(projections)
     bit_filters = list(bit_cases.queries())
@@ -3853,7 +3858,8 @@ def _suites():
     cursor_reply = cursor_client.replies()
     cursor_calls = [*stable_client.ordinary(cursor_client.histories()),
                     *stable_client.ordinary(cursor_client.affinity()), cursor_reply]
-    find_clients = [*stable_client.ordinary(find_cases.clients()), *cursor_calls]
+    find_clients = [*stable_client.ordinary(find_cases.clients()), *stable_client.ordinary(limit_cases.clients()),
+                    *cursor_calls]
     projection_clients = list(stable_client.ordinary(projection_cases.clients()))
     find_clients.extend(projection_clients)
     clients.extend(find_clients)

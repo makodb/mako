@@ -13739,12 +13739,42 @@ updates the stored size even after iteration starts. Buffer hits require
 no command. At the next refresh cap the new positive size by the
 remaining positive limit. Require the previously bound handle.
 
-The final batch clears the server cursor ID on arrival. While in the batch,
+An underfilled final batch clears the server cursor ID on arrival. While in the batch,
 `more` can still be true. Advancing beyond the last row returns false
 and clears the current row without error. A further attempt produces a
 local cursor error in [libmongoc 2.6.1](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-cursor.c#L1102-L1112).
 Destroying the exhausted cursor sends no kill. All these observations
 use public calls and started events, without access to driver internals.
+
+The [positive-limit cases](mongo80/limit_cases.py) distinguish two
+predictions for the last eligible row filling a batch on find or getMore.
+The [manual](https://www.mongodb.com/docs/v8.0/core/cursors/) describes
+closure on exhaustion. Treating the hard limit itself as exhaustion
+predicts id zero. The manual leaves the timing of detection open.
+The [driver specification](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/find_getmore_killcursors_commands/find_getmore_killcursors_commands.md#L101-L129)
+explicitly predicts a live id. Compare the two on the same replies and
+keep all row and namespace requirements fixed. Test cleanup before
+the disputed boundary with one row remaining. A continuation must
+return the last row and id zero. The other schedule kills the bound
+id, checks the killed set and requires error 43 on reuse. Compare a
+larger batch, explicit singleBatch and no matching rows. Leave ordinary
+full batches without a reached positive limit outside this transition.
+
+For equal positive limit and batchSize, the [CRUD requirement](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L927-L944)
+adds one to the sent batchSize so the cursor closes. The
+[C helper](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-cursor.c#L355-L361)
+copies these options. On a live cursor after the last row, its
+[continuation calculation](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-cursor.c#L115-L151)
+requests one document. Check the two event predictions on the same
+call, keeping the demanded rows identical. Empty input distinguishes
+the first events even if neither produces a continuation. The C
+success callbacks must account for each batch, including its count,
+namespace, id and use of a live id on the next request. After a
+smaller initial batch, check the live-id interpretation separately,
+including the extra continuation of size one and an empty reply.
+Express the
+optional findOne shape separately with an explicit single batch and
+limit one, without a batch size.
 
 The selected server has a separate opaque identifier. Bind it from
 the client's server description on a single endpoint. The

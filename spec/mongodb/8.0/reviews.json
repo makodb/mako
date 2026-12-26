@@ -553,6 +553,27 @@
         "backup.binary_inventory"
       ]
     },
+    "cursor.full_limit": {
+      "kind": "interpretation",
+      "reason": "The core manual treats exhaustion as closure and find has a hard limit. That does not specify detection at an exact boundary. The driver specification states the stronger live-id prediction explicitly. Compare both on identical final batches without assuming either id for a later request.",
+      "related": [
+        "cursor.limit_exhaust"
+      ]
+    },
+    "client.limit_open": {
+      "kind": "driver",
+      "reason": "The published four-row example predicts a live id on a full continuation at the limit. The C loop follows the actual id. In the open case the release calculation asks for one last document and must obtain no more rows.",
+      "related": [
+        "client.limit_batches"
+      ]
+    },
+    "client.cursor_adjusted": {
+      "kind": "driver",
+      "reason": "CRUD requires increasing an equal batch size. The C collection helper forwards options and its cursor loop schedules a final getMore if needed. Check the different event and cleanup requirements on the same helper result, including empty input.",
+      "related": [
+        "client.cursor_limit"
+      ]
+    },
     "api.primary_execution": {
       "kind": "interpretation",
       "reason": "The manual, version list and declaration support strict refusal. A separate application of the ordinary move postcondition tests what happened if the command executed. It grants no admission to version one.",

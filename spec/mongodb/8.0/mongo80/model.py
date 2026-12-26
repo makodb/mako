@@ -1,14 +1,20 @@
 """Compile a request history to server obligations, before a target exists."""
 
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from . import aggregation, catalog, collation, crud_options, joins, query, reads, schema, sort_keys, writes
 from .catalog import Catalog
 from .expressions import ExpressionFailure, selector as expression_selector
 from .query import fields, nat, simple
 from .terms import Bag, Bind, CatalogPage, Contains, History, Kind, Long, NamespaceIn, Number, Ref, Sample, Step
-from .terms import CarryRows, OneOf, SamplePage, Scores, fail, ok, require
+from .terms import CarryRows, OneOf, SamplePage, Scores, SourceReview, fail, ok, require
+
+
+@dataclass(frozen=True)
+class LimitedPage:
+    """The positive find limit was reached in the selected result."""
+    remaining: list
 
 
 @dataclass
@@ -136,7 +142,12 @@ class Model:
         body = {**deepcopy(request), "$db": "admin" if admin else self.database}
         if command == "renameCollection":
             self.collection = source["to"].split(".", 1)[1]
-        self.steps.append(Step(tuple(sorted(rules)), body, expect, sequence, flags, reopen_before))
+        review = None
+        if "cursor.limit_exhaust" in rules:
+            cursor = expect.fields["cursor"]
+            other = replace(cursor, fields={**cursor.fields, "id": Kind.LIVE_CURSOR})
+            review = SourceReview("cursor.full_limit", replace(expect, fields={**expect.fields, "cursor": other}))
+        self.steps.append(Step(tuple(sorted(rules)), body, expect, sequence, flags, reopen_before, review))
         self.state = state
         return handle
 
@@ -166,6 +177,9 @@ class Model:
             rules.add("cursor.more")
             if type(rows) in (CatalogPage, SamplePage):
                 return self._unordered_page(state, rows.members, size, rules, rows, argument)
+            if type(rows) is LimitedPage:
+                return self._batch(state, rows.remaining, size, False, "nextBatch", rules, argument,
+                                   limited=True)
             return self._batch(state, rows, size, False, "nextBatch", rules, argument)
         if command == "aggregate" and type(argument) is int and argument == 1:
             fields(request, ["aggregate", "pipeline", "cursor"], ["let"])
@@ -254,7 +268,8 @@ class Model:
             size = nat(request.get("batchSize", 101))
             require(not state.record_ids or (len(values) < size and not state.live),
                     "record identity requires closed batches")
-            return self._batch(state, values, size, single, "firstBatch", rules)
+            limited = type(values) is list and 0 < request.get("limit", 0) == len(values)
+            return self._batch(state, values, size, single, "firstBatch", rules, limited=limited)
         if command == "aggregate":
             required = ("aggregate", "pipeline", "cursor")
             fields(request, required, ["allowDiskUse", "hint", "comment", "maxTimeMS", "let", "collation"])
@@ -333,7 +348,7 @@ class Model:
         ns = f"{self.database}.{self.collection}"
         return ok(cursor=Contains({"id": cursor_id, "ns": ns, field: batch})), handle
 
-    def _batch(self, state, rows, size, single, field_name, rules, previous=None):
+    def _batch(self, state, rows, size, single, field_name, rules, previous=None, *, limited=False):
         if type(rows) in (Bag, CarryRows, Sample, Scores):
             if type(rows) is Sample:
                 maximum = len(rows.population) if rows.count is None else rows.count
@@ -346,19 +361,20 @@ class Model:
             rules.update(("cursor.reply", "cursor.end"))
             return ok(cursor=Contains({"id": Long(0), "ns": f"{self.database}.{self.collection}",
                                        field_name: rows})), None
-        require(single or size != len(rows), "ambiguous exact batch boundary")
+        full_limit = limited and size == len(rows) and size > 0
+        require(single or full_limit or size != len(rows), "ambiguous exact batch boundary")
         rules.add("cursor.reply")
         if not single and len(rows) > size:
             state.handles += 1
             handle = Ref(f"cursor{state.handles}")
             cursor_id = Bind(handle.name, Kind.LIVE_CURSOR)
-            state.live[handle.name] = rows[size:]
+            state.live[handle.name] = LimitedPage(rows[size:]) if limited else rows[size:]
             rules.add("cursor.open")
         else:
             handle = None
             cursor_id = Long(0)
             if previous is not None:
                 state.closed.add(previous.name)
-            rules.add("cursor.end")
+            rules.add("cursor.limit_exhaust" if full_limit and not single else "cursor.end")
         ns = f"{self.database}.{self.collection}"
         return ok(cursor=Contains({"id": cursor_id, "ns": ns, field_name: rows[:size]})), handle

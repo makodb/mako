@@ -14148,6 +14148,21 @@ models. Both manifests agreed. All 3,813 offline checks and all
 345 steps in the CRUD program selection passed. Replay agreed.
 No Mako run.
 
+**Cursor ids at a reached positive limit**
+(`5bdc98c0b2d6f110`, 21,827 histories, 5,281 rules, 2,771 documents).
+An initial [cursor trial](mongo80/limit_cases.py) at
+`b581581aaa600fa4` predicted a live id. Twelve raw ids were
+zero and six C traces ended one event earlier. That blocked
+56 subsequent positions. In the revised histories the cleanup
+controls run with one document remaining. The exact boundary
+tests both exhaustion and the driver's live-id rule without
+depending on a disputed id. All 1,004 read steps and 552 cursor
+steps matched the exhaustion model. The 12 live-id, three C
+continuation and six adjusted batch-size comparisons all differed.
+The C callbacks confirmed closure on the last row. Of 81 separate
+read predictions, 20 matched. Both selections replayed, both
+manifests agreed and all 3,817 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
