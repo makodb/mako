@@ -14633,6 +14633,15 @@ entries. Both reports replayed, two manifests agreed and 3,937 offline
 checks passed after registering the helper and its native adapter.
 No Mako run.
 
+**Link the frozen driver review to scheduled validation evidence**
+(`76eb7ac365e8e0f3`, 23,269 histories, 5,474 rules, 2,776 documents).
+The [review report](../../../tests/mongodb/contract/driver_evidence.py)
+checks the driver text at a specific revision and reconciles its
+links with the audited rule counts. Cases, partial entries and open
+work stay separate. Repeated references to a rule do not increase
+the rule counts. Six targeted checks passed. The reviewed ledger
+contains 1,038 entries and links 1,057 distinct rules. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
