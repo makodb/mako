@@ -86,6 +86,12 @@ def specification(files, report):
 # Each title is paired with server or driver rules for the behavior.
 # A position without a recognized rule stays visible in its own group.
 TOPICS = (
+    ("ObjectId process bytes after fork", "client.oid_fork"),
+    ("Capped filter in collection name enumeration", "client.list_collections_capped"),
+    ("Comments on listCollections continuation", "client.list_collections_pages"),
+    ("Empty per-call read concern", "client.concern_reader"),
+    ("Resetting inherited read concern", "client.concern_read_reset"),
+    ("Consecutive preferred bucket intervals", "bucket.chain client.bucket_chain"),
     ("Canonical BSON and Extended JSON", "client.corpus_canonical"),
     ("Extended JSON parse errors", "client.corpus_parse_error"),
     ("Extended JSON query operators", "client.ejson_query"),

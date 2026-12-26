@@ -18,6 +18,22 @@ def digest(value):
 
 
 class Findings(unittest.TestCase):
+    def test_later_driver_and_bucket_topics(self):
+        rows = (
+            ("client.oid_fork", "ObjectId process bytes after fork"),
+            ("client.list_collections_capped", "Capped filter in collection name enumeration"),
+            ("client.list_collections_pages", "Comments on listCollections continuation"),
+            ("client.concern_reader", "Empty per-call read concern"),
+            ("client.concern_read_reset", "Resetting inherited read concern"),
+            ("bucket.chain", "Consecutive preferred bucket intervals"),
+            ("client.bucket_chain", "Consecutive preferred bucket intervals"),
+        )
+        registry = {key: rule(key) for key, _ in rows}
+        registry["wire.body"] = rule("wire.body")
+        for key, title in rows:
+            self.assertEqual(findings.classify("case", [key, "wire.body"], registry), (title, [key]))
+        self.assertEqual(findings.classify("case", ["wire.body"], registry)[0], "Needs classification")
+
     def setUp(self):
         registry = [rule("sample.fraction"), rule("public", publishedAgainst="sample.fraction"),
                     rule("client.socket_accept_ms"), rule("client.exhaust_flag")]

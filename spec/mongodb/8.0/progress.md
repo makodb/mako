@@ -14032,6 +14032,13 @@ deployments. All 2,451 control steps matched. Four of five separate
 source predictions on API commands still differed. All three reports
 replayed. No Mako run.
 
+**Driver and bucket review topics**
+(`f7c097da4be82bcd`, 21,765 histories, 5,242 rules, 2,771 documents, unchanged).
+The review index separates consecutive bucket intervals, collection
+listing and continuation, per-call and inherited read concern, and
+ObjectId generation across a fork. Unknown rules keep their review
+marker. All 29 focused report tests passed. No endpoint run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
