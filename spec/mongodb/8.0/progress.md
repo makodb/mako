@@ -14440,6 +14440,16 @@ heartbeat and topology steps. The first harness snapshot was invalidated
 by a test correction. The rerun passed 3,893 offline checks, replayed all
 three reports and used two agreeing manifests. No Mako run.
 
+**Check idle socket selection on the wire and through server changes**
+(`bf2dd74eabc05bf7`, 23,015 histories, 5,403 rules, 2,775 documents).
+The [driver review](driver-review.md) covers 2,371 of 3,857 flagged
+lines. Twelve single-client conversations matched all 54 calls. An
+internal ping reused the socket on success. A rejection or close
+triggered Unknown, one new greeting and a successful second read with
+retries disabled. The heartbeat outage checks matched all 21 calls
+and MongoDB matched all 64 discovery steps. All three reports replayed,
+two manifests agreed and 3,895 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

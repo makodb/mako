@@ -26,6 +26,7 @@ from mongo80 import client_errors, grid_partial, grid_removal, grid_streams, hea
 from mongo80 import grid_rejection
 from mongo80 import implicit_reads, retry_errors, runner_cases
 from mongo80 import retry_clocks
+from mongo80 import idle_connection
 from mongo80.terms import Contains, Violation, check
 import run as deployments
 import sources
@@ -283,6 +284,8 @@ class Peer(socketserver.BaseRequestHandler):
                         verify_command(message, event, limits, peer.bindings, ("ping", "endSessions"))
                     elif peer.retry_clocks:
                         clock_exchange(peer, message, event)
+                    elif peer.idle:
+                        verify_command(message, event, limits, peer.bindings, ("find", "ping"))
                     elif peer.bulk:
                         verify_bulk(message, event, limits, peer.bindings)
                     elif peer.grid:
@@ -307,7 +310,7 @@ class Peer(socketserver.BaseRequestHandler):
                         if result is not None:
                             raise Violation("unexpected response on an unacknowledged script")
                         continue
-                    if (peer.estimate or peer.logs) and result is None:
+                    if (peer.estimate or peer.logs or peer.idle) and result is None:
                         return
                     self.request.sendall(reply(message, number, result))
             extra = loss.frame(self.request)
@@ -395,6 +398,24 @@ def unreachable(binary, case, plan, replies):
     return {"greetingsClosed": closed}
 
 
+def idle_reads(binary, port, plan, case, replies):
+    if case not in idle_connection.CASES or (plan, replies) != case.compile():
+        raise Violation("unregistered idle selection script")
+    uri = driver.connection_string(port, plan, None)
+    if case.interval is not None:
+        uri += f"&socketCheckIntervalMS={case.interval}"
+    batch = list(driver.inputs(plan))
+    with driver._live_calls(binary, uri, plan, batch.__getitem__) as advance:
+        before = case.parameters["afterCall"]
+        previous = [advance() for _ in range(before)]
+        start = time.monotonic_ns()
+        time.sleep(idle_connection.DELAY / 1000)
+        elapsed = (time.monotonic_ns() - start) // 1000000
+        if not idle_connection.DELAY <= elapsed < 2500:
+            raise Violation("invalid idle selection delay")
+        return previous + [advance() for _ in plan.steps[before:]]
+
+
 def exercise(binary, case, plan, replies):
     if isinstance(case, (selection_outage.Case, heartbeat_outage.Case)):
         return unreachable(binary, case, plan, replies)
@@ -416,6 +437,7 @@ def exercise(binary, case, plan, replies):
         peer.index_pages = isinstance(case, index_controls.Case)
         peer.retirement = isinstance(case, session_sweep.Case)
         peer.retry_clocks = isinstance(case, retry_clocks.Case)
+        peer.idle = isinstance(case, idle_connection.Case)
         peer.clock_reads = []
         peer.inspect_indices = case is grid_removal.DIAGNOSTIC
         if peer.inspect_indices:
@@ -426,7 +448,7 @@ def exercise(binary, case, plan, replies):
         peer.write_error = isinstance(case, (write_responses.Case, client_errors.Case))
         peer.silent_hint = isinstance(case, silent_hints.Case)
         peer.bindings = {}
-        scripted = peer.exhaust or peer.session_script or peer.visibility
+        scripted = peer.exhaust or peer.session_script or peer.visibility or peer.idle
         peer.script = replies if scripted else list(zip(events, replies, strict=True))
         peer.limits = case.hello()
         peer.errors = []
@@ -439,6 +461,8 @@ def exercise(binary, case, plan, replies):
             try:
                 if peer.inspect_indices:
                     observations = driver.invoke(binary, peer.server_address[1], plan, removal_peer=peer)
+                elif peer.idle:
+                    observations = idle_reads(binary, peer.server_address[1], plan, case, replies)
                 elif scope is None:
                     observations = driver.invoke(binary, peer.server_address[1], plan)
                 else:
@@ -462,12 +486,14 @@ def exercise(binary, case, plan, replies):
                                                     refused=len(peer.errors) - 1)
             raise peer.errors[0]
         raise Violation(peer.errors[0])
-    if (peer.connections != 1 + int(bool(peer.reconnect))
-            or peer.received + peer.pushed != len(events) + int(peer.session_script)):
+    expected = len(replies) if peer.idle else len(events) + int(peer.session_script)
+    if peer.connections != 1 + int(bool(peer.reconnect)) or peer.received + peer.pushed != expected:
         raise Violation("incomplete driver conversation")
     if peer.retry_clocks:
         clock_events(observations, peer.clock_reads)
     bindings = check_calls(plan, observations)
+    if peer.idle:
+        return {"handshakes": peer.connections, "requests": peer.received, "events": len(events)}
     if peer.retry_clocks:
         if not bindings or peer.bindings != bindings:
             raise Violation("logical session differs between the retry and command events")
