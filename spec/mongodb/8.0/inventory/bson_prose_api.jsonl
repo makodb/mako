@@ -1,3 +1,6 @@
+{"name": "bson_decimal128_from_string", "return": "bool", "arguments": "const char *string, bson_decimal128_t *dec", "path": "src/libbson/src/bson/bson-decimal128.h", "line": 53}
+{"name": "bson_decimal128_from_string_w_len", "return": "bool", "arguments": "const char *string, int len, bson_decimal128_t *dec", "path": "src/libbson/src/bson/bson-decimal128.h", "line": 56}
+{"name": "bson_decimal128_to_string", "return": "void", "arguments": "const bson_decimal128_t *dec, char *str", "path": "src/libbson/src/bson/bson-decimal128.h", "line": 48}
 {"name": "bson_append_int32", "return": "bool", "arguments": "bson_t *bson, const char *key, int key_length, int32_t value", "path": "src/libbson/src/bson/bson.h", "line": 879}
 {"name": "bson_append_document_begin", "return": "bool", "arguments": "bson_t *bson, const char *key, int key_length, bson_t *child", "path": "src/libbson/src/bson/bson.h", "line": 798}
 {"name": "bson_append_document_end", "return": "bool", "arguments": "bson_t *bson, bson_t *child", "path": "src/libbson/src/bson/bson.h", "line": 816}

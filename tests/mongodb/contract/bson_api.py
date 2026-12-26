@@ -4,6 +4,7 @@ import re
 
 
 PROSE = {
+    "bson-decimal128.h": ("decimal128_from_string", "decimal128_from_string_w_len", "decimal128_to_string"),
     "bson.h": ("append_int32", "append_document_begin", "append_document_end", "append_regex_w_len",
                "append_iter", "append_binary", "validate_with_error", "validate_with_error_and_offset",
                "as_relaxed_extended_json", "as_canonical_extended_json", "init_from_json"),

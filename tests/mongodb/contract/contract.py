@@ -182,6 +182,7 @@ from mongo80 import binary_cases, calendar_cases, conversion_cases, date_form_ca
 from mongo80 import bson_cases, numeric_order_cases, path_cases, project_cases, sort_cases
 from mongo80 import comparison_cases, filtered_cases, multikey_joins, selector_cases, write_path_cases
 from mongo80 import decimal_cases, gap_cases, graph_cases, pattern_cases, quantile_cases, quantile_ranks
+from mongo80 import decimal_inputs
 from mongo80 import reduction_cases, series_cases, text_cases, text_transform_cases
 from mongo80 import hashed_cases
 from mongo80 import fusion_cases
@@ -2606,7 +2607,7 @@ def local_cases():
             bson_time.SUITE: bson_time.histories(sources.rows("oid_times")),
             vector_views.SUITE: vector_views.histories(sources.rows("bson_vectors")),
             bson_prose.SUITE: [*bson_prose.histories(), *dbrefs.validations(sources.rows("dbref_validation")),
-                               *uuid_binary.local()],
+                               *uuid_binary.local(), *decimal_inputs.local(sources.rows("bson_corpus"))],
             bson_corpus.SUITE: bson_corpus.histories(sources.rows("bson_corpus")),
             log_settings.SUITE: log_settings.histories(),
             uri_parser.SUITE: uri_parser.histories(sources.rows("uri_cases")),
@@ -3159,6 +3160,8 @@ def _suites():
     plans.extend(routing_admin_wire)
     decimal_wire = decimal_cases.roundtrip()
     plans.append(decimal_wire)
+    decimal_raw_inputs, decimal_client_inputs = decimal_inputs.histories(sources.rows("bson_corpus"))
+    plans.extend(decimal_raw_inputs)
     grid_vectors = sources.rows("gridfs")
     concern_rejections_wire.append(concern_rejections.paired(
         gridfs.explicit(grid_vectors, "grid_wc_read"), "filemd5"))
@@ -4080,6 +4083,7 @@ def _suites():
     routing_admin_clients = list(stable_client.ordinary(routing_admin.clients()))
     clients.extend(routing_admin_clients)
     decimal_clients = list(stable_client.ordinary([decimal_cases.client()]))
+    decimal_clients.extend(decimal_client_inputs)
     clients.extend(decimal_clients)
     lag_clients = isolation_client.histories()
     private_controls[sync_chaining.SUITE].extend(lag_clients)
@@ -4574,7 +4578,7 @@ def _suites():
             "buckets": buckets + bucket_clients,
             "array-expressions": array_exprs + array_clients,
             **focused,
-            "bson-decimal": [decimal_wire, *decimal_clients, decimal_restart],
+            "bson-decimal": [decimal_wire, *decimal_raw_inputs, *decimal_clients, decimal_restart],
             "bitwise": bit_filters + bit_expressions + bit_clients,
             "windows": window_stages + window_clients,
             operator_trials.SUITE: constraints + constraint_clients,

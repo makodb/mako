@@ -1,4 +1,54 @@
 {
+  "bson-binary-encrypted/binary-encrypted.md": [
+    {"lines":[17,18],"status":"context","rules":[],"note":"This document defines a binary layout. The marker count only captures its normative vocabulary. Consult the encryption scope for layout and deployment evidence."}
+  ],
+  "bson-binary-uuid/uuid.md": [
+    {"lines":[24,25],"status":"context","rules":[],"note":"Interpret the driver-independent UUID terms."},
+    {"lines":[41,51,109],"status":"design","rules":["client.uuid_explicit","client.uuid_binary"],"note":"Representation enums and constructors depend on a native UUID type. The C binary fixture deals directly in ordered bytes and subtype."},
+    {"lines":[137,138],"status":"case","rules":["client.uuid_explicit"],"note":"Check explicit representation selection, subtype compatibility and conversion in both directions on the native UUID observer."},
+    {"lines":[140,141],"status":"case","rules":["client.uuid_implicit_write","client.uuid_implicit_read"],"note":"Check the behavior of an existing implicit codec in standard, legacy and unspecified configurations."},
+    {"lines":[169],"status":"design","rules":[],"note":"Compatibility and migration documentation is a separate requirement."}
+  ],
+  "bson-binary-vector/bson-binary-vector.md": [
+    {"lines":[21,22],"status":"context","rules":[],"note":"Apply the normative terms to the numeric vector layout."},
+    {"lines":[28,123,155,201],"status":"design","rules":["client.vector_to_array","client.vector_from_array"],"note":"Review the API for explicit numeric construction and access separately from optional wrapper types and overloads."},
+    {"lines":[55],"status":"case","rules":["client.vector_from_array","client.vector_const_view"],"note":"Exercise int8, float32 and packed bit encodings and each typed view."},
+    {"lines":[183,186,187,188,196],"status":"case","rules":["client.vector_const_view","client.vector_from_array","client.helper_vectors"],"note":"Check dtype, metadata size and applicable padding, including empty packed vectors and incomplete floats. Pair the C views with the metadata-aware driver observer."},
+    {"lines":[189,190,192],"status":"partial","rules":["client.vector_const_view","client.vector_write_packed","client.helper_vectors"],"note":"Separate invalid low bits in the encoded input from writing bytes to a preallocated vector. Zeroing on write is different from an encoder rejection."},
+    {"lines":[194],"status":"design","rules":[],"note":"A recommendation for the next major release requires a separate release review."}
+  ],
+  "bson-corpus/bson-corpus.md": [
+    {"lines":[14,15],"status":"context","rules":[],"note":"Apply the stated normative vocabulary for this corpus."},
+    {"lines":[123,128],"status":"case","rules":["client.corpus_canonical","client.corpus_degenerate"],"note":"Compare normalized Extended JSON while preserving the specified type tags. Record C release skips separately."},
+    {"lines":[150],"status":"case","rules":["client.corpus_canonical","client.corpus_degenerate","client.corpus_relaxed"],"note":"Exercise the direct BSON and JSON conversions in both directions with the lossy exceptions and optional forms."},
+    {"lines":[166],"status":"partial","rules":["binary.corpus_storage","client.corpus_storage"],"note":"BSON storage through the C API checks exact bytes. A second language's native intermediate conversion assertions require independent coverage."},
+    {"lines":[183],"status":"context","rules":[],"note":"The driver may choose its own mechanism for these assertions."},
+    {"lines":[191],"status":"case","rules":["client.corpus_decode_error"],"note":"Check the negative BSON entries using the published C alternatives for decode errors."},
+    {"lines":[199,200,204,206,209],"status":"case","rules":["client.corpus_parse_error"],"note":"Check the Extended JSON-specific parse error. The source extractor also parses the JSON strings independently to rule out ordinary JSON syntax errors."},
+    {"lines":[224],"status":"case","rules":["client.corpus_decimal_error","client.decimal_invalid"],"note":"Use the string as a decimal input and require explicit rejection with a NaN output."},
+    {"lines":[229,230,231],"status":"case","rules":["client.corpus_deprecated"],"note":"Check supplied converted BSON and JSON representations for legacy types independently of their original forms."},
+    {"lines":[235,240,248],"status":"case","rules":["client.bson_null_keys"],"note":"Exercise embedded NUL rejection in names and regex inputs at construction and compare permitted string data."},
+    {"lines":[286],"status":"case","rules":["client.bson_duplicates","client.bson_duplicate_find","client.bson_duplicate_validate","client.bson_duplicate_json"],"note":"Preserve duplicate names as raw bytes for iteration, lookup, rebuild, validation and JSON comparison."},
+    {"lines":[389],"status":"case","rules":["client.corpus_decode_error"],"note":"Require errors on the corpus's non-Boolean payloads, including byte value two."},
+    {"lines":[393],"status":"partial","rules":["client.corpus_canonical","client.corpus_parse_error"],"note":"Check the canonical binary string and selected malformed inputs. A paired omitted-padding rejection needs a direct case."}
+  ],
+  "bson-decimal128/decimal128.md": [
+    {"lines":[13,65],"status":"case","rules":["wire.decimal","client.decimal","binary.corpus_storage"],"note":"Check signed zero, scale and nonfinite payload bits as BID through command, cursor and restart."},
+    {"lines":[21,23,53,103,105,107,122,146],"status":"design","rules":["client.decimal"],"note":"Native mappings, immutable value types, conversion accessors and arithmetic operator restrictions depend on the language. C storage is verified as an exact binary value."},
+    {"lines":[29,30],"status":"context","rules":[],"note":"Use the normative terms for the Decimal128 profile."},
+    {"lines":[71,75,79,83,88,89,94,98],"status":"case","rules":["client.decimal_construct","client.decimal_invalid","client.corpus_decimal_error"],"note":"Check clamping and exact conversion separately from overflow, underflow, inexact and syntactic rejection. Require all output bits with both C constructor signatures."},
+    {"lines":[111,116,119],"status":"partial","rules":["client.decimal_format","client.decimal_construct","client.decimal_length","client.decimal_length_261"],"note":"Check direct string rendering and construction including the length sentinel. Separate shortened input controls expose a byte-count disagreement on special spellings and exponents."},
+    {"lines":[127,138,140],"status":"partial","rules":["client.corpus_canonical","client.corpus_degenerate","client.decimal_noncanonical","client.decimal_noncanonical_261"],"note":"Check the Extended JSON wrapper and canonical rendering. Preserve both the zero rule for an out-of-range coefficient and the different published text on the extra C input."},
+    {"lines":[196,203],"status":"partial","rules":["client.decimal_format","client.decimal_invalid"],"note":"Check canonical NaN output and the negative text fixtures. The two optional families of alternate NaN spellings need a separate input inventory."}
+  ],
+  "bson-objectid/objectid.md": [
+    {"lines":[18,19],"status":"context","rules":[],"note":"Use the document's terminology for the ObjectId layout."},
+    {"lines":[42,44,47],"status":"case","rules":["client.oid_cycle","client.oid_time","client.oid_unsigned"],"note":"Check generated seconds and unsigned extraction through the 2038 boundary and inclusive maximum. Keep server expression projections separate."},
+    {"lines":[54,69],"status":"design","rules":[],"note":"The absence of process and counter accessors concerns the public API."},
+    {"lines":[56,71],"status":"partial","rules":["client.oid_fork","client.oid_cached_261"],"note":"Check stable process bytes and their fork behavior. Output samples cannot establish generator choice or the origin of its seed."},
+    {"lines":[64,65,67],"status":"partial","rules":["client.oid_cycle"],"note":"Observe the full counter cycle through wraparound. A random initial position is a separate property."},
+    {"lines":[77],"status":"case","rules":["client.oid_time","client.oid_cycle","client.oid_fork","client.oid_cached_261"],"note":"Exercise the four unsigned timestamp examples, overflow and fork cases. Retain the separate C expectation for a cached process identifier."}
+  ],
   "causal-consistency/causal-consistency.md": [
     {"lines":[17,18,46,50,55],"status":"context","rules":[],"note":"Read client, collection and database as driver-neutral terms."},
     {"lines":[88,89],"status":"design","rules":[],"note":"Method and type names may follow the driver's conventions."},

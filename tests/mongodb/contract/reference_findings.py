@@ -93,6 +93,8 @@ TOPICS = (
     ("Resetting inherited read concern", "client.concern_read_reset"),
     ("Consecutive preferred bucket intervals", "bucket.chain client.bucket_chain"),
     ("Canonical BSON and Extended JSON", "client.corpus_canonical"),
+    ("Decimal128 parser byte counts", "client.decimal_length"),
+    ("Noncanonical Decimal128 coefficient", "client.decimal_noncanonical"),
     ("Extended JSON parse errors", "client.corpus_parse_error"),
     ("Extended JSON query operators", "client.ejson_query"),
     ("Extended JSON number outside signed int64", "client.ejson_overflow"),

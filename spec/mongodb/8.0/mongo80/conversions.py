@@ -72,16 +72,25 @@ def unsigned(text):
     return text[1:] if text[:1] in ("+", "-") else text
 
 
-def decimal_text(text, rules):
-    require(text.isascii() and len(text) <= 96, "bounded ASCII decimal text")
+def decimal_text(text, rules, *, for_decimal=False):
+    # Extend only the Decimal128 target. Large exponents must never be
+    # materialized as huge powers in the binary64 ratio conversion.
+    require(text.isascii() and len(text) <= (1000 if for_decimal else 96), "bounded ASCII decimal text")
     significand, marker, exponent = unsigned(text).lower().partition("e")
     if (not significand.replace(".", "", 1).isdigit()
             or marker and not unsigned(exponent).isdigit()):
-        require("nan" not in text.lower() and "inf" not in text.lower(), "unknown special spelling")
+        if "nan" in text.lower() or "inf" in text.lower():
+            require(for_decimal and text in {
+                "Infi", "Infin", "Infini", "Infinit", "-Infinit", ".Infinity", "NaNq", "NaNs", "-9Inf",
+                "0Inf", "-0Inf", "0sNaN", "+.Inf", ".NaN", "-.NaN", "qNaN", "+.sNaN", "xNaN", "9Inf",
+            }, "unknown special spelling")
         rules.add("convert.floating_syntax")
         raise FloatingFailure()
     if marker:
-        require(abs(int(exponent)) <= 9999, "bounded decimal exponent")
+        limit = 10000 if for_decimal else 9999
+        require(abs(int(exponent)) <= limit or (for_decimal and significand == "0"
+                                                and abs(int(exponent)) == 2147483647),
+                "bounded decimal exponent")
     rules.add("convert.floating_text")
     return Decimal(text)
 
@@ -141,7 +150,7 @@ def as_decimal(n, rules):
         return arithmetic.encode(arithmetic.decimal(n))
     require(type(n) is str, "decimal text")
     ctx = arithmetic.context()
-    rounded = ctx.create_decimal(decimal_text(n, rules))
+    rounded = ctx.create_decimal(decimal_text(n, rules, for_decimal=True))
     if not rounded.is_finite() or ctx.flags[Underflow]:
         rules.add("convert.decimal_range")
         raise FloatingFailure()

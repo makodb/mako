@@ -4,7 +4,7 @@ import contract
 import bsoncodec
 import decimal_corpus
 import sources
-from mongo80 import decimal_cases
+from mongo80 import decimal_cases, decimal_inputs
 from mongo80.decimal128 import SIGN, NAN, InvalidDecimal, finite, parse, render
 from mongo80.predicate import predicate
 from mongo80.terms import Decimal128, Unsupported, Violation, check
@@ -73,8 +73,10 @@ class DecimalTests(unittest.TestCase):
         for cut in range(16):
             with self.assertRaises(Violation):
                 bsoncodec.Reader(expected[:cut]).value(19, 0)
+        raw, clients = decimal_inputs.histories(sources.rows("bson_corpus"))
         self.assertCountEqual([p.name for p in contract.compile_plans("bson-decimal")],
-                              ["decimal_wire", "driver-decimal128", "decimal_restart"])
+                              ["decimal_wire", "driver-decimal128", "decimal_restart",
+                               *(p.name for p in raw + clients)])
         restart = decimal_cases.roundtrip(reopen=True)
         self.assertIn("storage.journal", restart.steps[0].rules)
         self.assertIn("storage.recover", restart.steps[1].rules)

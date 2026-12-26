@@ -161,6 +161,35 @@ static bool build(prose_state_t *s, const bson_t *req, const char *api, bson_t *
 
 static bool observe(prose_state_t *s, const bson_t *req, bson_t *reply) {
     const char *api = text(req, "api");
+    if (!strcmp(api, "bson_decimal128_to_string")) {
+        bson_iter_t it;
+        bson_decimal128_t number;
+        if (!bson_iter_init_find(&it, req, "number") || !bson_iter_decimal128(&it, &number)) return false;
+        char out[BSON_DECIMAL128_STRING];
+        bson_decimal128_to_string(&number, out);
+        return BSON_APPEND_UTF8(reply, "value", out);
+    }
+    if (!strcmp(api, "bson_decimal128_from_string") || !strcmp(api, "bson_decimal128_from_string_w_len")) {
+        bson_decimal128_t number = {0};
+        const char *input;
+        int length;
+        if (!utf8(req, "text", &input, &length) || strlen(input) != (size_t)length) return false;
+        bool accepted;
+        if (!strcmp(api, "bson_decimal128_from_string")) {
+            accepted = bson_decimal128_from_string(input, &number);
+        } else {
+            bson_iter_t it;
+            if (!bson_iter_init_find(&it, req, "size") || !BSON_ITER_HOLDS_INT32(&it)) return false;
+            int32_t size = bson_iter_int32(&it);
+            if (size < -1 || size > length) return false;
+            accepted = bson_decimal128_from_string_w_len(input, size, &number);
+        }
+        bson_t value;
+        return BSON_APPEND_DOCUMENT_BEGIN(reply, "value", &value)
+            && BSON_APPEND_BOOL(&value, "accepted", accepted)
+            && BSON_APPEND_DECIMAL128(&value, "number", &number)
+            && bson_append_document_end(reply, &value);
+    }
     if (!strcmp(api, "bson_append_document_begin")) {
         if (s->nested) return false;
         s->nested = bson_append_document_begin(&s->parent, text(req, "key"), -1, &s->child);

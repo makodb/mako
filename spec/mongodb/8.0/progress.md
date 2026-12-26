@@ -14307,6 +14307,19 @@ timeouts and exercised rejected cleanup. They passed. Both reports
 replayed, both manifests agreed and 3,853 offline checks passed. The
 internal order of pruning stale sessions is still open. No Mako run.
 
+**Separate direct Decimal128 construction from aggregation conversion**
+(`7062e69df837e019`, 22,674 histories, 5,342 rules, 2,774 documents).
+The [driver review](driver-review.md) covers 869 of 3,857 flagged lines.
+Both forms of the C constructor agreed on all 1,056 corpus strings,
+including 131 rejections. Seven shortened byte counts and one extra
+formatter input differed. The eight independent C release predictions
+matched. Including earlier cases, 3,906 of 3,919 BSON prose calls and
+2,149 of 2,154 direct corpus calls matched. MongoDB matched 987 of 995
+decimal steps. Four inputs differed on both paths. All eight also
+satisfied the separate rounding-toward-zero prediction. All three
+reports replayed, both manifests agreed and 3,857 offline checks passed.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
