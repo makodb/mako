@@ -17,6 +17,7 @@ class Pair:
     base: dict
     compiler: object
     rule: str
+    rejected: bool = False
 
     @property
     def stem(self):
@@ -25,12 +26,14 @@ class Pair:
     def histories(self, table):
         require(self.key in table and self.field not in self.base, "one separate option")
         binding = table[self.key]
-        require(any(f["name"] == self.field for f in binding["options"]), "declared option position")
+        require(any(f["name"] == self.field and (f["state"] == crud_surface.REJECT) == self.rejected
+                    for f in binding["options"]), "declared option position")
         symbols = {c["name"] for c in binding["c"]}
         for present in (False, True):
             name = self.stem + ("_set" if present else "_omit")
             args = {**self.base, **({self.field: self.value} if present else {})}
-            selected = crud_surface.operation(table, binding["receiver"], binding["operation"], args)
+            selected = crud_surface.operation(table, binding["receiver"], binding["operation"], args,
+                                              rejecting=self.field if self.rejected and present else None)
             require(selected[0][0] == self.key and (self.field in selected[0][1]) == present, "option selection")
             plan, index = self.compiler(name, binding, args)
             call = plan.steps[index]
@@ -42,10 +45,11 @@ class Pair:
 
 
 def selections():
-    from . import crud_aggregate, crud_counts, crud_find
+    from . import crud_aggregate, crud_counts, crud_find, crud_writes
     yield from crud_find.pairs()
     yield from crud_counts.pairs()
     yield from crud_aggregate.pairs()
+    yield from crud_writes.pairs()
 
 
 def programs(table):

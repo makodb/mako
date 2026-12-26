@@ -560,6 +560,13 @@
         "cursor.limit_exhaust"
       ]
     },
+    "client.crud_sort_item": {
+      "kind": "driver",
+      "related": [
+        "client.crud_many_sort"
+      ],
+      "reason": "The updateMany reference describes an array of write errors or concern errors for a server error. The release handles a rejected command through errorReplies separately. Test the item interpretation on that rejection while retaining a true item-error control for the unbound array identifier."
+    },
     "client.crud_aggregate_deadline": {
       "kind": "driver",
       "related": [

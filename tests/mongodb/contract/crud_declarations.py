@@ -268,10 +268,12 @@ def summarize(rows, bindings, inputs, plans=None):
         states = Counter(f["state"] for f in entry["options"])
         status.update(states)
         eligible = {f["name"] for f in entry["options"] if f["state"] in (surface.PUBLIC, surface.DEPRECATED)}
-        paired = set(comparisons.get(key, []))
+        rejected = {f["name"] for f in entry["options"] if f["state"] == surface.REJECT}
+        negative = rejected.intersection(comparisons.get(key, []))
+        paired = set(comparisons.get(key, [])) - negative
         ensure(paired <= eligible, "positive and deprecated input pairs")
         lines.append({"method": key, "line": entry["line"], "source": entry["source"], "route": entry["route"],
-                      "paired": sorted(paired), "unpaired": sorted(eligible - paired),
+                      "paired": sorted(paired), "unpaired": sorted(eligible - paired), "negative": sorted(negative),
                       "symbols": [c["name"] for c in entry["c"]], "model": ".WriteModel." in key,
                       "states": dict(states), "examples": examples[key], "submitted": dict(sorted(observed[key].items()))})
     members = [m for r in rows for m in r["members"]]
@@ -303,6 +305,8 @@ def markdown(data):
     yield (f"Paired counts {paired} of {total} current or deprecated option positions with a separate "
            "[set and omit control](mongo80/crud_pairs.py) in `crud-arguments`. Deprecated inputs can require "
            "rejection. The counts describe scheduled checks. See the audit for results.")
+    if any(row["negative"] for row in data["bindings"]):
+        yield "The separate updateMany sort contrast includes a required server error and raw command controls."
     yield ""
     yield "| Declaration | Current | Deprecated | Later | Error | Submitted | Paired | C route |"
     yield "|---|---:|---:|---:|---:|---:|---:|---|"

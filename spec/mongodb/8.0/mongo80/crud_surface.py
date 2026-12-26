@@ -58,7 +58,7 @@ def model(bindings, scope, entry):
     return operation(bindings, scope + ".WriteModel", name, fields)
 
 
-def operation(bindings, receiver, method, arguments):
+def operation(bindings, receiver, method, arguments, *, rejecting=None):
     """Resolve a flat unified-test call using the declared positional and options types."""
     key = binding_key(receiver, method)
     require(key in bindings and type(arguments) is dict, "registered CRUD operation")
@@ -68,12 +68,14 @@ def operation(bindings, receiver, method, arguments):
     require(parameters.keys().isdisjoint(options) and parameters.keys() <= arguments.keys(),
             "all positional CRUD fields")
     require(arguments.keys() <= (parameters.keys() | options.keys()), "declared CRUD field")
+    require(rejecting is None or rejecting in arguments and rejecting in options
+            and options[rejecting]["state"] == REJECT, "a declared server rejection")
     fields = []
     nested = []
     for name, value in arguments.items():
         spec = parameters.get(name) or options[name]
         if name in options:
-            require(spec["state"] in (PUBLIC, DEPRECATED), "in-scope option for positive 8.0 call")
+            require(name == rejecting or spec["state"] in (PUBLIC, DEPRECATED), "in-scope option for positive 8.0 call")
             fields.append(name)
         if spec["type"] in ("NamespaceWriteModelPair[]", "WriteModel[]"):
             require(receiver in (COLLECTION, CLIENT) and method == "bulkWrite"

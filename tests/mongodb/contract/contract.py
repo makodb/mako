@@ -72,7 +72,7 @@ from mongo80 import boundaries, client_batches, client_exhaust
 from mongo80 import descriptions, client_settings, client_owners, client_modify, client_txn_opts
 from mongo80 import callback_client, client_commit, estimated, stored_keys, update_programs
 from mongo80 import api_peer, api_programs, api_uri, crud_programs, preferred_output, silent_hints, write_responses
-from mongo80 import crud_pairs, crud_surface
+from mongo80 import crud_pairs, crud_surface, crud_writes
 from mongo80 import apm, client_metadata, monitored_concern, monitored_reads, monitored_writes, private_events
 from mongo80 import command_logs, discovery_callbacks, discovery_logs, monitored_batches, private_logs, selection_logs
 from mongo80 import log_limits
@@ -3023,6 +3023,8 @@ def _suites():
     bit_filters = list(bit_cases.queries())
     find_wire.extend(bit_filters)
     crud_wire = list(crud_cases.histories())
+    sort_controls = list(crud_writes.wire_sort())
+    crud_wire.extend(sort_controls)
     dated = list(date_cases.histories())
     crud_wire.extend(dated)
     collated = [*collation_cases.histories(), *collated_sets.histories(), *collated_projections.programs(False)]
@@ -4501,7 +4503,7 @@ def _suites():
             "silent-hints": hinted_silent,
             "preferred-outputs": preferred,
             "crud-programs": promoted,
-            crud_pairs.SUITE: crud_contrasts,
+            crud_pairs.SUITE: sort_controls + crud_contrasts,
             "api-programs": api_published,
             "api-ping": api_pings,
             api_uri.SUITE: api_connections,
@@ -4604,7 +4606,8 @@ def coverage(details=False, command=None):
               "driverSources": driver_scope.summarize(sources.rows("driver_scope"), registry),
               "crudSurface": crud_declarations.summarize(sources.rows("crud_declarations"),
                                                          sources.rows("crud_bindings"), sources.rows("crud_programs"),
-                                                         compile_plans(crud_pairs.SUITE)),
+                                                         [p for p in compile_plans(crud_pairs.SUITE)
+                                                          if p.name.startswith("driver-")]),
               "driverLocal": local_inventory(registry),
               "poolEvents": {p.name: p.profile for p in compile_plans("pool-events")},
               "poolFaults": {p.name: p.profile for p in compile_plans(pool_faults.SUITE)},

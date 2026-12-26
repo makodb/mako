@@ -17526,6 +17526,28 @@ cursor sends no await deadline. Compare the [recommendation](https://github.com/
 to send maxTimeMS on both continuations even for an ordinary cursor
 on the same events. Neither prediction sends it on the initial command.
 
+The [collection write pairs](mongo80/crud_writes.py) start with two
+rows and read the whole collection after the operation, including
+expected failures. In a batch beginning with a duplicate key, two
+later documents enter the collection only for ordered false. Bind
+the inserted or upserted identity to the supplied integer key. Keep
+collation and hints at statement scope in ordinary updates and
+deletes. One atomic command carries its own options. Translate
+projection to fields and AFTER to new, and inspect the selected
+image separately from the readback.
+
+The updateMany signature shares sort with updateOne. The [server
+test](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/core/write/update/updateOne_sort.js#L333-L338)
+requires FailedToParse when sort is combined with multi true. Test
+all four combinations on the wire and the invalid option through
+the C helper. The [C release](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-write-command.c#L1127-L1140)
+preserves a rejected command in errorReplies. Check the
+[page's array description](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/doc/mongoc_collection_update_many.rst#L35-L51)
+independently. A [missing array filter](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/core/write/update/update_arrayFilters.js#L483-L490)
+instead produces an indexed item error with code 2 on an ordinary
+update. On findAndModify the same missing filter rejects the command.
+Verify no change after each rejection.
+
 ## Published CRUD programs
 
 The [extractor](../../../tests/mongodb/contract/published_crud.py) checks

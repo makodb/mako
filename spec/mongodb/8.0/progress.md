@@ -14174,6 +14174,18 @@ therefore differed. All 345 published program steps passed.
 Both selections replayed and both manifests agreed. All 3,822
 offline checks passed. No Mako run.
 
+**Collection writes, command rejection and item errors**
+(`1b8d0e36850307b6`, 22,111 histories, 5,300 rules, 2,772 documents).
+[Ten write operations](mongo80/crud_writes.py) add 63 positive
+option contrasts and one negative contrast. The raw and C controls
+confirm a command error 9 for sort with multi and a raw error reply
+on the C result. A missing array binding in update gives an indexed
+item error 2. All 686 argument steps, 345 published program steps
+and 129 CRUD option steps passed. The two await recommendations
+and one error-array interpretation differed. All three selections
+replayed, both manifests agreed and all 3,825 offline checks passed.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

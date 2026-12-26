@@ -418,9 +418,13 @@ def find_and_modify(data, request, rules, reject=None, default=None, *, indexes=
     if current_date.malformed(request.get("update")):
         rules.add("date.reject")
         return fail()
-    require(not mode or remove or type(request["update"]) is dict and set(request["update"]) == {"$set"}
+    # Explicit binary collation on an integer key selects exactly what the
+    # default binary comparison selects for these modifier and replacement calls.
+    binary_key = (mode == {"locale": "simple"} and set(selector) == {"_id"} and type(selector["_id"]) is int
+                  and "arrayFilters" not in request)
+    require(not mode or binary_key or remove or type(request["update"]) is dict and set(request["update"]) == {"$set"}
             and ("arrayFilters" not in request or filtered.active(request["update"])),
-            "collated remove or assignment only")
+            "collated remove, assignment or binary key change only")
     score = None
     if fulltext.has_text(selector):
         require(not (upsert or mode or scope), "simple text image")

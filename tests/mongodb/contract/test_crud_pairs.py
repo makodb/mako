@@ -88,6 +88,59 @@ class CrudPairs(unittest.TestCase):
             else:
                 self.assertFalse(hasattr(deadline, "review"))
 
+    def test_collection_writes_read_back_state_even_after_failure(self):
+        from mongo80 import crud_writes
+        data = crud_pairs.summary(self.table, self.plans)
+        for method in crud_writes.SAMPLES:
+            key = "Collection." + method
+            self.assertCountEqual(data[key], [f["name"] for f in self.table[key]["options"]
+                                              if f["state"] != crud_surface.NEWER])
+        for field in ("comment", "bypassDocumentValidation", "let", "hint", "collation", "sort", "upsert"):
+            step = self.call("updateOne", field)
+            cmd = step.expect.fields["events"][0]["command"]
+            nested = cmd.fields["updates"][0]
+            outer = field in ("comment", "bypassDocumentValidation", "let")
+            present, absent = (cmd, nested) if outer else (nested, cmd)
+            self.assertIn(field, absent.absent)
+            self.assertEqual(present.fields[field], step.request["opts"][field])
+            control = self.call("updateOne", field, False).expect.fields["events"][0]["command"]
+            self.assertIn(field, control.absent if outer else control.fields["updates"][0].absent)
+        for tag, expected in (("omit", [1, 2]), ("set", [1, 2, 3, 4])):
+            plan = self.by_name["driver-arg_Collection_insertMany_ordered_" + tag]
+            self.assertIs(plan.steps[1].expect.fields["success"], False)
+            self.assertEqual([row["_id"] for row in plan.steps[2].expect.fields["rows"]], expected)
+
+    def test_invalid_multi_sort_is_a_command_error_and_no_default(self):
+        from mongo80 import crud_writes
+        program = self.call("updateMany", "sort")
+        reply = program.expect.fields["reply"]
+        self.assertIn("writeErrors", reply.absent)
+        self.assertEqual(reply.fields["errorReplies"][0].fields["code"].value, 9)
+        self.assertNotIn("writeErrors", reply.fields)
+        self.assertIn("writeErrors", program.review.expect.fields["reply"].fields)
+        self.assertTrue(self.call("updateMany", "sort", False).expect.fields["success"])
+        plans = list(crud_writes.wire_sort())
+        self.assertEqual(len(plans), 4)
+        self.assertEqual([s.steps[1].expect.fields["ok"].value for s in plans], [1, 1, 1, 0])
+        self.assertEqual(plans[-1].steps[2].expect.fields["cursor"].fields["firstBatch"], crud_writes.ROWS)
+
+    def test_one_missing_binding_has_distinct_error_envelopes(self):
+        for method in ("updateOne", "updateMany", "findOneAndUpdate"):
+            step = self.call(method, "arrayFilters", False)
+            self.assertEqual(step.expect.fields["error"].fields["code"], 2)
+            reply = step.expect.fields["reply"].fields
+            if method == "findOneAndUpdate":
+                self.assertEqual(reply["ok"].value, 0)
+            else:
+                self.assertEqual(reply["writeErrors"][0].fields["index"].value, 0)
+                self.assertEqual(reply["matchedCount"], 0)
+            self.assertTrue(self.call(method, "arrayFilters").expect.fields["success"])
+        for method in ("findOneAndReplace", "findOneAndUpdate"):
+            step = self.call(method, "returnDocument")
+            self.assertIs(step.request["new"], True)
+            self.assertNotEqual(step.expect.fields["reply"].fields["value"],
+                                self.call(method, "returnDocument", False).expect.fields["reply"].fields["value"])
+
     def test_window_options_move_to_stages_only_for_count_documents(self):
         for name in ("skip", "limit"):
             helper = self.call("countDocuments", name)
