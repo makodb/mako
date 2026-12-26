@@ -126,6 +126,7 @@ def command_line():
                                           "oidc-human",
                                           "trace-client", "trace-fields", "trace-errors", "trace-cursors",
                                           "catalog-deadlines", "read-deadlines", "deadline-options",
+                                          "session-deadlines",
                                           "generic-commands",
                                           "dbrefs",
                                           "uuid-binary",

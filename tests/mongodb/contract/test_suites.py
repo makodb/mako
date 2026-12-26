@@ -145,6 +145,7 @@ class SuiteTests(unittest.TestCase):
                             "catalog-deadlines": helpers,
                             "read-deadlines": helpers,
                             "deadline-options": helpers,
+                            "session-deadlines": helpers,
                             "generic-commands": helpers,
                             "dbrefs": helpers,
                             "uuid-binary": helpers,

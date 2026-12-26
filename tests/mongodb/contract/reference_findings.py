@@ -266,6 +266,18 @@ TOPICS = (
      "client.budget_out_lifetime client.budget_merge_lifetime"),
     ("Server command time range", "option.time_allowed option.time_negative option.time_wide "
      "option.time_invalid client.time_limit"),
+    ("Transaction session defaults and callback budgets", "client.session_budget_commit_client client.session_budget_commit_session "
+     "client.session_budget_commit_operation client.session_budget_abort_client "
+     "client.session_budget_abort_session client.session_budget_abort_operation "
+     "client.session_budget_end_client client.session_budget_end_session "
+     "client.session_budget_end_operation client.session_budget_callback_client "
+     "client.session_budget_callback_client_zero client.session_budget_callback_client_finite "
+     "client.session_budget_callback_session client.session_budget_callback_session_zero "
+     "client.session_budget_callback_session_finite client.session_budget_callback_operation "
+     "client.session_budget_callback_operation_zero "
+     "client.session_budget_callback_operation_finite"),
+    ("Transaction callback write after a pause", "client.session_budget_update_client "
+     "client.session_budget_update_session client.session_budget_update_operation"),
     ("Trace exception types", "client.trace_network client.trace_server"),
     ("Trace error placement and redaction", "client.span_retry_clean client.span_retry_first "
      "client.span_server_code client.span_server_app client.span_server_record client.span_network_command "

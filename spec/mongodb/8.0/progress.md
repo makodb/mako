@@ -14741,6 +14741,17 @@ observations do not establish the cause of the earlier timeout.
 Both reports replayed, two manifests agreed and 3,974 offline checks
 passed. No Mako run.
 
+**Test the lifetime of a session budget across a transaction**
+(`64c927b7ea8b1e3d`, 23,388 histories, 5,608 rules, 2,777 documents).
+Node matched 18 of 21 session schedules. After a 400 ms pause the three
+updates spent the remaining client, session or callback budget. The
+three findOne operations used 7,599 to 7,600 ms, the original client
+limit. The respective commit budgets were 7,190, 5,090 and 2,990 ms.
+All six explicit read overrides failed before dispatch. The abort
+budget was refreshed and the separate client found no committed row.
+The report replayed, 564 of 567 steps passed including setup, both
+manifests agreed and 3,978 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
