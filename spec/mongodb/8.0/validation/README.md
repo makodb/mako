@@ -2,6 +2,11 @@
 
 ## Latest full audit
 
+The [December 26 monitor run](monitors-initial.md) covers 5,771
+rules at `b1e42006ed`. It includes 60 blocked steps and a withheld
+comparison. The original report and the isolated controls remain
+separate. See the [timing breakdown](monitors-initial.md#elapsed-time).
+
 See [Interface and driver review](#interface-and-driver-review)
 at `debb88f6ab` for the latest complete set of selections.
 The [checkpoint](interfaces-checkpoint.md) summarizes the results.
