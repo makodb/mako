@@ -2183,7 +2183,7 @@ def validate(plans, rules, layer="wire"):
         elif plan.name == await_commit.NAME or any(type(s) is await_commit.Controlled for s in plan.steps):
             if layer != "wire" or not same_pattern(plan, await_commit.history()):
                 raise ValueError("invalid awaitData schedule")
-        elif any({*backup_barriers.WAIT.values(), "backup.worker", "backup.queued"}.intersection(s.rules)
+        elif any({*backup_barriers.DEADLINES, "backup.worker", "backup.queued"}.intersection(s.rules)
                  for s in plan.steps):
             from mongo80.terms import same_pattern
             if layer != "wire" or not any(same_pattern(plan, p) for p in backup_barriers.conflicts()):

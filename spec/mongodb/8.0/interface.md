@@ -18303,7 +18303,37 @@ an unused namespace with `$ownOps`. Require a command error with a
 positive code and message on each malformed request. A failed type
 check is terminal so a possible lock cannot affect a later probe.
 
-Only the field table specifies the unit and failure condition. The
+Separately check the reply an operation would return if it took
+effect like its enabled control. For the two string cases and either
+binary backup field that means a first acquisition with a count of
+one. For binary `$all` that means a nonempty inventory. For binary
+`$ownOps` the unused namespace still selects no rows. Check the
+same conditions through the C driver, including the exact malformed
+BSON in the started event. No successful result proves a conversion
+rule, a timeout duration or a change of authorization. Check those
+properties separately with legal values.
+
+Only the field table specifies the unit and failure condition. It
+also gives a default of 90,000 ms. Use three otherwise identical
+deployments with a prepared insert. Omit the timeout in the first,
+then supply the default under each spelling on the others. Use a
+fresh database for each case and no other deadline in the command.
+Measure from dispatch on a separate connection until the socket first
+becomes readable. Require a failed reply while the insert remains
+prepared. Reject a response more than one millisecond early. This
+allows one tick for millisecond rounding. A two-minute observation
+window bounds the test. A missed reply fails even when a later one
+arrives after cleanup. A matching default cannot establish that a
+nondefault value works.
+
+On a missed reply in either window, make one diagnostic query from
+another connection before aborting. Report a waiting worker only
+when the result contains exactly one `fsyncLockWorker` waiting for
+a lock and a closed cursor. An empty result, an unexpected shape or
+a transport error leaves its state unconfirmed. This query cannot
+earn a passing verdict.
+
+The
 [release contention test](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/sharding/fsync_with_prepared_transaction.js#L75-L105)
 identifies a conflicting prepared transaction. On the primary of the
 single config shard prepare an insert. The 250 ms acquisition limit

@@ -3,10 +3,10 @@
 from dataclasses import replace
 
 from . import locks, owner_indexes, owners, partitions, prepared, replica, routing, secure
-from .client import ClientHistory
+from .client import ClientHistory, ComparedCall
 from .model import Model
 from .option_pairs import monitored, rejection
-from .terms import Contains, Long, Number, ShardResult, ShardResults, fail, ok, require
+from .terms import Contains, Long, Number, ShardResult, ShardResults, SourceReview, fail, ok, require
 
 SUITE = "backup-barriers"
 FIELD = "fsyncLockAcquisitionTimeoutMillis"
@@ -14,6 +14,9 @@ SYNTAX = "fsyncLockAcquisitionTimeout"
 PREFIX = "prepared_fsync_"
 PROBES = (FIELD, SYNTAX)
 WAIT = {FIELD: "backup.wait", SYNTAX: "backup.syntax_wait"}
+DEFAULT = 90000
+BASELINE = "backup.default_wait"
+DEADLINES = frozenset((*WAIT.values(), BASELINE))
 TYPED = ("lock", FIELD, "$all", "$ownOps")
 
 
@@ -51,8 +54,10 @@ def invalid(option):
     good = acquire(option, False)
     bad = {**good.request, option: "not a duration"}
     rule = "backup.field_type" if option == FIELD else "backup.syntax_type"
+    other = "backup.field_lock" if option == FIELD else "backup.syntax_lock"
     # Only the longer spelling has a typed row in the manual field table.
     return replace(good, request=bad, rules=(*routing.WIRE, rule), expect=fail(),
+                   review=SourceReview(other, good.expect),
                    invalid_type=option if option == FIELD else None)
 
 
@@ -82,13 +87,27 @@ def option_control(path):
         control = (controls["locks_all"].steps[0] if path == "$all"
                    else controls["locks_filters"].steps[1])
         steps.append(control)
-    steps.append(rejection(routing.WIRE, control.request, path, "backup.option_type"))
+    denied = rejection(routing.WIRE, control.request, path, "backup.option_type")
+    rule = "backup.binary_lock" if control.command == "fsync" else "backup.binary_inventory"
+    steps.append(replace(denied, review=SourceReview(rule, control.expect)))
     return barrier.finish()
+
+
+def compare_terminal(client, rule, expected):
+    # Preserve the exact submitted command in both event predicates.
+    trial = client.steps[-1]
+    require(not trial.expect.fields["success"] and trial.command in ("fsync", "currentOp"),
+            "terminal backup rejection")
+    success = Contains({"events": trial.expect.fields["events"], "success": True, "reply": expected}, ("error",))
+    compared = ComparedCall.alongside(trial, rule, success)
+    return replace(client, steps=(*client.steps[:-1], compared))
 
 
 def clients():
     for path in TYPED:
-        yield monitored(option_control(path), "client.backup_option")
+        plan = option_control(path)
+        calls = monitored(plan, "client.backup_option")
+        yield compare_terminal(calls, "client.backup_control", plan.steps[-1].review.expect)
     for option in PROBES:
         for wide in False, True:
             a = secure.Access()
@@ -99,7 +118,10 @@ def clients():
                 s = invalid(option)
                 body = dict(s.request)
                 a.send("client.backup_type", body.pop("$db"), body, s.expect, allowed=False)
-            yield ClientHistory("driver-locks_" + name(option, wide), tuple(a.calls))
+            plan = ClientHistory("driver-locks_" + name(option, wide), tuple(a.calls))
+            if not wide:
+                plan = compare_terminal(plan, "client.backup_acquire", invalid(option).review.expect)
+            yield plan
 
 
 def limited(option=FIELD):
@@ -113,12 +135,30 @@ def abort_local():
     return replace(abort, request={**abort.request, "writeConcern": {"w": 1}})
 
 
-def deadline(option=FIELD):
+def deadline(option=FIELD, *, baseline=False):
     """Terminal check. The adapter aborts the private fixture even after a missed deadline."""
-    stmt = limited(option)
-    db = PREFIX + ("deadline" if option == FIELD else "syntax_deadline")
+    require(type(baseline) is bool, "known backup clock")
+    if baseline:
+        require(option in (None, FIELD, SYNTAX), "omitted or explicit default")
+        stmt = {"fsync": 1, "lock": True}
+        if option is not None:
+            stmt[option] = DEFAULT
+        suffix = {None: "omitted", FIELD: "field", SYNTAX: "syntax"}[option]
+        db = PREFIX + "default_" + suffix
+        rule = BASELINE
+    else:
+        stmt = limited(option)
+        db = PREFIX + ("deadline" if option == FIELD else "syntax_deadline")
+        rule = WAIT[option]
     return prepared.schedule(db, (*prepared.begin(db), prepared.setup(),
-                                  locks.admin(WAIT[option], stmt, fail())))
+                                  locks.admin(rule, stmt, fail())))
+
+
+def deadlines():
+    for option in PROBES:
+        yield deadline(option)
+    for option in (None, *PROBES):
+        yield deadline(option, baseline=True)
 
 
 def worker():
@@ -153,8 +193,8 @@ def contended(commit, option=FIELD):
 
 
 def conflicts():
+    yield from deadlines()
     for option in PROBES:
-        yield deadline(option)
         yield contended(False, option)
         yield contended(True, option)
 

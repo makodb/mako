@@ -14111,6 +14111,18 @@ independent execution checks matched. The separate shard map check
 still differed. Strict enableSharding was refused with 323 on the
 same clients. The report replayed. No Mako run.
 
+**Backup lock defaults and observations during a missed deadline**
+(`447149d43536e8ac`, 21,796 histories, 5,270 rules, 2,771 documents).
+Both manifests agreed and all 3,802 offline checks passed. The
+[backup cases](interface.md#backup-lock-timeout-profiles) passed
+353 of 370 steps. Twelve type checks differed and all twelve separate
+enabled outcomes matched. Both 250 ms limits went unanswered for
+ten seconds. With the timeout omitted or the documented 90,000 ms
+supplied under either spelling, no response arrived in 120 seconds.
+In all five cases one worker was still waiting for a lock before
+abort. All 26 operation access steps passed. Both reports replayed.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

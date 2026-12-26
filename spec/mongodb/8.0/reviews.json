@@ -497,6 +497,62 @@
       ],
       "reason": "An encryption schema without the namespace has a release-specific rejection. Test schema validation before strict API field exclusion."
     },
+    "backup.field_lock": {
+      "kind": "interpretation",
+      "reason": "The field table gives an integer duration. Keep the string rejection. The documented first acquisition still defines a specific count to test if the command takes effect.",
+      "related": [
+        "backup.field_type",
+        "backup.timed",
+        "backup.default_wait",
+        "backup.wait"
+      ]
+    },
+    "backup.syntax_lock": {
+      "kind": "interpretation",
+      "reason": "The syntax uses the shorter name. An ordinary first lock has the same observable count whether or not the server recognizes a timeout. Preserve both the type and contention requirements.",
+      "related": [
+        "backup.syntax_type",
+        "backup.syntax",
+        "backup.default_wait",
+        "backup.syntax_wait"
+      ]
+    },
+    "backup.binary_lock": {
+      "kind": "interpretation",
+      "reason": "The field table requires Boolean lock and integer timeout. Compare each result with that of the enabled control without admitting binary to either type or inferring a coercion.",
+      "related": [
+        "backup.option_type",
+        "backup.acquire",
+        "backup.timed"
+      ]
+    },
+    "backup.binary_inventory": {
+      "kind": "interpretation",
+      "reason": "The two Boolean options affect different things. Retain the rejection and compare only the unfiltered nonempty list and empty namespace result from the corresponding controls. Separate authenticated cases test access rights.",
+      "related": [
+        "backup.option_type",
+        "backup.inventory",
+        "backup.filter"
+      ]
+    },
+    "client.backup_acquire": {
+      "kind": "driver",
+      "reason": "The same simple client call must preserve the string under either interpretation. Verify the complete first lock response separately from the typed rejection.",
+      "related": [
+        "client.backup_type",
+        "backup.field_lock",
+        "backup.syntax_lock"
+      ]
+    },
+    "client.backup_control": {
+      "kind": "driver",
+      "reason": "The database command event must carry the actual binary argument. Separately test the enabled result for each original control, with no credit toward the public type restriction.",
+      "related": [
+        "client.backup_option",
+        "backup.binary_lock",
+        "backup.binary_inventory"
+      ]
+    },
     "api.primary_execution": {
       "kind": "interpretation",
       "reason": "The manual, version list and declaration support strict refusal. A separate application of the ordinary move postcondition tests what happened if the command executed. It grants no admission to version one.",

@@ -39,8 +39,37 @@ class BackupBarrierTests(unittest.TestCase):
                 self.assertEqual(plan.steps[0], plan.steps[-2])
                 self.assertTrue(plan.steps[2].expect.fields["fsyncLock"])
 
+    def test_enabled_controls_use_the_submitted_value_in_both_events(self):
+        clients = {p.name: p for p in backup.clients()}
+        controls = [(backup.option_control(k), "driver-locks_option_" + k.removeprefix("$")) for k in backup.TYPED]
+        controls.extend((backup.invalid_case(k), "driver-locks_" + backup.name(k, False)) for k in backup.PROBES)
+        for raw, name in controls:
+            trial = raw.steps[-1]
+            c = clients[name].steps[-1]
+            success = c.review.expect
+            self.assertTrue(run.terminal_review(raw, len(raw.steps)))
+            self.assertTrue(run.terminal_review(clients[name], len(clients[name].steps)))
+            self.assertTrue(same_pattern(trial.review.expect, success.fields["reply"]))
+            self.assertTrue(same_pattern(c.expect.fields["events"], success.fields["events"]))
+            self.assertEqual(c.request["command"], {k: v for k, v in trial.request.items() if k != "$db"})
+            self.assertTrue(success.fields["success"])
+            self.assertIn("error", success.absent)
+            if trial.command == "fsync":
+                body = {"ok": 1, "lockCount": Long(1)}
+                bad = dict(body, lockCount=Long(2))
+            else:
+                rows = [{"op": "command"}]
+                all_ops = "$all" in trial.request
+                body = {"ok": 1, "inprog": rows if all_ops else []}
+                bad = dict(body, inprog=[] if all_ops else rows)
+            check(trial.review.expect, body, {})
+            with self.assertRaises(Violation):
+                check(trial.expect, body, {})
+            with self.assertRaises(Violation):
+                check(trial.review.expect, bad, {})
+
     def test_syntax_request_runs_on_both_sides_of_each_decision(self):
-        self.assertEqual(len({p.name for p in backup.conflicts()}), 6)
+        self.assertEqual(len({p.name for p in backup.conflicts()}), 9)
         initial = backup.deadline(backup.SYNTAX)
         limited = initial.steps[-1]
         self.assertIn("backup.syntax_wait", limited.rules)
@@ -58,12 +87,67 @@ class BackupBarrierTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             run.backup_deadline(wrong, len(wrong.steps), None, 1, {})
         with (patch.object(run.wire, "connect"), patch.object(run.wire, "dispatch"),
+              patch.object(run, "backup_worker_state", return_value="unconfirmed"),
               patch.object(run.select, "select", return_value=([], [], [])),
               patch.object(run.wire, "completion", return_value={"ok": 0}),
               patch.object(run.wire, "exchange") as aborted):
             with self.assertRaises(TimeoutError):
                 run.backup_deadline(initial, len(initial.steps), None, 1, {})
             self.assertEqual(aborted.call_args.args[2].command, "abortTransaction")
+
+    def test_default_acquisition_clock_has_three_distinct_inputs(self):
+        cases = [p for p in backup.deadlines() if backup.BASELINE in p.steps[-1].rules]
+        self.assertEqual(len(cases), 3)
+        self.assertEqual(len({p.name for p in cases}), 3)
+        for option, plan in zip((None, *backup.PROBES), cases, strict=True):
+            request = {"fsync": 1, "lock": True, "$db": "admin"}
+            if option is not None:
+                request[option] = 90000
+            self.assertEqual(plan.steps[-1].request, request)
+            self.assertTrue(plan.steps[-1].on_member)
+            self.assertEqual(plan.steps[-2].command, "prepareTransaction")
+            altered = replace(plan.steps[-1], request={**request, "maxTimeMS": 90000})
+            forged = replace(plan, steps=(*plan.steps[:-1], altered))
+            with self.assertRaisesRegex(ValueError, "invalid terminal"):
+                run.backup_deadline(forged, len(plan.steps), None, 1, {})
+            with self.assertRaisesRegex(ValueError, "invalid transaction preparation"):
+                contract.validate([forged], contract.rulebook())
+        with self.assertRaises(Unsupported):
+            backup.deadline(None)
+        with self.assertRaises(Unsupported):
+            backup.deadline("other", baseline=True)
+
+    def test_timeout_needs_a_failure_after_waiting_and_before_release(self):
+        p = backup.deadline(None, baseline=True)
+        for ns, ready, expected in ((200_000_000, True, Violation), (89_998_999_999, True, Violation),
+                                    (89_999_000_000, True, None), (90_100_000_000, True, None),
+                                    (120_000_000_000, False, TimeoutError)):
+            events = []
+            with (patch.object(run.wire, "connect"), patch.object(run.wire, "dispatch"),
+                  patch.object(run, "backup_worker_state", side_effect=lambda port: events.append("sample")),
+                  patch.object(run.time, "monotonic_ns", side_effect=(45, ns + 45)),
+                  patch.object(run.select, "select", return_value=([1] if ready else [], [], [])) as wait,
+                  patch.object(run.wire, "completion", side_effect=lambda *a: events.append("reply") or {"ok": 0}),
+                  patch.object(run.wire, "exchange", side_effect=lambda c, i, s, e: events.append(s.command))):
+                if expected:
+                    with self.assertRaises(expected):
+                        run.backup_deadline(p, len(p.steps), None, 1, {})
+                else:
+                    run.backup_deadline(p, len(p.steps), None, 1, {})
+            self.assertEqual(wait.call_args.args[-1], 120)
+            self.assertEqual(events, ["reply", "abortTransaction"] if ready else ["sample", "abortTransaction", "reply"])
+
+    def test_missed_deadline_is_sampled_once_without_guessing_from_the_socket(self):
+        worker = {"desc": "fsyncLockWorker", "waitingForLock": True}
+        for rows in ([], [worker], [worker, worker], [{"desc": "other", "waitingForLock": True}]):
+            reply = {"ok": 1, "cursor": {"firstBatch": rows, "id": Long(0)}}
+            with patch.object(run.wire, "connect"), patch.object(run.wire, "observe", return_value=reply) as command:
+                text = run.backup_worker_state(1)
+            self.assertEqual("still waiting" in text, rows == [worker])
+            command.assert_called_once()
+            self.assertTrue(same_pattern(command.call_args.args[2], backup.worker()))
+        with patch.object(run.wire, "connect", side_effect=TimeoutError):
+            self.assertIn("unconfirmed", run.backup_worker_state(1))
 
     def test_integer_request_and_type_control_on_each_path(self):
         clients = {p.name: p for p in backup.clients()}
@@ -139,6 +223,7 @@ class BackupBarrierTests(unittest.TestCase):
                                         (False, locked, TimeoutError), (True, locked, Violation)):
             events = []
             with (patch.object(run.wire, "connect"), patch.object(run.wire, "dispatch"),
+                  patch.object(run, "backup_worker_state", return_value="unconfirmed"),
                   patch.object(run.select, "select", return_value=([1] if ready else [], [], [])),
                   patch.object(run.wire, "completion", side_effect=lambda *a: events.append("reply") or result),
                   patch.object(run.wire, "exchange", side_effect=lambda c, i, s, e: events.append(s.command))):
@@ -197,7 +282,10 @@ class BackupBarrierTests(unittest.TestCase):
     def test_fresh_process_for_every_acquisition(self):
         plans = run.selected(backup.SUITE, None)
         groups = list(run.deployments(plans))
-        self.assertEqual(len(groups), 26)
+        self.assertEqual(len(groups), 29)
+        deadlines = {p.name for p in backup.deadlines()}
+        separate = [g[-1].name for profile, g in groups if profile == replica.ROUTER and g[-1].name in deadlines]
+        self.assertCountEqual(separate, deadlines)
         for profile, group in groups:
             if profile == "standalone":
                 self.assertEqual(len(group), 1)

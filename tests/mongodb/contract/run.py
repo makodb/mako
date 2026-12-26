@@ -233,20 +233,40 @@ def cursor_clients(plan, deployment):
     yield deployment.router_port, application
 
 
+def backup_worker_state(port):
+    """One diagnostic sample while the same transaction is still prepared."""
+    worker = backup_barriers.worker()
+    try:
+        with wire.connect(port) as monitor:
+            reply = wire.observe(monitor, 1, worker, {})
+        check(worker.expect, reply, {})
+    except (OSError, Violation):
+        return "waiting worker unconfirmed"
+    return "one fsyncLockWorker still waiting for a lock"
+
+
 def backup_deadline(plan, index, connection, port, env):
     """Use a second socket so even a stuck worker cannot strand a prepared write."""
-    if index != len(plan.steps) or not any(same_pattern(plan, backup_barriers.deadline(option))
-                                          for option in backup_barriers.PROBES):
+    if (type(index) is not int or index != len(plan.steps)
+            or not any(same_pattern(plan, p) for p in backup_barriers.deadlines())):
         raise ValueError("invalid terminal backup deadline")
     step = plan.steps[-1]
+    baseline = backup_barriers.BASELINE in step.rules
+    wait = 120 if baseline else 10
     with wire.connect(port) as peer:
         # Only the response observed before fixture teardown can earn
         # credit. Neither the abort nor releasing a late lock scores.
         try:
+            started = time.monotonic_ns()
             wire.dispatch(peer, index, step, env)
-            ready = bool(select.select([peer], [], [], 10)[0])
+            ready = bool(select.select([peer], [], [], wait)[0])
+            elapsed = time.monotonic_ns() - started
             if ready:
                 value = wire.completion(peer, index, step)
+            else:
+                # A missed reply alone cannot tell us what the server
+                # is doing. This query has no retries or passing credit.
+                status = backup_worker_state(port)
         finally:
             wire.exchange(connection, index + 1, backup_barriers.abort_local(), env)
         if not ready:
@@ -254,8 +274,12 @@ def backup_deadline(plan, index, connection, port, env):
         if value.get("ok") == 1:
             wire.exchange(connection, index + 2, locks.counts().steps[-1], env)
         if not ready:
-            raise TimeoutError("no fsync reply within 10 seconds while the transaction remained prepared")
+            raise TimeoutError(f"no fsync reply within {wait} seconds while the transaction remained prepared. {status}")
         check(step.expect, value, env)
+        # A prompt parsing error cannot establish the default wait.
+        # Compare with the first readable byte, before aborting the fixture.
+        if baseline and elapsed < (backup_barriers.DEFAULT - 1) * 1_000_000:
+            raise Violation(f"fsync replied before its default interval after {elapsed} ns")
 
 
 def sync_observation(plan, index):
@@ -1210,7 +1234,7 @@ def execute(target, plans, deployment, report, adapter):
                         elif plan.profile == search_service.PROFILE:
                             with deployment.search.constraint(step, env):
                                 matched = wire.exchange(connection, index, step, env)
-                        elif not set(backup_barriers.WAIT.values()).isdisjoint(step.rules):
+                        elif not backup_barriers.DEADLINES.isdisjoint(step.rules):
                             matched = backup_deadline(plan, index, connection, port, env)
                         elif index_cleanup.DROP in step.rules:
                             matched = check_cleanup(connection, deployment, plan, index, env)

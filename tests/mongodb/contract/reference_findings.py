@@ -158,6 +158,7 @@ TOPICS = (
     ("Backup and operation inventory option types", "backup.option_type client.backup_option"),
     ("Prepared transaction and syntax deadline", "backup.syntax_wait"),
     ("Prepared transaction and backup deadline", "backup.wait"),
+    ("Prepared transaction and default acquisition interval", "backup.default_wait"),
     ("Hashed key selection", "chunk.clear_hashed"),
     ("Rotation comment in the log", "log.comment"),
     ("Binary rotation comment", "option.rotation_comment"),
