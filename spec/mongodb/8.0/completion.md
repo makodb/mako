@@ -416,6 +416,38 @@ The [ledger test](../../../tests/mongodb/contract/test_review_ledger.py)
 checks each pair against the original audit. The five public rules
 still have no passing evidence at that checkpoint.
 
+### Community draft review
+
+At `31e83853d2` the [driver review](driver-review.md) gives each
+of the 1,038 groups a disposition. Of these, 369 have cases for the
+stated slice, 414 have partial coverage, 38 have disputed predictions
+and 217 concern other versions, design or context. The
+[environment audit](environments.md) covers all 1,629 unified cases.
+Neither inventory enumerates every possible behavior.
+
+The [monitor rule index](validation/monitors-rules.md#no-passing-check-no-decision-link)
+identified 31 rules without a passing check or decision link. Keep
+the public predicates. The [ledger](reviews.json) gives the reason,
+the failed audit and a related control for each one. The
+[reconciliation test](../../../tests/mongodb/contract/test_review_ledger.py)
+verifies that every original failure remains present in the sealed
+audit. Related controls cannot count as passes.
+
+| Driver observer | Decisions | Scope |
+|---|---:|---|
+| Java | 17 | Span kind, command attributes, error type, cursor lifecycle and parentage |
+| Node.js | 6 | Negative timeouts and the remaining transaction budget inside a callback |
+| PyMongo | 8 | Zero pool options, event order at socket disposal and deadlines around writes |
+
+Inspect `traceFacts` in subsequent driver helper reports. The
+[projection](../../../tests/mongodb/contract/trace_evidence.py) keeps
+the named checks from the fixed trace programs. It maps unknown
+strings and unsupported values to a marker that cannot satisfy an
+expected literal. Replay tests the original predicate against that
+projection. Only the live adapter sees span identifiers, command
+bodies and exception messages. A disagreement in the exported trace
+cannot by itself distinguish the driver from its telemetry bridge.
+
 ## Iteration
 
 Work on one source family at a time. Start with the missing raw command

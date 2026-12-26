@@ -15112,6 +15112,14 @@ differences. Both manifests agreed, both reports replayed and
 4,148 offline checks passed. All 1,038 driver review groups now
 have a disposition, including 414 partial and 38 disputed. No Mako run.
 
+**Review all 31 newly unlinked rules without a passing check**
+(`467f78dd049e420d`, 23,734 histories, 5,905 rules, 2,811 documents).
+The [review](completion.md#community-draft-review) preserves all
+31 original outcomes. Four focused Java trace selections collected
+51 bounded observations. Each report replayed with all 23 expected
+differences still visible. The two manifests agreed and 4,153
+offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

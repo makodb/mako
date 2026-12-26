@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `95089d07a6bf2738`. Regenerate with `coverage --matrix`.
+Snapshot `467f78dd049e420d`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -123,7 +123,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Sampled-que
 ### Source questions
 
 Of 117 original questions, 117 have [recorded decisions](reviews.json) and 0 remain open. 0 new questions are open. A decision identifies the applicable rule. Its live result is recorded separately.
-The ledger retains 27 primary rules after 64 missed checks at their cited audits. These decisions explain which requirement to keep. They provide no passing credit and do not replace independent comparisons.
+The ledger retains 58 primary rules after 95 missed checks at their cited audits. These decisions explain which requirement to keep. They provide no passing credit and do not replace independent comparisons.
 
 - `api.count_ignored` has 1 independent public check alongside `api.unstable_read`. The release labels count.fields both unstable and ignored for backward compatibility. Test discard before strict validation independently of rejection under version one.
 - `api.count_metadata` has 2 independent public checks alongside `api.unstable_read`. The release describes mirrored and sampleId as annotations. Test whether the unversioned read result carries over to strict v1 while retaining the unstable field rule.

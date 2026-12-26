@@ -988,6 +988,11 @@ def execute(target, plans, deployment, report, adapter):
                     report["awsConversations"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.aws_refresh.SUITE:
                     report["awsRefresh"].append({"history": plan.name, "sample": actual})
+                if plan.suite in (contract.trace_fields.SUITE, contract.trace_cursors.SUITE,
+                                  contract.trace_errors.SUITE, contract.trace_prose.SUITE):
+                    import trace_evidence
+                    report["traceFacts"].append({"history": plan.name,
+                                                 "sample": trace_evidence.project(step.expect, actual)})
                 if plan.suite == contract.sfp_connectivity.SUITE:
                     report["proxyClients"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.retry_budget.SUITE:
@@ -2001,6 +2006,7 @@ def empty_counts():
             "oidcProviders": [],
             "awsConversations": [],
             "awsRefresh": [],
+            "traceFacts": [],
             "proxyClients": [],
             "retryBudgets": [], "stalenessSamples": []}
 
@@ -2203,6 +2209,7 @@ def evaluate_groups(target, binary, groups, adapter):
                       "oidcProviders",
                       "awsConversations",
                       "awsRefresh",
+                      "traceFacts",
                       "proxyClients",
                       "retryBudgets", "selectionSamples", "stalenessSamples"):
             summary[field] += result[field]

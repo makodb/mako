@@ -122,6 +122,361 @@
     "window.covariance_single"
   ],
   "retained": {
+    "client.budget_negative_collection": {
+      "kind": "requirement",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.budget_negative_client",
+        "client.budget_inherit_collection"
+      ],
+      "reason": "A negative collection timeout must fail locally even if inherited timeouts work. The Node case instead issued a successful find without maxTimeMS. The constructor rejection covers only the client setting."
+    },
+    "client.budget_negative_database": {
+      "kind": "requirement",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.budget_negative_client",
+        "client.budget_inherit_database"
+      ],
+      "reason": "A negative database timeout must fail locally even if inherited timeouts work. The Node case instead issued a successful find without maxTimeMS. The constructor rejection covers only the client setting."
+    },
+    "client.budget_negative_operation": {
+      "kind": "requirement",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.budget_negative_client",
+        "client.budget_inherit_operation"
+      ],
+      "reason": "A negative operation timeout must fail locally even if inherited timeouts work. The Node case instead issued a successful find without maxTimeMS. The constructor rejection covers only the client setting."
+    },
+    "client.pool_lifetime_socket_idle": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.pool_lifetime_idle"
+      ],
+      "reason": "The pool teardown algorithm places the close notification before disposal. Retain the separate order check with all five connections idle. The Python socket observer found five sockets but did not confirm that order. Ordinary close events alone cannot establish it."
+    },
+    "client.pool_lifetime_socket_one": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.pool_lifetime_one"
+      ],
+      "reason": "The pool teardown algorithm places the close notification before disposal. Retain the separate order check with one connection held. The Python socket observer found five sockets but did not confirm that order. Ordinary close events alone cannot establish it."
+    },
+    "client.pool_log_zero": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.pool_log_options",
+        "client.pool_log_zero_size"
+      ],
+      "reason": "Explicit zero limits are part of the public option domain. The combined Python setup stopped before a command or log. Use the individual option cases to distinguish construction from missing log fields."
+    },
+    "client.pool_log_zero_idle": {
+      "kind": "requirement",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.pool_log_options",
+        "client.pool_log_zero_size"
+      ],
+      "reason": "The pool specifies zero as unlimited for maxIdleTimeMS. Retain both acceptance and logging of a user-supplied zero. The Python constructor rejected the isolated option, leaving no evidence about that creation message."
+    },
+    "client.pool_log_zero_wait": {
+      "kind": "requirement",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.pool_log_options",
+        "client.pool_log_zero_size"
+      ],
+      "reason": "The pool specifies zero as unlimited for waitQueueTimeoutMS. Retain both acceptance and logging of a user-supplied zero. The Python constructor rejected the isolated option, leaving no evidence about that creation message."
+    },
+    "client.pool_log_zero_minimum": {
+      "kind": "requirement",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.pool_log_options",
+        "client.pool_log_default"
+      ],
+      "reason": "The minimum defaults to zero, but a user-specified minimum must still be present in the creation log. The Python case completed both reads and emitted a creation message without minPoolSize."
+    },
+    "client.session_budget_callback_client": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.session_budget_update_client",
+        "client.session_budget_callback_client_finite"
+      ],
+      "reason": "The session-bound read must spend the 7600 ms client budget including the callback pause. Node used the original client limit on that read. The commit reflected elapsed time. The unrelated read was outside the transaction."
+    },
+    "client.session_budget_callback_operation": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.session_budget_update_operation",
+        "client.session_budget_callback_operation_finite"
+      ],
+      "reason": "The session-bound read must spend the 3400 ms operation budget including the callback pause. Node used the original client limit on that read. The commit reflected elapsed time. The unrelated read was outside the transaction."
+    },
+    "client.session_budget_callback_session": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.session_budget_update_session",
+        "client.session_budget_callback_session_finite"
+      ],
+      "reason": "The session-bound read must spend the 5500 ms session budget including the callback pause. Node used the original client limit on that read. The commit reflected elapsed time. The unrelated read was outside the transaction."
+    },
+    "client.socket_clock_encoder": {
+      "kind": "requirement",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.socket_clock_patient",
+        "client.socket_clock_parts"
+      ],
+      "reason": "Preserve the required deadline check after encoding. The Python control delayed encoding beyond expiry and still counted one write before timeout and replacement of the connection."
+    },
+    "client.socket_clock_written": {
+      "kind": "requirement",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.socket_clock_patient",
+        "client.socket_clock_none"
+      ],
+      "reason": "The deadline must be checked again after the write. The Python fixture delivered an empty result with two reads after the pause. An available reply does not establish the required pre-read check."
+    },
+    "client.span_endpoint": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.span_transport"
+      ],
+      "reason": "The command endpoint specifies an int64 port. Keep the stricter type assertion independent of the matching numeric port in the Java export. The observation includes the telemetry bridge."
+    },
+    "client.span_document": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.span_content"
+      ],
+      "reason": "Compare query text to the event with metadata removed, as a recommendation. The Java control passes when metadata is removed from both sides. This explains the equality difference without exposing the query."
+    },
+    "client.span_kind": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.span_command",
+        "client.span_operation"
+      ],
+      "reason": "Both spans must have client kind. The Java export marked operation and command as INTERNAL. Working span names and parentage leave the kind unresolved across driver and exporter."
+    },
+    "client.span_omissions": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.span_content"
+      ],
+      "reason": "Keep the recommended omission of session, database and cluster metadata separate from equality of the remaining fields. The Java payload parsed but still included at least one excluded field."
+    },
+    "client.span_retry_first": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.span_retry_clean",
+        "client.trace_retry"
+      ],
+      "reason": "The failing attempt needs its own error.type, preferably the string server code. The Java command retained status 91 without error.type. A clean final operation does not erase the first attempt."
+    },
+    "client.span_server_code": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.span_server_record"
+      ],
+      "reason": "The server code and error.type are separate command attributes. The Java observation had string status 2 and no first error.type. Preserve required presence and the recommended code comparison."
+    },
+    "client.span_server_app": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.span_server_record"
+      ],
+      "reason": "Require an operation error on final server failure. The recommended comparison with the application exception class differed even though the independent exception event check passed."
+    },
+    "client.span_network_command": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.span_network_record"
+      ],
+      "reason": "With no server reply retain the recommended command exception type, distinct from a response status code. Java exposed a failed command event but the type comparison failed."
+    },
+    "client.span_network_app": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.span_network_record"
+      ],
+      "reason": "The final application exception is the recommended operation error type even when no response arrives. The exception event check alone cannot substitute for that span attribute."
+    },
+    "client.span_cursor_command_ids": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.span_cursor_sent"
+      ],
+      "reason": "The find command needs the nonzero returned id. The two getMore commands separately matched the sent id, including on exhaustion. Preserve the initial command comparison."
+    },
+    "client.span_cursor_driven": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.span_cursor_sent"
+      ],
+      "reason": "Caller-driven getMore operations need their own collection-scoped spans and command children. Preserve the parent and name checks even though the observed cursor exchange was correct."
+    },
+    "client.span_cursor_error": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.span_cursor_close"
+      ],
+      "reason": "A failed continuation must finish its operation span before the caller closes the cursor. Keep the joint parent, completion and application error test. The expected command exchange alone does not isolate which relation failed."
+    },
+    "client.span_cursor_finish": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.span_cursor_sent"
+      ],
+      "reason": "Keep the batch-by-batch completion assertion. The Java synchronous exporter did not show the expected completed operation counts. Eventual consumption cannot establish when spans ended."
+    },
+    "client.span_cursor_gather": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.span_cursor_close"
+      ],
+      "reason": "A single collecting call should keep all internal getMore commands under the find operation. Neither a correct cursor exchange nor a separate close test proves those relationships."
+    },
+    "client.span_cursor_operation_ids": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.span_cursor_sent"
+      ],
+      "reason": "Check the observed cursor id independently on the initial and continuation operations. Matching sent values on command spans cannot compensate for missing or different operation attributes."
+    },
+    "client.span_cursor_sent_type": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.span_cursor_sent"
+      ],
+      "reason": "Keep the declared int64 representation of both continuation ids. The values matched as strings in the Java observer. That comparison discards the original attribute types."
+    },
+    "client.span_cursor_types": {
+      "kind": "profile",
+      "audit": "monitors",
+      "suite": "driver-helpers",
+      "witness": "driver-helpers",
+      "checks": 1,
+      "related": [
+        "client.span_cursor_sent"
+      ],
+      "reason": "Check int64 on the find command and both getMore commands. A missing initial attribute can also fail the combined check. Retain the isolated continuation type test."
+    },
     "client.decimal_noncanonical": {
       "kind": "requirement",
       "audit": "interfaces",
