@@ -13841,6 +13841,17 @@ multi-entry sequence prediction differed on each. The bulk section
 and compression controls passed 458 and 93 steps. Three reports
 replayed. No Mako run.
 
+**GridFS existing indexes, query options and first-write retries**
+(`3a589649c9e136d3`, 21,196 histories, 5,152 rules, 2,754 documents).
+Both manifests agreed. After separating an index operation from the
+local error inquiries, 3,705 tests passed. [Catalog and find cases](interface.md#existing-gridfs-files-and-indexes)
+passed 398 steps. Four independent checks differed. The C probe looked
+up indexes for files with identity two or an ObjectId and left a basic
+chunks index without a unique companion. Explicitly adding the latter
+worked. After a duplicate-key error, repair and retry on the same
+bucket passed. The prose and rejection controls passed 23 and 638
+steps. Three reports replayed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

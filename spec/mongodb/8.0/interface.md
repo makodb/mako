@@ -14668,6 +14668,48 @@ download. A read across the defect returns minus one without bytes.
 The stream reports a missing chunk for a gap or a corruption error
 for an incorrect length. The test covers detection at the driver API.
 
+### Existing GridFS files and indexes
+
+The [bucket rules](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/gridfs/gridfs-spec.md#L331-L380)
+require the first write to check whether the files collection is
+empty. If it is, create the missing indexes. A read alone does no
+index work. The [catalog histories](mongo80/grid_catalog.py) check
+the first write, upload and download, then enumerate both catalogs.
+
+* Precreate indexes under different names. Try all nine pairs of
+  int32, int64 and double ones, reversing the type pair on the
+  chunks key. Compare by numeric value during lookup and require
+  the original key types and order on final enumeration. A reversed
+  key or an extra trailing key requires another index. Exercise
+  each missing index separately as well.
+* Given both indexes, seed one empty file with identity one, two or
+  an ObjectId. The [C probe](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-gridfs-bucket-file.c#L65-L87)
+  uses `{_id: 1}` as its filter. It predicts a lookup of both
+  catalogs for the latter two seeds. The general emptiness rule
+  predicts no index operations for any of the three seeds. Score
+  the effect separately from the shape of the initial query.
+* Given only a basic index with the chunks key, the
+  [C comparison](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-collection.c#L1005-L1042)
+  predicts no additional index. Require a unique index under the
+  general bucket rule. Check the build event and the resulting
+  catalog independently. Then explicitly create the unique index
+  under a different name and require both definitions, as allowed
+  by the [manual](https://www.mongodb.com/docs/v8.0/core/index-unique/#basic-and-unique-indexes-with-duplicate-key-patterns).
+* Given two preexisting chunks with the same file and ordinal,
+  require the unique build to fail with duplicate key. The stream
+  rejects the first write and close. Both error inquiries retain
+  code 11000. Verify both original chunks, absence of the new file
+  and its chunks, and the successful files index. Remove just one
+  conflicting row. A fresh stream on the same bucket must retry
+  the missing index, finish the upload and return the original bytes.
+
+The [find option tests](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/gridfs/gridfs-spec.md#L705-L774)
+use a nested metadata path on six files. Five match. Check
+descending upload dates, a skip of one, a limit of three,
+`maxTimeMS` and `noCursorTimeout`. Exercise omitted, true and false
+`allowDiskUse`. A separate batch size of two gives two continuations.
+An unknown metadata path returns an empty cursor.
+
 ### Legacy GridFS file handles
 
 The [file model](mongo80/grid_files.py) uses the seven upload inputs

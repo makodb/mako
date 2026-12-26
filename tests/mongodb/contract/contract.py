@@ -47,7 +47,7 @@ from mongo80 import concern_catalog, concern_errors, concern_files, gridfs, grid
 from mongo80 import driver_helpers
 from mongo80 import handshake_env
 from mongo80 import overload, overload_txn, retry_batches, retry_client_bulk, retry_writes
-from mongo80 import grid_abort
+from mongo80 import grid_abort, grid_catalog
 from mongo80 import grid_client, grid_copy, grid_edits, grid_files, grid_ids, grid_partial, grid_removal, grid_streams
 from mongo80 import grid_rejection
 from mongo80 import runner_grid
@@ -3441,6 +3441,8 @@ def _suites():
     file_clients.extend(runner_grid.histories())
     file_transfers = list(stable_client.ordinary(grid_copy.histories()))
     file_clients.extend(file_transfers)
+    grid_catalogs = grid_catalog.histories()
+    file_clients.extend(grid_catalogs)
     file_handles = list(grid_files.histories(grid_vectors))
     file_clients.extend(file_handles)
     file_edits = list(grid_edits.histories(grid_vectors))
@@ -4082,6 +4084,7 @@ def _suites():
             grid_abort.SUITE: aborted_files,
             "gridfs": [legacy_file, file_errors, *file_clients, *file_ids, grid_restart, *retry_downloads],
             grid_copy.SUITE: file_transfers,
+            grid_catalog.SUITE: grid_catalogs,
             grid_files.SUITE: file_handles,
             grid_edits.SUITE: file_edits,
             grid_streams.SUITE: file_streams,

@@ -465,6 +465,27 @@
       ],
       "reason": "The server-selection document requires code 160 below 90. The release parser tests accept zero and require rejection of minus one without an exact code. Check both positions independently of the connection-string sentinel."
     },
+    "client.grid_nonempty": {
+      "kind": "driver",
+      "related": [
+        "client.grid_catalog_probe"
+      ],
+      "reason": "The driver specification tests for an empty files collection. The C probe filters for an identifier equal to one. Measure whether any index work follows when an existing file has a different identifier."
+    },
+    "client.grid_unique": {
+      "kind": "driver",
+      "related": [
+        "client.grid_catalog_probe"
+      ],
+      "reason": "The specified chunks index is unique. The C helper checks its key pattern only. Compare creation events when a basic index with that pattern already exists."
+    },
+    "client.grid_unique_read": {
+      "kind": "driver",
+      "related": [
+        "client.grid_catalog_read"
+      ],
+      "reason": "The unique constraint in the GridFS specification and the key-only check in C predict different catalogs. A separate control adds the unique index under a distinct name."
+    },
     "client.generic_sequences": {
       "kind": "interpretation",
       "related": [
