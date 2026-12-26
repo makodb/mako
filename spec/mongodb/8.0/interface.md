@@ -18739,6 +18739,71 @@ The offline compiler rejects an altered overlap or a literal operation
 ID. A polling timeout fails the test. The contract makes no claim
 about when an arbitrary operation reaches an interrupt point.
 
+## Pool schedules, monitored SRV updates and retry errors
+
+These cases supplement the C API with pinned Python and Java drivers.
+The [rule registry](rules.json) separates driver requirements from
+the observations. The [source inventory](sources.sha256) pins each
+published test. The endpoint identities below are local to a schedule.
+
+### Connection pool programs
+
+The [program inventory](inventory/cmap_scripts.jsonl) preserves the
+operations, expected events, errors, gates and ignored types for all
+33 CMAP fixtures. The [compiler](mongo80/cmap_scripts.py) assigns
+each operation to the main thread or a previously started worker.
+A checkin consumes its label. Waiting for a worker propagates its
+error. An event barrier counts the entire prefix including ignored
+types. Remove ignored events only when comparing the ordered prefix
+to the published array. A wildcard requires a present value of the
+declared field type. The observer uses real connections for both
+unit and integration programs. The unit programs use distinct pools
+on a shared server. Each integration fault has a separate deployment.
+
+For an error during background population the published event array
+places the clear before the close. The establishment procedure closes
+before propagating the error to the population procedure and server
+monitoring. Retain both orders as independent predictions. A timeout
+error class and the complete error text are also checked separately.
+
+### SRV host decisions
+
+At initial discovery the [callback cases](mongo80/srv_validators.py)
+check the normalized host, the result type, exception cause and the
+independent effects on endpoint resolution, successful heartbeats
+and ping. The suffix and callback are exclusive. A callback's boolean
+decision replaces ordinary domain matching.
+
+The [polling cases](mongo80/srv_rescans.py) start with two seeds and
+add a third. Map the three published ports to distinct private routers.
+Keep the published owner and targets and use a 60 second TTL in the
+test zone. Retain the driver clock. After two intervals, a rejecting,
+throwing or non-boolean validator must leave the original roster in
+place with no handshake to the third router. Switch the application
+callback's external state to allow. Require the new router within two
+heartbeats on the same client. Each program records its own callback
+and heartbeat history even when clients share the DNS change.
+
+### Error origin across routers
+
+In the [retry cases](mongo80/retry_origin.py) the first router returns
+code 91 and the second returns code 2. With a failed reselection,
+preserve the first error. After a second server read error, return
+the second. For writes use the following table. A skipped attempt
+means the response carries `NoWritesPerformed`.
+
+| First write skipped | Second write skipped | Selected error |
+|---|---|---|
+| No | No | Second |
+| No | Yes | First |
+| Yes | No | Second |
+| Yes | Yes | First |
+
+The server address attached to the exception must identify the
+same attempt as its code. Command monitoring supplies an independent
+record of both destinations. A router that received no application
+command must show no matching fail point entry.
+
 ## Domain and obligations still open
 
 The wire ceiling is fixed to 25. Default size advertisements have

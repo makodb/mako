@@ -41,6 +41,8 @@ import search_helper_target
 import pool_logging_target
 import cmap_target
 import srv_validator_target
+import srv_rescan_target
+import retry_origin_target
 import retry_budget_target
 import timeout_stream_target
 import timeout_gridfs_target
@@ -447,6 +449,8 @@ def server_summary(plans, report, registry, sites=None, credits=None):
             "cmapPrograms": cmap_target.summarize(
                 report.get("cmapPrograms", []), tasks, observed, report.get("publishedChecks", [])),
             "srvValidators": srv_validator_target.summarize(report.get("srvValidators", []), tasks, observed),
+            "srvRescans": srv_rescan_target.summarize(report.get("srvRescans", []), tasks, observed),
+            "retryOrigins": retry_origin_target.summarize(report.get("retryOrigins", []), tasks, observed),
             "retryBudgets": retry_budget_target.summarize(report.get("retryBudgets", []), tasks, observed),
             "sessionBudgets": session_budget_target.summarize(report.get("sessionBudgets", []), tasks, observed),
             "inheritedBudgets": budget_target.summarize(

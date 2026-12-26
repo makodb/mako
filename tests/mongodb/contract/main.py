@@ -136,6 +136,8 @@ def command_line():
                                           "pool-logging",
                                           "cmap-programs",
                                           "srv-validators",
+                                          "srv-rescans",
+                                          "retry-origin",
                                           "retry-deadlines",
                                           "generic-commands",
                                           "dbrefs",

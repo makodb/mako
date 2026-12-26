@@ -61,18 +61,21 @@ def prepare(tools, offline):
         shutil.copyfile(jar, libs / jar.name)
     cp = os.pathsep.join(map(str, sorted(libs.iterdir())))
     subprocess.run([binary, *VM, "-jar", obtain(COMPILER), "-21", "-proc:none", "-d", root,
-                    "-cp", cp, sources.HOME / "TraceObserver.java", sources.HOME / "SocksObserver.java"],
+                    "-cp", cp, sources.HOME / "TraceObserver.java", sources.HOME / "SocksObserver.java",
+                    sources.HOME / "OriginObserver.java"],
                    cwd=root, env={}, check=True, timeout=45)
     return binary
 
 
-def execute(binary, port, req, variables, *, socks=False):
+def execute(binary, port, req, variables, *, socks=False, origin=False):
     if binary is None or type(port) is not int or not 0 < port < 65536:
         raise ValueError("missing private Java observer or endpoint")
     if not set(variables) <= {"OTEL_JAVA_INSTRUMENTATION_MONGODB_ENABLED",
                               "OTEL_JAVA_INSTRUMENTATION_MONGODB_QUERY_TEXT_MAX_LENGTH"}:
         raise ValueError("unreviewed Java environment")
-    observer = "SocksObserver" if socks else "TraceObserver"
+    if origin and socks:
+        raise ValueError("conflicting Java observers")
+    observer = "OriginObserver" if origin else "SocksObserver" if socks else "TraceObserver"
     root = Path(binary).parent.parent
     result = subprocess.run([binary, *VM, "-cp", ".:libs/*", observer, str(port)],
                             input=json.dumps(req).encode(), stdout=subprocess.PIPE, stderr=subprocess.PIPE,

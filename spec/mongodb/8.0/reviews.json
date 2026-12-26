@@ -122,6 +122,61 @@
     "window.covariance_single"
   ],
   "retained": {
+    "client.decimal_noncanonical": {
+      "kind": "requirement",
+      "audit": "interfaces",
+      "suite": "bson-prose",
+      "witness": "driver-local",
+      "checks": 1,
+      "related": [
+        "client.decimal_noncanonical_261"
+      ],
+      "reason": "Retain the zero interpretation for the noncanonical coefficient above 10^34 minus one. The public Decimal128 rules and the formatter comment support this limit. The release corpus instead preserves significant digits in the scientific rendering of these exact bytes."
+    },
+    "client.rtt_disconnect": {
+      "kind": "profile",
+      "audit": "interfaces",
+      "suite": "library",
+      "witness": "driver-local",
+      "checks": 2,
+      "related": [
+        "client.rtt_disconnect_261"
+      ],
+      "reason": "Keep the selection test recommendation that a disconnect resets the average to zero. Monitor state is also required to become Unknown. The C getter uses the unset sentinel for this state. The next measurement starts a fresh average in both interpretations."
+    },
+    "client.rtt_negative": {
+      "kind": "profile",
+      "audit": "interfaces",
+      "suite": "library",
+      "witness": "driver-local",
+      "checks": 2,
+      "related": [
+        "client.rtt_negative_261"
+      ],
+      "reason": "Retain the recommendation to reject a negative measurement. At this internal measurement hook rejection means no change in the average. C 2.6.1 treats only its unset sentinel specially. This comparison makes no claim about the sign of a real elapsed time."
+    },
+    "client.selection_read_previous": {
+      "kind": "requirement",
+      "audit": "interfaces",
+      "suite": "retry-selection",
+      "witness": "driver-model",
+      "checks": 2,
+      "related": [
+        "client.selection_read_261"
+      ],
+      "reason": "Keep the previously returned read error when reselection cannot find an eligible server. The retryable reads specification requires that error to preserve the attempted operation. The C cursor passes the same error and reply slots into selection and exposes a selection failure instead."
+    },
+    "client.uri_srv_service_warning": {
+      "kind": "driver",
+      "audit": "interfaces",
+      "suite": "dns-srv",
+      "witness": "driver-local",
+      "checks": 8,
+      "related": [
+        "client.uri_srv_service_261"
+      ],
+      "reason": "The service name rule defines valid syntax. The generic connection string rule supplies a warning and ignored value for invalid settings. Keep that interpretation alongside the C parser's early error for the same eight inputs. No DNS traffic is needed for this distinction."
+    },
     "client.command_cursor_nearest_string": {
       "kind": "profile",
       "audit": "bindings",

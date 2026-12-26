@@ -93,6 +93,8 @@ def selected(suite, case):
                                contract.heartbeat_prose.SUITE, contract.timeout_transactions.SUITE,
                                contract.budget_sessions.SUITE,
                                contract.logical_end.SUITE,
+                               contract.srv_rescans.SUITE,
+                               contract.retry_origin.SUITE,
                                contract.retry_budget.SUITE,
                                contract.timeout_gridfs.SUITE, contract.timeout_streams.SUITE,
                                contract.timeout_tailable.SUITE, contract.timeout_vault.SUITE,
@@ -824,6 +826,7 @@ def controls_disabled(plan, observations):
 def execute(target, plans, deployment, report, adapter):
     passed = Counter(report.get("passingWitnesses", {}))
     failures = report["failures"]
+    rescans = None
     for position, plan in enumerate(plans):
         if plan.profile != deployment.profile:
             raise ValueError(f"wrong deployment for {plan.name}")
@@ -868,7 +871,12 @@ def execute(target, plans, deployment, report, adapter):
                 tools = adapter if isinstance(adapter, Adapters) else Adapters(adapter)
                 if plan.profile == replica.BALANCED:
                     port = deployment.balanced["multiple"]
-                if plan.suite == contract.ocsp_prose.SUITE:
+                if plan.suite == contract.srv_rescans.SUITE:
+                    import srv_rescan_target
+                    if rescans is None:
+                        rescans = srv_rescan_target.observe(deployment, plans[1:])
+                    actual = rescans[plan.name]
+                elif plan.suite == contract.ocsp_prose.SUITE:
                     import ocsp_target
                     actual = ocsp_target.observe(deployment, plan, tools.driver)
                 elif plan.suite == contract.scram_prose.SUITE:
@@ -905,6 +913,10 @@ def execute(target, plans, deployment, report, adapter):
                     report["cmapPrograms"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.srv_validators.SUITE:
                     report["srvValidators"].append({"history": plan.name, "sample": actual})
+                if plan.suite == contract.srv_rescans.SUITE:
+                    report["srvRescans"].append({"history": plan.name, "sample": actual})
+                if plan.suite == contract.retry_origin.SUITE:
+                    report["retryOrigins"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.retry_budget.SUITE:
                     report["retryBudgets"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.budget_sessions.SUITE:
@@ -1487,7 +1499,15 @@ def deployment_groups(plans):
                     allowed.append(contract.server_choice.window_program(contract.sources.rows("selection_fixtures")))
                 if group[0] != model.bootstrap() or any(p not in allowed for p in group[1:]):
                     raise ValueError("invalid private driver fault schedule")
-                yield from enumeration_groups(profile, group[1:], group[:1])
+                # Give each SRV monitor its own client on the same newly
+                # initialized routers. The test addresses change together.
+                polls = [p for p in group[1:] if p.suite == contract.srv_rescans.SUITE]
+                if polls:
+                    if profile != server_routers.PROFILE or len({p.name for p in polls}) != len(polls):
+                        raise ValueError("invalid SRV monitor group")
+                    yield profile, [group[0], *polls]
+                separate = [p for p in group[1:] if p.suite != contract.srv_rescans.SUITE]
+                yield from enumeration_groups(profile, separate, group[:1])
                 continue
             if group[0] != model.bootstrap() or any(type(p) is not server_faults.Native for p in group[1:]):
                 raise ValueError("private server fault bootstrap missing or invalid program")
@@ -1861,6 +1881,8 @@ def empty_counts():
             "poolMessages": [],
             "cmapPrograms": [],
             "srvValidators": [],
+            "srvRescans": [],
+            "retryOrigins": [],
             "retryBudgets": [], "stalenessSamples": []}
 
 
@@ -1992,6 +2014,8 @@ def evaluate_groups(target, binary, groups, adapter):
                       "poolMessages",
                       "cmapPrograms",
                       "srvValidators",
+                      "srvRescans",
+                      "retryOrigins",
                       "retryBudgets", "selectionSamples", "stalenessSamples"):
             summary[field] += result[field]
         witnesses.update(result["passingWitnesses"])

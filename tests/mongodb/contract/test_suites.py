@@ -155,6 +155,8 @@ class SuiteTests(unittest.TestCase):
                             "pool-logging": helpers,
                             "cmap-programs": helpers,
                             "srv-validators": helpers,
+                            "srv-rescans": helpers,
+                            "retry-origin": helpers,
                             "retry-deadlines": helpers,
                             "generic-commands": helpers,
                             "dbrefs": helpers,

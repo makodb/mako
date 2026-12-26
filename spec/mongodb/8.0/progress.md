@@ -14871,6 +14871,21 @@ answers never reached an endpoint. The shared server run took
 1.855 seconds. The report replayed, two manifests agreed and 4,022
 offline checks passed. No Mako run.
 
+**Verify SRV callback rescans and the router reported on a retry error**
+(`16fcd8b9706badfd`, 23,542 histories, 5,771 rules, 2,810 documents).
+All six DNS polling programs and nine Java retry programs matched.
+The three private routers served two real DNS periods. The first
+28-step run matched live but replay compared JSON key order. After
+fixing the trace check and restarting an interrupted verification
+on the combined snapshot, all 28 polling steps and 207 retry steps
+including repeated setup passed and replayed. The initial SRV
+checks passed 18/18. The same three CMAP differences remain, with
+30/33 primary and 4/4 independent matches. Four private C suites
+matched 1,160 of 1,323 programs. The five remaining unlinked rules
+without a pass in the interface audit now have decisions preserving
+the 15 C differences. All eight reports replayed, both manifests
+agreed and 4,032 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

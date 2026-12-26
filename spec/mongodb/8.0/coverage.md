@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `c97009408e85bf1f`. Regenerate with `coverage --matrix`.
+Snapshot `16fcd8b9706badfd`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -123,7 +123,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Sampled-que
 ### Source questions
 
 Of 117 original questions, 117 have [recorded decisions](reviews.json) and 0 remain open. 0 new questions are open. A decision identifies the applicable rule. Its live result is recorded separately.
-The ledger retains 22 primary rules after 49 missed checks at their cited audits. These decisions explain which requirement to keep. They provide no passing credit and do not replace independent comparisons.
+The ledger retains 27 primary rules after 64 missed checks at their cited audits. These decisions explain which requirement to keep. They provide no passing credit and do not replace independent comparisons.
 
 - `api.count_ignored` has 1 independent public check alongside `api.unstable_read`. The release labels count.fields both unstable and ignored for backward compatibility. Test discard before strict validation independently of rejection under version one.
 - `api.count_metadata` has 2 independent public checks alongside `api.unstable_read`. The release describes mirrored and sampleId as annotations. Test whether the unversioned read result carries over to strict v1 while retaining the unstable field rule.
@@ -799,7 +799,7 @@ The [failpoint suite](README.md#test-commands) defines 19 separate histories. Th
 
 ## Driver specification sources
 
-The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 32 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 1,463 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
+The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 32 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 1,457 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
 
 Explicit prose test sections appear below. The count is the number of distinct rules citing any line of that section.
 
@@ -825,7 +825,7 @@ Explicit prose test sections appear below. The count is the number of distinct r
 | [mongodb-handshake/tests/README.md lines 159–671](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/mongodb-handshake/tests/README.md#L159-L671) | 7 |
 | [open-telemetry/open-telemetry.md lines 777–782](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/open-telemetry/open-telemetry.md#L777-L782) | 1 |
 | [open-telemetry/tests/README.md lines 36–332](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/open-telemetry/tests/README.md#L36-L332) | 18 |
-| [polling-srv-records-for-mongos-discovery/tests/README.md lines 31–252](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/polling-srv-records-for-mongos-discovery/tests/README.md#L31-L252) | 3 |
+| [polling-srv-records-for-mongos-discovery/tests/README.md lines 31–252](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/polling-srv-records-for-mongos-discovery/tests/README.md#L31-L252) | 9 |
 | [public-suffix-list/tests/README.md lines 6–48](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/public-suffix-list/tests/README.md#L6-L48) | 2 |
 | [retryable-reads/tests/README.md lines 13–322](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/retryable-reads/tests/README.md#L13-L322) | 14 |
 | [retryable-writes/tests/README.md lines 68–516](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/retryable-writes/tests/README.md#L68-L516) | 25 |
@@ -890,7 +890,7 @@ Of 42 headings, 18 have an example that cites the plan directly, 22 point to a f
 ### Driver requirement review
 
 The [line review](driver-review.md) accounts for 3,857 of 3,857 candidate lines in 92 of 92 documents containing these terms. The total includes 246 lines in code blocks. A line can contain more than one requirement or just part of one. Review status is separate from execution and pass rates.
-Of 1,038 review entries, 40 are open, 394 are partial and 35 record a dispute. See the [source breakdown](driver-review.md#review-queue) for the individual decisions.
+Of 1,038 review entries, 35 are open, 394 are partial and 35 record a dispute. See the [source breakdown](driver-review.md#review-queue) for the individual decisions.
 
 ### CRUD driver signatures
 
@@ -948,7 +948,7 @@ The [discovery fault suite](README.md#discovery-faults) runs 28 pool programs wi
 
 The [pool fault suite](README.md#pool-faults) observes 18 pool programs under installed server faults. Its public callbacks come from the Python observer.
 
-The [driver helper suite](README.md#driver-helpers) adds 769 public API programs. The C driver retains its own verdict and capability limits.
+The [driver helper suite](README.md#driver-helpers) adds 784 public API programs. The C driver retains its own verdict and capability limits.
 
 The [authenticated retry suite](README.md#authenticated-retries) has 78 pool observer programs plus replica setup. The literal network failures and the extra code 91 controls keep separate verdicts.
 

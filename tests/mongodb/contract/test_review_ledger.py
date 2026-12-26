@@ -13,7 +13,14 @@ import sources
 class ReviewTests(unittest.TestCase):
     def test_retained_checks_reconcile_to_the_published_group(self):
         data = review_ledger.audit(contract.rulebook())["retained"]
-        path = sources.SPEC / "validation" / "bindings-rules.md"
+        sizes = {"bindings": 22, "interfaces": 5}
+        self.assertEqual({d["audit"] for d in data.values()}, set(sizes))
+        for audit, count in sizes.items():
+            with self.subTest(audit=audit):
+                self.check_retained(data, audit, count)
+
+    def check_retained(self, data, audit, count):
+        path = sources.SPEC / "validation" / (audit + "-rules.md")
         group = path.read_text().split("## No passing check, no decision link\n")[1].split("\n## ")[0]
         expected = {}
         for line in group.splitlines():
@@ -23,9 +30,32 @@ class ReviewTests(unittest.TestCase):
                 self.assertIsNotNone(missed, line)
                 self.assertNotIn(key, expected)
                 expected[key] = int(missed[1]), missed[3]
-        self.assertEqual(len(expected), 22)
+        self.assertEqual(len(expected), count)
         self.assertEqual({k: (d["checks"], d["suite"]) for k, d in data.items()
-                          if d["audit"] == "bindings"}, expected)
+                          if d["audit"] == audit}, expected)
+
+    def test_interface_review_matches_frozen_c_programs(self):
+        retained = review_ledger.audit(contract.rulebook())["retained"]
+        validation = sources.SPEC / "validation"
+        audit = json.loads((validation / "interfaces-options.json").read_bytes())
+        index = (validation / "interfaces-private.md").read_text()
+        missing = audit["ruleEvidence"]["gaps"]
+        private = {s["suite"]: s for s in audit["suites"] if s["target"] == "driver-model"}
+        for key, row in retained.items():
+            if row["audit"] != "interfaces":
+                continue
+            self.assertEqual(missing[key]["passed"], 0)
+            self.assertEqual(missing[key]["channels"], {"programs": row["checks"]})
+            related, = row["related"]
+            self.assertNotIn(related, missing)
+            self.assertIn(related, contract.rulebook())
+            positions = [f["history"] for f in private[row["suite"]]["failures"]
+                         if key in f.get("callMismatch", {}).get("rules", [])]
+            self.assertEqual(len(positions), row["checks"])
+            for name in positions:
+                pair, = [line for line in index.splitlines() if line.startswith("| [`" + name + "`]")]
+                self.assertIn("| fail | [`" + name + "_261`]", pair)
+                self.assertIn("| pass | same ", pair)
 
     def test_retained_never_replaces_initial_or_independent_questions(self):
         rules = contract.rulebook()

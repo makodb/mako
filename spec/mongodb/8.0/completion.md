@@ -391,6 +391,18 @@ and review](README.md#driver-specification-sources) supplement source
 reading. Neither the number of classified lines nor the number of
 passing cases certifies a document.
 
+The [interface rule index](validation/interfaces-rules.md#no-passing-check-no-decision-link)
+identified five rules with no passing check and no decision link.
+The [decision ledger](reviews.json) retains all five under
+`retained` with audit `interfaces`. These cases involve Decimal128
+formatting, the initial and subsequent round trip average, disconnect
+state, failed read reselection and invalid SRV service names. The
+[private index](validation/interfaces-private.md) pairs all 15
+missed positions with passing 2.6.1 checks on the same inputs.
+The [ledger test](../../../tests/mongodb/contract/test_review_ledger.py)
+checks each pair against the original audit. The five public rules
+still have no passing evidence at that checkpoint.
+
 ## Iteration
 
 Work on one source family at a time. Start with the missing raw command

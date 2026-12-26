@@ -355,6 +355,15 @@ TOPICS = (
      "client.srv_validator_integer client.srv_validator_null client.srv_validator_both "
      "client.srv_validator_plain client.srv_validator_not_callable client.srv_validator_signature "
      "client.srv_validator_mixed"),
+    ("Stateful SRV validation on private routers",
+     "client.srv_rescan_allow client.srv_rescan_deny client.srv_rescan_exception "
+     "client.srv_rescan_string client.srv_rescan_integer client.srv_rescan_null"),
+    ("Error origin after a router retry",
+     "client.retry_origin_read_disabled client.retry_origin_write_disabled "
+     "client.retry_origin_read_unavailable client.retry_origin_write_unavailable "
+     "client.retry_origin_read_second client.retry_origin_write_second "
+     "client.retry_origin_write_first_empty client.retry_origin_write_second_empty "
+     "client.retry_origin_write_both_empty"),
     ("Trace exception types", "client.trace_network client.trace_server"),
     ("Trace error placement and redaction", "client.span_retry_clean client.span_retry_first "
      "client.span_server_code client.span_server_app client.span_server_record client.span_network_command "
