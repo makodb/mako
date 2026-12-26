@@ -14827,6 +14827,16 @@ and the API returned the available reply. Both discrepancies remain.
 The report replayed, two manifests agreed and 4,001 offline checks
 passed. No Mako run.
 
+**Separate missing search indexes from command monitoring**
+(`9ab22a7938fe4d75`, 23,464 histories, 5,687 rules, 2,777 documents).
+Node and PyMongo both omitted default concerns, sent the named
+and unfiltered list stages and suppressed both missing drops. Both
+independent checks passed. Of 16 primary checks, 15 passed. PyMongo
+reported two succeeded events for replies with `ok: 0` and code 26.
+Node reported two failed events. These controlled Community errors
+establish no positive search service behavior. The report replayed,
+two manifests agreed and 4,005 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

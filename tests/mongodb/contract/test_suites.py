@@ -151,6 +151,7 @@ class SuiteTests(unittest.TestCase):
                             "end-session": helpers,
                             "monitor-deadlines": helpers,
                             "socket-deadlines": helpers,
+                            "search-helpers": helpers,
                             "retry-deadlines": helpers,
                             "generic-commands": helpers,
                             "dbrefs": helpers,

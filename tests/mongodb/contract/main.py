@@ -132,6 +132,7 @@ def command_line():
                                           "end-session",
                                           "monitor-deadlines",
                                           "socket-deadlines",
+                                          "search-helpers",
                                           "retry-deadlines",
                                           "generic-commands",
                                           "dbrefs",

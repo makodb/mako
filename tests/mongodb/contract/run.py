@@ -897,6 +897,8 @@ def execute(target, plans, deployment, report, adapter):
                     report["monitorLimits"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.socket_deadlines.SUITE:
                     report["socketClock"].append({"history": plan.name, "sample": actual})
+                if plan.suite == contract.search_helpers.SUITE:
+                    report["searchCalls"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.retry_budget.SUITE:
                     report["retryBudgets"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.budget_sessions.SUITE:
@@ -1819,6 +1821,7 @@ def empty_counts():
             "sessionDisposal": [],
             "monitorLimits": [],
             "socketClock": [],
+            "searchCalls": [],
             "retryBudgets": [], "stalenessSamples": []}
 
 
@@ -1946,6 +1949,7 @@ def evaluate_groups(target, binary, groups, adapter):
                       "sessionDisposal",
                       "monitorLimits",
                       "socketClock",
+                      "searchCalls",
                       "retryBudgets", "selectionSamples", "stalenessSamples"):
             summary[field] += result[field]
         witnesses.update(result["passingWitnesses"])

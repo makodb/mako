@@ -1056,6 +1056,20 @@
       ],
       "reason": "Compare an explicit zero to the same wait queue with timeoutMS omitted. The operation-timeout specification distinguishes these cases. The second predicate records whether the previous wait limit survived."
     },
+    "client.search_helper_python_suppress": {
+      "kind": "driver",
+      "related": [
+        "client.search_helper_python_drop_missing"
+      ],
+      "reason": "The search helper must suppress NamespaceNotFound for the user. Check idempotence and both command bodies independently of how command monitoring classifies the two replies."
+    },
+    "client.search_helper_node_suppress": {
+      "kind": "driver",
+      "related": [
+        "client.search_helper_node_drop_missing"
+      ],
+      "reason": "The search helper must suppress NamespaceNotFound for the user. Check idempotence and both command bodies independently of how command monitoring classifies the two replies."
+    },
     "api.primary_execution": {
       "kind": "interpretation",
       "reason": "The manual, version list and declaration support strict refusal. A separate application of the ordinary move postcondition tests what happened if the command executed. It grants no admission to version one.",
