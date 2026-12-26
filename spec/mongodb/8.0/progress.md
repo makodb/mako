@@ -14764,6 +14764,16 @@ the four socket-limit differences with four matching controls. Both
 reports replayed, two manifests agreed and 3,981 offline checks passed.
 No Mako run.
 
+**Observe checkout timeouts and queue order under contention**
+(`274bffe91cc80142`, 23,410 histories, 5,631 rules, 2,777 documents).
+PyMongo matched eight of nine schedules. With five queued callers,
+surviving waiters reused the connection in arrival order. A 600 ms
+budget with 370 ms already spent allowed 230 ms for checkout. A
+2,100 ms budget survived a 531 ms wait and sent 1,568 ms on find.
+With an explicit zero the waiter expired at 180 ms, matching the
+separate unset control. The report replayed, both manifests agreed
+and 3,985 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

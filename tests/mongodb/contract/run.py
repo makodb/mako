@@ -886,6 +886,8 @@ def execute(target, plans, deployment, report, adapter):
                     report["vaultDeadlines"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.server_choice.SUITE:
                     report["selectionSamples"].append({"history": plan.name, "sample": actual})
+                if plan.suite == contract.pool_queue.SUITE:
+                    report["poolQueue"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.retry_budget.SUITE:
                     report["retryBudgets"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.budget_sessions.SUITE:
@@ -1803,6 +1805,7 @@ def empty_counts():
             "handshakeDeadlines": [], "selectionDeadlines": [], "transactionDeadlines": [], "gridfsDeadlines": [],
             "streamDeadlines": [], "tailDeadlines": [], "vaultDeadlines": [], "selectionSamples": [],
             "catalogDeadlines": [], "readDeadlines": [], "inheritedBudgets": [], "sessionBudgets": [],
+            "poolQueue": [],
             "retryBudgets": [], "stalenessSamples": []}
 
 
@@ -1925,6 +1928,7 @@ def evaluate_groups(target, binary, groups, adapter):
                       "heartbeatSamples", "timeoutSamples", "handshakeDeadlines", "selectionDeadlines",
                       "transactionDeadlines", "gridfsDeadlines", "streamDeadlines", "tailDeadlines", "vaultDeadlines",
                       "catalogDeadlines", "readDeadlines", "inheritedBudgets", "sessionBudgets",
+                      "poolQueue",
                       "retryBudgets", "selectionSamples", "stalenessSamples"):
             summary[field] += result[field]
         witnesses.update(result["passingWitnesses"])

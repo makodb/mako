@@ -1048,6 +1048,14 @@
       ],
       "reason": "The 8.0 public test requires rejection above the int32 ceiling. Check whether a successful reply can instead be justified by the published nonnegative safeInt64 field shape."
     },
+    "client.pool_queue_default": {
+      "kind": "driver",
+      "related": [
+        "client.pool_queue_zero",
+        "client.pool_queue_legacy"
+      ],
+      "reason": "Compare an explicit zero to the same wait queue with timeoutMS omitted. The operation-timeout specification distinguishes these cases. The second predicate records whether the previous wait limit survived."
+    },
     "api.primary_execution": {
       "kind": "interpretation",
       "reason": "The manual, version list and declaration support strict refusal. A separate application of the ordinary move postcondition tests what happened if the command executed. It grants no admission to version one.",

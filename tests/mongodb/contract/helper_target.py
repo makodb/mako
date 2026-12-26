@@ -399,6 +399,9 @@ def observe(port, plan, rust=None, legacy=None, node=None, java=None, *, trust=N
     if (type(ports) is not tuple or len(ports) != (2 if pair else 1)
             or any(type(p) is not int or not 0 < p < 65536 for p in ports) or len(set(ports)) != len(ports)):
         raise ValueError("invalid private helper ports")
+    if plan.suite == contract.pool_queue.SUITE:
+        import queue_target
+        return queue_target.observe(ports, plan.steps[0].request)
     if plan.suite == contract.retry_budget.SUITE:
         import retry_budget_target
         return retry_budget_target.observe(ports, plan.steps[0].request)

@@ -127,6 +127,7 @@ def command_line():
                                           "trace-client", "trace-fields", "trace-errors", "trace-cursors",
                                           "catalog-deadlines", "read-deadlines", "deadline-options",
                                           "session-deadlines",
+                                          "pool-queue",
                                           "retry-deadlines",
                                           "generic-commands",
                                           "dbrefs",

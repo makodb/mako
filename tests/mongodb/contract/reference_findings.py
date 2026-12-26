@@ -285,6 +285,10 @@ TOPICS = (
      "client.retry_budget_insert_zero client.retry_budget_insert_timeout "
      "client.retry_budget_insert_disabled client.retry_budget_insert_permanent "
      "client.retry_budget_insert_duplicate"),
+    ("Pool queue order and time limits",
+     "client.pool_queue_legacy client.pool_queue_long client.pool_queue_short "
+     "client.pool_queue_spent client.pool_queue_zero client.pool_queue_patient "
+     "client.pool_queue_fifo client.pool_queue_middle client.pool_queue_edges"),
     ("Trace exception types", "client.trace_network client.trace_server"),
     ("Trace error placement and redaction", "client.span_retry_clean client.span_retry_first "
      "client.span_server_code client.span_server_app client.span_server_record client.span_network_command "
