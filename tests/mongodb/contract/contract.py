@@ -445,18 +445,25 @@ def defer_cycle_scans():
             gc.enable()
 
 
+_HANDLE_LITERALS = frozenset((type(None), str, int, bool, float, bytes, Long, Kind))
+
+
+@cache
+def _field_names(cls):
+    """Only the declared dataclass shape is shared. Always visit the current values."""
+    return tuple(field.name for field in fields(cls))
+
+
 def handles(pattern, *, allow_agreement=False):
     # Literal data make up most nodes in a history. Preserve the full
     # validation below for every symbolic term, including subclasses.
     kind = type(pattern)
-    if pattern is None or kind in (str, int, bool, float, bytes, Long, Kind):
+    if kind in _HANDLE_LITERALS:
         return
-    if kind is dict:
-        for child in pattern.values():
-            yield from handles(child)
-    elif isinstance(pattern, (list, tuple)):
-        for child in pattern:
-            yield from handles(child)
+    if kind is dict or isinstance(pattern, (list, tuple)):
+        for child in (pattern.values() if kind is dict else pattern):
+            if type(child) not in _HANDLE_LITERALS:
+                yield from handles(child)
     elif isinstance(pattern, SamplePage):
         if list(handles(pattern.members.population)):
             raise ValueError("sample page entries must be ground")
@@ -507,8 +514,10 @@ def handles(pattern, *, allow_agreement=False):
     elif isinstance(pattern, Ref):
         yield pattern
     elif is_dataclass(pattern):
-        for field in fields(pattern):
-            yield from handles(getattr(pattern, field.name))
+        for name in _field_names(kind):
+            child = getattr(pattern, name)
+            if type(child) not in _HANDLE_LITERALS:
+                yield from handles(child)
 
 
 def check_evidence(citation, files, docs=None, driver=None, limits=None):

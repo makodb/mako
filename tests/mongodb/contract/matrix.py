@@ -10,6 +10,10 @@ import driver_scope
 import sources
 
 
+_OK = Number(1)
+_ERROR = Number(0)
+
+
 def outcome(pattern):
     """Classify command envelopes. A successful envelope may contain item errors."""
     if pattern is None:
@@ -25,9 +29,9 @@ def outcome(pattern):
         return "ok"
     if isinstance(pattern, Contains):
         ok = pattern.fields.get("ok")
-        if ok is True or ok == Number(1):
+        if ok is True or ok == _OK:
             return "ok"
-        if ok is False or ok == Number(0):
+        if ok is False or ok == _ERROR:
             return "error"
     raise ValueError("unclassified command reply predicate")
 

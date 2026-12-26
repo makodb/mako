@@ -13852,6 +13852,16 @@ worked. After a duplicate-key error, repair and retry on the same
 bucket passed. The prose and rejection controls passed 23 and 638
 steps. Three reports replayed. No Mako run.
 
+**Indexing request fields and walking symbolic values**
+(`3a589649c9e136d3`, 21,196 histories, 5,152 rules, 2,754 documents).
+All 3,709 offline tests passed on the unchanged manifest. The
+[paired measurements](timing.md#indexing-declaration-evidence) reduced
+the mean time for coverage generation by 20% and the handle walk by
+41%. Each produced identical outputs. GridFS, command inputs and
+SDAM monitors passed 398, 148 and 3 steps, respectively. The twelve
+separate predictions differed as before. All three reports replayed.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

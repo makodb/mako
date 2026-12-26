@@ -22,16 +22,60 @@ def present(doc, path):
     return any(True for _ in release_inputs.occurrences(doc, path))
 
 
+def indexed_requests(paths, requests):
+    """Keep all requests for each declared top-level key, in witness order."""
+    buckets = {path.split(".", 1)[0].removesuffix("[]"): [] for path in paths}
+    for entry in requests:
+        for key in entry[0].request:
+            if key in buckets:
+                buckets[key].append(entry)
+    return buckets
+
+
+def indexed_replies(paths, requests):
+    """Avoid visiting replies that cannot mention the first segment.
+
+    Delegate wrapped choices and unusual roots to mention() without
+    narrowing. A literal absence is itself an observation.
+    """
+    keys = {path.replace("[]", ".[]").split(".", 1)[0] for path in paths}
+    buckets = {key: [] for key in keys if key and key != "{namespace}"}
+    for entry in requests:
+        pattern = entry[0].expect
+        if type(pattern) is Contains:
+            candidates = keys.intersection(pattern.fields)
+            candidates.update(keys.intersection(pattern.absent))
+        elif type(pattern) in (OrderedDocument, LastField):
+            candidates = keys.intersection(pattern.fields)
+        elif type(pattern) is dict:
+            candidates = keys.intersection(pattern)
+        else:
+            # OneOf, Bind, IfPresent, arrays and special terms can
+            # mention a key indirectly. Retain the entire predicate.
+            candidates = buckets
+        for key in candidates:
+            if key in buckets:
+                buckets[key].append(entry)
+    return buckets
+
+
 def inputs(paths, requests, documented, audit=None):
     by_path = defaultdict(list)
     for path, item in paths:
         by_path[path].append(item)
+    candidates = indexed_requests(by_path, requests)
     for path, variants in sorted(by_path.items()):
         root, nested, _ = path.partition(".")
-        key = root.removesuffix("[]")
-        hits = [(s, witness) for s, witness in requests
-                if key in s.request and (not nested or present(s.request, path))]
-        results = Counter(matrix.outcome(s.expect) for s, _ in hits)
+        hits = candidates[root.removesuffix("[]")]
+        if nested:
+            hits = [entry for entry in hits if present(entry[0].request, path)]
+        results = Counter()
+        successes = []
+        for step, witness in hits:
+            outcome = matrix.outcome(step.expect)
+            results[outcome] += 1
+            if outcome == "ok":
+                successes.append(witness)
         status = "success" if results["ok"] else "other" if hits else "absent"
         item = {"path": path, "definitions": variants, "manualInput": path in documented,
                 "status": status, "occurrences": len(hits), "outcomes": dict(sorted(results.items())),
@@ -39,7 +83,6 @@ def inputs(paths, requests, documented, audit=None):
         if audit is not None:
             item["domain"] = audit.check(path, variants, hits)
         if hits:
-            successes = [w for s, w in hits if matrix.outcome(s.expect) == "ok"]
             standard = [w for w in successes if type(w) is not dict or not w.get("internalHandshake")]
             if successes and not standard:
                 item["internalHandshakeOnly"] = True
@@ -162,10 +205,11 @@ def replies(paths, requests, *, generic=False):
     excluded = {}
     for path, item in paths:
         by_path[path].append(item)
+    candidates = indexed_replies(by_path, requests)
     for path, variants in sorted(by_path.items()):
         segments = tuple(path.replace("[]", ".[]").split("."))
         counts, examples = Counter(), {}
-        for step, witness in requests:
+        for step, witness in candidates.get(segments[0], requests):
             # hello reports the server's operating mode. A transaction
             # participant uses a different declaration with the same key.
             if generic and path == "readOnly" and step.command == "hello":

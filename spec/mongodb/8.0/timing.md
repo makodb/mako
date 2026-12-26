@@ -204,6 +204,41 @@ cost of an extra verification pass. The new path still verifies the
 full manifest in its parent process. Use the separate release audit for
 combined findings across suites and different observers.
 
+## Indexing declaration evidence
+
+The compiler walks request and reply patterns to validate references
+to earlier values. The coverage report also looks for every declared
+field in the scheduled requests and replies. The [field index](../../../tests/mongodb/contract/declaration_coverage.py)
+groups candidate observations by top-level name. A declared absence
+still counts. Wrapped alternatives and wildcard roots still go
+through the general matcher. The [compiler](../../../tests/mongodb/contract/contract.py)
+reuses dataclass field names within a process and skips literal children
+when walking references. Values are read on every visit.
+
+Compare the original, changed, changed and original functions in that
+order on one compilation of `69cbf9fa52`. Each row below is one
+four-pass experiment. Times are wall seconds on a shared machine.
+
+| Operation | Original | Changed | Mean reduction |
+|---|---:|---:|---:|
+| Full planned coverage | 37.085, 29.180 | 27.937, 25.205 | 20% |
+| Scanning requests and replies for handles | 4.460, 4.475 | 2.623, 2.642 | 41% |
+
+For coverage, run `contract.coverage(details=True)` with the same
+cycle collection policy as the offline tests. The four unsorted
+compact JSON encodings contained 3,152,786 bytes apiece and had
+the same SHA-256 prefix `69ca2c7c6a2ed488`. The second experiment
+walked 134,255 positions in 15,600 histories from the default and
+private deployment suites. It compared the positions and terms of
+49,638 references or bindings and the same 15 diagnostics for cases
+requiring special outer predicates. Normal validation checks those
+cases with their specialized predicates. The four result digests
+agreed at `ef572bfe17d01ea5`.
+
+Neither measurement includes server startup. The scans overlap other
+phases in an ordinary run, so the percentages cannot be added or
+applied to the entire batch.
+
 ## A complete MongoDB batch
 
 The [driver prose audit](validation/README.md#driver-prose-and-dns-deployments)
