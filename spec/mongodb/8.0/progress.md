@@ -14245,6 +14245,17 @@ passed 1,381 and 929 primary steps with 23 of 91 and three of ten
 separate predictions matched. Both reports replayed, both manifests
 agreed and all 3,838 offline checks passed. No Mako run.
 
+**Empty insertMany sequences**
+(`f9ce4a11b5e7e2e5`, 22,227 histories, 5,313 rules, 2,772 documents).
+For all three [ordering choices](mongo80/insert_details.py) and
+two acknowledgement modes pass a non-null array of length zero.
+Require a collection error, no command and correct recovery on
+another insert. Insert validation, generated identifiers, collection
+bulk and CRUD arguments passed 83, 42, 485 and 1,612 steps. The
+same three separate CRUD predictions differed. All four reports
+replayed, both manifests agreed and all 3,839 offline checks passed.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

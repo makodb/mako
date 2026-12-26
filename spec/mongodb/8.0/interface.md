@@ -17842,6 +17842,15 @@ copies that document unchanged, so check the original order there.
 Read back by ascending sequence, matching each identifier to the
 monitored position without constraining field order in storage.
 
+For a [zero-document insertMany](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L985-L994)
+pass a non-null array with a count of zero. The [C entry point](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-collection.c#L1284-L1306)
+requires that pointer even when no element can be consumed. The
+[empty payload](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-write-command.c#L896-L905)
+fails before a monitored insert. Require a collection error with
+code 23, zero acknowledged insertions or an empty unacknowledged
+reply. Test both orderings and the omitted default. For each case
+verify the original row and a subsequent nonempty batch.
+
 The [first two prose tests](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/tests/README.md#L13-L67)
 check [error details](mongo80/insert_details.py). For a numeric value
 in a string field, require a command success with a code 121 item

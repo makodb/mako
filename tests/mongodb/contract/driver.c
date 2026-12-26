@@ -346,8 +346,10 @@ static bool insert_many(mongoc_collection_t *coll, const bson_t *req, const bson
     bson_t docs;
     subdoc(req, "documents", &docs);
     size_t n = bson_count_keys(&docs);
-    const bson_t **items = bson_malloc0(n * sizeof *items);
-    bson_t *views = bson_aligned_alloc0(BSON_ALIGNOF(bson_t), n * sizeof *views);
+    /* insert_many requires a non-null array even for an empty logical input. */
+    const size_t capacity = n ? n : 1;
+    const bson_t **items = bson_malloc0(capacity * sizeof *items);
+    bson_t *views = bson_aligned_alloc0(BSON_ALIGNOF(bson_t), capacity * sizeof *views);
     bson_iter_t it;
     bson_iter_init(&it, &docs);
     size_t i = 0;

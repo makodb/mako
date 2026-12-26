@@ -1367,8 +1367,9 @@ def validate(plans, rules, layer="wire"):
                 for s in plan.steps)) and not name_validation.registered(plan):
             raise ValueError(f"invalid namespace check in {plan.name}")
         if layer == "client" and (plan.name == "driver-insert_validation_info" or
-                plan.name.startswith(collection_validation.PREFIX) or any(
-                {insert_details.WRITE, insert_details.SETUP, collection_validation.CHECK}.intersection(s.rules)
+                plan.name.startswith((collection_validation.PREFIX, insert_details.PREFIX)) or any(
+                {insert_details.WRITE, insert_details.SETUP, insert_details.EMPTY,
+                 collection_validation.CHECK}.intersection(s.rules)
                 for s in plan.steps)) and not insert_details.registered(plan):
             raise ValueError(f"invalid insert validation in {plan.name}")
         if layer == "client" and (plan.name.startswith(transaction_defaults.PREFIX) or any(
@@ -3913,7 +3914,7 @@ def _suites():
     clients.extend(handle_calls)
     generated_calls = list(generated_ids.histories())
     clients.extend(generated_calls)
-    insert_validation = [insert_details.validation(), *collection_validation.histories()]
+    insert_validation = [insert_details.validation(), *collection_validation.histories(), *insert_details.empty_batches()]
     clients.extend(insert_validation)
     name_checks = list(name_validation.histories())
     name_checks.extend(name_calls.histories())
