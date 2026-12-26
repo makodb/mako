@@ -269,7 +269,7 @@ from mongo80 import adaptive_retries, retry_members, retry_pool, retry_sequences
 from mongo80 import generated_ids, insert_details, stream_recovery, stream_router_faults
 from mongo80 import collection_validation
 from mongo80 import name_calls, name_validation, namespace_errors
-from mongo80 import bulk_split_errors, bulk_upserts
+from mongo80 import bulk_split_errors, bulk_upserts, null_upserts
 from mongo80 import collated_projections, collated_sets, collation_cases, merge_cases, output, output_client
 from mongo80 import catalog_client, catalog_options, crud_cases, facet_cases, index_cases as index_conditions
 from mongo80 import array_cases, bucket_cases, join_cases, numeric_cases, object_cases, view_cases, window_cases
@@ -1306,6 +1306,11 @@ def validate(plans, rules, layer="wire"):
         if not plan.steps or plan.name in names:
             raise ValueError(f"duplicate or empty history {plan.name}")
         names.add(plan.name)
+        if (plan.name.removeprefix("driver-").startswith(null_upserts.PREFIX) or any(
+                {null_upserts.SINGLE, null_upserts.CLIENT, null_upserts.INPUT, null_upserts.C_INPUT,
+                 null_upserts.UPDATE, null_upserts.BULK}.intersection(s.rules) for s in plan.steps)
+                ) and not null_upserts.registered(plan, layer == "client"):
+            raise ValueError(f"invalid null identifier or replacement program in {plan.name}")
         if (plan.profile != replica.SHARDS and (plan.name.removeprefix("driver-") == "sample_repeat_series"
                 or any("sample.page" in s.rules or "client.sample_batches" in s.rules for s in plan.steps))):
             from mongo80.terms import same_pattern
@@ -2906,7 +2911,7 @@ def _suites():
     bulk = list(bulk_histories())
     bulk_options = list(bulk_model.option_histories())
     bulk.extend(bulk_options)
-    upsert_batches = list(bulk_upserts.histories())
+    upsert_batches = [*bulk_upserts.histories(), *null_upserts.histories(False)]
     bulk.extend(upsert_batches)
     failed_bulks = list(bulk_failures.wire())
     bulk.extend(failed_bulks)
@@ -3896,7 +3901,7 @@ def _suites():
     clients.extend(collated_clients)
     bulk_option_calls = list(stable_client.ordinary(bulk_client.option_histories()))
     clients.extend(bulk_option_calls)
-    upsert_calls = list(stable_client.ordinary(bulk_upserts.clients()))
+    upsert_calls = [*stable_client.ordinary(bulk_upserts.clients()), *null_upserts.histories(True)]
     clients.extend(upsert_calls)
     size_calls = list(stable_client.ordinary(bulk_sizes.clients()))
     size_calls.extend(stable_client.ordinary(bulk_split_errors.clients()))

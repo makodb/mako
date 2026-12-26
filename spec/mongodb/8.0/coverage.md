@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `f9ce4a11b5e7e2e5`. Regenerate with `coverage --matrix`.
+Snapshot `9e55179b43e00d4d`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -18,7 +18,7 @@ Across those aliases and the deprecated shardcollection request name, 10 of 10 s
 Of the command-specific input paths, 674 occur in a raw request requiring a successful command envelope, 14 occur only in other requests and 0 have no example. 56 paths are internal or ignored. 370 paths have no exact name match in the manual option and syntax ledgers. Neither path presence nor a successful envelope proves that the option took effect.
 75 successful command-specific paths require an internal-client greeting in every positive witness. The detailed inventory marks these separately from fields explicitly declared internal or ignored. 4 paths require the private preset-router fixture for every positive example.
 
-The release type audit covers 748 command and generic paths. It checks 148,465 values against declared BSON forms, enum literals, bounds and sourced value constraints. It leaves 0 values for unmodeled forms and 69,070 are explicitly ignored at this layer. These are value counts, including nested members and repeated uses.
+The release type audit covers 748 command and generic paths. It checks 148,648 values against declared BSON forms, enum literals, bounds and sourced value constraints. It leaves 0 values for unmodeled forms and 69,111 are explicitly ignored at this layer. These are value counts, including nested members and repeated uses.
 Of 1625 values outside the declaration, 1623 occur in requests requiring a command error across 739 paths. A second declaration and an independent rejection check cover 2 other occurrences. An expected command error need not have been caused by a particular field. See the domain entry for each path in `coverage --details`. Its `customParsers` table gives the checked forms and sources for 23 additional BSON serializers. The `customValidators` table gives 9 named constraints.
 Of the paths without a primary type rejection, 6 accept any BSON type and have a positive prediction for each of the 21 type tags, 2 are ignored by the declaration and 1 have a competing declaration. 0 remain open in this accounting. The type audit does not establish the full domain of custom validators.
 
@@ -113,7 +113,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Sampled-que
 | secure-router | 4 | 0 | 10 | 0 | 0 | 0 | 130 | 0 | 0 | 126 | 0 | 0 |
 | session-store | 16 | 1 | 122 | 0 | 0 | 0 | 36 | 0 | 0 | 16 | 0 | 0 |
 | shard-candidate | 10 | 0 | 160 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| standalone | 12344 | 29 | 37518 | 0 | 6 | 1 | 44080 | 0 | 7164 | 33479 | 1 | 114 |
+| standalone | 12368 | 29 | 37559 | 0 | 6 | 1 | 44119 | 0 | 7164 | 33518 | 1 | 114 |
 | tls-files | 6 | 0 | 39 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | two-routers | 79 | 0 | 90 | 0 | 0 | 0 | 1401 | 0 | 86 | 551 | 0 | 0 |
 | two-shard-routers | 9 | 0 | 105 | 0 | 0 | 0 | 228 | 0 | 0 | 102 | 0 | 0 |
@@ -152,6 +152,7 @@ Of 117 original questions, 117 have [recorded decisions](reviews.json) and 0 rem
 - `bucket.r40_formula` has 224 independent public checks alongside `bucket.r40_nominal`. The manual expresses Renard members as rounded geometric roots. Compare three significant digits to the two dated R40 columns at every distinguishable boundary.
 - `bucket.r80_revision` has 16 independent public checks alongside `bucket.r80_archive`. The two published revisions differ in one member of the additional R80 column. The manual specifies a limit of 10.3 and leaves the interior coefficients unspecified. Compare both fixed tables on the same responses.
 - `bucket.root_series` has 15 independent public checks alongside `bucket.series`. The manual names standard series and describes their construction from rounded roots. The preferred-number tests require successive boundaries but do not enumerate them. Test the rounded-root construction separately wherever it changes the complete prediction.
+- `bulk.replace_image` has 2 independent public checks alongside `bulk.null_id`. The third model repeats the second replacement without an identifier. Only the interpretation of modification differs between the counts. The null upsert at index zero remains required by both.
 - `cache.version` has 6 independent public checks alongside `cache.version_tag`. The release cache tests identify both engines by string tags. Enforce this type in addition to comparing against the numeric prototypes.
 - `calendar.signed_seconds` has 16 independent public checks alongside `calendar.unsigned`. The 8.0.38 OID deserialization test reads 0xdeadbeef as a signed int32. A separate release test requires equivalent dates and ObjectIds in calendar expressions. Extend that test to high-bit seconds while preserving the driver standard's unsigned requirement.
 - `calendar.z_alternative` has 42 independent public checks alongside `calendar.z_option`. The manual names Z explicitly for dateFromString. Other date operators give an Olson name or a signed offset. Compare the narrow and extended grammars separately on each command. A trailing Z in a timestamp is distinct from the zone option.
@@ -174,6 +175,7 @@ Of 117 original questions, 117 have [recorded decisions](reviews.json) and 0 rem
 - `client.bucket_r80_revision` has 16 independent public checks alongside `client.bucket_r80_archive`. The two published revisions differ in one member of the additional R80 column. The manual specifies a limit of 10.3 and leaves the interior coefficients unspecified. Compare both fixed tables on the same responses.
 - `client.bucket_root_series` has 15 independent public checks alongside `client.bucket_series`. Use the same monitored pipeline, stored inputs and C cursor to distinguish the nominal preferred values from the manual root formula.
 - `client.bulk_first_error_261` has 2 independent public checks alongside `client.bulk_split_errors`. The bulk specification merges batches and requires a known success to be reported. The C driver uses the batch-local index of the first ordered error to decide whether to keep a result but offsets the public error key. Require each interpretation separately for an error at the start of the second batch.
+- `client.bulk_replace_image` has 2 independent public checks alongside `client.bulk_null_id`. The verbose result getter copies each item count. Compare the two total modification counts with and without that getter returning individual results.
 - `client.bulk_size_261` has 4 independent public checks alongside `client.bulk_size`. The batching specification retains the accumulated namespace size. The pinned driver guard adds only a new namespace for the current candidate. Check both sequences of monitored commands on the same call and require the same global result.
 - `client.chunk_size` has 5 independent public checks alongside `client.range_size`. The generic C command exposes the server reply. Require the exact numeric MiB value through the C interface and retain the documented integer encoding as an independent test.
 - `client.codec_ping_example` has 1 independent public check alongside `client.codec_ping`. The fourth example shows zlib decompression while its server setup enables only Snappy. Evaluate the literal example separately from the normative common-codec rule and repeat with both codecs enabled.
@@ -238,6 +240,7 @@ Of 117 original questions, 117 have [recorded decisions](reviews.json) and 0 rem
 - `client.profiling` has 2 independent public checks alongside `client.profile_result`. On simple commands preserve the published no-note interpretation as a comparison. Verify transmission, success and prior settings including the release note on each affected reply.
 - `client.promoted_size` has 5 independent public checks alongside `client.removable_size`. The removable sum test checks the width after adding and removing each input. Score the public promotion rule independently for small long values and the signed lower boundary.
 - `client.redundant_utc` has 6 independent public checks alongside `client.disputed_date`. Check the same raw command result for a successful parse under the UTC equivalence hypothesis, leaving the error channel obligations in place.
+- `client.replace_image` has 4 independent public checks alongside `client.replace_input`. The collection helper copies the command count. Apply both interpretations at the C call and observe the order of the submitted document independently.
 - `client.replace_octets` has 1 independent public check alongside `client.replace_unicode`. Check the C cursor independently under the byte interpretation of the empty ASCII example. The event and stored input rows are fixed in both interpretations.
 - `client.required_bounds` has 4 independent public checks alongside `client.schema_limits`. The manual requires bounds for decimal and double. The release and C fixtures include ranges with no bounds or precision. Retain both requirements on the same request.
 - `client.role_missing_edge` has 2 independent public checks alongside `client.role_members`. The database command API exposes the server result. When scoring the missing-edge interpretation, require a monitored success and no driver error.
@@ -382,6 +385,7 @@ Of 117 original questions, 117 have [recorded decisions](reviews.json) and 0 rem
 - `text.trim_characters` has 6 independent public checks alongside `text.trim_unit`. Use the unit named by the published diagnostic and the release error code for all three operators. Score the character-count reading on isolating multibyte inputs.
 - `txn.catalog_automatic` has 8 independent public checks alongside `txn.catalog_attribution`. For an uncommitted namespace the public field description assigns creation to the index statement, so false remains the required statement-level attribution if present. Check that assertion independently of the IDL boolean, index counts and the durable catalog on commit or abort. A disagreement remains a reported public failure.
 - `txn.catalog_recreate` has 4 independent public checks alongside `txn.catalog_exists`. The 8.0.38 transaction suite explicitly requires NamespaceExists followed by NoSuchTransaction on abort. Preserve the public no-op interpretation as a separate check. Verify rollback and terminal status for both completion requests.
+- `update.replace_image` has 4 independent public checks alongside `update.replace_input`. The manual describes unchanged documents. The release examples cover identical replacement input and identifier preservation separately. They leave the comparison point unspecified when the input omits the identifier or moves it to the end.
 - `upstream.primary_echo` has 1 independent public check alongside `upstream.primary`. The primary rejection in the topology test retains syncFromRequested in its local BSON builder. The OP_MSG error test checks a status plus independently supplied extra information. Test the stronger requirement that the primary returns the coordinator field to the client separately from the required error and the value of any echo.
 - `view.natural` has 1 independent public check alongside `view.natural_rows`. The release find tests require natural sort and hint to succeed on a view. Retain the contrary restriction as an independent predicate against the sort result.
 - `view.single_accept` has 1 independent public check alongside `view.closed`. The view note guarantees a closed cursor. Release findOne examples include limit one. Check that explicit form strictly and check optional-limit acceptance separately from the absence of an open cursor.
@@ -397,14 +401,14 @@ No separate review predicates are registered.
 | `wire.balance_probe` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 |
 | `wire.batch_size` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 |
 | `wire.binary_layout` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 95 | 0 | 0 | 0 | 0 | 0 |
-| `wire.body` | 21 | 158 | 12 | 112 | 112 | 112 | 112 | 112 | 112 | 112 | 36 | 30 | 38 | 12 | 0 | 4 | 4 | 36 | 37 | 19 | 0 | 0 | 0 | 50 | 22 | 4 | 183 | 9411 | 27 | 6339 | 96 | 35 | 208 | 99 | 10 | 10 | 122 | 160 | 37518 | 39 | 90 | 105 | 12170 | 1198 |
-| `wire.bson` | 0 | 0 | 0 | 48 | 48 | 48 | 48 | 48 | 48 | 48 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 14 | 0 | 0 | 0 | 8 | 2 | 0 | 74 | 2006 | 0 | 626 | 0 | 4 | 22 | 0 | 0 | 0 | 4 | 0 | 14527 | 0 | 22 | 29 | 1763 | 7 |
+| `wire.body` | 21 | 158 | 12 | 112 | 112 | 112 | 112 | 112 | 112 | 112 | 36 | 30 | 38 | 12 | 0 | 4 | 4 | 36 | 37 | 19 | 0 | 0 | 0 | 50 | 22 | 4 | 183 | 9411 | 27 | 6339 | 96 | 35 | 208 | 99 | 10 | 10 | 122 | 160 | 37559 | 39 | 90 | 105 | 12170 | 1198 |
+| `wire.bson` | 0 | 0 | 0 | 48 | 48 | 48 | 48 | 48 | 48 | 48 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 14 | 0 | 0 | 0 | 8 | 2 | 0 | 74 | 2006 | 0 | 626 | 0 | 4 | 22 | 0 | 0 | 0 | 4 | 0 | 14548 | 0 | 22 | 29 | 1763 | 7 |
 | `wire.bson_native` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 100 | 0 | 0 | 0 | 0 | 0 |
 | `wire.checksum` | 0 | 0 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 5 | 0 | 5 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 46 | 0 | 0 | 0 | 0 | 0 |
 | `wire.decimal` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 |
 | `wire.envelope` | 0 | 0 | 0 | 0 | 66 | 84 | 84 | 66 | 66 | 84 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 18 | 0 | 0 | 0 | 0 | 150 | 0 | 0 | 0 | 0 | 0 |
 | `wire.exhaust` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 0 | 13 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 28 | 0 | 0 | 0 | 0 | 0 |
-| `wire.frame` | 21 | 158 | 12 | 112 | 112 | 112 | 112 | 112 | 112 | 112 | 36 | 30 | 38 | 12 | 0 | 4 | 4 | 36 | 37 | 19 | 0 | 0 | 0 | 50 | 16 | 4 | 183 | 9411 | 27 | 6339 | 96 | 35 | 208 | 99 | 10 | 10 | 122 | 160 | 37518 | 39 | 90 | 105 | 12152 | 1198 |
+| `wire.frame` | 21 | 158 | 12 | 112 | 112 | 112 | 112 | 112 | 112 | 112 | 36 | 30 | 38 | 12 | 0 | 4 | 4 | 36 | 37 | 19 | 0 | 0 | 0 | 50 | 16 | 4 | 183 | 9411 | 27 | 6339 | 96 | 35 | 208 | 99 | 10 | 10 | 122 | 160 | 37559 | 39 | 90 | 105 | 12152 | 1198 |
 | `wire.intersection` | 0 | 0 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | `wire.legacy_role` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 0 |
 | `wire.legacy_tags` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 108 | 0 | 0 | 0 | 0 | 0 |
@@ -434,7 +438,7 @@ The named write concern tables define 8 replica cases and 18 router cases. 26 ha
 
 The default read and write concern test selects 34 commands, 4 with a read check and 31 with a write check. It uses the profiler for 13 commands and the global log for 21. Across seven scenarios, 455/455 command, deployment and scenario combinations have an operation paired with its observation. All applicable combinations are modeled for 34 commands. See `concernDefaults` in each command record. A skip in this defaults table makes no claim about accepting an explicit concern.
 
-First argument checks cover 158 of 158 current commands. The sources are 92 table rows, 38 templates, 3 alternate sources and 25 additional arguments from pages whose tables describe other fields. There are 69,047 requests with the documented form across all wire spellings and 8 deliberately malformed arguments. Direct success is required for 154 commands.
+First argument checks cover 158 of 158 current commands. The sources are 92 table rows, 38 templates, 3 alternate sources and 25 additional arguments from pages whose tables describe other fields. There are 69,088 requests with the documented form across all wire spellings and 8 deliberately malformed arguments. Direct success is required for 154 commands.
 
 Requests supply 92 of 92 argument rows and 461 of 461 option rows. 553 rows have type checks. 44 pages have no recognized field table. A supplied option may have only rejection cases.
 
@@ -563,7 +567,7 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 | Command | Status | balanced-routers | certificate-users | columnstore-enabled | compress-disabled | compress-snappy | compress-snappy-zlib | compress-snappy-zstd | compress-zlib | compress-zstd | compress-zstd-zlib | compute | configured | depth-hundred | depth-minimum | historical-series | key-vault-replica | key-vault-write-concern | log-rename | log-reopen | no-scripting | oidc-local-peer | ping-both | ping-snappy | preset-router | private-shutdown | queryable-encryption | rank-fusion | replica | replicated-record-ids | router | sampled-queries | sampling | search-peer | secure | secure-replica | secure-router | session-store | shard-candidate | standalone | tls-files | two-routers | two-shard-routers | two-shards | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `getLastError` | removed in 5.1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `getMore` | partial | 0 | 0 | 0 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 359 | 0 | 64 | 3 | 0 | 3 | 0 | 0 | 0 | 3 | 0 | 437 | 0 | 0 | 14 | 292 | 4 | 1036 | 359 | 1248 | 4/4 |
+| `getMore` | partial | 0 | 0 | 0 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 359 | 0 | 64 | 3 | 0 | 3 | 0 | 0 | 0 | 3 | 0 | 439 | 0 | 0 | 14 | 292 | 4 | 1038 | 359 | 1248 | 4/4 |
 
 ### Query Plan Cache Commands
 
@@ -578,12 +582,12 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 
 | Command | Status | balanced-routers | certificate-users | columnstore-enabled | compress-disabled | compress-snappy | compress-snappy-zlib | compress-snappy-zstd | compress-zlib | compress-zstd | compress-zstd-zlib | compute | configured | depth-hundred | depth-minimum | historical-series | key-vault-replica | key-vault-write-concern | log-rename | log-reopen | no-scripting | oidc-local-peer | ping-both | ping-snappy | preset-router | private-shutdown | queryable-encryption | rank-fusion | replica | replicated-record-ids | router | sampled-queries | sampling | search-peer | secure | secure-replica | secure-router | session-store | shard-candidate | standalone | tls-files | two-routers | two-shard-routers | two-shards | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 35 | 0 | 30 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 239 | 0 | 0 | 0 | 0 | 0 | 225 | 81 | 326 | 21/21 |
+| `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 35 | 0 | 30 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 245 | 0 | 0 | 0 | 0 | 0 | 231 | 81 | 332 | 21/21 |
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 51 | 0 | 175 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 378 | 0 | 0 | 0 | 21 | 6 | 455 | 173 | 580 | 10/10 |
-| `find` | partial | 0 | 54 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 4 | 5 | 8 | 0 | 0 | 0 | 11 | 1 | 0 | 37 | 1696 | 5 | 1554 | 17 | 2 | 11 | 0 | 0 | 0 | 6 | 0 | 11669 | 0 | 14 | 13 | 5680 | 332 | 20008 | 1239 | 14722 | 22/22 |
+| `find` | partial | 0 | 54 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 4 | 5 | 8 | 0 | 0 | 0 | 11 | 1 | 0 | 37 | 1696 | 5 | 1554 | 17 | 2 | 11 | 0 | 0 | 0 | 6 | 0 | 11687 | 0 | 14 | 13 | 5680 | 332 | 20026 | 1239 | 14740 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 48 | 0 | 262 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 807 | 0 | 0 | 0 | 19 | 5 | 920 | 221 | 987 | 15/15 |
-| `insert` | partial | 0 | 8 | 0 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0 | 3 | 1 | 0 | 37 | 1344 | 2 | 675 | 10 | 2 | 16 | 0 | 0 | 0 | 1 | 0 | 6135 | 0 | 8 | 24 | 616 | 160 | 8771 | 369 | 8422 | 6/6 |
-| `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 85 | 0 | 181 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 2023 | 0 | 4 | 0 | 506 | 6 | 2621 | 184 | 2429 | 16/16 |
+| `insert` | partial | 0 | 8 | 0 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0 | 3 | 1 | 0 | 37 | 1344 | 2 | 675 | 10 | 2 | 16 | 0 | 0 | 0 | 1 | 0 | 6138 | 0 | 8 | 24 | 616 | 160 | 8774 | 369 | 8425 | 6/6 |
+| `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 85 | 0 | 181 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 2035 | 0 | 4 | 0 | 506 | 6 | 2633 | 184 | 2441 | 16/16 |
 
 ### Replication Commands
 
@@ -776,7 +780,7 @@ The [failpoint suite](README.md#test-commands) defines 19 separate histories. Th
 
 ## Driver specification sources
 
-The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 32 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 1,758 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
+The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 32 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 1,752 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
 
 Explicit prose test sections appear below. The count is the number of distinct rules citing any line of that section.
 

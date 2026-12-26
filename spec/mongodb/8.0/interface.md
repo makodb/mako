@@ -8248,7 +8248,9 @@ positional writes returning images and precise server error codes.
   or [filtered paths at multiple depths](#updates-through-arrays).
   A filtered positional update counts each changed document once. The
   successful count is matches plus inserted upserts. The modified count
-  excludes no-ops and upserts. With an explicit equality on `_id` and
+  excludes no-ops and upserts. For an unchanged replacement the
+  [comparison point](#null-identifiers-and-replacement-counts) matters.
+  With an explicit equality on `_id` and
   upsert enabled, an empty selection creates the modified base document.
 - Delete removes all matches at limit zero. At limit one, the history must
   pin a unique match or no match. Read back the resulting state. Write
@@ -13612,6 +13614,45 @@ zero rows and inspect the [cursor's error document](https://mongoc.org/libmongoc
 before destruction. Each history requires its complete initial
 state on readback. This single-input rule makes no rollback
 claim for earlier writes in a multi-input pipeline.
+
+### Null identifiers and replacement counts
+
+The [CRUD result](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L1843-L1854)
+and the [verbose bulk result](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/bulk-write.md#L416-L431)
+must distinguish absence of an upsert from an inserted BSON null key.
+Use [an isolated collection](mongo80/null_upserts.py) with no other
+identifiers. Run updateOne, updateMany and replaceOne separately.
+Each sequence writes 1, then 2, then 2 to the same field. Upsert on
+every call. Only the first misses.
+
+In a collection call require upsertedCount one and a present null
+upsertedId, then count zero and no upsertedId on each match. For
+the bulk command inspect the first inserted key under upserted._id.
+The [C reader](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-bulkwrite.c#L1482-L1499)
+passes a pointer to a BSON value even when the type is null. Require
+the verbose map to include the key only at position zero. Also check
+summary mode with every detail map absent. Read the resulting document
+and require an explicit null identifier.
+
+The [manual](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/update.txt#L882-L892)
+distinguishes matched and modified counts. The
+[replacement examples](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/update/object_replace_executor_test.cpp#L54-L88)
+show identical input and identifier preservation as separate cases.
+They do not settle how to count a repeated replacement missing the
+identifier. Keep two predictions.
+
+1. Compare the supplied replacement to the original BSON, including
+   field order, before preserving the existing identifier. Omitting
+   the key or moving it to the end counts as a modification. An
+   identical replacement including the key first counts zero.
+2. Compare field values after preserving the identifier. Both forms
+   have the same stored values and count zero.
+
+Use all three integer key controls on the command and collection
+helper. For repeated replacements with a null key check the two
+predictions on ordinary calls, ordered bulk totals and the detailed
+third result. Both predict the same final document. A repeated
+modifier assignment counts zero under both readings.
 
 ### Client bulk error programs
 

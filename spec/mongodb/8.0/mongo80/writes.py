@@ -323,10 +323,11 @@ def update(data, request, rules, reject=None, default=None):
         if "sort" in op:
             require(type(op["sort"]) is dict, "invalid sort")
             rules.add("update.sorted")
+        replacing = type(op["u"]) is dict and not any(k.startswith("$") for k in op["u"])
         if type(op["u"]) is list:
             require("arrayFilters" not in op, "array filters on pipeline update")
             apply = pipeline(op["u"], rules, local)
-        elif type(op["u"]) is dict and not any(k.startswith("$") for k in op["u"]):
+        elif replacing:
             require(not multi and "arrayFilters" not in op, "only single replacements")
             apply = replace(op["u"], rules)
         else:
@@ -346,7 +347,19 @@ def update(data, request, rules, reject=None, default=None):
                 require(type(op["q"]["x"]) is int and type(op["u"]) is dict and set(op["u"]) == {"$inc"},
                         "integer equality and increment upsert")
                 require(op["q"]["_id"] not in data or selected, "conflicting upsert key")
-            require(type(op["q"]["_id"]) is int, "upsert requires int32 _id equality")
+            if op["q"]["_id"] is None:
+                # Every stored row has an explicit key here. Null cannot select a missing field.
+                change = op["u"]
+                require(len(operations) == 1 and set(data) <= {None} and not scope and not mode
+                        and op["q"] == {"_id": None} and set(op) <= {"q", "u", "upsert", "multi"}
+                        and type(change) is dict and (set(change) == {"value"} or (
+                            set(change) == {"$set"} and type(change["$set"]) is dict
+                            and set(change["$set"]) == {"value"}))
+                        and type(change.get("$set", change)["value"]) is int,
+                        "isolated null identifier upsert")
+                rules.add("update.null_id")
+            else:
+                require(type(op["q"]["_id"]) is int, "upsert requires int32 _id equality")
             if not supplied:
                 rules.add("update.upsert")
         if not selected and upsert:
@@ -375,7 +388,9 @@ def update(data, request, rules, reject=None, default=None):
                                 ("writeConcernError", "upserted"))
             data[row["_id"]] = new
             n += 1
-            modified += not same_doc(row, new)
+            # A replacement can differ as supplied even if restoring the existing
+            # identifier gives the same post-image. See null_upserts.controls.
+            modified += not (same_pattern(row, op["u"]) if replacing else same_doc(row, new))
     result = {"ok": Number(1), "n": Number(n, True), "nModified": Number(modified, True)}
     if inserted:
         result["upserted"] = inserted if ordered else Bag(inserted)

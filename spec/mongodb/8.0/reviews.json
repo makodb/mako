@@ -595,6 +595,34 @@
         "client.cursor_limit"
       ]
     },
+    "update.replace_image": {
+      "kind": "interpretation",
+      "reason": "The manual describes unchanged documents. The release examples cover identical replacement input and identifier preservation separately. They leave the comparison point unspecified when the input omits the identifier or moves it to the end.",
+      "related": [
+        "update.replace_input"
+      ]
+    },
+    "client.replace_image": {
+      "kind": "driver",
+      "reason": "The collection helper copies the command count. Apply both interpretations at the C call and observe the order of the submitted document independently.",
+      "related": [
+        "client.replace_input"
+      ]
+    },
+    "bulk.replace_image": {
+      "kind": "interpretation",
+      "reason": "The third model repeats the second replacement without an identifier. Only the interpretation of modification differs between the counts. The null upsert at index zero remains required by both.",
+      "related": [
+        "bulk.null_id"
+      ]
+    },
+    "client.bulk_replace_image": {
+      "kind": "driver",
+      "reason": "The verbose result getter copies each item count. Compare the two total modification counts with and without that getter returning individual results.",
+      "related": [
+        "client.bulk_null_id"
+      ]
+    },
     "api.primary_execution": {
       "kind": "interpretation",
       "reason": "The manual, version list and declaration support strict refusal. A separate application of the ordinary move postcondition tests what happened if the command executed. It grants no admission to version one.",

@@ -94,6 +94,8 @@ def item(data, op, index, counts, rules, scope, reject):
             rules.add("bulk.replace")
         changes = set()
         reply = writes.update(data, {"update": "c", "updates": [change], **scope}, changes, reject).fields
+        if "update.null_id" in changes:
+            rules.add("bulk.null_id")
         if "writeErrors" in reply:
             if "update.unbound_filter" in changes:
                 rules.add("bulk.unbound_filter")

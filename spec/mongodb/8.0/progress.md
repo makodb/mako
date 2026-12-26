@@ -14256,6 +14256,22 @@ same three separate CRUD predictions differed. All four reports
 replayed, both manifests agreed and all 3,839 offline checks passed.
 No Mako run.
 
+**Null upsert identifiers and the replacement comparison point**
+(`9e55179b43e00d4d`, 22,251 histories, 5,323 rules, 2,774 documents).
+The first [null-key trial](mongo80/null_upserts.py) assumed zero
+changes for a repeated replacement. Six command or driver checks
+differed. Preserve the final-field prediction alongside an input
+comparison based on the release examples. With the same stored
+values, only an identical input including the key first counted
+zero. Upsert and replacement checks passed 181 primary steps.
+Two of 12 final-field predictions matched. Published updates,
+CRUD arguments, bulk API and collection bulk passed 120, 1,612,
+747 and 485 primary steps. The three separate CRUD differences
+remain. Of the 1,372 changed prior digests, all matched the previous
+manifest when compiled under its original rule text and citations.
+All five reports replayed, both manifests agreed and all 3,843
+offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
