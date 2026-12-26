@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `76e25e7f4bee5993`. Regenerate with `coverage --matrix`.
+Snapshot `53d1462a697637d1`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -102,7 +102,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Sampled-que
 | private-shutdown | 7 | 1 | 22 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | queryable-encryption | 310 | 0 | 4 | 0 | 0 | 0 | 6869 | 41 | 214 | 2439 | 0 | 0 |
 | rank-fusion | 67 | 0 | 183 | 0 | 0 | 0 | 146 | 0 | 0 | 150 | 0 | 0 |
-| replica | 1975 | 8 | 9411 | 0 | 0 | 9 | 8162 | 0 | 769 | 5332 | 22 | 0 |
+| replica | 1978 | 8 | 9411 | 0 | 0 | 9 | 8168 | 0 | 769 | 5339 | 22 | 0 |
 | replicated-record-ids | 2 | 0 | 27 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | router | 618 | 0 | 6314 | 25 | 0 | 0 | 1501 | 0 | 24 | 1035 | 2 | 0 |
 | sampled-queries | 10 | 0 | 96 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
@@ -555,7 +555,7 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 | `hostInfo` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 0 | 4 | 2 | 1 | — |
 | `listCommands` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 3 | 0 | 0 | 0 | 2 | 2 | 2 | 0 | 0 | 9 | 0 | 0 | 0 | 0 | 0 | 19 | 2 | 19 | — |
 | `lockInfo` | partial, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/lockInfo.txt#L22) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 | 8 | 3 | 1 | — |
-| `ping` | partial | 0 | 0 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 8 | 0 | 0 | 0 | 0 | 0 | 9 | 0 | 0 | 12 | 0 | 16 | 0 | 0 | 0 | 24 | 0 | 0 | 0 | 0 | 76 | 0 | 0 | 0 | 2 | 0 | 249 | 18 | 143 | — |
+| `ping` | partial | 0 | 0 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 8 | 0 | 0 | 0 | 0 | 0 | 9 | 0 | 0 | 12 | 0 | 16 | 0 | 0 | 0 | 24 | 0 | 0 | 0 | 0 | 76 | 0 | 0 | 0 | 2 | 0 | 249 | 18 | 146 | — |
 | `profile` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 10 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 26 | 0 | 14 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 69 | 0 | 0 | 0 | 0 | 0 | 116 | 9 | 62 | 3/3 |
 | `serverStatus` | partial | 5 | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 30 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 16 | 0 | 141 | 20 | 221 | 8 | 14 | — |
 | `shardConnPoolStats` | removed in 5.0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
@@ -630,7 +630,7 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `abortTransaction` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 336 | 0 | 143 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 6 | 178 | 113 | 103 | — |
 | `commitTransaction` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 161 | 0 | 177 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 69 | 14 | 289 | 116 | 172 | — |
-| `endSessions` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 405 | 0 | 100 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 0 | 0 | 4 | 0 | 55 | 5 | 566 | 14 | 104 | — |
+| `endSessions` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 405 | 0 | 100 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 0 | 0 | 4 | 0 | 55 | 5 | 566 | 14 | 108 | — |
 | `killAllSessions` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 6 | 8 | — |
 | `killAllSessionsByPattern` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 45 | 0 | 1 | 0 | 0 | 0 | 2 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 25 | 24 | 47 | — |
 | `killSessions` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 21 | 0 | 5 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 14 | 12 | — |
@@ -872,7 +872,7 @@ Of 42 headings, 18 have an example that cites the plan directly, 22 point to a f
 
 ### Driver requirement review
 
-The [line review](driver-review.md) accounts for 570 of 3,857 candidate lines in 12 of 92 documents containing these terms. The total includes 246 lines in code blocks. A line can contain more than one requirement or just part of one. Review status is separate from execution and pass rates.
+The [line review](driver-review.md) accounts for 777 of 3,857 candidate lines in 17 of 92 documents containing these terms. The total includes 246 lines in code blocks. A line can contain more than one requirement or just part of one. Review status is separate from execution and pass rates.
 
 ### CRUD driver signatures
 
@@ -1046,7 +1046,7 @@ Local C programs select 133 additional libmongoc entry points and 41 libbson fun
 | uri-typed | 25 | 49 | 4 |
 
 
-The separate `driver-model` check has 169 cases covering 63 rules against a synthetic peer. They are excluded from deployment, command and call totals.
+The separate `driver-model` check has 174 cases covering 66 rules against a synthetic peer. They are excluded from deployment, command and call totals.
 
 | Driver suite | C entry point | Cases |
 |---|---|---|
@@ -1069,6 +1069,7 @@ The separate `driver-model` check has 169 cases covering 63 rules against a synt
 | log-redaction | `mongoc_structured_log_opts_new, mongoc_structured_log_opts_set_handler, mongoc_structured_log_opts_set_max_level_for_all_components, mongoc_structured_log_opts_set_max_level_for_component, mongoc_structured_log_opts_get_max_level_for_component, mongoc_structured_log_opts_set_max_document_length, mongoc_structured_log_opts_get_max_document_length, mongoc_client_set_structured_log_opts, mongoc_structured_log_opts_destroy, mongoc_database_command_simple, mongoc_structured_log_get_component_name, mongoc_structured_log_get_level_name, mongoc_structured_log_entry_message_as_bson, mongoc_structured_log_entry_get_component, mongoc_structured_log_entry_get_level, mongoc_structured_log_entry_get_message_string` | 14 |
 | metadata | `mongoc_client_append_metadata, mongoc_client_set_appname, mongoc_database_command_simple, mongoc_apm_callbacks_new, mongoc_apm_set_command_started_cb, mongoc_apm_set_command_succeeded_cb, mongoc_apm_set_command_failed_cb, mongoc_client_set_apm_callbacks, mongoc_apm_callbacks_destroy` | 11 |
 | selection-outage | `mongoc_client_pool_new_with_error, mongoc_client_pool_set_error_api, mongoc_client_pool_set_apm_callbacks, mongoc_client_pool_set_structured_log_opts, mongoc_client_pool_pop, mongoc_client_pool_push, mongoc_client_pool_destroy, mongoc_collection_insert_one, mongoc_collection_create_bulk_operation_with_opts, mongoc_bulk_operation_insert_with_opts, mongoc_bulk_operation_execute, mongoc_bulk_operation_destroy, mongoc_bulkwrite_execute, mongoc_structured_log_get_component_name, mongoc_structured_log_get_level_name, mongoc_structured_log_entry_message_as_bson, mongoc_structured_log_entry_get_component, mongoc_structured_log_entry_get_level, mongoc_structured_log_entry_get_message_string` | 4 |
+| session-sweep | `mongoc_client_start_session, mongoc_client_command_with_opts, mongoc_client_session_destroy, mongoc_client_destroy` | 5 |
 | silent-hints | `mongoc_collection_update_one, mongoc_collection_update_many, mongoc_collection_replace_one, mongoc_collection_delete_one, mongoc_collection_delete_many, mongoc_collection_find_and_modify_with_opts, mongoc_bulk_operation_execute` | 26 |
 | visibility | `mongoc_apm_callbacks_new, mongoc_apm_set_command_started_cb, mongoc_apm_set_command_succeeded_cb, mongoc_client_set_apm_callbacks, mongoc_apm_callbacks_destroy, mongoc_database_command_simple` | 9 |
 | write-errors | `mongoc_collection_insert_one, mongoc_collection_update_one, mongoc_collection_delete_one, mongoc_bulk_operation_execute, mongoc_client_write_command_with_opts, mongoc_client_start_session, mongoc_client_session_get_lsid, mongoc_client_session_append, mongoc_client_session_destroy` | 9 |

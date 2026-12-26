@@ -14295,6 +14295,18 @@ listIndexes and two continuations, with and without explicit batch size
 and comment. Both reports replayed, both manifests agreed and all
 3,850 offline checks passed. No Mako run.
 
+**Check the 10,000-session boundary, expiry and rejected cleanup**
+(`53d1462a697637d1`, 22,267 histories, 5,333 rules, 2,774 documents).
+The [driver review](driver-review.md) now covers 777 of 3,857 flagged
+lines in 17 documents. An isolated replica acknowledged one ping on each
+of 2, 10,000 and 10,001 simultaneously held explicit sessions. Client
+shutdown returned each UUID once, with a second cleanup batch only in
+the last case. All 68 deployment steps passed. Five private C programs
+with 35 calls distinguished one-minute from two- and thirty-minute
+timeouts and exercised rejected cleanup. They passed. Both reports
+replayed, both manifests agreed and 3,853 offline checks passed. The
+internal order of pruning stale sessions is still open. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

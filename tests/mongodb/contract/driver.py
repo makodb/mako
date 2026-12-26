@@ -15,6 +15,8 @@ import time
 from urllib.parse import quote
 
 import bsoncodec
+import session_retirement
+from mongo80 import session_retire
 import build_driver
 import vault_build
 from mongo80 import adaptive_retries, retry_members, router_retries
@@ -753,6 +755,8 @@ def transaction_error_index(plan):
 def inputs(plan):
     """Resolve accounts made by this plan only. Never put credentials in argv."""
     database_api.authorized(plan)
+    if session_retire.applies(plan) and not session_retire.registered(plan):
+        raise ValueError("unregistered session retirement")
     client_errors.selected(plan, allow_peer=True)
     certificate_options(plan)
     retain = transaction_error_index(plan)
@@ -893,6 +897,11 @@ def connection_string(port, plan, trust):
         if (type(port) is not int or not 0 < port < 65536 or trust is not None
                 or not insert_details.registered(plan)):
             raise ValueError("unregistered insert validation observation")
+        controls.remove("observeServerReplies")
+    if session_retire.applies(plan):
+        if (type(port) is not int or not 0 < port < 65536 or trust is not None
+                or not session_retire.registered(plan)):
+            raise ValueError("unregistered session retirement observation")
         controls.remove("observeServerReplies")
     if any("client.setter_find" in s.rules for s in plan.steps):
         from mongo80 import setter_mapping
@@ -1605,6 +1614,8 @@ def session_counts(rounds):
 
 
 def project_observations(plan, steps, observations):
+    if plan.name.startswith(session_retire.PREFIX):
+        session_retirement.summarize(observations)
     terminal = []
     for step, result in zip(steps, observations, strict=True):
         if "sessionTrials" in step.request:

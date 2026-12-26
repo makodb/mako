@@ -21,6 +21,7 @@ import peer_calls
 from mongo80 import bulk_failures, bulk_handles, client_batches, client_commit, client_exhaust, collection_bulk, estimated
 from mongo80 import api_peer, client_metadata, monitored_concern, private_events, silent_hints, write_responses
 from mongo80 import index_controls
+from mongo80 import session_sweep
 from mongo80 import client_errors, grid_partial, grid_removal, grid_streams, heartbeat_outage, private_logs, selection_outage
 from mongo80 import grid_rejection
 from mongo80 import implicit_reads, retry_errors, runner_cases
@@ -250,6 +251,8 @@ class Peer(socketserver.BaseRequestHandler):
                         verify_command(message, event, limits, peer.bindings, ("count",))
                     elif peer.index_pages:
                         verify_command(message, event, limits, peer.bindings, ("listIndexes", "getMore"))
+                    elif peer.retirement:
+                        verify_command(message, event, limits, peer.bindings, ("ping", "endSessions"))
                     elif peer.bulk:
                         verify_bulk(message, event, limits, peer.bindings)
                     elif peer.grid:
@@ -381,6 +384,7 @@ def exercise(binary, case, plan, replies):
         peer.reconnect = case.reconnect() if hasattr(case, "reconnect") else None
         peer.estimate = isinstance(case, estimated.Case)
         peer.index_pages = isinstance(case, index_controls.Case)
+        peer.retirement = isinstance(case, session_sweep.Case)
         peer.inspect_indices = case is grid_removal.DIAGNOSTIC
         if peer.inspect_indices:
             grid_indices.registered(plan, replies)
@@ -430,6 +434,10 @@ def exercise(binary, case, plan, replies):
             or peer.received + peer.pushed != len(events) + int(peer.session_script)):
         raise Violation("incomplete driver conversation")
     bindings = check_calls(plan, observations)
+    if peer.retirement:
+        if not bindings or bindings != peer.bindings:
+            raise Violation("session identifiers differ between the peer and the command events")
+        return {"requests": peer.received, "identities": len(bindings)}
     if peer.storage_error:
         if len(bindings) != 1 or bindings != peer.bindings:
             raise Violation("session differs between the storage error command and the application handle")

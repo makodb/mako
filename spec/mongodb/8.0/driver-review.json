@@ -1,4 +1,16 @@
 {
+  "causal-consistency/causal-consistency.md": [
+    {"lines":[17,18,46,50,55],"status":"context","rules":[],"note":"Read client, collection and database as driver-neutral terms."},
+    {"lines":[88,89],"status":"design","rules":[],"note":"Method and type names may follow the driver's conventions."},
+    {"lines":[138],"status":"case","rules":["client.implicit_retry"],"note":"After a failed implicit read supplies operation time, retry without adding afterClusterTime."},
+    {"lines":[172,173,176],"status":"partial","rules":["client.advance_operation"],"note":"Exercise monotone advancement by two components. Arbitrary unvalidated application times need separate boundary cases."},
+    {"lines":[199,219,221,223],"status":"partial","rules":["client.clock_reply","client.causal_program","client.implicit_retry"],"note":"Check session operation time on success, acknowledgment with write error and retry. Cover additional command errors and continuations independently."},
+    {"lines":[230],"status":"case","rules":["client.clock_reply","client.generic_gossip"],"note":"Check cluster-time gossip separately from session operation time."},
+    {"lines":[234,252,254,255,260,262],"status":"case","rules":["client.causal","client.causal_program","client.causal_groups"],"note":"Merge a saved operation time into applicable commands. Omit an absent level, include a supplied level, and add the time even when no other read concern is needed."},
+    {"lines":[265,267],"status":"case","rules":["client.causal_program","client.generic_explicit"],"note":"Keep runCommand outside automatic causal read concern injection."},
+    {"lines":[269,270],"status":"partial","rules":["client.causal","client.noncausal"],"note":"Check causal commands on a session-capable deployment and the opt-out. Opt-out alone cannot demonstrate the deployment capability guard."},
+    {"lines":[278],"status":"design","rules":["client.session_unack"],"note":"The limitation on unacknowledged causal writes concerns documentation. Check the separate explicit-session refusal rule on the C path."}
+  ],
   "collation/collation.md": [
     {"lines":[12],"status":"case","rules":["client.collated_read","client.collated_write","client.collated_atomic","client.crud_client_bulk_item"],"note":"Check operation-level collation in reads, writes, atomic changes and write models."},
     {"lines":[19,20],"status":"context","rules":[],"note":"Apply normative language to collation options."},
@@ -95,6 +107,28 @@
     {"lines":[2465,2468,2472],"status":"partial","rules":["client.preferred_output"],"note":"Check inherited preference and concerns for a writing aggregate. Secondary choice, a single selection attempt and routing across all applicable topologies need separate evidence."},
     {"lines":[2495,2516],"status":"partial","rules":["client.explain_time","client.explain"],"note":"Exercise explain time limits through command APIs. This does not establish dedicated helper support or documentation for every option."}
   ],
+  "enumerate-collections/enumerate-collections.md": [
+    {"lines":[14,15,23],"status":"context","rules":[],"note":"Interpret normative wording and the generic client label."},
+    {"lines":[93],"status":"dispute","rules":["client.list_collections_pages","client.list_collections_pages_261"],"note":"The collection enumeration document forbids repeating the inherited comment. Compare the release cursor rule that attaches a comment on each continuation."},
+    {"lines":[114,115,117,122,123,130,142,143],"status":"design","rules":["client.collection_names","client.collection_list"],"note":"Review database-level C methods for arrays and cursors. A public type compatibility guarantee across releases needs separate history."},
+    {"lines":[131,132,133],"status":"case","rules":["client.collection_list","client.list_collections_full_filter","client.list_collections_pages"],"note":"Check name filtering, a capped predicate, small batches and a BSON comment in the enumeration APIs."},
+    {"lines":[134,137],"status":"open","rules":[],"note":"Cursor lifetime and per-advance timeout semantics on collection enumeration still need evidence."},
+    {"lines":[162,211],"status":"partial","rules":["client.collection_names","client.list_collections_full_filter","catalog.visibility"],"note":"Check default and explicit nameOnly and raw visibility flags. Explicit authorizedCollections through each C helper remains to be paired."},
+    {"lines":[167,171],"status":"case","rules":["client.list_collections_pages"],"note":"Validate all full descriptions against the same collection set including type, options, UUID and primary index."},
+    {"lines":[178,181,208,216,217],"status":"design","rules":[],"note":"Model types, names, documentation and returning collection handles are separate driver design choices."},
+    {"lines":[232,233],"status":"dispute","rules":["client.list_collections_capped","client.list_collections_capped_261","client.list_collections_full_filter"],"note":"The optional handle method has a nameOnly exception for non-name filters. Use the related C names helper for the capped-filter dispute. This does not establish a distinct handle-returning method."},
+    {"lines":[235],"status":"design","rules":[],"note":"Authorization filtering here pertains to an optional method returning collection handles."},
+    {"lines":[240],"status":"case","rules":["client.list_collections_names","client.list_collections_pages"],"note":"Check normal primary selection despite secondary preference and allow the explicitly selected direct secondary."}
+  ],
+  "enumerate-databases/enumerate-databases.md": [
+    {"lines":[14,15,23,28],"status":"context","rules":[],"note":"Use the stated conventions for a client and a database."},
+    {"lines":[43,44,97,128,130,153,154],"status":"design","rules":["client.database_list","client.database_names"],"note":"Review C client methods returning a cursor or a names array against the language-specific naming alternatives."},
+    {"lines":[49,69,135,156],"status":"case","rules":["client.database_list","client.database_names","client.inventory_databases","client.inventory_names"],"note":"Inspect a filter and comment on both C APIs. Exercise authorizedDatabases, comments and returned names across four configurations."},
+    {"lines":[99],"status":"open","rules":[],"note":"An operation-wide timeout for both database enumeration calls still needs applicable evidence."},
+    {"lines":[132],"status":"design","rules":[],"note":"A total-size output is optional and is separate from checking the individual database sizes."},
+    {"lines":[160,161,163,166,168],"status":"design","rules":["client.inventory_names"],"note":"Returning database handles is optional. The C names result exercises nameOnly, without establishing inherited settings on a separate handle-returning API."},
+    {"lines":[172],"status":"case","rules":["client.inventory_databases","client.inventory_names"],"note":"Exercise primary selection under a secondary preference and the direct-secondary exception for both results."}
+  ],
   "find_getmore_killcursors_commands/find_getmore_killcursors_commands.md": [
     {"lines":[15,16,36],"status":"context","rules":[],"note":"The terminology and code documentation guidance apply to readers of the specification."},
     {"lines":[43,44],"status":"case","rules":["client.window_find","client.window_refresh","client.cursor_destroy"],"note":"Check query, continuation and explicit close commands emitted by the cursor APIs."},
@@ -187,6 +221,52 @@
     {"lines":[284,285],"status":"case","rules":["client.command_cursor_implicit","client.command_cursor_tail"],"note":"Return one row per advance and refresh a live cursor on exhaustion of the buffered rows."},
     {"lines":[306],"status":"design","rules":[],"note":"Contradictory initial command and cursor settings are a documentation question."},
     {"lines":[310,311,312],"status":"case","rules":["client.command_cursor_close"],"note":"Attempt cleanup of an open handle and release the implicit session and pinned connection."}
+  ],
+  "sessions/driver-sessions.md": [
+    {"lines":[16,704,712],"status":"case","rules":["client.session_gossip","client.generic_gossip"],"note":"Enable cluster-time gossip when a deployment supplies cluster time and distinguish the client and session values."},
+    {"lines":[23,24,45,54,59],"status":"context","rules":[],"note":"Apply the normative vocabulary and language-neutral handle names."},
+    {"lines":[108,109,175,176],"status":"design","rules":[],"note":"Public names, session option type and source-level extensibility are design obligations."},
+    {"lines":[168],"status":"case","rules":["client.session_option","client.session_defaults","client.session_time_input"],"note":"Check copied option state including transaction defaults and a snapshot time after the caller frees its input."},
+    {"lines":[179,180,181,285,623,624,643],"status":"dispute","rules":["client.session_pool_used","client.session_pool_unused","client.session_pool_discard","client.session_method_foreign"],"note":"Check per-client reuse, separation of simultaneous handles and LIFO order. Compare reuse of never-used UUIDs with C release pruning independently."},
+    {"lines":[184,427,428],"status":"dispute","rules":["client.session_support_start","client.session_support_release","client.session_support_implicit"],"note":"Distinguish unsupported explicit sessions at creation versus first use. Inspect omitted identity on implicit commands when the timeout is absent or null."},
+    {"lines":[203,206,209,210,473,474,476],"status":"open","rules":[],"note":"Scope simultaneous or changeable principals separately. A single authenticated identity does not exercise the multi-user exclusions."},
+    {"lines":[217],"status":"design","rules":[],"note":"Thread-safety and fork-safety documentation is distinct from the reset programs."},
+    {"lines":[264,265,267],"status":"partial","rules":["client.advance_cluster","client.session_gossip"],"note":"Check monotone advancement of the session and wire gossip. Confirm isolation from the client on unrelated commands with a separate session."},
+    {"lines":[276,279],"status":"design","rules":[],"note":"Disposal and finalization conventions depend on language ownership."},
+    {"lines":[282],"status":"open","rules":[],"note":"The logical end operation is idempotent. Reusing a freed C pointer is invalid and provides no applicable test. A distinct public wrapper with logical close semantics needs review."},
+    {"lines":[287],"status":"case","rules":["client.session_method_expired","client.stale_session"],"note":"Use copied BSON options containing an expired registration after destruction or reset."},
+    {"lines":[311,321,692,693],"status":"partial","rules":["client.session_pool_used","client.session_minute","client.session_recent"],"note":"Distinguish a returned one-minute session from two and thirty minutes. The C release defers pruning until checkout. These observations cannot locate each last-use update or prove the internal trimming order."},
+    {"lines":[343,546,567,568,571],"status":"partial","rules":["client.session_start","client.session_id","session.start"],"note":"Observe local generation of version 4 UUIDs. Raw startSession is a separate admin operation. The alternate driver path when local generation is unavailable lacks selection evidence."},
+    {"lines":[348,375,432,434],"status":"partial","rules":["client.session_method_pair","client.session_command_pair","client.session_catalog_pair","client.unchanged_input"],"note":"Require explicit and implicit IDs on database and collection helpers. Check unchanged caller input in the command API. New methods need a separate pairing."},
+    {"lines":[353,356,357,380,384,385],"status":"design","rules":[],"note":"Map session overloads and parameter positions to the C options-document convention."},
+    {"lines":[360,388],"status":"partial","rules":["client.session_method_foreign","client.session_method_expired"],"note":"Reject a copied session option on another client or after destruction. An omitted session is an implicit request in the C options API."},
+    {"lines":[365,368,371,398,401,404,416,417,420,627,628,909],"status":"partial","rules":["client.session_checkout","client.session_support_implicit","client.session_method_pair"],"note":"Check implicit session acquisition through concurrent requests sharing one connection and the no-support case. Exact internal allocation order is observable only indirectly."},
+    {"lines":[408,411,465],"status":"case","rules":["client.session_more","client.session_buffer_live","client.command_cursor_close","session.cleanup"],"note":"Keep the original ID across continuations. Exercise cancellation and the server cleanup exception separately."},
+    {"lines":[446],"status":"context","rules":[],"note":"The following paragraphs enumerate exceptions to the general rule for attaching session IDs."},
+    {"lines":[450,454],"status":"partial","rules":["client.application_handshake","client.session_heartbeat"],"note":"Separate handshake and monitoring traffic from application commands. More authentication mechanisms need individual absence checks."},
+    {"lines":[460,500],"status":"other version","rules":[],"note":"The parallelCollectionScan exception and legacy wrapped OP_QUERY routing are outside this 8.0 application protocol."},
+    {"lines":[481,485,487,488,490,491],"status":"case","rules":["client.unack","client.session_unack","client.session_pool_used"],"note":"Separate the explicit-session error from the implicit unacknowledged send with no session. Check distinct identities while two explicit sessions are in use."},
+    {"lines":[493,633],"status":"design","rules":[],"note":"Document the limitations on unacknowledged writes and indefinitely held sessions."},
+    {"lines":[588,610,611,649],"status":"case","rules":["client.close_sessions","client.session_method_returned","client.session_reserve","client.session_retire"],"note":"Check the admin command on client destruction. Keep all 10,000 or 10,001 handles live through one use each. Account for every UUID once across successful cleanup batches."},
+    {"lines":[608],"status":"case","rules":["client.session_cleanup_error"],"note":"On a private peer compare rejected cleanup with acknowledged cleanup and require the public destructor to complete without another attempt."},
+    {"lines":[615],"status":"partial","rules":["client.close_sessions","client.session_recent"],"note":"Use single-member and direct peer controls. Primary-preferred fallback between multiple available members remains unverified."},
+    {"lines":[658,659,660],"status":"case","rules":["client.session_buffer_first","client.session_buffer_more","client.session_buffer_live","client.session_method_returned"],"note":"Release an implicit session on a terminal response even with buffered rows. Retain the session for a live cursor."},
+    {"lines":[663],"status":"design","rules":[],"note":"Finalizer behavior is a language-dependent alternative to cursor disposal."},
+    {"lines":[667,668,669],"status":"dispute","rules":["client.session_fork_checked","client.session_fork_returned","client.session_fork_reuse","client.session_fork_prune"],"note":"Reset the inherited client in the child with a checked-out or returned session. Compare the parent's unused-session reuse and pruning predictions separately."},
+    {"lines":[673,675],"status":"case","rules":["client.fault_session"],"note":"Keep a session dirty across a successful retry and discard it on release after a network failure."},
+    {"lines":[717,735,736,743,749,754,756,782],"status":"partial","rules":["client.clock_reply","client.generic_gossip","client.advance_cluster","client.session_gossip"],"note":"Compare session and deployment clocks and track server replies. A manually advanced session clock requires a separate isolation check outside the session."},
+    {"lines":[786],"status":"dispute","rules":["client.session_heartbeat","client.session_heartbeat_poll","client.session_pool_clock","client.session_pool_gossip"],"note":"Check that polling omits the application clock. Distinguish a fresh pool's initial application clock from subsequent monitoring traffic."},
+    {"lines":[795],"status":"design","rules":[],"note":"Session management API shape follows language conventions."}
+  ],
+  "sessions/snapshot-sessions.md": [
+    {"lines":[19,20,30,34,39],"status":"context","rules":[],"note":"Interpret the client, database and collection labels according to the document."},
+    {"lines":[116],"status":"case","rules":["client.session_conflict"],"note":"Reject explicitly combined snapshot and causal consistency flags before an application command."},
+    {"lines":[125],"status":"case","rules":["client.session_time_input","client.snapshot_copy"],"note":"Check a supplied snapshot time without the enabling flag and with a valid copied time."},
+    {"lines":[140],"status":"case","rules":["client.snapshot_ordinary"],"note":"Exercise the ordinary session getter and inspect its local error."},
+    {"lines":[144],"status":"case","rules":["client.snapshot_txn"],"note":"Reject starting a transaction on a snapshot session."},
+    {"lines":[157,187,200,215],"status":"case","rules":["client.snapshot_program","client.snapshot_time","client.snapshot_distinct","client.snapshot_copy"],"note":"Capture the initial read timestamp from cursor or top level, expose it through the getter and reuse it in later requests and a new session."},
+    {"lines":[238],"status":"partial","rules":["client.snapshot_rejection","client.snapshot_write"],"note":"Exercise the read concern on invalid writes and catalog commands. Additional command families need separate evidence."},
+    {"lines":[244],"status":"other version","rules":[],"note":"The minimum wire version error only concerns pre-5.0 servers."}
   ],
   "versioned-api/versioned-api.md": [
     {"lines":[16,17,19],"status":"context","rules":[],"note":"The text explains the normative terms and use of recommendations."},

@@ -286,6 +286,8 @@ from mongo80 import stream_initial, stream_positions, watch_catalog, watch_chang
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import session_atomic, session_catalog, session_commands, session_methods, session_namespaces
 from mongo80 import session_bulk, session_checkout, session_gridfs, session_watch
+from mongo80 import session_retire
+from mongo80 import session_sweep
 from mongo80 import session_support
 from mongo80 import session_buffer, session_fork, session_gossip, session_heartbeat, session_preference, session_reuse
 from mongo80 import concern_helpers, concerns, replica, retry, retry_client, session_access, session_client, sessions
@@ -1779,7 +1781,10 @@ def validate(plans, rules, layer="wire"):
             or s.request["api"] == client_lifetime.TARGET and "failPointControl" not in s.request
             for s in plan.steps)
         error_program = layer == "client" and client_errors.selected(plan)
-        if layer == "client" and (plan.name.startswith(session_fork.PREFIX) or any(
+        if layer == "client" and session_retire.applies(plan):
+            if not session_retire.registered(plan):
+                raise ValueError("invalid session retirement schedule")
+        elif layer == "client" and (plan.name.startswith(session_fork.PREFIX) or any(
                 {"forkSession", "forkIdentity"}.intersection(s.request) for s in plan.steps)):
             if not session_fork.registered(plan):
                 raise ValueError("invalid forked session schedule")
@@ -2575,6 +2580,7 @@ DRIVER_SUITES = {"insert_many": (client_batches, {"insert"}), "exhaust": (client
                  "error-api": (client_errors, {"insert"}),
                  "grid-removal": (grid_removal, {"listIndexes", "createIndexes", "find", "delete"}),
                  "index-pages": (index_controls, {"listIndexes", "getMore"}),
+                 "session-sweep": (session_sweep, {"ping", "endSessions"}),
                  "grid-status": (grid_streams, {"listIndexes", "createIndexes", "find"}),
                  "grid-write": (grid_partial, {"find"}),
                  "grid-reject": (grid_rejection, {"find", "insert", "delete"}),
@@ -3813,7 +3819,7 @@ def _suites():
     clients.extend(watch_sessions)
     bulk_sessions = list(session_bulk.histories())
     clients.extend(bulk_sessions)
-    direct_clients = client_lifetime.histories()
+    direct_clients = client_lifetime.histories() + session_retire.histories()
     clients.extend(direct_clients)
     error_clients = client_errors.histories()
     clients.extend(error_clients)

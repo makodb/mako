@@ -1261,6 +1261,44 @@ static bool uri_operation(actor_t *actor, const bson_t *req, bson_t *result, mon
     return true;
 }
 
+/* Check out all the handles before returning any. A never-used handle may
+ * be discarded on return, so execute one explicit ping per live session.
+ * Retain public getter results and leave monitoring enabled throughout. */
+static void reserve_sessions(mongoc_client_t *client, const bson_t *req, bson_t *result) {
+    bson_iter_t it;
+    if (bson_count_keys(req) != 2 || !bson_iter_init_find(&it, req, "retireSessions") ||
+        !BSON_ITER_HOLDS_INT32(&it)) exit(2);
+    int32_t count = bson_iter_int32(&it);
+    if (count != 2 && count != 10000 && count != 10001) exit(2);
+    mongoc_client_session_t **held = bson_malloc0((size_t)count * sizeof(*held));
+    bson_t ping = BSON_INITIALIZER;
+    BSON_APPEND_INT32(&ping, "ping", 1);
+    bson_array_builder_t *ids;
+    if (!BSON_APPEND_ARRAY_BUILDER_BEGIN(result, "ids", &ids)) exit(2);
+    bson_error_t error = {0};
+    bool ok = true;
+    int32_t opened = 0;
+    while (opened < count && ok) {
+        mongoc_client_session_t *session = mongoc_client_start_session(client, NULL, &error);
+        if (!session) {
+            ok = false;
+            break;
+        }
+        if (!bson_array_builder_append_document(ids, mongoc_client_session_get_lsid(session))) exit(2);
+        held[opened++] = session;
+        bson_t opts = BSON_INITIALIZER;
+        ok = mongoc_client_session_append(session, &opts, &error) &&
+             mongoc_client_command_with_opts(client, "admin", &ping, NULL, &opts, NULL, &error);
+        bson_destroy(&opts);
+    }
+    if (!bson_append_array_builder_end(result, ids)) exit(2);
+    for (int32_t i = 0; i < opened; ++i) mongoc_client_session_destroy(held[i]);
+    bson_free(held);
+    bson_destroy(&ping);
+    BSON_APPEND_BOOL(result, "success", ok);
+    if (!ok) BSON_APPEND_INT32(result, "error", error.code);
+}
+
 int main(int argc, char **argv) {
     bool x509_pool = argc == 3 && !strcmp(argv[2], "--x509-pool");
     bool x509_client = argc == 3 && !strcmp(argv[2], "--x509-client");
@@ -1442,6 +1480,10 @@ int main(int argc, char **argv) {
             BSON_APPEND_BOOL(&result, "loggedError", logged_error);
         } else if (pool_actor && pool_control(pool, argv[1], &actor->client, req, &result)) {
             /* Pool lifecycle and publication of the initial discovery events. */
+        } else if (bson_has_field(req, "retireSessions")) {
+            if (pooled || actor != actors || !actor->client || actor->session ||
+                strcmp(text(req, "api"), "mongoc_client_start_session")) return 2;
+            reserve_sessions(actor->client, req, &result);
         } else if (!strcmp(text(req, "api"), "mongoc_client_destroy") ||
                    !strcmp(text(req, "api"), "mongoc_client_reset")) {
             if (pooled || actor != actors || !actor->client || actor->alternate || actor->stream ||
