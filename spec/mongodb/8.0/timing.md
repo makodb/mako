@@ -380,6 +380,36 @@ do
 done
 ```
 
+## December 26 argument and option audit
+
+The [argument and option audit](validation/README.md#crud-arguments-and-option-controls)
+at `076f0d98e9` ran from 04:45 to 06:22 UTC. The MongoDB command
+took 97 minutes 36 seconds including startup. Its 29 selections
+shared preparation and offline tests. The 45 private driver selections
+took 139.474 seconds in parallel.
+
+| Part of the MongoDB invocation | Seconds |
+|---|---:|
+| Compilation and test discovery | 77.552 |
+| 3,848 offline checks | 50.004 |
+| Main MongoDB suite | 2,460.349 |
+| Driver helpers | 664.633 |
+| Queryable encryption | 633.994 |
+| Preset resharding | 305.178 |
+| Chained replication | 266.372 |
+| Other 24 selections | 1,099.355 |
+| Remaining startup, orchestration and shutdown | 298.112 |
+| **Total** | **5,855.549** |
+
+Just 23 of the main suite's 1,248 deployment groups each ran over
+five minutes. These 12 router and 11 two-shard groups used 10,131
+of 16,313 combined group seconds (62%). The three longest groups
+involved a transition to a dedicated config server, including data
+movement and restart variants. Parallel group time exceeds elapsed
+time. The main suite took 41 minutes on the clock. Report verification
+and source review are separate. The next optimization target is the
+frequency of these deployment runs between changes to their inputs.
+
 ## Reading historical checks
 
 The comparison tools read the root specification and its Python

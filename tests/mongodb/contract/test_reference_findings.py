@@ -75,6 +75,27 @@ class Findings(unittest.TestCase):
         active.start()
         self.addCleanup(active.stop)
 
+    def test_shutdown_after_a_verdict_is_a_separate_deployment_failure(self):
+        baseline = findings.collect(self.report, self.files)
+        shutdown = {"history": "data", "profile": "replica", "step": 0,
+                    "type": "shutdown", "command": None, "obligations": []}
+        self.live["verdict"] = "failed"
+        self.live["failures"].append(shutdown)
+        index = findings.collect(self.report, self.files)
+        self.assertIn("after `data`", next(findings.shutdown_lines(index)))
+        self.assertEqual(index.pop("shutdownFailures"), [{"suite": "all", "history": "data", "profile": "replica"}])
+        self.assertEqual(index, baseline)
+        self.assertEqual(findings.not_passed(self.live), self.live["failures"][:-1])
+        for change in (dict(history="absent"), dict(step=1), dict(step=False), dict(command="shutdown"),
+                       dict(obligations=["sample.fraction"]), dict(profile=""), dict(continued=True)):
+            self.live["failures"][-1] = {**shutdown, **change}
+            with self.assertRaisesRegex(ValueError, "shutdown record"):
+                findings.collect(self.report, self.files)
+        self.live["failures"][-1] = shutdown
+        self.live["verdict"] = "passed"
+        with self.assertRaisesRegex(ValueError, "shutdown record"):
+            findings.collect(self.report, self.files)
+
     def test_classification_of_a_short_wait_requires_the_bound_elapsed_time(self):
         rules = {k: rule(k) for k in ("failpoint.block", "failpoint.error")}
         suite = {"target": "mongodb", "suite": "failpoints"}

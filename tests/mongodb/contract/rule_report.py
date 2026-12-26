@@ -29,11 +29,12 @@ def locations(suites):
             for missed in group["failures"]:
                 record("programs", suite, missed["history"], None, "driver-model/" + suite, missed["rules"])
             continue
+        missed_steps, _ = refs.split_failures(group)
         require(group["target"] == "mongodb" and not group.get("uncheckedPositions")
                 and not group.get("uncheckedComparisons")
-                and group["steps"]["total"] == group["steps"]["passed"] + len(group["failures"]),
+                and group["steps"]["total"] == group["steps"]["passed"] + len(missed_steps),
                 "need complete primary and independent verdicts")
-        for missed in group["failures"]:
+        for missed in missed_steps:
             record("steps", suite, missed["history"], missed["step"], missed["profile"], missed["obligations"])
         for probe in group.get("publishedChecks", []):
             if not probe["matched"]:

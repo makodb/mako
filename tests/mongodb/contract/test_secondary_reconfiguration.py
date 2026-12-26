@@ -1,17 +1,35 @@
 """Check the unmodified proposal and the revision installed after force."""
 
 from dataclasses import replace
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 import contract
 import driver
 import ledger
 import option_evidence
+import run
 from mongo80 import replica, secondary_reconfiguration as model
 from mongo80.terms import Long, Unsupported, Violation, check, resolve
 
 
 class SecondaryReconfigurationTests(unittest.TestCase):
+    def test_stop_only_after_primary_readiness_on_each_registered_path(self):
+        member = SimpleNamespace(profile="replica", port=27121)
+        with patch.object(run.wire, "connect") as opened, patch.object(run.wire, "exchange") as send:
+            for driver_case in (True, False):
+                for plan in model.histories(driver=driver_case):
+                    self.assertEqual(plan.steps[-1].command, "replSetFreeze")
+                    run.settle_stepdown(member, plan)
+                    opened.assert_called_with(member.port)
+                    send.assert_called_with(opened.return_value.__enter__.return_value, 1,
+                                            replica.bootstrap().steps[1], {"member": "localhost:27121"})
+                    with self.assertRaisesRegex(ValueError, "unregistered"):
+                        run.settle_stepdown(member, replace(plan, steps=plan.steps[:-1]))
+                    run.settle_stepdown(SimpleNamespace(profile="router"), plan)
+            self.assertEqual(send.call_count, 4)
+
     def test_two_proposals_differ_only_by_the_boolean(self):
         wire = list(model.histories(driver=False))
         clients = list(model.histories(driver=True))

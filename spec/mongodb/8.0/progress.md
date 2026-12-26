@@ -14410,6 +14410,16 @@ and differed from strict omission. The tag suite matched 180 of 200
 steps and request metadata matched 176 of 177. Both reports replayed,
 both manifests agreed and 3,887 offline checks passed. No Mako run.
 
+**Audit CRUD arguments and isolate replica cleanup from API verdicts**
+The [reference checkpoint](validation/bindings-checkpoint.md) covers all
+22,251 histories at `076f0d98e9`. Of 5,324 scheduled rules, 4,809 passed
+at every site, 285 at some and 230 at none. All 74 reports reconciled.
+One replica failed to stop after unfreeze. The isolated rerun reproduced
+this after all 16 steps matched. Waiting for the primary after the last
+scored step gave three clean repetitions. The reconfiguration suite
+at `b848fd391499075d` passed all 64 steps and the report replayed.
+All 3,889 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

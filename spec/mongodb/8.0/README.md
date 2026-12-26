@@ -9,7 +9,14 @@ for measured coverage, then check the [milestones](completion.md#milestones)
 and the [remaining limits](interface.md#domain-and-obligations-still-open).
 Focused results on later revisions appear in the [progress log](progress.md).
 
-The [December 26 checkpoint](validation/discovery-checkpoint.md) at
+The [argument and option checkpoint](validation/bindings-checkpoint.md)
+at `076f0d98e9` covers 5,324 rules. Of these 4,809 passed at every
+scheduled site, 285 at some and 230 at none. All MongoDB steps have
+verdicts. One deployment failed to stop cleanly. The [rule index](validation/bindings-rules.md)
+lists every missed rule. The [comparison](validation/bindings-changes.md)
+distinguishes new issues from recurring differences.
+
+The earlier [discovery checkpoint](validation/discovery-checkpoint.md) at
 `7d8cd2afcc` covers 5,197 rules. Of these 4,700 passed at every
 scheduled site, 276 at some and 221 at none. Every MongoDB step
 has a verdict. The [43 topics](validation/discovery-checkpoint.md#topics-without-a-matching-second-prediction-on-the-first-difference)

@@ -107,9 +107,9 @@ The [command argument audit](validation/README.md#command-arguments-and-encrypte
 at `7e5c03f0e6` covers 11,809 histories and 4,280 rules. Of 112,299
 MongoDB steps, 111,875 passed and 424 failed. All 64 new differences
 match an independent interpretation of role revocation or encrypted
-field rules. The [index](validation/arguments-findings.md) records
+field rules. The [index](validation/bindings-findings.md) records
 947 independent comparisons and all 54 private program failures.
-The [release details](validation/arguments-coverage.md#release-input-declarations)
+The [release details](validation/bindings-coverage.md#release-input-declarations)
 separate multiple occurrences from single-field contrasts.
 
 The [boundary audit](validation/README.md#boundary-and-driver-controls)
@@ -269,6 +269,14 @@ and 207 differing private C programs. Use the
 [checkpoint](validation/discovery-checkpoint.md) for the remaining
 questions and the [comparison](validation/discovery-changes.md) to
 distinguish recurring differences from additions and edits.
+
+The [argument and option audit](validation/README.md#crud-arguments-and-option-controls)
+at `076f0d98e9` covers 22,251 histories and 5,324 rules. All 160,702
+MongoDB steps received verdicts. There were 964 primary differences
+and 209 differing private C programs. One deployment failed to stop
+after the last step. The [checkpoint](validation/bindings-checkpoint.md)
+and [comparison](validation/bindings-changes.md) distinguish rule
+gaps from deployment outcomes and new histories.
 
 ## Evidence and decisions
 

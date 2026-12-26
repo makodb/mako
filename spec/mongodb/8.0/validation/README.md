@@ -2,12 +2,11 @@
 
 ## Latest full audit
 
-See [Discovery and driver programs](#discovery-and-driver-programs)
-at `7d8cd2afcc` for the latest complete set of selections.
-The [checkpoint](discovery-checkpoint.md) summarizes rule coverage,
-command and option evidence and the remaining first differences.
-The [source review](discovery-review.md) covers the 32 rules with
-no passing check or link to a decision at that revision.
+See [CRUD arguments and option controls](#crud-arguments-and-option-controls)
+at `076f0d98e9` for the latest complete set of selections. The
+[checkpoint](bindings-checkpoint.md) summarizes rule coverage,
+command and option evidence and remaining differences. The
+[rule index](bindings-rules.md) links 515 rules with incomplete evidence.
 The [progress log](../progress.md) also records focused runs.
 Each audit applies only to its stated source, contract and harness.
 
@@ -1169,6 +1168,111 @@ file=spec/mongodb/8.0/validation/arguments-options.json
 python3 tests/mongodb/contract/reference_findings.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/option_report.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/assertion_evidence.py --revision 7e5c03f0e6 "$file"
+```
+
+## CRUD arguments and option controls
+
+The [audit](bindings-options.json) covers 22,251 distinct histories
+at `076f0d98e934e6f9abfeab14338e0fcf4d8f257d`, contract `a0a3ee8a6e584625`,
+harness `1b392724c8c76953`. The 74 selections used MongoDB Community
+8.0.38 and libmongoc 2.6.1. All 3,848 offline checks passed.
+The [invocation took 97 minutes 36 seconds](../timing.md#december-26-argument-and-option-audit).
+
+| Selection | Histories or programs passed | MongoDB steps passed |
+|---|---:|---:|
+| Main | 16,559 / 17,031 | 139,279 / 140,185 |
+| 28 supplemental | 2,199 / 2,257 | 20,459 / 20,517 |
+| 45 private C | 4,298 / 4,507 | Separate driver checks |
+
+Repeated setup and selection overlap count separately. All 160,702
+MongoDB steps received verdicts. There were 159,738 matches and
+964 differences. One private replica failed to stop cleanly after
+`topology_force_omitted`. This deployment failure has no command,
+step or rule and remains in the [comparison index](bindings-findings.md).
+On the frozen revision, the isolated rerun reproduced the shutdown
+failure after all 16 steps matched. Three later runs waiting for
+primary readiness after unfreeze passed all 16 steps and stopped
+cleanly. The later readiness check receives no contract credit.
+With this barrier, contract `b848fd391499075d` passed all 64
+steps of the separate secondary reconfiguration suite. Its eight
+histories include setup, both term variants and both transports.
+The report replayed and all 3,889 offline checks passed.
+
+Of 530 first differences, 408 had a matching second prediction,
+40 matched neither and 82 had no second verdict. The latter two
+categories cover [41 topics](bindings-checkpoint.md#topics-without-a-matching-second-prediction-on-the-first-difference).
+Another 434 steps differed later in the same histories. A second
+match cannot erase a primary difference. The two predictions can
+check different properties of the same reply.
+
+All 5,324 rules were exercised. The [rule index](bindings-rules.md)
+reconciles 8,906 missed rule occurrences. A single failed step can
+withhold credit from several rules. Exactly 4,809 rules passed at
+all their sites. Each remaining rule lacks credit in one channel.
+
+| Channel with differences | Some sites passed | None passed |
+|---|---:|---:|
+| Primary MongoDB steps | 224 | 71 |
+| Independent predictions on the same observations | 33 | 140 |
+| Private driver programs | 28 | 19 |
+| Total | 285 | 230 |
+
+Of 2,735 independent predictions, 1,263 matched. They include
+intentionally competing readings of the sources. Of the 6,303
+[published assertion sites](bindings-assertions.json) with verdicts,
+6,294 matched. Six differences concern load balancers and three
+concern discovery and monitoring. Another 2,400 sites were gated
+and two ignored. See the gate categories in the previous audit.
+
+The [private index](bindings-private.md) checks the hashes of all
+4,507 programs. Of 211 pairs both programs passed in two and only
+the release program passed in 209. This accounts for every failed
+private program, including those where the peer expected a different
+request. Some controls change a peer script or time unit. Of 12,766
+calls, 12,466 matched, 199 differed, ten were interrupted by a peer
+and 91 lacked a URI handle following a constructor failure.
+
+The [command audit](bindings-commands.md) has raw rejection evidence
+and a passing required C event for all 158 active names. There are
+154 successful commands, a clean exit for `shutdown` and three
+Enterprise audit commands with no success. Of 460 [option paths](bindings-coverage.md),
+455 have passing replies and three have clean exits. Standard success
+and rejection pairs now cover 380 paths, up from 373. Alternative
+controls cover 74 more, including 56 unrestricted types, 16 search
+service paths and two exits. Six remain outside those categories.
+See the [strict](bindings-fields.md) and [accepted](bindings-accepted.md)
+field tables for Stable API v1. All 320 operator roles have C events,
+319 have raw successes and the expression use of `$vectorSearch`
+still lacks raw success. No command is certified complete.
+
+The [comparison with the previous audit](bindings-changes.md)
+shows 835 added histories, 1,614 edited and none removed. The two runs
+share 914 failed MongoDB positions and 204 failed C programs on
+identical histories. Only the later audit has a busy compaction and
+a disabled-chaining difference at two further positions on identical
+histories. Edited histories have 40 MongoDB and three C differences
+in each run. New histories account for eight MongoDB differences and
+two C differences.
+
+Regenerate from the repository root with the updated report readers.
+For the private index set `old` to a trusted checkout of `076f0d98e9`
+so the private programs are compiled with their original inputs.
+
+```sh
+base=spec/mongodb/8.0/validation/bindings
+for tool in reference_findings option_report assertion_evidence strict_report stable_report command_report checkpoint_report rule_report
+do
+  python3 -B tests/mongodb/contract/"$tool".py --revision 076f0d98e9 "$base-options.json"
+done
+python3 -B tests/mongodb/contract/reference_changes.py 7d8cd2afcc spec/mongodb/8.0/validation/discovery-options.json 076f0d98e9 "$base-options.json"
+PYTHONPATH="$old/tests/mongodb/contract:$old/spec/mongodb/8.0" python3 -B -c '
+import sys
+sys.path.insert(0, "tests/mongodb/contract")
+import reference_findings
+sys.path.pop(0)
+import private_profiles
+private_profiles.main()
+' --revision 076f0d98e9 "$base-options.json"
 ```
 
 ## Discovery and driver programs

@@ -180,7 +180,7 @@ TOPICS = (
     ("Server availability and wire compatibility", "client.sdam_write client.sdam_read client.sdam_read_tagged"),
     ("Lookup participant counters", "enlist.counters"),
     ("First attempt to change background compaction", "maint.stop maint.restart maint.immediate_stop"),
-    ("Strict API admission of movePrimary", "api.primary"),
+    ("Strict API admission of movePrimary", "api.primary client.primary_move client.primary_read"),
     ("Primary after the strict API command", "api.unchanged"),
     ("Strict version one read fields", "api.unstable_read client.strict_read"),
     ("Strict version one write fields", "api.unstable_write api.strict_write client.strict_write"),
@@ -234,7 +234,7 @@ TOPICS = (
     ("Deadline without a selectable server", "client.timeout_no_server"),
     ("Tailable cursor deadline and collection type", "client.timeout_tail_block client.timeout_tail_ordinary"),
     ("Local key vault deadlines", "client.timeout_vault_create client.timeout_vault_encrypt client.timeout_vault_decrypt"),
-    ("Human OIDC options in connection strings", "client.oidc_human_uri"),
+    ("Human OIDC options in connection strings", "client.oidc_human_uri client.oidc_srv_uri"),
     ("Tracing and query text settings", "client.trace_off client.trace_on client.trace_registered "
      "client.trace_explicit client.trace_omitted client.trace_payload"),
     ("Cursor operation spans", "client.trace_cursor client.trace_command_cursor client.trace_siblings"),
@@ -490,9 +490,35 @@ def failure_evidence(topics, comparisons, failed_steps):
     return {"byTopic": grouped, "totals": totals, "failingSelections": len(first)}
 
 
+def split_failures(suite, names=None):
+    """A deployment may fail to stop after every API call has a verdict."""
+    steps, shutdowns = [], []
+    for failure in suite["failures"]:
+        if failure.get("type") != "shutdown":
+            steps.append(failure)
+            continue
+        require(suite.get("target") == "mongodb" and suite.get("verdict") == "failed"
+                and set(failure) == {"history", "profile", "step", "command", "type", "obligations"}
+                and type(failure["step"]) is int and failure["step"] == 0
+                and failure["command"] is None and failure["obligations"] == []
+                and type(failure["history"]) is str and failure["history"]
+                and (names is None or failure["history"] in names)
+                and type(failure["profile"]) is str and re.fullmatch(r"[a-zA-Z0-9_-]+", failure["profile"]),
+                "invalid deployment shutdown record")
+        shutdowns.append({"suite": suite["suite"], "history": failure["history"], "profile": failure["profile"]})
+    return steps, shutdowns
+
+
+def shutdown_lines(index):
+    for failure in index.get("shutdownFailures", []):
+        yield (f"- Deployment shutdown failed in `{failure['suite']}` after "
+               f"`{failure['history']}` on `{failure['profile']}`. This is separate from API steps.")
+
+
 def not_passed(suite):
     """Include withheld positions in every projection that infers success by subtraction."""
-    return [*suite["failures"], *suite.get("uncheckedPositions", [])]
+    failed, _ = split_failures(suite)
+    return [*failed, *suite.get("uncheckedPositions", [])]
 
 
 def verify_unchecked(suite, names):
@@ -506,7 +532,7 @@ def verify_unchecked(suite, names):
     if not tail:
         return
     stopped = {}
-    for f in suite["failures"]:
+    for f in split_failures(suite, names)[0]:
         if not f.get("continued") and not f.get("terminalReview"):
             require(f["history"] not in stopped, "ambiguous stopped history")
             stopped[f["history"]] = (f["step"], f["profile"])
@@ -530,6 +556,7 @@ def collect(report, files):
     topics, comparisons = defaultdict(list), {}
     groups, counts, examples, channels = set(), Counter(), Counter(), Counter()
     calls = Counter()
+    shutdowns = []
     for suite in report["suites"]:
         target, selection = suite["target"], suite["suite"]
         require(target in ("mongodb", "driver-model") and (target, selection) not in groups,
@@ -537,12 +564,14 @@ def collect(report, files):
         groups.add((target, selection))
         require(not suite.get("blocked"), "blocked programs")
         deployment = target == "mongodb"
+        missed, cleanup = split_failures(suite, names)
+        shutdowns.extend(cleanup)
         if deployment:
             summary = suite["steps"]
             verify_unchecked(suite, names)
             if summary["uncheckedAfterFailure"]:
                 counts.update(unchecked=summary["uncheckedAfterFailure"])
-            require(summary["failed"] == len(suite["failures"]), "failure count mismatch")
+            require(summary["failed"] == len(missed), "failure count mismatch")
             counts.update(steps=summary["total"], failedSteps=summary["failed"])
             literal = suite.get("publishedExamples", [])
             measured = suite["probes"]["publishedExamples"]
@@ -565,7 +594,7 @@ def collect(report, files):
             require(attributed == at["failed"], "missing private call mismatch")
             calls.update(at)
         failed = {}
-        for entry in suite["failures"]:
+        for entry in missed:
             title, detail = position(suite, entry, rules)
             name = entry["history"]
             key = (name, entry["step"]) if deployment else name
@@ -618,6 +647,7 @@ def collect(report, files):
             "server": report["server"], "libmongoc": report["libmongoc"], "counts": dict(counts),
             "channels": dict(channels), "calls": dict(calls), "examples": dict(examples), "selectionCount": len(groups),
             "topics": dict(topics), "comparisons": comparisons,
+            **({"shutdownFailures": shutdowns} if shutdowns else {}),
             "failureEvidence": failure_evidence(topics, comparisons, counts["failedSteps"]),
             "rules": {k: {"obligation": rules[k]["obligation"], "evidence": rules[k]["evidence"]}
                       for k in sorted(references)},
@@ -651,6 +681,7 @@ def markdown(index, commit, files):
         *([f"  Interruptions left {c['unchecked']} subsequent steps unchecked."] if c.get("unchecked") else []),
         f"  All {c['failedSteps']} failed steps are counted separately, including",
         "  checks of later state after an earlier failure.",
+        *shutdown_lines(index),
         f"- The private C driver passed {c['programs'] - c['failedPrograms']:,} of {c['programs']:,} programs.",
         f"  The first failure was attributed to a call in {channels.get('call', 0)} programs",
         f"  and to a peer interaction in {channels.get('peer', 0)} programs.",

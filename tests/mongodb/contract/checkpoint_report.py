@@ -118,6 +118,7 @@ def markdown(audit, revision, digest):
         f"  and {options['totals']['cleanExit']['passed']} have a clean exit.",
         f"- MongoDB matched {passed:,} of {counts['steps']:,} primary steps. {counts['failedSteps']:,} differed",
         f"  and {counts.get('unchecked', 0):,} had no verdict after an interruption.",
+        *refs.shutdown_lines(index),
         f"- Private libmongoc {audit['libmongoc']} programs matched in "
         f"{counts['programs'] - counts['failedPrograms']:,} of {counts['programs']:,} cases.",
         f"  {calls['blockedByMissingURI']} calls lacked a URI handle. See the private comparison index for release controls.",

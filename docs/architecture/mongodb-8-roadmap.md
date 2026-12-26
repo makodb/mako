@@ -360,6 +360,12 @@ of 155,542 primary steps. The C driver matched 4,275 of 4,482 private
 programs. All 72 selections finished and every MongoDB step received
 a verdict.
 
+The [argument and option audit](../../spec/mongodb/8.0/validation/README.md#crud-arguments-and-option-controls)
+at `076f0d98e9` covers 22,251 histories. MongoDB matched 159,738
+of 160,702 primary steps. The C driver matched 4,298 of 4,507
+private programs. All 74 selections finished. One replica failed
+to stop cleanly after completing its API steps.
+
 The [reply conditions](../../spec/mongodb/8.0/README.md#reply-conditions)
 link optional fields and omissions to specific rules. Reconcile the
 confirmed field observations in each new audit. For a missing field

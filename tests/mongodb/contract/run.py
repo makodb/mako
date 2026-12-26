@@ -1692,14 +1692,19 @@ def deployment_groups(plans):
 
 def settle_stepdown(deployment, plan):
     """Do not signal a private member during the election triggered by unfreeze."""
-    from mongo80 import operation_option_pairs as operations
-    if (not plan.name.removeprefix("driver-").startswith(operations.PREFIX + "stepdown_")
-            or deployment.profile != "replica"):
+    from mongo80 import operation_option_pairs as operations, secondary_reconfiguration
+    if deployment.profile != "replica":
         return
     driver = type(plan) is ClientHistory
-    plans = operations.histories(driver=driver)
-    if driver:
-        plans = stable_client.ordinary(plans)
+    name = plan.name.removeprefix("driver-")
+    if name.startswith("topology_force_"):
+        plans = secondary_reconfiguration.histories(driver=driver)
+    elif name.startswith(operations.PREFIX + "stepdown_"):
+        plans = operations.histories(driver=driver)
+        if driver:
+            plans = stable_client.ordinary(plans)
+    else:
+        return
     if not any(same_pattern(p, plan) for p in plans):
         raise ValueError("unregistered single-member stepdown")
     # This readiness barrier earns no step or option credit. It runs
