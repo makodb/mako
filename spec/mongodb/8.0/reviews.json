@@ -465,6 +465,38 @@
       ],
       "reason": "The server-selection document requires code 160 below 90. The release parser tests accept zero and require rejection of minus one without an exact code. Check both positions independently of the connection-string sentinel."
     },
+    "api.count_metadata": {
+      "kind": "interpretation",
+      "related": [
+        "api.unstable_read",
+        "api.count_control"
+      ],
+      "reason": "The release describes mirrored and sampleId as annotations. Test whether the unversioned read result carries over to strict v1 while retaining the unstable field rule."
+    },
+    "api.count_schema": {
+      "kind": "interpretation",
+      "related": [
+        "api.unstable_read",
+        "api.count_control"
+      ],
+      "reason": "An encryption schema without the namespace has a release-specific rejection. Test schema validation before strict API field exclusion."
+    },
+    "client.count_metadata": {
+      "kind": "driver",
+      "related": [
+        "client.strict_read",
+        "client.count_control"
+      ],
+      "reason": "The release describes mirrored and sampleId as annotations. Test whether the unversioned read result carries over to strict v1 while retaining the unstable field rule."
+    },
+    "client.count_schema": {
+      "kind": "driver",
+      "related": [
+        "client.strict_read",
+        "client.count_control"
+      ],
+      "reason": "An encryption schema without the namespace has a release-specific rejection. Test schema validation before strict API field exclusion."
+    },
     "client.grid_other_size": {
       "kind": "driver",
       "related": [

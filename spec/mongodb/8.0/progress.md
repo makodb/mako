@@ -13913,6 +13913,16 @@ ordinary downloads in all controls. Existing file, stream and catalog
 checks passed 537, 440 and 398 steps, with four separate catalog
 differences. All four reports replayed. No Mako run.
 
+**Strict count annotations and schema errors**
+(`7cfbc08ddc90d437`, 21,416 histories, 5,197 rules, 2,758 documents).
+Both manifests agreed and 3,733 offline tests passed. The
+[strict reads](interface.md#strict-api-field-boundaries) matched
+334 of 342 steps. All eight other replies matched the independent
+interpretations of count on raw and C requests. The missing namespace
+produced code 6371205. The three other fields retained the count.
+All 277 count control steps and all 234 cursor control steps passed.
+Three reports replayed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -14,7 +14,7 @@ from reference_findings import require
 import strict_fields as strict
 
 
-def reconcile(recorded, rows, names, suites, *, cursor=False):
+def reconcile(recorded, rows, names, suites, *, cursor=False, count=False):
     """Withhold both failed and unexamined positions from positive evidence."""
     definitions = strict.definitions(rows)
     missed, probes = set(), {}
@@ -49,6 +49,9 @@ def reconcile(recorded, rows, names, suites, *, cursor=False):
         keys = {}
         if (site["command"], site["path"]) == ("count", "fields"):
             keys["trial"] = "count_ignored"
+        elif count and site["command"] == "count":
+            keys["trial"] = {"encryptionInformation": "count_schema", "mirrored": "count_metadata",
+                             "sampleId": "count_metadata"}[site["path"]]
         if site["role"] == "priority":
             keys["trial"] = "schema_strict_first"
         if cursor and site["command"] == "getMore":
@@ -70,7 +73,8 @@ def inspect(report, revision):
     evidence = report["commandEvidence"]
     require("strictEvidence" in evidence, "audit predates strict API field evidence")
     rows, = assertion_evidence.read_inventory(commit, files, ("declarations",))
-    result = reconcile(evidence["strictEvidence"], rows, names, report["suites"], cursor="api.more_closed" in rules)
+    result = reconcile(evidence["strictEvidence"], rows, names, report["suites"],
+                       cursor="api.more_closed" in rules, count="api.count_metadata" in rules)
     origin = json.loads(files["origins.json"])["release"]
     result.update(revision=commit, contract=report["specSHA256"],
                   source="https://github.com/{repository}/blob/{revision}/".format(**origin))
@@ -159,6 +163,10 @@ def markdown(data):
         lines[index:index] = ["For getMore the first alternate checks the final batch under the",
                               "matched settings interpretation. The second checks reuse after",
                               "exhaustion. Both are local verdicts on separate calls."]
+    if any(s["command"] == "count" and s["path"] == "sampleId" and "alternate" in s for s in data["sites"]):
+        index = lines.index("For count.fields it tests acceptance of an ignored option.") + 1
+        lines[index:index] = ["The other count comparisons test an unchanged count for mirrored",
+                              "or sampleId and a missing namespace error for encryptionInformation."]
     descendants = []
     for row in data["paths"]:
         path, command = row["path"], row["command"]

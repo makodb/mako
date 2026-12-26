@@ -27,7 +27,7 @@ class StrictEvidence(unittest.TestCase):
         cls.suites = [{"suite": "all", "target": "mongodb", "failures": failures, "publishedChecks": probes}]
 
     def result(self):
-        return report.reconcile(self.audit, self.rows, set(self.cases), self.suites, cursor=True)
+        return report.reconcile(self.audit, self.rows, set(self.cases), self.suites, cursor=True, count=True)
 
     def test_isolation_and_independent_control_failure(self):
         data = self.result()
@@ -38,7 +38,7 @@ class StrictEvidence(unittest.TestCase):
         self.assertEqual((summary["siblings"], summary["passedSiblings"]), (3, 3))
         self.assertEqual((summary["histories"], summary["passedHistories"]), (208, 206))
         self.assertEqual((summary["trials"], summary["controls"]), (207, 207))
-        self.assertEqual((summary["alternates"], summary["matchedAlternates"]), (16, 1))
+        self.assertEqual((summary["alternates"], summary["matchedAlternates"]), (22, 1))
         self.assertEqual(summary["steps"], sum(len(h.steps) for _, h in self.cases.values()))
         self.assertEqual([s["history"] for s in data["sites"] if s.get("alternate")], [self.name])
         self.assertEqual(sum(s["mode"] == "sequence" for s in data["sites"]), 18)
@@ -63,7 +63,7 @@ class StrictEvidence(unittest.TestCase):
             else:
                 data["sites"].reverse()
             with self.assertRaises(ValueError):
-                report.reconcile(data, self.rows, set(self.cases), self.suites, cursor=True)
+                report.reconcile(data, self.rows, set(self.cases), self.suites, cursor=True, count=True)
         with self.assertRaises(ValueError):
             strict.evidence(self.rows, self.cases.keys() - {self.name}, set())
 
@@ -82,10 +82,18 @@ class StrictEvidence(unittest.TestCase):
             else:
                 suite["publishedChecks"].pop()
             with self.assertRaises(ValueError):
-                report.reconcile(self.audit, self.rows, self.cases, suites, cursor=True)
+                report.reconcile(self.audit, self.rows, self.cases, suites, cursor=True, count=True)
 
-    def test_earlier_audit_without_cursor_comparisons(self):
+    def test_prior_audits_without_metadata_or_cursor_comparisons(self):
         earlier = deepcopy(self.suites)
+        old = [p for p in earlier[0]["publishedChecks"] if not p["rule"].endswith(("count_metadata", "count_schema"))]
+        earlier[0]["publishedChecks"] = old
+        previous = report.reconcile(self.audit, self.rows, set(self.cases), earlier, cursor=True)
+        self.assertEqual(report.summary(previous)["alternates"], 16)
+        with self.assertRaises(ValueError):
+            report.reconcile(self.audit, self.rows, set(self.cases), earlier, cursor=True, count=True)
+        with self.assertRaises(ValueError):
+            report.reconcile(self.audit, self.rows, set(self.cases), self.suites, cursor=True)
         older = [p for p in earlier[0]["publishedChecks"] if "_cursor_field_" not in p["history"]]
         earlier[0]["publishedChecks"] = older
         historical = report.reconcile(self.audit, self.rows, set(self.cases), earlier)

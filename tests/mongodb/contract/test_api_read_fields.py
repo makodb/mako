@@ -28,7 +28,7 @@ class StrictReads(unittest.TestCase):
                 self.assertEqual({k: v for k, v in body.items() if k != key}, good)
                 pairs.append((trial.command, key))
                 self.assertTrue(same_pattern(body[key], m.FIELDS[trial.command][key]))
-                self.assertEqual(bool(getattr(trial, "review", None)), key == "fields")
+                self.assertEqual(bool(getattr(trial, "review", None)), trial.command == "count")
                 if driver:
                     self.assertEqual(h.steps[0].request["serverApi"], api.CONFIG)
                     for step in h.steps[1:]:

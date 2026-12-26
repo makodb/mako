@@ -191,7 +191,7 @@ from mongo80.aggregate_cases import histories as aggregate_histories
 from mongo80.atomic_client import histories as atomic_client_histories
 from mongo80 import api_continuations, api_exclusions, read_admission, result_cases
 from mongo80 import api_catalog_fields, api_cursor_fields, api_encrypted_fields, api_read_fields, api_write_fields
-from mongo80 import api_cursor_controls, api_stable_catalog, api_stable_reads, api_stable_writes
+from mongo80 import api_count_controls, api_cursor_controls, api_stable_catalog, api_stable_reads, api_stable_writes
 from mongo80 import api_stable_indexes
 from mongo80 import api_stable_storage
 from mongo80 import api_stable_cursor
@@ -293,7 +293,8 @@ VOTER_CONTROLS = (primary_catchup, record_replication, member_discovery, initial
 PRIVATE_SUITES = (*(m.SUITE for m in VOTER_CONTROLS), resharding_fields.CONTROL,
                   balanced.SUITE, balanced_logs.SUITE, key_vault.SUITE, oidc.SUITE, queryable.SUITE)
 STRICT_FIELDS = (api_read_fields, api_write_fields, api_catalog_fields, api_encrypted_fields, api_cursor_fields)
-API_OPTIONS = (*STRICT_FIELDS, api_cursor_controls, api_stable_reads, api_stable_writes, api_stable_catalog,
+API_OPTIONS = (*STRICT_FIELDS, api_cursor_controls, api_count_controls, api_stable_reads, api_stable_writes,
+               api_stable_catalog,
                api_stable_indexes, api_stable_storage, api_stable_cursor, api_stable_stream, api_stable_hello,
                api_stable_exchange, api_stable_session, api_stable_txn, api_stable_restrictions, api_stable_shared)
 

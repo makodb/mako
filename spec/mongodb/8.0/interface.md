@@ -11942,6 +11942,29 @@ compatibility. Score successful omission with the correct count as a
 separate interpretation. Issue the strict request with that field
 removed and require success, then read the original row.
 
+For all four unstable [count fields](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/query/count_command.idl#L100-L134)
+the primary test still requires code 323. For `mirrored` and
+`sampleId`, compare the separate prediction that read annotations
+leave the count unchanged. This comparison concerns result values
+only. It does not establish whether a query was sampled or mirrored.
+For `encryptionInformation`, test the competing error 6371205 when
+the schema omits the collection namespace. The
+[release schema test](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/crypto/fle_crypto_test.cpp#L2388-L2402)
+checks a different key. Applying the same rule to an empty schema
+and giving that validation priority over API stability are inferences.
+
+The `count-field-controls` suite uses no API declaration, version
+one alone and version one with strictness explicitly false. In each
+case compare both boolean values of `mirrored`, a UUID sample,
+the legacy fields document, all three together and the two schema
+errors. Select three of six rows, skip one and limit to two. Check
+the result before and after the trial, the count with no skip or
+limit, and the entire collection in identifier order.
+Use the same data for a strict baseline with the annotations absent.
+The [strict field report](../../../tests/mongodb/contract/strict_report.py)
+keeps the older revisions with only the ignored-field comparison
+distinct from the current four comparisons.
+
 For each [C program](mongo80/api_strict_fields.py) declare the version
 and strict flag on the client. Omit them in the supplied application
 document. Check both options and the absence of the deprecation flag

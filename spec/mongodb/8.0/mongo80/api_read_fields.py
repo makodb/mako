@@ -1,6 +1,7 @@
 """Isolate one unstable read field under strict Stable API V1."""
 
 from . import api_strict_fields as api, legacy_fields, placement
+from .operator_trials import failure
 from .terms import Binary, Contains, History, Long, Number, ok
 
 
@@ -10,6 +11,7 @@ EMPTY_INPUT = PREFIX + "aggregate__externalDataSources"
 TEST = "api.unstable_read"
 CONTROL = "api.strict_read"
 CLIENT = "client.strict_read"
+SCHEMA_ERROR = 6371205
 UUID = Binary(bytes(range(16)), 4)
 ENCRYPTION = {"type": 1, "schema": {}}
 COMMON = {"encryptionInformation": ENCRYPTION, "sampleId": UUID}
@@ -50,12 +52,17 @@ def history(name, path, *, driver):
     db = ("c_" if driver else "w_") + uid.lower()
     seed = api.command(CONTROL, db, {"insert": COLL, "documents": ROWS}, ok(n=1))
     body, result = control(db, name)
-    review = ("api.count_ignored", result) if (name, path) == ("count", "fields") else None
+    review = second = None
+    if name == "count":
+        key = {"fields": "count_ignored", "mirrored": "count_metadata", "sampleId": "count_metadata",
+               "encryptionInformation": "count_schema"}[path]
+        review = ("api." + key, failure(SCHEMA_ERROR) if key == "count_schema" else result)
+        second = "client." + key
     bad = api.excluded(TEST, db, {**body, path: FIELDS[name][path]}, ignored=review)
     good = api.command(CONTROL, db, body, result)
     read = api.command(CONTROL, db, *control(db, "find"))
     plan = History(uid, (seed, bad, good, read))
-    return api.monitored(plan, CLIENT, "client.count_ignored") if driver else plan
+    return api.monitored(plan, CLIENT, second) if driver else plan
 
 
 def histories(*, driver):
