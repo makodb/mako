@@ -405,7 +405,7 @@ def observe(port, plan, rust=None, legacy=None, node=None, java=None, *, trust=N
     if plan.suite == contract.oidc_human.SUITE:
         import oidc_human_target
         return oidc_human_target.observe(port, plan.steps[0].request)
-    if plan.suite in (contract.trace_prose.SUITE, contract.trace_fields.SUITE):
+    if plan.suite in (contract.trace_prose.SUITE, contract.trace_fields.SUITE, contract.trace_errors.SUITE):
         import trace_target
         return trace_target.observe(port, plan.steps[0].request, java)
     if plan.suite == contract.socks_prose.SUITE:

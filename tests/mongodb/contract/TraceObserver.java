@@ -7,6 +7,7 @@ import com.mongodb.client.MongoClients;
 import com.mongodb.client.MongoCollection;
 import com.mongodb.client.MongoCursor;
 import com.mongodb.event.CommandListener;
+import com.mongodb.event.CommandFailedEvent;
 import com.mongodb.event.CommandStartedEvent;
 import com.mongodb.event.CommandSucceededEvent;
 import com.mongodb.observability.ObservabilitySettings;
@@ -46,6 +47,15 @@ public final class TraceObserver implements SpanExporter, CommandListener {
     volatile int expectedPort;
     volatile boolean compareFind;
     volatile BsonDocument publicFind;
+    final List<String> failedTypes = new CopyOnWriteArrayList<>();
+    volatile String marker;
+    volatile boolean containsMarker;
+
+    void inspect(Document row, String key, Object value) {
+        if (marker != null && value.toString().contains(marker)) containsMarker = true;
+        if (key.equals("exception.message") && !value.toString().isEmpty()) row.put("message", true);
+        if (key.equals("exception.stacktrace") && !value.toString().isEmpty()) row.put("stack", true);
+    }
 
     // The fixture uses an empty find filter. Compare inside the process so no
     // command bodies or session metadata are exported to the test report.
@@ -74,6 +84,7 @@ public final class TraceObserver implements SpanExporter, CommandListener {
                 .append("kind", span.getKind().name());
             span.getAttributes().forEach((k, v) -> {
                 String key = k.getKey();
+                inspect(row, key, v);
                 if (key.equals("db.query.text")) {
                     row.put("payload", true);
                     if (compareFind && v instanceof String s) comparePayload(row, s);
@@ -85,12 +96,21 @@ public final class TraceObserver implements SpanExporter, CommandListener {
                     if (v instanceof String) row.put(key, v);
                 } else if (Set.of("db.operation.name", "db.command.name", "db.mongodb.cursor_id",
                                   "db.response.status_code", "error.type", "exception.type").contains(key)) {
-                    row.put(key, v.toString());
+                    if (key.equals("db.mongodb.cursor_id")) {
+                        row.put(key, v.toString());
+                        row.put("cursorInt64", v instanceof Long);
+                    } else {
+                        row.put(key, v instanceof String ? v : false);
+                    }
                 }
             });
+            if (marker != null && span.getName().contains(marker)) containsMarker = true;
             for (var event : span.getEvents()) {
-                if ("exception".equals(event.getName())) event.getAttributes().forEach((key, value) -> {
-                    if (key.getKey().equals("exception.type")) row.put("eventType", value.toString());
+                if (marker != null && event.getName().contains(marker)) containsMarker = true;
+                event.getAttributes().forEach((key, value) -> {
+                    inspect(row, key.getKey(), value);
+                    if ("exception".equals(event.getName()) && key.getKey().equals("exception.type"))
+                        row.put("eventType", value instanceof String ? value : false);
                 });
             }
             spans.add(row);
@@ -102,6 +122,7 @@ public final class TraceObserver implements SpanExporter, CommandListener {
 
     @Override public void commandStarted(CommandStartedEvent e) {
         commands.add(e.getCommandName());
+        if (e.getCommandName().equals("updateUser")) result.put("hiddenStart", e.getCommand().isEmpty());
         if (compareFind && e.getCommandName().equals("find")) {
             // The event may expose an immutable raw BSON document. Its clone
             // can be immutable as well. Remove metadata on a new map only.
@@ -114,7 +135,12 @@ public final class TraceObserver implements SpanExporter, CommandListener {
             result.put("request", e.getCommand().getInt64("getMore").getValue() + "");
         }
     }
+    @Override public void commandFailed(CommandFailedEvent e) {
+        if (e.getCommandName().equals("find")) failedTypes.add(e.getThrowable().getClass().getName());
+    }
+
     @Override public void commandSucceeded(CommandSucceededEvent e) {
+        if (e.getCommandName().equals("updateUser")) result.put("hiddenReply", e.getResponse().isEmpty());
         if (e.getCommandName().equals("getMore")) {
             result.put("reply", e.getResponse().getDocument("cursor").getInt64("id").getValue() + "");
         }
@@ -170,7 +196,12 @@ public final class TraceObserver implements SpanExporter, CommandListener {
     void operate(MongoClient client, Document request) {
         int test = request.getInteger("case");
         MongoCollection<Document> c = client.getDatabase(request.getString("database")).getCollection(request.getString("collection"));
-        if (test == 3 || test == 12) {
+        if (test == 22) {
+            read(c.find().cursor());
+            client.getDatabase(request.getString("database")).runCommand(
+                new Document("updateUser", request.getString("account"))
+                    .append("customData", new Document("note", marker)));
+        } else if (test == 3 || test == 12) {
             try (var session = client.startSession()) {
                 session.withTransaction(() -> {
                     if (test == 3) read(c.find(session).batchSize(request.getInteger("batchSize")).cursor());
@@ -190,6 +221,7 @@ public final class TraceObserver implements SpanExporter, CommandListener {
     Document run(int port, Document request) throws InterruptedException {
         watch();
         expectedPort = port;
+        marker = request.getString("marker");
         compareFind = (request.getInteger("case") == 20 || request.getInteger("case") == 21)
             && request.getBoolean("payload", false);
         ObservationRegistry registry = ObservationRegistry.create();
@@ -238,6 +270,7 @@ public final class TraceObserver implements SpanExporter, CommandListener {
         if (compareFind && (publicFind == null || !publicFind.isString("find")))
             throw new IllegalStateException("missing started event for payload comparison");
         int count = result.getInteger("scopeEnd", spans.size());
+        result.append("failedTypes", failedTypes).append("containsMarker", containsMarker);
         return result.append("spans", spans.subList(0, count)).append("commands", commands).append("messages", messages);
     }
 

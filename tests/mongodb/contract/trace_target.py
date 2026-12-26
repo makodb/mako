@@ -3,7 +3,7 @@
 import secrets
 import socket
 
-from mongo80 import trace_fields, trace_prose as model, trace_samples, trace_tree
+from mongo80 import trace_errors, trace_fields, trace_prose as model, trace_samples, trace_tree
 from mongo80.terms import same_pattern
 import java_observer
 import pool_target
@@ -13,7 +13,8 @@ import timeout_stream_target
 def observe(port, req, java):
     if (java is None or type(port) is not int or not 0 < port < 65536
             or not any(same_pattern(req, p.steps[0].request)
-                       for p in (*model.histories(), *trace_fields.histories(), *trace_tree.histories()))):
+                       for p in (*model.histories(), *trace_fields.histories(), *trace_tree.histories(),
+                                 *trace_errors.histories()))):
         raise ValueError("unregistered tracing program")
     from pymongo import MongoClient
     action = req["action"]
@@ -28,6 +29,10 @@ def observe(port, req, java):
             admin.admin.command({"createUser": model.APP, "pwd": password, "roles": [{"db": db.name, "role": "read"}],
                                  "mechanisms": ["SCRAM-SHA-256"]})
             req = {**req, "secret": password}
+        if action == "error_sensitive":
+            # The observer sees only a customData update on an unprivileged
+            # disposable account. The password never enters its input.
+            db.command({"createUser": req["account"], "pwd": secrets.token_urlsafe(32), "roles": []})
         if action == "tree":
             import trace_match
             policy = req["observeTracingMessages"]
@@ -50,8 +55,14 @@ def observe(port, req, java):
                 control.enable(False)
         else:
             raw = java_observer.execute(java, port, req, req["environment"])
-        reader = trace_fields if req["case"] == 20 else trace_samples
-        sample = reader.measure(action, raw)
+        if action.startswith("error_"):
+            sample = trace_errors.measure(action.removeprefix("error_"), raw)
+            if action == "error_sensitive":
+                users = db.command({"usersInfo": req["account"]})["users"]
+                sample["stored"] = len(users) == 1 and users[0].get("customData") == {"note": req["marker"]}
+        else:
+            reader = trace_fields if req["case"] == 20 else trace_samples
+            sample = reader.measure(action, raw)
         if "install" in req:
             sample["faults"] = timeout_stream_target.entries(control)
         if action in ("insert", "monitor", "transaction"):

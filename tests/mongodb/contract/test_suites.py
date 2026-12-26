@@ -140,6 +140,7 @@ class SuiteTests(unittest.TestCase):
                             "oidc-human": helpers,
                             "trace-client": helpers,
                             "trace-fields": helpers,
+                            "trace-errors": helpers,
                             "generic-commands": helpers,
                             "dbrefs": helpers,
                             "uuid-binary": helpers,

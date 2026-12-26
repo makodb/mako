@@ -14666,6 +14666,16 @@ tracing suite matched 63 of 69 steps. Both reports replayed after
 copying the started event into a mutable map, two manifests agreed
 and 3,948 offline checks passed. No Mako run.
 
+**Locate operation exceptions and protect sensitive trace fields**
+(`8b6546535a11d642`, 23,293 histories, 5,502 rules, 2,776 documents).
+The supplemental observer found separate command and operation
+exceptions on network and server failures. A successful retry
+carried no error and a sensitive update left no command span or
+private marker. Five of nine error trials differed on error type.
+The three tracing suites matched 78 of 93 steps in total. All three
+reports replayed, two manifests agreed and 3,952 offline checks
+passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
