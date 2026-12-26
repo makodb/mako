@@ -488,6 +488,18 @@
     {"lines":[12,14,15,20,21,28,29,34,36],"status":"design","rules":[],"note":"Evergreen task matrix, fixture scripts, test URI settings and pre-native service emulation. The isolated 8.0 fixture uses two real router proxy listeners."},
     {"lines":[42],"status":"partial","rules":["client.fault_lb_cursor","client.fault_lb_transaction","client.fault_lb_generation","client.fault_lb_saturation"],"note":"Run the load balancer fixtures and check associated events. Other suites under every required load balanced configuration remain incomplete."}
   ],
+  "logging/logging.md": [
+    {"lines":[15,16],"status":"context","rules":[],"note":"Interpret the uppercase requirements according to the document's convention."},
+    {"lines":[33,37,41,44,48,49,53,55,129,132,144,165,170,172,176,180,183,193,194,228,233,237,250,273,369],"status":"design","rules":[],"note":"Ecosystem integration, framework choices, specification authorship, optional rendering and internal optimization advice."},
+    {"lines":[45,60,71,76,77,125],"status":"case","rules":["client.log_setting_names","client.log_setting_levels","client.log_filter","client.log_output"],"note":"Check component names and effective severity order, invalid settings, and output under global and component-specific filtering."},
+    {"lines":[81,87,98,101,102],"status":"case","rules":["client.log_output","client.log_append","client.log_fallback"],"note":"Use the default C handler for both streams, a new and an existing file and an inaccessible destination. Observe the separate warning and stderr fallback."},
+    {"lines":[106,109,111,113,114,117,118,119,120],"status":"partial","rules":["client.log_default","client.log_five","client.log_unicode","client.log_setting_length"],"note":"Check the C byte budget, ellipsis, UTF-8 boundaries, invalid lengths and unlimited parsing. Combining all sources of configuration with actual output remains incomplete."},
+    {"lines":[189,196,197],"status":"partial","rules":["client.log_pair","client.log_failure","client.log_failed","client.log_output","client.log_secret"],"note":"Inspect command and reply JSON, failures and redaction. Some error formats and truncation paths remain open."},
+    {"lines":[202,203],"status":"case","rules":["client.log_failed","client.log_disconnect"],"note":"Observe debug level for reported command failures including a connection loss."},
+    {"lines":[226,243,269,270],"status":"partial","rules":["client.log_pair","client.log_output","client.balance_log","client.heartbeat_logs"],"note":"Check applicable names and absent optional fields in structured output without trace context. Tracing-enabled contexts are separate."},
+    {"lines":[280,281],"status":"partial","rules":["client.log_override","client.log_setting_levels"],"note":"A programmatic command setting overrides the environment for actual file output. Examples for custom handlers are a documentation obligation."},
+    {"lines":[365,366],"status":"partial","rules":["client.log_setting_length","client.log_setup"],"note":"Programmatic setters have their own validation path. Extend boundary failures to every individual setter."}
+  ],
   "max-staleness/max-staleness-tests.md": [
     {"lines":[52],"status":"case","rules":["client.lag_cadence","client.lag_last_write"],"note":"Measure a configured heartbeat and successive observed write dates."},
     {"lines":[113],"status":"context","rules":[],"note":"Directs where the subsequent server-side tests should be implemented."},
@@ -544,6 +556,27 @@
     {"lines":[143,144,146,148],"status":"case","rules":["client.handshake_agent_absent"],"note":"Exercise empty, whitespace-only and missing signals and check the independent remaining environment metadata."},
     {"lines":[164,167],"status":"case","rules":["client.helper_metadata_initial","client.helper_metadata_successive"],"note":"Exercise initial and appended wrapper information via the corresponding fixture actions."},
     {"lines":[483,628],"status":"partial","rules":["client.helper_metadata_empty","client.helper_metadata_alignment"],"note":"Exercise the optional unset-name cases on the fixture helper. API applicability remains implementation specific."}
+  ],
+  "open-telemetry/open-telemetry.md": [
+    {"lines":[17,18],"status":"context","rules":[],"note":"Keyword convention for the cross-driver tracing document."},
+    {"lines":[81,83,103,104,131,134,135,136],"status":"design","rules":[],"note":"Dependency policy, separation from SDK configuration and naming of instrumentation scopes in tracing-enabled drivers."},
+    {"lines":[87,89,91,92,95,96,97,98,101,111,112,113,122],"status":"open","rules":[],"note":"Test disabled defaults, environment, global and per-client tracing controls using an instrumented driver."},
+    {"lines":[142,146,151,152,153,155,160],"status":"open","rules":[],"note":"Operation spans must reflect current context, transaction boundaries and callback-level nesting. C command events alone cannot prove this."},
+    {"lines":[166,167,170,171,174,177,183,186,187,188],"status":"open","rules":[],"note":"Observe eager and caller-driven cursors, individual getMore operations, failure endings and separate change stream resume spans."},
+    {"lines":[194,207,211,215,228,261],"status":"open","rules":[],"note":"Validate operation names, client kind, system and namespace fields and the single-cursor attribute in a tracing collector."},
+    {"lines":[269,270,273,282,283,284],"status":"open","rules":[],"note":"Record operation failures and distinguish a successful retry from a failed operation at span completion."},
+    {"lines":[289,292,293,298,302,306,310,318,327,333],"status":"open","rules":[],"note":"Observe one nested client span per command attempt and verify command, system, namespace and transport attributes."},
+    {"lines":[364,374,377,390,392,393,397,399],"status":"open","rules":[],"note":"Check opt-in command document inclusion and the exact single-cursor id rules including zero and multiple cursors."},
+    {"lines":[404,405,414,416,419,421],"status":"open","rules":[],"note":"Record command errors and exception attributes without attaching errors to successful command spans."},
+    {"lines":[430,441,444,456,457,459,468,470,475],"status":"other version","rules":[],"note":"The section requires maxWireVersion of at least 29. MongoDB 8.0 negotiates 25 and is outside positive propagation cases."},
+    {"lines":[499,500,505,506,511,515],"status":"open","rules":[],"note":"Check log emission inside covering spans across async callbacks, monitor messages and spans already ended."},
+    {"lines":[526,528,529,531,533,534],"status":"partial","rules":["client.log_output","client.log_pair"],"note":"Require absence of all trace fields on ordinary untraced C command logs. Enabled framework and driver-managed correlation need a trace provider."},
+    {"lines":[608,609],"status":"context","rules":[],"note":"Discussion of rollout impacts and communication to customers."},
+    {"lines":[614,615],"status":"open","rules":[],"note":"Verify sensitive-data exclusions on the tracing path, independently of monitoring and structured logs."},
+    {"lines":[621,622,645,663,665,669,684,687,690,693,697,700,703],"status":"design","rules":[],"note":"Performance measurement, caching, supported deployment setup and reporting requirements for instrumentation implementers."}
+  ],
+  "open-telemetry/tests/README.md": [
+    {"lines":[260],"status":"partial","rules":["client.library_scan","client.selection_unreachable"],"note":"Test repeated single-threaded selection with tryOnce false and waiting logs separately. No claim about traced log correlation."}
   ],
   "polling-srv-records-for-mongos-discovery/polling-srv-records-for-mongos-discovery.md": [
     {"lines":[20,21],"status":"context","rules":[],"note":"Interpret the document's normative vocabulary."},

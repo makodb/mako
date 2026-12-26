@@ -1,17 +1,17 @@
 import unittest
 
 import contract
-from mongo80 import command_logs as log, log_limits as model
+from mongo80 import command_logs as log, log_limits as model, log_output
 from mongo80.terms import AsciiLog, LogPrefix, Ref, Unsupported, Violation, check
 
 
 class LogLimits(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.programs = model.histories()
+        cls.programs = [p for p in model.histories() if not isinstance(p, log_output.Program)]
 
     def test_setup_and_event_scope(self):
-        self.assertEqual(contract.compile_plans(model.SUITE), self.programs)
+        self.assertEqual(contract.compile_plans(model.SUITE), [*self.programs, *log_output.histories()])
         setter = log.OPTIONS + "set_max_document_length"
         default, five, unicode, failure = self.programs
         self.assertFalse(any(s.request["api"] == setter for s in default.steps))

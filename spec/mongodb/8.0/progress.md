@@ -14463,6 +14463,16 @@ and differed in all four cases. MongoDB matched all 179 primary steps.
 The report replayed, two manifests agreed and 3,899 offline checks
 passed. No Mako run.
 
+**Check default C driver log output against a live standalone**
+(`0ae5db21b401058f`, 23,031 histories, 5,417 rules, 2,775 documents).
+The [driver review](driver-review.md) covers 2,724 of 3,857 flagged
+lines. All ten new output programs passed. They check both standard
+streams, new and existing files, the open warning and stderr fallback,
+filtering and programmatic override. MongoDB matched all 3,227 steps.
+The private settings and redaction programs matched all 364 calls.
+All reports replayed, two manifests agreed and 3,902 offline checks
+passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

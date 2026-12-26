@@ -24,6 +24,7 @@ from mongo80 import stream_members, stream_routed, stream_router_faults
 from mongo80 import key_vault, maintenance, oidc, queryable, stream_expired, stream_initial
 import client_frames
 from mongo80 import handshake_env
+from mongo80 import log_output
 import loss
 import monitor_relay
 from mongo80 import monitor_recovery, primary_change, runner_callbacks, runner_cases, runner_sensitive, runner_sessions
@@ -1534,6 +1535,10 @@ def invoke(binary, port, plan, *, trust=None, rtt=None, removal_peer=None):
         elif client_errors.selected(plan, allow_peer=True):
             args.append("--error-api")
         env = adapter_env(binary)
+        if type(plan) is log_output.Program or plan.name.startswith(log_output.PREFIX):
+            import log_output_target
+            values = log_output_target.capture(binary, uri, plan, env, batch, wait + 25)
+            return project_observations(plan, steps, values)
         if type(plan) is handshake_env.Program:
             env = handshake_settings(env, plan)
         if server_discovery.matches(plan) or type(plan) in (

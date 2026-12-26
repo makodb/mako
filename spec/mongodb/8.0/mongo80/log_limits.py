@@ -3,6 +3,7 @@
 from dataclasses import replace
 
 from . import command_logs as log, stable_client
+from . import log_output
 from .client import Call, Client, event
 from .terms import (AsciiLog, Bag, Bind, Contains, Kind, LogPrefix, Long, Number, Ref, TextIncludes, ok)
 
@@ -140,4 +141,5 @@ def unicode_failure():
 
 
 def histories():
-    return list(stable_client.ordinary([default(), five(), unicode_find(), unicode_failure()]))
+    size = stable_client.ordinary([default(), five(), unicode_find(), unicode_failure()])
+    return [*size, *log_output.histories()]
