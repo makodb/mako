@@ -1034,6 +1034,20 @@
       ],
       "reason": "The driver option and IDL fields allow a wide duration. The pinned server test requires a rejection above the signed 32-bit ceiling. Capture both the propagated wire value and the outcome."
     },
+    "option.time_idl": {
+      "kind": "interpretation",
+      "related": [
+        "option.time_wide"
+      ],
+      "reason": "The 8.0 public test requires rejection above the int32 ceiling. Check whether a successful reply can instead be justified by the published nonnegative safeInt64 field shape."
+    },
+    "client.time_idl": {
+      "kind": "driver",
+      "related": [
+        "client.time_limit"
+      ],
+      "reason": "The 8.0 public test requires rejection above the int32 ceiling. Check whether a successful reply can instead be justified by the published nonnegative safeInt64 field shape."
+    },
     "api.primary_execution": {
       "kind": "interpretation",
       "reason": "The manual, version list and declaration support strict refusal. A separate application of the ordinary move postcondition tests what happened if the command executed. It grants no admission to version one.",

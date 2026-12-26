@@ -1,9 +1,8 @@
 """Check physical BSON shapes in generated requests against release declarations."""
 
 from enum import IntEnum
-import math
 
-from . import terms as t
+from . import numeric_order, terms as t
 from .idl_callbacks import CALLBACKS
 from .idl_shapes import PARSERS, PUBLIC_FLAGS
 
@@ -131,10 +130,13 @@ def domain(field, value, types, scope):
             if checked is None:
                 result = Form.CUSTOM
             continue
-        if type(value) not in (int, float, t.Long):
+        if type(value) not in numeric_order.TYPES:
             return Form.UNRESOLVED
         bound = float(arg) if "." in arg else int(arg)
-        conditions = {"gt": value > bound, "lt": value < bound, "gte": value >= bound, "lte": value <= bound}
-        if not math.isfinite(value) or not conditions[name]:
+        if type(value) in (float, t.Decimal128):
+            ordered, exact = numeric_order.key(value)
+            if not ordered or not exact.is_finite():
+                return Form.OUTSIDE
+        if not numeric_order.bounds("$" + name, value, bound):
             return Form.OUTSIDE
     return result

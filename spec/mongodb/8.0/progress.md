@@ -14719,6 +14719,16 @@ stored the expected document under lifetime mode. All 18 catalog
 checks passed. Both reports replayed, two manifests agreed and 3,968
 offline checks passed. No Mako run.
 
+**Separate the maxTimeMS numeric type from its release ceiling**
+(`efdd681a407d695c`, 23,367 histories, 5,584 rules, 2,777 documents).
+MongoDB 8.0.38 matched all 116 steps in the raw and C ping and find
+schedules. Both accepted 2,147,483,647 and rejected the next integer.
+The wider interpretation from the declarations matched none of the 36
+independent comparisons. The [release tests](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/noPassthrough/max_time_ms.js#L258-L289)
+supply the ceiling. The type checks now preserve exact Decimal128 bounds.
+The report replayed, two manifests agreed and 3,973 offline checks passed.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -39,6 +39,14 @@ class InputTypes(unittest.TestCase):
         self.assertIs(self.form("string", "value", validator={"callback": "check"}), F.CUSTOM)
         self.assertIs(self.form("string", 1, validator={"callback": "check"}), F.OUTSIDE)
 
+    def test_decimal_bounds_do_not_round_through_a_double(self):
+        from mongo80.decimal128 import parse
+        valid = {"gte": "0", "lte": "2147483648"}
+        for text in ("-0", "2147483648", "2147483647", "0.00"):
+            self.assertIs(self.form("safeInt64", parse(text), validator=valid), inputs.Form.CHECKED)
+        for text in ("-1", "NaN", "Infinity", "-Infinity", "2147483648.00000000000001", "-1E-6176"):
+            self.assertIs(self.form("safeInt64", parse(text), validator=valid), inputs.Form.OUTSIDE)
+
     def test_symbolic_types_come_from_earlier_calls(self):
         F = inputs.Form
         refs = [Ref("cursor")]

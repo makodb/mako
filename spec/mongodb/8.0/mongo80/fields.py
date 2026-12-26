@@ -4,7 +4,8 @@ An index row identifies a table by its header line. Subfields are resolved
 against the syntax block, which may use a different nesting from the tables.
 """
 
-from .terms import Code, CollectionOf, FreshPassword, Kind, Long, Ref, RepeatedText
+from . import numeric_order
+from .terms import Code, CollectionOf, Decimal128, FreshPassword, Kind, Long, Ref, RepeatedText
 
 
 # Tables of reply fields, including nested reply objects.
@@ -98,6 +99,7 @@ REFINEMENTS = {
     ("drop", 77, "comment", None): ("any", "catalog.drop"),
     ("dropDatabase", 63, "writeConcern", None): ("document", "catalog.drop_database"),
     ("dropDatabase", 85, "comment", None): ("any", "catalog.drop_database"),
+    ("find", 166, "maxTimeMS", "non-negative integer"): ("non-negative integral number", "option.time_allowed"),
     ("moveRange", 80, "min", "key"): ("document", "migration.range"),
     ("moveRange", 98, "max", "key"): ("document", "migration.range"),
     ("reIndex", 74, "reIndex", None): ("string", "maint.rebuild"),
@@ -271,6 +273,12 @@ def compatible(label, value):
         return type(value) is bool
     if label in ("integer", "int"):
         return type(value) in (int, Long)
+    if label == "non-negative integral number":
+        # The command's upper bound is a separate constraint on a valid numeric input.
+        if type(value) is Decimal128:
+            ordered, exact = numeric_order.key(value)
+            return bool(ordered) and exact.is_finite() and exact >= 0 and exact == exact.to_integral_value()
+        return (type(value) in (int, Long) or type(value) is float and value.is_integer()) and value >= 0
     if label == "long":
         return type(value) in (Long, Ref)
     if label == "number":

@@ -264,6 +264,8 @@ TOPICS = (
      "client.budget_zero_database client.budget_zero_collection client.budget_zero_operation"),
     ("Output cursor timeout modes", "client.budget_out_iterate client.budget_merge_iterate "
      "client.budget_out_lifetime client.budget_merge_lifetime"),
+    ("Server command time range", "option.time_allowed option.time_negative option.time_wide "
+     "option.time_invalid client.time_limit"),
     ("Trace exception types", "client.trace_network client.trace_server"),
     ("Trace error placement and redaction", "client.span_retry_clean client.span_retry_first "
      "client.span_server_code client.span_server_app client.span_server_record client.span_network_command "
