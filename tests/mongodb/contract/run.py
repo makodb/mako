@@ -735,7 +735,8 @@ def record_failure(target, failures, plan, index, step, error, *, continued=Fals
     # Never print or persist account payloads, even for malformed replies.
     sensitive = (plan.profile == oidc.PROFILE or plan.profile in replica.TLS
                  or getattr(plan, "suite", None) in (contract.oidc_human.SUITE, contract.oidc_files.SUITE,
-                                                    contract.oidc_providers.SUITE)) or any(
+                                                    contract.oidc_providers.SUITE,
+                                                    contract.aws_conversation.SUITE)) or any(
         s.command in ("createUser", "updateUser", "usersInfo") for s in plan.steps)
     reason = "Account history failed (payload withheld)" if sensitive else str(error)[:600]
     if plan.profile in replica.VAULT_PROFILES:
@@ -979,6 +980,8 @@ def execute(target, plans, deployment, report, adapter):
                     report["oidcFiles"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.oidc_providers.SUITE:
                     report["oidcProviders"].append({"history": plan.name, "sample": actual})
+                if plan.suite == contract.aws_conversation.SUITE:
+                    report["awsConversations"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.retry_budget.SUITE:
                     report["retryBudgets"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.budget_sessions.SUITE:
@@ -1981,6 +1984,7 @@ def empty_counts():
             "automaticBatches": [],
             "oidcFiles": [],
             "oidcProviders": [],
+            "awsConversations": [],
             "retryBudgets": [], "stalenessSamples": []}
 
 
@@ -2169,6 +2173,7 @@ def evaluate_groups(target, binary, groups, adapter):
                       "automaticBatches",
                       "oidcFiles",
                       "oidcProviders",
+                      "awsConversations",
                       "retryBudgets", "selectionSamples", "stalenessSamples"):
             summary[field] += result[field]
         witnesses.update(result["passingWitnesses"])

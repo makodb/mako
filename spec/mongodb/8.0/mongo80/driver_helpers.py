@@ -353,6 +353,7 @@ def histories():
     from . import scram_reconnect
     from . import oidc_files
     from . import oidc_providers
+    from . import aws_conversation
     from . import read_deadlines, retry_budget, socks_prose
     from . import trace_cursors, trace_errors, trace_fields, trace_prose, trace_tree
     from . import background_auth, catalog_enumeration, lag_prose, ocsp_prose, scram_prose, secondary_seeds, uuid_binary
@@ -394,6 +395,7 @@ def histories():
             *scram_reconnect.histories(),
             *oidc_files.histories(),
             *oidc_providers.histories(),
+            *aws_conversation.histories(),
             *retry_budget.histories(),
             *generic_commands.histories(), *dbrefs.histories(), *lag_prose.histories(), *uuid_binary.histories(),
             *catalog_enumeration.registered(), *ocsp_prose.histories(), *scram_prose.histories(),

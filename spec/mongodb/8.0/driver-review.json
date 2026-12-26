@@ -22,8 +22,8 @@
     {"lines":[367,371,372,389,391,393,395,398],"status":"partial","rules":["client.uri_gssapi_mode"],"note":"Check legacy canonicalization strings and the C release diagnostics for the optional names. No realm or name resolution is performed."},
     {"lines":[486,490,494,498,502,504,505],"status":"partial","rules":["client.helper_plain_nul","client.uri_parse"],"note":"Check invalid NUL input before authentication and credential parser cases. Successful PLAIN exchange and all invalid forms remain open."},
     {"lines":[512,515,517,536,539,540,542,573,577,581,585,589,598,599,600,603,606,637,641,645,649,653],"status":"partial","rules":["client.scram_explicit","client.scram_negotiate","client.scram_prepare","client.uri_parse"],"note":"Use the published SCRAM login and normalization fixtures with the unmodified library. Internal derivation, iteration bounds and all protocol fields are not independently certified."},
-    {"lines":[671,687,688,693,694,695,696,698,731,766,769,783,803,807],"status":"open","rules":[],"note":"Provider-specific authentication exchanges and message confidentiality are outside the current local deployment fixtures."},
-    {"lines":[839,843,847,851,857,858,867,868],"status":"open","rules":[],"note":"AWS configuration requirements and custom provider selection need a dedicated interface model."},
+    {"lines":[671,687,688,693,694,695,696,698,731,766,769,783,803,807],"status":"partial","rules":["client.aws_initial","client.aws_session","client.aws_nonce","client.aws_region","client.aws_host"],"note":"Validate the real C exchange, temporary-token presence, nonce rejection, host limits and region selection with synthetic inputs. No service-side signature validation or general proof of secrecy is claimed."},
+    {"lines":[839,843,847,851,857,858,867,868],"status":"dispute","rules":["client.aws_external","client.aws_uri","client.aws_uri_c","client.aws_incomplete"],"note":"The credential section rejects URI values but the C parser and selection code use them before environment values. Check both predictions and the external source. No SDK callback interface is assumed."},
     {"lines":[890,892,896],"status":"design","rules":[],"note":"Optional SDK integration and consistency with the provider interfaces of the host language."},
     {"lines":[904,923,926,927,931,940,945,985,986,987,989,1005,1017,1023,1026,1078],"status":"open","rules":[],"note":"Credential provider precedence, environment refresh and cloud metadata behavior have no configured AWS test environment."},
     {"lines":[1084,1088,1090,1093,1094,1095,1097],"status":"open","rules":[],"note":"Provider credential lifetime, cache invalidation and concurrency remain without an AWS fixture."},
@@ -47,7 +47,7 @@
   ],
   "auth/tests/mongodb-aws.md": [
     {"lines":[3,25,30,31,34,55,71,84,91,114,119,134,154,155],"status":"design","rules":[],"note":"Provider runner setup, environment variants, optional cases and credential input conventions."},
-    {"lines":[54,63,76,89,99,125,159],"status":"open","rules":[],"note":"Provider integration scenarios require an authorized AWS test context. No external identity service is part of this run."}
+    {"lines":[54,63,76,89,99,125,159],"status":"partial","rules":["client.aws_initial","client.aws_session","client.aws_external"],"note":"A private exchange with fixed labels exercises regular and temporary environment inputs without cloud access. Managed roles, SDK profiles, service-side acceptance and the external test runner remain conditional."}
   ],
   "auth/tests/mongodb-oidc.md": [
     {"lines":[13,21,34,293,294],"status":"partial","rules":["client.oidc_flow","client.oidc_human_principal","client.oidc_human_reauth","client.oidc_pooled_callback"],"note":"Exercise the supported private callback examples. Actual provider deployments and the complete integration suite remain open."},

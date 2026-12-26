@@ -456,6 +456,9 @@ def observe(port, plan, rust=None, legacy=None, node=None, java=None, *, trust=N
     if plan.suite == contract.oidc_providers.SUITE:
         import oidc_providers_target
         return oidc_providers_target.observe(port, plan.steps[0].request)
+    if plan.suite == contract.aws_conversation.SUITE:
+        import aws_target
+        return aws_target.observe(port, plan, adapter)
     if plan.suite == contract.retry_budget.SUITE:
         import retry_budget_target
         return retry_budget_target.observe(ports, plan.steps[0].request)

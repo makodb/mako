@@ -895,7 +895,7 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
             BSON_APPEND_BOOL(&issue, "streamConnect", error.domain == MONGOC_ERROR_STREAM &&
                                                       error.code == MONGOC_ERROR_STREAM_CONNECT);
         }
-        if (bson_has_field(req, "oidcCheck")) {
+        if (bson_has_field(req, "oidcCheck") || bson_has_field(req, "authCheck")) {
             BSON_APPEND_BOOL(&issue, "clientAuthenticate", error.domain == MONGOC_ERROR_CLIENT &&
                                                          error.code == MONGOC_ERROR_CLIENT_AUTHENTICATE);
         }

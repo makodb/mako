@@ -153,6 +153,7 @@ def command_line():
                                           "scram-reconnect",
                                           "oidc-files",
                                           "oidc-providers",
+                                          "aws-conversation",
                                           "retry-deadlines",
                                           "generic-commands",
                                           "dbrefs",

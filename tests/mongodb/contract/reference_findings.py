@@ -185,6 +185,7 @@ TOPICS = (
     ("Server version after a network failure", "client.sdam_network client.sdam_disconnect"),
     ("Stale primary diagnostics", "client.sdam_stale_primary"),
     ("Server availability and wire compatibility", "client.sdam_write client.sdam_read client.sdam_read_tagged"),
+    ("Lookup commit decision and participant total", "enlist.decision"),
     ("Lookup participant counters", "enlist.counters"),
     ("First attempt to change background compaction", "maint.stop maint.restart maint.immediate_stop"),
     ("Strict API admission of movePrimary", "api.primary client.primary_move client.primary_read"),
@@ -429,6 +430,9 @@ TOPICS = (
      "client.oidc_provider_gcp_error client.oidc_provider_gcp_exception client.oidc_provider_azure_exception "
      "client.oidc_provider_azure_error_body client.oidc_provider_gcp_error_body "
      "client.oidc_provider_azure_exception_body client.oidc_provider_gcp_exception_body"),
+    ("AWS exchange, region and source selection",
+     "client.aws_initial client.aws_session client.aws_external client.aws_uri client.aws_uri_c "
+     "client.aws_incomplete client.aws_region client.aws_host client.aws_nonce"),
     ("Trace exception types", "client.trace_network client.trace_server"),
     ("Trace error placement and redaction", "client.span_retry_clean client.span_retry_first "
      "client.span_server_code client.span_server_app client.span_server_record client.span_network_command "

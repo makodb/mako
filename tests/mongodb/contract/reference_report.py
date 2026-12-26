@@ -60,6 +60,7 @@ import kmip_target
 import automatic_target
 import oidc_files_target
 import oidc_providers_target
+import aws_target
 import retry_budget_target
 import timeout_stream_target
 import timeout_gridfs_target
@@ -490,6 +491,8 @@ def server_summary(plans, report, registry, sites=None, credits=None):
                 report.get("oidcFiles", []), tasks, observed, report.get("publishedChecks", [])),
             "oidcProviders": oidc_providers_target.summarize(
                 report.get("oidcProviders", []), tasks, observed, report.get("publishedChecks", [])),
+            "awsConversations": aws_target.summarize(
+                report.get("awsConversations", []), tasks, observed, report.get("publishedChecks", [])),
             "retryBudgets": retry_budget_target.summarize(report.get("retryBudgets", []), tasks, observed),
             "sessionBudgets": session_budget_target.summarize(report.get("sessionBudgets", []), tasks, observed),
             "inheritedBudgets": budget_target.summarize(

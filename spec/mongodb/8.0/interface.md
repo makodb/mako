@@ -19165,6 +19165,23 @@ empty vault on independent readback. This validates the transport
 and failure boundaries. The successful AWS proxy cases still require
 their published service prerequisites.
 
+### MONGODB-AWS exchange and identity source
+
+Each example starts a new C process with a fixed set of synthetic
+inputs and a private loopback peer. Exclude inherited AWS configuration.
+The peer checks the nonce size and binding flag, issues a local
+challenge and checks the service, credential label, date, region and
+session token in the continuation. Only the final fixed find reaches
+MongoDB. The report contains labels, stages and booleans. Discard the
+authorization data and record whether the test secret appeared in
+messages or diagnostic output.
+
+The URI case distinguishes the current credential prohibition from
+the C selection order. Check excessive or empty hosts, empty labels
+and incorrect server nonce length or prefix before a continuation.
+The model covers ASCII hosts. It does not verify the signature,
+randomness quality, a real identity or cloud deployment eligibility.
+
 ## Domain and obligations still open
 
 The wire ceiling is fixed to 25. Default size advertisements have

@@ -290,8 +290,9 @@ class Findings(unittest.TestCase):
                              (title, [rule]))
 
     def test_lookup_commit_counters_are_separate_from_recovery(self):
-        rules = {"enlist.counters": {}, "route.recovered_count": {}, "wire.frame": {}}
+        rules = {"enlist.counters": {}, "enlist.decision": {}, "route.recovered_count": {}, "wire.frame": {}}
         for key, expected in (("enlist.counters", "Lookup participant counters"),
+                              ("enlist.decision", "Lookup commit decision and participant total"),
                               ("route.recovered_count", "Router recovery counters")):
             self.assertEqual(findings.classify("transactions-lookup_writer", ["wire.frame", key], rules),
                              (expected, [key]))

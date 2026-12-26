@@ -172,6 +172,7 @@ class SuiteTests(unittest.TestCase):
                             "scram-reconnect": helpers,
                             "oidc-files": helpers,
                             "oidc-providers": helpers,
+                            "aws-conversation": helpers,
                             "retry-deadlines": helpers,
                             "generic-commands": helpers,
                             "dbrefs": helpers,

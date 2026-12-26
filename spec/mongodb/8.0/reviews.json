@@ -1261,6 +1261,13 @@
       ],
       "reason": "The published TLS requirement gives a distinct message for disabling TLS. C rejects the option name via its general prohibition before processing the value."
     },
+    "client.aws_uri_c": {
+      "kind": "driver",
+      "related": [
+        "client.aws_uri"
+      ],
+      "reason": "The current credentials section requires refusal of URI credentials. The pinned C parser accepts them and its selection routine checks the URI before the environment. Compare both using labels from an isolated process."
+    },
     "api.primary_execution": {
       "kind": "interpretation",
       "reason": "The manual, version list and declaration support strict refusal. A separate application of the ordinary move postcondition tests what happened if the command executed. It grants no admission to version one.",

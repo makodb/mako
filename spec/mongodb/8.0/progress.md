@@ -15054,6 +15054,16 @@ a key. All vault reads were empty. The report replayed with the
 five previous differences. Two manifests agreed and 4,121 offline
 checks passed. No Mako run.
 
+**Check AWS exchange shapes and environment selection**
+(`e3fdea303cdd9e2f`, 23,707 histories, 5,891 rules, 2,811 documents).
+Of 19 C cases, 18 matched the published requirements, including
+nonce length and prefix checks, host limits and token presence.
+The C client selected the URI inputs before environment values.
+The separate C prediction matched. Only the fixed application read
+reached MongoDB. These observations use synthetic labels and make no
+claim about AWS service acceptance. The report replayed, both
+manifests agreed and 4,126 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
