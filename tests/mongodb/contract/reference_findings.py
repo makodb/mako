@@ -289,6 +289,11 @@ TOPICS = (
      "client.pool_queue_legacy client.pool_queue_long client.pool_queue_short "
      "client.pool_queue_spent client.pool_queue_zero client.pool_queue_patient "
      "client.pool_queue_fifo client.pool_queue_middle client.pool_queue_edges"),
+    ("Pool establishment and shutdown",
+     "client.pool_lifetime_single client.pool_lifetime_default client.pool_lifetime_pair "
+     "client.pool_lifetime_triple client.pool_lifetime_full client.pool_lifetime_idle "
+     "client.pool_lifetime_one client.pool_lifetime_two client.pool_lifetime_socket_idle "
+     "client.pool_lifetime_socket_one"),
     ("Trace exception types", "client.trace_network client.trace_server"),
     ("Trace error placement and redaction", "client.span_retry_clean client.span_retry_first "
      "client.span_server_code client.span_server_app client.span_server_record client.span_network_command "

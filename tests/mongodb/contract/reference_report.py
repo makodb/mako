@@ -33,6 +33,7 @@ import read_deadline_target
 import budget_target
 import session_budget_target
 import queue_target
+import lifetime_target
 import retry_budget_target
 import timeout_stream_target
 import timeout_gridfs_target
@@ -428,6 +429,7 @@ def server_summary(plans, report, registry, sites=None, credits=None):
             "catalogDeadlines": catalog_deadline_target.summarize(report.get("catalogDeadlines", []), tasks, observed),
             "poolQueue": queue_target.summarize(
                 report.get("poolQueue", []), tasks, observed, report.get("publishedChecks", [])),
+            "poolLifetime": lifetime_target.summarize(report.get("poolLifetime", []), tasks, observed),
             "retryBudgets": retry_budget_target.summarize(report.get("retryBudgets", []), tasks, observed),
             "sessionBudgets": session_budget_target.summarize(report.get("sessionBudgets", []), tasks, observed),
             "inheritedBudgets": budget_target.summarize(

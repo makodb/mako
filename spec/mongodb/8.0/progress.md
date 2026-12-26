@@ -14774,6 +14774,17 @@ With an explicit zero the waiter expired at 180 ms, matching the
 separate unset control. The report replayed, both manifests agreed
 and 3,985 offline checks passed. No Mako run.
 
+**Check pending connection limits and the order of pool shutdown**
+(`6a24f2c0630cd93c`, 23,420 histories, 5,641 rules, 2,777 documents).
+PyMongo matched eight of ten pool schedules. Five simultaneous
+readers reached the configured establishment limit in each trial.
+The idle and held connections closed in the expected order relative
+to pool closure. In both traced cases Python entered socket.close
+before delivering its connection-closed event. The public pseudocode
+puts those actions in the opposite order. The internal flag is not
+observable. The report replayed, two manifests agreed and 3,989
+offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

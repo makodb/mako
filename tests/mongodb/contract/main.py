@@ -128,6 +128,7 @@ def command_line():
                                           "catalog-deadlines", "read-deadlines", "deadline-options",
                                           "session-deadlines",
                                           "pool-queue",
+                                          "pool-lifetime",
                                           "retry-deadlines",
                                           "generic-commands",
                                           "dbrefs",

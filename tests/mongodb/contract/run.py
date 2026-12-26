@@ -888,6 +888,8 @@ def execute(target, plans, deployment, report, adapter):
                     report["selectionSamples"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.pool_queue.SUITE:
                     report["poolQueue"].append({"history": plan.name, "sample": actual})
+                if plan.suite == contract.pool_lifetime.SUITE:
+                    report["poolLifetime"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.retry_budget.SUITE:
                     report["retryBudgets"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.budget_sessions.SUITE:
@@ -1806,6 +1808,7 @@ def empty_counts():
             "streamDeadlines": [], "tailDeadlines": [], "vaultDeadlines": [], "selectionSamples": [],
             "catalogDeadlines": [], "readDeadlines": [], "inheritedBudgets": [], "sessionBudgets": [],
             "poolQueue": [],
+            "poolLifetime": [],
             "retryBudgets": [], "stalenessSamples": []}
 
 
@@ -1929,6 +1932,7 @@ def evaluate_groups(target, binary, groups, adapter):
                       "transactionDeadlines", "gridfsDeadlines", "streamDeadlines", "tailDeadlines", "vaultDeadlines",
                       "catalogDeadlines", "readDeadlines", "inheritedBudgets", "sessionBudgets",
                       "poolQueue",
+                      "poolLifetime",
                       "retryBudgets", "selectionSamples", "stalenessSamples"):
             summary[field] += result[field]
         witnesses.update(result["passingWitnesses"])
