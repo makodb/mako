@@ -5,7 +5,7 @@ import unittest
 
 import contract
 import run
-from mongo80 import sample_plans as examples, stable_client
+from mongo80 import sample_plans as examples, sampling_cases, stable_client
 from mongo80.aggregation import pipeline
 from mongo80.terms import Sample, SampleExecution, Unsupported, Violation, check
 
@@ -42,8 +42,9 @@ class SamplePlans(unittest.TestCase):
 
     def test_both_thresholds_and_the_first_stage_condition(self):
         tests = list(zip(examples.histories(), stable_client.ordinary(examples.clients()), strict=True))
-        self.assertEqual(len(tests), 6)
-        for (wire, client), random in zip(tests, [False, True, True, False, False, False], strict=True):
+        self.assertEqual(len(tests), 11)
+        eligibility = [False, True, True, True, False, False, False, False, False, False, False]
+        for (wire, client), random in zip(tests, eligibility, strict=True):
             self.assertEqual(wire.profile, "replica")
             self.assertEqual([s.command for s in wire.steps],
                              ["insert", "explain", "startSession", "aggregate", "abortTransaction",
@@ -64,6 +65,37 @@ class SamplePlans(unittest.TestCase):
             self.assertIsInstance(rows, Sample)
             self.assertEqual(rows, client.steps[2].expect.fields["rows"])
             self.assertEqual(len(wire.steps[5].expect.fields["cursor"].fields["firstBatch"]), len(rows.population))
+
+    def test_equal_cutoff_review_keeps_both_other_conditions_and_the_c_event(self):
+        seen = []
+        for wire, c in zip(examples.histories(), stable_client.ordinary(examples.clients()), strict=True):
+            w, d = wire.steps[1], c.steps[1]
+            if not w.review:
+                self.assertIsNone(getattr(d, "review", None))
+                continue
+            seen.append(wire.name)
+            self.assertFalse(w.expect.fields["stages"].random_cursor)
+            self.assertTrue(w.review.expect.fields["stages"].random_cursor)
+            self.assertEqual(w.review.rule, "sample.cutoff_equal")
+            self.assertEqual(d.review.rule, "client.sample_cutoff_equal")
+            self.assertEqual(d.review.expect.fields["events"], d.expect.fields["events"])
+            self.assertFalse(d.expect.fields["reply"].fields["stages"].random_cursor)
+            self.assertTrue(d.review.expect.fields["reply"].fields["stages"].random_cursor)
+        self.assertEqual(seen, ["transactions-plan_sample_1000_50", "transactions-plan_sample_120_6"])
+
+    def test_fractional_size_preserved_and_readback_independent(self):
+        h = next(stable_client.ordinary([sampling_cases.fraction_client()]))
+        before = [step.request["pipeline"][0]["$sample"]["size"] for step in h.steps[1:-2]]
+        self.assertEqual([(type(n), n) for n in before], [(type(n), n) for n in sampling_cases.SIZES])
+        invalid = h.steps[-2]
+        self.assertEqual(invalid.request["command"]["pipeline"], [sampling_cases.draw(1.5)])
+        self.assertFalse(invalid.expect.fields["success"])
+        self.assertIn("cursor", invalid.expect.fields["reply"].absent)
+        self.assertEqual(h.steps[-1].expect.fields["rows"], sampling_cases.population())
+        self.assertEqual([n for n in range(1, len(h.steps)) if run.independent_tail(h, n)], [len(h.steps) - 1])
+        changed = replace(invalid, request={})
+        self.assertFalse(run.independent_tail(replace(h, steps=(*h.steps[:-2], changed, h.steps[-1])),
+                                              len(h.steps) - 1))
 
     def test_filter_must_hold_for_every_candidate(self):
         _, rows, stages = examples.inputs(100, 4, False)

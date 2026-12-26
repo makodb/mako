@@ -794,6 +794,34 @@
         "client.key_context"
       ]
     },
+    "sample.cutoff_equal": {
+      "kind": "interpretation",
+      "reason": "The manual requires a scan when any of the listed conditions fails. A separate note describes sorting above five percent. Check the converse of that note at equality as a hypothesis only. Neither release example settles equality. Preserve the strict prediction.",
+      "related": [
+        "sample.scan_plan"
+      ]
+    },
+    "client.sample_cutoff_equal": {
+      "kind": "interpretation",
+      "reason": "The manual requires a scan when any of the listed conditions fails. A separate note describes sorting above five percent. Check the converse of that note at equality as a hypothesis only. Neither release example settles equality. Preserve the strict prediction.",
+      "related": [
+        "client.sample_plan"
+      ]
+    },
+    "sample.local_equal": {
+      "kind": "interpretation",
+      "reason": "The manual requires a scan when any of the listed conditions fails. A separate note describes sorting above five percent. Check the converse of that note at equality as a hypothesis only. Neither release example settles equality. Preserve the strict prediction.",
+      "related": [
+        "sample.local_plan"
+      ]
+    },
+    "client.sample_local_equal": {
+      "kind": "interpretation",
+      "reason": "The manual requires a scan when any of the listed conditions fails. A separate note describes sorting above five percent. Check the converse of that note at equality as a hypothesis only. Neither release example settles equality. Preserve the strict prediction.",
+      "related": [
+        "client.sample_local_plan"
+      ]
+    },
     "sample.view_inline": {
       "kind": "interpretation",
       "reason": "The sampling page says every view scans. The view page permits optimizing the combined pipeline. The release tests show that an empty definition and an empty filter both preserve all rows. Compare the two plans only for those definitions. Keep the selective filter as a separate scan control.",

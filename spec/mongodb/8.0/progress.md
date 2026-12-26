@@ -15120,6 +15120,15 @@ The [review](completion.md#community-draft-review) preserves all
 differences still visible. The two manifests agreed and 4,153
 offline checks passed. No Mako run.
 
+**Test both sides of the sampling cutoff and the fractional argument**
+(`e9760ba84c8adc9d`, 23,746 histories, 5,910 rules, 2,811 documents).
+The three [sampling selections](mongo80/sample_plans.py) matched
+595 of 603 steps. The six explanations at exactly five percent
+selected a random cursor. These satisfy the separate inclusive
+hypothesis and fail the strict reading. Both fractional commands
+succeeded despite the integer rule. All three reports replayed,
+the two manifests agreed and 4,159 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

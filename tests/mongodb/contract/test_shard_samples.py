@@ -74,7 +74,13 @@ class RoutedDraws(unittest.TestCase):
                 self.assertTrue(run.independent_tail(h, i))
                 self.assertFalse(run.independent_tail(h, i-1))
                 self.assertFalse(run.independent_tail(replace(h, steps=h.steps[:-1]), i))
-            self.assertEqual(sizes, [1, 9, 10, 15, 21])
+                other = getattr(step, "review", None)
+                self.assertEqual(other is not None, sizes[-1] == 10)
+                if other:
+                    value = other.expect.fields.get("reply", other.expect)
+                    for source in value.fields["shards"].values():
+                        self.assertTrue(source.fields["stages"].random_cursor)
+            self.assertEqual(sizes, [1, 9, 10, 11, 15, 21])
 
     def test_only_winning_local_stages_count(self):
         plans = list(sm.local_plans("db", "items"))

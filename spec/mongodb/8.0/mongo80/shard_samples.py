@@ -6,8 +6,9 @@ from . import owners, partitions, replica, routing, shard_quantiles as layout
 from .client import Call, Client, simple_commands
 from .model import Model
 from .operator_trials import failure, server_failure, simple_command
+from .sample_plans import with_plan_review
 from .sampling_cases import draw
-from .terms import Contains, History, LocalSample, Long, Sample, Step, ok, require
+from .terms import Contains, History, LocalSample, Long, Sample, SourceReview, Step, ok, require
 
 
 SUITE = "shard-samples"
@@ -28,15 +29,19 @@ def draws():
 def local_plans(db, collection):
     ns = db + "." + collection
     rows = layout.sample("overlap")
-    for size in (1, 9, 10, 15, 21):
+
+    def expected(size, optimized):
+        local = LocalSample(ns, optimized, size)
+        return ok(shards={owner: Contains({"stages": local}) for owner in (routing.SHARD, owners.SHARD)})
+
+    for size in (1, 9, 10, 11, 15, 21):
         command = {"aggregate": collection, "pipeline": [draw(size)], "cursor": {}}
         cursor = Contains({"ns": ns, "id": Long(0), "firstBatch": Sample(rows, size)})
         yield Step((*routing.WIRE, RULE), {**command, "$db": db}, ok(cursor=cursor))
         # Each shard draws the requested number locally before the merge.
-        local = LocalSample(ns, 20 * size < 200, size)
-        shards = {owner: Contains({"stages": local}) for owner in (routing.SHARD, owners.SHARD)}
+        other = SourceReview("sample.local_equal", expected(size, True)) if 20 * size == 200 else None
         request = {"explain": command, "verbosity": "queryPlanner", "$db": db}
-        yield Step((*routing.WIRE, "sample.local_plan"), request, ok(shards=shards))
+        yield Step((*routing.WIRE, "sample.local_plan"), request, expected(size, 20 * size < 200), review=other)
 
 
 def member_samples(m, chunks):
@@ -89,7 +94,9 @@ def client():
     c.find({}, sort={"_id": 1}, batchSize=401)
     first, *remaining = owners.in_database(c.calls, db, CLIENT)
     calls.append(first)
-    checks = local_plans(db, c.collection)
-    calls.extend(simple_commands("local_plans", "client.sample_local_plan", checks).steps)
+    checks = list(local_plans(db, c.collection))
+    plain = (replace(step, review=None) for step in checks)
+    commands = simple_commands("local_plans", "client.sample_local_plan", plain)
+    calls.extend(with_plan_review(call, step) for call, step in zip(commands.steps, checks, strict=True))
     calls.extend(remaining)
     return replace(c.finish(), profile=replica.SHARDS, steps=tuple(calls))

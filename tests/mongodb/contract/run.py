@@ -544,6 +544,10 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
     if plan.name == "driver-monitor_admin_strict":
         from mongo80 import monitored_admin
         return same_pattern(plan, monitored_admin.strict())
+    if plan.name == "driver-random_size_fraction":
+        from mongo80 import sampling_cases
+        expected = next(stable_client.ordinary([sampling_cases.fraction_client()]))
+        return "client.sample_fraction" in step.rules and same_pattern(plan, expected)
     if plan.name.removeprefix("driver-") == "shard_sample_merge":
         from mongo80 import shard_samples
         expected = (next(stable_client.ordinary([shard_samples.client()])) if type(plan) is ClientHistory

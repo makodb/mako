@@ -1,9 +1,9 @@
 """Cardinality and membership obligations without a random seed or a reference trace."""
 
 from .aggregate_cases import published, run
-from .client import Client
+from .client import Call, Client
 from .model import Model
-from .terms import Long, fail
+from .terms import Long, Step, fail
 
 
 def population():
@@ -65,6 +65,25 @@ def interleaved():
     return m.finish()
 
 
+SIZES = (1, 1.0, Long(1), 2, 2.0)
+
+
+def fraction_client():
+    from .operator_trials import failure, server_failure, simple_command
+
+    c = Client("random_size_fraction")
+    c.insert(population(), many=True)
+    for n in SIZES:
+        c.aggregate([draw(n)])
+    body = {"aggregate": c.collection, "pipeline": [draw(1.5)], "cursor": {}, "$db": "contract"}
+    step = Step(("sample.fraction",), body, failure(None))
+    request, started = simple_command(step, "standalone")
+    c.calls.append(Call(("client.monitor", "client.sample_fraction"), "aggregate", request,
+                        server_failure(step.expect, started)))
+    c.find({}, sort={"_id": 1})
+    return c.finish()
+
+
 def histories():
     from . import sample_series
 
@@ -82,6 +101,7 @@ def histories():
     yield run("random_oversize", population(), [[draw(10)], [even(), draw(Long(6))], [draw(9.0)]])
     yield run("random_repeated", population(), [[draw(9), draw(1)], [draw(5), draw(2), draw(6)],
                                                  [even(), draw(3), draw(4)]])
+    yield run("random_size_integral", population(), [[draw(n)] for n in SIZES])
     yield run("random_size_fraction", population(), [[draw(1.5)]])
     yield run("random_rate_invalid", population(), [[rate(-0.1)], [rate(1.5)]])
 
@@ -90,6 +110,7 @@ def clients():
     from . import sample_series
 
     yield sample_series.client()
+    yield fraction_client()
     for name, rows, stages, size in batches():
         cursor = Client(name)
         cursor.insert(rows, many=True)

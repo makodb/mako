@@ -127,7 +127,7 @@ TOPICS = (
     ("Local sampling plans", "sample.local_plan client.sample_local_plan"),
     ("Sampling plan", "sample.random_plan sample.scan_plan client.sample_plan"),
     ("Sampling from a view", "sample.view_scan client.sample_view_scan"),
-    ("Fractional sample size", "sample.fraction"),
+    ("Fractional sample size", "sample.fraction client.sample_fraction"),
     ("Arithmetic query plan", "arithmetic.plan arithmetic.mode arithmetic.scan arithmetic.group"),
     ("Query statistics privileges", "client.stats_stage client.stats_admitted client.stats_forbidden"),
     ("Rounding at the limits of int32", "places.negative places.signed_edge client.arithmetic_round"),

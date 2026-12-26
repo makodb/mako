@@ -10301,6 +10301,13 @@ Retain rejection of 1.5 because the public type is integer. The release
 cases do not specify an alternative conversion. Distinguish malformed
 requests with error codes 28745 through 28749.
 
+Apply the same membership check to sizes 1, 1.0, int64 1, 2 and 2.0.
+The [C case](mongo80/sampling_cases.py) uses a collection cursor for
+each of these controls and then a monitored database command for 1.5.
+Check the emitted value, command rejection, positive server error
+code, matching C error, absence of a cursor and the sorted population
+after the call. No conversion of the fractional input is specified.
+
 The [batch histories](mongo80/sampling_cases.py) use a quiescent
 collection. Check draws with 100 and 101 inputs and sample sizes
 below, at and above five percent of 120. Include a ten-row draw
@@ -10328,8 +10335,18 @@ namespace, winning plan and [document sources](https://github.com/mongodb/mongo/
 in the actual pipeline. Ignore stage names in command echoes, rejected
 plans and user data. The [positive](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/noPassthrough/sample_pushdown_transaction.js#L19-L47)
 and [negative](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/noPassthrough/sample_pushdown_with_set_cluster_param.js#L10-L40)
-release examples use 30 and 60 of 1,000 documents respectively. Also
-check 50, reverse the two stages, and compare 100 with 101 inputs.
+release examples use 30 and 60 of 1,000 documents respectively.
+Check 49, 50 and 51, then reverse the stages for 30 and 50.
+Compare 100 with 101 inputs. Use draws of 5 from 100 and 6 from
+120 to separate equality from the minimum population.
+
+The [threshold note](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/sample/#pseudo-random-cursor-behavior)
+describes sorting above five percent. The list of conditions and
+the following random sort section also require a scan at equality.
+Test whether the note alone could be read as using a random cursor
+through equality. This is an independent hypothesis. Apply it only
+to a first-stage draw with more than 100 inputs at exactly five
+percent. It gives no credit to a failed scan prediction.
 The final filter must accept every possible member of the draw.
 
 Use an independent explanation before the transactional aggregate on
@@ -10371,9 +10388,11 @@ documents are unchanged. The C path independently checks the routed
 commands, cursors and sorted readback. These checks leave migration
 and orphan filtering during the draw open.
 
-In the same selection run five additional draws of 1, 9, 10, 15
+In the same selection run six additional draws of 1, 9, 10, 11, 15
 and 21 and explain each immediately. Apply the strict threshold
-to each local population of 200 before the merge. The 15-row case
+to each local population of 200 before the merge. For ten, check the
+inclusive hypothesis separately on both local plans. A mixed outcome
+cannot satisfy either prediction. The 15-row case
 distinguishes that reading from a threshold on 400. Check the
 two [winning plans](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/noPassthrough/optimize_sharded_sample_with_orphaned_docs.js#L41-L66)
 by shard name. Require both `QUEUED_DATA` and `MULTI_ITERATOR`
