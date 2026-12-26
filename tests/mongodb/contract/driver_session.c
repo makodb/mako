@@ -3,6 +3,96 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* A single URI is edited between two client constructions. Transfer
+ * only the BSON session option, never a session handle or connection. */
+typedef struct {
+    int32_t calls;
+    int32_t with_session;
+} identity_log;
+
+static void identity_started(const mongoc_apm_command_started_t *event) {
+    if (strcmp(mongoc_apm_command_started_get_command_name(event), "connectionStatus")) return;
+    identity_log *log = mongoc_apm_command_started_get_context(event);
+    ++log->calls;
+    if (bson_has_field(mongoc_apm_command_started_get_command(event), "lsid")) ++log->with_session;
+}
+
+static mongoc_client_t *identity_client(const mongoc_uri_t *uri, identity_log *log) {
+    bson_error_t error = {0};
+    mongoc_client_t *client = mongoc_client_new_from_uri_with_error(uri, &error);
+    if (!client) exit(2);
+    mongoc_apm_callbacks_t *events = mongoc_apm_callbacks_new();
+    mongoc_apm_set_command_started_cb(events, identity_started);
+    if (!mongoc_client_set_apm_callbacks(client, events, log)) exit(2);
+    mongoc_apm_callbacks_destroy(events);
+    return client;
+}
+
+static void identity_status(mongoc_client_t *client, const bson_t *command, const bson_t *opts,
+                            bson_t *rows, uint32_t index) {
+    bson_t reply, auth, users;
+    bson_error_t error = {0};
+    if (!mongoc_client_command_with_opts(client, "admin", command, NULL, opts, &reply, &error)) exit(2);
+    subdoc(&reply, "authInfo", &auth);
+    subdoc(&auth, "authenticatedUsers", &users);
+    char buffer[16];
+    const char *key;
+    bson_uint32_to_string(index, &key, buffer, sizeof buffer);
+    BSON_APPEND_ARRAY(rows, key, &users);
+    bson_destroy(&users);
+    bson_destroy(&auth);
+    bson_destroy(&reply);
+}
+
+void observe_identities(const char *base, const bson_t *req, bson_t *out) {
+    bson_error_t error = {0};
+    identity_log log = {0};
+    mongoc_uri_t *uri = account_uri(base, req);
+    if (!uri) exit(2);
+    bson_t command = BSON_INITIALIZER, users = BSON_INITIALIZER, owners = BSON_INITIALIZER;
+    bson_t first = BSON_INITIALIZER, second = BSON_INITIALIZER;
+    BSON_APPEND_INT32(&command, "connectionStatus", 1);
+    mongoc_client_t *a = identity_client(uri, &log);
+    uint32_t index = 0;
+    bson_iter_t it;
+    if (!bson_iter_init_find(&it, req, "connected") || !BSON_ITER_HOLDS_BOOL(&it)) exit(2);
+    if (bson_iter_bool(&it)) identity_status(a, &command, NULL, &users, index++);
+    if (!mongoc_uri_set_username(uri, text(req, "secondUser")) ||
+        !mongoc_uri_set_password(uri, text(req, "secondPassword"))) exit(2);
+    mongoc_client_t *b = identity_client(uri, &log);
+    mongoc_uri_destroy(uri);
+    BSON_APPEND_UTF8(&owners, "0", mongoc_uri_get_username(mongoc_client_get_uri(a)));
+    BSON_APPEND_UTF8(&owners, "1", mongoc_uri_get_username(mongoc_client_get_uri(b)));
+    mongoc_client_session_t *sa = mongoc_client_start_session(a, NULL, &error);
+    if (!sa || !mongoc_client_session_append(sa, &first, &error)) exit(2);
+    identity_status(a, &command, &first, &users, index++);
+    identity_status(b, &command, NULL, &users, index++);
+    const int32_t before = log.calls;
+    bson_t reply;
+    bool accepted = mongoc_client_command_with_opts(b, "admin", &command, NULL, &first, &reply, &error);
+    BSON_APPEND_BOOL(out, "invalidSession", !accepted && error.domain == MONGOC_ERROR_COMMAND &&
+                                                   error.code == MONGOC_ERROR_COMMAND_INVALID_ARG);
+    BSON_APPEND_INT32(out, "foreignCalls", log.calls - before);
+    bson_destroy(&reply);
+    identity_status(a, &command, NULL, &users, index++);
+    mongoc_client_session_t *sb = mongoc_client_start_session(b, NULL, &error);
+    if (!sb || !mongoc_client_session_append(sb, &second, &error)) exit(2);
+    identity_status(b, &command, &second, &users, index);
+    BSON_APPEND_ARRAY(out, "users", &users);
+    BSON_APPEND_ARRAY(out, "uriOwners", &owners);
+    BSON_APPEND_INT32(out, "calls", log.calls);
+    BSON_APPEND_INT32(out, "sessionCalls", log.with_session);
+    mongoc_client_session_destroy(sb);
+    mongoc_client_session_destroy(sa);
+    mongoc_client_destroy(b);
+    mongoc_client_destroy(a);
+    bson_destroy(&command);
+    bson_destroy(&owners);
+    bson_destroy(&users);
+    bson_destroy(&first);
+    bson_destroy(&second);
+}
+
 /* One public operation per worker. The pool lends a client to exactly
  * one thread at a time. No client handle crosses a return to the pool. */
 bool checkout_operation(mongoc_client_t *client, const char *name, unsigned index) {

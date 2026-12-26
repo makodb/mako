@@ -18975,6 +18975,21 @@ application ping. With no wait option or a zero minimum, skip the
 wait and observe a normal checkout for the ping. A mixed topology
 with a non-data-bearing member has a synthetic runner test only.
 
+### Copied credentials and session ownership
+
+The [session cases](mongo80/session_identities.py) distinguish a
+mutable URI from each client's copy. Change both credentials on
+the original URI before or after first use. Each C client must
+negotiate a mechanism for its own user. Check the server's
+authenticated identity on implicit and explicit session operations
+and the mechanism counters across both logins. Passing one client's
+session option to the other must fail before dispatch.
+
+The C URI holds a single credential. For bindings that allow
+simultaneous users, the model also specifies when to omit an
+implicit session, reject an explicit one and negotiate additional
+mechanisms. Only the single-credential cases have live evidence.
+
 ## Domain and obligations still open
 
 The wire ceiling is fixed to 25. Default size advertisements have

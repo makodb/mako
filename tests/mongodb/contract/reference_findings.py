@@ -395,6 +395,9 @@ TOPICS = (
      "client.pool_preparation_single client.pool_preparation_routers "
      "client.pool_preparation_timeout client.pool_preparation_omitted "
      "client.pool_preparation_zero"),
+    ("Client and session ownership",
+     "client.session_identity_lazy client.session_identity_connected "
+     "client.session_identity_both"),
     ("Trace exception types", "client.trace_network client.trace_server"),
     ("Trace error placement and redaction", "client.span_retry_clean client.span_retry_first "
      "client.span_server_code client.span_server_app client.span_server_record client.span_network_command "

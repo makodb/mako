@@ -37,6 +37,7 @@ bool selection_query(const char *api, const bson_t *req, bson_t *out);
 bool discovery_query(const char *api, const bson_t *req, bson_t *out);
 bool discovery_handles_closed(void);
 pool_observer_t *pool_begin(bool x509);
+void observe_identities(const char *base, const bson_t *req, bson_t *out);
 mongoc_uri_t *account_uri(const char *base, const bson_t *req);
 void private_certificate(mongoc_client_t *client, mongoc_client_pool_t *pool);
 bool pool_control(pool_observer_t *state, const char *uri, mongoc_client_t **client,

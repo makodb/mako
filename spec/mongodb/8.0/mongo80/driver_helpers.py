@@ -347,6 +347,7 @@ def histories():
     from . import service_certificates
     from . import reply_sections
     from . import pool_preparation
+    from . import session_identities
     from . import read_deadlines, retry_budget, socks_prose
     from . import trace_cursors, trace_errors, trace_fields, trace_prose, trace_tree
     from . import background_auth, catalog_enumeration, lag_prose, ocsp_prose, scram_prose, secondary_seeds, uuid_binary
@@ -382,6 +383,7 @@ def histories():
             *service_certificates.histories(),
             *reply_sections.histories(),
             *pool_preparation.histories(),
+            *session_identities.histories(),
             *retry_budget.histories(),
             *generic_commands.histories(), *dbrefs.histories(), *lag_prose.histories(), *uuid_binary.histories(),
             *catalog_enumeration.registered(), *ocsp_prose.histories(), *scram_prose.histories(),

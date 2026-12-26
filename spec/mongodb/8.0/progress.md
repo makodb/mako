@@ -14944,6 +14944,15 @@ connections per pool, timed out on blocked creation and skipped
 the wait when omitted or unnecessary. Both reports replayed,
 two manifests agreed and 4,070 offline checks passed. No Mako run.
 
+**Verify credential snapshots and session ownership across clients**
+(`5446910968cf5e27`, 23,592 histories, 5,824 rules, 2,810 documents).
+All three identity cases, 28 negotiation cases and four monitor
+authentication cases passed. Changing the original URI left the
+first client's identity intact. A foreign session option
+was rejected before sending a command. Multiple credentials
+on one client have policy tests only. All three reports replayed,
+two manifests agreed and 4,074 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

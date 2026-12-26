@@ -166,6 +166,7 @@ class SuiteTests(unittest.TestCase):
                             "service-certificates": helpers,
                             "reply-sections": helpers,
                             "pool-preparation": helpers,
+                            "session-identities": helpers,
                             "retry-deadlines": helpers,
                             "generic-commands": helpers,
                             "dbrefs": helpers,

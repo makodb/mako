@@ -891,6 +891,9 @@ def execute(target, plans, deployment, report, adapter):
                 elif plan.suite == contract.service_certificates.SUITE:
                     import service_cert_target
                     actual = service_cert_target.observe(deployment, plan, tools.driver)
+                elif plan.suite == contract.session_identities.SUITE:
+                    import identity_target
+                    actual = identity_target.observe(deployment, plan, tools.driver)
                 elif plan.suite == contract.background_auth.SUITE:
                     import background_auth_target
                     actual = background_auth_target.observe(deployment, plan, tools.driver)
@@ -944,6 +947,8 @@ def execute(target, plans, deployment, report, adapter):
                     report["replySections"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.pool_preparation.SUITE:
                     report["poolPreparation"].append({"history": plan.name, "sample": actual})
+                if plan.suite == contract.session_identities.SUITE:
+                    report["sessionIdentities"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.retry_budget.SUITE:
                     report["retryBudgets"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.budget_sessions.SUITE:
@@ -1630,6 +1635,7 @@ def deployment_groups(plans):
         if profile == replica.AUTH_SINGLE:
             allowed = {p.name: p for p in (*contract.monitoring_programs(), *contract.scram_prose.histories(),
                                            *contract.foreground_checks.histories(),
+                                           *contract.session_identities.histories(),
                                            *contract.background_auth.histories())}
             if any(p.name not in allowed or not same_pattern(p, allowed[p.name]) for p in group):
                 raise ValueError("invalid authenticated monitoring schedule or authentication fixture")
@@ -1922,6 +1928,7 @@ def empty_counts():
             "serviceCertificates": [],
             "replySections": [],
             "poolPreparation": [],
+            "sessionIdentities": [],
             "retryBudgets": [], "stalenessSamples": []}
 
 
@@ -2064,6 +2071,7 @@ def evaluate_groups(target, binary, groups, adapter):
                       "serviceCertificates",
                       "replySections",
                       "poolPreparation",
+                      "sessionIdentities",
                       "retryBudgets", "selectionSamples", "stalenessSamples"):
             summary[field] += result[field]
         witnesses.update(result["passingWitnesses"])

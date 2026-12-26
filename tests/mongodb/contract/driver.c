@@ -1544,6 +1544,10 @@ int main(int argc, char **argv) {
             }
             if (!monitor_client(actor->client, &monitor, true)) return 2;
             BSON_APPEND_BOOL(&result, "success", true);
+        } else if (bson_has_field(req, "identitySnapshots")) {
+            if (pooled || actor != actors || actor->session ||
+                strcmp(text(req, "api"), "mongoc_client_new_from_uri_with_error")) return 2;
+            observe_identities(argv[1], req, &result);
         } else if (!strcmp(text(req, "api"), "mongoc_client_new_from_uri_with_error")) {
             if (actor->session || actor->alternate || actor->stream || actor->cursors.original || actor->cursors.copy ||
                 actor->grid.bucket || actor->grid.legacy || bulk_handles_open(&actor->bulk) || actor->collection_bulk ||

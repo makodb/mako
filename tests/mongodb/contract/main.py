@@ -147,6 +147,7 @@ def command_line():
                                           "service-certificates",
                                           "reply-sections",
                                           "pool-preparation",
+                                          "session-identities",
                                           "retry-deadlines",
                                           "generic-commands",
                                           "dbrefs",
