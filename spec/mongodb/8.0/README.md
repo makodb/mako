@@ -9,6 +9,16 @@ for measured coverage, then check the [milestones](completion.md#milestones)
 and the [remaining limits](interface.md#domain-and-obligations-still-open).
 Focused results on later revisions appear in the [progress log](progress.md).
 
+The [source review checkpoint](validation/reviewed-checkpoint.md)
+at `fa08d58a93` covers 5,905 rules. Of these 5,309 passed
+everywhere scheduled, 288 at some sites and 308 at none.
+The [breakdown](validation/reviewed-split.md) explains how competing
+predictions affect the count. The [exception review](validation/reviewed-exceptions.md)
+links each first difference without a matching alternative to its
+source. Read the [audit](validation/README.md#source-review-audit)
+for deployment limits and [timings](timing.md#december-26-parallel-audit)
+for the cost of focused and complete runs.
+
 The [monitor checkpoint](validation/monitors-checkpoint.md) at
 `b1e42006ed` counts 5,771 rules. Of these 5,188 passed everywhere
 scheduled, 289 passed at some sites and 294 at none. The

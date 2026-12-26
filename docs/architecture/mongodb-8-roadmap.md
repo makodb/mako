@@ -366,6 +366,13 @@ of 160,702 primary steps. The C driver matched 4,298 of 4,507
 private programs. All 74 selections finished. One replica failed
 to stop cleanly after completing its API steps.
 
+The [source review audit](../../spec/mongodb/8.0/validation/README.md#source-review-audit)
+at `fa08d58a93` covers 23,734 histories and 5,905 rules.
+5,309 rules passed everywhere scheduled. 288 passed at some
+sites and 308 at none. The [exception review](../../spec/mongodb/8.0/validation/reviewed-exceptions.md)
+links 144 first differences without a matching alternative to
+specific rules and checks. Keep Mako validation on hold.
+
 The [monitor audit](../../spec/mongodb/8.0/validation/README.md#monitors-and-credential-lifetimes)
 at `b1e42006ed` covers 23,542 histories and 5,771 rules. MongoDB
 matched 164,562 of 165,635 steps and the private driver matched

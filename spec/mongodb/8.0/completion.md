@@ -294,6 +294,13 @@ sites and 294 at none. The [rule index](validation/monitors-rules.md)
 traces the remaining gaps. The [first run](validation/monitors-initial.md)
 preserves the startup failures separately.
 
+The [source review audit](validation/README.md#source-review-audit)
+at `fa08d58a93` reconciles all 166,377 steps of the 29 MongoDB
+selections and 4,950 private C programs. The [breakdown](validation/reviewed-split.md)
+distinguishes alternative predictions from the other rules. No
+partial result, gated prerequisite or matching alternative can
+close an unresolved rule.
+
 ## Evidence and decisions
 
 Use the pinned 8.0 manual, driver specifications and public C driver

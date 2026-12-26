@@ -2,15 +2,14 @@
 
 ## Latest full audit
 
-See [Monitors and credential lifetimes](#monitors-and-credential-lifetimes)
-at `b1e42006ed` for the latest complete set of selections.
-The [checkpoint](monitors-checkpoint.md) summarizes 5,771 rules.
-The [rule index](monitors-rules.md) links 583 with incomplete evidence.
-The [exception review](monitors-exceptions.md) locates 143 first
-differences with no matching second prediction in 48 topics.
-The [first run](monitors-initial.md) preserves 60 blocked steps.
-The [driver review](monitors-driver.md) distinguishes source
-coverage from evidence for the linked rules.
+The [source review audit](#source-review-audit) covers 5,905
+rules at `fa08d58a93`. Start with the [checkpoint](reviewed-checkpoint.md)
+and [breakdown by prediction](reviewed-split.md). See the
+[rule index](reviewed-rules.md) for 596 rules lacking full evidence
+and the [exception review](reviewed-exceptions.md) for the first
+differences without a matching alternative. The previous
+[monitor audit](#monitors-and-credential-lifetimes) includes the
+original run and the complete repeat of one selection.
 The [progress log](../progress.md) also records focused runs.
 Each audit applies only to its stated source, contract and harness.
 
@@ -1172,6 +1171,99 @@ file=spec/mongodb/8.0/validation/arguments-options.json
 python3 tests/mongodb/contract/reference_findings.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/option_report.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/assertion_evidence.py --revision 7e5c03f0e6 "$file"
+```
+
+## Source review audit
+
+The [frozen report](reviewed-options.json) at
+`fa08d58a93218d309d58ebb32e6ad60bb7db3d1c` covers 23,734 histories
+on MongoDB Community 8.0.38 and libmongoc 2.6.1. Contract
+`467f78dd049e420d`, harness `cd578995deea985c`. Each of the three
+MongoDB invocations passed 4,153 offline tests. All 29 MongoDB
+and 51 private C selections have separate, verified reports.
+The [time breakdown](../timing.md#december-26-parallel-audit)
+records the concurrent invocations.
+
+| Measure | Matched | Scheduled | Difference |
+|---|---:|---:|---:|
+| Rules at every site | 5,309 | 5,905 | 596 |
+| MongoDB steps | 165,295 | 166,377 | 1,082 |
+| Independent predictions | 1,361 | 2,886 | 1,525 |
+| Private C programs | 4,704 | 4,950 | 246 |
+
+The [checkpoint](reviewed-checkpoint.md) assigns 288 rules
+partial evidence and 308 no passing site. The [split](reviewed-split.md)
+checks for another prediction on the same reply and against the
+same rule. For 294 of the 596 incomplete rules a counterpart matched
+at every missed site. These comprise 120 primary and 174 independent
+rules. For another 16 a counterpart matched at some misses. For 286
+it matched at none. No credit is transferred.
+
+Of the 308 rules without a passing site, 307 have a direct
+or related decision in the frozen ledger. The exception is
+`client.oidc_provider_both`, discussed below.
+
+Use the [rule index](reviewed-rules.md) to locate each missed rule
+and the [comparison index](reviewed-findings.md) for every topic.
+Of the 646 first differences in a scheduled history, 144
+had no matching alternative. The [exception review](reviewed-exceptions.md)
+gives a question and follow-up for each of 49 topics. These
+counts describe observations. They do not count distinct defects.
+The [comparison with the previous audit](reviewed-changes.md) uses
+the original history hashes to identify changes in inputs.
+
+### Source and deployment evidence
+
+The [driver report](reviewed-driver.md) covers all 1,038 source
+groups. The frozen review has 369 groups with executable cases,
+414 partial, 38 disputed and 217 on other versions, design or context.
+The [assertion evidence](reviewed-assertions.json) separates
+6,294 matching assertions from nine differences, 2,400 gated
+and two ignored sites. The
+[private program index](reviewed-private.md) compares C calls and
+separate release controls. For each of the 246 failed public
+programs its separate release control passed. The controls can
+change the inputs or peer script. Synthetic replies provide driver
+evidence only.
+
+See the [command evidence](reviewed-commands.md), [option pairs](reviewed-coverage.md),
+[strict fields](reviewed-fields.md) and [accepted requests](reviewed-accepted.md).
+The three auditing commands retain separate [prerequisites](../prerequisites.md).
+The [environment review](../environments.md) distinguishes the private
+fixtures from upstream requirements.
+
+### Focused checks on the same revision
+
+In a serial repeat the SOCKS5 selection matched all 186 steps.
+The driver helper selection above retains the failed forwarding
+check at `socks_9_options_clear`. In the repeat of the foreground
+selection four of five steps matched. The independent prediction for
+`foreground_command` matched. The OIDC provider selection matched
+eight of nine steps. With both private input files present, PyMongo
+used the AWS category where the specification chooses Azure.
+These three extra reports are outside the 80 selections above.
+
+### Reproduction
+
+Use the report readers in this checkout. For the private program
+index set `old` to a trusted checkout of `fa08d58a93`. The original
+model describes the private peer and programs.
+
+```sh
+base=spec/mongodb/8.0/validation/reviewed
+for tool in reference_findings option_report assertion_evidence strict_report stable_report command_report checkpoint_report rule_report driver_evidence exception_report evidence_split
+do
+  python3 -B tests/mongodb/contract/"$tool".py --revision fa08d58a93 "$base-options.json"
+done
+python3 -B tests/mongodb/contract/reference_changes.py b1e42006ed spec/mongodb/8.0/validation/monitors-options.json fa08d58a93 "$base-options.json"
+PYTHONPATH="$old/tests/mongodb/contract:$old/spec/mongodb/8.0" python3 -B -c '
+import sys
+sys.path.insert(0, "tests/mongodb/contract")
+import reference_findings
+sys.path.pop(0)
+import private_profiles
+private_profiles.main()
+' --revision fa08d58a93 "$base-options.json"
 ```
 
 ## Monitors and credential lifetimes

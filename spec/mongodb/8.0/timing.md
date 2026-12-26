@@ -460,6 +460,49 @@ suite. The [scheduler change](https://github.com/makodb/mako/commit/930f03b7b617
 in the later draft isolates operations that temporarily affect
 the whole test process.
 
+## December 26 parallel audit
+
+Four independent containers ran the [same revision](validation/reviewed-checkpoint.md)
+at `fa08d58a93`. They shared the verified artifacts. Each had its
+own processes, sockets, temporary directories and deployment state.
+All three MongoDB commands compiled the contract and ran the full
+4,153-test offline gate. Use the elapsed time of the longest run
+when comparing wall times. The invocations overlap.
+
+| Selection | Start UTC | Preparation in seconds | Offline tests in seconds | Elapsed |
+|---|---|---:|---:|---:|
+| MongoDB default | 14:27:37 | 78.259 | 54.956 | 44m 4.725s |
+| Seven MongoDB selections from failpoints through driver helpers | 14:30:05 | 80.344 | 52.947 | 27m 31.334s |
+| Other 21 MongoDB selections | 14:30:58 | 79.614 | 54.070 | 26m 46.380s |
+| All 51 private C selections | 14:27:43 | 67.220 | Separate | 2m 34.864s |
+
+The earlier [monitor invocation](#december-26-monitor-audit)
+took 106m 14s before its extra driver repeat. The new schedule took
+44m 4.725s before reconciliation, roughly 58.5% less time. This
+is a comparison of successive drafts, including updates to the
+tests, workload and scheduler. It cannot isolate the effect of any
+single change. The reconciliation took 150.690 seconds and verified
+the SHA-256 of all 80 selected reports. The extra focused repeat
+of three driver suites took 5m 16.530s in a separate container.
+None of its results replaces a selected report.
+
+### Cost of short runs
+
+At `64a90dbf7c` the three sampling selections took 185.619 seconds
+in one invocation. Preparation and test discovery used 79.873
+seconds, the offline tests used 55.958 and the three live checks
+used 9.630. The remaining 40.158 seconds include manifest
+verification, building adapters, replay and process overhead.
+The command does not separate those costs. In the driver-only run
+at `f818283798`, 30 private programs with 254 calls took 10.735
+seconds including 7.339 seconds of preparation. The live aggregate
+stream controls on the same revision took 3.130 seconds within a
+169.537-second invocation.
+
+For local changes run just the [related modules](README.md#quick-offline-iteration)
+first. Group focused live selections in one invocation. Reserve the full set
+of selections for a new frozen checkpoint or a shared change.
+
 ## Reading historical checks
 
 The comparison tools read the root specification and its Python
