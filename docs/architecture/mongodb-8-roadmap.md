@@ -1,18 +1,19 @@
 # MongoDB 8.0 compatibility roadmap
 
-**The next deliverable is V1 of the core document database specification.**
+**Core V1 of the document database specification is published.**
 An application should be able to connect with a real driver, create a
 collection and indexes, query and update documents, and commit or abort a
 transaction. The specification must predict what the application observes
 when these operations succeed, fail or have to be retried.
 
-[M1](../../spec/mongodb/8.0/v1/README.md) freezes 142 required behaviors.
-Use MongoDB Community 8.0.38 and libmongoc 2.6.1 for reference validation.
+The [register](../../spec/mongodb/8.0/v1/README.md) fixes 142 required behaviors.
+All six milestones passed the [release checks](../../spec/mongodb/8.0/validation/core-v1/README.md)
+with MongoDB Community 8.0.38 and libmongoc 2.6.1.
 Mako implementation and validation remain a separate, later phase. V1 is
 our release name. MongoDB Stable API v1 is a request setting with its own
 [rules](../../spec/mongodb/8.0/interface.md#stable-api-selection).
 
-## Proposed V1 scope
+## V1 scope
 
 Use a standalone server for ordinary document operations and a single-member
 replica set for transactions, retryable writes and other session-dependent
@@ -20,11 +21,12 @@ behavior. Check each deployment's advertised capabilities and the documented
 response when a feature is unavailable. Include authenticated access with
 preconfigured users, TLS and permission failures.
 
-These **32 command names** are the starting point for M1. Each row needs a
-list of supported options, operators, defaults, errors and effects. For
-`aggregate`, list each stage and expression that the profile promises.
+These **32 command names** identify the included workflows. The
+[exchange](../../spec/mongodb/8.0/v1/exchange.md), [semantics](../../spec/mongodb/8.0/v1/semantics.md)
+and [recovery](../../spec/mongodb/8.0/v1/recovery.md) sections define their
+options, operators, defaults, errors and observable effects.
 
-| Application task | Candidate commands | Behaviors to specify first |
+| Application task | Commands | Required behavior |
 |---|---|---|
 | Connect and identify the server | `hello`, `ping`, `buildInfo`, `connectionStatus` | BSON types and size limits, OP_MSG framing and sequences, driver handshake, SCRAM and identity |
 | Manage collections | `listDatabases`, `listCollections`, `create`, `collMod`, `renameCollection`, `drop`, `dropDatabase` | Namespace visibility, validation rules, conflicts and persistence |
@@ -49,9 +51,10 @@ its first operation. Keep fixture setup separate from public capabilities.
 | **M5. Resolve differences** | A decision for each V1 disagreement or missing observation | Every required outcome has an authoritative interpretation and a reproducible check. No unresolved source conflict or missing prerequisite remains in V1. |
 | **M6. Publish V1** | Frozen sources, rules, history manifest, selection list, reports and explicit exclusions | The [release checks](../../spec/mongodb/8.0/completion.md#v1-release-checks) pass on one revision. Publish the precise profiles and behaviors another implementation can test against. |
 
-After M1, work on independent parts of M2 and M3 together. Start M4 with
-the read and write operations already covered. Record discrepancies as
-they appear so M5 is a final review of the remaining cases.
+M2 passed 51 behaviors, M3 passed 54 and M4 passed 37. M5 resolved
+seven source questions. M6 reproduced the inputs and verified 6,637
+required positions. [Independent predictions](../../spec/mongodb/8.0/validation/core-v1/README.md#revisions-and-decisions)
+retain their own verdicts.
 
 ## What can wait
 
@@ -489,7 +492,7 @@ checks select 633 and isolated checks select the other 134. Two
 deprecated hints remain in the headers without symbols. Track
 argument forms and results separately from those counts.
 
-On contract `68262001dde20a9e`, all 910 ordinary 8.0 candidates and 148 conditional
+On contract `524e8b388cc3510b`, all 910 ordinary 8.0 candidates and 148 conditional
 cases have a named witness. All ordinary cases for CRUD, Stable API,
 sessions, retryable reads and writes, backpressure, transactions, change
 streams, command logging and monitoring, read/write concerns, server

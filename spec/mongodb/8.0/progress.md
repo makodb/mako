@@ -4,6 +4,14 @@ This log records coverage of the [roadmap](../../../docs/architecture/mongodb-8-
 Use `coverage --details` for the current inventory. Keep the verdicts of
 each deployment separate. Counts below identify historical checkpoints.
 
+## Core V1 release
+
+The [scope register](v1/README.md) and [reference results](validation/core-v1/README.md)
+cover 142 behaviors on six profiles. The release selection at
+`c408abca5a` passed 6,637 required positions with 3,300 C call positions.
+The full contract snapshot `524e8b388cc3510b` contains 5,943 rules
+and 23,895 histories. The reference run targets only the V1 selection.
+
 ## 1. Source inventory
 
 The source-only extractor reproduced the inventory from a new download and

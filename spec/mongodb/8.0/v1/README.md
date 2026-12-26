@@ -2,21 +2,21 @@
 
 This contract defines what a client can observe in the specified workflows
 on MongoDB Community 8.0.38 with libmongoc 2.6.1. V1 names this release.
-It does not require setting MongoDB's `apiVersion`. An implementation can
-later run these obligations independently. Mako is outside this validation.
+It does not require setting MongoDB's `apiVersion`. The [release audit](../validation/core-v1/README.md)
+verifies the contract against the reference. Mako remains a separate phase.
 
 ## Frozen scope
 
 | Area | Required behaviors | Distinct histories within area | Principal clauses |
 |---|---:|---:|---:|
 | [Connect, read and write](exchange.md) · [IDs](exchange.json) | 51 | 380 | 244 |
-| [Document semantics and catalog](semantics.md) · [IDs](semantics.json) | 54 | 398 | 309 |
+| [Document semantics and catalog](semantics.md) · [IDs](semantics.json) | 54 | 403 | 311 |
 | [Sessions, transactions and recovery](recovery.md) · [IDs](recovery.json) | 37 | 130 | 134 |
 
-M1 starts with 142 obligations across 32 command names. All 142 await a
-new run at freeze. None lack a planned witness. Of 904 distinct application
-histories, 898 were available at the previous roadmap revision. Six new
-ones close these gaps, in dependency order.
+M1 froze 142 obligations across 32 command names. At freeze all 142
+awaited a new run. None lacked a planned witness. Of the initial 904
+application histories, 898 were available at the previous roadmap
+revision. Six new ones closed these gaps, in dependency order.
 
 1. `tuple_build` and `driver-tuple_build` test index creation over a
    duplicate compound key, recovery after repair and catalog visibility.
@@ -27,14 +27,17 @@ ones close these gaps, in dependency order.
 4. `driver-txn_lost_commit` tests two clients, visibility before commit,
    a successful but withheld commit reply, retry and final visibility.
 
-The [register](register.json) fixes 677 primary clauses with 6,507
-application steps. The register also contains three setup histories.
-They run ten times for a total of 914 histories and 6,601 positions.
+The first run covered 677 primary clauses and 6,507 application steps.
+[Revision two](semantics.md#selection-history) adds five histories and
+two primary clauses while retaining all 142 behaviors. The release
+[register](register.json) fixes 679 primary clauses and 6,543 application
+steps in 909 histories. Three setup histories run ten times for a total
+of 919 histories and 6,637 positions.
 Count a shared history once and each scheduled copy of setup separately.
 
 | Deployment | Histories with setup | Setup copies | Positions | C calls |
 |---|---:|---:|---:|---:|
-| Standalone | 756 | 0 | 4,845 | 2,259 |
+| Standalone | 761 | 0 | 4,881 | 2,287 |
 | Standalone with TLS and authorization | 3 | 0 | 38 | 37 |
 | Standalone SCRAM fixtures | 22 | 0 | 22 | 22 |
 | One writable replica member | 102 | 1 | 1,373 | 819 |
@@ -58,8 +61,9 @@ For example, begin with `exchange.continuation` and
 continuation uses that binding until exhaustion. The cancellation path
 kills its own binding and checks the next attempted fetch. A correct
 first batch cannot compensate for a missing final check. The `compare`
-entries are separate source predictions on the same observation. They
-cannot give credit to a failed primary assertion.
+entries are separate source predictions on the same observation.
+[Decisions](decisions.json) link them to their controlling clauses.
+They cannot give credit to a failed primary assertion.
 
 ### Classification of source inventories
 

@@ -10,7 +10,7 @@ behaviors. Mako implementation and validation remain on hold.
 ## V1 scope register
 
 The versioned [register](v1/register.json) references the [rules](rules.json).
-Start from the [proposed command list](../../../docs/architecture/mongodb-8-roadmap.md#proposed-v1-scope)
+Start from the [V1 command list](../../../docs/architecture/mongodb-8-roadmap.md#v1-scope)
 and reconcile it with the [command inventory](inventory/commands.jsonl),
 [operator roles](coverage.md#operator-pages), [driver review](driver-review.md)
 and [published assertions](coverage.md#published-assertions).
@@ -43,30 +43,30 @@ leaves this workflow open.
 
 ## V1 release checks
 
-Use this checklist for M2 through M6. The
-existing [full audit](validation/README.md#latest-full-audit) covers
-the broader inventory and has no V1 verdict.
+The [V1 audit](validation/core-v1/README.md) records the two scope
+revisions, source decisions and release checks. The earlier [full audit](validation/README.md#latest-full-audit)
+covers the broader inventory and has no V1 verdict.
 
 - [x] **M1.** Publish the reviewed register and its selection list.
   Account for every required behavior, including those with no evidence.
-- [ ] **M2–M4.** Every required behavior has sourced success and rejection
+- [x] **M2–M4.** Every required behavior has sourced success and rejection
   cases where applicable, boundary examples, and checks for permitted
   state changes. Verify writes with an independent read. Include
   counterexamples that the offline checker must reject.
-- [ ] **M5.** Resolve disagreements against the [source hierarchy](#evidence-and-decisions).
+- [x] **M5.** Resolve disagreements against the [source hierarchy](#evidence-and-decisions).
   Retain conflicting predictions and their original outcomes. Identify
   the controlling rule for each release and deployment before rerunning
   it. Passing an alternative gives no credit to the failed rule.
-- [ ] **M6.** Reproduce source extraction and the history manifest under
+- [x] **M6.** Reproduce source extraction and the history manifest under
   two hash seeds on a frozen revision. Run the complete offline checks.
   Record the selection list, source and harness digests, versions and
   report hashes.
-- [ ] **M6.** Reconcile the register with MongoDB and real C driver
+- [x] **M6.** Reconcile the register with MongoDB and real C driver
   reports from that revision. Require a passing verdict at every
   required position on each applicable profile. A private peer can
   establish driver behavior only. Missing, interrupted, skipped or
   unobserved required checks block release.
-- [ ] **M6.** Publish the scope register, executable specification,
+- [x] **M6.** Publish the scope register, executable specification,
   reproduction instructions and evidence by profile. List exclusions
   and optional failures separately. Only then hand the frozen contract
   to a future Mako implementation phase.

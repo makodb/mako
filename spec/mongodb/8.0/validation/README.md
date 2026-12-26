@@ -1,5 +1,11 @@
 # Reference validation
 
+## Core V1
+
+The [core V1 audit](core-v1/README.md) reconciles all 142 required
+behaviors, including real C calls. Its 17 competing predictions are
+reported separately. The earlier full audit has a broader scope.
+
 ## Latest full audit
 
 The [source review audit](#source-review-audit) covers 5,905

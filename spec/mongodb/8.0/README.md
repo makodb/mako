@@ -1,11 +1,11 @@
 # MongoDB 8.0 interface contract
 
-Start with the [core V1 roadmap](../../../docs/architecture/mongodb-8-roadmap.md)
-and [release checklist](completion.md#v1-release-checks). V1 covers a
-defined subset of the interface below. See the [V1 scope register](v1/README.md)
-for the required behaviors. GridFS stays in
-the specification as optional coverage. The Mako deployment commands
-below apply to a later implementation phase.
+**[Core V1](v1/README.md) is published.** Its [reference audit](validation/core-v1/README.md)
+passed all 142 behaviors across 32 command names on MongoDB Community
+8.0.38 and libmongoc 2.6.1. See the [release checklist](completion.md#v1-release-checks)
+and [roadmap](../../../docs/architecture/mongodb-8-roadmap.md) for the
+scope and remaining profiles. GridFS stays optional. The Mako deployment
+commands below apply to a later implementation phase.
 
 The [latest full reference audit](validation/README.md#latest-full-audit)
 measures the broader contract. See the [remaining limits](interface.md#domain-and-obligations-still-open).

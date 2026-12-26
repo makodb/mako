@@ -311,8 +311,8 @@ acceptance or storage guarantee for this malformed input.
   `mongoc-cursor-find.c#L27-L39`, `mongoc-cmd.c#L115-L178`).
   The final rows alone cannot distinguish these requests.
 - For the exact limits in `driver-full_limit_3_1_full` and
-  `driver-full_limit_4_2_full`, link the monitored id to the separate
-  server decision for `cursor.limit_exhaust` versus `cursor.full_limit`.
+  `driver-full_limit_4_2_full`, apply the [ordered scan decision](../validation/core-v1/README.md#revisions-and-decisions)
+  for `cursor.limit_exhaust`. Keep `cursor.full_limit` as the independent comparison.
   With a terminal id of zero, `client.limit_batches` requires no more
   requests. `client.limit_open` predicts a live id and then a final
   size-one continuation yielding an empty batch. The C source branches
