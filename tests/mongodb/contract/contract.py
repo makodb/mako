@@ -72,7 +72,7 @@ from mongo80 import boundaries, client_batches, client_exhaust
 from mongo80 import descriptions, client_settings, client_owners, client_modify, client_txn_opts
 from mongo80 import callback_client, client_commit, estimated, stored_keys, update_programs
 from mongo80 import api_peer, api_programs, api_uri, crud_programs, preferred_output, silent_hints, write_responses
-from mongo80 import crud_surface
+from mongo80 import crud_pairs, crud_surface
 from mongo80 import apm, client_metadata, monitored_concern, monitored_reads, monitored_writes, private_events
 from mongo80 import command_logs, discovery_callbacks, discovery_logs, monitored_batches, private_logs, selection_logs
 from mongo80 import log_limits
@@ -3930,6 +3930,8 @@ def _suites():
         crud_surface.final_call(crud_table, case)
     promoted = list(stable_client.ordinary(crud_programs.histories(crud_inputs)))
     clients.extend(promoted)
+    crud_contrasts = crud_pairs.programs(crud_table)
+    clients.extend(crud_contrasts)
     collection_batches = [*collection_bulk.histories(), *published_batches]
     clients.extend(collection_batches)
     output_clients = list(stable_client.ordinary(output_client.histories()))
@@ -4499,6 +4501,7 @@ def _suites():
             "silent-hints": hinted_silent,
             "preferred-outputs": preferred,
             "crud-programs": promoted,
+            crud_pairs.SUITE: crud_contrasts,
             "api-programs": api_published,
             "api-ping": api_pings,
             api_uri.SUITE: api_connections,
@@ -4600,7 +4603,8 @@ def coverage(details=False, command=None):
               "driverModel": driver_cases(registry),
               "driverSources": driver_scope.summarize(sources.rows("driver_scope"), registry),
               "crudSurface": crud_declarations.summarize(sources.rows("crud_declarations"),
-                                                         sources.rows("crud_bindings"), sources.rows("crud_programs")),
+                                                         sources.rows("crud_bindings"), sources.rows("crud_programs"),
+                                                         compile_plans(crud_pairs.SUITE)),
               "driverLocal": local_inventory(registry),
               "poolEvents": {p.name: p.profile for p in compile_plans("pool-events")},
               "poolFaults": {p.name: p.profile for p in compile_plans(pool_faults.SUITE)},

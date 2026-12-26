@@ -14163,6 +14163,17 @@ The C callbacks confirmed closure on the last row. Of 81 separate
 read predictions, 20 matched. Both selections replayed, both
 manifests agreed and all 3,817 offline checks passed. No Mako run.
 
+**Optional arguments on eight read and aggregate operations**
+(`6ba37e86c8788104`, 21,979 histories, 5,291 rules, 2,771 documents).
+[Set and omit controls](interface.md#matched-crud-arguments)
+cover the 76 current and deprecated positions on all eight reads.
+All 290 steps passed, including the four removed-field errors and
+oplogReplay controls. Both ordinary aggregate cursor loops omitted
+the recommended deadline on getMore. The two separate comparisons
+therefore differed. All 345 published program steps passed.
+Both selections replayed and both manifests agreed. All 3,822
+offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

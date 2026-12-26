@@ -560,6 +560,13 @@
         "cursor.limit_exhaust"
       ]
     },
+    "client.crud_aggregate_deadline": {
+      "kind": "driver",
+      "related": [
+        "client.crud_aggregate_await"
+      ],
+      "reason": "The CRUD aggregate declaration recommends sending the value on continuations even for an ordinary cursor. The C implementation gates it on both tailable and awaitData. Compare both schedules on the same command sequence and distinguish the recommendation from a mandatory field."
+    },
     "client.limit_open": {
       "kind": "driver",
       "reason": "The published four-row example predicts a live id on a full continuation at the limit. The C loop follows the actual id. In the open case the release calculation asks for one last document and must obtain no more rows.",

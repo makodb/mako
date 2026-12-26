@@ -17489,6 +17489,43 @@ shared helpers. Count a submitted field only when it occurs on that
 receiver in a published program's final call. Other model histories,
 setup, command results and behavioral coverage are separate questions.
 
+## Matched CRUD arguments
+
+The [argument pairs](mongo80/crud_pairs.py) use two fresh fixtures
+and the same typed application request, adding only the chosen option
+to the second. The application inputs are checked against the driver's
+signature before compiling the call. Require the bound C entry point,
+a command observation and the named rule at the selected position.
+The matrix checks that both complete histories were scheduled. A
+scheduled pair and a passing pair are different measurements.
+
+The [read cases](mongo80/crud_find.py) run through the collection
+find helper. In the findOne shape always specify a single batch and
+limit one. For the regular cursor check two continuations at size two,
+including propagation of a document comment. An ordinary cursor ignores
+maxAwaitTimeMS. The two deprecated fields absent from the strict find
+declaration, maxScan and snapshot, require server error 40415 and no
+rows. The recognized oplogReplay flag has no effect on these rows.
+For bounds require an index hint on both sides. Check the resulting
+window, projections, index keys and record identifiers.
+
+The [count and distinct cases](mongo80/crud_counts.py) use a read
+command with a separate options argument for the deprecated count
+and for distinct. Map fieldName to key and filter to query. The C
+countDocuments helper instead places skip and limit between match and
+group in an aggregation. The estimate helper takes no filter. Use
+exact counts for the fresh standalone fixture and compare distinct
+values without assuming order.
+
+The [aggregation cases](mongo80/crud_aggregate.py) use the seeded
+collection or an inline database pipeline. The latter sends aggregate
+with numeric argument one and continues on `$cmd.aggregate`. Check
+the nested cursor options, the returned rows, comment propagation
+and the complete target after a writing pipeline. The ordinary C
+cursor sends no await deadline. Compare the [recommendation](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L280-L291)
+to send maxTimeMS on both continuations even for an ordinary cursor
+on the same events. Neither prediction sends it on the initial command.
+
 ## Published CRUD programs
 
 The [extractor](../../../tests/mongodb/contract/published_crud.py) checks

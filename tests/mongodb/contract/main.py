@@ -153,7 +153,7 @@ def command_line():
                                           "published-bulk", "published-examples", "published-reads", "stored-keys",
                                           "identifier-fields", "published-updates",
                                           "bulk-errors", "merge-collision", "silent-hints", "preferred-outputs",
-                                          "crud-programs",
+                                          "crud-programs", "crud-arguments",
                                           "api-programs",
                                           "api-ping",
                                           "api-uri",

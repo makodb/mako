@@ -252,9 +252,10 @@ def bind(rows, functions):
     return result
 
 
-def summarize(rows, bindings, inputs):
-    from mongo80 import crud_surface as surface
+def summarize(rows, bindings, inputs, plans=None):
+    from mongo80 import crud_pairs, crud_surface as surface
     table = surface.index(bindings)
+    comparisons = crud_pairs.summary(table, plans) if plans is not None else {}
     observed = {key: Counter() for key in table}
     examples = Counter()
     for case in inputs:
@@ -266,7 +267,11 @@ def summarize(rows, bindings, inputs):
     for key, entry in table.items():
         states = Counter(f["state"] for f in entry["options"])
         status.update(states)
+        eligible = {f["name"] for f in entry["options"] if f["state"] in (surface.PUBLIC, surface.DEPRECATED)}
+        paired = set(comparisons.get(key, []))
+        ensure(paired <= eligible, "positive and deprecated input pairs")
         lines.append({"method": key, "line": entry["line"], "source": entry["source"], "route": entry["route"],
+                      "paired": sorted(paired), "unpaired": sorted(eligible - paired),
                       "symbols": [c["name"] for c in entry["c"]], "model": ".WriteModel." in key,
                       "states": dict(states), "examples": examples[key], "submitted": dict(sorted(observed[key].items()))})
     members = [m for r in rows for m in r["members"]]
@@ -292,13 +297,21 @@ def markdown(data):
            "This column omits other programs and contains no execution verdicts. "
            "A C route may require additional arguments or a generic command.")
     yield ""
-    yield "| Declaration | Current | Deprecated | Later | Error | Submitted | C route |"
-    yield "|---|---:|---:|---:|---:|---:|---|"
+    paired = sum(len(row["paired"]) for row in data["bindings"])
+    options = data["options"]
+    total = options[surface.PUBLIC] + options[surface.DEPRECATED]
+    yield (f"Paired counts {paired} of {total} current or deprecated option positions with a separate "
+           "[set and omit control](mongo80/crud_pairs.py) in `crud-arguments`. Deprecated inputs can require "
+           "rejection. The counts describe scheduled checks. See the audit for results.")
+    yield ""
+    yield "| Declaration | Current | Deprecated | Later | Error | Submitted | Paired | C route |"
+    yield "|---|---:|---:|---:|---:|---:|---:|---|"
     for row in data["bindings"]:
         url = "https://github.com/mongodb/specifications/blob/" + REVISION + "/source/" + row["source"][8:]
         label = "[`" + row["method"] + "`](" + url + "#L" + str(row["line"]) + ")"
         counts = [row["states"].get(key, 0) for key in (surface.PUBLIC, surface.DEPRECATED,
                                                         surface.NEWER, surface.REJECT)]
         symbols = ", ".join("`" + s + "`" for s in row["symbols"])
-        yield "| " + label + " | " + " | ".join(map(str, counts)) + f" | {len(row['submitted'])} | {symbols} |"
+        yield ("| " + label + " | " + " | ".join(map(str, counts))
+               + f" | {len(row['submitted'])} | {len(row['paired'])} | {symbols} |")
     yield ""

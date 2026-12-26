@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `5bdc98c0b2d6f110`. Regenerate with `coverage --matrix`.
+Snapshot `6ba37e86c8788104`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -113,7 +113,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Sampled-que
 | secure-router | 4 | 0 | 10 | 0 | 0 | 0 | 130 | 0 | 0 | 126 | 0 | 0 |
 | session-store | 16 | 1 | 122 | 0 | 0 | 0 | 36 | 0 | 0 | 16 | 0 | 0 |
 | shard-candidate | 10 | 0 | 160 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| standalone | 11944 | 29 | 37482 | 0 | 6 | 1 | 42045 | 0 | 7164 | 32451 | 1 | 114 |
+| standalone | 12096 | 29 | 37482 | 0 | 6 | 1 | 42335 | 0 | 7164 | 32771 | 1 | 114 |
 | tls-files | 6 | 0 | 39 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | two-routers | 79 | 0 | 90 | 0 | 0 | 0 | 1401 | 0 | 86 | 551 | 0 | 0 |
 | two-shard-routers | 9 | 0 | 105 | 0 | 0 | 0 | 228 | 0 | 0 | 102 | 0 | 0 |
@@ -187,6 +187,7 @@ Of 117 original questions, 117 have [recorded decisions](reviews.json) and 0 rem
 - `client.cover_any_order` has 60 independent public checks alongside `client.cover_examine`. The all-fields reading predicts equivalent work for either index order. Preserve that initial prediction when the point predicate omits the first field. The prefix-based reading predicts a full fetch.
 - `client.cover_independent` has 12 independent public checks alongside `client.cover_key`. The ordinary field projection omits a missing component. Retain this reading on the same matched row as the SERVER-23229 covered-key example.
 - `client.cover_nonprefix` has 12 independent public checks alongside `client.cover_document`. The initial prediction treats an index containing both fields as sufficient to return a key even with no predicate on the prefix. Compare that prediction against the document result.
+- `client.crud_aggregate_deadline` has 2 independent public checks alongside `client.crud_aggregate_await`. The CRUD aggregate declaration recommends sending the value on continuations even for an ordinary cursor. The C implementation gates it on both tailable and awaitData. Compare both schedules on the same command sequence and distinguish the recommendation from a mandatory field.
 - `client.cursor_adjusted` has 6 independent public checks alongside `client.cursor_limit`. CRUD requires increasing an equal batch size. The C collection helper forwards options and its cursor loop schedules a final getMore if needed. Check the different event and cleanup requirements on the same helper result, including empty input.
 - `client.cursor_role_direct` has 29 independent public checks alongside `client.cursor_role_state`. connectionStatus refers both to granted roles and to current roles. The release example requires each assigned role to be present. Use the expanded role graph from usersInfo and the inheritance rules for the complete role set. Preserve direct assignments as a separate prediction on the same connection when they differ.
 - `client.directed_type` has 24 independent public checks alongside `client.directed_value`. BSON distinguishes a Decimal128 result from a double in both database replies and drained collection cursors. Require the same requests and complete success on the type and value comparisons.
@@ -503,9 +504,9 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 
 | Command | Status | balanced-routers | certificate-users | columnstore-enabled | compress-disabled | compress-snappy | compress-snappy-zlib | compress-snappy-zstd | compress-zlib | compress-zstd | compress-zstd-zlib | compute | configured | depth-hundred | depth-minimum | historical-series | key-vault-replica | key-vault-write-concern | log-rename | log-reopen | no-scripting | oidc-local-peer | ping-both | ping-snappy | preset-router | private-shutdown | queryable-encryption | rank-fusion | replica | replicated-record-ids | router | sampled-queries | sampling | search-peer | secure | secure-replica | secure-router | session-store | shard-candidate | standalone | tls-files | two-routers | two-shard-routers | two-shards | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `aggregate` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 29 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 6 | 0 | 0 | 72 | 402 | 0 | 363 | 27 | 13 | 51 | 0 | 0 | 0 | 62 | 0 | 7599 | 0 | 0 | 4 | 383 | 41 | 6456 | 2598 | 7138 | 12/12 |
-| `count` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 24 | 0 | 71 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 380 | 0 | 0 | 0 | 43 | 14 | 456 | 76 | 219 | 8/8 |
-| `distinct` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 27 | 0 | 50 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 330 | 0 | 0 | 0 | 15 | 14 | 389 | 47 | 312 | 7/7 |
+| `aggregate` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 29 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 6 | 0 | 0 | 72 | 402 | 0 | 363 | 27 | 13 | 51 | 0 | 0 | 0 | 62 | 0 | 7599 | 0 | 0 | 4 | 383 | 41 | 6456 | 2598 | 7186 | 12/12 |
+| `count` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 24 | 0 | 71 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 380 | 0 | 0 | 0 | 43 | 14 | 456 | 76 | 235 | 8/8 |
+| `distinct` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 27 | 0 | 50 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 330 | 0 | 0 | 0 | 15 | 14 | 389 | 47 | 320 | 7/7 |
 | `mapReduce` | partial, [deprecated 5.0](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/includes/fact-use-aggregation-not-map-reduce.rst#L1) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 12 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 83 | 0 | 0 | 0 | 16 | 0 | 46 | 69 | 73 | 15/15 |
 
 ### Atlas Search
@@ -560,7 +561,7 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 | Command | Status | balanced-routers | certificate-users | columnstore-enabled | compress-disabled | compress-snappy | compress-snappy-zlib | compress-snappy-zstd | compress-zlib | compress-zstd | compress-zstd-zlib | compute | configured | depth-hundred | depth-minimum | historical-series | key-vault-replica | key-vault-write-concern | log-rename | log-reopen | no-scripting | oidc-local-peer | ping-both | ping-snappy | preset-router | private-shutdown | queryable-encryption | rank-fusion | replica | replicated-record-ids | router | sampled-queries | sampling | search-peer | secure | secure-replica | secure-router | session-store | shard-candidate | standalone | tls-files | two-routers | two-shard-routers | two-shards | voters | OK | Error | C events | Options |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `getLastError` | removed in 5.1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `getMore` | partial | 0 | 0 | 0 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 359 | 0 | 64 | 3 | 0 | 3 | 0 | 0 | 0 | 3 | 0 | 437 | 0 | 0 | 14 | 292 | 4 | 1036 | 359 | 1215 | 4/4 |
+| `getMore` | partial | 0 | 0 | 0 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 359 | 0 | 64 | 3 | 0 | 3 | 0 | 0 | 0 | 3 | 0 | 437 | 0 | 0 | 14 | 292 | 4 | 1036 | 359 | 1245 | 4/4 |
 
 ### Query Plan Cache Commands
 
@@ -577,9 +578,9 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `bulkWrite` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 35 | 0 | 30 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 231 | 0 | 0 | 0 | 0 | 0 | 217 | 81 | 280 | 21/21 |
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 51 | 0 | 175 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 378 | 0 | 0 | 0 | 21 | 6 | 455 | 173 | 556 | 10/10 |
-| `find` | partial | 0 | 54 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 4 | 5 | 8 | 0 | 0 | 0 | 11 | 1 | 0 | 37 | 1696 | 5 | 1554 | 17 | 2 | 11 | 0 | 0 | 0 | 6 | 0 | 11657 | 0 | 14 | 13 | 5680 | 332 | 19996 | 1239 | 14396 | 22/22 |
+| `find` | partial | 0 | 54 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 4 | 5 | 8 | 0 | 0 | 0 | 11 | 1 | 0 | 37 | 1696 | 5 | 1554 | 17 | 2 | 11 | 0 | 0 | 0 | 6 | 0 | 11657 | 0 | 14 | 13 | 5680 | 332 | 19996 | 1239 | 14480 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 48 | 0 | 262 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 807 | 0 | 0 | 0 | 19 | 5 | 920 | 221 | 931 | 15/15 |
-| `insert` | partial | 0 | 8 | 0 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0 | 3 | 1 | 0 | 37 | 1344 | 2 | 675 | 10 | 2 | 16 | 0 | 0 | 0 | 1 | 0 | 6127 | 0 | 8 | 24 | 616 | 160 | 8763 | 369 | 8033 | 6/6 |
+| `insert` | partial | 0 | 8 | 0 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0 | 3 | 1 | 0 | 37 | 1344 | 2 | 675 | 10 | 2 | 16 | 0 | 0 | 0 | 1 | 0 | 6127 | 0 | 8 | 24 | 616 | 160 | 8763 | 369 | 8167 | 6/6 |
 | `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 85 | 0 | 181 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 2015 | 0 | 4 | 0 | 506 | 6 | 2614 | 183 | 2349 | 16/16 |
 
 ### Replication Commands
@@ -867,40 +868,42 @@ Two [source files](inventory/crud_declarations.jsonl) contribute 20 method signa
 
 The [bindings](inventory/crud_bindings.jsonl) count an option separately for each receiver and method or write model. Later-version options and the updateMany sort error are separate. Submitted counts distinct option names in the final operations of 109 [published programs](inventory/crud_programs.jsonl), including their nested models. This column omits other programs and contains no execution verdicts. A C route may require additional arguments or a generic command.
 
-| Declaration | Current | Deprecated | Later | Error | Submitted | C route |
-|---|---:|---:|---:|---:|---:|---|
-| [`Collection.aggregate`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L148) | 9 | 0 | 2 | 0 | 4 | `mongoc_collection_aggregate` |
-| [`Collection.count`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L158) | 6 | 0 | 2 | 0 | 0 | `mongoc_collection_read_command_with_opts` |
-| [`Collection.countDocuments`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L168) | 6 | 0 | 2 | 0 | 1 | `mongoc_collection_count_documents` |
-| [`Collection.estimatedDocumentCount`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L176) | 2 | 0 | 1 | 0 | 0 | `mongoc_collection_estimated_document_count` |
-| [`Collection.distinct`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L186) | 4 | 0 | 2 | 0 | 0 | `mongoc_collection_read_command_with_opts` |
-| [`Collection.find`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L196) | 19 | 3 | 2 | 0 | 4 | `mongoc_collection_find_with_opts` |
-| [`Collection.findOne`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L203) | 15 | 3 | 2 | 0 | 0 | `mongoc_collection_find_with_opts`, `mongoc_cursor_next` |
-| [`Database.aggregate`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L218) | 9 | 0 | 2 | 0 | 0 | `mongoc_database_aggregate` |
-| [`Collection.bulkWrite`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L978) | 4 | 0 | 1 | 0 | 0 | `mongoc_collection_create_bulk_operation_with_opts`, `mongoc_bulk_operation_execute` |
-| [`Collection.insertOne`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L987) | 2 | 0 | 1 | 0 | 1 | `mongoc_collection_insert_one` |
-| [`Collection.insertMany`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L1002) | 3 | 0 | 1 | 0 | 1 | `mongoc_collection_insert_many` |
-| [`Collection.deleteOne`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L1010) | 4 | 0 | 1 | 0 | 3 | `mongoc_collection_delete_one` |
-| [`Collection.deleteMany`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L1018) | 4 | 0 | 1 | 0 | 3 | `mongoc_collection_delete_many` |
-| [`Collection.replaceOne`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L1026) | 7 | 0 | 1 | 0 | 4 | `mongoc_collection_replace_one` |
-| [`Collection.updateOne`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L1034) | 8 | 0 | 1 | 0 | 4 | `mongoc_collection_update_one` |
-| [`Collection.updateMany`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L1042) | 7 | 0 | 1 | 1 | 3 | `mongoc_collection_update_many` |
-| [`Collection.WriteModel.insertOne`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L1440) | 0 | 0 | 0 | 0 | 0 | `mongoc_bulk_operation_insert_with_opts` |
-| [`Collection.WriteModel.deleteOne`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L1450) | 2 | 0 | 0 | 0 | 0 | `mongoc_bulk_operation_remove_one_with_opts` |
-| [`Collection.WriteModel.deleteMany`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L1481) | 2 | 0 | 0 | 0 | 0 | `mongoc_bulk_operation_remove_many_with_opts` |
-| [`Collection.WriteModel.replaceOne`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L1512) | 4 | 0 | 0 | 0 | 0 | `mongoc_bulk_operation_replace_one_with_opts` |
-| [`Collection.WriteModel.updateOne`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L1568) | 5 | 0 | 0 | 0 | 0 | `mongoc_bulk_operation_update_one_with_opts` |
-| [`Collection.WriteModel.updateMany`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L1633) | 4 | 0 | 0 | 0 | 0 | `mongoc_bulk_operation_update_many_with_opts` |
-| [`Collection.findOneAndDelete`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L2044) | 7 | 0 | 1 | 0 | 3 | `mongoc_collection_find_and_modify_with_opts` |
-| [`Collection.findOneAndReplace`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L2053) | 10 | 0 | 1 | 0 | 3 | `mongoc_collection_find_and_modify_with_opts` |
-| [`Collection.findOneAndUpdate`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L2062) | 11 | 0 | 1 | 0 | 4 | `mongoc_collection_find_and_modify_with_opts` |
-| [`MongoClient.bulkWrite`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/bulk-write.md#L31) | 6 | 0 | 1 | 0 | 6 | `mongoc_client_bulkwrite_new`, `mongoc_bulkwrite_execute` |
-| [`MongoClient.WriteModel.insertOne`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/bulk-write.md#L46) | 0 | 0 | 0 | 0 | 0 | `mongoc_bulkwrite_append_insertone` |
-| [`MongoClient.WriteModel.updateOne`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/bulk-write.md#L53) | 5 | 0 | 0 | 0 | 5 | `mongoc_bulkwrite_append_updateone` |
-| [`MongoClient.WriteModel.updateMany`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/bulk-write.md#L103) | 4 | 0 | 0 | 0 | 3 | `mongoc_bulkwrite_append_updatemany` |
-| [`MongoClient.WriteModel.replaceOne`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/bulk-write.md#L145) | 4 | 0 | 0 | 0 | 4 | `mongoc_bulkwrite_append_replaceone` |
-| [`MongoClient.WriteModel.deleteOne`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/bulk-write.md#L188) | 2 | 0 | 0 | 0 | 2 | `mongoc_bulkwrite_append_deleteone` |
-| [`MongoClient.WriteModel.deleteMany`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/bulk-write.md#L210) | 2 | 0 | 0 | 0 | 2 | `mongoc_bulkwrite_append_deletemany` |
+Paired counts 76 of 183 current or deprecated option positions with a separate [set and omit control](mongo80/crud_pairs.py) in `crud-arguments`. Deprecated inputs can require rejection. The counts describe scheduled checks. See the audit for results.
+
+| Declaration | Current | Deprecated | Later | Error | Submitted | Paired | C route |
+|---|---:|---:|---:|---:|---:|---:|---|
+| [`Collection.aggregate`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L148) | 9 | 0 | 2 | 0 | 4 | 9 | `mongoc_collection_aggregate` |
+| [`Collection.count`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L158) | 6 | 0 | 2 | 0 | 0 | 6 | `mongoc_collection_read_command_with_opts` |
+| [`Collection.countDocuments`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L168) | 6 | 0 | 2 | 0 | 1 | 6 | `mongoc_collection_count_documents` |
+| [`Collection.estimatedDocumentCount`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L176) | 2 | 0 | 1 | 0 | 0 | 2 | `mongoc_collection_estimated_document_count` |
+| [`Collection.distinct`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L186) | 4 | 0 | 2 | 0 | 0 | 4 | `mongoc_collection_read_command_with_opts` |
+| [`Collection.find`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L196) | 19 | 3 | 2 | 0 | 4 | 22 | `mongoc_collection_find_with_opts` |
+| [`Collection.findOne`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L203) | 15 | 3 | 2 | 0 | 0 | 18 | `mongoc_collection_find_with_opts`, `mongoc_cursor_next` |
+| [`Database.aggregate`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L218) | 9 | 0 | 2 | 0 | 0 | 9 | `mongoc_database_aggregate` |
+| [`Collection.bulkWrite`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L978) | 4 | 0 | 1 | 0 | 0 | 0 | `mongoc_collection_create_bulk_operation_with_opts`, `mongoc_bulk_operation_execute` |
+| [`Collection.insertOne`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L987) | 2 | 0 | 1 | 0 | 1 | 0 | `mongoc_collection_insert_one` |
+| [`Collection.insertMany`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L1002) | 3 | 0 | 1 | 0 | 1 | 0 | `mongoc_collection_insert_many` |
+| [`Collection.deleteOne`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L1010) | 4 | 0 | 1 | 0 | 3 | 0 | `mongoc_collection_delete_one` |
+| [`Collection.deleteMany`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L1018) | 4 | 0 | 1 | 0 | 3 | 0 | `mongoc_collection_delete_many` |
+| [`Collection.replaceOne`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L1026) | 7 | 0 | 1 | 0 | 4 | 0 | `mongoc_collection_replace_one` |
+| [`Collection.updateOne`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L1034) | 8 | 0 | 1 | 0 | 4 | 0 | `mongoc_collection_update_one` |
+| [`Collection.updateMany`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L1042) | 7 | 0 | 1 | 1 | 3 | 0 | `mongoc_collection_update_many` |
+| [`Collection.WriteModel.insertOne`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L1440) | 0 | 0 | 0 | 0 | 0 | 0 | `mongoc_bulk_operation_insert_with_opts` |
+| [`Collection.WriteModel.deleteOne`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L1450) | 2 | 0 | 0 | 0 | 0 | 0 | `mongoc_bulk_operation_remove_one_with_opts` |
+| [`Collection.WriteModel.deleteMany`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L1481) | 2 | 0 | 0 | 0 | 0 | 0 | `mongoc_bulk_operation_remove_many_with_opts` |
+| [`Collection.WriteModel.replaceOne`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L1512) | 4 | 0 | 0 | 0 | 0 | 0 | `mongoc_bulk_operation_replace_one_with_opts` |
+| [`Collection.WriteModel.updateOne`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L1568) | 5 | 0 | 0 | 0 | 0 | 0 | `mongoc_bulk_operation_update_one_with_opts` |
+| [`Collection.WriteModel.updateMany`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L1633) | 4 | 0 | 0 | 0 | 0 | 0 | `mongoc_bulk_operation_update_many_with_opts` |
+| [`Collection.findOneAndDelete`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L2044) | 7 | 0 | 1 | 0 | 3 | 0 | `mongoc_collection_find_and_modify_with_opts` |
+| [`Collection.findOneAndReplace`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L2053) | 10 | 0 | 1 | 0 | 3 | 0 | `mongoc_collection_find_and_modify_with_opts` |
+| [`Collection.findOneAndUpdate`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L2062) | 11 | 0 | 1 | 0 | 4 | 0 | `mongoc_collection_find_and_modify_with_opts` |
+| [`MongoClient.bulkWrite`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/bulk-write.md#L31) | 6 | 0 | 1 | 0 | 6 | 0 | `mongoc_client_bulkwrite_new`, `mongoc_bulkwrite_execute` |
+| [`MongoClient.WriteModel.insertOne`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/bulk-write.md#L46) | 0 | 0 | 0 | 0 | 0 | 0 | `mongoc_bulkwrite_append_insertone` |
+| [`MongoClient.WriteModel.updateOne`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/bulk-write.md#L53) | 5 | 0 | 0 | 0 | 5 | 0 | `mongoc_bulkwrite_append_updateone` |
+| [`MongoClient.WriteModel.updateMany`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/bulk-write.md#L103) | 4 | 0 | 0 | 0 | 3 | 0 | `mongoc_bulkwrite_append_updatemany` |
+| [`MongoClient.WriteModel.replaceOne`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/bulk-write.md#L145) | 4 | 0 | 0 | 0 | 4 | 0 | `mongoc_bulkwrite_append_replaceone` |
+| [`MongoClient.WriteModel.deleteOne`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/bulk-write.md#L188) | 2 | 0 | 0 | 0 | 2 | 0 | `mongoc_bulkwrite_append_deleteone` |
+| [`MongoClient.WriteModel.deleteMany`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/bulk-write.md#L210) | 2 | 0 | 0 | 0 | 2 | 0 | `mongoc_bulkwrite_append_deletemany` |
 
 ## Published C driver tests
 
