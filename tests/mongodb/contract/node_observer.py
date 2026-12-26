@@ -65,7 +65,9 @@ def execute(binary, ports, req):
     if binary is None or type(ports) is not tuple or len(ports) not in (1, 2) or any(
             type(p) is not int or not 0 < p < 65536 for p in ports):
         raise ValueError("missing private Node observer or endpoint")
-    if req.get("sessionBudget"):
+    if req.get("logicalEnd"):
+        script = sources.HOME / "logical_end_observer.cjs"
+    elif req.get("sessionBudget"):
         script = sources.HOME / "session_budget_observer.cjs"
     elif req.get("budgetScope"):
         script = sources.HOME / "budget_observer.cjs"

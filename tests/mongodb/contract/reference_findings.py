@@ -294,6 +294,14 @@ TOPICS = (
      "client.pool_lifetime_triple client.pool_lifetime_full client.pool_lifetime_idle "
      "client.pool_lifetime_one client.pool_lifetime_two client.pool_lifetime_socket_idle "
      "client.pool_lifetime_socket_one"),
+    ("Repeated logical disposal and fresh sessions",
+     "client.logical_end_python_unused client.logical_end_python_read "
+     "client.logical_end_python_starting client.logical_end_python_active "
+     "client.logical_end_python_commit client.logical_end_python_abort "
+     "client.logical_end_python_abort_error client.logical_end_node_unused "
+     "client.logical_end_node_read client.logical_end_node_starting "
+     "client.logical_end_node_active client.logical_end_node_commit client.logical_end_node_abort "
+     "client.logical_end_node_abort_error"),
     ("Trace exception types", "client.trace_network client.trace_server"),
     ("Trace error placement and redaction", "client.span_retry_clean client.span_retry_first "
      "client.span_server_code client.span_server_app client.span_server_record client.span_network_command "

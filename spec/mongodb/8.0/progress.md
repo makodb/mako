@@ -14796,6 +14796,16 @@ The report readers verify the digest of a [frozen history](validation/histories/
 before recovering its unexecuted obligations. Those positions remain
 without credit. The focused report replayed. No Mako run.
 
+**Exercise repeated logical session disposal without reusing a destroyed C handle**
+(`30eeca919f30bee9`, 23,434 histories, 5,655 rules, 2,777 documents).
+All 14 Node and PyMongo cases passed, including an injected abort
+error on first disposal. Sessions ended three times, rejected both
+later operations and allowed two replacements with distinct session
+identities. A different client verified the final documents. The
+C destructor frees its handle and is not a repeatable operation.
+All 378 steps including setup passed, the report replayed, both
+manifests agreed and 3,994 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

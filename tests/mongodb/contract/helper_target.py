@@ -405,6 +405,9 @@ def observe(port, plan, rust=None, legacy=None, node=None, java=None, *, trust=N
     if plan.suite == contract.pool_lifetime.SUITE:
         import lifetime_target
         return lifetime_target.observe(ports, plan.steps[0].request)
+    if plan.suite == contract.logical_end.SUITE:
+        import logical_end_target
+        return logical_end_target.observe(ports, plan.steps[0].request, node)
     if plan.suite == contract.retry_budget.SUITE:
         import retry_budget_target
         return retry_budget_target.observe(ports, plan.steps[0].request)

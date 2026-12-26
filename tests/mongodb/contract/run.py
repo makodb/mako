@@ -92,6 +92,7 @@ def selected(suite, case):
                                "retry-cmap", "transaction-pool", contract.selection_prose.SUITE,
                                contract.heartbeat_prose.SUITE, contract.timeout_transactions.SUITE,
                                contract.budget_sessions.SUITE,
+                               contract.logical_end.SUITE,
                                contract.retry_budget.SUITE,
                                contract.timeout_gridfs.SUITE, contract.timeout_streams.SUITE,
                                contract.timeout_tailable.SUITE, contract.timeout_vault.SUITE,
@@ -890,6 +891,8 @@ def execute(target, plans, deployment, report, adapter):
                     report["poolQueue"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.pool_lifetime.SUITE:
                     report["poolLifetime"].append({"history": plan.name, "sample": actual})
+                if plan.suite == contract.logical_end.SUITE:
+                    report["sessionDisposal"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.retry_budget.SUITE:
                     report["retryBudgets"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.budget_sessions.SUITE:
@@ -1809,6 +1812,7 @@ def empty_counts():
             "catalogDeadlines": [], "readDeadlines": [], "inheritedBudgets": [], "sessionBudgets": [],
             "poolQueue": [],
             "poolLifetime": [],
+            "sessionDisposal": [],
             "retryBudgets": [], "stalenessSamples": []}
 
 
@@ -1933,6 +1937,7 @@ def evaluate_groups(target, binary, groups, adapter):
                       "catalogDeadlines", "readDeadlines", "inheritedBudgets", "sessionBudgets",
                       "poolQueue",
                       "poolLifetime",
+                      "sessionDisposal",
                       "retryBudgets", "selectionSamples", "stalenessSamples"):
             summary[field] += result[field]
         witnesses.update(result["passingWitnesses"])
