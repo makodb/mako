@@ -15073,6 +15073,15 @@ only. The other 19 cases reproduced the URI precedence difference
 with a matching independent C prediction. Both reports replayed,
 both manifests agreed and 4,131 offline checks passed. No Mako run.
 
+**Keep legacy and unified test credential maps distinct**
+(`b200c6402cc206c8`, 23,727 histories, 5,899 rules, 2,811 documents).
+All 17 new local constructor cases passed. Empty legacy maps take
+static inputs, while unified maps preserve missing fields, empty
+providers and explicit values. Both constructors refused named
+on-demand credentials. The vault report retained five differences
+and replayed. The two manifests agreed and 4,136 offline checks
+passed. There was no remote key operation and no Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

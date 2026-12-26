@@ -1597,7 +1597,7 @@ int main(int argc, char **argv) {
         } else if (bson_has_field(req, "kmipStream")) {
             if (actor != actors || pooled || actor->session || !vault_closed()) return 2;
             kmip_stream(actor->client, req, &result);
-        } else if (bson_has_field(req, "kmsTLS")) {
+        } else if (bson_has_field(req, "kmsTLS") || bson_has_field(req, "kmsSetup")) {
             if (actor != actors || pooled || actor->session || !vault_closed()) return 2;
             kms_tls_constructor(actor->client, req, &result);
         } else if (bson_has_field(req, "automaticBatch")) {

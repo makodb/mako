@@ -160,7 +160,7 @@ def applies(plan):
     # The KMS constructor uses the same API with automatic analysis
     # disabled. Its complete input is checked by vault_programs.
     if (type(plan) is vault.Program and plan.profile == vault.PROFILE and len(plan.steps) == 1
-            and plan.steps[0].request.get("kmsTLS") is True):
+            and any(plan.steps[0].request.get(mark) is True for mark in ("kmsTLS", "kmsSetup"))):
         return False
     return plan.profile == PROFILE or isinstance(plan, Program) or any(
         "queryable" in s.request or s.request.get("api") == ENABLE or s.request.get("api", "").startswith(OPTS)

@@ -244,6 +244,8 @@ TOPICS = (
     ("KMS callback TLS and peer identity through CONNECT",
      "client.kmip_mutual_tls client.kmip_tls_reject client.kmip_http_tunnel client.kmip_https_tunnel "
      "client.kmip_closed"),
+    ("KMS test provider resolution and missing fields",
+     "client.kms_legacy_map client.kms_defer client.kms_defer_named client.kms_account client.kms_omission"),
     ("KMS TLS options and required diagnostics",
      "client.kms_tls_status client.kms_tls_secure client.kms_tls_required client.kms_tls_message "
      "client.kms_tls_allowlist"),

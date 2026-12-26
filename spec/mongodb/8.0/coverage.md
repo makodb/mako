@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `49a3fa3878962c87`. Regenerate with `coverage --matrix`.
+Snapshot `b200c6402cc206c8`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -90,7 +90,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Sampled-que
 | depth-hundred | 8 | 0 | 38 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | depth-minimum | 4 | 0 | 12 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | historical-series | 1 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 6 | 0 | 0 |
-| key-vault-replica | 128 | 0 | 4 | 0 | 0 | 0 | 1826 | 0 | 48 | 470 | 0 | 0 |
+| key-vault-replica | 145 | 0 | 4 | 0 | 0 | 0 | 1843 | 0 | 48 | 470 | 0 | 0 |
 | key-vault-write-concern | 10 | 0 | 4 | 0 | 0 | 0 | 190 | 0 | 0 | 60 | 0 | 0 |
 | log-rename | 19 | 0 | 36 | 0 | 0 | 0 | 41 | 0 | 0 | 41 | 0 | 0 |
 | log-reopen | 8 | 0 | 37 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
@@ -803,7 +803,7 @@ The [failpoint suite](README.md#test-commands) defines 19 separate histories. Th
 
 ## Driver specification sources
 
-The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 32 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 1,344 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
+The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 32 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 1,336 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
 
 Explicit prose test sections appear below. The count is the number of distinct rules citing any line of that section.
 
@@ -894,7 +894,7 @@ Of 42 headings, 18 have an example that cites the plan directly, 22 point to a f
 ### Driver requirement review
 
 The [line review](driver-review.md) accounts for 3,857 of 3,857 candidate lines in 92 of 92 documents containing these terms. The total includes 246 lines in code blocks. A line can contain more than one requirement or just part of one. Review status is separate from execution and pass rates.
-Of 1,038 review entries, 4 are open, 410 are partial and 38 record a dispute. See the [source breakdown](driver-review.md#review-queue) for the individual decisions.
+Of 1,038 review entries, 2 are open, 412 are partial and 38 record a dispute. See the [source breakdown](driver-review.md#review-queue) for the individual decisions.
 
 ### CRUD driver signatures
 

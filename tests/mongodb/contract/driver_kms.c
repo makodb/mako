@@ -12,11 +12,27 @@ static bool permitted(const char *option) {
     return false;
 }
 
+static void construct(mongoc_client_t *client, bool automatic, const bson_t *providers,
+                      const bson_t *tls, bson_t *out);
+
 void kms_tls_constructor(mongoc_client_t *client, const bson_t *req, bson_t *out) {
     const char *api = text(req, "api");
-    const char *provider = text(req, "provider");
     bool automatic = !strcmp(api, "mongoc_client_enable_auto_encryption");
     if (!automatic && strcmp(api, "mongoc_client_encryption_new")) exit(2);
+    if (bson_has_field(req, "kmsSetup")) {
+        bson_t docs, options;
+        if (bson_has_field(req, "kmsTLS")) exit(2);
+        subdoc(req, "providers", &docs);
+        subdoc(req, "tls", &options);
+        /* Python requires a registered input. No encryption
+         * operation may use the test values or open a TLS file. */
+        if (bson_empty(&docs) || bson_count_keys(&options) > 1) exit(2);
+        construct(client, automatic, &docs, &options, out);
+        bson_destroy(&options);
+        bson_destroy(&docs);
+        return;
+    }
+    const char *provider = text(req, "provider");
     if (strcmp(provider, "kmip") && strcmp(provider, "kmip:named")) exit(2);
     bson_t providers = BSON_INITIALIZER, kmip, tls = BSON_INITIALIZER, config;
     BSON_APPEND_DOCUMENT_BEGIN(&providers, provider, &kmip);
@@ -29,13 +45,21 @@ void kms_tls_constructor(mongoc_client_t *client, const bson_t *req, bson_t *out
         if (!permitted(bson_iter_key(&it)) || !BSON_ITER_HOLDS_BOOL(&it)) exit(2);
     }
     BSON_APPEND_DOCUMENT(&tls, provider, &config);
+    construct(client, automatic, &providers, &tls, out);
+    bson_destroy(&config);
+    bson_destroy(&tls);
+    bson_destroy(&providers);
+}
+
+static void construct(mongoc_client_t *client, bool automatic, const bson_t *providers,
+                      const bson_t *tls, bson_t *out) {
     bson_error_t error = {0};
     bool success;
     if (automatic) {
         mongoc_auto_encryption_opts_t *opts = mongoc_auto_encryption_opts_new();
         mongoc_auto_encryption_opts_set_keyvault_namespace(opts, "fixture", "keys");
-        mongoc_auto_encryption_opts_set_kms_providers(opts, &providers);
-        mongoc_auto_encryption_opts_set_tls_opts(opts, &tls);
+        mongoc_auto_encryption_opts_set_kms_providers(opts, providers);
+        if (!bson_empty(tls)) mongoc_auto_encryption_opts_set_tls_opts(opts, tls);
         mongoc_auto_encryption_opts_set_bypass_auto_encryption(opts, true);
         success = mongoc_client_enable_auto_encryption(client, opts, &error);
         mongoc_auto_encryption_opts_destroy(opts);
@@ -43,8 +67,8 @@ void kms_tls_constructor(mongoc_client_t *client, const bson_t *req, bson_t *out
         mongoc_client_encryption_opts_t *opts = mongoc_client_encryption_opts_new();
         mongoc_client_encryption_opts_set_keyvault_client(opts, client);
         mongoc_client_encryption_opts_set_keyvault_namespace(opts, "fixture", "keys");
-        mongoc_client_encryption_opts_set_kms_providers(opts, &providers);
-        mongoc_client_encryption_opts_set_tls_opts(opts, &tls);
+        mongoc_client_encryption_opts_set_kms_providers(opts, providers);
+        if (!bson_empty(tls)) mongoc_client_encryption_opts_set_tls_opts(opts, tls);
         mongoc_client_encryption_t *enc = mongoc_client_encryption_new(opts, &error);
         success = enc != NULL;
         if (enc) mongoc_client_encryption_destroy(enc);
@@ -54,9 +78,6 @@ void kms_tls_constructor(mongoc_client_t *client, const bson_t *req, bson_t *out
     BSON_APPEND_BOOL(out, "tlsRequired", strstr(error.message, "TLS is required") != NULL);
     BSON_APPEND_BOOL(out, "insecure", strstr(error.message, "Insecure TLS options prohibited") != NULL);
     BSON_APPEND_BOOL(out, "invalid", error.code == MONGOC_ERROR_CLIENT_INVALID_ENCRYPTION_ARG);
-    bson_destroy(&config);
-    bson_destroy(&tls);
-    bson_destroy(&providers);
 }
 
 /* KMS transport probes. Every stream connects to the one loopback peer
