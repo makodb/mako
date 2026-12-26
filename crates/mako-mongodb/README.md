@@ -1,8 +1,11 @@
 # MongoDB 8.0 compatibility
 
-This crate implements a growing subset of the MongoDB 8.0 client API over Mako's
-native Rust STO/RocksDB storage. Full support is an active goal. The current
-server is a local development deployment. Clients can authenticate with SCRAM
+This crate implements the [MongoDB 8.0 core V1 workflows](../../spec/mongodb/8.0/v1/README.md)
+over Mako's existing STO/RocksDB storage interface. The [implementation report](../../tests/mongodb/validation/core-v1/README.md)
+records the supported scope and independent checks. Many sections below describe
+earlier experiments and features beyond V1.
+
+The current server is a local development deployment. Clients can authenticate with SCRAM
 or with X.509 client certificates over TLS.
 Use `--auth` to enable access checks. The default permits anonymous access.
 Use `--noscripting` to disable server-side JavaScript. Keep this development
@@ -428,7 +431,12 @@ and exact syntax and stack diagnostics remain open.
   details, summaries and an immutable cursor that survives collection removal.
   Tests cover both document sequences, strict API, `errorsOnly`, unacknowledged
   replies, exact batch boundaries, the 30 MiB result cap and oversized error
-  serialization after insert groups. Multi-writes accept natural, identifier
+  serialization after insert groups. On standalone deployments, eligible
+  runs of inserts in one namespace share the ordinary insert path. Each
+  group stops at 500 documents or after reaching 256 KiB of prepared
+  data. After rollback, per-row retries keep generated IDs and original
+  operation indices. The retryable and transactional paths retain their
+  statement bookkeeping. Multi-writes accept natural, identifier
   and supported ordinary secondary hints, with eligible automatic index plans.
   Scan positions survive commits; indexed-key changes prevent repeated updates,
   and buffered trial records are refetched before use. Delete batches preserve
@@ -1974,7 +1982,9 @@ connection metadata and cursor activity; cursor counters and the originating
 command remain available across batches. Source deadlines retain their remaining
 processing budget across getMore calls, excluding idle time.
 
-Running writes report their current statement. Diagnostic truncation preserves
+Running writes report their current statement. A grouped `bulkWrite` insert
+phase identifies the namespace without selecting a single document from
+the group. Diagnostic truncation preserves
 comments, including comments on originating cursor commands. Mako reports its
 own query framework and scan descriptions. Authentication, distributed operation
 IDs, background/transaction diagnostics, complete option/wire behavior and the

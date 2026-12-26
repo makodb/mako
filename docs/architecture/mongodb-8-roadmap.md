@@ -1,6 +1,6 @@
 # MongoDB 8.0 compatibility roadmap
 
-**Core V1 of the document database specification is published.**
+**The MongoDB compatibility layer passes the core V1 specification.**
 An application should be able to connect with a real driver, create a
 collection and indexes, query and update documents, and commit or abort a
 transaction. The specification must predict what the application observes
@@ -9,8 +9,10 @@ when these operations succeed, fail or have to be retried.
 The [register](../../spec/mongodb/8.0/v1/README.md) fixes 142 required behaviors.
 All six milestones passed the [release checks](../../spec/mongodb/8.0/validation/core-v1/README.md)
 with MongoDB Community 8.0.38 and libmongoc 2.6.1.
-Mako implementation and validation remain a separate, later phase. V1 is
-our release name. MongoDB Stable API v1 is a request setting with its own
+The [compatibility layer](../../crates/mako-mongodb/README.md) passed
+all 142 behaviors on the [durable target](../../tests/mongodb/validation/core-v1/README.md)
+using the existing Mako interface. V1 is our release name.
+MongoDB Stable API v1 is a request setting with its own
 [rules](../../spec/mongodb/8.0/interface.md#stable-api-selection).
 
 ## V1 scope
@@ -56,6 +58,15 @@ seven source questions. M6 reproduced the inputs and verified 6,637
 required positions. [Independent predictions](../../spec/mongodb/8.0/validation/core-v1/README.md#revisions-and-decisions)
 retain their own verdicts.
 
+## Compatibility layer milestones
+
+| Milestone | Result |
+|---|---|
+| Run against the frozen register | The memory and durable executables each use the same source-derived predicates and the pinned C driver. Each report identifies one target. |
+| Close missing behaviors | The layer now validates greeting metadata, handles numeric index paths, preserves the transaction failure name and executes large eligible insert batches in bounded groups. No core storage changes were required. |
+| Verify the application workflows | Memory passed 139 behaviors. The six histories that reopen a database require durable storage. The durable run passed all 142 behaviors, including the three restart obligations. |
+| Publish evidence | The [implementation reports and reproduction commands](../../tests/mongodb/validation/core-v1/README.md) account for all 6,637 durable positions and record the supplemental predictions separately. |
+
 ## What can wait
 
 - **V1.1 candidates.** Keep [GridFS](../../spec/mongodb/8.0/interface.md#gridfs),
@@ -98,8 +109,8 @@ Count each shared behavior once.
                               |
                  versioned executable contract
                    /                        \
-        V1 reference validation        Later implementation
-        MongoDB 8.0 + real driver      Mako in memory and durable
+        V1 reference validation        V1 layer validation
+        MongoDB 8.0 + real driver      Memory and durable storage
 ```
 
 - The [8.0 manual](https://www.mongodb.com/docs/v8.0/reference/command/)
@@ -120,8 +131,9 @@ Count each shared behavior once.
 - A failure is a question about a particular obligation. Check the adapter,
   profile and source citation first. If the rule is ambiguous, keep it open
   until documentary evidence resolves it. A failing MongoDB check triggers
-  source review, never a rewrite from observed output. Fix Mako only against a
-  reviewed rule. Land contract changes separately from implementation changes.
+  source review, never a rewrite from observed output. Fix the compatibility
+  layer against a reviewed rule. Land contract changes separately from
+  implementation changes.
 
 ## Full compatibility backlog
 
@@ -773,15 +785,16 @@ An execution verdict belongs to a specific contract, adapter and profile.
 
 ## Working cadence
 
-For V1, select the next missing behavior from the scope register.
-Start with [focused offline checks](../../spec/mongodb/8.0/README.md#quick-offline-iteration)
-and group related live selections in a single invocation. Use the
-[reference procedure](../../spec/mongodb/8.0/completion.md#iteration)
-at checkpoints. Preserve individual failures on a mixed run even if the
-overall exit status includes failures outside V1.
+For V1 maintenance, start with the affected behavior in the scope register.
+Use `units` for focused Rust regressions and [offline modules](../../spec/mongodb/8.0/README.md#quick-offline-iteration)
+for changes to the runner. Exercise the affected history in memory, then
+run the [V1 checks](../../tests/mongodb/validation/core-v1/README.md#reproduction)
+at a release checkpoint. Use durable storage for every restart assertion.
+Only a new contract revision calls for a new [reference audit](../../spec/mongodb/8.0/completion.md#iteration).
+Keep uncovered forms in the broader backlog.
 
 <details>
-<summary>Full-suite scheduling, later Mako runs and distributed deployments</summary>
+<summary>Full-suite scheduling and distributed deployments</summary>
 
 Inspect the [compiled contract](../../spec/mongodb/8.0/README.md#inspect-a-contract-before-execution)
 with `export --case NAME`. Each named history has a digest covering
