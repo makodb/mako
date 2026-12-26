@@ -366,6 +366,14 @@ of 160,702 primary steps. The C driver matched 4,298 of 4,507
 private programs. All 74 selections finished. One replica failed
 to stop cleanly after completing its API steps.
 
+The [interface and driver audit](../../spec/mongodb/8.0/validation/README.md#interface-and-driver-review)
+at `debb88f6ab` covers 23,269 histories. MongoDB matched 162,704 of
+163,775 steps. The C driver matched 4,704 of 4,950 private programs.
+The checkpoint distinguishes 4,920 rules with complete scheduled
+evidence from 305 with partial evidence and 249 without a pass.
+It also records open driver requirements and the separate repeat
+of 41 unchecked steps. Mako validation remains on hold.
+
 The [reply conditions](../../spec/mongodb/8.0/README.md#reply-conditions)
 link optional fields and omissions to specific rules. Reconcile the
 confirmed field observations in each new audit. For a missing field

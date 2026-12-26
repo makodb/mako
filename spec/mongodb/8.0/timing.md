@@ -410,6 +410,36 @@ time. The main suite took 41 minutes on the clock. Report verification
 and source review are separate. The next optimization target is the
 frequency of these deployment runs between changes to their inputs.
 
+## December 26 interface and driver review audit
+
+The [interface audit](validation/README.md#interface-and-driver-review)
+on `debb88f6ab` started at 08:50 UTC and ended at 10:27 UTC.
+MongoDB used 97 minutes 28 seconds. The 51 private C selections
+used 157.639 seconds in parallel. Adding the two would double-count
+their overlap. Report reconciliation took another 174.778 seconds.
+
+| Part of the MongoDB invocation | Seconds |
+|---|---:|
+| Compilation and test discovery | 78.105 |
+| 3,937 offline checks | 51.352 |
+| Main MongoDB suite | 2,479.536 |
+| Driver helpers | 668.919 |
+| Queryable encryption | 651.135 |
+| Preset resharding | 305.312 |
+| Chained replication | 266.069 |
+| Other 24 selections | 1,031.806 |
+| Remaining startup, orchestration and shutdown | 315.315 |
+| **Total** | **5,847.549** |
+
+Of 1,252 groups in the main suite, 23 ran for more than five
+minutes. The 12 router and 11 two-shard groups used 10,122 of 16,406
+combined group seconds (61.7%). The three longest each took about
+20 minutes and involved moving to a dedicated config server.
+These groups ran concurrently. The main suite took 41 minutes
+19 seconds on the clock. Keep these transitions in full audits.
+For targeted validation give short cleanup cases their own
+selection and include the full transition when its behavior changes.
+
 ## Reading historical checks
 
 The comparison tools read the root specification and its Python

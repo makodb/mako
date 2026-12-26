@@ -91,6 +91,13 @@ TOPICS = (
     ("Absent GridFS metadata", "client.grid_metadata_absent"),
     ("Transaction option diagnostics", "client.txn_local_read client.txn_local_write "
      "client.txn_local_preference client.txn_local_unack"),
+    ("Server discovery from FUNCTION_NAME alone", "client.faas_function"),
+    ("Updated cluster time on a live read retry", "client.fault_clock_refresh"),
+    ("Repeated literal at sign in credentials", "client.uri_literal_rejection"),
+    ("Invalid SRV service name", "client.uri_srv_service_warning"),
+    ("Round trip time after disconnect", "client.rtt_disconnect"),
+    ("Negative round trip sample", "client.rtt_negative"),
+    ("Previous read error after failed reselection", "client.selection_read_previous"),
     ("Clocks on retryable reads", "client.retry_clock_refresh"),
     ("ObjectId process bytes after fork", "client.oid_fork"),
     ("Capped filter in collection name enumeration", "client.list_collections_capped"),

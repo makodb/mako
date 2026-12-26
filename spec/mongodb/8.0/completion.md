@@ -278,6 +278,15 @@ after the last step. The [checkpoint](validation/bindings-checkpoint.md)
 and [comparison](validation/bindings-changes.md) distinguish rule
 gaps from deployment outcomes and new histories.
 
+The [interface and driver review](validation/README.md#interface-and-driver-review)
+at `debb88f6ab` covers 23,269 histories and 5,474 rules. Of these, 4,920
+passed everywhere. The [rule index](validation/interfaces-rules.md)
+locates 554 with incomplete evidence. Of 163,775 MongoDB steps,
+1,030 differed and 41 were unchecked. All 41 passed in a separate
+repeat. The [driver evidence](validation/interfaces-driver.md) links
+1,057 rules to specific source requirements and records remaining
+partial and open entries.
+
 ## Evidence and decisions
 
 Use the pinned 8.0 manual, driver specifications and public C driver

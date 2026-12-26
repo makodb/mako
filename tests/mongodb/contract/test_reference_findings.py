@@ -267,6 +267,21 @@ class Findings(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "compaction attempt"):
                 findings.position(selection, {**failure, **edits}, rules)
 
+    def test_discovery_and_retry_topics_leave_unrelated_monitoring_unclassified(self):
+        common = ["client.api_omitted", "client.monitor"]
+        topics = ("faas_function", "fault_clock_refresh", "uri_literal_rejection", "uri_srv_service_warning",
+                  "rtt_disconnect", "rtt_negative", "selection_read_previous", "retry_clock_refresh")
+        labels = set()
+        for suffix in topics:
+            field = "client." + suffix
+            rules = {k: {} for k in [*common, field]}
+            title, keys = findings.classify("example", [*common, field], rules)
+            self.assertEqual(keys, [field])
+            self.assertNotEqual(title, "Needs classification")
+            labels.add(title)
+            self.assertEqual(findings.classify("example", common, rules)[0], "Needs classification")
+        self.assertEqual(len(labels), len(topics))
+
     def test_distinguish_batch_size_from_retained_bulk_results(self):
         rules = {"client.bulk_size": {}, "client.bulk_split_errors": {}, "client.bulk_counts": {}}
         for rule, title in (("client.bulk_size", "Size of previously added bulk namespaces"),

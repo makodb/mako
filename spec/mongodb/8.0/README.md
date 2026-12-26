@@ -9,6 +9,14 @@ for measured coverage, then check the [milestones](completion.md#milestones)
 and the [remaining limits](interface.md#domain-and-obligations-still-open).
 Focused results on later revisions appear in the [progress log](progress.md).
 
+The [interface checkpoint](validation/interfaces-checkpoint.md)
+at `debb88f6ab` covers 5,474 written rules. Of these 4,920 passed
+at every scheduled site, 305 at some and 249 at none. The [rule
+index](validation/interfaces-rules.md) traces each gap. The [driver
+review](validation/interfaces-driver.md) distinguishes requirements
+from evidence. The [audit](validation/README.md#interface-and-driver-review)
+preserves 41 unchecked positions alongside a separate successful repeat.
+
 The [argument and option checkpoint](validation/bindings-checkpoint.md)
 at `076f0d98e9` covers 5,324 rules. Of these 4,809 passed at every
 scheduled site, 285 at some and 230 at none. All MongoDB steps have

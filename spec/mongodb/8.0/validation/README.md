@@ -2,11 +2,12 @@
 
 ## Latest full audit
 
-See [CRUD arguments and option controls](#crud-arguments-and-option-controls)
-at `076f0d98e9` for the latest complete set of selections. The
-[checkpoint](bindings-checkpoint.md) summarizes rule coverage,
-command and option evidence and remaining differences. The
-[rule index](bindings-rules.md) links 515 rules with incomplete evidence.
+See [Interface and driver review](#interface-and-driver-review)
+at `debb88f6ab` for the latest complete set of selections.
+The [checkpoint](interfaces-checkpoint.md) summarizes the results.
+The [rule index](interfaces-rules.md) links 554 rules with incomplete
+evidence. The [driver review](interfaces-driver.md) distinguishes
+source coverage from validation of the linked rules.
 The [progress log](../progress.md) also records focused runs.
 Each audit applies only to its stated source, contract and harness.
 
@@ -1168,6 +1169,134 @@ file=spec/mongodb/8.0/validation/arguments-options.json
 python3 tests/mongodb/contract/reference_findings.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/option_report.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/assertion_evidence.py --revision 7e5c03f0e6 "$file"
+```
+
+## Interface and driver review
+
+The [audit](interfaces-options.json) covers 23,269 distinct histories
+at `debb88f6abdae3810bc6d36f8435c3e3475878da`, contract `76eb7ac365e8e0f3`,
+harness `9160ba711fc230cd`. The 80 selections used MongoDB Community
+8.0.38 and libmongoc 2.6.1. All 3,937 offline checks passed.
+The [MongoDB invocation took 97 minutes 28 seconds](../timing.md#december-26-interface-and-driver-review-audit).
+
+| Selection | Histories or programs passed | MongoDB steps passed |
+|---|---:|---:|
+| Main | 17,054 / 17,584 | 141,949 / 142,956 |
+| 28 supplemental | 2,235 / 2,299 | 20,755 / 20,819 |
+| 51 private C | 4,704 / 4,950 | Separate driver checks |
+
+### Rules and driver scope
+
+The [checkpoint](interfaces-checkpoint.md) counts each rule once,
+including alternative predictions. Of 5,474 scheduled rules, 4,920
+passed at every site (89.9%), 305 at some and 249 at none. That
+measures the current rule set. The full API has no known denominator.
+The [rule index](interfaces-rules.md) traces 9,330 missed occurrences.
+A step may count against several rules. Each of the 554 affected rules
+lacks credit in exactly one channel at this revision.
+
+| Channel with incomplete evidence | Some sites passed | None passed |
+|---|---:|---:|
+| Primary MongoDB steps | 242 | 80 |
+| Independent predictions on the same observations | 33 | 144 |
+| Private driver programs | 30 | 25 |
+| Total | 305 | 249 |
+
+The [driver evidence](interfaces-driver.md) accounts for 3,857 flagged
+lines in 92 documents. The 1,038 entries at this revision include 332
+with cases, 380 partial, 74 open, 35 disputes and 217 concerning
+design, other versions or context. The 1,057 linked rules include
+954 with full evidence, 45 with partial evidence and 58 with none.
+Even when all linked rules pass, a partial entry still has untested
+requirements. Later reviews appear in the [current ledger](../driver-review.md).
+
+### MongoDB observations
+
+Of 163,775 scheduled steps, 162,704 matched, 1,030 differed and 41
+received no verdict. Setup and overlapping selections count separately.
+Of 594 first differences, 471 had a matching second prediction, 40
+matched neither and 83 had no second verdict. Those last two groups
+span [42 topics](interfaces-checkpoint.md#topics-without-a-matching-second-prediction-on-the-first-difference).
+Another 436 steps differed later in the same histories. Of 2,808
+independent predictions, 1,328 matched. Some explicitly check a
+competing interpretation. A match leaves the original difference in
+the [comparison index](interfaces-findings.md).
+
+The [comparison with the previous audit](interfaces-changes.md)
+identifies 21,941 histories with unchanged digests, 310 edited,
+1,018 added and none removed. On identical histories, 962 MongoDB
+positions and 209 private programs differed in both audits. Two
+MongoDB positions differed only in the earlier audit. Three differed
+only in the later audit. New histories account for 65 MongoDB
+differences and 37 private program differences.
+
+At step 74 of `partition_drain_left_indexed_cleanup` the cleanup
+request hit the 120 second limit. The 41 positions from 75 through
+115 remain unchecked in the sealed audit. The other two differences
+on unchanged histories involved the single-shard commit counter and
+a delay just below the 80 ms lower bound. Separate repeats on the
+same revision passed all 920 steps including the unchecked tail.
+These results receive no credit in the original audit.
+
+| Repeated selection | Steps passed | Raw report SHA-256 |
+|---|---:|---|
+| `partition-drain` | 708 / 708 | `62ddc076a157334bbd97e459986ff9ee80ad41fa09667e70d5c3a03774e8dd5e` |
+| `router-recovery` | 98 / 98 | `dd84c978334f42973e23bc706622dc31a6f67e9a532d8e1568355d9144c7bf1a` |
+| `failpoints` | 114 / 114 | `fe54843258c9afec1585b79e3d212ec32c423786ef1d0d907601ef3429e354f1` |
+
+### Public and private driver checks
+
+The [published assertion file](interfaces-assertions.json) accounts
+for 6,294 matches, nine differences, 2,400 gated sites and two ignored
+sites. Six differences concern load balancing and three concern
+discovery and monitoring.
+
+The [private comparison index](interfaces-private.md) verifies all
+4,950 program digests. Among 248 paired programs both passed in two
+pairs and only the release program passed in 246. That accounts for
+every private program failure. Some controls change the peer response
+or time unit. Of 17,731 calls, 17,394 matched, 236 differed, ten were
+interrupted by a peer and 91 lacked a URI handle.
+
+### Commands and options
+
+All 158 [active commands](interfaces-commands.md) have passing C events
+and raw rejections. There are 154 raw successes, a clean exit for
+`shutdown` and three Enterprise audit commands with no success.
+Of 460 [option paths](interfaces-coverage.md), 455 have passing replies
+and three have clean exits. Isolated success and rejection pairs cover
+380. Additional controls cover 56 unrestricted types, 16 search
+service paths and two exits. Six remain outside those categories.
+The [strict](interfaces-fields.md) and [accepted](interfaces-accepted.md)
+tables cover Stable API v1. All 320 operator roles have a passing
+C event. The expression use of `$vectorSearch` is the one role
+without a raw success. No command is certified complete.
+
+### Reproduction
+
+Keep the exported history in `histories/` alongside the audit.
+The rule reader checks its SHA-256 digest against the manifest
+before accounting for each interrupted position.
+
+Regenerate from the repository root with the updated report readers.
+For the private index set `old` to a trusted checkout of `debb88f6ab`
+so the private programs are compiled with their original inputs.
+
+```sh
+base=spec/mongodb/8.0/validation/interfaces
+for tool in reference_findings option_report assertion_evidence strict_report stable_report command_report checkpoint_report rule_report driver_evidence
+do
+  python3 -B tests/mongodb/contract/"$tool".py --revision debb88f6ab "$base-options.json"
+done
+python3 -B tests/mongodb/contract/reference_changes.py 076f0d98e9 spec/mongodb/8.0/validation/bindings-options.json debb88f6ab "$base-options.json"
+PYTHONPATH="$old/tests/mongodb/contract:$old/spec/mongodb/8.0" python3 -B -c '
+import sys
+sys.path.insert(0, "tests/mongodb/contract")
+import reference_findings
+sys.path.pop(0)
+import private_profiles
+private_profiles.main()
+' --revision debb88f6ab "$base-options.json"
 ```
 
 ## CRUD arguments and option controls
