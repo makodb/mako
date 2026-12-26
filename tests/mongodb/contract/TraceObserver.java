@@ -10,6 +10,7 @@ import com.mongodb.event.CommandListener;
 import com.mongodb.event.CommandStartedEvent;
 import com.mongodb.event.CommandSucceededEvent;
 import com.mongodb.observability.ObservabilitySettings;
+import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationRegistry;
 import io.micrometer.tracing.handler.DefaultTracingObservationHandler;
 import io.micrometer.tracing.otel.bridge.OtelCurrentTraceContext;
@@ -32,6 +33,7 @@ import java.util.logging.Level;
 import java.util.logging.LogRecord;
 import java.util.logging.Logger;
 import org.bson.Document;
+import org.bson.BsonDocument;
 
 // All spans stay in this process. Retain structural fields only.
 public final class TraceObserver implements SpanExporter, CommandListener {
@@ -41,15 +43,46 @@ public final class TraceObserver implements SpanExporter, CommandListener {
     final CountDownLatch heartbeat = new CountDownLatch(1);
     volatile boolean done;
     final Document result = new Document();
+    volatile int expectedPort;
+    volatile boolean compareFind;
+    volatile BsonDocument publicFind;
+
+    // The fixture uses an empty find filter. Compare inside the process so no
+    // command bodies or session metadata are exported to the test report.
+    static final Set<String> METADATA = Set.of("lsid", "$db", "$clusterTime", "signature");
+
+    void comparePayload(Document row, String text) {
+        try {
+            BsonDocument decoded = BsonDocument.parse(text);
+            row.put("parsed", true);
+            row.put("containsFind", publicFind != null && publicFind.get("find").equals(decoded.get("find")));
+            row.put("sameDocument", publicFind != null && publicFind.equals(decoded));
+            row.put("noMetadata", METADATA.stream().noneMatch(decoded::containsKey));
+            for (String k : METADATA) decoded.remove(k);
+            row.put("publicFields", publicFind != null && publicFind.equals(decoded));
+        } catch (RuntimeException malformed) {
+            row.put("parsed", false);
+            row.put("sameDocument", false);
+            row.put("noMetadata", false);
+        }
+    }
 
     @Override public CompletableResultCode export(Collection<SpanData> group) {
         for (SpanData span : group) {
             Document row = new Document("trace", span.getTraceId()).append("id", span.getSpanId())
-                .append("parent", span.getParentSpanId()).append("name", span.getName());
+                .append("parent", span.getParentSpanId()).append("name", span.getName())
+                .append("kind", span.getKind().name());
             span.getAttributes().forEach((k, v) -> {
                 String key = k.getKey();
                 if (key.equals("db.query.text")) {
                     row.put("payload", true);
+                    if (compareFind && v instanceof String s) comparePayload(row, s);
+                } else if (key.equals("server.port")) {
+                    row.put("portMatches", v instanceof Long port && port == expectedPort);
+                    row.put("portValue", Integer.toString(expectedPort).equals(v.toString()));
+                } else if (Set.of("db.system.name", "db.namespace", "db.collection.name", "db.operation.summary",
+                                  "db.query.summary", "network.transport", "server.address").contains(key)) {
+                    if (v instanceof String) row.put(key, v);
                 } else if (Set.of("db.operation.name", "db.command.name", "db.mongodb.cursor_id",
                                   "db.response.status_code", "error.type", "exception.type").contains(key)) {
                     row.put(key, v.toString());
@@ -69,6 +102,14 @@ public final class TraceObserver implements SpanExporter, CommandListener {
 
     @Override public void commandStarted(CommandStartedEvent e) {
         commands.add(e.getCommandName());
+        if (compareFind && e.getCommandName().equals("find")) {
+            // The event may expose an immutable raw BSON document. Its clone
+            // can be immutable as well. Remove metadata on a new map only.
+            BsonDocument copy = new BsonDocument();
+            copy.putAll(e.getCommand());
+            for (String k : METADATA) copy.remove(k);
+            publicFind = copy;
+        }
         if (e.getCommandName().equals("getMore")) {
             result.put("request", e.getCommand().getInt64("getMore").getValue() + "");
         }
@@ -148,6 +189,9 @@ public final class TraceObserver implements SpanExporter, CommandListener {
 
     Document run(int port, Document request) throws InterruptedException {
         watch();
+        expectedPort = port;
+        compareFind = (request.getInteger("case") == 20 || request.getInteger("case") == 21)
+            && request.getBoolean("payload", false);
         ObservationRegistry registry = ObservationRegistry.create();
         try (SdkTracerProvider provider = SdkTracerProvider.builder()
                 .addSpanProcessor(SimpleSpanProcessor.create(this)).build()) {
@@ -170,17 +214,31 @@ public final class TraceObserver implements SpanExporter, CommandListener {
             if (request.getBoolean("registry", true)) builder.observabilitySettings(tracing.build());
             try (MongoClient client = MongoClients.create(builder.build())) {
                 try {
-                    operate(client, request);
+                    if (request.containsKey("host")) {
+                        Observation host = Observation.start(request.getString("host"), registry);
+                        try (var scope = host.openScope()) {
+                            operate(client, request);
+                        } finally {
+                            host.stop();
+                        }
+                    } else {
+                        operate(client, request);
+                    }
                     result.put("result", "ok");
                 } catch (MongoException e) {
                     result.put("result", e.getClass().getName());
                     result.put("code", e.getCode());
                 }
+                // The test scope ends before any endSessions at client teardown.
+                if (request.getInteger("case") == 21) result.put("scopeEnd", spans.size());
                 done = true;
                 if (request.getInteger("case") == 13) heartbeat.await(6, TimeUnit.SECONDS);
             }
         }
-        return result.append("spans", spans).append("commands", commands).append("messages", messages);
+        if (compareFind && (publicFind == null || !publicFind.isString("find")))
+            throw new IllegalStateException("missing started event for payload comparison");
+        int count = result.getInteger("scopeEnd", spans.size());
+        return result.append("spans", spans.subList(0, count)).append("commands", commands).append("messages", messages);
     }
 
     public static void main(String[] args) throws Exception {

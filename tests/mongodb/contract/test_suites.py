@@ -139,6 +139,7 @@ class SuiteTests(unittest.TestCase):
                             "timeout-key-vault": helpers,
                             "oidc-human": helpers,
                             "trace-client": helpers,
+                            "trace-fields": helpers,
                             "generic-commands": helpers,
                             "dbrefs": helpers,
                             "uuid-binary": helpers,

@@ -239,6 +239,10 @@ TOPICS = (
      "client.trace_explicit client.trace_omitted client.trace_payload"),
     ("Cursor operation spans", "client.trace_cursor client.trace_command_cursor client.trace_siblings"),
     ("Trace exception types", "client.trace_network client.trace_server"),
+    ("Unified span expectations", "client.span_tree_default client.span_tree_disabled client.span_tree_enabled"),
+    ("Find trace configuration and span fields", "client.span_default client.span_override client.span_context "
+     "client.span_operation client.span_command client.span_endpoint client.span_document client.span_success "
+     "client.span_kind client.span_transport client.span_omissions client.span_content"),
     ("Trace context when logging", "client.trace_retry client.trace_insert client.trace_selection "
      "client.trace_checkout client.trace_transaction client.trace_monitor"),
     ("Proxy client configuration and hello", "client.socks_hello client.socks_refused client.socks_methods"),

@@ -3,7 +3,7 @@
 import secrets
 import socket
 
-from mongo80 import trace_prose as model, trace_samples
+from mongo80 import trace_fields, trace_prose as model, trace_samples, trace_tree
 from mongo80.terms import same_pattern
 import java_observer
 import pool_target
@@ -12,7 +12,8 @@ import timeout_stream_target
 
 def observe(port, req, java):
     if (java is None or type(port) is not int or not 0 < port < 65536
-            or not any(same_pattern(req, p.steps[0].request) for p in model.histories())):
+            or not any(same_pattern(req, p.steps[0].request)
+                       for p in (*model.histories(), *trace_fields.histories(), *trace_tree.histories()))):
         raise ValueError("unregistered tracing program")
     from pymongo import MongoClient
     action = req["action"]
@@ -27,6 +28,14 @@ def observe(port, req, java):
             admin.admin.command({"createUser": model.APP, "pwd": password, "roles": [{"db": db.name, "role": "read"}],
                                  "mechanisms": ["SCRAM-SHA-256"]})
             req = {**req, "secret": password}
+        if action == "tree":
+            import trace_match
+            policy = req["observeTracingMessages"]
+            java_req = {k: v for k, v in req.items() if k not in ("checks", "observeTracingMessages", "client")}
+            if "enableCommandPayload" in policy:
+                java_req["payload"] = policy["enableCommandPayload"]
+            raw = java_observer.execute(java, port, java_req, req["environment"])
+            return trace_match.snapshot(raw, req["client"], req["checks"])
         if action == "selection":
             # A reserved, non-listening endpoint avoids DNS and port reuse.
             with socket.socket() as unavailable:
@@ -41,7 +50,8 @@ def observe(port, req, java):
                 control.enable(False)
         else:
             raw = java_observer.execute(java, port, req, req["environment"])
-        sample = trace_samples.measure(action, raw)
+        reader = trace_fields if req["case"] == 20 else trace_samples
+        sample = reader.measure(action, raw)
         if "install" in req:
             sample["faults"] = timeout_stream_target.entries(control)
         if action in ("insert", "monitor", "transaction"):

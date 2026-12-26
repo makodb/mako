@@ -14653,6 +14653,19 @@ scan ran. Both independent profiling predictions still differed.
 The report replayed, two manifests agreed and 3,940 offline checks
 passed. No Mako run.
 
+**Separate exported trace fields, scope and unified span assertions**
+(`6ba39918b9598170`, 23,284 histories, 5,493 rules, 2,776 documents).
+The supplemental Java observer checked exported find spans. Eleven
+of fifteen new histories matched. All three unified payload settings
+and all 45 tree comparisons matched. Public fields agreed after both
+sides dropped metadata. The unfiltered comparison, metadata omission,
+port attribute type and span kind differed. The port value agreed.
+These observations include Micrometer and its OpenTelemetry bridge.
+They cannot establish a server or libmongoc deviation. The prior
+tracing suite matched 63 of 69 steps. Both reports replayed after
+copying the started event into a mutable map, two manifests agreed
+and 3,948 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
