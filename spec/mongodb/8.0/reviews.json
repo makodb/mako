@@ -707,6 +707,16 @@
       ],
       "reason": "The wire grammar requires documents throughout the array. The server IDL does not declare an element type. Compare the permissive reading in the presence of one wildcard on a topology with an eligible primary."
     },
+    "balance.no_session": {
+      "kind": "interpretation",
+      "related": [
+        "balance.post_abort",
+        "balance.aborted",
+        "balance.survivor",
+        "balance.visible"
+      ],
+      "reason": "The manual describes inactive sessions holding transactional locks. The release test measures completion using the router abort counter, without asserting immediate removal from the session listing. Test that stronger interpretation independently after the count changes."
+    },
     "api.primary_execution": {
       "kind": "interpretation",
       "reason": "The manual, version list and declaration support strict refusal. A separate application of the ordinary move postcondition tests what happened if the command executed. It grants no admission to version one.",

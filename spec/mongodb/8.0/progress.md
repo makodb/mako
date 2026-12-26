@@ -14450,6 +14450,19 @@ retries disabled. The heartbeat outage checks matched all 21 calls
 and MongoDB matched all 64 discovery steps. All three reports replayed,
 two manifests agreed and 3,895 offline checks passed. No Mako run.
 
+**Trace cursor and transaction ownership after a proxied disconnect**
+(`c5925e01cde8a510`, 23,021 histories, 5,411 rules, 2,775 documents).
+The [driver review](driver-review.md) covers 2,549 of 3,857 flagged
+lines. Close either of two sockets on the same service. The sibling
+cursor drained and the sibling transaction committed. The disconnected
+cursor disappeared. For transactions the router counted one abort,
+currentOpen fell by one and only the surviving insert persisted.
+The release test uses the abort counter. Immediate disappearance from
+the local idleSession listing was a stronger independent prediction
+and differed in all four cases. MongoDB matched all 179 primary steps.
+The report replayed, two manifests agreed and 3,899 offline checks
+passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

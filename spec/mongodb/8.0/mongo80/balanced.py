@@ -59,7 +59,8 @@ def missing():
 
 
 def wire_cases():
-    return [bootstrap(), connections(), missing()]
+    from . import balanced_disconnect
+    return [bootstrap(), connections(), missing(), *balanced_disconnect.histories()]
 
 
 def client():

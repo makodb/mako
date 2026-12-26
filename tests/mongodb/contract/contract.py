@@ -160,6 +160,7 @@ from mongo80 import catalog_storage, declared_storage
 from mongo80 import encrypted_crud
 from mongo80 import encrypted_catalog
 from mongo80 import auth_monitor, auth_retries, balanced, balanced_logs, key_vault, lb_programs, primary_catchup
+from mongo80 import balanced_disconnect
 from mongo80 import crypt_commands, oidc, queryable
 from mongo80 import record_replication
 from mongo80 import await_commit, initial_sync, member_discovery, member_scan, replica_options
@@ -2212,7 +2213,8 @@ def validate(plans, rules, layer="wire"):
                 raise ValueError("invalid key vault history")
         if plan.profile == replica.AUTH_BALANCED and (layer != "wire" or plan != lb_programs.bootstrap()):
             raise ValueError("invalid authenticated router setup")
-        if plan.profile == replica.BALANCED or any(isinstance(s, balanced.Socket) for s in plan.steps):
+        if plan.profile == replica.BALANCED or any(
+                isinstance(s, (balanced.Socket, balanced_disconnect.Disconnect)) for s in plan.steps):
             from mongo80.terms import same_pattern
             allowed = balanced.wire_cases() if layer == "wire" else [balanced.client(), *balanced_logs.histories()]
             if not any(same_pattern(plan, p) for p in allowed):
@@ -2410,6 +2412,9 @@ def validate(plans, rules, layer="wire"):
                         if plan not in (maintenance.background(), maintenance.background(reopen=True),
                                         maintenance.unchanged_options()):
                             raise ValueError(f"invalid background compaction transition in {plan.name}")
+                    elif plan.profile == replica.BALANCED and plan.name != balanced.INIT:
+                        if not wait or not any(same_pattern(plan, p) for p in balanced_disconnect.histories()):
+                            raise ValueError("unregistered load balanced disconnect observation")
                     elif "backup.worker" in step.rules:
                         if not wait or plan.profile != replica.ROUTER or not step.on_member:
                             raise ValueError("invalid backup worker observation")

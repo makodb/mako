@@ -461,6 +461,33 @@
     {"lines":[298,300,325,326],"status":"case","rules":["client.uri_dns_seeds"],"note":"Use closed answer sets and check the actual initial seed roster or the allowed distinct subsets."},
     {"lines":[332,335,339],"status":"case","rules":["client.uri_dns_options","client.uri_dns_reject"],"note":"Inspect parsed and resolved settings on accepted inputs and construction failure on published invalid cases."}
   ],
+  "load-balancers/load-balancers.md": [
+    {"lines":[14,15],"status":"context","rules":[],"note":"Keyword convention and vocabulary for the driver obligations below."},
+    {"lines":[34,36,41],"status":"partial","rules":["client.uri_parse","client.balance_required","client.balance_disabled"],"note":"Check URI parser cases and modes on ordinary servers. Check every combination of host count and conflicting options separately."},
+    {"lines":[49],"status":"partial","rules":["client.uri_dns_order","client.uri_dns_parse_261"],"note":"Separate lookup-first validation and the explicit incompatible options rejected by 2.6.1 before either resolver call."},
+    {"lines":[55,58],"status":"case","rules":["client.uri_txt_default","client.uri_txt_precedence","client.uri_dns_poll"],"note":"Check TXT enablement, URI override and skipped polling of a balanced SRV seed."},
+    {"lines":[67,68,69,70,71,73,76,77,79,81,84,85,92],"status":"partial","rules":["client.sdam_load_balanced","client.balance_lifetime","client.balance_selection"],"note":"Check the server role, wire version fields and complete lifecycle logs. The full callback property set and all topology flags remain open."},
+    {"lines":[108],"status":"partial","rules":["client.fault_lb_transaction","client.session_read_pin"],"note":"Check transaction pinning and session reuse. A service returning a deliberately short or missing timeout needs a specific case."},
+    {"lines":[113,119,121],"status":"partial","rules":["client.sdam_write","client.sdam_read_tagged","client.balance_selection","client.fault_lb_preference"],"note":"Check data-bearing status, selection and secondaryPreferred forwarding. Additional wire preference combinations remain."},
+    {"lines":[130,131,132,148],"status":"case","rules":["client.balance_required","client.balance_service","client.balance_disabled"],"note":"Observe the OP_MSG handshake, true flag, service identity and the ordinary-server diagnostic. Test the disabled control separately."},
+    {"lines":[151],"status":"partial","rules":["client.balance_service","client.balance_cursor","client.balance_reconnect"],"note":"Follow one connection and its replacement. Simultaneous cursors on a single non-pooled client need a separate program."},
+    {"lines":[158,159,160,164,166,167,169,172],"status":"partial","rules":["client.fault_lb_cursor","client.balance_cursor","client.balance_destroy","client.balance_buffer"],"note":"Check pinned continuation, exhaustion, explicit destruction and checkout events. Coverage of every cursor owner and multi-threaded cleanup remains open."},
+    {"lines":[176,177,178],"status":"case","rules":["client.balance_dropped","client.balance_release","client.balance_reconnect","client.fault_lb_cursor"],"note":"Observe a dropped getMore, no kill on destruction, checkout return and successful use of another socket."},
+    {"lines":[182,183,188],"status":"partial","rules":["client.fault_lb_transaction","client.session_read_pin"],"note":"Exercise transaction pinning, unpinning, repeated commits and cursor sharing. More independent simultaneous transactions need driver coverage."},
+    {"lines":[193,200],"status":"case","rules":["client.fault_lb_saturation"],"note":"Check purpose counts and the diagnostic under both cursor and transaction checkout pressure."},
+    {"lines":[208,209,210,212,213,219,220],"status":"partial","rules":["client.fault_lb_generation","client.fault_lb_monitor"],"note":"Check greeting errors and isolate generations and pool clearing by service. Additional authentication failures and server role invariance remain."},
+    {"lines":[225,226,227,230],"status":"case","rules":["client.balance_service","client.balance_log","client.fault_lb_monitor","client.balance_rejected"],"note":"Require the service on command callbacks and check service-specific pool clear events."},
+    {"lines":[234,235],"status":"design","rules":[],"note":"Configuration choices for enabling the service listener and detecting proxy connections."},
+    {"lines":[237],"status":"open","rules":[],"note":"Verify service certificates against the balancer identity through a TLS-terminating service fixture."},
+    {"lines":[240,241,243],"status":"case","rules":["balance.first","balance.later","client.balance_required"],"note":"Check negotiated and absent service identity across first and later greetings and the ordinary-server case."},
+    {"lines":[246,247],"status":"partial","rules":["balance.open_cursor","balance.reap_cursor","balance.survivor"],"note":"Check cursor removal after disconnect and the unaffected sibling socket in both orders. The optional reverse direction remains open."},
+    {"lines":[250],"status":"partial","rules":["balance.begin","balance.aborted","balance.survivor","balance.visible"],"note":"Observe disconnect aborts with two independent transactions. The optional closure of sockets on transaction expiration is separate."},
+    {"lines":[254,256],"status":"case","rules":["client.balance_disabled","client.balance_required"],"note":"Connect to the regular service port with balancing disabled and contrast the explicit unsupported mode."}
+  ],
+  "load-balancers/tests/README.md": [
+    {"lines":[12,14,15,20,21,28,29,34,36],"status":"design","rules":[],"note":"Evergreen task matrix, fixture scripts, test URI settings and pre-native service emulation. The isolated 8.0 fixture uses two real router proxy listeners."},
+    {"lines":[42],"status":"partial","rules":["client.fault_lb_cursor","client.fault_lb_transaction","client.fault_lb_generation","client.fault_lb_saturation"],"note":"Run the load balancer fixtures and check associated events. Other suites under every required load balanced configuration remain incomplete."}
+  ],
   "max-staleness/max-staleness-tests.md": [
     {"lines":[52],"status":"case","rules":["client.lag_cadence","client.lag_last_write"],"note":"Measure a configured heartbeat and successive observed write dates."},
     {"lines":[113],"status":"context","rules":[],"note":"Directs where the subsequent server-side tests should be implemented."},
@@ -489,6 +516,34 @@
     {"lines":[198],"status":"open","rules":[],"note":"The complete client error and close behavior for an unrecognized payload kind has no credited profile in this review."},
     {"lines":[229],"status":"case","rules":["wire.body","client.message_sections"],"note":"Require the database field on the request body and check the database at the chosen operation."},
     {"lines":[236],"status":"case","rules":["client.unchanged_input"],"note":"Check caller-owned bytes after generic helper success and failure, including nested inputs."}
+  ],
+  "mongodb-handshake/handshake.md": [
+    {"lines":[24,25],"status":"context","rules":[],"note":"Keyword and interpretation convention for the remainder of the document."},
+    {"lines":[40],"status":"partial","rules":["wire.query_hello","greeting.negotiate"],"note":"Legacy handshakes include the published spellings. Pre-8.0 case-sensitive servers need separate scope."},
+    {"lines":[51,52,53],"status":"partial","rules":["client.codec_hello","client.balance_required","client.api_connect"],"note":"Check protocol, first verb and helloOk. Preserve the OP_MSG-only driver requirement separately from the pinned C release's unversioned OP_QUERY greeting."},
+    {"lines":[56,57],"status":"case","rules":["client.helper_metadata_pressure"],"note":"Check that the declared backpressure version is the string 2 on initial handshakes."},
+    {"lines":[60,62],"status":"partial","rules":["greeting.negotiate","client.heartbeat_await"],"note":"Test hello negotiation and subsequent awaited monitoring. The negative legacy-server path needs a controlled peer."},
+    {"lines":[66,67,68,72,73],"status":"partial","rules":["client.idle_reselect","client.discovery_failed","client.metadata_connection","client.application_handshake","wire.negotiate"],"note":"Require a first greeting after reconnect, failed discovery handling and application handshake metadata. Monitor-only omission and every subsequent connection remain open."},
+    {"lines":[121,125,130,132,133,134,135,137,139,141,142,143,144,145,146,148,149,214,228,246],"status":"partial","rules":["client.metadata_connection","client.metadata_append","client.handshake_provider","client.handshake_agent","client.handshake_container"],"note":"Check required and optional fields on the supported OS, runtime and environment fixtures. Unknown OS and platform fallbacks are separate."},
+    {"lines":[174,175,179],"status":"partial","rules":["client.metadata_appname","client.metadata_late","client.metadata_late_261"],"note":"Distinguish pre-connection app names and the published restriction on a late setter from the C release. Additional absent-name controls remain."},
+    {"lines":[292,295,309,310,313,324,325],"status":"partial","rules":["client.handshake_limit","client.handshake_provider","client.handshake_conflict","client.handshake_function_name","client.handshake_gcp_release"],"note":"Check environment priority, conflicting providers, malformed inputs, omissions and byte budget. Compare independent GCP recognition rules."},
+    {"lines":[333,334,358,360,362,363,364],"status":"dispute","rules":["client.handshake_agent","client.handshake_agent_release"],"note":"Test fixed names, precedence, normalization and UTF-8 prefix length. The pinned C release omits the agent field."},
+    {"lines":[378,380],"status":"case","rules":["client.handshake_agent_absent","client.handshake_agent"],"note":"Check omission when no agent is selected and successful operation after inspecting environment variables."},
+    {"lines":[385],"status":"design","rules":[],"note":"Guidance for extending the upstream list of known agent names."},
+    {"lines":[399,401,404],"status":"partial","rules":["client.handshake_conflict","client.handshake_container"],"note":"Exercise the runtime's container signals and combinations. A filesystem without a container marker is a separate context."},
+    {"lines":[433,440,441,444],"status":"partial","rules":["client.scram_negotiate","client.scram_explicit","client.handshake_unknown_mechanism","x509.speculative"],"note":"Exercise preference, speculative authentication and unknown mechanism tolerance. Other reply shapes and mechanism combinations remain."},
+    {"lines":[451,452,481,491,497,498],"status":"partial","rules":["client.helper_metadata_initial","client.helper_metadata_successive","client.metadata_connection"],"note":"Check constructor, post-initialization and successive metadata. C interface shape and per-client isolation differ across driver implementations."},
+    {"lines":[514,516,517],"status":"partial","rules":["client.helper_metadata_alignment","client.metadata_alignment","client.metadata_alignment_261"],"note":"Check aligned driver entries including omissions and distinguish the C concatenation behavior in independent conversations."},
+    {"lines":[537,541,542],"status":"partial","rules":["client.helper_metadata_duplicate","client.helper_metadata_empty","client.metadata_tuple","client.metadata_tuple_261"],"note":"Test exact tuple duplicates and distinct entries with shared values. Include the C fieldwise behavior as an alternate case."},
+    {"lines":[546,547],"status":"case","rules":["client.helper_metadata_delimiter"],"note":"Exercise invalid delimiter strings in each wrapper field."},
+    {"lines":[561,563,564],"status":"partial","rules":["client.handshake_limit","greeting.app","greeting.size"],"note":"Check the BSON budget and application-name bounds. Exhaustive combinations of field reductions remain open."}
+  ],
+  "mongodb-handshake/tests/README.md": [
+    {"lines":[67],"status":"case","rules":["client.handshake_container"],"note":"Combine provider and container metadata on the same connection."},
+    {"lines":[91,97,103,110,118,124,131,134,136,140,141,150],"status":"dispute","rules":["client.handshake_agent","client.handshake_agent_release"],"note":"Compare the named and generic agent signals, precedence, normalization, size and provider coexistence with the pinned C omission."},
+    {"lines":[143,144,146,148],"status":"case","rules":["client.handshake_agent_absent"],"note":"Exercise empty, whitespace-only and missing signals and check the independent remaining environment metadata."},
+    {"lines":[164,167],"status":"case","rules":["client.helper_metadata_initial","client.helper_metadata_successive"],"note":"Exercise initial and appended wrapper information via the corresponding fixture actions."},
+    {"lines":[483,628],"status":"partial","rules":["client.helper_metadata_empty","client.helper_metadata_alignment"],"note":"Exercise the optional unset-name cases on the fixture helper. API applicability remains implementation specific."}
   ],
   "polling-srv-records-for-mongos-discovery/polling-srv-records-for-mongos-discovery.md": [
     {"lines":[20,21],"status":"context","rules":[],"note":"Interpret the document's normative vocabulary."},

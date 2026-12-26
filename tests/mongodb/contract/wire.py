@@ -383,6 +383,12 @@ def exchange(connection, number, step, env, *, workload=None, moving=None, check
                     raise TimeoutError("no matching change event within 30 seconds")
                 if step.command == "currentOp":
                     raise TimeoutError("no active insert in the private namespace within 30 seconds")
+                if "balance.aborted" in step.rules:
+                    raise TimeoutError("disconnected transaction not counted as aborted within 30 seconds")
+                if "balance.reap_cursor" in step.rules:
+                    raise TimeoutError("disconnected cursor still listed after 30 seconds")
+                if {"balance.open_cursor", "balance.begin"}.intersection(step.rules):
+                    raise TimeoutError("no matching idle cursor or transaction within 30 seconds")
                 raise TimeoutError("no writable primary within 30 seconds")
             time.sleep(interval)
             if workload is not None:

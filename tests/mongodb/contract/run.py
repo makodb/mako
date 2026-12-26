@@ -27,6 +27,7 @@ import reply_observations
 import transaction_observations
 from mongo80 import auth_monitor, auth_retries, external_pipes, member_discovery, range_cases, search_service
 from mongo80 import balanced, balanced_logs, key_vault, lb_programs, oidc, queryable
+from mongo80 import balanced_disconnect
 from mongo80 import backup_barriers, command_directory, locks, wire_compression, write_path_cases
 from mongo80 import admin_option_pairs, registration_option_pairs
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
@@ -750,6 +751,16 @@ def record_failure(target, failures, plan, index, step, error, *, continued=Fals
     print(f"{target} {plan.name} step {index} {step.command} {reason}", flush=True)
 
 
+def disconnect_application(plan, step, connections, listener):
+    if (type(step) is not balanced_disconnect.Disconnect or not any(s is step for s in plan.steps)
+            or not any(same_pattern(plan, p) for p in balanced_disconnect.histories())):
+        raise ValueError("invalid load balanced disconnect")
+    key = (listener, step.drop_slot)
+    if key not in connections or (listener, 1 - step.drop_slot) not in connections:
+        raise ValueError("missing load balanced socket pair")
+    connections.pop(key).close()
+
+
 def connection_key(port, step):
     if isinstance(step, balanced.Socket):
         return port, step.slot
@@ -1154,6 +1165,10 @@ def execute(target, plans, deployment, report, adapter):
                         else:
                             port = deployment.router_port if routed and not step.on_member else deployment.port
                         channel = connection_key(port, step)
+                        if type(step) is balanced_disconnect.Disconnect:
+                            if pending or inflight or responses.previous is not None:
+                                raise ValueError("pending commands during load balanced disconnect")
+                            disconnect_application(plan, step, connections, deployment.balanced["single"])
                         if type(step) is wire_compression.Reconnect:
                             if (pending or inflight or responses.previous is not None or channel not in connections
                                     or not contract.registered_compression(plan, "wire")):
