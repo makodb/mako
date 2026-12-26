@@ -19009,6 +19009,41 @@ response independently with OpenSSL. These tests do not read client
 cache contents. Key partitioning, exact time boundaries and freshness
 replacement have model tests only.
 
+### Stapled status identity and validity
+
+The [attachment cases](mongo80/ocsp_staples.py) use the same
+trusted leaf and a private issuer within each test. A local OpenSSL
+listener supplies one signed response and forwards application
+messages unchanged to an independently verified MongoDB TLS
+connection. This lets the client receive a response that a server
+might decline to staple. Check the signed subject, the status on a
+separate connection and both time bounds around the driver call.
+
+Require one greeting and an acknowledged ping for a current good
+response. Reject a response for a sibling certificate from the same
+issuer, an expired response and a response with a future start.
+Require a status verification error before any greeting or ping and
+no direct lookup in all three cases. This tests the client. It makes
+no prediction about which responses a MongoDB server will attach.
+
+### Reconnecting with SCRAM
+
+The [credential model](mongo80/scram_reconnect.py) uses opaque
+labels for password and salt identity, together with the iteration
+count and mechanism. A symbolic record must provide a salted
+password, both client and server keys or both representations.
+Only field names enter these model tests.
+
+With one C driver process and three fresh clients, verify the same
+authenticated identity and a separate successful authentication on
+each connection. Select one mechanism throughout, switch mechanisms
+and switch back, or update the account before the second client.
+Run the update with the same password and a fresh one in separate
+histories. All credentials are generated within the isolated
+fixture. Record public counters and authenticated users only.
+Successful authentication does not prove a cache hit or establish
+the private storage representation.
+
 ## Domain and obligations still open
 
 The wire ceiling is fixed to 25. Default size advertisements have

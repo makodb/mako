@@ -94,19 +94,31 @@ def issue(root, fixture, port):
                   .sign(ca_key, hashes.SHA256()))
     revoked = fixture["status"] == "revoked"
     status = ocsp.OCSPCertStatus[fixture["status"].upper()]
+    window = fixture.get("staple", "current")
+    subject = server
+    if window == "sibling":
+        subject = builder(name, server_key).sign(ca_key, hashes.SHA256())
+    start = now - timedelta(minutes=5)
+    end = now + timedelta(hours=2)
+    if window == "expired":
+        start, end = now - timedelta(minutes=45), now - timedelta(minutes=15)
+    if window == "future":
+        start = now + timedelta(minutes=15)
     response = (ocsp.OCSPResponseBuilder()
-                .add_response(cert=server, issuer=issuer, algorithm=hashes.SHA1(), cert_status=status,
-                              this_update=now - timedelta(minutes=5), next_update=now + timedelta(hours=2),
+                .add_response(cert=subject, issuer=issuer, algorithm=hashes.SHA1(), cert_status=status,
+                              this_update=start, next_update=end,
                               revocation_time=now - timedelta(minutes=10) if revoked else None,
                               revocation_reason=x509.ReasonFlags.cessation_of_operation if revoked else None)
                 .responder_id(ocsp.OCSPResponderEncoding.HASH, signer)
                 .certificates([signer]).sign(key, hashes.SHA256()).public_bytes(pem.Encoding.DER))
     # Verify the chain, signature and actual result independently of the driver.
     (root / "response.der").write_bytes(response)
+    (root / "subject.pem").write_bytes(subject.public_bytes(pem.Encoding.PEM))
     result = subprocess.run(["openssl", "ocsp", "-CAfile", "ca.pem", "-issuer", "issuer.pem", "-cert",
-                             "leaf.pem", "-respin", "response.der", "-no_nonce"], cwd=root, timeout=5,
+                             "subject.pem", "-respin", "response.der", "-no_nonce"], cwd=root, timeout=5,
                             capture_output=True, check=True)
-    if ("leaf.pem: " + fixture["status"]).encode() not in result.stdout:
+    if not any(line.strip() == fixture["status"].encode() or
+               line.strip() == ("subject.pem: " + fixture["status"]).encode() for line in result.stdout.splitlines()):
         raise Violation("unexpected issuer status")
     return server.serial_number, response
 

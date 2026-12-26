@@ -401,6 +401,12 @@ TOPICS = (
     ("Certificate chain and status reuse",
      "client.ocsp_path_good client.ocsp_path_revoked client.ocsp_path_unknown "
      "client.ocsp_path_intermediate"),
+    ("Signed certificate status attachments",
+     "client.ocsp_staple_current client.ocsp_staple_sibling client.ocsp_staple_expired "
+     "client.ocsp_staple_future"),
+    ("SCRAM authentication on new connections",
+     "client.scram_reconnect_same_sha1 client.scram_reconnect_same_sha256 client.scram_reconnect_mechanisms "
+     "client.scram_reconnect_rotate client.scram_reconnect_refresh"),
     ("Trace exception types", "client.trace_network client.trace_server"),
     ("Trace error placement and redaction", "client.span_retry_clean client.span_retry_first "
      "client.span_server_code client.span_server_app client.span_server_record client.span_network_command "

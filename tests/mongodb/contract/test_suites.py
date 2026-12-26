@@ -168,6 +168,8 @@ class SuiteTests(unittest.TestCase):
                             "pool-preparation": helpers,
                             "session-identities": helpers,
                             "ocsp-paths": helpers,
+                            "ocsp-staples": helpers,
+                            "scram-reconnect": helpers,
                             "retry-deadlines": helpers,
                             "generic-commands": helpers,
                             "dbrefs": helpers,

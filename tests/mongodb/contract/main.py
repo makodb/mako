@@ -149,6 +149,8 @@ def command_line():
                                           "pool-preparation",
                                           "session-identities",
                                           "ocsp-paths",
+                                          "ocsp-staples",
+                                          "scram-reconnect",
                                           "retry-deadlines",
                                           "generic-commands",
                                           "dbrefs",

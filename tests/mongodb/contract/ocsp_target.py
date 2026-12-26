@@ -6,13 +6,13 @@ import subprocess
 import time
 from urllib.parse import quote
 
-from mongo80 import ocsp_paths, ocsp_prose as model
+from mongo80 import ocsp_paths, ocsp_prose as model, ocsp_staples
 from mongo80.terms import Violation
 import ocsp_fixture
 
 
 def registered(plan):
-    return model.registered(plan) or ocsp_paths.registered(plan)
+    return model.registered(plan) or ocsp_paths.registered(plan) or ocsp_staples.registered(plan)
 
 
 def uri(port, plan, trust):

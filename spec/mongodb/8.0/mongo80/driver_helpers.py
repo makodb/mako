@@ -349,6 +349,8 @@ def histories():
     from . import pool_preparation
     from . import session_identities
     from . import ocsp_paths
+    from . import ocsp_staples
+    from . import scram_reconnect
     from . import read_deadlines, retry_budget, socks_prose
     from . import trace_cursors, trace_errors, trace_fields, trace_prose, trace_tree
     from . import background_auth, catalog_enumeration, lag_prose, ocsp_prose, scram_prose, secondary_seeds, uuid_binary
@@ -386,6 +388,8 @@ def histories():
             *pool_preparation.histories(),
             *session_identities.histories(),
             *ocsp_paths.histories(),
+            *ocsp_staples.histories(),
+            *scram_reconnect.histories(),
             *retry_budget.histories(),
             *generic_commands.histories(), *dbrefs.histories(), *lag_prose.histories(), *uuid_binary.histories(),
             *catalog_enumeration.registered(), *ocsp_prose.histories(), *scram_prose.histories(),

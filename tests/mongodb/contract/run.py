@@ -879,6 +879,9 @@ def execute(target, plans, deployment, report, adapter):
                     if rescans is None:
                         rescans = srv_rescan_target.observe(deployment, plans[1:])
                     actual = rescans[plan.name]
+                elif plan.suite == contract.ocsp_staples.SUITE:
+                    import staple_target
+                    actual = staple_target.observe(deployment, plan, tools.driver)
                 elif plan.suite in (contract.ocsp_prose.SUITE, contract.ocsp_paths.SUITE):
                     import ocsp_target
                     actual = ocsp_target.observe(deployment, plan, tools.driver)
@@ -894,6 +897,9 @@ def execute(target, plans, deployment, report, adapter):
                 elif plan.suite == contract.session_identities.SUITE:
                     import identity_target
                     actual = identity_target.observe(deployment, plan, tools.driver)
+                elif plan.suite == contract.scram_reconnect.SUITE:
+                    import reconnect_target
+                    actual = reconnect_target.observe(deployment, plan, tools.driver)
                 elif plan.suite == contract.background_auth.SUITE:
                     import background_auth_target
                     actual = background_auth_target.observe(deployment, plan, tools.driver)
@@ -951,6 +957,10 @@ def execute(target, plans, deployment, report, adapter):
                     report["sessionIdentities"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.ocsp_paths.SUITE:
                     report["ocspPaths"].append({"history": plan.name, "sample": actual})
+                if plan.suite == contract.ocsp_staples.SUITE:
+                    report["ocspStaples"].append({"history": plan.name, "sample": actual})
+                if plan.suite == contract.scram_reconnect.SUITE:
+                    report["scramReconnects"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.retry_budget.SUITE:
                     report["retryBudgets"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.budget_sessions.SUITE:
@@ -1521,7 +1531,8 @@ def deployment_groups(plans):
         group = [p for p in plans if p.profile == profile]
         if profile in contract.ocsp_prose.PROFILES:
             for program in group:
-                if not (contract.ocsp_prose.registered(program) or contract.ocsp_paths.registered(program)):
+                import ocsp_target
+                if not ocsp_target.registered(program):
                     raise ValueError("invalid OCSP test program")
                 yield profile, [program]
             continue
@@ -1638,6 +1649,7 @@ def deployment_groups(plans):
             allowed = {p.name: p for p in (*contract.monitoring_programs(), *contract.scram_prose.histories(),
                                            *contract.foreground_checks.histories(),
                                            *contract.session_identities.histories(),
+                                           *contract.scram_reconnect.histories(),
                                            *contract.background_auth.histories())}
             if any(p.name not in allowed or not same_pattern(p, allowed[p.name]) for p in group):
                 raise ValueError("invalid authenticated monitoring schedule or authentication fixture")
@@ -1932,6 +1944,8 @@ def empty_counts():
             "poolPreparation": [],
             "sessionIdentities": [],
             "ocspPaths": [],
+            "ocspStaples": [],
+            "scramReconnects": [],
             "retryBudgets": [], "stalenessSamples": []}
 
 
@@ -2076,6 +2090,8 @@ def evaluate_groups(target, binary, groups, adapter):
                       "poolPreparation",
                       "sessionIdentities",
                       "ocspPaths",
+                      "ocspStaples",
+                      "scramReconnects",
                       "retryBudgets", "selectionSamples", "stalenessSamples"):
             summary[field] += result[field]
         witnesses.update(result["passingWitnesses"])

@@ -14962,6 +14962,17 @@ checks all four identifier fields, time bounds and replacement.
 The 72 existing certificate cases passed. Both reports replayed,
 two manifests agreed and 4,079 offline checks passed. No Mako run.
 
+**Check signed certificate status and repeated authentication**
+(`f28781331ba840e9`, 23,605 histories, 5,837 rules, 2,810 documents).
+All 116 steps passed across six suites. On the local TLS listener,
+a current status allowed a greeting and ping. A sibling certificate,
+expired interval or future start stopped dispatch. Three independent
+C clients authenticated in each of five SCRAM schedules, including
+mechanism changes and password updates. The model covers cache
+keys and value shapes. The fixture cannot observe private cache
+hits. All six reports replayed, two manifests agreed and 4,086
+offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
