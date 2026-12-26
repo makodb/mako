@@ -21,18 +21,18 @@ owns concrete effects. Both deployment sizes use the same OCC+2PC driver.
 | Component | What it contains | Source LOC | Total LOC |
 |---|---|---:|---:|
 | Distributed STO | OCC, object contracts, clocks, generic OCC+2PC, range guards and verified decisions | 22,812 | 37,075 |
-| Mako node runtime | Node and manager services, administration CLI, RPC/storage/log effects, migration integration and recovery I/O | 17,216 | 28,399 |
-| RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 3,718 | 5,242 |
+| Mako node runtime | Node and manager services, administration CLI, RPC/storage/log effects, migration integration and recovery I/O | 17,776 | 30,222 |
+| RocksDB transaction support | Transactional rows, conflict handling, prepare/install and recovery in sto-rocksdb | 3,890 | 5,414 |
 | Masstree transaction adapter | Native C++ rows/buffers, thin STO callbacks and safe Rust participant API | 4,440 | 8,661 |
-| RocksDB-compatible Rust API | Database, transactions, batches, column families, HLC snapshots and embedded replica controls | 2,385 | 4,740 |
+| RocksDB-compatible Rust API | Database, transactions, batches, column families, HLC snapshots and embedded replica controls | 2,385 | 4,745 |
 | Sharding and migration | Routing, ownership and range transfer through storage and range-guard contracts | 16,897 | 32,631 |
-| Raft and durable log | Consensus, replication host and shared local/replicated journal storage | 18,502 | 28,560 |
+| Raft and durable log | Consensus, replication host and shared local/replicated journal storage | 18,525 | 28,583 |
 | SRPC | RPC transport, serialization, reactor/fibers and platform bindings | 20,994 | 38,696 |
 | Masstree engine | Ordered index, Rust bindings, native ABI, allocator, RCU and thread registration | 37,890 | 47,995 |
-| RocksDB storage contracts | Atomic byte-store contracts over the maintained rocksdb crate | 692 | 1,279 |
+| RocksDB storage contracts | Atomic byte-store contracts, native checkpoints and optional loopback S3 adapter | 1,480 | 2,738 |
 | Rust workloads | TPC-C, micro workload, benchmark configuration/CLI and mako_bench | 2,924 | 4,247 |
-| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 6,002 | 70,350 |
-| **Total** | | 154,472 | 307,875 |
+| Tests, models and tooling | Cross-component tests, models, benchmarks, automation and historical material | 6,002 | 71,123 |
+| **Total** | | 156,015 | 312,130 |
 
 LOC means nonblank lines including comments and inline tests/proofs. Source
 excludes separate test, proof and tooling files; Total includes all categories.
@@ -186,7 +186,7 @@ local/integration suite; performance measurement stays weekly/manual.
 - Raft and durable log: `raft-core`, `raft-host`, `raft-store`.
 - SRPC: `srpc`, `srpc-native`.
 - Masstree engine: `native-masstree`, `masstree`, `mtree-sys`, `native-storage-support`.
-- RocksDB storage contracts: `mako-rocksdb-store`.
+- RocksDB storage contracts: `mako-rocksdb-store`, `mako-rocksdb-cloud`.
 - Rust workloads: `mako-workloads`.
 - Tests, models and tooling: `mako-history`, `sto-test-datatypes`, `raft-replay`, `srpc-bench`, `srpc-rust-source-audit`, `srpc-verify`, `historical-models`, `protocol-models`, `system-tests`, `repository-tooling`.
 
@@ -197,6 +197,11 @@ Both modes use the common OCC + 2PC protocol and local/Raft journal. With
 Masstree, transactions run on a full in-memory committed image. Committed
 effects reach RocksDB in bounded batches, not only at checkpoints. Recovery
 replays the committed gap from the log.
+
+The optional `s3-sim` feature attaches a loopback filesystem to the working
+store only. Keep the local journal, manager and migration control stores
+independent. The [simulation guide](docs/testing/s3-simulation/README.md)
+records the opt-in build and component tests. Default builds need no AWS SDK.
 
 The standalone `mako-cache` and `mrx` engines, cache-only `mako-engine*` facades,
 `mrxdb` C API, `mtx` ABI, cache-only clock sequence, tools and CI entry points

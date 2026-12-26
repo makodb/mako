@@ -1,0 +1,392 @@
+{
+  "backend": "loopback Moto, one replica, remote deletion disabled",
+  "budgets": {
+    "checkpoint_ms": {
+      "limit": 500.0,
+      "measured": 27.791811,
+      "passed": true
+    },
+    "peak_bytes": {
+      "limit": 268435456,
+      "measured": 78102528,
+      "passed": true
+    },
+    "read_p99_us": {
+      "limit": 20000.0,
+      "measured": 2837.869,
+      "passed": true
+    },
+    "requests_per_op": {
+      "limit": 0.1,
+      "measured": 0.045572916666666664,
+      "passed": true
+    },
+    "rss_bytes": {
+      "limit": 268435456,
+      "measured": 53452800,
+      "passed": true
+    }
+  },
+  "illustrative_model": {
+    "assumptions": "Synthetic units only. Multiply each request count by its rate / 1000, add retained bytes / 2^30 times storage rate for one month. Count all statuses. Exclude transfer, compute and other charges.",
+    "units_per_1000_get_head": 1,
+    "units_per_1000_other_including_list": 2,
+    "units_per_retained_gib_month": 1
+  },
+  "local": {
+    "compaction_read_bytes": 813649,
+    "compaction_write_bytes": 543363,
+    "flush_write_bytes": 815769,
+    "foreground_ops": 4608,
+    "foreground_ops_per_second": 22540.20355672379,
+    "peak_rss_bytes": 39931904,
+    "phases": {
+      "checkpoint": {
+        "count": 1,
+        "ops_per_second": 1696.0708821943088,
+        "p50_us": 589.186,
+        "p99_us": 589.186,
+        "total_ms": 0.589598
+      },
+      "cold_open": {
+        "count": 1,
+        "ops_per_second": 34.82098929843054,
+        "p50_us": 28717.429,
+        "p99_us": 28717.429,
+        "total_ms": 28.718311
+      },
+      "compact": {
+        "count": 1,
+        "ops_per_second": 48.843321760071056,
+        "p50_us": 20472.696,
+        "p99_us": 20472.696,
+        "total_ms": 20.473628
+      },
+      "first_pass": {
+        "count": 1024,
+        "ops_per_second": 38973.87570454605,
+        "p50_us": 20.779,
+        "p99_us": 57.037,
+        "total_ms": 26.27401
+      },
+      "flush_insert": {
+        "count": 1,
+        "ops_per_second": 39.89564734896815,
+        "p50_us": 25064.058,
+        "p99_us": 25064.058,
+        "total_ms": 25.065391
+      },
+      "flush_overwrite": {
+        "count": 1,
+        "ops_per_second": 46.7661554268499,
+        "p50_us": 21381.342,
+        "p99_us": 21381.342,
+        "total_ms": 21.382985
+      },
+      "insert": {
+        "count": 1024,
+        "ops_per_second": 13050.939550393094,
+        "p50_us": 38.131,
+        "p99_us": 53.821,
+        "total_ms": 78.461784
+      },
+      "missing": {
+        "count": 1024,
+        "ops_per_second": 49895.57985582906,
+        "p50_us": 19.116,
+        "p99_us": 30.227,
+        "total_ms": 20.52286
+      },
+      "overwrite": {
+        "count": 512,
+        "ops_per_second": 8785.495805337572,
+        "p50_us": 38.623,
+        "p99_us": 53.511,
+        "total_ms": 58.277872
+      },
+      "warm_pass": {
+        "count": 1024,
+        "ops_per_second": 48999.47052818223,
+        "p50_us": 20.047,
+        "p99_us": 31.64,
+        "total_ms": 20.898185
+      }
+    },
+    "sampled_peak_allocated_bytes": 78643200,
+    "system_cpu_seconds": 0.161624,
+    "user_cpu_seconds": 0.284862
+  },
+  "method": "Identical sync writes, half overwritten, explicit flushes and compaction, native local vs portable simulator checkpoint, fresh DB handles, two read passes and in-range misses. Disk sampled every ~5 ms, including checkpoint. HTTP body totals include all phases, excluding fixture setup and accounting. Per-op totals divide by foreground operations. Linux wait4 CPU and /proc/self/status VmHWM cover the workload process, including verification, and exclude the emulator.",
+  "probe_method": "Separate fresh simulator runs, one column family, one batch and flush, one scan without filling cache then two point-read passes. HTTP totals include the scan. Foreground operations count only point reads. Default readahead permits RocksDB automatic prefetch. Budgets apply to the main run.",
+  "probes": {
+    "default": {
+      "cache_capacity_bytes": 33554432,
+      "explicit_readahead_bytes": 0,
+      "foreground_ops": 2048,
+      "foreground_ops_per_second": 4622.361840019605,
+      "http": {
+        "GET": 165,
+        "HEAD": 5,
+        "PUT": 10,
+        "list_gets": 9,
+        "range_gets": 156,
+        "request_body_bytes": 545089,
+        "requests": 180,
+        "response_body_bytes": 1104259,
+        "status_200": 23,
+        "status_206": 156,
+        "status_404": 1
+      },
+      "illustrative_units": {
+        "one_month_storage": 0.0005064345896244049,
+        "requests": 0.199,
+        "total": 0.19950643458962442
+      },
+      "peak_rss_bytes": 46067712,
+      "phases": {
+        "first_pass": {
+          "count": 1024,
+          "ops_per_second": 2422.646093177505,
+          "p50_us": 20.779,
+          "p99_us": 3164.673,
+          "total_ms": 422.678328
+        },
+        "scan": {
+          "count": 1,
+          "ops_per_second": 33.738873467787016,
+          "p50_us": 29637.567,
+          "p99_us": 29637.567,
+          "total_ms": 29.639401
+        },
+        "warm_pass": {
+          "count": 1024,
+          "ops_per_second": 50232.49206336436,
+          "p50_us": 19.687,
+          "p99_us": 31.319,
+          "total_ms": 20.385212
+        }
+      },
+      "requests_per_op": 0.087890625,
+      "retained_s3_bytes": 543780,
+      "sampled_peak_allocated_bytes": 78127104,
+      "system_cpu_seconds": 0.11388,
+      "transferred_bytes_per_op": 805.345703125,
+      "user_cpu_seconds": 0.294868
+    },
+    "lru": {
+      "cache_capacity_bytes": 65536,
+      "explicit_readahead_bytes": 0,
+      "foreground_ops": 2048,
+      "foreground_ops_per_second": 2536.9663686037566,
+      "http": {
+        "GET": 312,
+        "HEAD": 5,
+        "PUT": 10,
+        "list_gets": 9,
+        "range_gets": 303,
+        "request_body_bytes": 545089,
+        "requests": 327,
+        "response_body_bytes": 1644937,
+        "status_200": 23,
+        "status_206": 303,
+        "status_404": 1
+      },
+      "illustrative_units": {
+        "one_month_storage": 0.0005064345896244049,
+        "requests": 0.346,
+        "total": 0.3465064345896244
+      },
+      "peak_rss_bytes": 45518848,
+      "phases": {
+        "first_pass": {
+          "count": 1024,
+          "ops_per_second": 2537.972744205088,
+          "p50_us": 19.987,
+          "p99_us": 2935.393,
+          "total_ms": 403.47163
+        },
+        "scan": {
+          "count": 1,
+          "ops_per_second": 33.23546154617217,
+          "p50_us": 30086.38,
+          "p99_us": 30086.38,
+          "total_ms": 30.088344
+        },
+        "warm_pass": {
+          "count": 1024,
+          "ops_per_second": 2535.9607907969744,
+          "p50_us": 19.907,
+          "p99_us": 3082.749,
+          "total_ms": 403.791732
+        }
+      },
+      "requests_per_op": 0.15966796875,
+      "retained_s3_bytes": 543780,
+      "sampled_peak_allocated_bytes": 78127104,
+      "system_cpu_seconds": 0.142578,
+      "transferred_bytes_per_op": 1069.3486328125,
+      "user_cpu_seconds": 0.355947
+    },
+    "readahead": {
+      "cache_capacity_bytes": 33554432,
+      "explicit_readahead_bytes": 65536,
+      "foreground_ops": 2048,
+      "foreground_ops_per_second": 4605.335259760664,
+      "http": {
+        "GET": 165,
+        "HEAD": 5,
+        "PUT": 10,
+        "list_gets": 9,
+        "range_gets": 156,
+        "request_body_bytes": 545089,
+        "requests": 180,
+        "response_body_bytes": 1101097,
+        "status_200": 23,
+        "status_206": 156,
+        "status_404": 1
+      },
+      "illustrative_units": {
+        "one_month_storage": 0.0005064345896244049,
+        "requests": 0.199,
+        "total": 0.19950643458962442
+      },
+      "peak_rss_bytes": 45592576,
+      "phases": {
+        "first_pass": {
+          "count": 1024,
+          "ops_per_second": 2415.61568532016,
+          "p50_us": 20.709,
+          "p99_us": 3253.981,
+          "total_ms": 423.908491
+        },
+        "scan": {
+          "count": 1,
+          "ops_per_second": 32.902566354112025,
+          "p50_us": 30390.912,
+          "p99_us": 30390.912,
+          "total_ms": 30.392766
+        },
+        "warm_pass": {
+          "count": 1024,
+          "ops_per_second": 49247.06337933541,
+          "p50_us": 19.998,
+          "p99_us": 28.984,
+          "total_ms": 20.793118
+        }
+      },
+      "requests_per_op": 0.087890625,
+      "retained_s3_bytes": 543780,
+      "sampled_peak_allocated_bytes": 78094336,
+      "system_cpu_seconds": 0.128901,
+      "transferred_bytes_per_op": 803.8017578125,
+      "user_cpu_seconds": 0.272124
+    }
+  },
+  "profile": "dev",
+  "records": 1024,
+  "simulator": {
+    "compaction_read_bytes": 822511,
+    "compaction_write_bytes": 543363,
+    "flush_write_bytes": 815769,
+    "foreground_ops": 4608,
+    "foreground_ops_per_second": 7829.530926226626,
+    "http": {
+      "GET": 174,
+      "HEAD": 20,
+      "PUT": 16,
+      "list_gets": 17,
+      "range_gets": 155,
+      "request_body_bytes": 1362722,
+      "requests": 210,
+      "response_body_bytes": 1961632,
+      "status_200": 54,
+      "status_206": 155,
+      "status_404": 1
+    },
+    "illustrative_units": {
+      "one_month_storage": 0.00126654002815485,
+      "requests": 0.243,
+      "total": 0.24426654002815484
+    },
+    "peak_rss_bytes": 53452800,
+    "phases": {
+      "checkpoint": {
+        "count": 1,
+        "ops_per_second": 35.98182212738853,
+        "p50_us": 27790.057,
+        "p99_us": 27790.057,
+        "total_ms": 27.791811
+      },
+      "cold_open": {
+        "count": 1,
+        "ops_per_second": 9.829221792792259,
+        "p50_us": 101735.702,
+        "p99_us": 101735.702,
+        "total_ms": 101.737454
+      },
+      "compact": {
+        "count": 1,
+        "ops_per_second": 21.650228478108662,
+        "p50_us": 46187.496,
+        "p99_us": 46187.496,
+        "total_ms": 46.188889
+      },
+      "first_pass": {
+        "count": 1024,
+        "ops_per_second": 2557.983790781147,
+        "p50_us": 21.35,
+        "p99_us": 2837.869,
+        "total_ms": 400.315281
+      },
+      "flush_insert": {
+        "count": 1,
+        "ops_per_second": 19.556920750311434,
+        "p50_us": 51131.791,
+        "p99_us": 51131.791,
+        "total_ms": 51.132794
+      },
+      "flush_overwrite": {
+        "count": 1,
+        "ops_per_second": 21.900889452062962,
+        "p50_us": 45658.833,
+        "p99_us": 45658.833,
+        "total_ms": 45.660246
+      },
+      "insert": {
+        "count": 1024,
+        "ops_per_second": 12015.880018058553,
+        "p50_us": 41.067,
+        "p99_us": 58.069,
+        "total_ms": 85.220558
+      },
+      "missing": {
+        "count": 1024,
+        "ops_per_second": 49273.4167943533,
+        "p50_us": 19.406,
+        "p99_us": 28.494,
+        "total_ms": 20.781997
+      },
+      "overwrite": {
+        "count": 512,
+        "ops_per_second": 8424.537452581126,
+        "p50_us": 41.237,
+        "p99_us": 55.053,
+        "total_ms": 60.77485
+      },
+      "warm_pass": {
+        "count": 1024,
+        "ops_per_second": 47742.669250676474,
+        "p50_us": 20.598,
+        "p99_us": 29.705,
+        "total_ms": 21.448319
+      }
+    },
+    "requests_per_op": 0.045572916666666664,
+    "retained_s3_bytes": 1359937,
+    "sampled_peak_allocated_bytes": 78102528,
+    "system_cpu_seconds": 0.22733,
+    "transferred_bytes_per_op": 721.4309895833334,
+    "user_cpu_seconds": 0.459669
+  },
+  "value_bytes": 512
+}
