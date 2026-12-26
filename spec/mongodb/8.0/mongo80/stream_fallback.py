@@ -22,6 +22,9 @@ APIS = tuple("mongoc_" + x for x in (
 RESUME = {"saved": "client.stream_save_time", "missing": "client.stream_no_time",
           "explicit": "client.stream_original_time", "batch": "client.stream_prefer_batch"}
 ORDINARY = {"find": "client.stream_find_control", "aggregate": "client.stream_aggregate_cursor"}
+NAMESPACE = {"ns_drain": "client.cursor_namespace_next", "ns_close": "client.cursor_namespace_close"}
+NO_TOKEN = {"first_no_id": "client.stream_first_no_id", "next_no_id": "client.stream_next_no_id"}
+KILL_FAILURE = {"ok": 0.0, "code": 43, "errmsg": "cursor already gone"}
 
 
 def batch(initial, cursor_id, rows, *, stamp=None, token=None):
@@ -40,8 +43,8 @@ class Case:
 
     def __post_init__(self):
         require(type(self.filtered) is bool and (
-            self.api == "watch" and self.shape in RESUME or
-            self.api in ORDINARY and self.shape in ("drain", "fault")), "stream response case")
+            self.api == "watch" and self.shape in (*RESUME, *NO_TOKEN, "kill_error") or
+            self.api in ORDINARY and self.shape in ("drain", "fault", *NAMESPACE)), "stream response case")
 
     @property
     def name(self):
@@ -49,6 +52,12 @@ class Case:
 
     @property
     def rules(self):
+        if self.shape in NAMESPACE:
+            return (NAMESPACE[self.shape],)
+        if self.shape in NO_TOKEN:
+            return (NO_TOKEN[self.shape],)
+        if self.shape == "kill_error":
+            return ("client.stream_kill_error",)
         return (RESUME[self.shape] if self.api == "watch" else ORDINARY[self.api],)
 
     def hello(self):
@@ -79,16 +88,34 @@ class Case:
             return sent({"getMore": ID, "collection": COLL}, reply)
 
         def kill():
-            return sent({"killCursors": COLL, "cursors": [ID]}, CLOSED)
+            return sent({"killCursors": COLL, "cursors": [ID]}, KILL_FAILURE if self.shape == "kill_error" else CLOSED)
 
-        if self.api == "watch":
+        if self.shape in NAMESPACE:
+            self.namespace(call, sent, query, tail)
+        elif self.shape in NO_TOKEN:
+            # A successful server reply is essential here. A command
+            # error cannot witness the driver's local missing-token rule.
+            row = {"operationType": "insert"}
+            first = self.shape == "first_no_id"
+            acquire = aggregate({}, batch(True, ID, [row] if first else []))
+            call("collection_watch", {"collection": COLL, "opts": {}, "pipeline": tail}, [acquire], success=True)
+            events = [] if first else [more(batch(False, ID, [row]))]
+            call("change_stream_next", events=events, success=False, absent=("event",))
+            for _ in range(2):
+                call("change_stream_error_document", success=True, hasError=True, domain="other", code=51,
+                     message="Cannot provide resume functionality when the resume token is missing", reply={})
+                call("change_stream_next", success=False, absent=("event",))
+            call("change_stream_get_resume_token", success=True, token=None)
+            call("change_stream_destroy", events=[kill()], success=True)
+        elif self.api == "watch":
             stage = {"startAtOperationTime": EXPLICIT} if self.shape == "explicit" else {}
             token = TOKEN if self.shape == "batch" else None
             stamp = FIRST if self.shape != "missing" else None
             acquire = aggregate(stage, batch(True, ID, [], stamp=stamp, token=token))
             call("collection_watch", {"collection": COLL, "opts": stage, "pipeline": tail}, [acquire], success=True)
             call("change_stream_get_resume_token", success=True, token=token)
-            position = {"saved": {"startAtOperationTime": FIRST}, "missing": {}, "explicit": stage,
+            position = {"saved": {"startAtOperationTime": FIRST}, "kill_error": {"startAtOperationTime": FIRST},
+                        "missing": {}, "explicit": stage,
                         "batch": {"resumeAfter": TOKEN}}[self.shape]
             change = {"_id": {"_data": "later"}, "operationType": "insert"}
             events = [more(FAILURE), kill(), aggregate(position, batch(True, Long(0), [change]))]
@@ -129,6 +156,43 @@ class Case:
         return ClientHistory(self.name, tuple(calls), profile="replica"), tuple(replies)
 
 
+    def namespace(self, call, sent, query, tail):
+        # A private peer can exercise a namespace change without a
+        # concurrent DDL operation invalidating a real server cursor.
+        before, after = "first.collection", "second.collection"
+        updated = Long(2**33 + 5)
+        one, two, three, four = ({"_id": i, "operationType": "insert"} for i in range(1, 5))
+
+        def reply(first, coll, cursor_id, rows):
+            result = batch(first, cursor_id, rows)
+            result["cursor"]["ns"] = "contract." + coll
+            return result
+
+        args = {"collection": COLL, "keepCursor": True, "opts": {}}
+        if self.api == "find":
+            call("collection_find_with_opts", {**args, "filter": query}, success=True)
+            command = {"find": COLL, "filter": query}
+        else:
+            call("collection_aggregate", {**args, "pipeline": tail}, success=True)
+            command = {"aggregate": COLL, "pipeline": tail, "cursor": {}}
+        first = sent(command, reply(True, before, ID, [one]))
+        call("cursor_next", events=[first], advanced=True, row=one)
+        call("cursor_get_id", id=ID)
+        turn = sent({"getMore": ID, "collection": before}, reply(False, after, updated, [two, three]))
+        call("cursor_next", events=[turn], advanced=True, row=two)
+        call("cursor_get_id", id=updated)
+        if self.shape == "ns_close":
+            # Destroy with one row still buffered.
+            cleanup = sent({"killCursors": after, "cursors": [updated]}, {**CLOSED, "cursorsKilled": [updated]})
+            call("cursor_destroy", events=[cleanup])
+        else:
+            call("cursor_next", advanced=True, row=three)
+            turn = sent({"getMore": updated, "collection": after}, reply(False, after, Long(0), [four]))
+            call("cursor_next", events=[turn], advanced=True, row=four)
+            call("cursor_get_id", id=Long(0))
+            call("cursor_destroy")
+
+
 CASES = tuple(Case(api, shape, filtered) for filtered in (False, True)
               for api in ("find", "aggregate", "watch")
-              for shape in (RESUME if api == "watch" else ("drain", "fault")))
+              for shape in ((*RESUME, *NO_TOKEN, "kill_error") if api == "watch" else ("drain", "fault", *NAMESPACE)))

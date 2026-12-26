@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `b1e454e9907f43f4`. Regenerate with `coverage --matrix`.
+Snapshot `a00773736b74cd39`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -807,7 +807,7 @@ The [failpoint suite](README.md#test-commands) defines 19 separate histories. Th
 
 ## Driver specification sources
 
-The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 32 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 1,333 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
+The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 32 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 1,332 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
 
 Explicit prose test sections appear below. The count is the number of distinct rules citing any line of that section.
 
@@ -898,7 +898,7 @@ Of 42 headings, 18 have an example that cites the plan directly, 22 point to a f
 ### Driver requirement review
 
 The [line review](driver-review.md) accounts for 3,857 of 3,857 candidate lines in 92 of 92 documents containing these terms. The total includes 246 lines in code blocks. A line can contain more than one requirement or just part of one. Review status is separate from execution and pass rates.
-Of 1,038 review entries, 0 are open, 414 are partial and 38 record a dispute. See the [source breakdown](driver-review.md#review-queue) for the individual decisions.
+Of 1,038 review entries, 0 are open, 411 are partial and 38 record a dispute. See the [source breakdown](driver-review.md#review-queue) for the individual decisions.
 
 ### CRUD driver signatures
 
@@ -1072,7 +1072,7 @@ Local C programs select 133 additional libmongoc entry points and 43 libbson fun
 | uri-typed | 25 | 49 | 4 |
 
 
-The separate `driver-model` check has 270 cases covering 86 rules against a synthetic peer. They are excluded from deployment, command and call totals.
+The separate `driver-model` check has 284 cases covering 91 rules against a synthetic peer. They are excluded from deployment, command and call totals.
 
 | Driver suite | C entry point | Cases |
 |---|---|---|
@@ -1100,7 +1100,7 @@ The separate `driver-model` check has 270 cases covering 86 rules against a synt
 | selection-outage | `mongoc_client_pool_new_with_error, mongoc_client_pool_set_error_api, mongoc_client_pool_set_apm_callbacks, mongoc_client_pool_set_structured_log_opts, mongoc_client_pool_pop, mongoc_client_pool_push, mongoc_client_pool_destroy, mongoc_collection_insert_one, mongoc_collection_create_bulk_operation_with_opts, mongoc_bulk_operation_insert_with_opts, mongoc_bulk_operation_execute, mongoc_bulk_operation_destroy, mongoc_bulkwrite_execute, mongoc_structured_log_get_component_name, mongoc_structured_log_get_level_name, mongoc_structured_log_entry_message_as_bson, mongoc_structured_log_entry_get_component, mongoc_structured_log_entry_get_level, mongoc_structured_log_entry_get_message_string` | 4 |
 | session-sweep | `mongoc_client_start_session, mongoc_client_command_with_opts, mongoc_client_session_destroy, mongoc_client_destroy` | 5 |
 | silent-hints | `mongoc_collection_update_one, mongoc_collection_update_many, mongoc_collection_replace_one, mongoc_collection_delete_one, mongoc_collection_delete_many, mongoc_collection_find_and_modify_with_opts, mongoc_bulk_operation_execute` | 26 |
-| stream-fallback | `mongoc_collection_find_with_opts, mongoc_collection_aggregate, mongoc_cursor_next, mongoc_cursor_get_id, mongoc_cursor_more, mongoc_cursor_error_document, mongoc_cursor_destroy, mongoc_collection_watch, mongoc_change_stream_next, mongoc_change_stream_get_resume_token, mongoc_change_stream_error_document, mongoc_change_stream_destroy, mongoc_client_destroy` | 16 |
+| stream-fallback | `mongoc_collection_find_with_opts, mongoc_collection_aggregate, mongoc_cursor_next, mongoc_cursor_get_id, mongoc_cursor_more, mongoc_cursor_error_document, mongoc_cursor_destroy, mongoc_collection_watch, mongoc_change_stream_next, mongoc_change_stream_get_resume_token, mongoc_change_stream_error_document, mongoc_change_stream_destroy, mongoc_client_destroy` | 30 |
 | visibility | `mongoc_apm_callbacks_new, mongoc_apm_set_command_started_cb, mongoc_apm_set_command_succeeded_cb, mongoc_client_set_apm_callbacks, mongoc_apm_callbacks_destroy, mongoc_database_command_simple` | 9 |
 | write-errors | `mongoc_collection_insert_one, mongoc_collection_update_one, mongoc_collection_delete_one, mongoc_bulk_operation_execute, mongoc_client_write_command_with_opts, mongoc_client_start_session, mongoc_client_session_get_lsid, mongoc_client_session_append, mongoc_client_session_destroy` | 9 |
 

@@ -6184,6 +6184,40 @@ logical refresh, including those satisfied with pushed replies. Keep
 the driver option out of the BSON command. A monitoring event alone
 cannot establish which flags were on the wire.
 
+### Reply namespaces and change stream recovery
+
+The [private conversations](mongo80/stream_fallback.py) in
+`driver-model --suite stream-fallback` use one local C client and
+one session. Check both the command-started event and the actual
+OP_MSG request. A private reply can establish a client obligation.
+It supplies no evidence that MongoDB generates such a reply.
+
+For ordinary find and aggregate the [cursor rule](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/find_getmore_killcursors_commands/find_getmore_killcursors_commands.md#L262-L290)
+updates the namespace, id and buffered rows after each batch. Change
+the collection to `first.collection` in the initial reply and
+`second.collection` in the next. Keep the database fixed. The first
+getMore uses the first returned collection. Return two rows and a
+new 64-bit id larger than 32 bits. After reading one row check the
+id getter. Either destroy now or read the buffered row locally and
+continue to a fourth row with terminal id zero. Require the new id and
+complete dotted name on [continuation](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-cursor.c#L1562-L1568)
+or [early close](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-cursor.c#L609-L622).
+
+For a watch, deliver a successful first batch or continuation with a
+document missing its [resume token](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/change-streams/change-streams.md#L678-L686).
+Expect no event, a persistent local error, an empty error document
+and no further reads. Check the C release's
+[missing-token error](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-change-stream.c#L527-L534).
+Destroying the handle must send the cleanup for the live cursor.
+
+Separately, give an empty first batch with an operation time. Follow
+the resumable continuation failure with a code 43
+[cleanup error](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/change-streams/change-streams.md#L772-L775).
+Require a single resumed aggregate at that time on the same session,
+delivery of the next event, its cached token and no application error.
+Repeat each case with and without a match. A socket failure during
+cleanup remains outside this command-error case.
+
 ### C driver stream peer
 
 The [client script](mongo80/client_exhaust.py) assigns separate

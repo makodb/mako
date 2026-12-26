@@ -15138,6 +15138,15 @@ controls in the new raw matrix can count toward the manual string
 row. All four selections replayed, the two manifests agreed and
 4,161 offline checks passed. No Mako run.
 
+**Follow cursor namespace changes and watch recovery errors**
+(`a00773736b74cd39`, 23,790 histories, 5,917 rules, 2,811 documents).
+All 30 [private C programs](interface.md#reply-namespaces-and-change-stream-recovery)
+passed their 254 calls. Fourteen new cases test changed namespaces,
+missing resume tokens and recovery after failed cleanup. The live
+aggregate stream controls passed all 30 steps. Both reports replayed,
+the two manifests agreed and 4,164 offline checks passed. The driver
+review now has 372 case groups and 411 partial groups. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
