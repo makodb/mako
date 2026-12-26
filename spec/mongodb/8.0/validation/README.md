@@ -6,6 +6,8 @@ See [Discovery and driver programs](#discovery-and-driver-programs)
 at `7d8cd2afcc` for the latest complete set of selections.
 The [checkpoint](discovery-checkpoint.md) summarizes rule coverage,
 command and option evidence and the remaining first differences.
+The [source review](discovery-review.md) covers the 32 rules with
+no passing check or link to a decision at that revision.
 The [progress log](../progress.md) also records focused runs.
 Each audit applies only to its stated source, contract and harness.
 

@@ -17,7 +17,11 @@ identify the 132 first differences without a matching alternate
 prediction. [Other differences](validation/discovery-findings.md)
 and [gated assertions](validation/discovery-assertions.json) remain
 open. See [each rule without full evidence](validation/discovery-rules.md)
-for a missed example and any linked decision. No command is certified complete.
+for a missed example and any linked decision. The
+[follow-up review](validation/discovery-review.md) separates 11
+deployment rules, four private C rules and 17 supplemental driver
+checks that had no passing example or decision link. No command is
+certified complete.
 
 This directory is the boundary between published MongoDB behavior and
 the Mako implementation. See the [roadmap](../../../docs/architecture/mongodb-8-roadmap.md)
