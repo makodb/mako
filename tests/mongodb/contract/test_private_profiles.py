@@ -48,7 +48,7 @@ class PrivateProfilesTest(unittest.TestCase):
             profiles.peer_relation(public, (suite, case, plan, ({"ok": 0}, *script[1:])))
 
     def test_local_program_pairs_bind_inputs_and_one_differing_result(self):
-        counts = {"dns-order": 4, "uri-settings": 4, "bson-time": 1, "bson-prose": 13, "bson-corpus": 5}
+        counts = {"dns-order": 4, "uri-settings": 5, "bson-time": 1, "bson-prose": 13, "bson-corpus": 5}
         for key, count in counts.items():
             pairs = [p for p in profiles.comparisons(self.entries, {})["pairs"] if p["suite"] == key]
             self.assertEqual(len(pairs), count)

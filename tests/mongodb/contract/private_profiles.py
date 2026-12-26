@@ -114,9 +114,11 @@ def local_relation(original, release):
     require(suite == other and case is None and peer is None and not script and not replies
             and same(replace(first, name=second.name, steps=second.steps), second), "local program settings")
     if suite == "uri-settings":
+        getter = ("mongoc_uri_get_hosts" if first.name == "uri_settings_userinfo_second_at"
+                  else "mongoc_uri_get_tls")
         require(len(first.steps) == 1 and len(second.steps) == 3
                 and [s.request["api"] for s in second.steps] == [
-                    "mongoc_uri_new_with_error", "mongoc_uri_get_tls", "mongoc_uri_destroy"]
+                    "mongoc_uri_new_with_error", getter, "mongoc_uri_destroy"]
                 and first.steps[0].expect.fields["success"] is False
                 and second.steps[0].expect.fields["success"] is True, "unexpected duplicate option control")
     else:
@@ -187,7 +189,8 @@ def comparisons(entries, failed):
                 continue
             require(name not in skipped, "excluded parser has a public verdict")
             relation = parser_relation(entries[base], release)
-        elif (suite == "uri-settings" and name.startswith("uri_constraints_repeat_")
+        elif (suite == "uri-settings" and (name.startswith("uri_constraints_repeat_")
+                                           or name == "uri_settings_userinfo_second_at_261")
               or suite in ("bson-time", "bson-prose", "bson-corpus", "dns-order") and name.endswith("_261")):
             base = name.removesuffix("_261").replace("uri_constraints_repeat_", "uri_constraints_", 1)
             require(base in entries, "missing public local program")

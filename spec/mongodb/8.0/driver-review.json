@@ -65,7 +65,7 @@
     {"lines":[21,22],"status":"context","rules":[],"note":"Interpret the document's normative vocabulary."},
     {"lines":[119],"status":"case","rules":["client.fault_adaptive_default","client.fault_adaptive_one","client.fault_adaptive_zero"],"note":"Exercise the default adaptive retry maximum and explicit limits of one and zero."},
     {"lines":[130],"status":"case","rules":["client.overload_read","client.overload_more","client.overload_run"],"note":"Gate reads on retryReads with separate operation categories."},
-    {"lines":[132,165],"status":"partial","rules":["client.fault_adaptive_insert","client.fault_retry_read_limit","client.fault_retry_write_limit"],"note":"Check zero and unit jitter on inserts. Still require direct evidence of exactly one backoff on mixed overload and ordinary errors."},
+    {"lines":[132,165],"status":"case","rules":["client.fault_adaptive_insert","client.fault_retry_read_limit","client.fault_retry_write_limit"],"note":"Combine fixed-jitter inserts with the mixed read and write sequences. Compare sleep and skip in validation/retry-paths.json with the time and cumulative draw count at each start in validation/mixed-backoff.json."},
     {"lines":[139],"status":"open","rules":[],"note":"Isolate the driver interpretation of positive baseBackoffMS independently of the 9.0 server parameter."},
     {"lines":[143,144],"status":"case","rules":["client.fault_retry_member_other","client.fault_retry_member_enabled","client.fault_retry_member_default"],"note":"Use repeated actual server selection to distinguish enabled overload retargeting from ordinary retries and the default."},
     {"lines":[148,151,153,163],"status":"partial","rules":["client.overload_statement","client.overload_abort","client.overload_commit","client.overload_write","client.overload_terminal"],"note":"Check transaction and write eligibility and final propagation. Multiple interacting deadlines need independent controls."},
@@ -114,6 +114,33 @@
     {"lines":[168],"status":"design","rules":[],"note":"The list of legacy opcodes a driver may choose to support adds no new required 8.0 command."},
     {"lines":[171,176,179],"status":"partial","rules":["wire.envelope","client.codec_hello","client.codec_data"],"note":"Require plain handshakes and compression for eligible traffic. Independent command checks are still needed for every excluded command."},
     {"lines":[200],"status":"design","rules":["client.codec_ping","client.codec_ping_example"],"note":"The published connection variants supply controls. A standing upstream CI requirement is separate from the endpoint contract."}
+  ],
+  "connection-string/connection-string-spec.md": [
+    {"lines":[24,25],"status":"context","rules":[],"note":"Interpret the document's normative vocabulary."},
+    {"lines":[74,77,78,79],"status":"partial","rules":["client.uri_literal_rejection","client.uri_literal_credential","client.uri_separator_261"],"note":"Check reserved characters and malformed escapes. The separate release prediction splits on the first separator. Broader optional legacy allowances remain distinct."},
+    {"lines":[88,103,109,116,118],"status":"partial","rules":["client.uri_hosts","client.uri_parse","client.uri_control_dotted"],"note":"Check host lists, encoded socket paths and published invalid host forms. Distinguish parser support from transport support and unsupported-type diagnostics."},
+    {"lines":[131,133,136],"status":"case","rules":["client.uri_path_name","client.uri_path_characters","client.uri_path_reason","client.uri_exception_dotted"],"note":"Check decoded database input and all five prohibited characters. Keep published and release dotted path cases separate."},
+    {"lines":[140],"status":"partial","rules":["client.uri_path_name"],"note":"Check credential absence on a bare path. URI metadata alone cannot prove absence of a subsequent authentication exchange."},
+    {"lines":[147,289],"status":"partial","rules":["client.uri_options","client.uri_legacy_boolean"],"note":"Check ordinary ampersand separation and optional legacy Boolean inputs. Semicolon delimiter support is optional."},
+    {"lines":[165,166,175,193,195,212,248,249,292,298,299,301,309],"status":"design","rules":[],"note":"Type declarations, naming and units, portability, comma limitations, deprecation policy and configuration precedence belong to the specifications and public documentation."},
+    {"lines":[182,304],"status":"partial","rules":["client.uri_diagnostic_position","client.api_uri","client.uri_disclosure"],"note":"Check unsupported URI keys and log output. Driver-specific keys and typed invalid values need separate attribution."},
+    {"lines":[200,204,206],"status":"case","rules":["client.uri_standard_boolean","client.uri_literal_integer","client.uri_empty_typed","client.uri_unescape"],"note":"Check decoded integer and Boolean values and ignored empty input in both integer widths. Keep generic escape decoding separate."},
+    {"lines":[208,214],"status":"case","rules":["client.uri_legacy_boolean"],"note":"Check all nine recommended alternate spellings both literally and percent encoded, including the C deprecation warning."},
+    {"lines":[240,246],"status":"case","rules":["client.uri_property_colons"],"note":"Check literal and encoded colons inside the value of a URI-valued mechanism property without acquiring a token."},
+    {"lines":[252],"status":"partial","rules":["client.uri_lag_warning","client.uri_exception_eager","client.uri_release_eager","client.uri_integer_diagnostic"],"note":"Compare ignored values and warnings against eager failure for malformed and out-of-range values. Do not infer the same invalid-value policy for all keys."},
+    {"lines":[266,270,273,274,280],"status":"partial","rules":["client.uri_alias_equal","client.uri_alias_conflict","client.uri_alias_release","client.uri_presence"],"note":"Distinguish a repeated name from a deprecated synonym. Test equal and conflicting TLS flags and the C overwrite path. The broader warning and rename policy remains."},
+    {"lines":[317,329],"status":"context","rules":[],"note":"Treat original URI and decoded input as sensitive in all subsequent diagnostic rules."},
+    {"lines":[333,336,345,350,351],"status":"case","rules":["client.uri_disclosure","client.uri_diagnostic_input","client.uri_unparsed"],"note":"Check excluded input, values and encoded forms in parser errors and warning logs. Use synthetic fixtures exclusively."},
+    {"lines":[355,356,358],"status":"case","rules":["client.uri_canonical_diagnostic","client.uri_original_mechanism"],"note":"Only known names use the canonical form in diagnostics. Compare with the spelling retained by the getter."},
+    {"lines":[359,362,364,370],"status":"case","rules":["client.uri_integer_diagnostic","client.uri_diagnostic_position","client.uri_sensitive_options"],"note":"Distinguish permitted parsed integers and fixed key names from sensitive values and unknown-key positions measured before decoding."},
+    {"lines":[382,386,389,390,392,396],"status":"partial","rules":["client.uri_sentinel","client.uri_unparsed","client.uri_original"],"note":"The raw C string getter is an explicit accessor. A rejected parse returns no handle. Do not equate these cases with a language's automatic printable representation."},
+    {"lines":[563,564],"status":"case","rules":["client.uri_unescape","client.uri_literal_credential","client.uri_path_name"],"note":"Check the C choice to preserve plus signs and decode percent-encoded spaces."}
+  ],
+  "connection-string/tests/README.md": [
+    {"lines":[64],"status":"case","rules":["client.uri_parse","client.uri_disclosure"],"note":"Run the connection-string corpus in an isolated parser with no deployment dependency."},
+    {"lines":[78,85,86],"status":"case","rules":["client.uri_disclosure","client.uri_diagnostic_input"],"note":"Scan the full enabled diagnostic stream and failure messages for both sentinel spellings regardless of parse outcome."},
+    {"lines":[97],"status":"partial","rules":["client.uri_disclosure","client.uri_unparsed"],"note":"The error-parameter, no-error-parameter and client rejection paths cover distinct C entry points. No language-level uncaught exception handler is assumed."},
+    {"lines":[130,136],"status":"case","rules":["client.uri_canonical_diagnostic","client.uri_integer_diagnostic","client.uri_sensitive_options"],"note":"Exercise recognized names, illegal values and protected option inputs without echoing the supplied arguments."}
   ],
   "crud/bulk-write.md": [
     {"lines":[18,19,20],"status":"design","rules":[],"note":"Distinguish collection and client result and model names using the language's conventions. The declaration index retains both forms."},
@@ -325,7 +352,7 @@
     {"lines":[64,96],"status":"case","rules":["client.fault_read_router_other","client.fault_read_router_same"],"note":"Exercise two available mongos addresses and single-router fallback on the isolated sharded profile."},
     {"lines":[132,162,192],"status":"case","rules":["client.fault_retry_member_other","client.fault_retry_member_default","client.fault_retry_member_ordinary","client.fault_retry_member_enabled"],"note":"Use a voting deployment and vary primary errors and retargeting to identify each selected member."},
     {"lines":[222],"status":"case","rules":["client.fault_retry_read_limit"],"note":"Run mixed overload and ordinary server errors and check the read attempt limit and subsequent cleanup."},
-    {"lines":[273],"status":"partial","rules":["client.fault_retry_read_limit"],"note":"Use the same sequence for retry eligibility. Counting the attempts alone cannot establish how many applied a delay."}
+    {"lines":[273],"status":"case","rules":["client.fault_retry_read_limit"],"note":"The retry path counters and validation/mixed-backoff.json place the only draw after the initial overload and record the subsequent retry without a draw."}
   ],
   "retryable-writes/retryable-writes.md": [
     {"lines":[28,29],"status":"context","rules":[],"note":"Interpret the document's normative vocabulary."},
@@ -426,6 +453,15 @@
     {"lines":[157,187,200,215],"status":"case","rules":["client.snapshot_program","client.snapshot_time","client.snapshot_distinct","client.snapshot_copy"],"note":"Capture the initial read timestamp from cursor or top level, expose it through the getter and reuse it in later requests and a new session."},
     {"lines":[238],"status":"partial","rules":["client.snapshot_rejection","client.snapshot_write"],"note":"Exercise the read concern on invalid writes and catalog commands. Additional command families need separate evidence."},
     {"lines":[244],"status":"other version","rules":[],"note":"The minimum wire version error only concerns pre-5.0 servers."}
+  ],
+  "uri-options/uri-options.md": [
+    {"lines":[18,19],"status":"context","rules":[],"note":"Interpret the document's normative vocabulary."},
+    {"lines":[26,37],"status":"partial","rules":["client.uri_alias_equal","client.uri_alias_conflict","client.uri_alias_release","client.uri_flag_conflict","client.uri_flag_pair"],"note":"Check matching and divergent TLS names and presence conflicts. The C same-name overwrite prediction is separately compared."},
+    {"lines":[41,43,44],"status":"case","rules":["client.uri_direct_seeds"],"note":"Check both Boolean values on single-seed, multi-seed and SRV URIs before any resolution."},
+    {"lines":[64,65,66,67],"status":"partial","rules":["client.uri_types","client.uri_typed_read","client.uri_numeric_limits","client.uri_literal_integer","client.uri_unescape"],"note":"Check exported option types, UTF-8 and numeric widths. Each mandatory table row and each permitted omission still needs an applicability decision."},
+    {"lines":[112],"status":"partial","rules":["client.uri_dedicated","client.uri_dns_options"],"note":"Observe implicit TLS for SRV and explicit overrides. The additional requirement concerns published documentation of defaults."},
+    {"lines":[128],"status":"case","rules":["client.uri_sensitive_options","client.uri_disclosure"],"note":"Check both URI representations of three specified sensitive option values and the C certificate password alias on successful and rejected inputs."},
+    {"lines":[144,145,204],"status":"design","rules":[],"note":"Require specification authors to maintain the sensitivity declarations and the shared name and semantics table."}
   ],
   "versioned-api/versioned-api.md": [
     {"lines":[16,17,19],"status":"context","rules":[],"note":"The text explains the normative terms and use of recommendations."},

@@ -14351,6 +14351,16 @@ driver matched 64 of 70 steps. All six separate C release predictions
 matched the same observations. The report replayed, both manifests
 agreed and 3,866 offline checks passed. No Mako run.
 
+**Cover typed URI values and separators without connecting**
+(`f02b7f6146c314db`, 22,811 histories, 5,363 rules, 2,774 documents).
+The [driver review](driver-review.md) covers 1,188 of 3,857 flagged
+lines. All nine legacy Boolean spellings produced the required warnings
+both plain and escaped. Of 49 new private programs 48 matched. One
+invalid user-info prediction differed and its C release counterpart
+matched. The four private suites matched 1,968 of 1,973 calls. MongoDB
+matched all 917 driver settings steps. All five reports replayed, both
+manifests agreed and 3,870 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
