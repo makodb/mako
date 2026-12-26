@@ -16216,16 +16216,68 @@ source data. A command supporting indexed statement errors can signal
 failure there with zero affected rows. Do not constrain the specific
 error identity. `findAndModify` must fail at command scope.
 
-For [distinct](https://www.mongodb.com/docs/v8.0/reference/command/distinct/#arrays-in-collections-and-views)
+For the scalar [distinct](https://www.mongodb.com/docs/v8.0/reference/command/distinct/#arrays-in-collections-and-views) path
 traverse the requested path before collecting distinct scalar values.
 Each explicit numeric position selects an array element. Expand a
-terminal array by one level. The modeled paths must be present and end
+terminal array by one level. These view examples require the paths to be present and end
 in integers, strings or arrays of these values. These rules apply to
 ordinary collections and standard views. The [release view suite](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/views/views_find.js#L70-L75)
 allows a natural sort and hint. Check the complete unordered result
 for each. With `singleBatch` and batch size one, a limit of one
 returns the first row and closes the cursor. Without that limit, forbid
 an open cursor and separately check acceptance of the unbounded request.
+
+### Distinct values with and without indexes
+
+Use `--suite distinct-values`. The [literal reader](../../../tests/mongodb/contract/distinct_fixtures.py)
+extracts all 23 rows of the [release table](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/query/distinct/distinct_semantics.js#L17-L201)
+without executing JavaScript. The [inventory](inventory/distinct_cases.jsonl)
+keeps the source lines, input, query, index and both expected results
+where they differ. Treat the empty input as an empty collection.
+Use deterministic integer identities when the source omits them.
+
+The [logical projection](mongo80/distinct_cases.py) first selects whole
+documents matching the predicate. For each, walk the requested path
+from the root. A named component descends into a field, mapping over
+document members of intermediate arrays. On an array an explicit
+position selects one element. On a document it is a field name.
+Concatenate the values reached by these branches. A terminal array
+contributes each immediate member once per occurrence. An inner array
+therefore remains a value. Empty branches and absent paths contribute
+nothing. Explicit null and BSON Undefined remain distinct.
+
+Take one representative per BSON comparison class under simple
+collation. Retain document field order, nested array shape, boolean
+and numeric distinctions and the actual types of equivalent numeric
+contributors. Check the unordered array with exact multiplicities.
+For instance, matching a document because its array contains 4
+can contribute 5 and 6 as well. The model checks this computation
+against each unindexed release result before a deployment starts.
+
+Check the collection, an identity view and an explicit natural scan.
+For the automatic plan after index creation, keep the
+[release expectation](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/query/distinct/distinct_semantics.js#L228-L246).
+In six cases that expectation differs. Also apply the logical
+projection to each disputed indexed reply.
+
+| Rows | Release issue | Indexed difference |
+|---|---|---|
+| 2, 4, 18 | SERVER-14832 | Include null for a missing key |
+| 3 | SERVER-31343 | Include Undefined for an empty terminal array |
+| 8, 13 | SERVER-83620 | Omit a nested array |
+
+In the [dotted multikey example](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/query/distinct/distinct_multikey_dotted_path.js#L78-L159)
+also compare both readings of `a.b.c` and `a.b`. Repeat with
+predicates, then check `a.b.0` with a positional element and a
+literal field named `0`. The separate [hint cases](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/jstests/core/query/distinct/distinct_hint.js#L49-L98)
+cover index names and patterns. A sparse index whose key is missing
+in every row yields no values when explicitly selected. A nonexistent
+hint fails with BadValue, followed by a successful unhinted command.
+
+Check both raw commands and monitored C database calls. This profile
+constrains results under these index choices. It makes no assertion
+about the winning plan, general index selection, query settings,
+sharded collections or collation-dependent representatives.
 
 ## Audit prerequisites
 

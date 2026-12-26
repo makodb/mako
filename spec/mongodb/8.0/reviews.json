@@ -465,6 +465,20 @@
       ],
       "reason": "The server-selection document requires code 160 below 90. The release parser tests accept zero and require rejection of minus one without an exact code. Check both positions independently of the connection-string sentinel."
     },
+    "distinct.independent": {
+      "kind": "interpretation",
+      "related": [
+        "distinct.indexed"
+      ],
+      "reason": "The release test records six index exceptions to the ordinary distinct result. Preserve its unindexed expectation on the very same reply to measure when index independence fails."
+    },
+    "client.distinct_independent": {
+      "kind": "interpretation",
+      "related": [
+        "client.distinct_indexed"
+      ],
+      "reason": "The release test records six index exceptions to the ordinary distinct result. Preserve its unindexed expectation on the very same reply to measure when index independence fails."
+    },
     "client.grid_nonempty": {
       "kind": "driver",
       "related": [

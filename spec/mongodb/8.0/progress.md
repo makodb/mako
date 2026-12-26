@@ -13862,6 +13862,15 @@ SDAM monitors passed 398, 148 and 3 steps, respectively. The twelve
 separate predictions differed as before. All three reports replayed.
 No Mako run.
 
+**Distinct values with and without indexes**
+(`3ab8eab386d06842`, 21,292 histories, 5,162 rules, 2,757 documents).
+Both manifests agreed and 3,714 offline tests passed. The
+[distinct profile](interface.md#distinct-values-with-and-without-indexes)
+matched 424 steps across 96 histories. All 16 independent document
+projections differed on the indexed exceptions. Views and collation
+passed 205 and 3,112 steps, with two separate differences on views.
+All three reports replayed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

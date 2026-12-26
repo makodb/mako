@@ -39,6 +39,7 @@ from mongo80 import map_reduce
 from mongo80 import fail_points, scripting_cases, server_discovery, server_faults, server_routers
 from mongo80 import stream_split
 from mongo80 import query_stats, query_grants
+from mongo80 import distinct_cases
 from mongo80 import operator_clients, operator_trials
 from mongo80 import maintenance
 from mongo80 import index_quorum
@@ -3041,6 +3042,9 @@ def _suites():
     plans.extend(routed)
     plans.extend(topology_options[replica.ROUTER])
     constraints = list(operator_trials.histories())
+    distinct_rows = sources.rows("distinct_cases")
+    distinct_wire = list(distinct_cases.histories(distinct_rows, driver=False))
+    plans.extend(distinct_wire)
     plans.extend(constraints)
     rs.extend(h for h in constraints if h.profile == "replica")
     routed.extend(h for h in constraints if h.profile == replica.ROUTER)
@@ -3934,6 +3938,8 @@ def _suites():
     window_clients = list(stable_client.ordinary(window_cases.clients()))
     clients.extend(window_clients)
     constraint_clients = list(stable_client.ordinary(operator_trials.clients()))
+    distinct_clients = list(distinct_cases.histories(distinct_rows, driver=True))
+    clients.extend(distinct_clients)
     clients.extend(constraint_clients)
     join_clients = list(stable_client.ordinary(join_cases.clients()))
     clients.extend(join_clients)
@@ -4448,6 +4454,7 @@ def _suites():
             "bitwise": bit_filters + bit_expressions + bit_clients,
             "windows": window_stages + window_clients,
             operator_trials.SUITE: constraints + constraint_clients,
+            distinct_cases.SUITE: distinct_wire + distinct_clients,
             date_readings.SUITE: [p for p in (*constraints, *constraint_clients) if date_readings.selected(p)],
             find_constraints.SUITE: [p for p in (*constraints, *constraint_clients)
                                      if p.name.removeprefix("driver-").startswith(find_constraints.PREFIX)],

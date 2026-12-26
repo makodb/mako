@@ -1328,6 +1328,7 @@ def inventory(offline, write):
         import discovery_integration
         vault_examples = vault_cases.fixtures(docs, root)
         import release_idl
+        import distinct_fixtures
         if (root / "VERSION_CURRENT").read_text().strip() != C_DRIVER["version"]:
             raise ValueError("libmongoc release file disagrees with the archive pin")
         entries = {"versions": [{"server": "8.0", "libmongoc": C_DRIVER["version"], "wire": wire}],
@@ -1439,6 +1440,7 @@ def inventory(offline, write):
                    "split_events": split_examples(docs),
                    "oid_times": oid_examples(root), "derivative": derivative_examples(docs),
                    "bson_time": bson_time_declarations(root),
+                   "distinct_cases": distinct_fixtures.extract(docs),
                    "bson_vectors": vector_cases.extract(root),
                    "bson_vector_api": vector_declarations(root),
                    "bson_prose_api": bson_api.declarations(root, bson_api.PROSE),
@@ -1538,6 +1540,7 @@ def summary():
         "decimalParseErrors": sum(s["parseErrors"] for s in rows("decimal")),
         "objectIdTimeExamples": len(rows("oid_times")),
         "bsonTimeFunctions": len(rows("bson_time")),
+        "distinctExamples": len(rows("distinct_cases")),
         "bsonVectorCases": len(rows("bson_vectors")),
         "bsonVectorFunctions": len(rows("bson_vector_api")),
         "bsonProseFunctions": len(rows("bson_prose_api")),
