@@ -40,14 +40,16 @@ complete reproducer or corpus, outcome and source identity before closure.
 | FTS and extensions | Tantivy FTS differs from SQLite FTS3/4/5 | SQLite extension compatibility and lifecycle |
 | Recovery and durability | Turso WAL/MVCC controls native storage | Mako-owned durable decisions, failover, migration, crash and cancellation histories |
 
-The complete upstream table inventory is in [compatibility.tsv](compatibility.tsv).
-The separate [C API inventory](c-api-symbols.md) records versioned declarations,
-exports and aborting stubs. It reports static gaps; exported functions still
-require behavioral qualification.
-It records every feature row from the pinned `COMPAT.md`, including entries
-claimed as supported. Mako statuses are `unqualified` where native coverage has
-not started and `partial` where the linked histories cover some behavior. No
-row is marked fully qualified. In particular, the transaction rows still need
+The [compatibility inventory](compatibility.tsv) preserves every row from
+the pinned Turso `COMPAT.md`. The Mako status is `unqualified` where native
+coverage has yet to start, `partial` where linked histories cover some
+behavior, and `unsupported` for explicitly excluded interfaces.
+
+The [C API inventory](c-api-symbols.md) records declarations and exports.
+Its [nine unsupported application functions](c-api-symbols.md#unsupported-application-functions)
+include `sqlite3_transfer_bindings`, which has no upstream table row.
+The upstream table lists `sqlite3_wal_hook` twice. Exported functions still
+require behavioral qualification. No row is marked fully qualified. In particular, the transaction rows still need
 defensive connection configuration and broader distributed recovery
 qualification. Initial
 [concurrent schema and uniqueness histories](schema-races.md) now pass; these

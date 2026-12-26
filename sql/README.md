@@ -461,8 +461,9 @@ Use `sqlite_extended_result_code()` for the subtype, such as 2067 for UNIQUE.
 Messages remain unchanged. The CLI reports the same codes in `sqlite_code`.
 The [constraint qualification](../docs/testing/turso-sql/constraint-codes.md)
 covers seven classes and transaction outcomes. The [C binding](mako-sql-capi/README.md)
-has separate reset/finalize, callback and error-lifetime qualification; its full
-compatibility gate remains open.
+has separate reset/finalize, callback and error-lifetime qualification.
+Both engines omit [nine application functions](../docs/testing/turso-sql/c-api-symbols.md#unsupported-application-functions)
+that upstream Turso does not implement.
 
 This is an implementation checkpoint, not full SQLite compatibility. Current
 gaps include:

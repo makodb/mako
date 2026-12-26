@@ -8,8 +8,10 @@ SQL tables must use Mako transactions directly.
 
 The existing RocksDB-compatible API remains supported. Both APIs will share
 one supported transaction interface and the existing Mako runtime. New logic
-is Rust. The target is full SQLite SQL and application API compatibility;
-intermediate demonstrations do not establish that compatibility.
+is Rust. The target is full SQLite SQL compatibility and compatibility
+with the supported application API. We exclude [nine application functions](../testing/turso-sql/c-api-symbols.md#unsupported-application-functions)
+because Turso's SQLite C binding lacks them. Keep these symbols unexported
+and documented as unsupported on both engines.
 
 The [serialization checkpoint](../testing/turso-sql/serialization.md)
 adds the correct `sqlite3_serialize` ABI and raw record export over the shared
@@ -2212,7 +2214,7 @@ Turso baseline has incomplete window functions, generated columns,
 Those remain work for this project; keeping them in an inventory does not make
 them compatible.
 
-Retain full SQLite SQL and application API compatibility as the destination.
+Apply the application API scope above when qualifying SQLite compatibility.
 Pin the SQLite version used as the differential oracle. Track storage-facing
 APIs separately: backup/restore, incremental blobs, serialization, `VACUUM`,
 integrity checks, `ATTACH`, pragmas, extensions, and application bindings.
@@ -3065,9 +3067,10 @@ required for SQLite DELETE-mode behavior.
 - Implement and test the requested C API/bindings and storage-facing operations
   listed above. Separate SQL compatibility from physical file representation.
 
-Exit: every required inventory item passes. Remaining exceptions prevent a
-full-compatibility claim; do not silently redefine the target as a subset.
-Publish interim experimental support with exact limits while closure continues.
+The phase closes when every in-scope inventory item passes. Keep the nine
+unsupported functions in the symbol comparison and exclude them from the
+implementation backlog. Disclose these exceptions in release documentation
+and avoid claiming full SQLite C API compatibility.
 
 ### Phase 7 Performance packaging and maintenance
 

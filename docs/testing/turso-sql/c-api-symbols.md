@@ -23,6 +23,38 @@ expanding typedefs. All 192 shared declarations now match on the tested
 target. The [header checks](header-types.md) cover C11 and C++17 function
 pointers and all 77 extended result codes.
 
+## Unsupported application functions
+
+Mako SQL leaves the following nine SQLite functions unsupported because
+upstream Turso does not implement them in its SQLite C binding. Neither
+the RocksDB nor the Masstree build exports these symbols. Applications
+that link against Mako SQL must avoid these calls. There are no fallback
+stubs or runtime error returns for them.
+
+| Area | Unsupported functions |
+| --- | --- |
+| Opening a UTF-16 filename | `sqlite3_open16` |
+| Operating system errors | `sqlite3_system_errno` |
+| Transferring statement bindings | `sqlite3_transfer_bindings` |
+| Transaction and row callbacks | `sqlite3_commit_hook`, `sqlite3_rollback_hook`, `sqlite3_update_hook` |
+| WAL callbacks | `sqlite3_wal_hook` |
+| Allocation size and random bytes | `sqlite3_msize`, `sqlite3_randomness` |
+
+We checked the [pinned Turso binding](https://github.com/tursodatabase/turso/tree/a574b02af3fd637a620b62525c6b62250c887654/bindings/c)
+and [upstream revision c1021adc](https://github.com/tursodatabase/turso/tree/c1021adcf0f994a54d8a28208d6c329d5a92a230/bindings/c).
+The [upstream compatibility table](https://github.com/tursodatabase/turso/blob/c1021adcf0f994a54d8a28208d6c329d5a92a230/COMPAT.md#sqlite-c-api)
+marks eight as unsupported. It omits `sqlite3_transfer_bindings`, which
+[SQLite deprecates](https://www.sqlite.org/c3ref/aggregate_count.html).
+Both revisions lack all nine in the C header and implementation.
+
+The [audience breakdown](c-api-audience.tsv) groups the 278 reference
+functions by intended caller. Both engines export 135 of 144 application
+functions. The nine above remain visible in that count and are outside
+the implementation plan. This decision leaves the extension and
+management categories unchanged.
+
+## Reproducing the inventory
+
 Run [inventory_capi.py](../../../scripts/sql/inventory_capi.py) in the build
 container with the pinned reference header/library, frontend header/source and
 each built Mako library.

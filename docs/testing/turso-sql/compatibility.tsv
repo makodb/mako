@@ -312,7 +312,7 @@ JSON functions	json_tree(json)	🚧 Partial	see commented-out tests in json.test
 JSON functions	json_tree(json,path)	🚧 Partial	see commented-out tests in json.test	unqualified	
 Database Connection	sqlite3_open	✅ Yes		unqualified	
 Database Connection	sqlite3_open_v2	🚧 Partial	URI filenames parsed; VFS parameter ignored	unqualified	
-Database Connection	sqlite3_open16	❌ No		unqualified	
+Database Connection	sqlite3_open16	❌ No		unsupported	c-api-symbols.md#unsupported-application-functions
 Database Connection	sqlite3_close	✅ Yes		unqualified	
 Database Connection	sqlite3_close_v2	✅ Yes	Same as sqlite3_close	unqualified	
 Database Connection	sqlite3_db_filename	✅ Yes		unqualified	
@@ -405,7 +405,7 @@ Error Handling	sqlite3_errstr	✅ Yes		unqualified
 Error Handling	sqlite3_extended_errcode	✅ Yes		unqualified	constraint-codes.md (selected Rust/CLI codes; C API remains unqualified)
 Error Handling	sqlite3_extended_result_codes	❌ No		unqualified	
 Error Handling	sqlite3_error_offset	❌ No		unqualified	
-Error Handling	sqlite3_system_errno	❌ No		unqualified	
+Error Handling	sqlite3_system_errno	❌ No		unsupported	c-api-symbols.md#unsupported-application-functions
 Changes and Row IDs	sqlite3_changes	✅ Yes		unqualified	
 Changes and Row IDs	sqlite3_changes64	✅ Yes		unqualified	
 Changes and Row IDs	sqlite3_total_changes	✅ Yes		unqualified	
@@ -417,7 +417,7 @@ Memory Management	sqlite3_malloc64	✅ Yes		unqualified
 Memory Management	sqlite3_free	✅ Yes		unqualified	
 Memory Management	sqlite3_realloc	❌ No		unqualified	
 Memory Management	sqlite3_realloc64	❌ No		unqualified	
-Memory Management	sqlite3_msize	❌ No		unqualified	
+Memory Management	sqlite3_msize	❌ No		unsupported	c-api-symbols.md#unsupported-application-functions
 Memory Management	sqlite3_memory_used	❌ No		unqualified	
 Memory Management	sqlite3_memory_highwater	❌ No		unqualified	
 Memory Management	sqlite3_soft_heap_limit64	❌ No		unqualified	
@@ -428,12 +428,12 @@ Callback Functions	sqlite3_busy_timeout	✅ Yes		unqualified
 Callback Functions	sqlite3_trace_v2	❌ No	Stub	unqualified	
 Callback Functions	sqlite3_progress_handler	✅ Yes	Step-time callbacks only	unqualified	
 Callback Functions	sqlite3_set_authorizer	❌ No	Stub	unqualified	
-Callback Functions	sqlite3_commit_hook	❌ No		unqualified	
-Callback Functions	sqlite3_rollback_hook	❌ No		unqualified	
-Callback Functions	sqlite3_update_hook	❌ No		unqualified	
+Callback Functions	sqlite3_commit_hook	❌ No		unsupported	c-api-symbols.md#unsupported-application-functions
+Callback Functions	sqlite3_rollback_hook	❌ No		unsupported	c-api-symbols.md#unsupported-application-functions
+Callback Functions	sqlite3_update_hook	❌ No		unsupported	c-api-symbols.md#unsupported-application-functions
 Callback Functions	sqlite3_preupdate_hook	❌ No		unqualified	
 Callback Functions	sqlite3_unlock_notify	❌ No		unqualified	
-Callback Functions	sqlite3_wal_hook	❌ No		unqualified	
+Callback Functions	sqlite3_wal_hook	❌ No		unsupported	c-api-symbols.md#unsupported-application-functions
 User-Defined Functions	sqlite3_create_function	❌ No		unqualified	
 User-Defined Functions	sqlite3_create_function_v2	❌ No	Stub	unqualified	
 User-Defined Functions	sqlite3_create_function16	❌ No		unqualified	
@@ -483,7 +483,7 @@ BLOB I/O	sqlite3_blob_reopen	❌ No		unqualified
 WAL Functions	sqlite3_wal_checkpoint	✅ Yes		unqualified	
 WAL Functions	sqlite3_wal_checkpoint_v2	✅ Yes		unqualified	
 WAL Functions	sqlite3_wal_autocheckpoint	❌ No		unqualified	
-WAL Functions	sqlite3_wal_hook	❌ No		unqualified	
+WAL Functions	sqlite3_wal_hook	❌ No		unsupported	c-api-symbols.md#unsupported-application-functions
 Utility Functions	sqlite3_libversion	✅ Yes	"Returns ""3.50.4"""	unqualified	
 Utility Functions	sqlite3_libversion_number	✅ Yes	Returns 3050004	unqualified	
 Utility Functions	sqlite3_sourceid	❌ No		unqualified	
@@ -491,7 +491,7 @@ Utility Functions	sqlite3_threadsafe	✅ Yes	Returns 1	unqualified
 Utility Functions	sqlite3_complete	✅ Yes		unqualified	
 Utility Functions	sqlite3_interrupt	✅ Yes		unqualified	
 Utility Functions	sqlite3_sleep	❌ No	Stub	unqualified	
-Utility Functions	sqlite3_randomness	❌ No		unqualified	
+Utility Functions	sqlite3_randomness	❌ No		unsupported	c-api-symbols.md#unsupported-application-functions
 Utility Functions	sqlite3_get_table	✅ Yes		unqualified	
 Utility Functions	sqlite3_free_table	✅ Yes		unqualified	
 Utility Functions	sqlite3_mprintf	❌ No		unqualified	

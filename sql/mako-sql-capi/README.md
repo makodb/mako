@@ -6,6 +6,11 @@ runtime and catalog functions in `include/mako_sql.h` from C. Each SQL handle
 retains its Mako connection and backend; prepared statements retain that owner
 through `sqlite3_close_v2`.
 
+Mako SQL excludes [nine SQLite application functions](../../docs/testing/turso-sql/c-api-symbols.md#unsupported-application-functions)
+that Turso's C binding does not implement. Both storage engines omit these
+symbols. Check the list before linking a client that uses SQLite callbacks,
+UTF-16 database opening or other optional interfaces.
+
 Persistent SQL uses `mako-sql` and the shared transactional KV interface. The
 binding opens no local SQLite database or WAL and creates no runtime during
 `sqlite3_open`. The native C runtime constructor starts one explicitly configured
