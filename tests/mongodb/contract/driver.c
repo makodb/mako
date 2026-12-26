@@ -3,6 +3,7 @@
  * work (including cursor iteration and command monitoring) uses libmongoc. */
 #include "driver.h"
 #ifdef MONGODB_ENCRYPTION_ADAPTER
+int observed_child(int argc, char **argv);
 void automatic_batch(mongoc_client_t *client, const bson_t *req, bson_t *out);
 bool vault_closed(void);
 void invoke_vault(mongoc_client_t *client, mongoc_client_t *vault, void *monitor, const bson_t *req, bson_t *out);
@@ -1309,6 +1310,9 @@ static void reserve_sessions(mongoc_client_t *client, const bson_t *req, bson_t 
 }
 
 int main(int argc, char **argv) {
+#ifdef MONGODB_ENCRYPTION_ADAPTER
+    if (argc > 0 && !strcmp(argv[0], "mongocryptd")) return observed_child(argc, argv);
+#endif
     bool x509_pool = argc == 3 && !strcmp(argv[2], "--x509-pool");
     bool x509_client = argc == 3 && !strcmp(argv[2], "--x509-client");
     bool pooled = x509_pool || (argc == 3 && !strcmp(argv[2], "--pool"));

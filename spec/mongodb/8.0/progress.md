@@ -15023,6 +15023,17 @@ differed. Library diagnostics did not count. The key vault report
 replayed with 2,294 of 2,295 primary steps passing. Two manifests
 agreed and 4,108 offline checks passed. No Mako run.
 
+**Observe auxiliary analysis process arguments and selection**
+(`e1677bb89980552d`, 23,647 histories, 5,872 rules, 2,811 documents).
+All twelve new C programs matched the typed contract. The driver
+refused a numeric argument shown in the prose. After a dropped
+greeting, the next connection arrived in 501 ms. Persistent
+failure produced two starts with spawning enabled and none with
+it disabled. A local observer reported the arguments and stream
+redirection. The key vault report replayed with the existing
+single bulk difference. Two manifests agreed and 4,114 offline
+checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `c0a9ee86298a2728`. Regenerate with `coverage --matrix`.
+Snapshot `e1677bb89980552d`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -90,7 +90,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Sampled-que
 | depth-hundred | 8 | 0 | 38 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | depth-minimum | 4 | 0 | 12 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | historical-series | 1 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 6 | 0 | 0 |
-| key-vault-replica | 75 | 0 | 4 | 0 | 0 | 0 | 1773 | 0 | 48 | 462 | 0 | 0 |
+| key-vault-replica | 87 | 0 | 4 | 0 | 0 | 0 | 1785 | 0 | 48 | 470 | 0 | 0 |
 | key-vault-write-concern | 10 | 0 | 4 | 0 | 0 | 0 | 190 | 0 | 0 | 60 | 0 | 0 |
 | log-rename | 19 | 0 | 36 | 0 | 0 | 0 | 41 | 0 | 0 | 41 | 0 | 0 |
 | log-reopen | 8 | 0 | 37 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
@@ -162,6 +162,7 @@ The ledger retains 27 primary rules after 64 missed checks at their cited audits
 - `capacity.depth_root` has 8 independent public checks alongside `capacity.depth_storage`. The server parameter declaration specifies a default absolute depth of 200. Reserve 20 levels for command and system use. The release storage test excludes empty leaves. Verify default, minimum and manual-bound deployments. Preserve the stricter manual rejections and the corresponding unchanged-document predictions on the original writes.
 - `capped.exempt` has 1 independent public check alongside `capped.scan`. The release checks a tailable capped filter and the ordinary scan ban. Exercise both alongside empty and indexed controls, then disable the parameter and require the filtered document. Keep the manual exemption as a separate prediction.
 - `catalog.drop_star_array` has 12 independent public checks alongside `catalog.wildcard_effect`. Only a scalar wildcard has documented remove-all semantics. The array rule and the rollback test require IndexNotFound for a missing name. Retain that requirement and verify the catalog even after a contrary success. Check both orders on the standalone, two owners and the router. No authority establishes a special array position.
+- `client.analysis_integer_example` has 1 independent public check alongside `client.analysis_args_type`. The declaration and the C API require strings. The spawning prose shows a numeric second argument. Check that reading independently from the typed rejection.
 - `client.assignment_twice` has 3 independent public checks alongside `client.assignment_preserved`. Read the full postimage on the C path using only the original inputs. The earlier server result provides neither the date nor the counter.
 - `client.backup_acquire` has 2 independent public checks alongside `client.backup_type`. The same simple client call must preserve the string under either interpretation. Verify the complete first lock response separately from the typed rejection.
 - `client.backup_control` has 4 independent public checks alongside `client.backup_option`. The database command event must carry the actual binary argument. Separately test the enabled result for each original control, with no credit toward the public type restriction.
@@ -607,7 +608,7 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 51 | 0 | 175 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 378 | 0 | 0 | 0 | 21 | 6 | 455 | 173 | 616 | 10/10 |
 | `find` | partial | 10 | 54 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 4 | 5 | 8 | 0 | 0 | 0 | 11 | 1 | 0 | 37 | 1696 | 5 | 1618 | 17 | 2 | 11 | 0 | 0 | 0 | 6 | 0 | 11880 | 0 | 14 | 13 | 5684 | 332 | 20257 | 1279 | 15078 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 48 | 0 | 262 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 807 | 0 | 0 | 0 | 19 | 5 | 920 | 221 | 987 | 15/15 |
-| `insert` | partial | 10 | 8 | 0 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0 | 3 | 1 | 0 | 37 | 1344 | 2 | 739 | 10 | 2 | 16 | 0 | 0 | 0 | 1 | 0 | 6304 | 0 | 8 | 24 | 616 | 160 | 9014 | 369 | 8784 | 6/6 |
+| `insert` | partial | 10 | 8 | 0 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0 | 3 | 1 | 0 | 37 | 1344 | 2 | 739 | 10 | 2 | 16 | 0 | 0 | 0 | 1 | 0 | 6304 | 0 | 8 | 24 | 616 | 160 | 9014 | 369 | 8792 | 6/6 |
 | `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 85 | 0 | 181 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 2035 | 0 | 4 | 0 | 506 | 6 | 2633 | 184 | 2441 | 16/16 |
 
 ### Replication Commands
@@ -801,7 +802,7 @@ The [failpoint suite](README.md#test-commands) defines 19 separate histories. Th
 
 ## Driver specification sources
 
-The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 32 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 1,400 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
+The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 32 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 1,389 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
 
 Explicit prose test sections appear below. The count is the number of distinct rules citing any line of that section.
 
@@ -892,7 +893,7 @@ Of 42 headings, 18 have an example that cites the plan directly, 22 point to a f
 ### Driver requirement review
 
 The [line review](driver-review.md) accounts for 3,857 of 3,857 candidate lines in 92 of 92 documents containing these terms. The total includes 246 lines in code blocks. A line can contain more than one requirement or just part of one. Review status is separate from execution and pass rates.
-Of 1,038 review entries, 12 are open, 403 are partial and 37 record a dispute. See the [source breakdown](driver-review.md#review-queue) for the individual decisions.
+Of 1,038 review entries, 11 are open, 404 are partial and 37 record a dispute. See the [source breakdown](driver-review.md#review-queue) for the individual decisions.
 
 ### CRUD driver signatures
 

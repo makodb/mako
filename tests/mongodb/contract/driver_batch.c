@@ -12,6 +12,8 @@ static int32_t count_field(const bson_t *doc, const char *key, int32_t max) {
     return n;
 }
 
+void observe_spawn_options(mongoc_auto_encryption_opts_t *opts, const char *mode, bson_t *extra);
+
 static bool configure(mongoc_client_t *client, const bson_t *req, bson_error_t *error) {
     const int32_t port = count_field(req, "analysisPort", 65535);
     mongoc_auto_encryption_opts_t *opts = mongoc_auto_encryption_opts_new();
@@ -29,7 +31,8 @@ static bool configure(mongoc_client_t *client, const bson_t *req, bson_error_t *
     mongoc_auto_encryption_opts_set_schema_map(opts, &schemas);
     char *uri = bson_strdup_printf("mongodb://127.0.0.1:%d/?serverSelectionTimeoutMS=2500", (int)port);
     BSON_APPEND_UTF8(&extra, "mongocryptdURI", uri);
-    BSON_APPEND_BOOL(&extra, "mongocryptdBypassSpawn", true);
+    if (bson_has_field(req, "processCase")) observe_spawn_options(opts, text(req, "processCase"), &extra);
+    else BSON_APPEND_BOOL(&extra, "mongocryptdBypassSpawn", true);
     mongoc_auto_encryption_opts_set_extra(opts, &extra);
     bool enabled = mongoc_client_enable_auto_encryption(client, opts, error);
     bson_free(uri);
@@ -49,6 +52,9 @@ void automatic_batch(mongoc_client_t *client, const bson_t *req, bson_t *out) {
     bool enabled = automatic && configure(client, req, &error);
     BSON_APPEND_BOOL(out, "enabled", enabled);
     if (automatic && !enabled) {
+        BSON_APPEND_BOOL(out, "invalidArgs", error.domain == MONGOC_ERROR_CLIENT &&
+                         error.code == MONGOC_ERROR_CLIENT_INVALID_ENCRYPTION_ARG);
+        BSON_APPEND_BOOL(out, "libraryRequired", strstr(error.message, "crypt_shared") != NULL);
         BSON_APPEND_BOOL(out, "success", false);
         BSON_APPEND_UTF8(out, "diagnostic", error.message);
         return;
@@ -95,5 +101,6 @@ void automatic_batch(mongoc_client_t *client, const bson_t *req, bson_t *out) {
     for (int32_t i = 0; i < n; ++i) bson_destroy(docs[i]);
     BSON_APPEND_BOOL(out, "success", success);
     BSON_APPEND_INT32(out, "inserted", (int32_t)inserted);
+    BSON_APPEND_BOOL(out, "selectionError", error.domain == MONGOC_ERROR_SERVER_SELECTION);
     if (!success) BSON_APPEND_UTF8(out, "diagnostic", error.message);
 }

@@ -19113,6 +19113,24 @@ split. Keep missing schema warnings separate from load diagnostics.
 These examples cover automatic batching and the local schema branch.
 They do not exercise an Enterprise analyzer or encrypted-field expansion.
 
+### Auxiliary process and analysis connections
+
+For a single-threaded C client with no shared library installed, run
+the driver with a private spawn directory. The only executable in the
+directory points to the observer itself. The child reports its actual
+arguments and checks both output descriptors against `/dev/null`.
+The local analysis peer records connections separately. It can close
+the first greeting or every greeting. Time the next connection on a
+monotonic clock and require it before the explicit 2,500 ms selection
+deadline. Count launches through the final error and verify the stored
+rows even on failure.
+
+The option declaration requires an array of strings. A two-element
+example shows a number as the second argument. Check the typed C
+rejection and the example's reading as separate predictions. The
+loaded-library case and default 10-second timers have conditional
+rules only. The local child does not perform Enterprise query analysis.
+
 ## Domain and obligations still open
 
 The wire ceiling is fixed to 25. Default size advertisements have

@@ -1,9 +1,13 @@
 """Local no-encryption-required fixture with actual C calls and MongoDB readback."""
 
 from pathlib import Path
+import os
+import select
+import tempfile
 import socketserver
 import subprocess
 import threading
+import time
 from types import SimpleNamespace
 
 import bsoncodec
@@ -14,7 +18,7 @@ import oidc_human_target as framing
 import oidc_target
 import vault_build
 import wire
-from mongo80 import automatic_batches as model, key_vault, oidc
+from mongo80 import automatic_batches as model, auxiliary_process, key_vault, oidc
 from mongo80.terms import Violation, same_pattern
 
 
@@ -57,6 +61,13 @@ def write(command, req, *, persisted=False):
 class Analysis(socketserver.BaseRequestHandler):
     def handle(self):
         self.request.settimeout(6)
+        self.server.connections += 1
+        self.server.arrivals.append(time.monotonic_ns())
+        case = self.server.req.get("processCase")
+        if case in ("down", "bypass-down") or case == "retry" and self.server.connections == 1:
+            if not loss.frame(self.request):
+                raise Violation("expected selection greeting before closure")
+            return
         for i in range(16):
             raw = loss.frame(self.request)
             if not raw:
@@ -103,20 +114,55 @@ def warnings(stderr):
             "libraryWarning": any(b"crypt_shared" in line for line in messages)}
 
 
+def receipts(reader):
+    """The child and parent close their copies of the pipe before EOF."""
+    data = bytearray()
+    while True:
+        if len(data) > 4096 or not select.select([reader], [], [], 3)[0]:
+            raise Violation("invalid or incomplete analysis process receipts")
+        part = reader.read(4096)
+        if not part:
+            break
+        data.extend(part)
+    stream = bsoncodec.Reader(bytes(data))
+    children = []
+    while stream.pos < stream.end:
+        children.append(stream.document())
+    return children
+
+
+def invoke(binary, uri, data, observe_child):
+    if not observe_child:
+        return subprocess.run([binary, uri], env=driver.adapter_env(binary), input=data,
+                              capture_output=True, timeout=18), []
+    with tempfile.TemporaryDirectory() as cwd:
+        binary = Path(binary).resolve(strict=True)
+        (Path(cwd) / "mongocryptd").symlink_to(binary)
+        read_fd, write_fd = os.pipe()
+        with os.fdopen(read_fd, "rb", buffering=0) as reader:
+            try:
+                env = {**driver.adapter_env(binary), "SPEC_ANALYSIS_PIPE": str(write_fd)}
+                proc = subprocess.run([binary, uri], env=env, cwd=cwd, input=data, pass_fds=(write_fd,),
+                                      capture_output=True, timeout=18)
+            finally:
+                os.close(write_fd)
+            return proc, receipts(reader)
+
+
 def observe(binary, port, plan):
     if (Path(binary).name != vault_build.ADAPTER
-            or not any(same_pattern(plan, p) for p in model.histories())):
+            or not any(same_pattern(plan, p) for p in (*model.histories(), *auxiliary_process.histories()))):
         raise ValueError("unregistered automatic batch")
     req = plan.steps[0].request
     uri = f"mongodb://127.0.0.1:{port}/?directConnection=true&retryWrites=false"
     with Peer(("127.0.0.1", 0), Analysis) as server:
-        server.groups, server.req, server.failed = [], req, False
+        server.groups, server.req, server.failed, server.connections = [], req, False, 0
+        server.arrivals = []
         thread = threading.Thread(target=server.serve_forever, args=(0.03,), daemon=True)
         thread.start()
         try:
             data = bsoncodec.encode({**req, "analysisPort": server.server_address[1]})
-            proc = subprocess.run([binary, uri], env=driver.adapter_env(binary), input=data,
-                                  capture_output=True, timeout=18)
+            proc, children = invoke(binary, uri, data, "processCase" in req)
         except subprocess.TimeoutExpired as error:
             raise Violation("automatic batch timeout") from error
         finally:
@@ -130,17 +176,43 @@ def observe(binary, port, plan):
     if reply.get("ok") != 1 or reply.get("cursor", {}).get("id") != 0:
         raise Violation("incomplete automatic batch readback")
     stored = identifiers(reply["cursor"]["firstBatch"], req)
+    process = {}
+    if "processCase" in req:
+        process = {"children": children, "connections": server.connections,
+                   "invalidArgs": raw.get("invalidArgs", False), "libraryRequired": raw.get("libraryRequired", False),
+                   "selectionError": raw.get("selectionError", False)}
+        if req["processCase"] == "retry":
+            gap = server.arrivals[1] - server.arrivals[0] if server.connections >= 2 else None
+            process.update(retryNS=gap, withinBudget=gap is not None and gap < 2_500_000_000)
     return {"enabled": raw["enabled"], "success": raw["success"], "inserted": raw.get("inserted", 0),
             "tooLarge": raw.get("diagnostic") == ("unable to send document at index 0. "
                                                   "Sending would exceed maxMessageSizeBytes=2097152"),
             "events": [projected(e, req) for e in raw["events"]], "analysis": server.groups,
-            "stored": stored, **warnings(proc.stderr)}
+            "stored": stored, **warnings(proc.stderr), **process}
 
 
 def validate(step, sample, compared):
     flags = ("enabled", "success", "tooLarge", "schemaWarning", "libraryWarning")
     req = step.request
-    if (type(sample) is not dict or set(sample) != {*flags, "inserted", "events", "analysis", "stored"}
+    process = set()
+    if "processCase" in req:
+        flags += ("invalidArgs", "libraryRequired", "selectionError")
+        process = {"children", "connections"}
+        if (type(sample) is not dict or type(sample.get("children")) is not list
+                or type(sample.get("connections")) is not int or sample["connections"] < 0):
+            raise ValueError("invalid analysis process sample")
+        if req["processCase"] == "retry":
+            process.update(("withinBudget", "retryNS"))
+            gap = sample.get("retryNS")
+            if ("retryNS" not in sample or (gap is None) != (sample["connections"] < 2)
+                    or gap is not None and (type(gap) is not int or gap < 0)
+                    or sample.get("withinBudget") is not (gap is not None and gap < 2_500_000_000)):
+                raise ValueError("invalid analysis retry interval")
+        for child in sample["children"]:
+            if (type(child) is not dict or set(child) != {"args", "redirected"} or type(child["args"]) is not list
+                    or any(type(arg) is not str for arg in child["args"]) or type(child["redirected"]) is not bool):
+                raise ValueError("invalid analysis process arguments")
+    if (type(sample) is not dict or set(sample) != {*flags, *process, "inserted", "events", "analysis", "stored"}
             or any(type(sample[k]) is not bool for k in flags)
             or type(sample["inserted"]) is not int or not 0 <= sample["inserted"] <= req["count"]
             or any(type(sample[k]) is not list for k in ("events", "analysis", "stored"))
