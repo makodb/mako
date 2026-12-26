@@ -12,6 +12,7 @@ ROUTE = "client.library_default_log"
 RANDOM = "client.library_random"
 FILE = "client.library_file"
 SCAN = "client.library_scan"
+DEFAULT_SCAN = "client.library_scan_default"
 LEVELS = ("ERROR", "CRITICAL", "WARNING", "MESSAGE", "INFO", "DEBUG", "TRACE")
 DOMAIN = "contract"
 MESSAGE = "value=17"
@@ -64,13 +65,15 @@ def scan(once):
     # Returning NULL from the factory fails setup before a stream starts.
     # The failure path does not mark the stream's five-second cooldown.
     value = {"selected": False, "selectionError": True, "sameContext": True, "sameHost": True,
-             "attempts": 1 if once else 2, "waits": 0 if once else 1,
-             "sleep": Long(0) if once else Kind.POSITIVE_INT64}
-    yield call("client_new", SCAN, True, tryOnce=once, timeoutMS=900)
-    yield call("client_set_stream_initiator", SCAN)
-    yield call("client_set_usleep_impl", SCAN)
-    yield call("client_select_server", SCAN, value)
-    yield call("client_destroy", SCAN)
+             "attempts": 2 if once is False else 1, "waits": 1 if once is False else 0,
+             "sleep": Kind.POSITIVE_INT64 if once is False else Long(0)}
+    rule = DEFAULT_SCAN if once is None else SCAN
+    options = {} if once is None else {"tryOnce": once}
+    yield call("client_new", rule, True, timeoutMS=900, **options)
+    yield call("client_set_stream_initiator", rule)
+    yield call("client_set_usleep_impl", rule)
+    yield call("client_select_server", rule, value)
+    yield call("client_destroy", rule)
 
 
 def histories():
@@ -81,4 +84,5 @@ def histories():
             program("entropy", call("rand_seed", RANDOM, size=32), call("rand_status", RANDOM, 1),
                     call("rand_add", RANDOM, size=32, entropy=0.0), call("rand_status", RANDOM, 1)),
             program("path", *stream()), program("once", *scan(True)), program("wait", *scan(False)),
+            program("default-scan", *scan(None)),
             *encryption_options.histories()]

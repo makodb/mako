@@ -156,6 +156,47 @@
     {"lines":[171,176,179],"status":"partial","rules":["wire.envelope","client.codec_hello","client.codec_data"],"note":"Require plain handshakes and compression for eligible traffic. Independent command checks are still needed for every excluded command."},
     {"lines":[200],"status":"design","rules":["client.codec_ping","client.codec_ping_example"],"note":"The published connection variants supply controls. A standing upstream CI requirement is separate from the endpoint contract."}
   ],
+  "connection-monitoring-and-pooling/connection-monitoring-and-pooling.md": [
+    {"lines":[17,18,48],"status":"context","rules":[],"note":"Normative vocabulary and the condition that a driver implements a pool."},
+    {"lines":[53,72,115,137,138,140],"status":"partial","rules":["client.pool_options","client.pool_subscription","client.pool_capacity"],"note":"Observe client settings and pool creation across three members via the CMAP observer and C admission separately. Full C support for all CMAP options is unproved."},
+    {"lines":[58,59,64],"status":"partial","rules":["client.pool_borrow","client.pool_capacity","client.pool_subscription","client.pool_application"],"note":"Check acquisition, return, subscription and clearing under a fault. Public C client pools and a CMAP connection pool expose different operations."},
+    {"lines":[80,87,89,98,108,129],"status":"partial","rules":["client.pool_options","client.pool_capacity","client.pool_population"],"note":"Check nondefault settings, a minimum and finite limits. Invalid, zero, interdependent and unlimited values need separate cases."},
+    {"lines":[150,151,152,153,155,156,245],"status":"partial","rules":["client.pool_open","client.pool_subscription","client.balance_lifetime","client.pool_return_retry"],"note":"Follow endpoint and connection identity through checkout and return. Lifetime exclusivity and no pipelining under all concurrent uses remain open."},
+    {"lines":[157,158],"status":"partial","rules":["client.pool_command_id","client.pool_open"],"note":"Relate positive identifiers to the same command and checkout. Exact sequences across multiple creations and resets remain open."},
+    {"lines":[160,562],"status":"partial","rules":["client.pool_open","client.pool_setup_error","client.fault_auth_checkout","client.fault_pool_workers"],"note":"Check successful and rejected setup before checkout. Concurrency during a delayed handshake needs separate timing evidence."},
+    {"lines":[225,227],"status":"open","rules":[],"note":"Check waiter fairness under repeated arrivals with multiple returns."},
+    {"lines":[229,230,552],"status":"partial","rules":["client.fault_lb_saturation","client.pool_waiters"],"note":"Check saturated clients and concurrent checkouts. A bound on immediate removal at expiry still needs a timing observation."},
+    {"lines":[242,261],"status":"partial","rules":["client.pool_capacity","client.pool_waiters","client.helper_router_load"],"note":"Check C slot limits and overlapping borrowers on a finite schedule. General synchronization and the count of in-use plus available sockets remain open."},
+    {"lines":[244,720,723],"status":"design","rules":[],"note":"Conditional fork detection, reset policy and user guidance for inherited sockets. No cross-process reuse of a live connection is claimed."},
+    {"lines":[246,247,763,764,765],"status":"partial","rules":["client.pool_subscription","client.pool_ready","client.pool_idle","client.trace_checkout"],"note":"Subscribe to connection events on the separate CMAP observer. Coverage of every transition and corresponding log is incomplete."},
+    {"lines":[249,389,392,393],"status":"open","rules":[],"note":"A dedicated pool shutdown schedule with both idle and held connections is required to test closure order, checkin and subsequent checkout."},
+    {"lines":[252,256,375,408,417],"status":"partial","rules":["client.pool_ready","client.pool_shutdown","client.pool_application","client.fault_auth_population"],"note":"Observe ready and clear and their interaction with background work. Initial paused state, repeated ready calls and redundant emissions remain open."},
+    {"lines":[262],"status":"open","rules":[],"note":"Measure the maximum number of simultaneous pending handshakes with enough capacity and competing threads."},
+    {"lines":[265,269,272,274],"status":"partial","rules":["client.pool_checkout","client.pool_retain","client.fault_auth_checkout","client.fault_auth_population"],"note":"Separate pre-authentication and later failures. Direct label checks at each network, TLS, DNS and proxy boundary remain incomplete."},
+    {"lines":[458,460],"status":"open","rules":[],"note":"Check the closed marker and event relative to physical socket teardown."},
+    {"lines":[482,483,537,539,541],"status":"partial","rules":["client.pool_open","client.pool_setup_error","client.pool_interrupt"],"note":"Establish before checkout and close interrupted sockets. Idle expiration and exact candidate traversal need controlled observation."},
+    {"lines":[497,498,500,504,505],"status":"partial","rules":["client.pool_population","client.pool_shutdown","client.pool_retain","client.fault_auth_population"],"note":"Observe readiness and population failures without an application request. Need timing and exact minimum maintenance under load."},
+    {"lines":[511,545,547,548,549,588,612,627],"status":"partial","rules":["client.pool_waiters","client.fault_pool_workers","client.fault_pool_write"],"note":"Observe competing checkouts, retries and returns under a blocked operation. Wakeup order, signal delivery and progress during handshake are not fully constrained."},
+    {"lines":[531,533,566,640,641,644],"status":"partial","rules":["client.pool_borrow","client.pool_capacity","client.pool_idle","client.pool_return_retry","client.pool_interrupt"],"note":"Check paired checkout and checkin, borrower accounting and close after interruption. Foreign returns and perished-on-return reasons remain open."},
+    {"lines":[554,555,668,673,674,677,679,680,681],"status":"partial","rules":["client.pool_before_return","client.pool_waiters","client.helper_pool_control","client.fault_pool_integration"],"note":"Check clear and return ordering, waiting operations, retry policy and event counts. Eager removal timing and already-paused handling need separate checks."},
+    {"lines":[663,664,697,699,700,704,706,707],"status":"partial","rules":["client.fault_lb_generation","client.fault_lb_saturation","client.pool_before_return"],"note":"Contrast service-specific clearing and ordinary clearing, including two outstanding cursors. Direct generation map reclamation and every no-pause rule remain open."},
+    {"lines":[683,686,688,690,692,1295],"status":"partial","rules":["client.pool_interrupt","client.pool_retry","client.pool_retry_write"],"note":"Interrupt in-use connections on monitor failure and retry reads and writes on a fresh checkout. Background scheduling and generation exclusions need independent evidence."},
+    {"lines":[727,732,733,741,743,745],"status":"partial","rules":["client.pool_population","client.fault_auth_population"],"note":"Background population has observable effects. Complete scheduling, pruning and wakeup details remain open."},
+    {"lines":[754,758,872,874,968,970,1004],"status":"design","rules":[],"note":"Resource management, duration representation and structured field type choices are language-specific."},
+    {"lines":[965,1318],"status":"context","rules":[],"note":"Timing tolerances and rationale on the separate scope of monitor connections."},
+    {"lines":[997,998,1001,1010,1015,1126,1139,1144,1156,1172],"status":"partial","rules":["client.trace_checkout","client.pool_command_id","client.pool_subscription"],"note":"Check selected checkout failure logs and connection identities. Command records and callback events cannot establish the full connection log field matrix."},
+    {"lines":[1019,1039,1052,1066,1079,1093,1109,1115],"status":"open","rules":[],"note":"Check pool lifecycle, connection setup and close log fields, level, reasons and addresses independently of CMAP events."},
+    {"lines":[1030,1045,1059,1072,1086,1101,1118,1132,1148,1164,1179],"status":"design","rules":[],"note":"Recommended formatting for drivers emitting unstructured connection logs."},
+    {"lines":[1186],"status":"partial","rules":["client.pool_setup_error","client.fault_lb_saturation","client.fault_pool_checkout"],"note":"Observe setup and wait queue errors. Full reason, label and error-class coverage remains open."}
+  ],
+  "connection-monitoring-and-pooling/tests/README.md": [
+    {"lines":[7,15],"status":"partial","rules":["client.pool_options","client.fault_pool_integration","client.pool_subscription"],"note":"Exercise published prose and eligible integration paths. A full CMAP abstract pool unit runner remains open."},
+    {"lines":[17,18,19,20],"status":"case","rules":["client.pool_options","client.pool_subscription"],"note":"On the CMAP observer verify five constructor and URI values across three addresses. Capture checkout and checkin on the same connection."}
+  ],
+  "connection-monitoring-and-pooling/tests/cmap-format/README.md": [
+    {"lines":[17,153,154,159],"status":"partial","rules":["client.fault_pool_integration","client.fault_pool_write"],"note":"Use isolated real endpoints with fault cleanup. A complete selection audit of integration programs is still required."},
+    {"lines":[29,124,133],"status":"open","rules":[],"note":"Abstract pool unit test fixtures require explicit thread scheduling and a controlled background task."}
+  ],
   "connection-string/connection-string-spec.md": [
     {"lines":[24,25],"status":"context","rules":[],"note":"Interpret the document's normative vocabulary."},
     {"lines":[74,77,78,79],"status":"partial","rules":["client.uri_literal_rejection","client.uri_literal_credential","client.uri_separator_261"],"note":"Check reserved characters and malformed escapes. The separate release prediction splits on the first separator. Broader optional legacy allowances remain distinct."},
@@ -182,6 +223,9 @@
     {"lines":[78,85,86],"status":"case","rules":["client.uri_disclosure","client.uri_diagnostic_input"],"note":"Scan the full enabled diagnostic stream and failure messages for both sentinel spellings regardless of parse outcome."},
     {"lines":[97],"status":"partial","rules":["client.uri_disclosure","client.uri_unparsed"],"note":"The error-parameter, no-error-parameter and client rejection paths cover distinct C entry points. No language-level uncaught exception handler is assumed."},
     {"lines":[130,136],"status":"case","rules":["client.uri_canonical_diagnostic","client.uri_integer_diagnostic","client.uri_sensitive_options"],"note":"Exercise recognized names, illegal values and protected option inputs without echoing the supplied arguments."}
+  ],
+  "connections-survive-step-down/tests/README.md": [
+    {"lines":[28],"status":"partial","rules":["client.pool_election"],"note":"Observe the same client and no pool clear across election. Connection-count assertions using serverStatus need separate observer accounting."}
   ],
   "crud/bulk-write.md": [
     {"lines":[18,19,20],"status":"design","rules":[],"note":"Distinguish collection and client result and model names using the language's conventions. The declaration index retains both forms."},
@@ -578,7 +622,7 @@
     {"lines":[14,15,51],"status":"context","rules":[],"note":"Interpretation of normative keywords and language-specific data models."},
     {"lines":[223,227,235],"status":"partial","rules":["client.uri_options","client.helper_router_load","client.selection_unreachable"],"note":"Exercise client selection timeouts and a configured latency window. Full default, alias and scope checks remain open."},
     {"lines":[230,247,248,270,303,470,479,485,656,784,969,985],"status":"design","rules":[],"note":"Legacy names, optional APIs, builder and documentation guidance, logging type choices and threading constraints on API exposure."},
-    {"lines":[252,255,261],"status":"open","rules":[],"note":"Compare single scans to repeated scans at the default, enabled and disabled values of serverSelectionTryOnce."},
+    {"lines":[252,255,261],"status":"case","rules":["client.library_scan","client.library_scan_default"],"note":"With a local failing stream factory compare the default to explicit true and false. Count setup attempts and sleep callbacks before selection fails."},
     {"lines":[285,775,776,778,924],"status":"open","rules":[],"note":"Check the five-second idle boundary, ping failure, Unknown transition and one more selection on a single-threaded client."},
     {"lines":[333,476],"status":"case","rules":["client.prefs_mode","client.scope_uri_options","client.scope_database","client.session_read_router"],"note":"Configure and copy read preferences and dispatch all five modes."},
     {"lines":[370,373,375,396],"status":"case","rules":["client.uri_lag_default","client.lag_omit","client.select_max_invalid","client.select_max_primary","client.select_max_secondary","client.select_max_routed"],"note":"Exercise disabled lag, invalid primary limits, both minima and staleness with and without a primary."},

@@ -14,7 +14,7 @@ class LibraryCalls(unittest.TestCase):
         cls.plans = {s.name.removeprefix("driver-library-"): s for s in library.histories()}
 
     def test_declared_surface_and_replacements(self):
-        self.assertEqual(len(self.plans), 17)
+        self.assertEqual(len(self.plans), 18)
         names = {step.request["api"] for plan in self.plans.values() for step in plan.steps}
         declarations = {r["name"]: r for r in sources.rows("functions")}
         self.assertTrue(names <= declarations.keys())
@@ -33,6 +33,17 @@ class LibraryCalls(unittest.TestCase):
         steps[1] = replace(steps[1], request={**steps[1].request, "mode": "create"})
         with self.assertRaisesRegex(ValueError, "unregistered"):
             driver.invoke_library(None, replace(plan, steps=tuple(steps)))
+
+    def test_unset_scan_omits_the_flag_and_requires_one_attempt(self):
+        before, once, wait = (self.plans[k].steps for k in ("default-scan", "once", "wait"))
+        self.assertNotIn("tryOnce", before[1].request)
+        self.assertEqual({**before[1].request, "tryOnce": True}, once[1].request)
+        self.assertEqual({**before[1].request, "tryOnce": False}, wait[1].request)
+        self.assertEqual(before[-3].expect, once[-3].expect)
+        self.assertEqual(before[-3].rules, (library.DEFAULT_SCAN,))
+        value = once[-3].expect.fields["value"]
+        with self.assertRaises(Violation):
+            check(before[-3].expect.fields["value"], dict(value, attempts=2), {})
 
     def test_scan_wait_is_distinct_from_one_attempt(self):
         once, rescan = (self.plans[name].steps[-3].expect.fields["value"] for name in ("once", "wait"))

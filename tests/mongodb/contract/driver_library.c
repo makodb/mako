@@ -183,9 +183,12 @@ static void pause_scan(int64_t usec, void *context) {
 static bool scan_call(const char *api, const bson_t *req, bson_t *out) {
     if (!strcmp(api, "mongoc_client_new")) {
         if (probe.client || number(req, "timeoutMS") != 900) return false;
-        const char *uri = flag(req, "tryOnce")
-            ? "mongodb://127.0.0.1/?serverSelectionTimeoutMS=900&serverSelectionTryOnce=true"
-            : "mongodb://127.0.0.1/?serverSelectionTimeoutMS=900&serverSelectionTryOnce=false";
+        const char *uri = "mongodb://127.0.0.1/?serverSelectionTimeoutMS=900";
+        if (bson_has_field(req, "tryOnce")) {
+            uri = flag(req, "tryOnce")
+                ? "mongodb://127.0.0.1/?serverSelectionTimeoutMS=900&serverSelectionTryOnce=true"
+                : "mongodb://127.0.0.1/?serverSelectionTimeoutMS=900&serverSelectionTryOnce=false";
+        }
         probe.client = mongoc_client_new(uri);
         probe.installed = false;
         return BSON_APPEND_BOOL(out, "value", probe.client != NULL);

@@ -14420,6 +14420,16 @@ scored step gave three clean repetitions. The reconfiguration suite
 at `b848fd391499075d` passed all 64 steps and the report replayed.
 All 3,889 offline checks passed. No Mako run.
 
+**Verify the default single-threaded server-selection scan**
+(`7e77db2a0c99f2b5`, 22,970 histories, 5,396 rules, 2,775 documents).
+The [driver review](driver-review.md) covers 2,083 of 3,857 flagged
+lines and distinguishes the CMAP observer from the C client pool. With
+a local failed stream setup, the default and explicit true both invoked
+the factory once without waiting. Explicit false allowed a second scan.
+The library suite matched 4,126 of 4,262 calls. MongoDB matched all
+189 pool settings steps. Both reports replayed, two manifests agreed
+and 3,890 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
