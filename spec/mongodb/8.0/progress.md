@@ -14558,8 +14558,8 @@ The collection aggregate helper delivered both filtered and unfiltered
 changes after an empty batch. MongoDB matched all 235 steps in 31
 histories across the two suites. All 16 private cursor programs matched
 136 calls, including ordinary failures and watch resumption. The
-[driver review](driver-review.md) now has 85 open entries. All four
-manifest generations agreed in pairs, both live reports and the private
+[driver review](driver-review.md) now has 85 open entries. The two
+manifest generations agreed, both live reports and the private
 report replayed, and 3,919 offline checks passed. No Mako run.
 
 Open. Every declaration, option, operator and operational capability needs
