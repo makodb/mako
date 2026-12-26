@@ -248,6 +248,15 @@ TOPICS = (
     ("Catalog cursor cleanup", "client.deadline_index_close client.deadline_index_override "
      "client.deadline_index_implicit client.deadline_index_bound client.deadline_collection_close "
      "client.deadline_collection_override client.deadline_collection_implicit client.deadline_collection_bound"),
+    ("Read retry budgets", "client.deadline_databases_baseline client.deadline_databases_again "
+     "client.deadline_names_baseline client.deadline_names_again client.deadline_collections_baseline "
+     "client.deadline_collections_again client.deadline_indexes_baseline client.deadline_indexes_again "
+     "client.deadline_find_baseline client.deadline_find_again"),
+    ("Database enumeration budgets", "client.deadline_databases_timeout client.deadline_databases_infinite "
+     "client.deadline_names_timeout client.deadline_names_infinite client.deadline_databases_no_retry "
+     "client.deadline_names_no_retry client.deadline_names_zero client.deadline_databases_zero "
+     "client.deadline_names_socket client.deadline_names_socket_once client.deadline_databases_socket "
+     "client.deadline_databases_socket_once"),
     ("Trace exception types", "client.trace_network client.trace_server"),
     ("Trace error placement and redaction", "client.span_retry_clean client.span_retry_first "
      "client.span_server_code client.span_server_app client.span_server_record client.span_network_command "

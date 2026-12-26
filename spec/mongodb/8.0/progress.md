@@ -14697,6 +14697,16 @@ on the first getMore, one earlier than the prior audit. Both reports
 replayed, two manifests agreed and 3,960 offline checks passed.
 No Mako run.
 
+**Measure retry budgets and separate zero from an absent timeout**
+(`f7233f50d9007824`, 23,343 histories, 5,556 rules, 2,776 documents).
+The 22 PyMongo trials matched 18 primary predictions. Two code 89
+failures preceded success on the third read under a decreasing
+budget. The unset controls stopped after two. The four differences
+in database enumeration with timeoutMS zero matched the independent
+socket timeout controls, including both retry settings. All 18
+catalog cursor trials matched. Both reports replayed, two manifests
+agreed and 3,964 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

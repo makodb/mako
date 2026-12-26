@@ -266,7 +266,8 @@ from mongo80 import trace_cursors, trace_errors, trace_fields, trace_prose
 from mongo80 import generic_commands
 from mongo80 import dbrefs
 from mongo80 import uuid_binary
-from mongo80 import catalog_deadlines, catalog_enumeration, enumerate_collections, ocsp_prose, scram_prose, secondary_seeds
+from mongo80 import catalog_deadlines, read_deadlines
+from mongo80 import catalog_enumeration, enumerate_collections, ocsp_prose, scram_prose, secondary_seeds
 from mongo80 import description_times, server_choice
 from mongo80 import discovery_phases
 from mongo80 import discovery_roles
@@ -4269,6 +4270,7 @@ def _suites():
             trace_errors.SUITE: [p for p in helpers if p.suite == trace_errors.SUITE],
             trace_cursors.SUITE: [p for p in helpers if p.suite == trace_cursors.SUITE],
             catalog_deadlines.SUITE: [p for p in helpers if p.suite == catalog_deadlines.SUITE],
+            read_deadlines.SUITE: [p for p in helpers if p.suite == read_deadlines.SUITE],
             generic_commands.SUITE: [p for p in helpers if p.suite == generic_commands.SUITE],
             dbrefs.SUITE: [p for p in helpers if p.suite == dbrefs.SUITE],
             uuid_binary.SUITE: [p for p in helpers if p.suite == uuid_binary.SUITE],

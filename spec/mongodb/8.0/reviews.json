@@ -995,6 +995,38 @@
       ],
       "reason": "The manual specifies boolean flags. Its aggregation conversion of binary data to true is a distinct testable analogy, without a promise that validate applies that conversion."
     },
+    "client.socket_databases_infinite": {
+      "kind": "driver",
+      "related": [
+        "client.deadline_databases_infinite",
+        "client.deadline_databases_socket"
+      ],
+      "reason": "Explicit zero is infinite in the driver specification. Compare the independent unset-budget behavior under the same socket limit, with a separate control that actually omits timeoutMS."
+    },
+    "client.socket_databases_no_retry": {
+      "kind": "driver",
+      "related": [
+        "client.deadline_databases_no_retry",
+        "client.deadline_databases_socket_once"
+      ],
+      "reason": "Explicit zero is infinite in the driver specification. Compare the independent unset-budget behavior under the same socket limit, with a separate control that actually omits timeoutMS."
+    },
+    "client.socket_names_infinite": {
+      "kind": "driver",
+      "related": [
+        "client.deadline_names_infinite",
+        "client.deadline_names_socket"
+      ],
+      "reason": "Explicit zero is infinite in the driver specification. Compare the independent unset-budget behavior under the same socket limit, with a separate control that actually omits timeoutMS."
+    },
+    "client.socket_names_no_retry": {
+      "kind": "driver",
+      "related": [
+        "client.deadline_names_no_retry",
+        "client.deadline_names_socket_once"
+      ],
+      "reason": "Explicit zero is infinite in the driver specification. Compare the independent unset-budget behavior under the same socket limit, with a separate control that actually omits timeoutMS."
+    },
     "api.primary_execution": {
       "kind": "interpretation",
       "reason": "The manual, version list and declaration support strict refusal. A separate application of the ordinary move postcondition tests what happened if the command executed. It grants no admission to version one.",
