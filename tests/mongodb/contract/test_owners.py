@@ -208,7 +208,8 @@ class OwnerTests(unittest.TestCase):
 
     def test_data_port_remains_reserved_while_the_config_member_starts(self):
         @contextmanager
-        def server(target, binary, data, profile, port, *, peer_port, data_member=False):
+        def server(target, binary, data, profile, port, *, peer_port, data_member=False, api_fixture=False):
+            self.assertIs(api_fixture, False)
             with socket.socket() as probe:
                 if not data_member:
                     with self.assertRaises(OSError):
@@ -261,7 +262,8 @@ class OwnerTests(unittest.TestCase):
         closed = []
 
         @contextmanager
-        def server(target, binary, data, profile, port, *, peer_port, data_member=False):
+        def server(target, binary, data, profile, port, *, peer_port, data_member=False, api_fixture=False):
+            self.assertIs(api_fixture, False)
             self.assertEqual(profile, replica.SHARDS)
             if data_member:
                 self.assertEqual((data.name, port, peer_port), ("shard", self.data, self.config))

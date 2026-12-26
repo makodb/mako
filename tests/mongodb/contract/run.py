@@ -32,6 +32,7 @@ from mongo80 import admin_option_pairs, registration_option_pairs
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
 from mongo80 import await_commit, isolation_client, participant_lookup, partition_source, shard_admission
 from mongo80 import ddl_backup
+from mongo80 import required_api
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
 from mongo80 import driver_helpers, index_cleanup, retention, transfer_handoff, transfer_restart
 from mongo80 import api_exclusions, cursor_outage_client, forced_stepdown, initial_sync, oplog
@@ -1606,6 +1607,7 @@ def deployment_groups(plans):
             shared, private = [], []
             for plan in rest:
                 isolated = (plan.name in contract.applied_cases()
+                            or plan.name == required_api.PREFIX + "replica"
                             or plan.name.startswith("driver-txn_bulk_pages_")
                             or type(plan) in (pool_events.Program, driver_helpers.Program)
                             or any(step.command in replica.PRIVATE_COMMANDS for step in plan.steps))
@@ -1665,6 +1667,10 @@ def run_group(target, binary, profile, group, report, adapter):
                     if not bulk_pages.registered(group[-1]):
                         raise ValueError("unregistered bulk transaction")
                     options["large_transaction"] = True
+                if any(required_api.selected(p) for p in group):
+                    if target != "mongodb" or not required_api.isolated(group):
+                        raise ValueError("unregistered required API deployment")
+                    options["api_fixture"] = group[-1].name != required_api.PREFIX + "ordinary"
                 deployment = processes.enter_context(targets.Deployment(target, binary, Path(tmp), profile, **options))
         except targets.StartupError as error:
             # Keep local diagnostics on the console, never in a verdict.

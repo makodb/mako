@@ -20,7 +20,7 @@ class ExportTests(unittest.TestCase):
                   "discovery-faults", "pool-faults", "driver-helpers", "primary-catchup", "record-replication",
                   "await-commit", "partition-source", "routed-lag",
                   "member-discovery", "initial-sync", "reshard-recovery", "retry-timeouts", "sync-chaining",
-                  "backup-refinement", "preset-resharding", "authenticated-retries",
+                  "backup-refinement", "required-api", "preset-resharding", "authenticated-retries",
                   "authentication-monitoring",
                   "balanced-endpoints", "balanced-pools", "balanced-logging", "key-vault", "oidc-protocol", "queryable")
         self.assertEqual(len(rows), sum(len(contract.compile_plans(s)) for s in suites) +

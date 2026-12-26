@@ -78,6 +78,8 @@ class SuiteTests(unittest.TestCase):
         self.assertCountEqual(helpers, [p.name for p in suites[driver_helpers.SUITE]])
         self.assertEqual(len(full), len(suites["all"]))
         separate = {m.SUITE: {p.name: p for p in contract.voter_cases(m)} for m in contract.VOTER_CONTROLS}
+        api = contract.required_api
+        separate[api.SUITE] = {p.name: p for p in (*api.histories(), api.authenticated())}
         separate[contract.sync_chaining.SUITE].update(
             {p.name: p for p in contract.isolation_client.histories()})
         model = contract.resharding_fields

@@ -14022,6 +14022,16 @@ The release test requires command failure and the DDL message, while
 libmongoc explicitly allows a missing or zero code. The schedule keeps
 both message and status checks. No Mako run.
 
+**API version requirement and authenticated client**
+(`f7c097da4be82bcd`, 21,765 histories, 5,242 rules, 2,771 documents).
+Both manifests agreed. After updating two process doubles to check
+the test switch stays off by default, all 3,771 tests passed. All
+131 [version requirement](interface.md#requiring-api-version-one)
+steps passed on isolated standalone, replica, routed and authenticated
+deployments. All 2,451 control steps matched. Four of five separate
+source predictions on API commands still differed. All three reports
+replayed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

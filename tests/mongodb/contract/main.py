@@ -192,6 +192,7 @@ def command_line():
                                           "monitored-router",
                                           "default-admission", "replica",
                                           "api-continuations", "api-commands", "operational-options",
+                                          "required-api",
                                           "api-exclusions", "reply-fields", "reply-conditions",
                                           "read-admission", "applied-concerns",
                                           "session-reuse", "session-buffer", "session-read-prefs",

@@ -157,7 +157,7 @@ from mongo80 import record_replication
 from mongo80 import await_commit, initial_sync, member_discovery, replica_options
 from mongo80 import forced_stepdown, partition_source, reshard_recovery, retry_timeouts, sync_chaining
 from mongo80 import secondary_reconfiguration
-from mongo80 import ddl_backup
+from mongo80 import ddl_backup, required_api
 from mongo80 import index_progress, isolation_client
 from mongo80 import admission, concern_options, concern_rejections, operational_options, oplog_replay
 from mongo80 import named_concerns, routed_concerns, routed_isolation
@@ -296,7 +296,8 @@ VOTER_CONTROLS = (primary_catchup, record_replication, member_discovery, initial
                   ddl_backup,
                   retry_timeouts, sync_chaining, await_commit, partition_source, routed_isolation)
 PRIVATE_SUITES = (*(m.SUITE for m in VOTER_CONTROLS), resharding_fields.CONTROL,
-                  balanced.SUITE, balanced_logs.SUITE, key_vault.SUITE, oidc.SUITE, queryable.SUITE)
+                  balanced.SUITE, balanced_logs.SUITE, key_vault.SUITE, oidc.SUITE, queryable.SUITE,
+                  required_api.SUITE)
 STRICT_FIELDS = (api_read_fields, api_write_fields, api_catalog_fields, api_encrypted_fields, api_cursor_fields)
 API_OPTIONS = (*STRICT_FIELDS, api_cursor_controls, api_count_controls, api_stable_reads, api_stable_writes,
                api_stable_catalog,
@@ -888,7 +889,7 @@ def paired_schedules(layer):
         return (*owners.histories(), *drain_last.histories(), owners.recovery(), *dedicated.histories(), *dedicated.recovery(),
                 concern_options.primary(pair=True), collection_move.move(cancel=True, admission=True),
                 *routed_concerns.histories(), default_admission.shards(), *backup_barriers.paired(),
-                api_exclusions.cluster(), api_exclusions.primary(), *result_cases.paired(),
+                api_exclusions.cluster(), api_exclusions.primary(), required_api.members(), *result_cases.paired(),
                 *dedicated_load.histories(), *dedicated_load.recovery(),
                 *dedicated_ranges.histories(), *dedicated_ranges.recovery(),
                 *dedicated_auto.histories(), *dedicated_auto.recovery(),
@@ -2202,6 +2203,11 @@ def validate(plans, rules, layer="wire"):
             expected = secondary_reconfiguration.histories(driver=layer == "client")
             if not any(same_pattern(plan, sample) for sample in expected):
                 raise ValueError("invalid secondary reconfiguration schedule")
+        if required_api.selected(plan) or any(
+                "requireApiVersion" in s.request or type(s.request.get("command")) is dict
+                and "requireApiVersion" in s.request["command"] for s in plan.steps):
+            if not required_api.approved(plan):
+                raise ValueError("invalid required API schedule")
         bound = {"member": Kind.STRING} if plan.profile in replica.SETUPS else {}
         if type(plan) is descriptions.View:
             bound[descriptions.ADDRESS.name] = descriptions.ADDRESS.kind
@@ -3467,6 +3473,7 @@ def _suites():
     private_controls[balanced.SUITE] = balanced.wire_cases()
     private_controls[key_vault.SUITE] = key_vault.bootstraps()
     private_controls[queryable.SUITE] = [queryable.bootstrap()]
+    private_controls[required_api.SUITE] = list(required_api.histories())
     validate(plans + storage + [p for group in private_controls.values() for p in group]
              + [auth_retries.bootstrap(), lb_programs.bootstrap()], rules)
     ledger.options(plans + storage)
@@ -4026,7 +4033,10 @@ def _suites():
     import conditional
     conditional.validate_references(sources.rows("conditional"), [*key_clients, *qe_clients])
     private_controls[queryable.SUITE].extend(qe_clients)
-    validate([*clients, *lag_clients, balanced.client(), *balanced_observers, *key_clients, *machine, *qe_clients],
+    authenticated_api = required_api.authenticated()
+    private_controls[required_api.SUITE].append(authenticated_api)
+    validate([*clients, *lag_clients, balanced.client(), *balanced_observers, *key_clients, *machine, *qe_clients,
+              authenticated_api],
              rules, "client")
     examples = published_examples(clients, programs, sources.rows("assertions"))
     guards = {c.name: ("versioned_api/" + c.suite + ".json", c.index, c.parameters)

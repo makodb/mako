@@ -194,7 +194,12 @@ class StartupError(RuntimeError):
 class Deployment:
     """Own one target and its routers. Usually stop the routers first."""
 
-    def __init__(self, target, binary, data, profile="standalone", *, large_transaction=False):
+    def __init__(self, target, binary, data, profile="standalone", *, large_transaction=False,
+                 api_fixture=False):
+        if type(api_fixture) is not bool or api_fixture and (
+                target != "mongodb" or profile not in ("standalone", "secure", "replica", replica.ROUTER, replica.SHARDS)):
+            raise ValueError("required API controls need a private MongoDB deployment")
+        self.api_fixture = api_fixture
         self.large_transaction = large_transaction
         self.target = target
         self.profile = profile
@@ -220,7 +225,7 @@ class Deployment:
                 self.endpoint = self.stack.enter_context(child)
             else:
                 child = server(self.target, self.binary, self.data, self.profile, replica_port,
-                               large_transaction=self.large_transaction)
+                               large_transaction=self.large_transaction, api_fixture=self.api_fixture)
                 self.endpoint = self.stack.enter_context(child)
         except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as error:
             raise StartupError.readiness("owned process did not start", error) from error
@@ -236,7 +241,8 @@ class Deployment:
         reservation = nullcontext(self.data_port) if replica_port else reserved_port()
         with reservation as port:
             self.endpoint = self.stack.enter_context(server(
-                self.target, self._config_program(replica_port), config_dir, self.profile, replica_port, peer_port=port))
+                self.target, self._config_program(replica_port), config_dir, self.profile, replica_port, peer_port=port,
+                api_fixture=self.api_fixture))
             if port in (self.port, self.endpoint.router_port, self.endpoint.second_router):
                 raise RuntimeError("data member needs its own endpoint")
         # Keep every lifetime of the data member below the router in the
@@ -247,7 +253,8 @@ class Deployment:
             self.candidate_in_shard_mode = False
             options["unconverted"] = True
         self.shard = self.shard_stack.enter_context(server(
-            self.target, self.binary, shard_dir, self.profile, port, peer_port=self.port, data_member=True, **options))
+            self.target, self.binary, shard_dir, self.profile, port, peer_port=self.port, data_member=True,
+            api_fixture=self.api_fixture, **options))
         if self.data_port != port:
             raise RuntimeError("unexpected data member endpoint")
 
@@ -285,7 +292,7 @@ class Deployment:
         return self.endpoint.port
 
     def router_options(self, *, second):
-        control = self.profile == server_routers.PROFILE or self.profile == replica.PRESET
+        control = self.profile in (server_routers.PROFILE, replica.PRESET) or self.api_fixture
         opts = {"controls": control, "proxy": None}
         if self.profile in replica.PROXIED:
             opts.update(controls=True, proxy=available_port())
@@ -517,7 +524,7 @@ def mongos(binary, data, member, *, controls=False, proxy=None, transport_dir=No
 
 @contextmanager
 def server(target, binary, data, profile, replica_port=None, *, peer_port=None, data_member=False,
-           oplog_mb=replica.OPLOG_MB, search_port=None, unconverted=False, large_transaction=False):
+           oplog_mb=replica.OPLOG_MB, search_port=None, unconverted=False, large_transaction=False, api_fixture=False):
     """Each target gets an empty temporary directory, never the user's data."""
     if type(large_transaction) is not bool or large_transaction and (target != "mongodb" or profile != "replica"):
         raise ValueError("large transaction requires the private reference replica")
@@ -542,6 +549,10 @@ def server(target, binary, data, profile, replica_port=None, *, peer_port=None, 
             args.extend(["--bind", f"127.0.0.1:{replica_port}"])
     else:
         raise ValueError("unknown target")
+    if api_fixture:
+        if target != "mongodb" or api_fixture is not True:
+            raise ValueError("invalid API parameter control")
+        args.extend(["--setParameter", "enableTestCommands=1"])
     if profile in replica.MULTI_SHARD:
         if type(peer_port) is not int or not 0 < peer_port < 65536 or (data_member and not replica_port):
             raise ValueError("expected owned peer listener")

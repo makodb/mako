@@ -11993,6 +11993,50 @@ sequence, including a shorter sequence when cleanup is disputed.
 Predicates concerned only with replies gain no event evidence.
 Redacted commands without observable fields retain the redaction rule.
 
+### Requiring API version one
+
+The [8.0.38 declaration](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/api_parameters.idl#L60-L68)
+marks `requireApiVersion` as a test parameter with default false.
+In an ordinary standalone deployment a read of that parameter alone
+must fail with [InvalidOptions](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/noPassthrough/disable_test_parameters_when_no_set_parameters.js#L39-L46).
+Predict the same error for the unavailable setter. Check another read
+and a successful unversioned ping. These ordinary commands run without
+test parameters enabled.
+
+Use `--suite required-api` for the [dedicated schedules](mongo80/required_api.py).
+Each remaining schedule uses a fresh local MongoDB deployment with
+test commands enabled. Apply the
+[release cases](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/noPassthrough/require_api_version.js)
+to a standalone, an ordinary replica primary and a router. Read the
+default and switch it on. Require 498870 on a missing version, 322
+on an unsupported version and success for version one. Create and
+insert three ordered rows. Create and drop an empty role.
+
+* An unversioned `getMore` must fail with 498870. Send the same request
+  with version one and require the two remaining rows and an exhausted
+  cursor. The refusal may neither advance nor destroy the cursor.
+* On the replica set and router, reject an unversioned transaction
+  start. Start new read transactions at later numbers. Refuse an
+  unversioned continuation, commit or abort before executing it.
+  The same requests with version one must then succeed.
+* Disable enforcement with version one. Check ping and the setting
+  without a version. Direct attempts to require declarations on a
+  shard server and a configuration server must fail even with test
+  commands enabled. Check both endpoints independently.
+
+For the [authenticated driver requirement](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/versioned-api/tests/README.md#L12-L24),
+create a disposable account over TLS with `hostManager` and database
+`readWrite` roles. Enable the switch and verify the negative ping.
+Use a fresh libmongoc client and configure version one before its first
+command. Check the authenticated principal and roles, a ping, inserts,
+find and aggregate cursors with continuation, an update, a deletion
+and a sorted read. Every observed command in this phase includes
+`apiVersion` and omits both unspecified flags. Disable enforcement
+through this client. A fresh ordinary connection must then work.
+This is a focused realization of the driver test profile. It does
+not run the entire upstream driver suite or test every supported
+server release.
+
 ### Stable API settings in connection strings
 
 The [versioned API specification](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/versioned-api/versioned-api.md#L147-L158)
