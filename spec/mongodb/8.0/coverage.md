@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `acbcf03de193a567`. Regenerate with `coverage --matrix`.
+Snapshot `ffe5e5e033d91c1b`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -945,7 +945,7 @@ Local C programs select 133 additional libmongoc entry points and 41 libbson fun
 
 | Local suite | Programs | API calls | Distinct functions |
 |---|---|---|---|
-| bson-corpus | 2148 | 2148 | 5 |
+| bson-corpus | 2154 | 2154 | 5 |
 | bson-prose | 84 | 126 | 17 |
 | bson-time | 13 | 70 | 10 |
 | bson-vectors | 26 | 94 | 11 |

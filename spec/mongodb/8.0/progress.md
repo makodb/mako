@@ -13959,6 +13959,16 @@ matched 121 of 126 calls. The five public differences on numeric
 specified release diagnostic on identical input. The four nearby
 controls also passed. The private report replayed. No Mako run.
 
+**C conversion of five excluded BSON corpus cases**
+(`ffe5e5e033d91c1b`, 21,549 histories, 5,210 rules, 2,759 documents).
+Both manifests agreed and 3,746 tests passed. In the
+[private corpus](interface.md#direct-bson-and-extended-json-conversion),
+2,149 of 2,154 programs passed. The five public differences matched
+separate release predictions. The numeric date control verified the
+exact bytes. Four private controls retained 14 differences. MongoDB
+passed 132 storage and 193 projection steps. All seven reports
+replayed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

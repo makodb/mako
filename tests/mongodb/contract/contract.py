@@ -536,7 +536,8 @@ def check_evidence(citation, files, docs=None, driver=None, limits=None):
             raise ValueError(f"source bounds missing for {path}, regenerate the inventory")
         if end > limits[path]:
             raise ValueError(f"source lines missing {citation}")
-    if (path in ("libmongoc/VERSION_CURRENT", "libmongoc/src/common/src/mlib/intencode.h")
+    if (path in ("libmongoc/VERSION_CURRENT", "libmongoc/src/common/src/mlib/intencode.h",
+                 "libmongoc/src/common/src/common-json.c")
             or path.startswith(("libmongoc/src/libmongoc/", "libmongoc/src/libbson/"))):
         if driver is None:
             return

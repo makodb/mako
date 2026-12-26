@@ -5137,6 +5137,16 @@ properties in these comparisons. A quoted `$numberDouble` remains a
 string. The separate duplicate-field cases use raw BSON and JSON
 instead. Never transmit malformed corpus fixtures to a server.
 
+The [release predictions](mongo80/bson_corpus.py) preserve all
+2,148 public directions. Five additional programs use the identical
+input for cases in the C test exclusions. Parsing JavaScript stops
+at the first embedded null. Keep the original type, including an
+empty scope. The two large doubles render in fixed notation with
+an explicit fractional digit inside the quoted wrapper. A numeric
+`$date` is accepted by the legacy reader. A sixth program checks
+the actual BSON datetime bytes for this input. No conversion result
+replaces the public prediction.
+
 ### Key and regular expression boundaries
 
 Use `driver-model --offline --suite bson-prose` for the

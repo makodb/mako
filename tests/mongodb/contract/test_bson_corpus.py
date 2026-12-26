@@ -3,12 +3,13 @@ from dataclasses import replace
 import unittest
 from unittest.mock import patch
 
+import bsoncodec
 import command_evidence
 import contract
 import corpus_cases
 import driver
 from mongo80 import bson_corpus as model
-from mongo80.terms import Binary, Unsupported, Violation, check
+from mongo80.terms import Binary, Code, Millis, Unsupported, Violation, check
 import sources
 
 
@@ -24,7 +25,7 @@ class BsonCorpus(unittest.TestCase):
         self.assertEqual(Counter(r["releaseSkip"] for r in self.rows),
                          {None: 986, "CDRIVER-4017": 4, "CDRIVER-1879": 2, "CDRIVER-3500": 2, "CDRIVER-2223": 1})
         self.assertEqual(len(self.plans), len({p.name for p in self.plans}))
-        self.assertEqual(len(self.plans), 2148)
+        self.assertEqual(len(self.plans), 2154)
         self.assertEqual(Counter(n for r in self.rows for n, _ in model.directions(r)),
                          {"canonical-render": 737, "canonical-parse": 737, "degenerate-render": 5,
                           "degenerate-parse": 325, "decimal": 131, "decode": 76, "parse": 51, "canonical-relax": 32,
@@ -32,6 +33,31 @@ class BsonCorpus(unittest.TestCase):
         self.assertTrue(all(len(p.steps) == 1 and p.profile == "driver-local" for p in self.plans))
         self.assertEqual({p.steps[0].request["api"] for p in self.plans},
                          {row["name"] for row in sources.rows("bson_corpus_api")})
+
+    def test_release_directions_use_the_same_inputs(self):
+        by_name = {p.name: p.steps[0] for p in self.plans}
+        pairs = [k for k in by_name if k.endswith("_261")]
+        self.assertEqual(len(pairs), 5)
+        for name in pairs:
+            base, other = by_name[name.removesuffix("_261")], by_name[name]
+            self.assertEqual(base.request, other.request)
+            with self.assertRaises(Violation):
+                check(base.expect.fields["value"], other.expect.fields["value"], {})
+
+    def test_release_scope_and_legacy_date_retain_exact_bson(self):
+        steps = {p.name.removeprefix("bson-corpus-"): p.steps[0] for p in self.plans}
+        for name, value in (("code-valid-5-canonical-parse_261", Code("ab")),
+                            ("code_w_scope-valid-4-canonical-parse_261", Code("é", {})),
+                            ("top-parseErrors-31-date-value", Millis(42))):
+            expected = steps[name].expect.fields["value"]["bson"]
+            self.assertEqual(expected.data, bsoncodec.encode({"a": value}))
+            with self.assertRaises(Violation):
+                check(expected, Binary(bsoncodec.encode({"a": 42})), {})
+        for n, sign in ((4, ""), (5, "-")):
+            value = steps[f"double-valid-{n}-canonical-render_261"].expect.fields["value"]["json"]
+            check(value, model.json_value('{"d":{"$numberDouble":"' + sign + '1234567892123200000.0"}}'), {})
+            with self.assertRaises(Violation):
+                check(value, model.json_value('{"d":' + sign + '1234567892123200000.0}'), {})
 
     def test_json_normalization_has_a_narrow_domain(self):
         norm = model.json_value

@@ -78,7 +78,46 @@ def directions(row):
                                     json=text, relaxed=True)
 
 
+def document(tag, payload):
+    # All three selected parser examples use one top-level field named "a".
+    element = bytes([tag]) + b"a\0" + payload
+    return Binary((5 + len(element)).to_bytes(4, "little") + element + b"\0")
+
+
+def release(row):
+    """Derive the extra 2.6.1 predictions from the documented exclusions and C conversion rules."""
+    issue = row.get("releaseSkip")
+    if issue == "CDRIVER-1879":
+        text = row["canonical_extjson"]
+        value = loads(text)["a"]
+        source, separator, _ = value["$code"].partition("\0")
+        scope = "$scope" in value
+        require(separator and (not scope or value["$scope"] == {}), "embedded null in code with optional empty scope")
+        code = source.encode("utf-8") + b"\0"
+        payload = len(code).to_bytes(4, "little") + code
+        if scope:
+            payload = (len(payload) + 9).to_bytes(4, "little") + payload + b"\x05\0\0\0\0"
+        output = {"accepted": True, "bson": document(15 if scope else 13, payload)}
+        yield "canonical-parse_261", call("new_from_json", "client.corpus_code_261", output,
+                                          json=text, compare=True, canonical=False)
+    elif issue == "CDRIVER-3500":
+        spelling = loads(row["canonical_extjson"])["d"]["$numberDouble"]
+        digits = format(float(spelling), ".20g")
+        require(digits.lstrip("-").isdigit(), "integral fixed notation for selected doubles")
+        rendered = json_value('{"d":{"$numberDouble":"' + digits + '.0"}}')
+        yield "canonical-render_261", call("as_canonical_extended_json", "client.corpus_double_261",
+                                           {"json": rendered}, bson=Binary(bytes.fromhex(row["canonical_bson"])))
+    elif issue == "CDRIVER-2223":
+        text = row["string"]
+        stamp = loads(text)["a"]["$date"]
+        require(type(stamp) is int and stamp == 42, "legacy numeric date fixture")
+        yield "parse_261", call("new_from_json", "client.corpus_date_261", {"accepted": True}, json=text)
+        data = document(9, stamp.to_bytes(8, "little", signed=True))
+        yield "date-value", call("new_from_json", "client.corpus_date_261", {"accepted": True, "bson": data},
+                                 json=text, compare=True)
+
+
 def histories(rows):
     # One program per direction ensures a failure cannot suppress another conversion.
     return [ClientHistory(f'bson-corpus-{r["suite"]}-{r["group"]}-{r["index"]}-{name}', (step,), profile=PROFILE)
-            for r in rows for name, step in directions(r)]
+            for r in rows for name, step in (*directions(r), *release(r))]
