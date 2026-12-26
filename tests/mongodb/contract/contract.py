@@ -157,6 +157,7 @@ from mongo80 import record_replication
 from mongo80 import await_commit, initial_sync, member_discovery, replica_options
 from mongo80 import forced_stepdown, partition_source, reshard_recovery, retry_timeouts, sync_chaining
 from mongo80 import secondary_reconfiguration
+from mongo80 import ddl_backup
 from mongo80 import index_progress, isolation_client
 from mongo80 import admission, concern_options, concern_rejections, operational_options, oplog_replay
 from mongo80 import named_concerns, routed_concerns, routed_isolation
@@ -292,6 +293,7 @@ import operator_usage
 
 
 VOTER_CONTROLS = (primary_catchup, record_replication, member_discovery, initial_sync, reshard_recovery,
+                  ddl_backup,
                   retry_timeouts, sync_chaining, await_commit, partition_source, routed_isolation)
 PRIVATE_SUITES = (*(m.SUITE for m in VOTER_CONTROLS), resharding_fields.CONTROL,
                   balanced.SUITE, balanced_logs.SUITE, key_vault.SUITE, oidc.SUITE, queryable.SUITE)
@@ -2182,7 +2184,7 @@ def validate(plans, rules, layer="wire"):
             if layer != "wire" or plan not in (*redistribution.schedules(), redistribution.stop_unshard(),
                                               *admission.campaigns(), *redistribution.cloned(),
                                               *resharding_fields.active(), resharding_fields.submit("preset"),
-                                              reshard_recovery.history(),
+                                              reshard_recovery.history(), ddl_backup.history(),
                                               collection_move.move(), collection_move.move(cancel=True),
                                               collection_move.move(restart=True), applier_tasks.movement()):
                 raise ValueError("invalid private resharding schedule")

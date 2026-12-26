@@ -384,7 +384,7 @@ the frozen tree. An interrupted job without a report counts for nothing.
 scripts/mongodb_container.sh bash scripts/test_mongodb.sh sources --offline
 (
 set -- --suite all
-for suite in failpoints server-faults router-faults discovery-faults pool-faults pool-events driver-helpers primary-catchup record-replication member-discovery initial-sync reshard-recovery retry-timeouts sync-chaining routed-lag await-commit partition-source preset-resharding authenticated-retries authentication-monitoring balanced-endpoints balanced-pools balanced-logging key-vault oidc-protocol queryable
+for suite in failpoints server-faults router-faults discovery-faults pool-faults pool-events driver-helpers primary-catchup record-replication member-discovery initial-sync reshard-recovery backup-refinement retry-timeouts sync-chaining routed-lag await-commit partition-source preset-resharding authenticated-retries authentication-monitoring balanced-endpoints balanced-pools balanced-logging key-vault oidc-protocol queryable
 do
   set -- "$@" --also-suite "$suite"
 done

@@ -18103,6 +18103,30 @@ uses this filter. The existing raw command cases still check the
 manual's conflicting filter precedence. Restrict the monitor back
 to its own active operations and check its identity too.
 
+### Backup locks during shard key refinement
+
+Run `--suite backup-refinement` on MongoDB to check the
+[router schedule](mongo80/ddl_backup.py). Use a fresh configuration
+replica set as the only shard and stop the balancer. The
+[compound index reply](https://www.mongodb.com/docs/v8.0/reference/command/createIndexes/#output)
+must name all three hosts exactly once under one shard. The index
+listing must contain the proposed compound key in field order.
+
+The [release test](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/sharding/fsync_lock_fails_with_in_progress_ddl_op.js#L23-L46)
+holds the coordinator just before document removal. Pause the private
+coordinator at the same point. On the same router issue `fsync` twice.
+Expect an ordinary flush to succeed. Change only `lock` to true.
+Require command failure and the published DDL diagnostic. Check the
+type of an error code when present. The test asserts only the status
+and message, and [libmongoc](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-rpc.c#L80-L100)
+explicitly handles a code that is missing or zero.
+
+Release the coordinator and require the original refinement to finish.
+Check a new write, all four rows and the index list. Repeat the locking
+request, require success and unlock before restarting the balancer.
+The pause and release are fixture actions. Neither earns command credit.
+Only the two router requests made during the pause form an option pair.
+
 ### Backup lock timeout profiles
 
 The [timeout cases](mongo80/backup_barriers.py) retain both spellings

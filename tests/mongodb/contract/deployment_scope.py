@@ -114,10 +114,10 @@ def summarize(commands):
 
 
 def targets_router(step, site):
-    from mongo80 import owners, replica, reshard_recovery, routed_isolation, session_preference, voters
+    from mongo80 import ddl_backup, owners, replica, reshard_recovery, routed_isolation, session_preference, voters
 
     if site["profile"] == replica.VOTERS:
-        return (site["history"] in (reshard_recovery.NAME, routed_isolation.NAME, session_preference.INIT)
+        return (site["history"] in (reshard_recovery.NAME, ddl_backup.NAME, routed_isolation.NAME, session_preference.INIT)
                 and isinstance(step, voters.MemberStep) and step.via == "router")
     return (site["profile"] in replica.ROUTED and not step.on_member
             and not isinstance(step, owners.DataStep))

@@ -9,7 +9,7 @@ import subprocess
 import time
 
 from mongo80 import catalog_storage, index_progress, live_quorum, primary_catchup, record_replication, replica, voters
-from mongo80 import await_commit, initial_sync, isolation_client, member_discovery, sync_chaining
+from mongo80 import await_commit, ddl_backup, initial_sync, isolation_client, member_discovery, sync_chaining
 from mongo80 import partition_source, retry_members, routed_isolation, session_preference
 from mongo80 import reshard_recovery as recovery
 from mongo80 import retry_timeouts as deadlines
@@ -77,6 +77,10 @@ def sync_selection(group):
 
 
 def recovery_selection(group):
+    if any(p.name == ddl_backup.NAME for p in group):
+        if not same_pattern(list(group), [ddl_backup.history()]):
+            raise ValueError("unexpected backup refinement fixture")
+        return True
     if not any(p.name == recovery.NAME or any(isinstance(s, recovery.Controlled) for s in p.steps) for p in group):
         return False
     if not same_pattern(list(group), [recovery.history()]):
@@ -150,7 +154,7 @@ def deployment(target, binary, data, group):
     if routed_lag_selection(group):
         return RoutedLagGroup(target, binary, data)
     if recovery_selection(group):
-        return RecoveryGroup(target, binary, data)
+        return RecoveryGroup(target, binary, data, refinement=group[0].name == ddl_backup.NAME)
     if sync_selection(group):
         return InitialSyncGroup(target, binary, data)
     if discovery_selection(group):
@@ -653,14 +657,15 @@ class RoutedLagGroup(TimeoutGroup):
 class RecoveryGroup(Group):
     config_server = True
 
-    def __init__(self, target, binary, data):
+    def __init__(self, target, binary, data, *, refinement=False):
         if target != "mongodb":
             raise ValueError("resharding recovery requires a private MongoDB group")
         super().__init__(target, binary, data)
         self.router = None
         self.stack = ExitStack()
         self.armed = set()
-        self.allowed = tuple(s for s in recovery.history().steps if type(s) is recovery.Controlled)
+        self.schedule = ddl_backup if refinement else recovery
+        self.allowed = tuple(s for s in self.schedule.history().steps if type(s) is recovery.Controlled)
 
     def fixture(self, item):
         if self.roles is None or item.via != "primary":
@@ -697,7 +702,7 @@ class RecoveryGroup(Group):
             # prevents the planned release. All processes are disposable.
             for name in sorted(self.armed):
                 try:
-                    self.fixture(recovery.configure(name, False))
+                    self.fixture(self.schedule.configure(name, False))
                 except (OSError, Violation, RuntimeError):
                     # A failed history never earns a release verdict.
                     pass

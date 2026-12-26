@@ -2406,6 +2406,7 @@
 {"source": "release/jstests/sharding/db_and_coll_timestamps_test.js", "lines": 108}
 {"source": "release/jstests/sharding/direct_shard_connection_write_after_restart.js", "lines": 100}
 {"source": "release/jstests/sharding/drop_collection.js", "lines": 409}
+{"source": "release/jstests/sharding/fsync_lock_fails_with_in_progress_ddl_op.js", "lines": 49}
 {"source": "release/jstests/sharding/fsync_lock_unlock.js", "lines": 129}
 {"source": "release/jstests/sharding/fsync_with_prepared_transaction.js", "lines": 107}
 {"source": "release/jstests/sharding/hash_basic.js", "lines": 54}

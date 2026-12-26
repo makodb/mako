@@ -771,6 +771,18 @@ class OnlyValue:
 
 
 @dataclass(frozen=True)
+class ReplicaShardResult:
+    """One shard result with the complete member list, in any host order."""
+    members: tuple[Ref, ...]
+    result: Contains
+
+    def __post_init__(self):
+        require(len(self.members) > 1 and len(set(self.members)) == len(self.members)
+                and all(type(r) is Ref and r.kind is Kind.STRING for r in self.members),
+                "distinct replica addresses")
+
+
+@dataclass(frozen=True)
 class ShardResult:
     """One shard response indexed by a nonempty shard label and the private member."""
     member: Ref
@@ -1403,6 +1415,18 @@ def _match(pattern, value, env, path):
         if type(value) is not dict or len(value) != 1:
             raise Violation(f"{path} expected a single map entry")
         return _match(pattern.pattern, next(iter(value.values())), env, path + ".value")
+    if type(pattern) is ReplicaShardResult:
+        if type(value) is not dict or len(value) != 1:
+            raise Violation(f"{path} expected a single replicated shard")
+        key, payload = next(iter(value.items()))
+        if type(key) is not str or key.count("/") != 1 or key.startswith("/"):
+            raise Violation(f"{path} missing shard connection string")
+        hosts = key.split("/", 1)[1].split(",")
+        expected = [resolve(member, env) for member in pattern.members]
+        if (len(set(hosts)) != len(pattern.members) or not all(hosts)
+                or sorted(hosts) != sorted(expected)):
+            raise Violation(f"{path} expected all shard members once")
+        return _match(pattern.result, payload, env, path + ".shard")
     if type(pattern) is ShardResult:
         member = resolve(pattern.member, env)
         if type(value) is not dict or len(value) != 1 or not Kind.NONEMPTY.accepts(member):

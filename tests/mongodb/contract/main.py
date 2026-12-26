@@ -341,6 +341,7 @@ def command_line():
                                           "record-replication",
                                           "await-commit", "partition-source",
                                           "member-discovery", "initial-sync", "reshard-recovery", "retry-timeouts",
+                                          "backup-refinement",
                                           "preset-resharding",
                                           "authenticated-retries",
                                           "authentication-monitoring",

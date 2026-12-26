@@ -39,7 +39,8 @@ def route(step):
 
 
 def bootstrap(*, active="recover.active"):
-    require(active in ("recover.active", "isolation.route_active"), "purpose of the sole config shard")
+    require(active in ("recover.active", "isolation.route_active", "backup.ddl_shard"),
+            "purpose of the sole config shard")
     first, *others = voters.bootstrap().steps
     cfg = {**first.request["replSetInitiate"], "configsvr": True}
     yield replace(first, request={"replSetInitiate": cfg, "$db": "admin"}, rules=(*first.rules, "recover.config"))

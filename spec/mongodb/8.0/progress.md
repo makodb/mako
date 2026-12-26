@@ -14011,6 +14011,17 @@ Stepdown and topology controls passed 201 steps. In the administrative
 suite 224 of 232 steps matched. The two binary force inputs and six
 later observations still differ. All four reports replayed. No Mako run.
 
+**Router backup lock during refinement**
+(`08787b9a832da1a7`, 21,759 histories, 5,232 rules, 2,768 documents).
+Both manifests agreed and 3,767 tests passed. All 29 [refinement
+checks](interface.md#backup-locks-during-shard-key-refinement) and 113
+control steps passed. All three reports replayed. The initial draft
+assumed a single address in the compound index result and a mandatory
+positive error code. The index contract now checks every voter once.
+The release test requires command failure and the DDL message, while
+libmongoc explicitly allows a missing or zero code. The schedule keeps
+both message and status checks. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

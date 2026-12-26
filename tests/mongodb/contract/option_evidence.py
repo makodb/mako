@@ -10,6 +10,7 @@ import contract_export
 import matrix
 from mongo80 import fields, legacy_hello, operator_trials, prepared, search_option_pairs, search_service, shard_analysis
 from mongo80 import bson_types, certificates, dynamic_option_pairs, voters
+from mongo80 import ddl_backup, replica, reshard_recovery
 from mongo80.terms import BsonLimit, Code, Contains, Number, OneOf, ProcessExit, Step, same_pattern
 
 
@@ -55,6 +56,12 @@ def pairs(tests):
             if not {search_option_pairs.CONTROL, search_option_pairs.LOCAL,
                     search_option_pairs.FORWARDED}.intersection(step.rules):
                 continue
+        elif type(step) is reshard_recovery.Controlled:
+            # Both requests go to the router with the same coordinator
+            # paused. The fixture wait is outside the command body.
+            if (site["history"] != ddl_backup.NAME or site["profile"] != replica.VOTERS
+                    or not any(same_pattern(step, ddl_backup.flush(lock)) for lock in (False, True))):
+                continue
         elif type(step) is voters.MemberStep:
             if (step.command != "setIndexCommitQuorum" or step.via != "primary"
                     or step.member_event or step.fresh_client):
@@ -80,7 +87,8 @@ def pairs(tests):
                     reply.get("nErrors", 0) not in (0, Number(0), Number(0, True))):
                 continue
         context = (site.get("suite"), site["profile"], site["history"], step.sequence, step.flags,
-                   step.on_member, type(step) is search_service.Exchange, type(step) is voters.MemberStep)
+                   step.on_member, type(step) is search_service.Exchange, type(step) is voters.MemberStep,
+                   type(step) is reshard_recovery.Controlled)
         groups[context][kind == "error"].append((step, site, keys))
     for controls, failures in groups.values():
         for good, a, present in controls:

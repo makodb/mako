@@ -31,6 +31,7 @@ from mongo80 import backup_barriers, command_directory, locks, wire_compression,
 from mongo80 import admin_option_pairs, registration_option_pairs
 from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage, owners, replica, rotation, shard_analysis
 from mongo80 import await_commit, isolation_client, participant_lookup, partition_source, shard_admission
+from mongo80 import ddl_backup
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
 from mongo80 import driver_helpers, index_cleanup, retention, transfer_handoff, transfer_restart
 from mongo80 import api_exclusions, cursor_outage_client, forced_stepdown, initial_sync, oplog
@@ -76,6 +77,7 @@ def selected(suite, case):
     if not plans:
         raise ValueError(f"no such history {case}")
     if suite in (member_discovery.SUITE, initial_sync.SUITE, reshard_recovery.SUITE, retry_timeouts.SUITE,
+                 ddl_backup.SUITE,
                  await_commit.SUITE, partition_source.SUITE, routed_isolation.SUITE):
         # Each has its own topology and initialization.
         return plans
@@ -1895,7 +1897,7 @@ def evaluate(args, checked=None, *, return_path=False):
             binary = targets.freeze_executable(binary, Path(tools))
         report["binarySHA256"] = targets.binary_id(binary)
         if any(plan.profile in server_routers.ROUTED or plan.name in (
-                reshard_recovery.NAME, routed_isolation.NAME, session_preference.INIT)
+                reshard_recovery.NAME, ddl_backup.NAME, routed_isolation.NAME, session_preference.INIT)
                for plan in plans):
             router = targets.mongodb_binary(args.offline, "mongos") if args.target == "mongodb" else binary
             report["routerBinarySHA256"] = targets.binary_id(router)
