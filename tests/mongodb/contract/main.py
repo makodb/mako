@@ -143,6 +143,8 @@ def command_line():
                                           "scan-cooldown",
                                           "foreground-checks",
                                           "overload-options",
+                                          "prewrite-labels",
+                                          "service-certificates",
                                           "retry-deadlines",
                                           "generic-commands",
                                           "dbrefs",

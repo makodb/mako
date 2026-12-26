@@ -381,6 +381,13 @@ TOPICS = (
      "client.overload_page_once client.overload_page_twice client.overload_page_limit "
      "client.overload_page_off client.overload_page_busy client.overload_page_retry "
      "client.overload_page_normal"),
+    ("Error labels before write dispatch",
+     "client.prewrite_connect_disabled client.prewrite_connect_unavailable "
+     "client.prewrite_connect_recover client.prewrite_queue_disabled "
+     "client.prewrite_queue_unavailable client.prewrite_queue_recover"),
+    ("TLS service names",
+     "client.service_certificate_dns client.service_certificate_address "
+     "client.service_certificate_mismatch"),
     ("Trace exception types", "client.trace_network client.trace_server"),
     ("Trace error placement and redaction", "client.span_retry_clean client.span_retry_first "
      "client.span_server_code client.span_server_app client.span_server_record client.span_network_command "

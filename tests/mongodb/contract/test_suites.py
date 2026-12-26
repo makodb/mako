@@ -162,6 +162,8 @@ class SuiteTests(unittest.TestCase):
                             "scan-cooldown": helpers,
                             "foreground-checks": helpers,
                             "overload-options": helpers,
+                            "prewrite-labels": helpers,
+                            "service-certificates": helpers,
                             "retry-deadlines": helpers,
                             "generic-commands": helpers,
                             "dbrefs": helpers,

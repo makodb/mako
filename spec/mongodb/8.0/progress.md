@@ -14922,6 +14922,18 @@ and retained both insert counts with one verbose ID. Three regression
 suites also passed for 146/146 steps across four replayed reports.
 Two manifests agreed and 4,054 offline checks passed. No Mako run.
 
+**Verify write labels before dispatch and the identity of both TLS services**
+(`d805ffc0e2a8ee9c`, 23,581 histories, 5,813 rules, 2,810 documents).
+All 162 write steps including setup passed. Handshake errors
+carried both backpressure labels. A writer waiting behind a
+failed reader saw the pool pause. Both failures carried the write
+label when retries were enabled. The two exact CMAP diagnostics
+differed. The binding reported a paused pool without the published
+cause prefix. Nine TLS steps passed across two private routers with
+the same client-facing name. Wrong identities failed verification
+before hello. Both reports replayed, two manifests agreed and
+4,061 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

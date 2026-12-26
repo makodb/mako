@@ -282,6 +282,8 @@ from mongo80 import establishment_limits
 from mongo80 import scan_cooldown
 from mongo80 import foreground_checks
 from mongo80 import overload_options
+from mongo80 import prewrite_labels
+from mongo80 import service_certificates
 from mongo80 import budget_options, budget_sessions, catalog_deadlines, read_deadlines, retry_budget
 from mongo80 import catalog_enumeration, enumerate_collections, ocsp_prose, scram_prose, secondary_seeds
 from mongo80 import description_times, server_choice
@@ -4308,6 +4310,8 @@ def _suites():
             scan_cooldown.SUITE: [p for p in helpers if p.suite == scan_cooldown.SUITE],
             foreground_checks.SUITE: [p for p in helpers if p.suite == foreground_checks.SUITE],
             overload_options.SUITE: [p for p in helpers if p.suite == overload_options.SUITE],
+            prewrite_labels.SUITE: [p for p in helpers if p.suite == prewrite_labels.SUITE],
+            service_certificates.SUITE: [p for p in helpers if p.suite == service_certificates.SUITE],
             retry_budget.SUITE: [p for p in helpers if p.suite == retry_budget.SUITE],
             generic_commands.SUITE: [p for p in helpers if p.suite == generic_commands.SUITE],
             dbrefs.SUITE: [p for p in helpers if p.suite == dbrefs.SUITE],

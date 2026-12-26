@@ -18908,6 +18908,42 @@ verbose ID is known. Require a successful kill of the live cursor
 on terminal error. A retry must never repeat the original bulk
 write. A successful second page must exhaust the cursor.
 
+### Write errors before any insert reaches the server
+
+Use a [one-connection PyMongo client](mongo80/prewrite_labels.py)
+after it discovers a primary. For a lost application handshake the
+connection pool attaches both backpressure labels and stays ready.
+For a writer queued behind a reader, interrupt the reader, observe
+the pool clear and identify the paused pool on failed checkout.
+Hold subsequent monitoring only for the unsuccessful cases.
+
+| Retry policy | Failed handshakes | Lost checkout after a clear |
+|---|---|---|
+| Disabled | One failure, no write label | One failure, no write label |
+| No recovery | Three failures, write label | One failure, write label |
+| Recovery | Second checkout succeeds | Second checkout succeeds |
+
+The write label is `RetryableWriteError`. An exhausted checkout
+must dispatch zero inserts and leave the collection empty. After
+recovery require one insert with a session and transaction number,
+and read back the one new document. Independently compare the
+published pool address and cause prefix in the paused-pool error.
+The pool state and retry label do not depend on the precise text.
+
+### Identity at a load-balanced endpoint
+
+The [service checks](mongo80/service_certificates.py) use two
+private TLS routers behind the same TCP distributor. Use their
+local CA to verify the balancer name `localhost` and the address
+`127.0.0.1` separately. On four fresh connections for each name,
+require two distinct service IDs alternating in accept order.
+Two new load-balanced C clients must also complete a ping under
+each identity. Use a different reserved name only as the expected
+TLS identity on the same local sockets. Each service must fail
+hostname verification before a driver greeting. A trust failure
+alone cannot satisfy a hostname mismatch. No external lookup is
+needed for the mismatched name.
+
 ## Domain and obligations still open
 
 The wire ceiling is fixed to 25. Default size advertisements have

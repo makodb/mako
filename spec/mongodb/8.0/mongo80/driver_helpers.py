@@ -343,6 +343,8 @@ def histories():
     from . import scan_cooldown
     from . import foreground_checks
     from . import overload_options
+    from . import prewrite_labels
+    from . import service_certificates
     from . import read_deadlines, retry_budget, socks_prose
     from . import trace_cursors, trace_errors, trace_fields, trace_prose, trace_tree
     from . import background_auth, catalog_enumeration, lag_prose, ocsp_prose, scram_prose, secondary_seeds, uuid_binary
@@ -374,6 +376,8 @@ def histories():
             *scan_cooldown.histories(),
             *foreground_checks.histories(),
             *overload_options.histories(),
+            *prewrite_labels.histories(),
+            *service_certificates.histories(),
             *retry_budget.histories(),
             *generic_commands.histories(), *dbrefs.histories(), *lag_prose.histories(), *uuid_binary.histories(),
             *catalog_enumeration.registered(), *ocsp_prose.histories(), *scram_prose.histories(),

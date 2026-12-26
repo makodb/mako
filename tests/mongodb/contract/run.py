@@ -96,6 +96,7 @@ def selected(suite, case):
                                contract.srv_rescans.SUITE,
                                contract.retry_origin.SUITE,
                                contract.scan_cooldown.SUITE,
+                               contract.prewrite_labels.SUITE,
                                contract.retry_budget.SUITE,
                                contract.timeout_gridfs.SUITE, contract.timeout_streams.SUITE,
                                contract.timeout_tailable.SUITE, contract.timeout_vault.SUITE,
@@ -886,6 +887,9 @@ def execute(target, plans, deployment, report, adapter):
                 elif plan.suite == contract.foreground_checks.SUITE:
                     import foreground_target
                     actual = foreground_target.observe(deployment, plan, tools.driver)
+                elif plan.suite == contract.service_certificates.SUITE:
+                    import service_cert_target
+                    actual = service_cert_target.observe(deployment, plan, tools.driver)
                 elif plan.suite == contract.background_auth.SUITE:
                     import background_auth_target
                     actual = background_auth_target.observe(deployment, plan, tools.driver)
@@ -931,6 +935,10 @@ def execute(target, plans, deployment, report, adapter):
                     report["foregroundChecks"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.overload_options.SUITE:
                     report["overloadOptions"].append({"history": plan.name, "sample": actual})
+                if plan.suite == contract.prewrite_labels.SUITE:
+                    report["prewriteLabels"].append({"history": plan.name, "sample": actual})
+                if plan.suite == contract.service_certificates.SUITE:
+                    report["serviceCertificates"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.retry_budget.SUITE:
                     report["retryBudgets"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.budget_sessions.SUITE:
@@ -1691,6 +1699,8 @@ def deployment_groups(plans):
             if not same_pattern(setup, required):
                 raise ValueError("missing private load balancer setup")
             allowed = {p.name: p for p in lb_programs.histories() if p.profile == profile}
+            if secure:
+                allowed.update({p.name: p for p in contract.service_certificates.histories()})
             if not secure:
                 allowed.update({p.name: p for p in (*balanced.wire_cases()[1:], balanced.client())})
                 allowed.update({p.name: p for p in balanced_logs.histories()})
@@ -1903,6 +1913,8 @@ def empty_counts():
             "scanCooldown": [],
             "foregroundChecks": [],
             "overloadOptions": [],
+            "prewriteLabels": [],
+            "serviceCertificates": [],
             "retryBudgets": [], "stalenessSamples": []}
 
 
@@ -2041,6 +2053,8 @@ def evaluate_groups(target, binary, groups, adapter):
                       "scanCooldown",
                       "foregroundChecks",
                       "overloadOptions",
+                      "prewriteLabels",
+                      "serviceCertificates",
                       "retryBudgets", "selectionSamples", "stalenessSamples"):
             summary[field] += result[field]
         witnesses.update(result["passingWitnesses"])

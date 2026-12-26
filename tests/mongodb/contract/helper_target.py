@@ -441,6 +441,9 @@ def observe(port, plan, rust=None, legacy=None, node=None, java=None, *, trust=N
     if plan.suite == contract.overload_options.SUITE:
         import overload_option_target
         return overload_option_target.observe(ports, plan, adapter)
+    if plan.suite == contract.prewrite_labels.SUITE:
+        import prewrite_target
+        return prewrite_target.observe(ports, plan.steps[0].request)
     if plan.suite == contract.retry_budget.SUITE:
         import retry_budget_target
         return retry_budget_target.observe(ports, plan.steps[0].request)

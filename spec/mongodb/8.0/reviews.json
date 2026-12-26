@@ -1177,6 +1177,20 @@
       ],
       "reason": "The monitoring error procedure closes the current connection after an ordinary command error. A single-threaded overload label is an explicit exception. The C scanner may retain a stream for any complete response even if the server reports failure. Keep the connection identifier and login count paired with the same controlled error."
     },
+    "client.prewrite_queue_disabled_message": {
+      "kind": "driver",
+      "related": [
+        "client.prewrite_queue_disabled"
+      ],
+      "reason": "CMAP describes an error carrying the pool address and the original reason. The write label applies on the failed checkout even when the binding exposes only the paused state. Check the more specific diagnostic independently."
+    },
+    "client.prewrite_queue_unavailable_message": {
+      "kind": "driver",
+      "related": [
+        "client.prewrite_queue_unavailable"
+      ],
+      "reason": "CMAP describes an error carrying the pool address and the original reason. The write label applies on the failed checkout even when the binding exposes only the paused state. Check the more specific diagnostic independently."
+    },
     "api.primary_execution": {
       "kind": "interpretation",
       "reason": "The manual, version list and declaration support strict refusal. A separate application of the ordinary move postcondition tests what happened if the command executed. It grants no admission to version one.",
