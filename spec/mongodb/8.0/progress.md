@@ -14642,6 +14642,17 @@ work stay separate. Repeated references to a rule do not increase
 the rule counts. Six targeted checks passed. The reviewed ledger
 contains 1,038 entries and links 1,057 distinct rules. No Mako run.
 
+**Separate diagnostic type rejection from successful reply shape**
+(`cca57af8040a81cd`, 23,269 histories, 5,478 rules, 2,776 documents).
+The diagnostic suite matched 346 of 356 primary steps. Keep all ten
+type differences. Each had a matching independent interpretation on
+the wire and C paths. For binary collections, dbHash returned both
+names. Four binary validate flags gave results consistent with the
+enabled controls on clean data. This does not prove that a particular
+scan ran. Both independent profiling predictions still differed.
+The report replayed, two manifests agreed and 3,940 offline checks
+passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

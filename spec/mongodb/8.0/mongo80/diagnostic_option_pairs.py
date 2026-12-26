@@ -10,7 +10,7 @@ from .model import Model
 from .operator_trials import WIRE, failure
 from .option_pairs import monitored, rejection
 from .range_size import RangeSize
-from .terms import Contains, History, Ref, Step, require
+from .terms import Contains, History, Kind, Ref, SourceReview, Step, ok, require
 
 
 SUITE = "diagnostic-option-types"
@@ -28,12 +28,29 @@ SCOPE = {
 }
 
 
+def binary_probe(good, path):
+    """Test a separate interpretation without reading any prior binding."""
+    if good.command == "dbHash" and path == "collections":
+        names = ("base", "other")
+        reply = ok(host=Kind.NONEMPTY, collections=dict.fromkeys(names, Kind.CHECKSUM),
+                   uuids=dict.fromkeys(names, Kind.UUID), capped=[], timeMillis=Kind.NONNEGATIVE_NUMBER,
+                   md5=Kind.CHECKSUM)
+        return SourceReview("option.hash_binary_scope", reply)
+    if good.command == "validate" and path in ("full", "repair", "metadata", "checkBSONConformance"):
+        require(good.request[path] is True, "enabled validation control")
+        reply = good.expect
+        if "uuid" in reply.fields:
+            reply = replace(reply, fields={**reply.fields, "uuid": Kind.UUID})
+        return SourceReview("option.validate_binary_flag", reply)
+    return None
+
+
 def contrast(steps, command, path, *, index=None):
     good = steps[-1]
     require(good.command == command and good.review is None, "single diagnostic control")
     rule = "option.diagnostic_type"
     bad = rejection(WIRE, good.request, path, rule)
-    steps.insert(-1 if index is None else index, bad)
+    steps.insert(-1 if index is None else index, replace(bad, review=binary_probe(good, path)))
 
 
 def sizes(name, command, path):
@@ -149,11 +166,16 @@ def client(plan):
     result = monitored(plan, "client.diagnostic_pair")
     calls = []
     for step, call in zip(plan.steps, result.steps, strict=True):
-        if step.review:
-            require(step.review.rule == "profile.note", "documented note on first filter installation")
+        if step.review and step.review.rule == "profile.note":
             public = Contains({"success": True, "reply": step.review.expect}, ("error",))
             call = replace(call, rules=(*call.rules, "client.profile_result"))
             call = ComparedCall.alongside(call, "client.profiling", public)
+        elif step.review:
+            key = {"option.validate_binary_flag": "client.validate_binary_flag",
+                   "option.hash_binary_scope": "client.hash_binary_scope"}[step.review.rule]
+            public = Contains({"success": True, "reply": step.review.expect,
+                               "events": call.expect.fields["events"]}, ("error",))
+            call = ComparedCall.alongside(call, key, public)
         calls.append(call)
     return replace(result, steps=tuple(calls))
 

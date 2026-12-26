@@ -967,6 +967,34 @@
       ],
       "reason": "Automatic monitoring uses the provider detector. The public handshake table lists two Google markers and the pinned C release checks only K_SERVICE. Compare both monitoring predictions on the same process with FUNCTION_NAME alone."
     },
+    "option.hash_binary_scope": {
+      "kind": "interpretation",
+      "related": [
+        "option.diagnostic_type"
+      ],
+      "reason": "The manual gives omission and empty arrays the same scope. Test that scope separately for an input outside the array type without relaxing the rejection rule."
+    },
+    "option.validate_binary_flag": {
+      "kind": "interpretation",
+      "related": [
+        "option.diagnostic_type"
+      ],
+      "reason": "The manual specifies boolean flags. Its aggregation conversion of binary data to true is a distinct testable analogy, without a promise that validate applies that conversion."
+    },
+    "client.hash_binary_scope": {
+      "kind": "driver",
+      "related": [
+        "client.diagnostic_pair"
+      ],
+      "reason": "The manual gives omission and empty arrays the same scope. Test that scope separately for an input outside the array type without relaxing the rejection rule."
+    },
+    "client.validate_binary_flag": {
+      "kind": "driver",
+      "related": [
+        "client.diagnostic_pair"
+      ],
+      "reason": "The manual specifies boolean flags. Its aggregation conversion of binary data to true is a distinct testable analogy, without a promise that validate applies that conversion."
+    },
     "api.primary_execution": {
       "kind": "interpretation",
       "reason": "The manual, version list and declaration support strict refusal. A separate application of the ordinary move postcondition tests what happened if the command executed. It grants no admission to version one.",

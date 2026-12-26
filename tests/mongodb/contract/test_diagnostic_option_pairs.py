@@ -7,7 +7,7 @@ import ledger
 import option_evidence
 import run
 from mongo80 import diagnostic_option_pairs as cases, stable_client
-from mongo80.terms import Bind, Number, Ref, same_pattern
+from mongo80.terms import Bind, Kind, Number, Ref, same_pattern
 
 
 class DiagnosticOptionTests(unittest.TestCase):
@@ -58,6 +58,33 @@ class DiagnosticOptionTests(unittest.TestCase):
             self.assertFalse(run.independent_tail(plan, 5))
             self.assertTrue(run.independent_tail(plan, 6))
             self.assertFalse(run.independent_tail(replace(plan, steps=plan.steps[:-1]), 6))
+
+    def test_binary_interpretations_leave_every_primary_rejection_intact(self):
+        cases = {"dbHash_collections": "hash_binary_scope"}
+        cases.update({"validate_" + path: "validate_binary_flag" for path in
+                      ("checkBSONConformance", "full", "metadata", "repair")})
+        for name, plan in self.raw.items():
+            pos, = (i for i, s in enumerate(plan.steps) if s.invalid_type)
+            wire, call = plan.steps[pos], self.client[name].steps[pos]
+            self.assertEqual(wire.expect.fields["ok"], Number(0))
+            if name not in cases:
+                self.assertIsNone(wire.review)
+                continue
+            self.assertEqual(wire.review.rule, "option." + cases[name])
+            self.assertEqual(call.review.rule, "client." + cases[name])
+            self.assertIs(call.review.expect.fields["success"], True)
+            self.assertTrue(same_pattern(call.review.expect.fields["events"], call.expect.fields["events"]))
+            fields = wire.review.expect.fields
+            self.assertEqual(fields["ok"], Number(1))
+            if name == "dbHash_collections":
+                self.assertEqual(fields["collections"], {"base": Kind.CHECKSUM, "other": Kind.CHECKSUM})
+                self.assertEqual(fields["uuids"], {"base": Kind.UUID, "other": Kind.UUID})
+            elif name == "validate_metadata":
+                self.assertIs(fields["valid"], True)
+                self.assertNotIn("nrecords", fields)
+            else:
+                self.assertEqual(fields["uuid"], Kind.UUID)
+                self.assertEqual("indexDetails" in fields, name == "validate_full")
 
     def test_metadata_scopes_have_different_competing_namespaces(self):
         for key in cases.SCOPE["validateDBMetadata"]:
