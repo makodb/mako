@@ -14562,6 +14562,17 @@ histories across the two suites. All 16 private cursor programs matched
 manifest generations agreed, both live reports and the private
 report replayed, and 3,919 offline checks passed. No Mako run.
 
+**Distinguish initial selection failure from an unavailable retry target**
+(`f9a58066b52caf56`, 23,192 histories, 5,453 rules, 2,776 documents).
+The [driver review](driver-review.md) now distinguishes no initial
+command from one send and failed reselection for five operations. The
+two private suites matched 55 of 57 calls. Find and aggregate lost the
+previous server error and reported selection failure. Both C-specific
+predictions matched. Insert, update and delete kept the original code.
+The live retry clock controls repeated 64 of 70 steps and six of six
+alternate checks. All three reports replayed, two manifests agreed
+and 3,922 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

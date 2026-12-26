@@ -28,6 +28,7 @@ from mongo80 import implicit_reads, retry_errors, runner_cases
 from mongo80 import retry_clocks
 from mongo80 import idle_connection
 from mongo80 import stream_fallback
+from mongo80 import retry_selection
 from mongo80.terms import Contains, Violation, check
 import run as deployments
 import sources
@@ -402,6 +403,71 @@ def unreachable(binary, case, plan, replies):
     return {"greetingsClosed": closed}
 
 
+class SelectionBoundary(socketserver.BaseRequestHandler):
+    """Permit one application command only when initial selection succeeds."""
+
+    def handle(self):
+        peer = self.server
+        self.request.settimeout(4)
+        try:
+            msg = loss.frame(self.request)
+            if not msg:
+                raise Violation("empty selection greeting")
+            hello = client_frames.greeting(msg, metadata=True)
+            if peer.dispatched or not peer.case.previous:
+                # The application connection is gone. Any further connection
+                # may issue a greeting but never gets a selectable server.
+                peer.closed += 1
+                return
+            check(peer.case.greeting(), hello, {}, "greeting")
+            limits = peer.case.hello()
+            self.request.sendall(reply(msg, 1, limits, greeting=True))
+            command = loss.frame(self.request)
+            event, = peer.plan.steps[0].expect.fields["events"]
+            verb = peer.case.verb
+            if verb in retry_selection.READS:
+                verify_command(command, event, limits, peer.bindings, (verb,))
+            else:
+                field = {"insert": "documents", "delete": "deletes", "update": "updates"}[verb]
+                verify_sequences(command, event, limits, peer.bindings, verb, {field})
+            peer.dispatched += 1
+            self.request.sendall(reply(command, 2, peer.failure))
+        except (OSError, Violation, ValueError, TypeError, struct.error) as error:
+            peer.errors.append(str(error))
+
+
+def selection_boundary(binary, case, plan, replies):
+    from mongo80.terms import same_pattern
+    if case not in retry_selection.CASES or not same_pattern((plan, replies), case.compile()):
+        raise Violation("unregistered selection boundary")
+    with socketserver.TCPServer(("127.0.0.1", 0), SelectionBoundary) as peer:
+        peer.case, peer.plan = case, plan
+        peer.failure = replies[0] if replies else None
+        peer.dispatched = peer.closed = 0
+        peer.bindings, peer.errors = {}, []
+        server = threading.Thread(target=peer.serve_forever, args=(0.01,))
+        server.start()
+        try:
+            uri = driver.connection_string(peer.server_address[1], plan, None)
+            batch = list(driver.inputs(plan))
+            with driver._live_calls(binary, uri, plan, batch.__getitem__) as advance:
+                observed = advance()
+                # Do not count discovery triggered by cleanup as a retry.
+                closed = peer.closed
+        finally:
+            peer.shutdown()
+            server.join()
+        if peer.errors:
+            raise Violation(peer.errors[0])
+        if select.select([peer], [], [], 0)[0]:
+            raise Violation("unprocessed selection connection")
+        if peer.dispatched != int(case.previous) or bool(closed) != (not case.previous or case.enabled):
+            raise Violation(f"unexpected selection counts {peer.dispatched} sent, {closed} closed")
+        if peer.bindings != check_calls(plan, [observed]):
+            raise Violation("selection session did not match the command observer")
+        return {"requests": peer.dispatched, "greetingsClosed": closed}
+
+
 def idle_reads(binary, port, plan, case, replies):
     if case not in idle_connection.CASES or (plan, replies) != case.compile():
         raise Violation("unregistered idle selection script")
@@ -421,6 +487,8 @@ def idle_reads(binary, port, plan, case, replies):
 
 
 def exercise(binary, case, plan, replies):
+    if isinstance(case, retry_selection.Case):
+        return selection_boundary(binary, case, plan, replies)
     if isinstance(case, (selection_outage.Case, heartbeat_outage.Case)):
         return unreachable(binary, case, plan, replies)
     events = [e for step in plan.steps for e in step.expect.fields["events"]]
