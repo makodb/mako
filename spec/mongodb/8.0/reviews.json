@@ -646,6 +646,38 @@
         "client.retry_clock_261"
       ]
     },
+    "client.txn_local_read_261": {
+      "kind": "driver",
+      "reason": "The transaction specification names a diagnostic. In the C cursor and command paths the local error omits the article before transaction and ends without punctuation. Require this exact text and no event.",
+      "related": [
+        "client.txn_local_read",
+        "client.txn_local_state"
+      ]
+    },
+    "client.txn_local_write_261": {
+      "kind": "driver",
+      "reason": "The transaction specification names a diagnostic. The C insert and write command helpers use a shorter diagnostic than the client bulk error. Check the shorter wording and empty event sequence on the original failure.",
+      "related": [
+        "client.txn_local_write",
+        "client.txn_local_state"
+      ]
+    },
+    "client.txn_local_preference_261": {
+      "kind": "driver",
+      "reason": "The transaction specification names a diagnostic. Retain the separate C transaction error beginning with capital R. Check the full message and no dispatch at the same read site.",
+      "related": [
+        "client.txn_local_preference",
+        "client.txn_local_state"
+      ]
+    },
+    "client.txn_local_unack_261": {
+      "kind": "driver",
+      "reason": "The transaction specification names a diagnostic. Require the C release's singular acknowledgment diagnostic with its exact case. The start fails in invalid state without a command.",
+      "related": [
+        "client.txn_local_unack",
+        "client.txn_local_state"
+      ]
+    },
     "api.primary_execution": {
       "kind": "interpretation",
       "reason": "The manual, version list and declaration support strict refusal. A separate application of the ordinary move postcondition tests what happened if the command executed. It grants no admission to version one.",

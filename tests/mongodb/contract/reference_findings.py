@@ -86,6 +86,8 @@ def specification(files, report):
 # Each title is paired with server or driver rules for the behavior.
 # A position without a recognized rule stays visible in its own group.
 TOPICS = (
+    ("Transaction option diagnostics", "client.txn_local_read client.txn_local_write "
+     "client.txn_local_preference client.txn_local_unack"),
     ("Clocks on retryable reads", "client.retry_clock_refresh"),
     ("ObjectId process bytes after fork", "client.oid_fork"),
     ("Capped filter in collection name enumeration", "client.list_collections_capped"),

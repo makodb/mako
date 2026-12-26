@@ -14371,6 +14371,15 @@ observation differed in the first SOCKS run (185 of 186 steps). An
 unchanged repeat passed all 186. Both manifests agreed, all reports
 replayed and 3,874 offline checks passed. No Mako run.
 
+**Separate transaction rejection semantics from exact diagnostic text**
+(`484e61f11a7923c9`, 22,866 histories, 5,378 rules, 2,774 documents).
+The [driver review](driver-review.md) covers 1,559 of 3,857 flagged
+lines. Across 30 transaction rejection and control histories the driver
+matched 495 of 518 steps. All 23 differences were diagnostic wording,
+all 23 release predictions matched and subsequent state checks passed.
+Transaction defaults matched all 20 steps. Both manifests agreed, both
+reports replayed and 3,878 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

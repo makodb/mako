@@ -35,6 +35,7 @@ from mongo80 import drain_last, jumbo, metadata_indexes, redistribution
 from mongo80 import commit_counts, pin_statements, pinning, routed_txn, routing_admin
 from mongo80 import transaction_backoff, transaction_timeout
 from mongo80 import transaction_defaults, transaction_selection
+from mongo80 import transaction_rejections
 from mongo80 import schema_cases
 from mongo80 import fulltext_cases
 from mongo80 import map_reduce
@@ -1754,6 +1755,10 @@ def validate(plans, rules, layer="wire"):
         if callback_example:
             if plan not in runner_callbacks.histories():
                 raise ValueError(f"invalid runner callback program in {plan.name}")
+        elif layer == "client" and (plan.name.startswith(transaction_rejections.PREFIX)
+                                    or any(transaction_rejections.START in s.rules for s in plan.steps)):
+            if not transaction_rejections.registered(plan):
+                raise ValueError(f"invalid local transaction schedule in {plan.name}")
         elif layer == "client" and (type(plan) is client_settings.Settings or
                                   any({"settingsSlot", "modifySlot", "owner", "sessionSlot",
                                        "transactionSlot"}.intersection(s.request)
@@ -3835,6 +3840,8 @@ def _suites():
     txn_clients = list(stable_client.ordinary(transaction_client.histories()))
     txn_defaults = transaction_defaults.histories()
     txn_clients.extend(txn_defaults)
+    txn_rejections = transaction_rejections.histories()
+    txn_clients.extend(txn_rejections)
     catalog_transactions = runner_transactions.histories()
     txn_clients.extend(catalog_transactions)
     callbacks = [*callback_client.histories(), *runner_callbacks.histories()]
@@ -4205,6 +4212,7 @@ def _suites():
             socks_prose.SUITE: [p for p in helpers if p.suite == socks_prose.SUITE],
             timeout_prose.SELECTION: [p for p in helpers if p.suite == timeout_prose.SELECTION],
             **transaction_suites,
+            transaction_rejections.SUITE: [replica.bootstrap(), *txn_rejections],
             auth_retries.SUITE: authenticated,
             auth_monitor.SUITE: monitored,
             timeout_auth.SUITE: [p for p in monitored if p.suite == timeout_auth.SUITE],
