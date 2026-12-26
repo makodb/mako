@@ -13433,6 +13433,23 @@ delegates parsing. The numeric examples leave the code for a binary
 input unspecified. Keep the separate binary rejection prediction and
 all its readbacks, regardless of the numeric results.
 
+For the [binary limit](mongo80/write_option_pairs.py) also test the
+consequences of execution. The only matching identifier is 1. With
+either permitted limit the first acknowledged delete must remove
+exactly one document. The next read must then contain only identifier
+4 and all its original fields. The second delete with limit one must
+report zero. Both interpretations predict the same final read. Score
+each step independently on the wire and through libmongoc, including
+the complete command event predicates and the absence of write errors.
+No reply can alter the request or the next expected count.
+
+The [controls](mongo80/write_boundaries.py) run that sequence with
+legal first limits zero and one, using a command body, a document
+sequence and a simple C command. These checks can identify the effect
+of an executed operation. With a single match they cannot determine
+whether an unrecognized value means one or all. Neither the execution
+reading nor the controls permit binary in the public grammar.
+
 The [8.0 topology limits](https://www.mongodb.com/docs/v8.0/core/queryable-encryption/reference/limitations/)
 exclude standalone servers from Queryable Encryption. Run the
 positive namespace metadata control on a replica set. Separately

@@ -39,6 +39,22 @@ def deletion(case, multiple, *, driver, sequence=False):
     return m.finish()
 
 
+def unique(limit, *, driver, sequence=False):
+    """The first delete can affect only one document. Repeating it must affect none."""
+    require(type(limit) is int and limit in (0, 1) and not (sequence and driver), "legal limit and transport")
+    label = "write_boundary_unique_" + str(limit) + ("_sequence" if sequence else "")
+    coll = ("c_" if driver else "w_") + label
+    m = Model(label, coll)
+    m.issue({"insert": coll, "documents": writes.ROWS, "ordered": True})
+    section = "deletes" if sequence else None
+    rules = (*WIRE, "option.limit_unique", *(("wire.sequence",) if sequence else ()))
+    for bound, n in ((limit, 1), (1, 0)):
+        request = {"delete": coll, "deletes": [{"q": {"_id": 1}, "limit": bound}], "$db": "contract"}
+        m.steps.append(Step(rules, request, ok(n=Number(n, True)), section))
+        m.steps.append(writes.observe(coll, writes.ROWS[1:]))
+    return m.finish()
+
+
 def standalone(*, driver):
     # Reuse the exact typed request from the supported profile.
     plan = writes.history("bulkWrite", SCHEMA, driver=driver)
@@ -71,6 +87,11 @@ def independent(plan, index):
 
 
 def histories(*, driver):
+    for limit in (0, 1):
+        plan = unique(limit, driver=driver)
+        yield monitored(plan) if driver else plan
+        if not driver:
+            yield unique(limit, driver=False, sequence=True)
     for case in VALUES:
         for multiple in (False, True):
             plan = deletion(case, multiple, driver=driver)

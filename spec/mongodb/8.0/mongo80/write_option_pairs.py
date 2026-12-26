@@ -1,10 +1,13 @@
 """Single-field write controls, with readbacks on both sides of a successful mutation."""
 
+from dataclasses import replace
+
 from . import bulk
+from .client import ComparedCall
 from .model import Model
 from .operator_trials import WIRE
 from .option_pairs import cursor, monitored, rejection
-from .terms import Contains, Long, Number, Step, ok, require
+from .terms import Binary, Contains, Long, Number, SourceReview, Step, ok, require, same_pattern
 
 
 SUITE = "write-option-types"
@@ -178,7 +181,31 @@ def history(name, path, *, driver):
     return m.finish()
 
 
+def delete_effects(plan, *, driver):
+    """If the operation executes, the two legal limit values have the same effect here."""
+    _, trial, read, control, final = plan.steps
+    require(trial.invalid_type == "deletes[].limit"
+            and same_pattern(trial.request["deletes"], [{"q": {"_id": 1}, "limit": Binary(b"wrong")}])
+            and same_pattern(control.request["deletes"], [{"q": {"_id": 1}, "limit": 1}])
+            and same_pattern(read.request, final.request), "one unique target, then the same legal delete")
+    replies = (control.expect, final.expect, ok(n=Number(0, True)))
+    if driver:
+        calls = monitored(plan)
+        branch = tuple(replace(s, expect=e) for s, e in zip(plan.steps[1:4], replies, strict=True))
+        alternative = monitored(replace(plan, steps=branch))
+        compared = tuple(ComparedCall.alongside(call, "client.limit_effect", other.expect)
+                         for call, other in zip(calls.steps[1:4], alternative.steps, strict=True))
+        return replace(calls, steps=(calls.steps[0], *compared, calls.steps[-1]))
+    rules = ("option.limit_execution", "option.limit_effect", "option.limit_execution")
+    compared = tuple(replace(s, review=SourceReview(k, e))
+                     for s, k, e in zip(plan.steps[1:4], rules, replies, strict=True))
+    return replace(plan, steps=(plan.steps[0], *compared, plan.steps[-1]))
+
+
 def histories(*, driver):
     for name, path in options():
         wire = history(name, path, driver=driver)
-        yield monitored(wire) if driver else wire
+        if path == "deletes[].limit":
+            yield delete_effects(wire, driver=driver)
+        else:
+            yield monitored(wire) if driver else wire

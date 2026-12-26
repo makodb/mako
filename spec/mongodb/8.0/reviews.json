@@ -497,6 +497,32 @@
       ],
       "reason": "An encryption schema without the namespace has a release-specific rejection. Test schema validation before strict API field exclusion."
     },
+    "option.limit_execution": {
+      "kind": "interpretation",
+      "reason": "The command requires integer zero or one. The IDL delegates the value to a custom reader and the published parser test rejects numeric examples. Keep the inferred binary rejection. Separately test the consequences if the operation executes. Both legal values have the same effect on a unique match. This comparison cannot establish a coercion rule.",
+      "related": [
+        "option.limit_binary",
+        "option.limit_unique"
+      ]
+    },
+    "option.limit_effect": {
+      "kind": "interpretation",
+      "reason": "A successful delete of the sole matching identifier and a command rejection predict different intervening rows. Check both predictions and retain the same fixed final read.",
+      "related": [
+        "option.write_state",
+        "option.limit_binary",
+        "option.limit_execution"
+      ]
+    },
+    "client.limit_effect": {
+      "kind": "driver",
+      "reason": "The simple command helper must preserve the submitted BSON. Compare the complete started events, call statuses and individual replies for the execution reading. The original error and readbacks still have their own verdicts.",
+      "related": [
+        "client.option_pair",
+        "option.limit_execution",
+        "option.limit_effect"
+      ]
+    },
     "option.rotation_generic": {
       "kind": "interpretation",
       "reason": "The command page limits the rotation message to a string. The generic comment declaration accepts any BSON value. Retain strict rejection and the accompanying file preservation check. Score generic command success separately on the same binary input. Under explicit logging, also require the actual file and global buffer to carry the comment in the C profiles.",

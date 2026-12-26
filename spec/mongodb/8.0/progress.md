@@ -14092,6 +14092,15 @@ contrary to the command-specific refusal and file condition. The
 default rotation cases still matched 11/15 with four missing comments.
 All four selections replayed. No Mako run.
 
+**Effects of executing a delete with a binary limit**
+(`cbeb71d35d2de765`, 21,789 histories, 5,254 rules, 2,771 documents).
+Both manifests agreed and all 3,794 offline checks passed. The write
+boundaries passed all 158 steps. The type cases passed 678 of 684.
+Both raw and C results differed on the binary limit, intervening read
+and retry count. The separate effects of execution matched in all six
+cases. Legal limits zero and one give the same outcome for this unique
+selector. Both selections replayed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
