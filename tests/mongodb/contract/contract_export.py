@@ -1,11 +1,13 @@
 """Deterministic, one-way publication of symbolic histories before execution."""
 
 from base64 import b64encode
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import fields, is_dataclass
 from enum import Enum
 from functools import cache
 import hashlib
 import json
+import multiprocessing
 from pathlib import Path
 import re
 import struct
@@ -134,15 +136,32 @@ def manifest(rows):
     return "".join(f"{rows[name]}  {name}\n" for name in sorted(rows))
 
 
-def bundle(destination):
+def _full_manifest():
+    return manifest(hashes(models())).encode("ascii")
+
+
+@contract.defer_cycle_scans()
+def _proposal(parallel):
+    if not parallel:
+        return _full_manifest(), contract.coverage(details=True)
+
+    # Both traversals inherit the same validated plans. The child returns
+    # bytes only. No model objects or coverage tables cross the pipe.
+    contract.compile_plans("all")
+    with ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("fork")) as pool:
+        pending = pool.submit(_full_manifest)
+        report = contract.coverage(details=True)
+        return pending.result(), report
+
+
+def bundle(destination, *, parallel=False):
     """Compile once, leaving the checked-in inputs and the live runner untouched."""
     output = Path(destination)
     if output.exists():
         raise ValueError("export bundle needs a new directory")
     before = contract.contract_id()
     runner = contract.harness_id()
-    data = manifest(hashes(models())).encode("ascii")
-    report = contract.coverage(details=True)
+    data, report = _proposal(parallel)
     report["specSHA256"] = contract.contract_id_with_manifest(data)
     markdown = "\n".join(contract.matrix.markdown(report)).rstrip() + "\n"
     if before != contract.contract_id() or runner != contract.harness_id():

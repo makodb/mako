@@ -417,7 +417,7 @@ def main():
         elif args.manifest:
             sys.stdout.write(contract_export.manifest(contract_export.hashes(contract_export.models())))
         elif args.bundle is not None:
-            contract_export.bundle(args.bundle)
+            contract_export.bundle(args.bundle, parallel=offline_checks.DEFAULT_JOBS > 1)
         else:
             sys.stdout.buffer.write(contract_export.line(contract_export.selected(args.case)))
     elif args.action == "coverage":

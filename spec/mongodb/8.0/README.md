@@ -326,8 +326,10 @@ the adapter. A matching history digest alone cannot attest to those.
 
 After editing a source-derived rule or generator, review the affected
 case exports and the changes in the manifest. The bundle command
-compiles once for both the manifest and the coverage matrix. It
-requires a new directory and computes the snapshot digest with the
+compiles once for both the manifest and the coverage matrix. With
+multiple available CPUs, one child exports the manifest while the
+parent computes coverage. Either failure stops publication.
+The command requires a new directory and computes the snapshot digest with the
 candidate manifest. The live runner always hashes the installed files.
 Check an independent export before copying either file.
 

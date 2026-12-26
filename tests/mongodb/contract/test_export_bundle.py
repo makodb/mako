@@ -1,5 +1,7 @@
 """A candidate matrix must identify the manifest it will be installed with."""
 
+import gc
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -11,6 +13,43 @@ import sources
 
 
 class ExportBundle(unittest.TestCase):
+    def test_parallel_invocation_inherits_compiled_plans(self):
+        parent = os.getpid()
+        started = []
+
+        def digest(plans):
+            self.assertEqual(started, ["all"])
+            self.assertNotEqual(os.getpid(), parent)
+            self.assertFalse(gc.isenabled())
+            return {"example": "1" * 64}
+
+        def matrix(*, details):
+            self.assertTrue(details)
+            self.assertFalse(gc.isenabled())
+            self.assertEqual(os.getpid(), parent)
+            return {"matrix": True}
+
+        enabled = gc.isenabled()
+        with (patch.object(contract, "compile_plans", side_effect=started.append),
+              patch.object(contract_export, "hashes", side_effect=digest),
+              patch.object(contract, "coverage", side_effect=matrix)):
+            manifest, report = contract_export._proposal(True)
+        self.assertEqual(gc.isenabled(), enabled)
+        self.assertEqual(manifest, ("1" * 64 + "  example\n").encode("ascii"))
+        self.assertEqual(report, {"matrix": True})
+
+    def test_failed_child_leaves_no_bundle(self):
+        enabled = gc.isenabled()
+        with (TemporaryDirectory() as tmp,
+              patch.object(contract, "compile_plans"),
+              patch.object(contract_export, "hashes", side_effect=ValueError("invalid history")),
+              patch.object(contract, "coverage", return_value={})):
+            output = Path(tmp) / "out"
+            with self.assertRaisesRegex(ValueError, "invalid history"):
+                contract_export.bundle(output, parallel=True)
+            self.assertFalse(output.exists())
+        self.assertEqual(gc.isenabled(), enabled)
+
     def export(self, root, *, change=False):
         rows = {"example": "1" * 64}
 

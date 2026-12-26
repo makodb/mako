@@ -239,6 +239,32 @@ Neither measurement includes server startup. The scans overlap other
 phases in an ordinary run, so the percentages cannot be added or
 applied to the entire batch.
 
+## Exporting coverage while producing the manifest
+
+For contract `287740b0d3571298` run `export --bundle` on two copies
+of the same input in parallel. One used the serial exporter in
+[`167e611574`](https://github.com/makodb/mako/commit/167e611574).
+The other compiled the suite once, then forked a single child to
+publish the manifest while the parent computed coverage. The new
+version also defers cyclic collection until both bounded traversals
+finish. Compare files with `cmp` against each other and the installed
+files. Repeat in reverse launch order with a new hash seed.
+
+| Python hash seed | Launched first | Serial seconds | Overlapped seconds |
+|---|---|---:|---:|
+| 729 | Serial | 93.659 | 80.505 |
+| 932 | Overlapped | 111.041 | 84.616 |
+
+All four manifests contained 21,302 entries and had SHA-256 prefix
+`7c759ba129d0cb81`. All four coverage matrices matched
+`ce81007df9445bd9`. An earlier development run correctly stopped
+when the test files changed during the export and supplied no
+measurement. On this shared host mean wall time fell from 102.350
+to 82.561 seconds (19%). The measurements include the two changes
+together and depend on load. A single available CPU retains serial
+operation. Independent reproduction and offline validation still
+use fresh processes.
+
 ## A complete MongoDB batch
 
 The [driver prose audit](validation/README.md#driver-prose-and-dns-deployments)

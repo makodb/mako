@@ -13882,6 +13882,15 @@ syntax, values and hints passed 440 steps with the same 16 separate
 differences. The two projection controls passed 193 and 69 steps.
 All four reports replayed. No Mako run.
 
+**Concurrent coverage and manifest export**
+(`287740b0d3571298`, 21,302 histories, 5,178 rules, 2,758 documents).
+The [timed exports](timing.md#exporting-coverage-while-producing-the-manifest)
+produced identical files under two hash seeds. Mean wall time fell
+by 19%. All 3,721 offline tests passed. The four projection and
+distinct suites again passed 1,366 primary steps. All 184 separate
+predictions differed as before and all four reports replayed.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
