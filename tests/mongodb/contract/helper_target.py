@@ -429,6 +429,12 @@ def observe(port, plan, rust=None, legacy=None, node=None, java=None, *, trust=N
     if plan.suite == contract.retry_origin.SUITE:
         import retry_origin_target
         return retry_origin_target.observe(ports, plan.steps[0].request, java)
+    if plan.suite == contract.selection_waiters.SUITE:
+        import waiter_target
+        return waiter_target.observe(ports, plan.steps[0].request)
+    if plan.suite == contract.establishment_limits.SUITE:
+        import establishment_target
+        return establishment_target.observe(ports, plan, trust)
     if plan.suite == contract.retry_budget.SUITE:
         import retry_budget_target
         return retry_budget_target.observe(ports, plan.steps[0].request)

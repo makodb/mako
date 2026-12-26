@@ -917,6 +917,10 @@ def execute(target, plans, deployment, report, adapter):
                     report["srvRescans"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.retry_origin.SUITE:
                     report["retryOrigins"].append({"history": plan.name, "sample": actual})
+                if plan.suite == contract.selection_waiters.SUITE:
+                    report["selectionWaiters"].append({"history": plan.name, "sample": actual})
+                if plan.suite == contract.establishment_limits.SUITE:
+                    report["establishmentLimits"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.retry_budget.SUITE:
                     report["retryBudgets"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.budget_sessions.SUITE:
@@ -1883,6 +1887,8 @@ def empty_counts():
             "srvValidators": [],
             "srvRescans": [],
             "retryOrigins": [],
+            "selectionWaiters": [],
+            "establishmentLimits": [],
             "retryBudgets": [], "stalenessSamples": []}
 
 
@@ -2016,6 +2022,8 @@ def evaluate_groups(target, binary, groups, adapter):
                       "srvValidators",
                       "srvRescans",
                       "retryOrigins",
+                      "selectionWaiters",
+                      "establishmentLimits",
                       "retryBudgets", "selectionSamples", "stalenessSamples"):
             summary[field] += result[field]
         witnesses.update(result["passingWitnesses"])

@@ -138,6 +138,8 @@ def command_line():
                                           "srv-validators",
                                           "srv-rescans",
                                           "retry-origin",
+                                          "selection-waiters",
+                                          "establishment-limits",
                                           "retry-deadlines",
                                           "generic-commands",
                                           "dbrefs",

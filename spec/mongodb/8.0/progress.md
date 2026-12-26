@@ -14886,6 +14886,18 @@ without a pass in the interface audit now have decisions preserving
 the 15 C differences. All eight reports replayed, both manifests
 agreed and 4,032 offline checks passed. No Mako run.
 
+**Compare selection and checkout waiters and exercise connection rate limits**
+(`218e48280bcb0707`, 23,547 histories, 5,776 rules, 2,810 documents).
+One, four and twelve readers waited at both selection and checkout.
+This bounds equal admission through twelve. The exact ceiling remains
+open. With 100 readers and the published rate limit, 217 plaintext
+and 218 TLS checkouts failed. Neither pool cleared. A pilot incorrectly
+limited the count to two attempts per worker. The specification has
+only a lower bound of ten. The final test checks individual failure
+reasons and reconciles every checkout start. Both reports passed
+live and on replay, two manifests agreed and 4,039 offline checks
+passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

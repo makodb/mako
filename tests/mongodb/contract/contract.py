@@ -277,6 +277,8 @@ from mongo80 import cmap_scripts
 from mongo80 import srv_validators
 from mongo80 import srv_rescans
 from mongo80 import retry_origin
+from mongo80 import selection_waiters
+from mongo80 import establishment_limits
 from mongo80 import budget_options, budget_sessions, catalog_deadlines, read_deadlines, retry_budget
 from mongo80 import catalog_enumeration, enumerate_collections, ocsp_prose, scram_prose, secondary_seeds
 from mongo80 import description_times, server_choice
@@ -4298,6 +4300,8 @@ def _suites():
             srv_validators.SUITE: [p for p in helpers if p.suite == srv_validators.SUITE],
             srv_rescans.SUITE: [p for p in helpers if p.suite == srv_rescans.SUITE],
             retry_origin.SUITE: [p for p in helpers if p.suite == retry_origin.SUITE],
+            selection_waiters.SUITE: [p for p in helpers if p.suite == selection_waiters.SUITE],
+            establishment_limits.SUITE: [p for p in helpers if p.suite == establishment_limits.SUITE],
             retry_budget.SUITE: [p for p in helpers if p.suite == retry_budget.SUITE],
             generic_commands.SUITE: [p for p in helpers if p.suite == generic_commands.SUITE],
             dbrefs.SUITE: [p for p in helpers if p.suite == dbrefs.SUITE],

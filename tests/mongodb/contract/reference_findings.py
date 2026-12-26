@@ -364,6 +364,10 @@ TOPICS = (
      "client.retry_origin_read_second client.retry_origin_write_second "
      "client.retry_origin_write_first_empty client.retry_origin_write_second_empty "
      "client.retry_origin_write_both_empty"),
+    ("Selection and checkout admission",
+     "client.selection_waiters_1 client.selection_waiters_4 client.selection_waiters_12"),
+    ("Pool continuity on rate limits",
+     "client.establishment_plain client.establishment_tls"),
     ("Trace exception types", "client.trace_network client.trace_server"),
     ("Trace error placement and redaction", "client.span_retry_clean client.span_retry_first "
      "client.span_server_code client.span_server_app client.span_server_record client.span_network_command "

@@ -157,6 +157,8 @@ class SuiteTests(unittest.TestCase):
                             "srv-validators": helpers,
                             "srv-rescans": helpers,
                             "retry-origin": helpers,
+                            "selection-waiters": helpers,
+                            "establishment-limits": helpers,
                             "retry-deadlines": helpers,
                             "generic-commands": helpers,
                             "dbrefs": helpers,

@@ -18804,6 +18804,35 @@ same attempt as its code. Command monitoring supplies an independent
 record of both destinations. A router that received no application
 command must show no matching fail point entry.
 
+### Selection and checkout waiters
+
+The [admission comparison](mongo80/selection_waiters.py) launches
+one, four and twelve applicants on each of two one-connection
+clients. On the first, withhold the initial heartbeat and check a
+selection wait log from every applicant before any checkout. On the
+second, hold one extra reader after checkout. Each applicant must
+select a server and begin checkout before any applicant receives
+the held connection. For both clients, take a snapshot after
+50 ms and verify that each applicant can then complete one read on
+release. This supplies a lower bound for equal admission only at
+the tested loads. It leaves larger counts and any client-wide
+admission ceiling open.
+
+### Connection establishment rate limit
+
+The [published discovery schedule](mongo80/establishment_limits.py)
+uses a private 8.0.38 standalone in each transport mode. These rate
+controls are available on 8.0 starting at 8.0.12. Check all four
+parameters by readback, seed one document, then release 100
+readers together. Verify the local certificate in the TLS case.
+Count failed **checkouts** before teardown. A read can make several
+attempts. Ten or more failed checkouts must occur without a single
+pool clear. The number of returned documents is diagnostic. Count
+each checkout start once against completed and failed checkouts.
+Drain for one second, disable the limiter and check the readback
+on a pre-existing control connection. CMAP does not identify the
+precise packet on which the handshake failed.
+
 ## Domain and obligations still open
 
 The wire ceiling is fixed to 25. Default size advertisements have
