@@ -2,17 +2,13 @@
 
 ## Latest full audit
 
-The [December 26 monitor run](monitors-initial.md) covers 5,771
-rules at `b1e42006ed`. It includes 60 blocked steps and a withheld
-comparison. The original report and the isolated controls remain
-separate. See the [timing breakdown](monitors-initial.md#elapsed-time).
-
-See [Interface and driver review](#interface-and-driver-review)
-at `debb88f6ab` for the latest complete set of selections.
-The [checkpoint](interfaces-checkpoint.md) summarizes the results.
-The [rule index](interfaces-rules.md) links 554 rules with incomplete
-evidence. The [driver review](interfaces-driver.md) distinguishes
-source coverage from validation of the linked rules.
+See [Monitors and credential lifetimes](#monitors-and-credential-lifetimes)
+at `b1e42006ed` for the latest complete set of selections.
+The [checkpoint](monitors-checkpoint.md) summarizes 5,771 rules.
+The [rule index](monitors-rules.md) links 583 with incomplete evidence.
+The [first run](monitors-initial.md) preserves 60 blocked steps.
+The [driver review](monitors-driver.md) distinguishes source
+coverage from evidence for the linked rules.
 The [progress log](../progress.md) also records focused runs.
 Each audit applies only to its stated source, contract and harness.
 
@@ -1174,6 +1170,135 @@ file=spec/mongodb/8.0/validation/arguments-options.json
 python3 tests/mongodb/contract/reference_findings.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/option_report.py --revision 7e5c03f0e6 "$file"
 python3 tests/mongodb/contract/assertion_evidence.py --revision 7e5c03f0e6 "$file"
+```
+
+## Monitors and credential lifetimes
+
+The [audit](monitors-options.json) covers 23,542 histories at
+`b1e42006ed6b76d6b2b3dcf550fc2d30a58563be`, contract `16fcd8b9706badfd`,
+harness `996ed514ecbbdb62`. All 4,032 offline checks passed. The 80
+selections used MongoDB Community 8.0.38 and libmongoc 2.6.1.
+
+| Selection | Histories or programs passed | MongoDB steps passed |
+|---|---:|---:|
+| Main | 17,058 / 17,588 | 142,112 / 143,079 |
+| 28 supplemental | 2,520 / 2,626 | 22,450 / 22,556 |
+| 51 private C | 4,704 / 4,950 | Separate driver checks |
+
+### How the repeated selection was handled
+
+The [first run](monitors-initial.md) had 60 blocked steps after
+twelve replica startup failures and one missing independent
+observation. This audit repeats the entire driver helper selection
+serially and keeps the other 79 reports. Both sets have identical
+contract, harness, manifest and executable hashes. The first
+[report](monitors-initial.json) remains available. Only the
+driver helper entry differs among the 80 selections.
+
+| Driver helpers | Passed | Different | Blocked | Secondary results |
+|---|---:|---:|---:|---:|
+| Original | 4,689 | 97 | 60 | 28 / 34 |
+| Serial | 4,755 | 91 | 0 | 29 / 35 |
+
+All 91 differences repeated at the same positions. Six DNS rescan
+differences cleared. All 60 previously blocked steps passed. Four
+replica setup rules, two proxy rules and six DNS rules gained full
+credit. The router client case reached a previously unobserved
+comparison. Its primary deadline rule still differed. The
+[timing breakdown](../timing.md#december-26-monitor-audit) separates
+the original 106 minutes and the overlapping repeat.
+
+### Rule and source coverage
+
+Of 5,771 rules, 5,188 passed everywhere scheduled (89.9%), 289
+passed at some sites and 294 passed at none. This includes
+conflicting interpretations. The [rule index](monitors-rules.md)
+traces 9,237 missed occurrences across 583 distinct rules. A
+single failure can affect several rules. Each incomplete rule has
+a deficit in one channel at this revision.
+
+| Channel with incomplete evidence | Some sites passed | None passed |
+|---|---:|---:|
+| Primary MongoDB steps | 226 | 123 |
+| Independent predictions | 33 | 146 |
+| Private driver programs | 30 | 25 |
+| Total | 289 | 294 |
+
+The [frozen driver review](monitors-driver.md) covers 3,857 candidate
+lines in 92 documents. Of 1,038 groups, 357 have cases, 394 are
+partial, 35 disputed and 35 open. Another 217 concern design, context
+or other versions. Among 1,303 linked rules, 1,158 passed everywhere,
+45 at some sites and 100 at none. Of the 357 groups with cases, 312
+have full evidence for all their named rules. Check the [current
+review](../driver-review.md) for subsequent changes.
+
+### MongoDB differences and isolated repeats
+
+Of 165,635 primary steps, 164,562 passed and 1,073 differed. All have
+a verdict. Among 636 first differences, 493 had a matching second
+prediction, 40 matched neither and 103 had no second verdict.
+Those last two groups span [48 topics](monitors-checkpoint.md#topics-without-a-matching-second-prediction-on-the-first-difference).
+There were 437 later differences. In all, 1,352 of 2,868 independent
+predictions matched. The [findings](monitors-findings.md) preserve
+the primary verdict even when an alternative matched.
+
+The [comparison](monitors-changes.md) with `debb88f6ab` has 23,251
+identical histories, 18 edited, 273 new and none removed. The new
+histories had 43 differences. On unchanged histories 1,016 primary
+positions and 246 private programs differed in both audits. Two
+positions differed only in the previous run and three only here.
+The earlier 41 unchecked positions now have verdicts.
+
+Two separate repeats on the same revision passed all 51 lookup
+steps each time. The sync source case passed 20 of 21 and then
+all 21 under the same 30-second limit. The router recovery counter
+case passed 24 of 25 each time. Those 191 of 194 steps give no
+additional credit to the sealed audit.
+
+### Driver, command and option evidence
+
+The [published assertion inventory](monitors-assertions.json) records
+6,294 matches, nine differences, 2,400 gated sites and two ignored.
+Six differences involve load balancing and three involve discovery
+and monitoring. The [private C index](monitors-private.md) checks
+all 4,950 program hashes. Both programs passed in two of 248 pairs.
+Only the release program passed in the other 246. Of 17,731 calls,
+17,394 matched, 236 differed, ten ended at peer interruption and
+91 lacked a URI handle.
+
+All 158 [active commands](monitors-commands.md) have passing raw
+rejections and required C events. Of these, 154 have raw successes,
+`shutdown` has a clean exit and three Enterprise audit commands
+lack success. Of 460 [option paths](monitors-coverage.md), 455 have
+passing replies and three clean exits. Paired success and rejection
+controls cover 380 paths, further controls cover 56 unrestricted
+fields, 16 search service paths and two exits. Six lack such a pair.
+See [strict fields](monitors-fields.md) and [accepted fields](monitors-accepted.md)
+for Stable API v1. All 320 operator roles have a passing C event.
+The expression use of `$vectorSearch` still lacks raw success.
+These examples leave all commands partially specified.
+
+### Reproduction
+
+Regenerate from the repository root with the updated report readers.
+For the private index set `old` to a trusted checkout of `b1e42006ed`
+so the private programs are compiled with their original inputs.
+
+```sh
+base=spec/mongodb/8.0/validation/monitors
+for tool in reference_findings option_report assertion_evidence strict_report stable_report command_report checkpoint_report rule_report driver_evidence
+do
+  python3 -B tests/mongodb/contract/"$tool".py --revision b1e42006ed "$base-options.json"
+done
+python3 -B tests/mongodb/contract/reference_changes.py debb88f6ab spec/mongodb/8.0/validation/interfaces-options.json b1e42006ed "$base-options.json"
+PYTHONPATH="$old/tests/mongodb/contract:$old/spec/mongodb/8.0" python3 -B -c '
+import sys
+sys.path.insert(0, "tests/mongodb/contract")
+import reference_findings
+sys.path.pop(0)
+import private_profiles
+private_profiles.main()
+' --revision b1e42006ed "$base-options.json"
 ```
 
 ## Interface and driver review

@@ -8,6 +8,10 @@ This report uses MongoDB Community 8.0.38 and libmongoc 2.6.1 at
 The contract digest starts with `16fcd8b9706badfd`, the harness digest
 with `996ed514ecbbdb62`. There are 23,542 unique histories.
 
+The [reconciled audit](README.md#monitors-and-credential-lifetimes)
+uses a complete serial repeat of the driver helper selection and
+retains the other 79 reports. The figures below are the original run.
+
 ## Rule evidence
 
 Each row counts rules once. A rule passes in full only if every scheduled

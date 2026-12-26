@@ -9,6 +9,13 @@ for measured coverage, then check the [milestones](completion.md#milestones)
 and the [remaining limits](interface.md#domain-and-obligations-still-open).
 Focused results on later revisions appear in the [progress log](progress.md).
 
+The [monitor checkpoint](validation/monitors-checkpoint.md) at
+`b1e42006ed` counts 5,771 rules. Of these 5,188 passed everywhere
+scheduled, 289 passed at some sites and 294 at none. The
+[audit](validation/README.md#monitors-and-credential-lifetimes)
+retains the original and repeated selection. See the [rule index](validation/monitors-rules.md)
+and [driver evidence](validation/monitors-driver.md) for limitations.
+
 The [interface checkpoint](validation/interfaces-checkpoint.md)
 at `debb88f6ab` covers 5,474 written rules. Of these 4,920 passed
 at every scheduled site, 305 at some and 249 at none. The [rule

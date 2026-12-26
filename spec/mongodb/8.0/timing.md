@@ -440,6 +440,26 @@ These groups ran concurrently. The main suite took 41 minutes
 For targeted validation give short cleanup cases their own
 selection and include the full transition when its behavior changes.
 
+## December 26 monitor audit
+
+The [first invocation](validation/monitors-initial.md#elapsed-time)
+on `b1e42006ed` ran 106 minutes 14 seconds. A shared resolver
+interfered with replica startup in the driver helper selection.
+The repeat ran that selection alone with a container task limit of
+928, for which this revision selects zero background workers.
+Across 702 deployments the serial selection took 1,538.344 seconds
+including startup, compared with 1,212.517 seconds under concurrency.
+The serial invocation included preparation, the same 4,032 offline
+checks and replay, for a total of 28 minutes 48 seconds.
+
+It ran from 13:10 to 13:39 UTC, overlapping the end of the first
+invocation. The [combined audit](validation/README.md#monitors-and-credential-lifetimes)
+required a further 152.204 seconds of reconciliation. Using the
+original 79 other selections avoids repeating the 40-minute main
+suite. The [scheduler change](https://github.com/makodb/mako/commit/930f03b7b61738a3879e9d0e1348e7b91cd3e317)
+in the later draft isolates operations that temporarily affect
+the whole test process.
+
 ## Reading historical checks
 
 The comparison tools read the root specification and its Python

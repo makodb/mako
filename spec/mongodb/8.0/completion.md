@@ -287,6 +287,13 @@ repeat. The [driver evidence](validation/interfaces-driver.md) links
 1,057 rules to specific source requirements and records remaining
 partial and open entries.
 
+The [monitor audit](validation/README.md#monitors-and-credential-lifetimes)
+at `b1e42006ed` covers 23,542 histories. All 165,635 primary steps
+have verdicts. Of 5,771 rules, 5,188 passed everywhere, 289 at some
+sites and 294 at none. The [rule index](validation/monitors-rules.md)
+traces the remaining gaps. The [first run](validation/monitors-initial.md)
+preserves the startup failures separately.
+
 ## Evidence and decisions
 
 Use the pinned 8.0 manual, driver specifications and public C driver

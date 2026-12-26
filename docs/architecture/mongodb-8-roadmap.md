@@ -366,6 +366,13 @@ of 160,702 primary steps. The C driver matched 4,298 of 4,507
 private programs. All 74 selections finished. One replica failed
 to stop cleanly after completing its API steps.
 
+The [monitor audit](../../spec/mongodb/8.0/validation/README.md#monitors-and-credential-lifetimes)
+at `b1e42006ed` covers 23,542 histories and 5,771 rules. MongoDB
+matched 164,562 of 165,635 steps and the private driver matched
+4,704 of 4,950 programs. The audit traces 583 rules without full
+evidence and 143 first differences without a matching alternative.
+Mako validation remains on hold.
+
 The [interface and driver audit](../../spec/mongodb/8.0/validation/README.md#interface-and-driver-review)
 at `debb88f6ab` covers 23,269 histories. MongoDB matched 162,704 of
 163,775 steps. The C driver matched 4,704 of 4,950 private programs.
