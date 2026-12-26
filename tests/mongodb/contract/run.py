@@ -717,6 +717,12 @@ def record_failure(target, failures, plan, index, step, error, *, continued=Fals
         from auth_monitor_target import ClosedBeforeClear
         if type(error) is ClosedBeforeClear:
             reason = "Expected checkout, pool clear, connection close. Observed checkout, connection close, pool clear."
+    if getattr(plan, "suite", None) == contract.oidc_human.SUITE:
+        from oidc_human_target import CreatedClient, UnconfirmedSetting
+        if type(error) is CreatedClient:
+            reason = "Client construction succeeded. No callback was observed and no find was attempted."
+        elif type(error) is UnconfirmedSetting:
+            reason = "Configuration failed without identifying the prohibited URI property."
     failure = {"profile": plan.profile, "history": plan.name, "step": index, "command": step.command,
                "obligations": list(step.rules), "reason": reason,
                "type": "violation" if isinstance(error, Violation) else "adapter-or-transport"}
@@ -870,6 +876,9 @@ def execute(target, plans, deployment, report, adapter):
                 try:
                     check(step.expect, actual, env, "helper")
                 except Violation as error:
+                    if plan.suite == contract.oidc_human.SUITE:
+                        import oidc_human_target
+                        oidc_human_target.construction_difference(plan, actual)
                     if type(step) is not ComparedCall:
                         raise
                     record_failure(target, failures, plan, index, step, error, terminal=True)

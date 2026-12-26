@@ -15,9 +15,19 @@ REAUTH = ("2.3", "4.1", "4.2", "4.3", "4.4")
 START = ["principal", "continue", "find"]
 READ = ["started", "succeeded"]
 FAILED = ["started", "failed"]
+SRV = "mongodb+srv://example.com/?authMechanism=MONGODB-OIDC"
+HOSTS = "&authMechanismProperties=ALLOWED_HOSTS:%5B%22example.com%22%5D"
+CONSTRUCTORS = ("1.7srv", "1.7control")
 
 
 def history(case):
+    if case in CONSTRUCTORS:
+        rejected = case == "1.7srv"
+        req = {"case": case, "oidcConstructor": True, "uri": SRV + (HOSTS if rejected else "")}
+        expected = {"result": "config" if rejected else "created", "callbacks": 0}
+        step = Check("find", req, ("client.oidc_srv_uri" if rejected else "client.oidc_srv_control",), expected)
+        return Program("human_oidc_" + case.replace(".", "_"), (step,), fail_points.PROFILE, SUITE,
+                       len(CASES) + CONSTRUCTORS.index(case))
     req = {"case": case, "appName": oidc.APP, "database": oidc.DB, "filter": {}, "collection": oidc.COLL,
            "username": {"1.2": USER, "1.3": USER, "1.4": SECOND, "1.8": "test_machine"}.get(case, ""),
            "multiple": case in ("1.3", "1.4", "1.5"), "clientId": case != "1.8",
@@ -64,4 +74,4 @@ def history(case):
 
 
 def histories():
-    return [history(case) for case in CASES]
+    return [history(case) for case in (*CASES, *CONSTRUCTORS)]

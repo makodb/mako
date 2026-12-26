@@ -72,6 +72,47 @@ def selection(req):
                       "localNameError": bool(lookups) and set(lookups) == {"invalid"}}))
 
 
+def oidc_constructor(request):
+    """Use the published URI literally, with no resolution, connection or identity provider."""
+    from pymongo import MongoClient
+    from pymongo.auth_oidc import OIDCCallback
+    from pymongo.errors import ConfigurationError
+
+    base = "mongodb+srv://example.com/?authMechanism=MONGODB-OIDC"
+    property_text = "&authMechanismProperties=ALLOWED_HOSTS:%5B%22example.com%22%5D"
+    if request not in ({"case": "1.7srv", "oidcConstructor": True, "uri": base + property_text},
+                       {"case": "1.7control", "oidcConstructor": True, "uri": base}):
+        raise ValueError("unregistered OIDC constructor")
+
+    class Guard(OIDCCallback):
+        invoked = 0
+
+        def fetch(self, context):
+            self.invoked += 1
+            raise RuntimeError("unexpected callback at construction")
+
+    attempts = []
+
+    def local_only(event, args):
+        if event.startswith("socket.") and event not in ("socket.__new__", "socket.gethostname"):
+            attempts.append(event)
+            raise RuntimeError("network unavailable in URI construction")
+
+    # The guard is process-local. It cannot affect other observers.
+    sys.addaudithook(local_only)
+    guard = Guard()
+    try:
+        client = MongoClient(request["uri"], connect=False, authMechanismProperties={"OIDC_HUMAN_CALLBACK": guard})
+    except ConfigurationError:
+        result = "config"
+    else:
+        client.close()
+        result = "created"
+    if attempts:
+        raise RuntimeError("URI construction tried to access the network")
+    print(json.dumps({"result": result, "callbacks": guard.invoked}))
+
+
 def main():
     port, mongo, pymongo_hash, dns, dns_hash = sys.argv[1:]
     for path, digest in ((mongo, pymongo_hash), (dns, dns_hash)):
@@ -82,6 +123,8 @@ def main():
     request = sys.stdin.buffer.read()
     if request:
         decoded = json.loads(request)
+        if "oidcConstructor" in decoded:
+            return oidc_constructor(decoded)
         if "invalidURI" in decoded:
             return selection(decoded)
         return updates(int(port), decoded)

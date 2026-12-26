@@ -76,6 +76,21 @@ def hosts(name, service, suffix, *targets, copy=False):
     return program(name, uri, [(target, None) for target in targets], copy=copy)
 
 
+def oidc_inputs():
+    """Parse only. The public example must fail before a resolver or client is involved."""
+    from .oidc_human import HOSTS, SRV
+    for name, base in (("srv", SRV), ("direct", "mongodb://localhost/?authMechanism=MONGODB-OIDC")):
+        rule = "oidc_control"
+        steps = (call("uri_new_with_error", rule, inputs={"uri": base}, hasError=False, warned=False),
+                 getter("auth_mechanism", rule, "MONGODB-OIDC"), getter("auth_source", rule, "$external"),
+                 call("uri_destroy", rule))
+        yield ClientHistory("dns_oidc_control_" + name, steps, profile=PROFILE)
+        step = call("uri_new_with_error", "oidc_hosts", inputs={"uri": base + HOSTS, "inspectDiagnostics": True},
+                    success=False, invalidArgument=True, hasError=True,
+                    message=TextIncludes(("Unsupported", "MONGODB-OIDC", "authentication mechanism property")))
+        yield ClientHistory("dns_oidc_reject_" + name, (step,), profile=PROFILE)
+
+
 def histories(rows):
     result = []
     for line, group in groupby(rows, key=lambda r: r["first"]):
@@ -96,4 +111,4 @@ def histories(rows):
         step = call("uri_new_with_error", REJECT, inputs={"uri": uri, "inspectDiagnostics": True},
                     success=False, invalidArgument=True, hasError=True, message=TextIncludes((phrase,)))
         result.append(ClientHistory("dns_srv_reject_" + str(i), (step,), profile=PROFILE))
-    return result
+    return [*result, *oidc_inputs()]

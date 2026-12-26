@@ -14123,6 +14123,18 @@ In all five cases one worker was still waiting for a lock before
 abort. All 26 operation access steps passed. Both reports replayed.
 No Mako run.
 
+**Literal OIDC constructor and parser inputs**
+(`c3dc06ea1552d30e`, 21,802 histories, 5,274 rules, 2,771 documents).
+Both manifests agreed and all 3,807 offline checks passed. All
+38 [private SRV programs](mongo80/dns_srv.py) and 183 C calls
+matched, including ten calls with the two URI schemes. All 163
+machine profile steps matched. The [human cases](mongo80/oidc_human.py)
+passed 18 of 21. The URI-only configuration error did not identify
+the setting. With a callback, both loopback and literal SRV clients
+were constructed. The latter ran in an isolated process with network
+access blocked. Neither submitted a find or invoked the callback.
+All three selections replayed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

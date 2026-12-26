@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
+import json
 from select import select
 import socket
 import struct
@@ -19,6 +20,28 @@ ISSUER = "https://identity.example.invalid"
 LABEL = "local-protocol-fixture-"
 REFRESH = "local-refresh-fixture"
 REJECTED = {"ok": 0.0, "code": 18, "codeName": "AuthenticationFailed", "errmsg": "Authentication failed"}
+
+
+class CreatedClient(Violation):
+    """The forbidden URI constructed a client, with no observed application activity."""
+
+
+class UnconfirmedSetting(Violation):
+    """Configuration failed without identifying the prohibited property."""
+
+
+def construction_difference(plan, actual):
+    """Only identify isolated constructor outcomes. Never include a user-supplied value."""
+    for case in ("1.7", "1.7b", "1.7srv"):
+        if not same_pattern(plan, model.history(case)):
+            continue
+        expected = plan.steps[0].expect
+        alternatives = {"result": "created"} if case == "1.7srv" else {"results": ["created"]}
+        if same_pattern(actual, {**expected, **alternatives}):
+            raise CreatedClient() from None
+        if case == "1.7" and same_pattern(actual, {**expected, "results": ["unconfirmed"]}):
+            raise UnconfirmedSetting() from None
+        break
 
 
 def request(raw):
@@ -229,10 +252,18 @@ def read(client):
 
 
 def observe(port, req):
-    from pymongo.errors import ConfigurationError
     if (type(port) is not int or not 0 < port < 65536
             or not any(same_pattern(req, p.steps[0].request) for p in model.histories())):
         raise ValueError("unregistered human OIDC projection")
+    if req["case"] in model.CONSTRUCTORS:
+        import handshake_target
+        record = json.loads(handshake_target._isolated(port, {}, json.dumps(req).encode("utf-8")))
+        if (type(record) is not dict or set(record) != {"result", "callbacks"}
+                or record["result"] not in ("config", "created") or type(record["callbacks"]) is not int
+                or record["callbacks"] < 0):
+            raise ValueError("invalid construction report")
+        return record
+    from pymongo.errors import ConfigurationError
     sample = {key: [] for key in ("wire", "results", "events", "callbacks", "refresh", "counts")}
     with ExitStack() as stack:
         peer = Peer(stack, port, req, sample)

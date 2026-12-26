@@ -50,9 +50,14 @@ def numbered(docs, root):
                     row["substitution"] = "The C credential requires an access value. The release substitutes a refused value."
             else:
                 row["histories"] = [p.name for p in profiles[flow]
-                                    if p.steps[0].request["case"].removesuffix("b") == number]
+                                    if p.steps[0].request["case"].removesuffix("b") == number
+                                    or (number == "1.7" and p.steps[0].request["case"] in oidc_human.CONSTRUCTORS)]
                 if number == "1.7":
-                    row["substitution"] = "Direct loopback URI. Separate URI-only and programmatic callback inputs."
+                    original = oidc_human.SRV + oidc_human.HOSTS
+                    if not any(line.strip() == "`" + original + "`" for line in lines[pos:limit]):
+                        raise ValueError("changed OIDC SRV fixture")
+                    row["substitution"] = ("Original SRV URI and control with networking disabled. "
+                                           "Separate loopback URI-only and callback inputs.")
             if (not row["histories"] and not row.get("requires")) or set(row["histories"]) - names[flow]:
                 raise ValueError("missing OIDC protocol case")
             rows.append(row)

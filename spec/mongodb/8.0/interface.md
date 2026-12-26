@@ -7173,14 +7173,32 @@ separate prerequisites.
   authentication, and check both documents on a successful retry.
   In 4.5 session creation discovers the server. Authentication takes
   place on first use. Both read attempts must carry the same session ID.
-* [Human callbacks](mongo80/oidc_human.py) use PyMongo. The 19 programs
-  cover the 17 examples with two forms each of 1.6 and 1.7. For 1.6
-  neither blocked host may reach the callback. For 1.7 use direct
-  loopback addresses in place of the SRV recipe. The URI-only variant
+* [Human callbacks](mongo80/oidc_human.py) use PyMongo. The 21 programs
+  cover the 17 examples with two forms of 1.6 and four of 1.7. For 1.6
+  neither blocked host may reach the callback. For the first two
+  cases of 1.7 use direct loopback addresses. The URI-only variant
   requires a configuration error naming `ALLOWED_HOSTS`. A missing-callback
   error is insufficient. With a programmatic callback the second variant
   checks for a configuration error and stops before I/O even when the
   client was successfully constructed.
+* The [literal SRV example](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/auth/tests/mongodb-oidc.md#L355-L360)
+  and a control that omits only the prohibited property use fresh
+  Python processes. Supply a programmatic human callback to both.
+  Defer connection and forbid network access. Expect construction
+  failure for the published URI and success for the control.
+  Close any constructed client without using it. Neither case may
+  invoke a callback. The find label identifies the family only.
+  The observer cannot establish behavior during actual SRV discovery.
+  A fixed diagnostic may identify successful construction or an
+  unattributed configuration error only if all other fields match.
+  Client error strings and account details stay out of the report.
+* In the [private parser](mongo80/dns_srv.py), use `driver-model
+  --suite dns-srv`. Parse the same SRV URI and a direct seed.
+  The [2.6.1 property list](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/src/mongoc/mongoc-uri.c#L1754-L1770)
+  excludes the supplied property. Require the unsupported-property
+  argument error. Remove it and require the OIDC mechanism with the
+  external authentication source. Destroy the URI without creating
+  a client. The C parse establishes no human callback behavior.
 * In 4.3 use an inert unusable refresh value and require recovery.
   In 4.4 require three callbacks through the final refusal. The transcript
   keeps callback metadata and counts without retaining credential values.

@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `447149d43536e8ac`. Regenerate with `coverage --matrix`.
+Snapshot `c3dc06ea1552d30e`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -778,7 +778,7 @@ Explicit prose test sections appear below. The count is the number of distinct r
 |---|---:|
 | [auth/tests/README.md lines 49–89](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/auth/tests/README.md#L49-L89) | 1 |
 | [auth/tests/mongodb-oidc.md lines 19–270](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/auth/tests/mongodb-oidc.md#L19-L270) | 13 |
-| [auth/tests/mongodb-oidc.md lines 291–593](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/auth/tests/mongodb-oidc.md#L291-L593) | 10 |
+| [auth/tests/mongodb-oidc.md lines 291–593](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/auth/tests/mongodb-oidc.md#L291-L593) | 13 |
 | [bson-binary-vector/tests/README.md lines 58–120](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/bson-binary-vector/tests/README.md#L58-L120) | 5 |
 | [bson-corpus/bson-corpus.md lines 233–369](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/bson-corpus/bson-corpus.md#L233-L369) | 5 |
 | [change-streams/tests/README.md lines 163–248](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/change-streams/tests/README.md#L163-L248) | 32 |
@@ -868,7 +868,7 @@ The [discovery fault suite](README.md#discovery-faults) runs 28 pool programs wi
 
 The [pool fault suite](README.md#pool-faults) observes 18 pool programs under installed server faults. Its public callbacks come from the Python observer.
 
-The [driver helper suite](README.md#driver-helpers) adds 509 public API programs. The C driver retains its own verdict and capability limits.
+The [driver helper suite](README.md#driver-helpers) adds 511 public API programs. The C driver retains its own verdict and capability limits.
 
 The [authenticated retry suite](README.md#authenticated-retries) has 78 pool observer programs plus replica setup. The literal network failures and the extra code 91 controls keep separate verdicts.
 
@@ -968,7 +968,7 @@ Local C programs select 133 additional libmongoc entry points and 41 libbson fun
 | dns-psl | 13 | 33 | 3 |
 | dns-public | 67 | 143 | 3 |
 | dns-seeds | 65 | 133 | 3 |
-| dns-srv | 34 | 173 | 5 |
+| dns-srv | 38 | 183 | 7 |
 | dns-txt | 15 | 50 | 6 |
 | driver-runtime | 1 | 13 | 7 |
 | library | 972 | 4255 | 83 |
