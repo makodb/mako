@@ -293,6 +293,40 @@
     {"lines":[897,898,921,931,934],"status":"open","rules":[],"note":"Search index helpers need separate evidence for aggregation options, concern suppression and operation-specific NamespaceNotFound handling."},
     {"lines":[1130,1131],"status":"case","rules":["client.index_arguments"],"note":"Submit one write concern in the create helper options. Require the top-level field and both exact per-model documents without an embedded concern."}
   ],
+  "initial-dns-seedlist-discovery/initial-dns-seedlist-discovery.md": [
+    {"lines":[22,23],"status":"context","rules":[],"note":"Interpret the document's normative vocabulary."},
+    {"lines":[71,74,77,78,79,81,82,99,105],"status":"case","rules":["client.uri_srv_suffix","client.uri_srv_suffix_invalid","client.uri_srv_suffix_copy"],"note":"Normalize the supplied suffix independently from ordinary returned host names. Check edge dots, Punycode, ASCII folding, reserved labels, invalid single labels and a copied URI."},
+    {"lines":[101,102],"status":"case","rules":["client.uri_psl_optional"],"note":"Use the vendored list in the specification and distinguish the optional branch omitted in this release of C."},
+    {"lines":[107],"status":"case","rules":["client.uri_srv_domain"],"note":"Compare the short and long service-name rules when no custom option is present."},
+    {"lines":[108,111,130,133],"status":"design","rules":[],"note":"Scope options to the client. Explain the consequences of replacing default verification and the synchronous nature of the callback."},
+    {"lines":[118,119,120,122,123,125,126,128,129,159,160,232,233,234],"status":"open","rules":[],"note":"The callback form, its mutual exclusion with the suffix, runtime types, initial error propagation, later polling semantics and exclusive verdict need an applicable public binding. No C suffix case can stand in for a callback."},
+    {"lines":[143,151],"status":"partial","rules":["client.uri_srv","client.uri_dns_seeds","client.uri_dns_host_limit","client.uri_srv_service_name","client.uri_srv_service_warning","client.uri_srv_service_261"],"note":"Check the default and configured service, its grammar and the seed limit. Keep the competing invalid-value outcomes and client configuration scope separate."},
+    {"lines":[156,157],"status":"case","rules":["client.uri_srv_suffix_invalid","client.uri_srv_service_scheme","client.uri_dns_seeds","client.uri_srv"],"note":"Check all three options on SRV inputs and isolate each on a standard URI, including an explicit zero seed limit."},
+    {"lines":[163,168],"status":"partial","rules":["client.uri_dns_order","client.uri_dns_parse_261","client.uri_dns_reject"],"note":"Require DNS before resolving conflicts with a positive host limit. The separate release control tests earlier URI finalization."},
+    {"lines":[176,177,180],"status":"case","rules":["client.uri_dns_reject"],"note":"Require syntactic rejection of an explicit port or multiple service hosts with no lookup."},
+    {"lines":[183],"status":"partial","rules":["client.uri_disclosure","client.uri_diagnostic_input"],"note":"Apply the same diagnostic policy as for an ordinary URI. A separate enumeration of all invalid SRV parser paths remains."},
+    {"lines":[186],"status":"case","rules":["client.uri_dns_options"],"note":"Check implicit TLS and the options supplied explicitly at the client URI."},
+    {"lines":[197],"status":"partial","rules":["client.uri_dns_seeds"],"note":"Check the admissible set without a priority ranking. The stub's projected answers omit priority and weight, so check actual resolver indifference separately."},
+    {"lines":[199,200],"status":"partial","rules":["client.uri_dns_reject"],"note":"Reject no-answer and invalid discovery outcomes. Verify the diagnostic explanation for each resolver error separately."},
+    {"lines":[203,205,206,207,208,210,211,213,218],"status":"partial","rules":["client.uri_srv_domain","client.uri_srv_suffix","client.uri_dns_seeds","client.uri_dns_poll"],"note":"Check case, terminal dot and internationalized labels, plus seed list and polling outputs. Full IDNA error handling across conversion standards remains open."},
+    {"lines":[221,225,226,227,229,230,253],"status":"partial","rules":["client.uri_srv_domain","client.uri_srv_suffix","client.uri_dns_reject"],"note":"Combine service label alignment, explicit suffix, minimum level and label grammar. Keep pure model checks distinct from observed URI validation."},
+    {"lines":[238,241],"status":"partial","rules":["client.uri_dns_reject","client.uri_dns_seeds"],"note":"Require all-or-error initial host validation and resolution before client construction completes. A constructor without command traffic cannot establish every subsequent connection event."},
+    {"lines":[243,246,247],"status":"case","rules":["client.uri_dns_seeds"],"note":"Require all seeds or the specified number of distinct members. Check admissible membership without inferring a distribution."},
+    {"lines":[263,265,267],"status":"case","rules":["client.uri_dns_seeds","client.uri_dns_reject","client.uri_txt_default"],"note":"Supply a single concatenated TXT option string. Separate an absent answer from multiple TXT records."},
+    {"lines":[272,273,276,279,282],"status":"case","rules":["client.uri_txt_default","client.uri_txt_precedence","client.uri_txt_reject"],"note":"Check the three allowed keys, option overrides and parse errors without imposing a relative order on the two query kinds."},
+    {"lines":[286,288],"status":"partial","rules":["client.uri_txt_reject","client.uri_dns_reject"],"note":"Check illegal TXT input. Distinguish unsupported default keys from known options with malformed values and compare URI warning policy."},
+    {"lines":[293],"status":"partial","rules":["client.uri_dns_seeds"],"note":"Require the two named queries. Lower-level resolution inside a platform DNS service is outside the client trace."},
+    {"lines":[324,337],"status":"case","rules":["client.uri_dns_seeds","client.uri_dns_options"],"note":"Check the interpreted seeds and resolved options of the expanded URI examples."}
+  ],
+  "initial-dns-seedlist-discovery/tests/README.md": [
+    {"lines":[116,140],"status":"context","rules":[],"note":"The negative runtime-type instructions condition execution on the host language's type checks."},
+    {"lines":[132],"status":"open","rules":[],"note":"The programmatic host-validator option and rejection outside SRV require a binding with a callable validator."},
+    {"lines":[148],"status":"case","rules":["client.uri_srv_suffix"],"note":"Check the explicit allowed suffix with an underscore separately from returned host name syntax."},
+    {"lines":[202,205],"status":"open","rules":[],"note":"The separate no-connection and heartbeat assertions, with and without the suffix, need a controlled observer. Local parsing alone cannot prove them."},
+    {"lines":[209,212,218,223,328,329,343,344],"status":"partial","rules":["client.uri_dns_public"],"note":"Keep published replica, load-balanced and routed deployment requirements, TLS, eventual server descriptions and ping directives separate from the stubbed constructor evidence."},
+    {"lines":[298,300,325,326],"status":"case","rules":["client.uri_dns_seeds"],"note":"Use closed answer sets and check the actual initial seed roster or the allowed distinct subsets."},
+    {"lines":[332,335,339],"status":"case","rules":["client.uri_dns_options","client.uri_dns_reject"],"note":"Inspect parsed and resolved settings on accepted inputs and construction failure on published invalid cases."}
+  ],
   "max-staleness/max-staleness.md": [
     {"lines":[9,92],"status":"case","rules":["client.select_max_primary","client.select_max_secondary","client.select_max_routed"],"note":"Check staleness with and without a primary. Separate replica selection from the direct and routed cases."},
     {"lines":[18,19],"status":"context","rules":[],"note":"Interpret the normative keywords of the staleness specification."},
@@ -312,6 +346,30 @@
     {"lines":[198],"status":"open","rules":[],"note":"The complete client error and close behavior for an unrecognized payload kind has no credited profile in this review."},
     {"lines":[229],"status":"case","rules":["wire.body","client.message_sections"],"note":"Require the database field on the request body and check the database at the chosen operation."},
     {"lines":[236],"status":"case","rules":["client.unchanged_input"],"note":"Check caller-owned bytes after generic helper success and failure, including nested inputs."}
+  ],
+  "polling-srv-records-for-mongos-discovery/polling-srv-records-for-mongos-discovery.md": [
+    {"lines":[20,21],"status":"context","rules":[],"note":"Interpret the document's normative vocabulary."},
+    {"lines":[37,38,40],"status":"partial","rules":["client.uri_dns_poll","client.uri_dns_topology"],"note":"Exercise SRV rescans with eligible topologies and preserve the dependency on initial DNS behavior. There is no automatic claim for all initial discovery requirements."},
+    {"lines":[44,50],"status":"partial","rules":["client.uri_dns_topology","client.uri_dns_poll"],"note":"Check Sharded, Unknown and the initial replica-set state. Other ineligible states need independent polling evidence."},
+    {"lines":[61,63,69,79,81],"status":"partial","rules":["client.uri_dns_retry","client.uri_dns_poll","client.uri_srv_suffix"],"note":"Inspect normalized hosts and domain filtering. Separate a configured suffix during polling from direct URI checks."},
+    {"lines":[76,77],"status":"open","rules":[],"note":"Polling with an application callback needs verdict and exception tests distinct from suffix comparisons."},
+    {"lines":[87,88,89,90],"status":"partial","rules":["client.uri_dns_retry"],"note":"Filter individual invalid answers without failing the poll. Logging and a transport trace of every discarded address are separate."},
+    {"lines":[95,96,97,98],"status":"partial","rules":["client.uri_dns_retry"],"note":"Preserve existing servers, use the heartbeat interval on failure and retry. Separate the logging recommendation."},
+    {"lines":[103,104,107,109,110],"status":"case","rules":["client.uri_dns_poll","client.uri_dns_host_limit"],"note":"Preserve existing server identities, remove departed ones and choose only the required distinct new hosts as Unknown."},
+    {"lines":[113],"status":"partial","rules":["client.uri_dns_poll"],"note":"Roster expectations do not rank records by priority or weight. The resolver abstraction cannot observe every platform treatment of these fields."},
+    {"lines":[117,118,119,122,123],"status":"partial","rules":["client.uri_dns_interval","client.uri_dns_retry"],"note":"Check minimum TTL, the sixty-second floor and failure interval. Precise scheduling from the completion of the previous rescan remains separate."},
+    {"lines":[128,133],"status":"open","rules":[],"note":"Verify a dedicated thread on pooled clients and rescan order before the ordinary scan on single-threaded clients."}
+  ],
+  "polling-srv-records-for-mongos-discovery/tests/README.md": [
+    {"lines":[35,87,104,185,186],"status":"case","rules":["client.uri_dns_poll","client.uri_dns_retry"],"note":"Apply published roster changes, failed queries and custom service lookups on the private topology."},
+    {"lines":[120,121],"status":"case","rules":["client.uri_dns_host_limit"],"note":"Verify the exact allowed roster after each mocked change with a bounded seed set."},
+    {"lines":[206,207,230,233,251],"status":"open","rules":[],"note":"The stateful callback cases require an applicable implementation of the optional validator and its error path."}
+  ],
+  "public-suffix-list/public-suffix-list.md": [
+    {"lines":[16,39,46,48,51,53,56],"status":"case","rules":["client.uri_psl_optional"],"note":"Use the pinned list offline for the independent interpretation and the direct example corpus. Check the optional C branch separately."},
+    {"lines":[21,22],"status":"context","rules":[],"note":"Interpret the document's normative vocabulary."},
+    {"lines":[61],"status":"design","rules":[],"note":"The vendored file is generated upstream. The source inventory pins its bytes."},
+    {"lines":[83,87,88,93,97,98],"status":"case","rules":["client.uri_psl_optional"],"note":"Convert labels after separating wildcard and exception prefixes. Match whole canonical labels, prioritize exceptions, choose the longest applicable rule and test the default."}
   ],
   "read-write-concern/read-write-concern.md": [
     {"lines":[14,15],"status":"context","rules":[],"note":"Apply the read and write concern terminology in this document."},
@@ -453,6 +511,18 @@
     {"lines":[157,187,200,215],"status":"case","rules":["client.snapshot_program","client.snapshot_time","client.snapshot_distinct","client.snapshot_copy"],"note":"Capture the initial read timestamp from cursor or top level, expose it through the getter and reuse it in later requests and a new session."},
     {"lines":[238],"status":"partial","rules":["client.snapshot_rejection","client.snapshot_write"],"note":"Exercise the read concern on invalid writes and catalog commands. Additional command families need separate evidence."},
     {"lines":[244],"status":"other version","rules":[],"note":"The minimum wire version error only concerns pre-5.0 servers."}
+  ],
+  "socks5-support/socks5.md": [
+    {"lines":[18,19],"status":"context","rules":[],"note":"Interpret the document's normative vocabulary."},
+    {"lines":[35,37,43,44,45,50,51,52,58,59,60],"status":"partial","rules":["client.socks_hello","client.socks_refused"],"note":"Use both configuration forms and successful and failed credentials on a private observer. Empty values, omitted proxy address dependencies and the default port require separate constructor checks."},
+    {"lines":[70,76,77,80],"status":"partial","rules":["client.socks_methods","client.socks_hello"],"note":"Require the proxy greeting and original destination hostname as observed on the loopback fixture. A network-independent check of destination DNS queries remains."},
+    {"lines":[85,88],"status":"partial","rules":["client.socks_hello"],"note":"Check the database connection. KMS routing and the distinct local analysis process exclusion require their own environments."},
+    {"lines":[91,98],"status":"case","rules":["client.socks_refused","client.socks_hello"],"note":"Distinguish refused proxy connections, successful database endpoint identity and application command monitoring."}
+  ],
+  "socks5-support/tests/README.md": [
+    {"lines":[11,14,19,20,22],"status":"context","rules":[],"note":"The published CI setup specifies tasks, a proxy implementation, ports and launch order. Record the local private observer separately."},
+    {"lines":[27,47,49,51],"status":"case","rules":["client.socks_hello","client.socks_refused"],"note":"Run the eleven rows with both configuration forms and both TLS settings using the additional driver observer. No C implementation is inferred."},
+    {"lines":[53],"status":"case","rules":["client.socks_methods"],"note":"Check the offered methods and forwarded destination for the selected successful direct examples."}
   ],
   "uri-options/uri-options.md": [
     {"lines":[18,19],"status":"context","rules":[],"note":"Interpret the document's normative vocabulary."},

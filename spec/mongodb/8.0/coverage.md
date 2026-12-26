@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `f02b7f6146c314db`. Regenerate with `coverage --matrix`.
+Snapshot `bcf35844cbd2c221`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -782,7 +782,7 @@ The [failpoint suite](README.md#test-commands) defines 19 separate histories. Th
 
 ## Driver specification sources
 
-The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 32 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 1,720 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
+The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 32 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 1,717 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
 
 Explicit prose test sections appear below. The count is the number of distinct rules citing any line of that section.
 
@@ -872,7 +872,7 @@ Of 42 headings, 18 have an example that cites the plan directly, 22 point to a f
 
 ### Driver requirement review
 
-The [line review](driver-review.md) accounts for 1,188 of 3,857 candidate lines in 34 of 92 documents containing these terms. The total includes 246 lines in code blocks. A line can contain more than one requirement or just part of one. Review status is separate from execution and pass rates.
+The [line review](driver-review.md) accounts for 1,383 of 3,857 candidate lines in 41 of 92 documents containing these terms. The total includes 246 lines in code blocks. A line can contain more than one requirement or just part of one. Review status is separate from execution and pass rates.
 
 ### CRUD driver signatures
 
@@ -1030,7 +1030,7 @@ Local C programs select 133 additional libmongoc entry points and 43 libbson fun
 | dns-psl | 13 | 33 | 3 |
 | dns-public | 67 | 143 | 3 |
 | dns-seeds | 65 | 133 | 3 |
-| dns-srv | 38 | 183 | 7 |
+| dns-srv | 64 | 230 | 8 |
 | dns-txt | 15 | 50 | 6 |
 | driver-runtime | 1 | 13 | 7 |
 | library | 972 | 4255 | 83 |

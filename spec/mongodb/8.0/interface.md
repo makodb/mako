@@ -6390,6 +6390,22 @@ also explicitly omits the optional public suffix lookup. Host
 acceptance alone cannot establish the actual seed list, an attempted
 connection or the absence of one.
 
+The [service name](mongo80/dns_service.py) has a different grammar
+from a returned host. Keep the [initial discovery requirements](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/initial-dns-seedlist-discovery/initial-dns-seedlist-discovery.md#srvservicename)
+and [C parser](https://github.com/mongodb/mongo-c-driver/blob/278b25d8387b3d8454098dde4f27152b81961d1e/src/libmongoc/src/mongoc/mongoc-uri.c#L705-L763)
+separate from the DNS lookup. A service name has 1 to 62 ASCII
+letters, digits or hyphens. It must include a letter. Hyphens may
+occur only internally and may not be consecutive. When the service
+name is invalid, compare the general URI warning rule and the C
+constructor's invalid-argument return on the identical input.
+
+For an ordinary or explicit suffix check the specification first
+requires each normalized target label to contain one or more ASCII
+letters, digits, hyphens or underscores. The pure model checks
+each ASCII character in an interior position. This is distinct
+from exercising a network connection and gives no credit for the
+separate handshake assertions.
+
 ### Client environment on the first handshake
 
 Run `run mongodb --offline --suite handshake-env` with the ordinary

@@ -14361,6 +14361,16 @@ matched. The four private suites matched 1,968 of 1,973 calls. MongoDB
 matched all 917 driver settings steps. All five reports replayed, both
 manifests agreed and 3,870 offline checks passed. No Mako run.
 
+**Distinguish SRV service validation from target discovery**
+(`bcf35844cbd2c221`, 22,837 histories, 5,367 rules, 2,774 documents).
+The [driver review](driver-review.md) covers 1,383 of 3,857 flagged
+lines. Across seven private suites 645 of 657 calls matched. Eight new
+service rejections and four DNS ordering differences had matching C
+release controls. No public DNS lookup was needed. One redacted TLS
+observation differed in the first SOCKS run (185 of 186 steps). An
+unchanged repeat passed all 186. Both manifests agreed, all reports
+replayed and 3,874 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -27,7 +27,9 @@ def labels(name):
 
 def decision(service, target, suffix=None):
     host = labels(target)
-    if not host:
+    # The normalized target grammar applies to both validation modes.
+    # The configured suffix itself has its own normalization rules.
+    if not host or any(not c.isascii() or not (c.isalnum() or c in "-_") for label in host for c in label):
         return "INVALID_NAME"
     if suffix is not None:
         domain = labels(suffix.strip("."))
@@ -111,4 +113,5 @@ def histories(rows):
         step = call("uri_new_with_error", REJECT, inputs={"uri": uri, "inspectDiagnostics": True},
                     success=False, invalidArgument=True, hasError=True, message=TextIncludes((phrase,)))
         result.append(ClientHistory("dns_srv_reject_" + str(i), (step,), profile=PROFILE))
-    return [*result, *oidc_inputs()]
+    from . import dns_service
+    return [*result, *oidc_inputs(), *dns_service.histories()]

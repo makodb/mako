@@ -191,7 +191,7 @@ def comparisons(entries, failed):
             relation = parser_relation(entries[base], release)
         elif (suite == "uri-settings" and (name.startswith("uri_constraints_repeat_")
                                            or name == "uri_settings_userinfo_second_at_261")
-              or suite in ("bson-time", "bson-prose", "bson-corpus", "dns-order") and name.endswith("_261")):
+              or suite in ("bson-time", "bson-prose", "bson-corpus", "dns-order", "dns-srv") and name.endswith("_261")):
             base = name.removesuffix("_261").replace("uri_constraints_repeat_", "uri_constraints_", 1)
             require(base in entries, "missing public local program")
             relation = local_relation(entries[base], release)
