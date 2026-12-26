@@ -67,7 +67,7 @@ def source_link(commit, name):
 def markdown(audit, revision, digest):
     commit, files = refs.revision_files(revision)
     _, registry, _ = refs.specification(files, audit)
-    rule_report.reconcile(audit["ruleEvidence"], registry, audit["suites"])
+    rule_report.reconcile(audit["ruleEvidence"], registry, audit["suites"], files)
     inventory, = assertion_evidence.read_inventory(commit, files, ("driver_scope",))
     ledger = json.loads(files["driver-review.json"], object_pairs_hook=driver_review.unique)
     documents = driver_review.review(inventory, registry, ledger)

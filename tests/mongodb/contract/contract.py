@@ -4344,6 +4344,8 @@ def _suites():
             dedicated_load.SUITE: [owners.bootstrap(), *loaded, *loaded_restarts],
             dedicated_ranges.SUITE: [owners.bootstrap(), *draining, *drain_restarts],
             dedicated_auto.SUITE: [owners.bootstrap(), *evacuated, *auto_restart],
+            "deletion-tasks": [owners.bootstrap(), *(p for p in (*evacuated, *last_ranges)
+                                                     if any(dedicated_auto.ORPHANS in s.rules for s in p.steps))],
             dedicated_writes.SUITE: [owners.bootstrap(), *first_writes, first_restart],
             jumbo.SUITE: [owners.bootstrap(), *jumbo_wire, *jumbo_restart],
             shard_transactions.SUITE: [owners.bootstrap(), *shard_txn_wire, *shard_txn_clients],

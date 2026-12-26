@@ -178,6 +178,17 @@ class SuiteTests(unittest.TestCase):
                            for h in suites[label])
         self.assertEqual(expected, Counter(full.keys()))
 
+    def test_deletion_checks_reuse_short_delay_programs_and_leave_default_delay_in_full(self):
+        setup, *plans = contract.compile_plans("deletion-tasks")
+        self.assertEqual(setup, contract.owners.bootstrap())
+        self.assertCountEqual([p.name for p in plans], ["dedicated_auto_cleanup", "dedicated_auto_watched",
+                                                       "partition_drain_left_indexed_cleanup"])
+        all_plans = {p.name: p for p in contract.compile_plans("all")}
+        self.assertIn("dedicated_auto_complete", all_plans)
+        for plan in plans:
+            self.assertEqual(plan, all_plans[plan.name])
+            self.assertTrue(any(contract.dedicated_auto.ORPHANS in s.rules for s in plan.steps))
+
     def test_fast_keeps_every_other_history_in_full_run_order(self):
         omitted = {h.name for h in contract.compile_plans("storage") + contract.compile_plans("read-limits")}
         omitted.add(expiry.observe().name)

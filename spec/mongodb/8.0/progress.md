@@ -14785,6 +14785,17 @@ puts those actions in the opposite order. The internal flag is not
 observable. The report replayed, two manifests agreed and 3,989
 offline checks passed. No Mako run.
 
+**Trace interrupted steps to frozen rules and shorten cleanup checks**
+(`6a24f2c0630cd93c`, 23,420 histories, 5,641 rules, 2,777 documents).
+The deletion-tasks selection reuses the three short-delay schedules.
+It passed 287 steps in 29.172 seconds, 3 minutes 10 seconds including
+preparation and 3,991 offline checks. The previous two wider selections
+took 23 minutes 28 seconds including the default-delay observation.
+The main suite still contains the default-delay test.
+The report readers verify the digest of a [frozen history](validation/histories/4bb6dc09979ce4f548c4918c012058d79ea64ad7dc7eb86148c7411f3387d174.json)
+before recovering its unexecuted obligations. Those positions remain
+without credit. The focused report replayed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -1,5 +1,10 @@
 from copy import deepcopy
+import hashlib
+import json
+from pathlib import Path
+import tempfile
 import unittest
+from unittest.mock import patch
 
 import rule_report as report
 
@@ -64,6 +69,40 @@ class RuleReports(unittest.TestCase):
         self.suites[0]["failures"][0]["profile"] = "standalone"
         with self.assertRaisesRegex(ValueError, "profile"):
             report.reconcile(self.evidence, self.registry, self.suites)
+
+    def test_unchecked_suffix_has_zero_credit_and_must_match_the_frozen_export(self):
+        suite = deepcopy(self.suites[0])
+        suite["failures"].pop()
+        suite["publishedChecks"].pop()
+        suite["steps"].update(total=2, failed=1, passed=0, blocked=0, unconfirmed=0, uncheckedAfterFailure=1)
+        suite["uncheckedPositions"] = [dict(history="h", profile="replica", step=2, command="find")]
+        entry = {"$type": "terms.Step", "rules": {"$tuple": ["a"]},
+                 "request": {"$fields": [["find", "items"]]}}
+        plan = {"format": "mongodb-8.0-history-v1", "name": "h",
+                "history": {"name": "h", "profile": "replica", "steps": {"$tuple": [entry, entry]}}}
+        raw = json.dumps(plan).encode()
+        digest = hashlib.sha256(raw).hexdigest()
+        files = {"histories.sha256": (digest + "  h\n").encode()}
+        with tempfile.TemporaryDirectory() as directory, patch.object(report, "HISTORIES", Path(directory)):
+            path = Path(directory) / (digest + ".json")
+            with self.assertRaisesRegex(ValueError, "missing frozen history"):
+                report.locations([suite], {"h": digest})
+            path.write_bytes(raw)
+            records = report.reconcile(self.evidence, self.registry, [suite, self.suites[1]], files)
+            self.assertEqual(records["a"]["steps", "all", "h", 2], "replica")
+            for bad in ({"command": "insert"}, {"step": 3}, {"profile": "standalone"}):
+                changed = deepcopy(suite)
+                changed["uncheckedPositions"][0].update(bad)
+                with self.assertRaises(ValueError):
+                    report.locations([changed], {"h": digest})
+            altered = json.dumps(plan).replace('"terms.Step"', '"client.PublishedCall"').encode()
+            path.write_bytes(altered)
+            with self.assertRaisesRegex(ValueError, "changed frozen history"):
+                report.locations([suite], {"h": digest})
+            other = hashlib.sha256(altered).hexdigest()
+            (Path(directory) / (other + ".json")).write_bytes(altered)
+            with self.assertRaisesRegex(ValueError, "unsupported unchecked step"):
+                report.locations([suite], {"h": other})
 
     def test_omission_cannot_be_treated_as_a_match(self):
         for attr in ("uncheckedPositions", "uncheckedComparisons"):
