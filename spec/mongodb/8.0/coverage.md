@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `24311536b53ac933`. Regenerate with `coverage --matrix`.
+Snapshot `c150231a2098b46d`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -115,7 +115,7 @@ Standalone uses defaults. Configured uses explicit startup settings. Sampled-que
 | shard-candidate | 10 | 0 | 160 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | standalone | 12768 | 29 | 38051 | 0 | 6 | 1 | 45215 | 0 | 7272 | 34252 | 1 | 114 |
 | tls-files | 6 | 0 | 39 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| two-routers | 83 | 0 | 90 | 0 | 0 | 0 | 1465 | 0 | 86 | 571 | 0 | 0 |
+| two-routers | 87 | 0 | 90 | 0 | 0 | 0 | 1497 | 0 | 174 | 575 | 0 | 0 |
 | two-shard-routers | 9 | 0 | 105 | 0 | 0 | 0 | 228 | 0 | 0 | 102 | 0 | 0 |
 | two-shards | 394 | 47 | 12170 | 0 | 0 | 0 | 1415 | 0 | 0 | 1032 | 0 | 0 |
 | voters | 74 | 2 | 1191 | 7 | 0 | 0 | 732 | 0 | 158 | 103 | 2 | 0 |
@@ -566,7 +566,7 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 | `hostInfo` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 0 | 0 | 0 | 0 | 0 | 4 | 2 | 1 | — |
 | `listCommands` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 3 | 0 | 0 | 0 | 2 | 2 | 2 | 0 | 0 | 9 | 0 | 0 | 0 | 0 | 0 | 19 | 2 | 19 | — |
 | `lockInfo` | partial, [internal](https://github.com/mongodb/docs/blob/050e16bf13c19f42689e75e92d4da213cfc04429/content/manual/v8.0/source/reference/command/lockInfo.txt#L22) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 0 | 0 | 0 | 0 | 8 | 3 | 1 | — |
-| `ping` | partial | 0 | 0 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 8 | 0 | 0 | 0 | 0 | 0 | 9 | 0 | 0 | 12 | 0 | 16 | 0 | 0 | 0 | 24 | 0 | 0 | 0 | 0 | 76 | 0 | 0 | 0 | 2 | 0 | 249 | 18 | 168 | — |
+| `ping` | partial | 0 | 0 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 8 | 0 | 0 | 0 | 0 | 0 | 9 | 0 | 0 | 12 | 0 | 16 | 0 | 0 | 0 | 24 | 0 | 0 | 0 | 0 | 76 | 0 | 0 | 0 | 2 | 0 | 249 | 18 | 170 | — |
 | `profile` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 10 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 26 | 0 | 14 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 69 | 0 | 0 | 0 | 0 | 0 | 116 | 9 | 70 | 3/3 |
 | `serverStatus` | partial | 21 | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 30 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 10 | 0 | 16 | 0 | 141 | 20 | 237 | 8 | 46 | — |
 | `shardConnPoolStats` | removed in 5.0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | — |
@@ -599,7 +599,7 @@ Release declarations, tests and the authentication specification supply 5 of 5 a
 | `delete` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 51 | 0 | 175 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 378 | 0 | 0 | 0 | 21 | 6 | 455 | 173 | 616 | 10/10 |
 | `find` | partial | 10 | 54 | 0 | 16 | 16 | 16 | 16 | 16 | 16 | 16 | 0 | 3 | 14 | 4 | 0 | 0 | 0 | 4 | 5 | 8 | 0 | 0 | 0 | 11 | 1 | 0 | 37 | 1696 | 5 | 1618 | 17 | 2 | 11 | 0 | 0 | 0 | 6 | 0 | 11851 | 0 | 14 | 13 | 5680 | 332 | 20243 | 1260 | 15049 | 22/22 |
 | `findAndModify` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 48 | 0 | 262 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 807 | 0 | 0 | 0 | 19 | 5 | 920 | 221 | 987 | 15/15 |
-| `insert` | partial | 10 | 8 | 0 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0 | 3 | 1 | 0 | 37 | 1344 | 2 | 739 | 10 | 2 | 16 | 0 | 0 | 0 | 1 | 0 | 6302 | 0 | 8 | 24 | 616 | 160 | 9012 | 369 | 8772 | 6/6 |
+| `insert` | partial | 10 | 8 | 0 | 32 | 32 | 32 | 32 | 32 | 32 | 32 | 0 | 1 | 8 | 4 | 0 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 0 | 3 | 1 | 0 | 37 | 1344 | 2 | 739 | 10 | 2 | 16 | 0 | 0 | 0 | 1 | 0 | 6302 | 0 | 8 | 24 | 616 | 160 | 9012 | 369 | 8774 | 6/6 |
 | `update` | partial | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 85 | 0 | 181 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 2035 | 0 | 4 | 0 | 506 | 6 | 2633 | 184 | 2441 | 16/16 |
 
 ### Replication Commands
@@ -793,7 +793,7 @@ The [failpoint suite](README.md#test-commands) defines 19 separate histories. Th
 
 ## Driver specification sources
 
-The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 32 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 1,607 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
+The [document inventory](inventory/driver_scope.jsonl) contains 163 text files, including 54 conversion notices. 32 of 32 explicit prose test sections intersect a rule citation. Of 3,611 lines with uppercase modal terms, 1,601 have no direct citation in the rule registry. These are [source locations](README.md#driver-specification-sources). Neither a citation nor an uncited line establishes a verdict.
 
 Explicit prose test sections appear below. The count is the number of distinct rules citing any line of that section.
 
@@ -884,7 +884,7 @@ Of 42 headings, 18 have an example that cites the plan directly, 22 point to a f
 ### Driver requirement review
 
 The [line review](driver-review.md) accounts for 3,857 of 3,857 candidate lines in 92 of 92 documents containing these terms. The total includes 246 lines in code blocks. A line can contain more than one requirement or just part of one. Review status is separate from execution and pass rates.
-Of 1,038 review entries, 77 are open, 380 are partial and 35 record a dispute. See the [source breakdown](driver-review.md#review-queue) for the individual decisions.
+Of 1,038 review entries, 75 are open, 381 are partial and 35 record a dispute. See the [source breakdown](driver-review.md#review-queue) for the individual decisions.
 
 ### CRUD driver signatures
 

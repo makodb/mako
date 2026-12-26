@@ -89,6 +89,7 @@ from mongo80 import idle_connection
 from mongo80 import stream_fallback
 from mongo80 import retry_selection
 from mongo80 import runner_bounds
+from mongo80 import monitor_progress
 from mongo80 import commit_programs, transaction_catalog, transaction_faults, transaction_writes
 from mongo80 import legacy_hello
 from mongo80 import bson_time, client_compression, driver_runtime, library, socket_calls, tls_streams
@@ -1086,7 +1087,7 @@ def pooled_clients(profile=None):
     candidates = (*selection_cases(), *topology_events.histories(), *heartbeat_modes.histories(),
                   *topology_snapshots.histories(),
                   *topology_logs.histories(), *monitor_recovery.histories(), *primary_change.histories(),
-                  session_heartbeat.history(True), session_checkout.history(),
+                  session_heartbeat.history(True), session_checkout.history(), *monitor_progress.histories(),
                   *(p for p in session_reuse.histories() if type(p) is pool_settings.PoolHistory),
                   *pool_settings.histories(), *(p for p in certificate_users.settings() if p.pooled),
                   *(p for p in socket_timeouts.histories() if p.pooled))
@@ -1713,6 +1714,11 @@ def validate(plans, rules, layer="wire"):
                 {session_support.PROBE, session_support.IMPLICIT, session_support.PUBLIC}.intersection(s.rules)
                 or "probeUnsupported" in s.request for s in plan.steps)):
             session_support.condition(plan)
+        if layer == "client" and (type(plan) is monitor_progress.Progress or
+                                  plan.name.startswith(monitor_progress.PREFIX) or
+                                  any("signalWait" in s.request for s in plan.steps)):
+            if not monitor_progress.registered(plan):
+                raise ValueError("unregistered monitor progress schedule")
         if layer == "client" and (plan.name.startswith(session_heartbeat.PREFIX) or any(
                 {session_heartbeat.RULE, session_heartbeat.POLL, session_heartbeat.ADVANCE,
                  session_heartbeat.SNAPSHOT}.intersection(s.rules) or "heartbeat" in getattr(s.expect, "fields", {})
@@ -3858,6 +3864,8 @@ def _suites():
     clients.extend(gossip_pairs)
     session_heartbeats = session_heartbeat.histories()
     clients.extend(session_heartbeats)
+    parallel_monitors = monitor_progress.histories()
+    clients.extend(parallel_monitors)
     forked_sessions = list(session_fork.histories())
     clients.extend(forked_sessions)
     method_sessions = list(session_methods.histories())
@@ -4517,6 +4525,7 @@ def _suites():
             session_preference.ROUTERS: [session_router_init, *session_routers],
             session_gossip.SUITE: gossip_pairs,
             session_heartbeat.SUITE: session_heartbeats,
+            monitor_progress.SUITE: [routed_txn.bootstrap(), *parallel_monitors],
             session_fork.SUITE: forked_sessions,
             session_methods.SUITE: method_sessions,
             "session-prose": session_prose.validate(sources.rows("session_prose"), clients, rules),

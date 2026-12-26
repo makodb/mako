@@ -462,7 +462,10 @@ def invoke_local(binary, plan):
 
 def observe(binary, port, plan):
     from contract import discovery_program
-    from mongo80 import session_heartbeat, session_support
+    from mongo80 import session_heartbeat, session_support, monitor_progress
+    if type(plan) is monitor_progress.Progress:
+        import monitor_progress_target
+        return monitor_progress_target.observe(binary, port, plan)
     if plan.name.startswith(session_support.PREFIX) or any("probeUnsupported" in s.request for s in plan.steps):
         import session_support_target
         return session_support_target.observe(binary, port, plan)
@@ -1363,10 +1366,15 @@ def _bound_calls(binary, port, plan, bindings):
 
 
 @contextmanager
-def _live_calls(binary, uri, plan, request, *, action=None, heartbeat_pool=False):
+def _live_calls(binary, uri, plan, request, *, action=None, heartbeat_pool=False, selection_wait=None):
     wait = command_timeout(plan) + 25
     args = [binary, uri]
-    if heartbeat_pool:
+    if selection_wait is not None:
+        from mongo80 import monitor_progress
+        if heartbeat_pool or not monitor_progress.registered(plan):
+            raise ValueError("expected a monitor progress program")
+        args.append("--pool")
+    elif heartbeat_pool:
         from mongo80 import session_heartbeat
         if not session_heartbeat.pooled(plan):
             raise ValueError("expected a pooled heartbeat clock program")
@@ -1388,6 +1396,10 @@ def _live_calls(binary, uri, plan, request, *, action=None, heartbeat_pool=False
 
             def issue():
                 channel.sendall(encoded)
+                if selection_wait is not None and step.command:
+                    if cursor_reply(channel, sent) != {"selectionWaiting": True}:
+                        raise ValueError("no selection wait before discovery")
+                    selection_wait.set()
                 result = cursor_reply(channel, sent)
                 return project_observations(plan, [step], [result])[0]
 

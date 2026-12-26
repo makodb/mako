@@ -14613,6 +14613,16 @@ After registering their exact alternative predicates all calls received
 verdicts. All 261 live steps passed. Both reports replayed, two
 manifests agreed and 3,931 offline checks passed. No Mako run.
 
+**Require selection and monitoring progress with a blocked router**
+(`c150231a2098b46d`, 23,265 histories, 5,472 rules, 2,776 documents).
+The C selection wait log and two held discovery replies establish
+the ordering on a real mongos pair. The pending ping or insert used a
+separate connection. The available monitor completed a second check
+before the blocked reply was released, in both seed orders. MongoDB
+matched 58 of 58 steps. A separate heartbeat clock prediction still
+differed. Both reports replayed, two manifests agreed and 3,934
+offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

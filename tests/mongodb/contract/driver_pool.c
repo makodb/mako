@@ -3,6 +3,7 @@
 #include "driver.h"
 #include <errno.h>
 #include <pthread.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -41,6 +42,7 @@ struct pool_observer {
     mongoc_topology_description_t *copies[2];
     bool x509, configured;
     bool observe_beats;
+    bool signal_wait;
     bool topology_logs;
     bool monitor_recovery;
     bool observe_election;
@@ -282,6 +284,16 @@ static void BSON_CALL pool_message(const mongoc_structured_log_entry_t *entry, v
     if (mongoc_structured_log_entry_get_component(entry) != component(state)) return;
     pthread_mutex_lock(&state->lock);
     if (state->topology_logs || state->active) capture_entry(entry, &state->logs);
+    if (state->signal_wait && state->active &&
+        !strcmp(mongoc_structured_log_entry_get_message_string(entry), "Waiting for suitable server to become available")) {
+        /* Tell the relay it may now deliver one genuine discovery response.
+         * The ordinary log and application result are still checked separately. */
+        state->signal_wait = false;
+        bson_t signal = BSON_INITIALIZER;
+        BSON_APPEND_BOOL(&signal, "selectionWaiting", true);
+        if (fwrite(bson_get_data(&signal), 1, signal.len, stdout) != signal.len || fflush(stdout)) exit(2);
+        bson_destroy(&signal);
+    }
     pthread_mutex_unlock(&state->lock);
 }
 
@@ -817,6 +829,7 @@ bool pool_control(pool_observer_t *state, const char *uri, mongoc_client_t **cli
         ok = callbacks(state);
     } else if (!strcmp(api, "mongoc_client_pool_set_structured_log_opts")) {
         state->topology_logs = bson_has_field(req, "topologyLogs");
+        state->signal_wait = bson_has_field(req, "signalWait");
         ok = logger(state);
     } else if (!strcmp(api, "mongoc_client_pool_pop")) {
         if (*client) exit(2);
