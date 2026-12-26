@@ -14518,6 +14518,17 @@ four independent checks agreed with the release. The report replayed,
 two manifests agreed and 3,910 offline checks passed. No hosted function
 or Mako run.
 
+**Resolve typed references across every pinned unified case**
+(`84a8f831f57f7796`, 23,152 histories, 5,437 rules, 2,776 documents).
+The [static review](completion.md#driver-prose-and-source-review)
+checks 7,850 entity declarations, 3,890 operations and 142 match
+references across 1,629 cases. Three conditional assertions name a
+database or collection instead of the runner. They remain visible
+in the index with no execution credit. The history manifest was
+unchanged. All 239 focused MongoDB steps passed and both reports
+replayed. Two manifests agreed and 3,914 offline checks passed.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

@@ -333,6 +333,28 @@ history before running the corresponding live check.
 
 ### Driver prose and source review
 
+The [unified case index](inventory/unified.jsonl) records 7,850 entity
+declarations across 1,629 isolated cases in 435 files. Counts include
+repeated file setup for each test, dynamic entities and saved results.
+The [name checker](../../../tests/mongodb/contract/unified_entities.py)
+follows declaration order through 3,890 operations and 142 references
+in match expressions. It checks receivers and selected typed arguments.
+The analysis is static. It cannot verify callback execution, concurrent
+access, resource lifetime or whether the expected value was produced.
+
+The [format](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/unified-test-format/unified-test-format.md#L1985-L1993)
+directs special operations to `testRunner`. Three catalog assertions use
+a different receiver. The index retains each original object and the
+expected one under `receiverDifferences`. These are conditional tests
+without a runtime pass. Inspect their zero-based locations using
+`coverage --upstream` with the prefix `client_side_encryption/unified/`.
+
+| File | Case | Operation | Receiver |
+|---|---:|---:|---|
+| fle2v2-CreateCollection.json | 2 | 10 | `db` for `assertIndexNotExists` |
+| fle2v2-validatorAndPartialFieldExpression.json | 0 | 2 | `coll` for `assertCollectionExists` |
+| fle2v2-validatorAndPartialFieldExpression.json | 4 | 3 | `coll` for `assertIndexExists` |
+
 The [source inventory](README.md#driver-specification-sources) covers
 163 documents at the pinned driver specifications revision. Use the
 32 headings that explicitly identify prose tests as starting points.

@@ -45,6 +45,13 @@ def project_requirement(req):
             "csfle" in req and type(req["csfle"]) not in (bool, dict) or
             "serverParameters" in req and type(req["serverParameters"]) is not dict):
         raise ValueError("malformed unified dependency")
+    csfle = req.get("csfle")
+    if type(csfle) is dict:
+        if set(csfle) != {"minLibmongocryptVersion"}:
+            raise ValueError("unknown unified CSFLE requirement")
+        version(csfle["minLibmongocryptVersion"])
+    if "serverParameters" in req and not req["serverParameters"]:
+        raise ValueError("empty unified server parameters")
     # MongoDB 8.0 shards all use replica sets.
     topologies = {"sharded" if k == "sharded-replicaset" else k for k in allowed}
     for name in ("serverless", "dsc"):
@@ -95,8 +102,15 @@ def shape(item, schema, name):
 def operation_paths(items, schema, base="/operations"):
     def walk(op, path):
         shape(op, schema, "operation")
+        for constraint in schema["allOf"]:
+            if all(key in op for key in constraint["not"]["required"]):
+                raise ValueError("conflicting unified outcome directives")
+        if "ignoreResultAndError" in op and type(op["ignoreResultAndError"]) is not bool:
+            raise ValueError("invalid unified outcome suppression")
         yield path, op
         args = op.get("arguments", {})
+        if type(args) is not dict:
+            raise ValueError("invalid unified arguments")
         if op["name"] == "runOnThread":
             yield from walk(args["operation"], path + "/arguments/operation")
         elif op["name"] == "withTransaction":
@@ -157,6 +171,7 @@ def example_path(name):
 
 
 def extract(root, docs, examples, *, sites=None):
+    import unified_entities
     import helper_links
     helpers = dict(helper_links.registered())
     import published_pool_events
@@ -194,6 +209,7 @@ def extract(root, docs, examples, *, sites=None):
             located = list(operation_paths(test["operations"], fields["operation"]))
             ops = [op for _, op in located]
             row = {"suite": suite, "testIndex": i, "lines": lines, **eligible(data, test)}
+            row.update(unified_entities.inspect(data, test, located, fields))
             for key, doc in (("fileRequirements", data), ("testRequirements", test)):
                 if "runOnRequirements" in doc:
                     row[key] = doc["runOnRequirements"]
@@ -366,6 +382,9 @@ def summarize(suites, rows):
         group[row["gate"]] += 1
         group["total"] += 1
         group["operations"] += len(row["operations"])
+        group["entities"] += row["entityCount"]
+        group["entityMatches"] += row.get("entityMatches", 0)
+        group["receiverDifferences"] += len(row.get("receiverDifferences", []))
         if "runnerSkipLine" in row:
             group["runnerSkip"] += 1
         if row.get("checked"):
