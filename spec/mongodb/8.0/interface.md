@@ -5516,6 +5516,31 @@ started command. Check the second reply for a nondecreasing time.
 There are no intervening application calls. This test does not
 use the session's operation time as a substitute for cluster time.
 
+Use `driver-model --suite session-isolation` for the
+[two-session check](mongo80/session_isolation.py). The peer uses
+one timestamp second and controls the increment. It sends 10 on
+the handshake. Advance an explicit session to 19. Propose an
+equal time with a different signature and an older time. Check the
+getter after each call. Both proposals must leave the first
+document intact.
+
+Keep that session open. Alternate implicit and explicit reads,
+starting with the implicit one. The peer sees 10 and then 19. In
+the table each value is the increment in a full cluster document.
+Only 19 has the signature supplied through the public API.
+
+| Higher server time | Replies in order | Third read | Fourth read | Session getter at end | Client shutdown |
+|---|---|---:|---:|---:|---:|
+| Neither session | 11, 12, 13, 9 | 12 | 19 | 19 | 13 |
+| Explicit session | 11, 25, 13, 9 | 25 | 25 | 25 | 25 |
+| Implicit session | 11, 12, 30, 9 | 12 | 30 | 19 | 30 |
+
+Repeat with causal consistency enabled and disabled. The peer
+omits operation time so no read needs `afterClusterTime`. Check
+both the application events and the actual requests. Match the
+two distinct session identifiers at shutdown in either order.
+These checks concern the driver only.
+
 For [session test 20](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/sessions/tests/README.md#L242-L254),
 run `--suite session-heartbeats`. The first client records the ping
 reply clock. A separate C process inserts with a strictly later

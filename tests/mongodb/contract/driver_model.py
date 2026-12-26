@@ -27,6 +27,7 @@ from mongo80 import client_errors, grid_partial, grid_removal, grid_streams, hea
 from mongo80 import grid_rejection
 from mongo80 import implicit_reads, retry_errors, runner_cases
 from mongo80 import retry_clocks
+from mongo80 import session_isolation
 from mongo80 import idle_connection
 from mongo80 import stream_fallback
 from mongo80 import retry_selection
@@ -285,6 +286,8 @@ class Peer(socketserver.BaseRequestHandler):
                         verify_command(message, event, limits, peer.bindings, ("listIndexes", "getMore"))
                     elif peer.retirement:
                         verify_command(message, event, limits, peer.bindings, ("ping", "endSessions"))
+                    elif peer.isolation:
+                        verify_command(message, event, limits, peer.bindings, ("find", "endSessions"))
                     elif peer.retry_clocks:
                         clock_exchange(peer, message, event)
                     elif peer.idle:
@@ -511,6 +514,7 @@ def exercise(binary, case, plan, replies):
         peer.estimate = isinstance(case, estimated.Case)
         peer.index_pages = isinstance(case, index_controls.Case)
         peer.retirement = isinstance(case, session_sweep.Case)
+        peer.isolation = isinstance(case, session_isolation.Case)
         peer.retry_clocks = isinstance(case, retry_clocks.Case)
         peer.idle = isinstance(case, idle_connection.Case)
         peer.stream_fallback = isinstance(case, stream_fallback.Case)
@@ -579,7 +583,7 @@ def exercise(binary, case, plan, replies):
         if set(bindings) != {"monitorSession"} or bindings != peer.bindings:
             raise Violation("live cursor session differs between peer and command events")
         return {"requests": peer.received, "events": len(events)}
-    if peer.retirement:
+    if peer.retirement or peer.isolation:
         if not bindings or bindings != peer.bindings:
             raise Violation("session identifiers differ between the peer and the command events")
         return {"requests": peer.received, "identities": len(bindings)}

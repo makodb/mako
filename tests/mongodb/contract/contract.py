@@ -85,6 +85,7 @@ from mongo80 import pool_settings, socket_timeouts, topology_snapshots
 from mongo80 import runner_crud, runner_sensitive, runner_sessions, runner_transactions, runner_watches
 from mongo80 import implicit_reads, retry_errors
 from mongo80 import retry_clocks
+from mongo80 import session_isolation
 from mongo80 import idle_connection
 from mongo80 import stream_fallback
 from mongo80 import retry_selection
@@ -2668,6 +2669,7 @@ DRIVER_SUITES = {"insert_many": (client_batches, {"insert"}), "exhaust": (client
                  "concern-events": (monitored_concern, {"insert", "endSessions"}),
                  "implicit-reads": (implicit_reads, {"find", "endSessions"}),
                  "retry-clocks": (retry_clocks, {"find", "endSessions"}),
+                 session_isolation.SUITE: (session_isolation, {"find", "endSessions"}),
                  idle_connection.SUITE: (idle_connection, {"find", "ping", "hello"}),
                  stream_fallback.SUITE: (stream_fallback, {"aggregate", "find", "getMore",
                                                            "killCursors", "endSessions"}),

@@ -15167,6 +15167,16 @@ four separate diagnostics differed. The focused report replayed,
 both manifests agreed and 4,171 offline checks passed. The private
 files contain fixture labels only. No Mako run.
 
+**Separate session and deployment clocks**
+(`abb7b027b8277e75`, 23,802 histories, 5,923 rules, 2,811 documents).
+The [two-session peer](interface.md#logical-clock-forwarding)
+matched all 108 calls in six C programs. Five existing retirement
+programs matched 35 calls. The replica and router checks matched
+all 44 live steps. The independent heartbeat prediction still
+differed. Four reports replayed, the manifests agreed and 4,173
+offline tests passed. The review now has 375 case groups, 408
+partial and 38 disputed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
