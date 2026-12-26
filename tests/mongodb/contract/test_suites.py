@@ -161,6 +161,7 @@ class SuiteTests(unittest.TestCase):
                             "establishment-limits": helpers,
                             "scan-cooldown": helpers,
                             "foreground-checks": helpers,
+                            "overload-options": helpers,
                             "retry-deadlines": helpers,
                             "generic-commands": helpers,
                             "dbrefs": helpers,

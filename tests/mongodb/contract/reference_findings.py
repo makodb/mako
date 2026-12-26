@@ -374,6 +374,13 @@ TOPICS = (
     ("Foreground monitoring under backpressure",
      "client.foreground_healthy client.foreground_overload client.foreground_retryable "
      "client.foreground_command client.foreground_closed"),
+    ("Backoff values and bulk cursor retries",
+     "client.overload_base_default client.overload_base_half client.overload_base_wide "
+     "client.overload_base_zero client.overload_base_negative client.overload_base_slower "
+     "client.overload_base_double client.overload_base_string client.overload_page_plain "
+     "client.overload_page_once client.overload_page_twice client.overload_page_limit "
+     "client.overload_page_off client.overload_page_busy client.overload_page_retry "
+     "client.overload_page_normal"),
     ("Trace exception types", "client.trace_network client.trace_server"),
     ("Trace error placement and redaction", "client.span_retry_clean client.span_retry_first "
      "client.span_server_code client.span_server_app client.span_server_record client.span_network_command "

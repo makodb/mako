@@ -145,6 +145,7 @@ bool invoke_database_helper(mongoc_client_t *client, const bson_t *req, bson_t *
 bool invoke_catalog(mongoc_client_t *client, mongoc_collection_t *coll, const bson_t *req,
                     const bson_t *opts, bson_t *output, bson_error_t *error, bool *ok,
                     settings_slot_t slots[2]);
+void pin_overload_jitter(mongoc_client_t *client);
 void invoke_bulk(mongoc_client_t *client, mongoc_client_session_t *session,
                  const bson_t *req, bson_t *output);
 

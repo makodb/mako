@@ -18873,6 +18873,41 @@ errors. The C transport can return a complete document to the
 scanner even when the server sets `ok` to zero. The single-threaded
 exception specifically covers the overload label.
 
+### Backoff overrides and result pagination
+
+The pinned C driver [test](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/tests/test-client-backpressure.c#L775-L835)
+fixes the random multiplier at one. Use the same per-client test
+hook and record the interval from each failed reply to the next
+insert. The [programs](mongo80/overload_options.py) predict two
+delays of twice and four times the base. The failure code is 462
+with both overload retry labels. After three failed attempts the
+application must see the error and the collection must be empty.
+
+| Supplied base in ms | First delay | Second delay |
+|---|---:|---:|
+| Absent, zero, negative | 200 | 400 |
+| Integer 50, either BSON integer width | 100 | 200 |
+| Integer 150 | 300 | 600 |
+| Double 50.0 or text 50, C integer check | 200 | 400 |
+
+The [observer](../../../tests/mongodb/contract/overload_option_target.py)
+verifies each failure from 8.0.38, then adds only the controlled
+`baseBackoffMS` field when requested. The unchanged baseline and
+each override use the same relay. Check the type returned in each
+command failure callback. Allow 5 ms below the expected sum. For
+a 50 ms integer base require less than 600 ms total. This tests
+the C driver. The 9.0 parameter for producing the field on a server
+is outside the 8.0 profile.
+
+Separately ask for two verbose inserts with one result per page.
+Fail only `getMore` on the real server. Retry the same cursor in
+the same session only with both labels and a positive remaining
+retry count. Verify both writes in storage even if the second page
+fails. The summary then reports two inserts but only the first
+verbose ID is known. Require a successful kill of the live cursor
+on terminal error. A retry must never repeat the original bulk
+write. A successful second page must exhaust the cursor.
+
 ## Domain and obligations still open
 
 The wire ceiling is fixed to 25. Default size advertisements have

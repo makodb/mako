@@ -840,6 +840,10 @@ static void invoke(mongoc_client_t *client, mongoc_client_session_t **session,
             ok = mongoc_collection_write_command_with_opts(coll, &command, &opts, &reply, &error);
             bson_destroy(&command);
         } else if (!strcmp(api, "mongoc_collection_insert_one")) {
+            if (bson_has_field(req, "pinOverloadJitter")) {
+                if (!bson_has_field(req, "observeAttempts") || *session) exit(2);
+                pin_overload_jitter(client);
+            }
             ok = mongoc_collection_insert_one(coll, &doc, &opts, &reply, &error);
         } else if (!strcmp(api, "mongoc_collection_insert_many")) {
             ok = insert_many(coll, req, &opts, &reply, &error);

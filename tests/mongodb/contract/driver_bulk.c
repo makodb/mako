@@ -106,6 +106,17 @@ void invoke_bulk(mongoc_client_t *client, mongoc_client_session_t *session,
                  const bson_t *req, bson_t *output) {
     mongoc_bulkwrite_t *bulk = mongoc_client_bulkwrite_new(client);
     mongoc_bulkwriteopts_t *opts = mongoc_bulkwriteopts_new();
+    bson_t extra = BSON_INITIALIZER;
+    if (bson_has_field(req, "resultPageSize")) {
+        bson_iter_t size;
+        if (session || !bson_iter_init_find(&size, req, "resultPageSize") || !BSON_ITER_HOLDS_INT32(&size) ||
+            bson_iter_int32(&size) != 1 || !bson_has_field(req, "observeAttempts")) exit(2);
+        bson_t cursor;
+        BSON_APPEND_DOCUMENT_BEGIN(&extra, "cursor", &cursor);
+        BSON_APPEND_INT32(&cursor, "batchSize", 1);
+        bson_append_document_end(&extra, &cursor);
+        mongoc_bulkwriteopts_set_extra(opts, &extra);
+    }
     if (bson_has_field(req, "useSession")) {
         if (!session) {
             exit(2);
@@ -217,5 +228,6 @@ void invoke_bulk(mongoc_client_t *client, mongoc_client_session_t *session,
         mongoc_bulkwriteexception_destroy(ret.exc);
     }
     mongoc_bulkwriteopts_destroy(opts);
+    bson_destroy(&extra);
     mongoc_bulkwrite_destroy(bulk);
 }

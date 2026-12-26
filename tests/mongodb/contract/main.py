@@ -142,6 +142,7 @@ def command_line():
                                           "establishment-limits",
                                           "scan-cooldown",
                                           "foreground-checks",
+                                          "overload-options",
                                           "retry-deadlines",
                                           "generic-commands",
                                           "dbrefs",

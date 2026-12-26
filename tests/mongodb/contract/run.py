@@ -929,6 +929,8 @@ def execute(target, plans, deployment, report, adapter):
                     report["scanCooldown"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.foreground_checks.SUITE:
                     report["foregroundChecks"].append({"history": plan.name, "sample": actual})
+                if plan.suite == contract.overload_options.SUITE:
+                    report["overloadOptions"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.retry_budget.SUITE:
                     report["retryBudgets"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.budget_sessions.SUITE:
@@ -1900,6 +1902,7 @@ def empty_counts():
             "establishmentLimits": [],
             "scanCooldown": [],
             "foregroundChecks": [],
+            "overloadOptions": [],
             "retryBudgets": [], "stalenessSamples": []}
 
 
@@ -2037,6 +2040,7 @@ def evaluate_groups(target, binary, groups, adapter):
                       "establishmentLimits",
                       "scanCooldown",
                       "foregroundChecks",
+                      "overloadOptions",
                       "retryBudgets", "selectionSamples", "stalenessSamples"):
             summary[field] += result[field]
         witnesses.update(result["passingWitnesses"])

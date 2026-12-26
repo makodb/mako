@@ -47,6 +47,7 @@ import waiter_target
 import establishment_target
 import cooldown_target
 import foreground_target
+import overload_option_target
 import retry_budget_target
 import timeout_stream_target
 import timeout_gridfs_target
@@ -460,6 +461,7 @@ def server_summary(plans, report, registry, sites=None, credits=None):
             "scanCooldown": cooldown_target.summarize(report.get("scanCooldown", []), tasks, observed),
             "foregroundChecks": foreground_target.summarize(
                 report.get("foregroundChecks", []), tasks, observed, report.get("publishedChecks", [])),
+            "overloadOptions": overload_option_target.summarize(report.get("overloadOptions", []), tasks, observed),
             "retryBudgets": retry_budget_target.summarize(report.get("retryBudgets", []), tasks, observed),
             "sessionBudgets": session_budget_target.summarize(report.get("sessionBudgets", []), tasks, observed),
             "inheritedBudgets": budget_target.summarize(

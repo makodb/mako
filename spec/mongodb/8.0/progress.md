@@ -14910,6 +14910,18 @@ the independent C scanner prediction. A forced disconnect required
 a new connection and a second login. Both reports replayed, two
 manifests agreed and 4,048 offline checks passed. No Mako run.
 
+**Measure typed backoff overrides and retry only the bulk result page**
+(`02a86f4988c41d9a`, 23,572 histories, 5,802 rules, 2,810 documents).
+All 16 new programs passed. An integer base of 50 produced 100 and
+200 ms gaps with jitter fixed at one. The unchanged baseline and
+noninteger, zero or negative bases produced 200 and 400 ms gaps.
+The relay added the field to real 8.0 errors. The 9.0 server
+parameter remains outside this profile. All page retries kept the
+session and cursor. On terminal errors the client killed the cursor
+and retained both insert counts with one verbose ID. Three regression
+suites also passed for 146/146 steps across four replayed reports.
+Two manifests agreed and 4,054 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

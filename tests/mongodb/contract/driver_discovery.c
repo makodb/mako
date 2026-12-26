@@ -10,6 +10,16 @@
 #include <mongoc/mongoc-topology-private.h>
 #undef MONGOC_COMPILATION
 
+/* Same test hook as test-client-backpressure.c. Each fixture has a fresh client. */
+static double upper_jitter(mongoc_jitter_source_t *source) {
+    (void)source;
+    return 1.0;
+}
+
+void pin_overload_jitter(mongoc_client_t *client) {
+    _mongoc_client_set_jitter_source(client, _mongoc_jitter_source_new(upper_jitter));
+}
+
 static const bson_oid_t zero = {{0}};
 
 static const mongoc_server_description_t *find_server(const mongoc_topology_description_t *td,
