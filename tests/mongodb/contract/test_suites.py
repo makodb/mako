@@ -157,6 +157,7 @@ class SuiteTests(unittest.TestCase):
                             "crud-prose-faults": native,
                             "encryption-prose": {**separate[vault.SUITE], **separate[qe.SUITE]},
                             "vault-names": separate[qe.SUITE],
+                            "encryption-options": separate[qe.SUITE],
                             server_discovery.SUITE: discovery, pool_faults.SUITE: controlled,
                             **separate}.get(name, full)
                 for h in plans:

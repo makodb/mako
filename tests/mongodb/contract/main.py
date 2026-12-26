@@ -145,6 +145,7 @@ def command_line():
                                           "name-validation", "namespace-errors", "namespace-router",
                                           "encryption-prose",
                                           "vault-names",
+                                          "encryption-options",
                                           "stream-positions", "stream-members", "stream-routed",
                                           "stream-deferred",
                                           "aggregate", "client", "diagnostics",

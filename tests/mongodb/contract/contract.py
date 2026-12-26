@@ -4415,6 +4415,8 @@ def _suites():
             **private_controls,
             "encryption-prose": [*key_vault.bootstraps(), queryable.bootstrap(), *encryption_examples],
             "vault-names": [queryable.bootstrap(), *(p for p in qe_clients if p.name.startswith("qe-vault-namespace-"))],
+            "encryption-options": [queryable.bootstrap(), *(p for p in qe_clients
+                                                            if p.name.startswith("qe-shared-settings-"))],
             "no-scripting": disabled_wire + disabled_clients,
             "proximity": proximity_wire + proximity_clients + [proximity_restart],
             "regions": regions_wire + regions_clients + [regions_restart],

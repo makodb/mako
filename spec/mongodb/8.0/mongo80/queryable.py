@@ -168,7 +168,7 @@ def histories(inputs):
     from . import crypt_commands, key_contexts, provider_lookup
     from . import classic, classic_controls, classic_live, classic_predicates, classic_special, classic_types
     from . import classic_storage
-    from . import kms_configuration, kms_master, vault_names
+    from . import kms_configuration, kms_master, shared_settings, vault_names
     from . import qe_connect, qe_credentials, qe_generated, qe_plain, qe_pools
     from . import qe_bulk, qe_catalog, qe_compact, qe_crud, qe_equality, qe_explicit, qe_fields, qe_prose, qe_validator
     return [bypass(inputs), *qe_explicit.histories(inputs), *qe_prose.histories(inputs),
@@ -184,4 +184,4 @@ def histories(inputs):
             *kms_configuration.histories(), *kms_master.histories(), *kms_master.token_histories(),
             *qe_generated.histories(inputs), *qe_credentials.histories(inputs), *qe_pools.histories(inputs),
             *qe_connect.histories(inputs), crypt_commands.history(), *key_contexts.histories(),
-            *provider_lookup.histories(inputs), *vault_names.histories()]
+            *provider_lookup.histories(inputs), *vault_names.histories(), *shared_settings.histories()]

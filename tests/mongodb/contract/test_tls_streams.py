@@ -48,10 +48,20 @@ class TLSPrograms(unittest.TestCase):
             p = tls.program(name)
             block = calls(p, tls.HANDSHAKE)
             self.assertEqual([s.request["role"] for s in block], [tls.SERVER, tls.CLIENT])
-            for s in block:
-                check(s.expect, {"value": True, "events": []}, {})
+            server, client = block
+            self.assertIn("client.tls_sni", server.rules)
+            self.assertNotIn("client.tls_sni", client.rules)
+            observed = {"value": True, "events": []}
+            host = "127.0.0.1" if name == "ip" else "localhost"
+            indication = {"sniHost": host, "sniCount": 1}
+            for bad in ({}, {"sniHost": host}, {**indication, "sniCount": 2},
+                        {**indication, "sniHost": "wrong.example"}):
                 with self.assertRaises(Violation):
-                    check(s.expect, {"value": True, "events": [], "error": {}}, {})
+                    check(server.expect, {**observed, **bad}, {})
+            for s, extra in ((server, indication), (client, {})):
+                check(s.expect, {**observed, **extra}, {})
+                with self.assertRaises(Violation):
+                    check(s.expect, {**observed, **extra, "error": {}}, {})
             for sent, read in zip(calls(p, "stream_writev"), calls(p, "stream_readv"), strict=True):
                 self.assertNotEqual(sent.request["role"], read.request["role"])
                 self.assertNotEqual(sent.request["split"], read.request["split"])

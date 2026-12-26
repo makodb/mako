@@ -180,12 +180,30 @@ typedef struct {
     endpoint_t *side;
     int32_t wait_ms;
     bson_error_t error;
+    int32_t sni_count;
+    const char *sni_host;
 } handshake_t;
+
+static _Thread_local handshake_t *active_handshake;
+
+/* This release's OpenSSL mock-server callback logs SSL_get_servername.
+ * Keep only the two registered names, never an arbitrary debug message. */
+static void observe_sni(mongoc_log_level_t level, const char *domain, const char *message, void *server) {
+    (void) domain;
+    handshake_t *job = active_handshake;
+    if (!job || job->side != server || level != MONGOC_LOG_LEVEL_DEBUG || strncmp(message, "Got SNI: '", 10))
+        return;
+    if (job->sni_count < 2) job->sni_count++;
+    if (!strcmp(message, "Got SNI: 'localhost'")) job->sni_host = "localhost";
+    if (!strcmp(message, "Got SNI: '127.0.0.1'")) job->sni_host = "127.0.0.1";
+}
 
 static void *block_handshake(void *arg) {
     handshake_t *job = arg;
     endpoint_t *ep = job->side;
+    active_handshake = job;
     ep->connected = mongoc_stream_tls_handshake_block(ep->tls, ep->host, job->wait_ms, &job->error);
+    active_handshake = NULL;
     return NULL;
 }
 
@@ -322,11 +340,14 @@ static void write_result(bson_t *result) {
 static void write_handshake(handshake_t *job) {
     bson_t result = BSON_INITIALIZER;
     handshake_result(&result, job->side->connected, &job->error);
+    if (job->sni_count) BSON_APPEND_INT32(&result, "sniCount", job->sni_count);
+    if (job->sni_host) BSON_APPEND_UTF8(&result, "sniHost", job->sni_host);
     write_result(&result);
 }
 
 int driver_socket_main(bool tls) {
     pair_t pair = {.tls = tls};
+    if (tls) mongoc_log_set_handler(observe_sni, &pair.server);
     bson_reader_t *reader = bson_reader_new_from_fd(STDIN_FILENO, false);
     const bson_t *req;
     bool eof = false;
@@ -354,6 +375,7 @@ int driver_socket_main(bool tls) {
         write_result(&result);
     }
     bson_reader_destroy(reader);
+    if (tls) mongoc_log_set_handler(NULL, NULL);
     if (pair.listener.socket || pair.client.socket || pair.server.socket) return 2;
     return eof && !fflush(stdout) ? 0 : 2;
 }

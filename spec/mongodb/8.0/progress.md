@@ -14495,6 +14495,17 @@ including two interrupted peer conversations. All 163 MongoDB protocol
 steps passed. All reports replayed, two manifests agreed and 3,906
 offline checks passed. No Mako run.
 
+**Observe server names and required analyzer configuration**
+(`4306058fe85b698b`, 23,116 histories, 5,431 rules, 2,776 documents).
+The [driver review](driver-review.md) covers 3,355 of 3,857 flagged
+lines. With no shared analyzer installed, the required setting rejected
+both client and pool setup before dispatch. Omission and false succeeded
+in decryption-only mode. Both type errors were distinct. The private
+OpenSSL server observed the selected DNS name or IPv4 literal once on
+each successful handshake. All 120 setting and 55 vault namespace steps
+and all 286 local TLS calls passed. All reports replayed, two manifests
+agreed and 3,908 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

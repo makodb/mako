@@ -1335,8 +1335,8 @@ int main(int argc, char **argv) {
         mongoc_init();
     }
     if (argc == 2 && (!strcmp(argv[1], "--socket-pair") || !strcmp(argv[1], "--tls-pair"))) {
-        /* Reserve stdout for BSON. The server can log its SNI callback
-         * on the handshake thread. This mode makes no log assertions. */
+        /* Reserve stdout for BSON. The TLS fixture captures server name
+         * indications only during the corresponding handshake. */
         mongoc_log_set_handler(NULL, NULL);
         int status = driver_socket_main(!strcmp(argv[1], "--tls-pair"));
         mongoc_cleanup();

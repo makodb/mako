@@ -624,7 +624,18 @@ static void invoke_queryable(mongoc_client_t *client, mongoc_client_t *vault, co
         bson_iter_t it;
         subdoc(req, "extra", &extra);
         if (!bson_iter_init_find(&it, &extra, "mongocryptdBypassSpawn") || !BSON_ITER_HOLDS_BOOL(&it) ||
-            !bson_iter_bool(&it) || bson_count_keys(&extra) != 1) exit(2);
+            !bson_iter_bool(&it)) exit(2);
+        if (bson_count_keys(&extra) != 1) {
+            if (bson_count_keys(&extra) != 2) exit(2);
+            if (bson_iter_init_find(&it, &extra, "cryptSharedLibRequired")) {
+                if (!BSON_ITER_HOLDS_BOOL(&it) &&
+                    (!BSON_ITER_HOLDS_UTF8(&it) || strcmp(bson_iter_utf8(&it, NULL), "true"))) exit(2);
+            } else {
+                /* Only the wrong-type sentinel is allowed. Never accept a library path. */
+                if (!bson_iter_init_find(&it, &extra, "cryptSharedLibPath") ||
+                    !BSON_ITER_HOLDS_INT32(&it) || bson_iter_int32(&it) != 1) exit(2);
+            }
+        }
         mongoc_auto_encryption_opts_set_extra(automatic, &extra);
         bson_destroy(&extra);
     } else if (!strcmp(api, "mongoc_auto_encryption_opts_set_bypass_query_analysis")) {
@@ -667,6 +678,11 @@ static void invoke_queryable(mongoc_client_t *client, mongoc_client_t *vault, co
                                            error.code == MONGOC_ERROR_CLIENT_INVALID_ENCRYPTION_ARG);
         BSON_APPEND_BOOL(out, "invalidState", error.domain == MONGOC_ERROR_CLIENT &&
                                              error.code == MONGOC_ERROR_CLIENT_INVALID_ENCRYPTION_STATE);
+        if (bson_has_field(req, "observeShared")) {
+            BSON_APPEND_BOOL(out, "sharedMissing",
+                             error.domain == MONGOC_ERROR_CLIENT_SIDE_ENCRYPTION &&
+                             error.code == MONGOC_ERROR_CLIENT_INVALID_ENCRYPTION_STATE);
+        }
         if (bson_has_field(req, "observeVaultName")) {
             BSON_APPEND_BOOL(out, "invalidNamespace", error.domain == MONGOC_ERROR_NAMESPACE &&
                              error.code == MONGOC_ERROR_NAMESPACE_INVALID);

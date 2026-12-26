@@ -12,8 +12,12 @@ REJECT = ("wrong_dns", "wrong_ip", "untrusted")
 HANDSHAKE = "stream_tls_handshake_block"
 
 
-def call(role, api, rule="wrap", value=True, *, error=False, data=None, progress=False, **inputs):
+def call(role, api, rule="wrap", value=True, *, error=False, data=None, progress=False, sni=None, **inputs):
     fields = {"value": value, "events": []}
+    rules = ("client.tls_" + rule,)
+    if sni is not None:
+        fields.update(sniHost=sni, sniCount=1)
+        rules += ("client.tls_sni",)
     if error:
         fields["error"] = Contains({"streamSocket": True, "message": Kind.NONEMPTY})
     if progress:
@@ -21,7 +25,7 @@ def call(role, api, rule="wrap", value=True, *, error=False, data=None, progress
     if data is not None:
         fields["data"] = Binary(data)
     absent = tuple(k for k in ("error", "data", "wantsIO") if k not in fields)
-    return Call(("client.tls_" + rule,), None, {"api": "mongoc_" + api, "role": role, **inputs},
+    return Call(rules, None, {"api": "mongoc_" + api, "role": role, **inputs},
                 Contains(fields, absent))
 
 
@@ -36,8 +40,10 @@ def handshake(profile):
     if profile == "resume":
         yield call(CLIENT, "stream_tls_handshake", "progress", False, waitMS=0, progress=True)
     reject = profile in REJECT
+    host = "127.0.0.1" if profile == "ip" else "localhost"
     for role in (SERVER, CLIENT):
-        yield call(role, HANDSHAKE, "reject" if reject else "verified", not reject, waitMS=3000, error=reject)
+        yield call(role, HANDSHAKE, "reject" if reject else "verified", not reject, waitMS=3000,
+                   error=reject, sni=host if role == SERVER and not reject else None)
     if reject:
         return
     if profile == "buffered":
