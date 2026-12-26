@@ -2279,6 +2279,7 @@
 {"source": "release/jstests/noPassthrough/list_local_sessions.js", "lines": 89}
 {"source": "release/jstests/noPassthrough/log_format_slowms_samplerate_loglevel.js", "lines": 491}
 {"source": "release/jstests/noPassthrough/max_bson_depth_parameter.js", "lines": 53}
+{"source": "release/jstests/noPassthrough/max_time_ms.js", "lines": 499}
 {"source": "release/jstests/noPassthrough/mirrored_reads_slow_query.js", "lines": 75}
 {"source": "release/jstests/noPassthrough/mongobridge.js", "lines": 47}
 {"source": "release/jstests/noPassthrough/mongos_unsharded_commands_interface_parity_with_replica_set.js", "lines": 501}

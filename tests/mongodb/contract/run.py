@@ -884,6 +884,8 @@ def execute(target, plans, deployment, report, adapter):
                     report["vaultDeadlines"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.server_choice.SUITE:
                     report["selectionSamples"].append({"history": plan.name, "sample": actual})
+                if plan.suite == contract.budget_options.SUITE:
+                    report["inheritedBudgets"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.read_deadlines.SUITE:
                     report["readDeadlines"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.catalog_deadlines.SUITE:
@@ -1794,7 +1796,7 @@ def empty_counts():
             "transactionOutcomes": [], "routerSelections": [], "heartbeatSamples": [], "timeoutSamples": [],
             "handshakeDeadlines": [], "selectionDeadlines": [], "transactionDeadlines": [], "gridfsDeadlines": [],
             "streamDeadlines": [], "tailDeadlines": [], "vaultDeadlines": [], "selectionSamples": [],
-            "catalogDeadlines": [], "readDeadlines": [], "stalenessSamples": []}
+            "catalogDeadlines": [], "readDeadlines": [], "inheritedBudgets": [], "stalenessSamples": []}
 
 
 def private_replacement(plan):
@@ -1915,7 +1917,7 @@ def evaluate_groups(target, binary, groups, adapter):
                       "partitions", "compactionAttempts", "transactionOutcomes", "routerSelections",
                       "heartbeatSamples", "timeoutSamples", "handshakeDeadlines", "selectionDeadlines",
                       "transactionDeadlines", "gridfsDeadlines", "streamDeadlines", "tailDeadlines", "vaultDeadlines",
-                      "catalogDeadlines", "readDeadlines", "selectionSamples", "stalenessSamples"):
+                      "catalogDeadlines", "readDeadlines", "inheritedBudgets", "selectionSamples", "stalenessSamples"):
             summary[field] += result[field]
         witnesses.update(result["passingWitnesses"])
     summary["passingWitnesses"] = dict(witnesses)

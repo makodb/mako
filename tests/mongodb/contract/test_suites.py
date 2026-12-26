@@ -144,6 +144,7 @@ class SuiteTests(unittest.TestCase):
                             "trace-cursors": helpers,
                             "catalog-deadlines": helpers,
                             "read-deadlines": helpers,
+                            "deadline-options": helpers,
                             "generic-commands": helpers,
                             "dbrefs": helpers,
                             "uuid-binary": helpers,

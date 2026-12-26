@@ -14707,6 +14707,18 @@ socket timeout controls, including both retry settings. All 18
 catalog cursor trials matched. Both reports replayed, two manifests
 agreed and 3,964 offline checks passed. No Mako run.
 
+**Check timeout inheritance at four scopes and output aggregation modes**
+(`c6bf3e7d0a30b60b`, 23,363 histories, 5,577 rules, 2,777 documents).
+The Node observer matched 16 of 20 option trials. Three negative
+limits below the client were accepted. The large limit propagated
+above 2147483647. The server returned code 2, matching the independent
+[8.0 release test](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/noPassthrough/max_time_ms.js#L258-L289).
+Node also warned of timer overflow. A separate pilot timed out before
+the error arrived. Both aggregation stages rejected iteration and
+stored the expected document under lifetime mode. All 18 catalog
+checks passed. Both reports replayed, two manifests agreed and 3,968
+offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

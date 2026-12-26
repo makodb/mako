@@ -30,6 +30,7 @@ import timeout_vault_target
 import timeout_tailable_target
 import catalog_deadline_target
 import read_deadline_target
+import budget_target
 import timeout_stream_target
 import timeout_gridfs_target
 import timeout_transaction_target
@@ -422,6 +423,8 @@ def server_summary(plans, report, registry, sites=None, credits=None):
             "streamDeadlines": timeout_stream_target.summarize(report.get("streamDeadlines", []), tasks, observed),
             "vaultDeadlines": timeout_vault_target.summarize(report.get("vaultDeadlines", []), tasks, observed),
             "catalogDeadlines": catalog_deadline_target.summarize(report.get("catalogDeadlines", []), tasks, observed),
+            "inheritedBudgets": budget_target.summarize(
+                report.get("inheritedBudgets", []), tasks, observed, report.get("publishedChecks", [])),
             "readDeadlines": read_deadline_target.summarize(
                 report.get("readDeadlines", []), tasks, observed, report.get("publishedChecks", [])),
             "tailDeadlines": timeout_tailable_target.summarize(

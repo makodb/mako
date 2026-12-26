@@ -257,6 +257,13 @@ TOPICS = (
      "client.deadline_names_no_retry client.deadline_names_zero client.deadline_databases_zero "
      "client.deadline_names_socket client.deadline_names_socket_once client.deadline_databases_socket "
      "client.deadline_databases_socket_once"),
+    ("Operation timeout inheritance", "client.budget_unset client.budget_deprecated client.budget_extend "
+     "client.budget_wide client.budget_inherit_client client.budget_inherit_database client.budget_inherit_collection "
+     "client.budget_inherit_operation client.budget_negative_client client.budget_negative_database "
+     "client.budget_negative_collection client.budget_negative_operation client.budget_zero_client "
+     "client.budget_zero_database client.budget_zero_collection client.budget_zero_operation"),
+    ("Output cursor timeout modes", "client.budget_out_iterate client.budget_merge_iterate "
+     "client.budget_out_lifetime client.budget_merge_lifetime"),
     ("Trace exception types", "client.trace_network client.trace_server"),
     ("Trace error placement and redaction", "client.span_retry_clean client.span_retry_first "
      "client.span_server_code client.span_server_app client.span_server_record client.span_network_command "
