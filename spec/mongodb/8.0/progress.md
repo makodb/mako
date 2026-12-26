@@ -14284,6 +14284,17 @@ C programs and their 56 calls passed. MongoDB matched all 108 hint,
 zero of two, two of 12 and zero of three. All four reports replayed,
 both manifests agreed and all 3,848 offline checks passed. No Mako run.
 
+**Check both drop-index names and multi-page index enumeration**
+(`76e25e7f4bee5993`, 22,259 histories, 5,328 rules, 2,774 documents).
+The [driver review](driver-review.md) now covers 570 of 3,857 flagged
+source lines. MongoDB matched all 121 index steps. Both C drop helpers
+sent the star selector and removed both secondary indexes. The separate
+single-index refusal predictions disagreed twice. Named controls kept
+one secondary index. All four private C programs checked the initial
+listIndexes and two continuations, with and without explicit batch size
+and comment. Both reports replayed, both manifests agreed and all
+3,850 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

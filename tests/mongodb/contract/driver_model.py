@@ -20,6 +20,7 @@ import loss
 import peer_calls
 from mongo80 import bulk_failures, bulk_handles, client_batches, client_commit, client_exhaust, collection_bulk, estimated
 from mongo80 import api_peer, client_metadata, monitored_concern, private_events, silent_hints, write_responses
+from mongo80 import index_controls
 from mongo80 import client_errors, grid_partial, grid_removal, grid_streams, heartbeat_outage, private_logs, selection_outage
 from mongo80 import grid_rejection
 from mongo80 import implicit_reads, retry_errors, runner_cases
@@ -247,6 +248,8 @@ class Peer(socketserver.BaseRequestHandler):
                                        ("ping", "testVersion2", "testDeprecationInVersion2"))
                     elif peer.estimate:
                         verify_command(message, event, limits, peer.bindings, ("count",))
+                    elif peer.index_pages:
+                        verify_command(message, event, limits, peer.bindings, ("listIndexes", "getMore"))
                     elif peer.bulk:
                         verify_bulk(message, event, limits, peer.bindings)
                     elif peer.grid:
@@ -377,6 +380,7 @@ def exercise(binary, case, plan, replies):
         peer.handshake = client_batches.greeting(case)
         peer.reconnect = case.reconnect() if hasattr(case, "reconnect") else None
         peer.estimate = isinstance(case, estimated.Case)
+        peer.index_pages = isinstance(case, index_controls.Case)
         peer.inspect_indices = case is grid_removal.DIAGNOSTIC
         if peer.inspect_indices:
             grid_indices.registered(plan, replies)
@@ -443,7 +447,7 @@ def exercise(binary, case, plan, replies):
         return {"requests": peer.received, "pushedReplies": peer.pushed, "events": len(events)}
     if isinstance(case, grid_rejection.Case) and bindings != peer.bindings:
         raise Violation("chunk ids in insert events differ from the sent chunks")
-    if peer.versioned or peer.visibility or peer.metadata or peer.grid:
+    if peer.versioned or peer.visibility or peer.metadata or peer.grid or peer.index_pages:
         return {"handshakes": peer.connections, "requests": peer.received}
     if peer.estimate:
         return {"requests": peer.received, "dropped": int(case.close)}

@@ -273,6 +273,7 @@ from mongo80 import name_calls, name_validation, namespace_errors
 from mongo80 import bulk_split_errors, bulk_upserts, null_upserts
 from mongo80 import collated_projections, collated_sets, collation_cases, merge_cases, output, output_client
 from mongo80 import catalog_client, catalog_options, crud_cases, facet_cases, index_cases as index_conditions
+from mongo80 import index_controls
 from mongo80 import array_cases, bucket_cases, join_cases, numeric_cases, object_cases, view_cases, window_cases
 from mongo80 import builtin_roles, cursor_roles, qualified_roles, router_cache
 from mongo80 import defaults, interrupt, locks, plan_cache, query_settings, role_cases, secure, topology, user_cases
@@ -2573,6 +2574,7 @@ DRIVER_SUITES = {"insert_many": (client_batches, {"insert"}), "exhaust": (client
                  "write-errors": (retry_errors, {"insert", "delete", "update", "findAndModify", "endSessions"}),
                  "error-api": (client_errors, {"insert"}),
                  "grid-removal": (grid_removal, {"listIndexes", "createIndexes", "find", "delete"}),
+                 "index-pages": (index_controls, {"listIndexes", "getMore"}),
                  "grid-status": (grid_streams, {"listIndexes", "createIndexes", "find"}),
                  "grid-write": (grid_partial, {"find"}),
                  "grid-reject": (grid_rejection, {"find", "insert", "delete"}),
@@ -3967,6 +3969,7 @@ def _suites():
     crud_clients.extend(date_clients)
     clients.extend(crud_clients)
     catalog_clients = list(stable_client.ordinary(catalog_client.histories()))
+    catalog_clients.extend(stable_client.ordinary(index_controls.histories()))
     clients.extend(catalog_clients)
     direct_collections = list(stable_client.ordinary(collection_api.histories()))
     clients.extend(direct_collections)
