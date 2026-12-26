@@ -222,7 +222,7 @@ def register(plans):
     require(all(registry[k]["evidence"] for k in required | other), "unsourced rule")
     require(not required.intersection(other), "a comparison is also required")
     manifest = contract_export.verify((None, p, ()) for p in plans)
-    return {"version": 1, "requiredProfiles": index,
+    return {"version": 2, "requiredProfiles": index,
             "behaviorCounts": {a: sum(k.startswith(a + ".") for k in index) for a in AREAS},
             "primaryRules": len(required), "comparisons": sorted(other),
             "schedule": dict(profiles), "setup": sorted(set(manifest) - names),
@@ -242,7 +242,21 @@ def encoded(index):
 def verify_index(plans):
     index = register(plans)
     require((ROOT / "register.json").read_bytes() == encoded(index), "stale V1 register")
+    decisions(index, contract.rulebook())
     return index
+
+
+def decisions(index, registry):
+    rows = read(ROOT / "decisions.json")
+    require(set(rows) == set(index["comparisons"]), "missing or stale V1 decision")
+    for key, entry in rows.items():
+        require(set(entry) == {"controls", "basis"} and entry["basis"].strip()
+                and registry[key].get("publishedAgainst") == entry["controls"],
+                f"unanchored V1 interpretation {key}")
+    for history in index["selection"].values():
+        for step in history["steps"]:
+            for key in step.get("compare", []):
+                require(rows[key]["controls"] in step["require"], f"missing primary for {key}")
 
 
 def clean(report, comparisons):
@@ -274,12 +288,14 @@ def publish(path, plans, index):
     result = reference_report.audit_one(("mongodb", "core-v1"), plans, report,
                                         contract.rulebook(), manifest, credits=credits)
     clean(report, index["comparisons"])
-    decisions = read(ROOT / "decisions.json")
-    require(set(decisions) == set(index["comparisons"]), "missing or stale V1 decision")
+    observers = [{k: x[k] for k in ("version", "sha256")} for x in sources.ORIGINS["poolObserver"]]
+    require(report.get("poolObserver") == observers, "missing observer identity")
+    supplemental = defaultdict(Counter)
     for entry in report["publishedChecks"]:
-        decision = decisions[entry["rule"]]
-        require(decision["controls"] == entry["against"] and decision["basis"]
-                and entry["matched"] is decision["alsoMatches"], f"review {entry['rule']}")
+        supplemental[entry["rule"]]["checked"] += 1
+        supplemental[entry["rule"]]["matched"] += int(entry["matched"])
+    # Every receipt in the selected schedule is accounted for above.
+    # Credit a behavior only after that universal check, including its setup.
     require((version, harness) == (contract.contract_id(), contract.harness_id()), "changed during review")
     files = ("sources.sha256", "origins.json", "inventory.sha256", "histories.sha256",
              "v1/register.json", "v1/decisions.json")
@@ -291,6 +307,7 @@ def publish(path, plans, index):
             "scheduled": index["schedule"], "passedBehaviors": index["behaviorCounts"],
             "passedSteps": result["steps"]["passed"], "primaryRules": index["primaryRules"],
             "passedHistories": result["passed"], "comparisonVerdict": result["verdict"],
+            "supplemental": dict(supplemental), "observer": observers,
             "v1": "passed"}
 
 

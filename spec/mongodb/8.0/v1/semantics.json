@@ -124,7 +124,7 @@
     "commands": [
       "find"
     ],
-    "behavior": "Reject scalar membership lists, malformed logical clauses, unknown numeric type code, negative array size and a zero divisor. Require each valid control and unchanged sorted collection through both interfaces.",
+    "behavior": "Reject scalar membership lists, malformed logical clauses, unknown numeric type code, negative array size and a text divisor. Require each valid control and unchanged sorted collection through both interfaces.",
     "rules": [
       "limits.query_list",
       "limits.query_logic",
@@ -616,11 +616,15 @@
       "distinct.hint_error",
       "distinct.values",
       "client.distinct_hint_error",
-      "client.distinct_values"
+      "client.distinct_values",
+      "distinct.syntax",
+      "client.distinct_syntax"
     ],
     "histories": [
       "distinct_hints",
-      "driver-distinct_hints"
+      "driver-distinct_hints",
+      "distinct_syntax",
+      "driver-distinct_syntax"
     ]
   },
   {
@@ -955,7 +959,9 @@
       "stage.group",
       "cursor.more",
       "limits.stage_unwind",
-      "client.constraint"
+      "client.constraint",
+      "client.aggregate",
+      "client.agg_batches"
     ],
     "histories": [
       "aggregate-unwind",
@@ -966,7 +972,8 @@
       "constraint_pipeline_unwind_preserve",
       "driver-constraint_pipeline_unwind_preserve",
       "constraint_pipeline_unwind_index_type",
-      "driver-constraint_pipeline_unwind_index_type"
+      "driver-constraint_pipeline_unwind_index_type",
+      "driver-unwind_indices"
     ]
   },
   {
@@ -996,7 +1003,7 @@
       "aggregate",
       "createIndexes"
     ],
-    "behavior": "Check top-level and dotted multikey equality on both sides with and without a foreign index in either direction. Require each matching document once. Check membership and sorted results under the specified disk settings.",
+    "behavior": "Check top-level and dotted local keys against a scalar or array foreign field with and without a foreign index in either direction. Require each matching document once. Check membership and sorted results under the specified disk settings.",
     "rules": [
       "lookup.indexed",
       "lookup.scan",
@@ -1004,13 +1011,18 @@
       "lookup.terminals",
       "lookup.branches",
       "lookup.paths",
-      "aggregate.options"
+      "aggregate.options",
+      "client.aggregate",
+      "client.agg_batches",
+      "client.agg_disk"
     ],
     "histories": [
       "join_multi_top_direct_asc",
       "join_multi_top_direct_desc",
       "join_multi_path_direct_asc",
-      "join_multi_path_direct_desc"
+      "join_multi_path_direct_desc",
+      "driver-keys_top_direct",
+      "driver-keys_path_direct"
     ]
   },
   {

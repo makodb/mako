@@ -44,3 +44,16 @@ class CoreV1(unittest.TestCase):
                            ("passedSteps", 1), ("passedHistories", 0), ("publishedChecks", [])):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 v1.clean({**complete, key: value}, ["alternative"])
+
+    def test_comparisons_require_their_controlling_rule_on_the_same_step(self):
+        decisions = v1.read(v1.ROOT / "decisions.json")
+        registry = {k: {"publishedAgainst": d["controls"]} for k, d in decisions.items()}
+        step = {"compare": ["cursor.full_limit"], "require": ["cursor.limit_exhaust"]}
+        index = {"comparisons": list(decisions), "selection": {"h": {"steps": [step]}}}
+        v1.decisions(index, registry)
+        with self.assertRaisesRegex(ValueError, "missing primary"):
+            v1.decisions({**index, "selection": {"h": {"steps": [{**step, "require": []}]}}}, registry)
+        with self.assertRaisesRegex(ValueError, "missing or stale"):
+            v1.decisions({**index, "comparisons": []}, registry)
+        with self.assertRaisesRegex(ValueError, "unanchored"):
+            v1.decisions(index, {**registry, "cursor.full_limit": {"publishedAgainst": "wrong"}})
