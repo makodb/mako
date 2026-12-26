@@ -879,7 +879,7 @@ def execute(target, plans, deployment, report, adapter):
                     if rescans is None:
                         rescans = srv_rescan_target.observe(deployment, plans[1:])
                     actual = rescans[plan.name]
-                elif plan.suite == contract.ocsp_prose.SUITE:
+                elif plan.suite in (contract.ocsp_prose.SUITE, contract.ocsp_paths.SUITE):
                     import ocsp_target
                     actual = ocsp_target.observe(deployment, plan, tools.driver)
                 elif plan.suite == contract.scram_prose.SUITE:
@@ -949,6 +949,8 @@ def execute(target, plans, deployment, report, adapter):
                     report["poolPreparation"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.session_identities.SUITE:
                     report["sessionIdentities"].append({"history": plan.name, "sample": actual})
+                if plan.suite == contract.ocsp_paths.SUITE:
+                    report["ocspPaths"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.retry_budget.SUITE:
                     report["retryBudgets"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.budget_sessions.SUITE:
@@ -1519,7 +1521,7 @@ def deployment_groups(plans):
         group = [p for p in plans if p.profile == profile]
         if profile in contract.ocsp_prose.PROFILES:
             for program in group:
-                if not contract.ocsp_prose.registered(program):
+                if not (contract.ocsp_prose.registered(program) or contract.ocsp_paths.registered(program)):
                     raise ValueError("invalid OCSP test program")
                 yield profile, [program]
             continue
@@ -1929,6 +1931,7 @@ def empty_counts():
             "replySections": [],
             "poolPreparation": [],
             "sessionIdentities": [],
+            "ocspPaths": [],
             "retryBudgets": [], "stalenessSamples": []}
 
 
@@ -2072,6 +2075,7 @@ def evaluate_groups(target, binary, groups, adapter):
                       "replySections",
                       "poolPreparation",
                       "sessionIdentities",
+                      "ocspPaths",
                       "retryBudgets", "selectionSamples", "stalenessSamples"):
             summary[field] += result[field]
         witnesses.update(result["passingWitnesses"])

@@ -14953,6 +14953,15 @@ was rejected before sending a command. Multiple credentials
 on one client have policy tests only. All three reports replayed,
 two manifests agreed and 4,074 offline checks passed. No Mako run.
 
+**Measure status requests across two TLS clients**
+(`9fdcc52fe4c0ff0d`, 23,596 histories, 5,828 rules, 2,810 documents).
+All four path cases passed. Both C clients observed a single
+lookup for a good or revoked leaf and two for unknown status.
+No requests reached either intermediate endpoint. The model
+checks all four identifier fields, time bounds and replacement.
+The 72 existing certificate cases passed. Both reports replayed,
+two manifests agreed and 4,079 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

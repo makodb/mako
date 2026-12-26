@@ -53,6 +53,7 @@ import service_cert_target
 import reply_sections_target
 import preparation_target
 import identity_target
+import ocsp_target
 import retry_budget_target
 import timeout_stream_target
 import timeout_gridfs_target
@@ -473,6 +474,7 @@ def server_summary(plans, report, registry, sites=None, credits=None):
             "replySections": reply_sections_target.summarize(report.get("replySections", []), tasks, observed),
             "poolPreparation": preparation_target.summarize(report.get("poolPreparation", []), tasks, observed),
             "sessionIdentities": identity_target.summarize(report.get("sessionIdentities", []), tasks, observed),
+            "ocspPaths": ocsp_target.summarize(report.get("ocspPaths", []), tasks, observed),
             "retryBudgets": retry_budget_target.summarize(report.get("retryBudgets", []), tasks, observed),
             "sessionBudgets": session_budget_target.summarize(report.get("sessionBudgets", []), tasks, observed),
             "inheritedBudgets": budget_target.summarize(

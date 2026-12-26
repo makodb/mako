@@ -148,6 +148,7 @@ def command_line():
                                           "reply-sections",
                                           "pool-preparation",
                                           "session-identities",
+                                          "ocsp-paths",
                                           "retry-deadlines",
                                           "generic-commands",
                                           "dbrefs",

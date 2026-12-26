@@ -1538,6 +1538,9 @@ def invoke(binary, port, plan, *, trust=None, rtt=None, removal_peer=None):
     if cursor_outage_client.between_calls(plan):
         raise ValueError("a live cursor requires call-by-call execution")
     uri = connection_string(port, plan, trust)
+    if plan.steps[0].request.get("secondClient") and "ocspFixture" in plan.steps[0].request:
+        from mongo80 import ocsp_paths
+        plan = ocsp_paths.calls(plan)
     if type(plan) in (monitor_recovery.Recovery, primary_change.Election):
         # The first and last calls run on independent, unmodified clients.
         plan = replace(plan, steps=plan.steps[1:-1])

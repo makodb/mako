@@ -398,6 +398,9 @@ TOPICS = (
     ("Client and session ownership",
      "client.session_identity_lazy client.session_identity_connected "
      "client.session_identity_both"),
+    ("Certificate chain and status reuse",
+     "client.ocsp_path_good client.ocsp_path_revoked client.ocsp_path_unknown "
+     "client.ocsp_path_intermediate"),
     ("Trace exception types", "client.trace_network client.trace_server"),
     ("Trace error placement and redaction", "client.span_retry_clean client.span_retry_first "
      "client.span_server_code client.span_server_app client.span_server_record client.span_network_command "

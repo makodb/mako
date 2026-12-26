@@ -18990,6 +18990,25 @@ simultaneous users, the model also specifies when to omit an
 implicit session, reject an explicit one and negotiate additional
 mechanisms. Only the single-credential cases have live evidence.
 
+### Certificate status across two connections
+
+The [cache model](mongo80/ocsp_paths.py) associates a conclusive
+status with the full certificate identifier. Given an authenticated
+response with both bounds, use the interval from thisUpdate inclusive
+to nextUpdate exclusive. Replace a valid entry with a conclusive
+response whose nextUpdate is later. A response with unknown status
+does not authorize a cache entry.
+
+Start two C clients in one process, each connecting to the same
+private TLS server without a staple. Observe the two ping outcomes
+and the responder's request count. Require one lookup for a good
+or revoked leaf and two for an unknown status. A separate chain
+contains an intermediate certificate with its own status and CRL
+endpoints. The driver should contact neither. Check the issuer's
+response independently with OpenSSL. These tests do not read client
+cache contents. Key partitioning, exact time boundaries and freshness
+replacement have model tests only.
+
 ## Domain and obligations still open
 
 The wire ceiling is fixed to 25. Default size advertisements have

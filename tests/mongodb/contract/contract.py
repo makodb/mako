@@ -287,6 +287,7 @@ from mongo80 import service_certificates
 from mongo80 import reply_sections
 from mongo80 import pool_preparation
 from mongo80 import session_identities
+from mongo80 import ocsp_paths
 from mongo80 import budget_options, budget_sessions, catalog_deadlines, read_deadlines, retry_budget
 from mongo80 import catalog_enumeration, enumerate_collections, ocsp_prose, scram_prose, secondary_seeds
 from mongo80 import description_times, server_choice
@@ -4318,6 +4319,7 @@ def _suites():
             reply_sections.SUITE: [p for p in helpers if p.suite == reply_sections.SUITE],
             pool_preparation.SUITE: [p for p in helpers if p.suite == pool_preparation.SUITE],
             session_identities.SUITE: [p for p in helpers if p.suite == session_identities.SUITE],
+            ocsp_paths.SUITE: [p for p in helpers if p.suite == ocsp_paths.SUITE],
             retry_budget.SUITE: [p for p in helpers if p.suite == retry_budget.SUITE],
             generic_commands.SUITE: [p for p in helpers if p.suite == generic_commands.SUITE],
             dbrefs.SUITE: [p for p in helpers if p.suite == dbrefs.SUITE],

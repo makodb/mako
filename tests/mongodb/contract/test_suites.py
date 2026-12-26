@@ -167,6 +167,7 @@ class SuiteTests(unittest.TestCase):
                             "reply-sections": helpers,
                             "pool-preparation": helpers,
                             "session-identities": helpers,
+                            "ocsp-paths": helpers,
                             "retry-deadlines": helpers,
                             "generic-commands": helpers,
                             "dbrefs": helpers,
