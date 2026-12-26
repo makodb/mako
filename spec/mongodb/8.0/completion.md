@@ -12,6 +12,11 @@ See the [latest full audit](validation/README.md#latest-full-audit)
 and [milestones](#milestones) for the current scope. The following
 checkpoints preserve the history of the reference runs.
 
+The [CRUD argument audit](validation/crud-arguments.md) accounts for
+each declared single-option position on the 8.0 method and write model
+bindings. Other values, interactions, prose obligations and disputed
+observations remain part of the driver review.
+
 The [conditional reply audit](validation/README.md#conditional-replies-and-recovery-counters)
 records the first 54-selection run with explicit parent counts and a
 separate disabled-chaining observation. Every scheduled MongoDB step

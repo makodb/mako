@@ -11,6 +11,17 @@ no passing check or link to a decision at that revision.
 The [progress log](../progress.md) also records focused runs.
 Each audit applies only to its stated source, contract and harness.
 
+## CRUD argument audit
+
+At `9cd10bfa92`, [each pair](crud-arguments.md) links the pinned
+declaration and the omitted and supplied histories. All 183 eligible
+pairs and the separate invalid multi-update sort pair passed under
+the primary model. The [report](crud-arguments.json) retains two
+differences on aggregate await time and one on the form of a write
+error under the independent predictions. The suite took 7.042 seconds
+including MongoDB startup, after 76.086 seconds of preparation and
+50.225 seconds of offline tests shared with two other selections.
+
 ## Live initial DNS discovery
 
 The [DNS deployment replay](../interface.md#live-deployment-replay)

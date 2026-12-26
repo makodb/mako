@@ -45,6 +45,8 @@ For [CRUD arguments](interface.md#matched-crud-arguments), run
 checkout. Supply the full source commit for the individual history
 links. The [declarations](coverage.md#crud-driver-signatures) also
 list fields unavailable on 8.0 and the exclusion specific to count.
+See the [verified pair results](validation/crud-arguments.md) for
+individual source links and the three separate disagreements.
 
 The [retry index](inventory/retry_prose.jsonl) links the eight read
 and ten write scenarios to C test registrations and the five
