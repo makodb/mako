@@ -58,7 +58,7 @@ def prepare(deployment, step):
 
 
 def after(deployment, step, connection):
-    if {"log.preview", "log.diagnostic"}.intersection(step.rules):
+    if {"log.preview", "log.diagnostic", "option.rotation_files"}.intersection(step.rules):
         # A round trip on the same socket places the file read after the
         # operation's completion logging. This barrier earns no credit.
         wire.exchange(connection, 1001, rotation.readiness(), {})

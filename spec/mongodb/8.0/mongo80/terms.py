@@ -888,7 +888,7 @@ class LogEntries:
 @dataclass(frozen=True)
 class RotationEntries:
     total: Ref
-    commands: tuple[dict, dict]
+    commands: tuple[dict, ...]
 
 
 @dataclass(frozen=True)

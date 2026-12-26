@@ -222,6 +222,7 @@ from mongo80 import declared_catalog, declared_changes, declared_encryption, dec
 from mongo80 import collated_indexes, collation_catalog, collation_runs, linguistic_cases
 from mongo80 import bson_option_values, dynamic_option_pairs
 from mongo80 import account_option_pairs, rotation_option_pairs, sampling_option_pairs
+from mongo80 import rotation_bson
 from mongo80 import admin_option_pairs, operation_option_pairs, registration_option_pairs
 from mongo80 import move_option_pairs, range_option_pairs, route_option_pairs, shape_option_pairs
 from mongo80 import recipient_option_pairs, write_boundaries, write_option_pairs
@@ -2025,7 +2026,7 @@ def validate(plans, rules, layer="wire"):
             from mongo80.terms import same_pattern
             allowed = ((*rotation.histories(), *rotation.diagnostics(), operational_options.rotate(),
                         rotation_option_pairs.logging()) if layer == "wire" else
-                       tuple(stable_client.ordinary([rotation.client()])))
+                       tuple(stable_client.ordinary([rotation.client(), *rotation_bson.programs()])))
             if not any(p.name == plan.name and same_pattern(plan, p) for p in allowed):
                 raise ValueError("unexpected private log rotation")
         if any("script.disabled" in s.rules or "client.no_script" in s.rules for s in plan.steps) and (
@@ -2671,7 +2672,7 @@ def isolated():
                         and [alias.name for alias in node.names] == ["dumps"]):
                     continue
                 if node.module == "base64" and [alias.name for alias in node.names] in (
-                        ["b64decode"], ["b64decode", "b64encode"]):
+                        ["b64decode"], ["b64encode"], ["b64decode", "b64encode"]):
                     continue
                 if (path.name == "query_telemetry.py" and node.module == "hmac"
                         and [alias.name for alias in node.names] == ["digest"]):
@@ -3523,6 +3524,8 @@ def _suites():
     clients.extend(admin_clients)
     rotation_clients = list(stable_client.ordinary([rotation.client()]))
     clients.extend(rotation_clients)
+    bson_rotations = list(stable_client.ordinary(rotation_bson.programs()))
+    clients.extend(bson_rotations)
     api_clients = list(stable_client.histories())
     clients.extend(api_clients)
     api_published = published_api_cases()
@@ -4171,6 +4174,7 @@ def _suites():
             "node-admin": [*admin_actions, *admin_clients],
             "log-rotation": [*rotations, *rotation_clients],
             "log-diagnostics": list(rotation_diagnostics),
+            "log-comments": bson_rotations,
             "certificates": [*reloads, *cert_clients],
             "shutdown": [*shutdowns, clean_restart, shutdown_denied],
             "audit": [*audits, audit_denied, audit_unavailable],

@@ -497,6 +497,16 @@
       ],
       "reason": "An encryption schema without the namespace has a release-specific rejection. Test schema validation before strict API field exclusion."
     },
+    "option.rotation_generic": {
+      "kind": "interpretation",
+      "reason": "The command page limits the rotation message to a string. The generic comment declaration accepts any BSON value. Retain strict rejection and the accompanying file preservation check. Score generic command success separately on the same binary input. Under explicit logging, also require the actual file and global buffer to carry the comment in the C profiles.",
+      "related": [
+        "option.rotation_comment",
+        "option.rotation_files",
+        "client.rotation_bson",
+        "client.rotation_record"
+      ]
+    },
     "client.grid_other_size": {
       "kind": "driver",
       "related": [

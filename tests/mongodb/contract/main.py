@@ -246,6 +246,7 @@ def command_line():
                                           "node-admin",
                                           "log-rotation",
                                           "log-diagnostics",
+                                          "log-comments",
                                           "certificates",
                                           "shutdown",
                                           "audit",

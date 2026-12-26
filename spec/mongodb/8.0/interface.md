@@ -16778,6 +16778,34 @@ command's file output. This puts the observation after command completion.
 These cases test the command details emitted under explicit diagnostic
 settings. They give no credit to the default `log.comment` requirement.
 
+### BSON comments during file rotation
+
+The [command page](https://www.mongodb.com/docs/v8.0/reference/command/logRotate/)
+specifies a string. Under that reading the final binary comment in
+`rotation_type_log` must be rejected without disturbing either file.
+The [generic argument](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/idl/generic_argument.idl#L126-L130)
+accepts any BSON value. Test this second reading on the same decoded
+reply. A successful response under that interpretation gives no
+credit for either file condition. Preserve both the command mismatch
+and any failed file check on that last request.
+
+The [C cases](mongo80/rotation_bson.py) exercise the generic reading
+on a fresh server in rename mode. Run `--suite log-comments`. For
+each selector (`server` or integer one), supply a string, binary
+subtype zero, false, null or integer zero. Enable full diagnostic
+sampling with slowms minus one. Check that the C command event
+preserves the exact type and value. After all four simple calls on
+this client, check that exactly one rename preserved the old bytes.
+The new file and the global buffer must each contain one diagnostic
+rotation with that comment. The archived tail may contain none.
+
+Use [Relaxed Extended JSON](https://www.mongodb.com/docs/v8.0/reference/log-messages/)
+in the log. For these values the only wrapper is
+[`$binary`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/extended-json/extended-json.md#L91).
+Require exact padded base64 and subtype `0` or `00`. Missing, null,
+false and zero are four distinct states. Neither the event nor the
+file evidence establishes support for the same value in an audit log.
+
 ## Version and outgoing connections
 
 The [node administration model](mongo80/node_admin.py) assumes an

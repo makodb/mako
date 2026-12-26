@@ -14082,6 +14082,16 @@ rules with no passing evidence, 32 have no direct or related decision
 in the frozen ledger. All 32 focused reporting tests passed and two
 hash seeds reproduced the same index. No endpoint run.
 
+**Typed log comments on rotation**
+(`f25619f0b9ab294a`, 21,783 histories, 5,250 rules, 2,771 documents).
+Both manifests agreed and all 3,790 offline checks passed. All 40
+[C comment steps](interface.md#bson-comments-during-file-rotation) and
+48 raw diagnostic steps matched. The raw type tests passed 13/14.
+The binary comment matched the generic prediction and changed the log,
+contrary to the command-specific refusal and file condition. The
+default rotation cases still matched 11/15 with four missing comments.
+All four selections replayed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

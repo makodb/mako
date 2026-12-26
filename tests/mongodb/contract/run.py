@@ -33,6 +33,7 @@ from mongo80 import certificate_users, descriptions, exhaust, lifecycle, outage,
 from mongo80 import await_commit, isolation_client, participant_lookup, partition_source, shard_admission
 from mongo80 import ddl_backup
 from mongo80 import required_api
+from mongo80 import rotation_bson
 from mongo80 import fail_points, pool_events, pool_faults, routed_txn, server_discovery, server_faults, server_routers
 from mongo80 import driver_helpers, index_cleanup, retention, transfer_handoff, transfer_restart
 from mongo80 import api_exclusions, cursor_outage_client, forced_stepdown, initial_sync, oplog
@@ -1014,7 +1015,10 @@ def execute(target, plans, deployment, report, adapter):
                     # Reuse this private server only after an acknowledged disable.
                     safe_to_reuse = controls_disabled(plan, observations)
                 for index, (step, actual) in enumerate(zip(plan.steps, observations, strict=True), 1):
-                    if logging:
+                    if logging and plan.name.startswith(rotation_bson.PREFIX):
+                        if rotation_bson.ROTATE in step.rules:
+                            rotation_bson.verify(step, before, log_target.capture(deployment))
+                    elif logging:
                         rotation.verify(step, before, log_target.capture(deployment))
                     try:
                         check_public_result(plan, index, step, actual, env, report, passed)
@@ -1237,7 +1241,15 @@ def execute(target, plans, deployment, report, adapter):
                                 timeout = isinstance(error, wire.SyncSourceTimeout)
                                 chaining = isinstance(error, wire.ChainingMismatch)
                                 terminal = type(error) is wire.ReplyMismatch and terminal_review(plan, index)
-                                if (logging or pending or inflight or not terminal and not independent_tail(
+                                if logging and terminal and same_pattern(plan, contract.rotation_option_pairs.logging()):
+                                    after = log_target.after(deployment, step, connection)
+                                    try:
+                                        rotation.verify(step, before, after)
+                                    except Violation as file_error:
+                                        # The command has already failed. Preserve both reasons and
+                                        # the independent predicate on the decoded reply.
+                                        error = wire.ReplyMismatch(f"{error}. {file_error}", error.comparison)
+                                elif (logging or pending or inflight or not terminal and not independent_tail(
                                         plan, index, sync_timeout=timeout, chaining=chaining)):
                                     raise
                                 if step.review:

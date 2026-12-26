@@ -50,6 +50,17 @@ def _fields(pairs):
     return item
 
 
+def command_parameter(k, value, actual):
+    """Check the registered binary comment in Relaxed Extended JSON, including its subtype."""
+    from base64 import b64encode
+    from .terms import Binary
+    if k != "comment" or type(value) is not Binary:
+        return type(actual) is type(value) and actual == value
+    encoded = b64encode(value.data).decode("ascii")
+    return any(actual == {"$binary": {"base64": encoded, "subType": subtype}}
+               for subtype in (f"{value.subtype:x}", f"{value.subtype:02x}"))
+
+
 def diagnostic_commands(lines, expected):
     """Match the entire ordered find / logRotate sequence on a private process."""
     matched = 0
@@ -76,7 +87,7 @@ def diagnostic_commands(lines, expected):
             return False
         request = expected[matched]
         if (name != next(iter(request)) or ("comment" in command) != ("comment" in request)
-                or any(type(command.get(k)) is not type(v) or command.get(k) != v for k, v in request.items())):
+                or any(k not in command or not command_parameter(k, v, command[k]) for k, v in request.items())):
             return False
         matched += 1
     return matched == len(expected)

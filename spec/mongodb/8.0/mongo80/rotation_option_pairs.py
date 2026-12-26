@@ -4,7 +4,7 @@ from dataclasses import replace
 
 from . import certificates, replica, rotation, routing
 from .option_pairs import rejection
-from .terms import History
+from .terms import History, SourceReview, ok
 
 
 SUITE = "rotation-option-types"
@@ -17,7 +17,7 @@ def logging():
     base = rotation.diagnostic(rotation.REOPEN, "server", True)
     control = base.steps[3]
     bad = rejection(routing.WIRE, control.request, "comment", "option.rotation_comment")
-    rejected = replace(bad, rules=(*bad.rules, FILES))
+    rejected = replace(bad, rules=(*bad.rules, FILES), review=SourceReview("option.rotation_generic", ok()))
     return replace(base, name=PREFIX + "log", steps=(*base.steps, rejected))
 
 
