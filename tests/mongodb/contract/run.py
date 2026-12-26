@@ -2025,6 +2025,16 @@ def private_socks_group(profile, group):
             and group[1].suite == contract.socks_prose.SUITE)
 
 
+def private_encryption_group(profile, group):
+    """An exact deployment pair owns its replica, child processes and local peers."""
+    if len(group) != 2 or profile not in (*replica.VAULT_PROFILES, replica.QUERYABLE):
+        return False
+    setup, plan = group
+    expected = queryable.Program if profile == replica.QUERYABLE else key_vault.Program
+    return (setup.name == replica.SETUPS[profile] and setup.profile == profile
+            and type(plan) is expected and plan.profile == profile)
+
+
 def process_wide_observation(group):
     """A patched resolver and process-wide log handlers must not see another fixture's sockets."""
     suites = (contract.srv_rescans.SUITE, contract.srv_validators.SUITE, contract.pool_logging.SUITE,
@@ -2077,6 +2087,7 @@ def evaluate_groups(target, binary, groups, adapter):
               or (target == "mongodb" and (profile in contract.ocsp_prose.PROFILES
                                            or private_session_group(profile, group)
                                            or private_socks_group(profile, group)
+                                           or private_encryption_group(profile, group)
                                            or private_observer_group(profile, group)))):
             private.append(i)
         elif profile == replica.VOTERS:

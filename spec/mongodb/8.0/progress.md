@@ -15082,6 +15082,17 @@ on-demand credentials. The vault report retained five differences
 and replayed. The two manifests agreed and 4,136 offline checks
 passed. There was no remote key operation and no Mako run.
 
+**Overlap isolated encryption fixtures**
+(`b200c6402cc206c8`, 23,727 histories, 5,899 rules, 2,811 documents).
+Keep each setup and program together. The 153 vault fixtures took
+55.162 seconds with six workers and 325.855 seconds serially on
+this contract. Both reports had the same five differences, order
+and independent verdicts. The observed retry delay and the number
+of connection attempts to an unavailable service varied within
+their bounds. All 8,266 primary queryable steps passed in 164.051
+seconds. Four independent predictions differed as before. Both
+reports replayed and 4,138 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
