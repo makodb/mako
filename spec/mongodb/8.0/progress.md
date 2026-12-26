@@ -13891,6 +13891,17 @@ distinct suites again passed 1,366 primary steps. All 184 separate
 predictions differed as before and all four reports replayed.
 No Mako run.
 
+**Signed date columns and timezone argument validation**
+(`615c4f22353c35d7`, 21,324 histories, 5,184 rules, 2,758 documents).
+Both manifests agreed and 3,726 tests passed. Six selections checked
+all 2,840 steps. The primary reading passed 2,693. Of the 147 failures,
+145 matched separate predictions, including all seven original
+[pre-epoch displacements](interface.md#subsecond-displacement).
+Both earlier predictions missed the two combined Z cases. Separate
+[zone validation](interface.md#calendar-input-fields) predicted 40485
+on all 22 fresh invocations including the repeated projections and
+null or missing input. All six reports replayed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

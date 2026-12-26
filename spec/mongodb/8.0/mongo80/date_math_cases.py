@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from . import objectid_seconds
+from . import date_columns, objectid_seconds
 from .aggregate_cases import run
 from .array_cases import project
 from .calendar import Civil
@@ -60,12 +60,26 @@ def since_epoch(rows):
     return [{**row, "end": Millis(0)} for row in rows]
 
 
+def direct_before_epoch(op):
+    name = op[1:] + "_pre_epoch"
+    data = before_epoch()
+    direct = run(name, data, [moves(op), moves(op, timezone="+04:45")])
+    zero = run(name + "_zero", data, [project(result=move(op, "second", 0))])
+    yield date_columns.compared(direct, data)
+    yield date_columns.compared(zero, data)
+
+
+def independent(plan, index):
+    from .terms import same_pattern
+    return any(2 <= index < len(p.steps) and p.name == plan.name and same_pattern(p, plan)
+               for op in ("$dateAdd", "$dateSubtract") for p in direct_before_epoch(op))
+
+
 def histories():
     for op, spring in (("$dateAdd", 13), ("$dateSubtract", 14)):
         name = op[1:]
         yield run(name + "_units", limits(), [moves(op), moves(op, timezone="-0530")])
-        yield run(name + "_pre_epoch", before_epoch(), [moves(op), moves(op, timezone="+04:45")])
-        yield run(name + "_pre_epoch_zero", before_epoch(), [project(result=move(op, "second", 0))])
+        yield from direct_before_epoch(op)
         yield run(name + "_pre_epoch_millis", before_epoch(), [
             project(same=move(op, "millisecond", 0), second=move(op, "millisecond", 1000),
                     back=move(op, "millisecond", -1000), parts={"$millisecond": "$v"})])
@@ -117,4 +131,4 @@ def clients():
     c.insert(before_epoch(), many=True)
     c.aggregate(project(next=move("$dateAdd", "second"), prior=move("$dateSubtract", "minute")), batchSize=3)
     h = c.finish()
-    yield replace(h, steps=(h.steps[0], replace(h.steps[1], rules=(*h.steps[1].rules, "client.pre_epoch"))))
+    yield replace(h, steps=(h.steps[0], date_columns.cursor(h.steps[1], before_epoch())))

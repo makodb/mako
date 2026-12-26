@@ -8637,6 +8637,29 @@ offsets as controls. Only zero offsets have a second prediction.
 On both the raw and monitored C requests, keep the fallback value,
 instant and adjusted local time distinct. Read back all inputs.
 
+Run `--suite zone-precedence` to isolate an ambiguity in the
+[timezone field](https://www.mongodb.com/docs/v8.0/reference/operator/aggregation/dateFromString/#definition).
+The operator lists `Z` among its options. The general grammar for
+timezone arguments describes Olson names and signed numeric offsets.
+The [release checks for unknown names](https://github.com/mongodb/mongo/blob/11d6674e73e4b36060314e68d7a12656d6a12aab/src/mongo/db/query/datetime/date_time_support_test.cpp#L95-L121)
+use 40485. Test two predictions with the one-letter option supplied
+as a constant and as a field of the input document.
+
+| Text | If the option denotes UTC | If the option is invalid and checked first |
+|---|---|---|
+| A plain timestamp | The corresponding UTC instant | 40485 |
+| A timestamp ending in `Z` | The row identifier via `onError` | 40485 |
+| An incomplete calendar date | The row identifier via `onError` | 40485 |
+| Missing or null | The row identifier via `onNull` | 40485 |
+
+Repeat the earlier three-column projection separately. On a
+rejection the second reading requires the monitored C cursor to
+produce no rows and its error code to match the error reply.
+The repeated projection tests an additional hypothesis on a new
+invocation. The two earlier readings retain their original verdicts.
+After a decoded discrepancy only the unchanged read of the original
+inputs can proceed. This rule does not apply to transport errors.
+
 The [ordinal unit test](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/db/query/datetime/date_time_support_test.cpp#L1042-L1051)
 and [aggregation test](https://github.com/mongodb/mongo/blob/r8.0.38/jstests/aggregation/expressions/date_from_string.js#L553-L560)
 use January 1 plus `j` days for input `%j`. The manual lists the day
@@ -8701,6 +8724,19 @@ diagnosis. The manual documents the components independently.
 For millisecond shifts compare against elapsed arithmetic directly.
 On both paths check all 42 rows in order, then read the original
 collection independently of any result comparisons.
+
+Apply the same component calculation to the original `date-math`
+histories. Compare every field of each direct multi-unit projection
+in UTC and at +04:45, the zero-amount second displacement for both
+operators and the five-row C cursor over two batches. A millisecond
+shift keeps its exact result in both readings. For example, given
+−1 millisecond, moving zero seconds preserves −1 by the calendar
+rule. The aligned second is −1,000 and the signed remainder is −1.
+Adding them predicts −1,001. Both interpretations require the same
+command events, including the continuation of the C cursor.
+The two projections on a raw collection use only the seeded
+documents. Check the later projection and the final read even
+after a decoded mismatch in the first projection.
 
 For fixed offsets and UTC, number aligned units in local time.
 Subtract the start index from the end index to count boundaries,

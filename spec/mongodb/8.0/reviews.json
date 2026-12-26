@@ -465,6 +465,38 @@
       ],
       "reason": "The server-selection document requires code 160 below 90. The release parser tests accept zero and require rejection of minus one without an exact code. Check both positions independently of the connection-string sentinel."
     },
+    "date.signed_columns": {
+      "kind": "interpretation",
+      "related": [
+        "date.pre_epoch",
+        "date.signed_shift"
+      ],
+      "reason": "Apply the independent signed component calculation to each original output. Compare the whole row set, including millisecond controls where present. Keep the calendar result as the primary obligation."
+    },
+    "date.unknown_zone_first": {
+      "kind": "interpretation",
+      "related": [
+        "date.zone_precedence",
+        "calendar.z_alternative"
+      ],
+      "reason": "The generic zone grammar omits the one-letter alias. Test whether validating the timezone argument precedes every parsing and null fallback. This includes a fresh copy of the three-column projection."
+    },
+    "client.signed_columns": {
+      "kind": "driver",
+      "related": [
+        "client.pre_epoch",
+        "client.signed_shift"
+      ],
+      "reason": "Apply the independent signed component calculation to each original output. Compare the whole row set, including millisecond controls where present. Keep the calendar result as the primary obligation."
+    },
+    "client.unknown_zone_first": {
+      "kind": "driver",
+      "related": [
+        "client.zone_precedence",
+        "client.z_alternative"
+      ],
+      "reason": "The generic zone grammar omits the one-letter alias. Test whether validating the timezone argument precedes every parsing and null fallback. This includes a fresh copy of the three-column projection."
+    },
     "cover.any_order": {
       "kind": "interpretation",
       "related": [

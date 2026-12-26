@@ -136,6 +136,7 @@ TOPICS = (
     ("Sunday week and weekday inputs", "date.parse_sunday date.input_week_label"),
     ("Date format directives", "date.directives client.directives"),
     ("Repeated time zone", "date.double_zone date.input_zone_controls client.input_zone_controls"),
+    ("Zone argument before conversion fallbacks", "date.zone_precedence client.zone_precedence"),
     ("State after a second pipeline assignment", "write.assignment_preserved client.assignment_preserved"),
     ("Calendar year width", "date.layout_error date.input_year_controls client.input_year_controls"),
     ("Pool recovery entry counts", "client.fault_pool_monitor"),

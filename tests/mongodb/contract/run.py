@@ -368,6 +368,9 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
     if base.startswith("zone_argument_"):
         from mongo80 import zone_arguments
         return zone_arguments.independent(plan, index)
+    if base.startswith("zone_precedence_"):
+        from mongo80 import zone_precedence
+        return zone_precedence.independent(plan, index)
     if base.startswith("calendar_input_"):
         from mongo80 import calendar_input
         return calendar_input.independent(plan, index)
@@ -384,6 +387,9 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
     if getattr(getattr(step, "review", None), "rule", None) in ("calendar.signed_seconds", "client.oid_signed_seconds"):
         from mongo80 import objectid_seconds
         return objectid_seconds.independent(plan, index)
+    if getattr(getattr(step, "review", None), "rule", None) == "date.signed_columns":
+        from mongo80 import date_math_cases
+        return date_math_cases.independent(plan, index)
     if base.startswith("epoch_parts_"):
         from mongo80 import epoch_controls
         return epoch_controls.independent(plan, index)

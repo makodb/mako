@@ -139,7 +139,7 @@ from mongo80 import array_collation
 from mongo80 import find_constraints
 from mongo80 import date_readings
 from mongo80 import pipeline_constraints
-from mongo80 import date_directives, round_boundaries, zone_arguments
+from mongo80 import date_directives, round_boundaries, zone_arguments, zone_precedence
 from mongo80 import request_metadata
 from mongo80 import hello_fields
 from mongo80 import legacy_fields
@@ -383,6 +383,7 @@ AGGREGATE_FAMILIES = {
     "array-collation": array_collation,
     "calendar-input": calendar_input,
     "zone-arguments": zone_arguments,
+    "zone-precedence": zone_precedence,
     "round-boundaries": round_boundaries,
     "date-directives": date_directives,
     "objectid-seconds": objectid_seconds,
