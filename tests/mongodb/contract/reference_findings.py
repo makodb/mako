@@ -347,6 +347,14 @@ TOPICS = (
      "client.cmap_create_min_size_error client.cmap_create_min_size "
      "client.cmap_create_with_options client.cmap_create client.cmap_ready_ready "
      "client.cmap_ready client.cmap_wait_queue_fairness client.cmap_wait_queue_timeout"),
+    ("Initial SRV host validation",
+     "client.srv_validator_default client.srv_validator_other_default "
+     "client.srv_validator_suffix client.srv_validator_suffix_wrong client.srv_validator_accept "
+     "client.srv_validator_normalized client.srv_validator_external client.srv_validator_short "
+     "client.srv_validator_reject client.srv_validator_wrap client.srv_validator_not_bool "
+     "client.srv_validator_integer client.srv_validator_null client.srv_validator_both "
+     "client.srv_validator_plain client.srv_validator_not_callable client.srv_validator_signature "
+     "client.srv_validator_mixed"),
     ("Trace exception types", "client.trace_network client.trace_server"),
     ("Trace error placement and redaction", "client.span_retry_clean client.span_retry_first "
      "client.span_server_code client.span_server_app client.span_server_record client.span_network_command "

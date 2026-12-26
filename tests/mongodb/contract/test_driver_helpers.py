@@ -88,6 +88,8 @@ class DriverHelpers(unittest.TestCase):
                 for p in calls:
                     if p.suite == contract.secondary_seeds.SUITE:
                         self.assertTrue(contract.secondary_seeds.registered(p))
+                    elif p.suite == contract.srv_validators.SUITE:
+                        self.assertEqual(calls, contract.srv_validators.histories())
                     elif p.suite == contract.cmap_scripts.SUITE:
                         self.assertEqual(len(calls), 26)
                         self.assertEqual({v.suite for v in calls}, {contract.cmap_scripts.SUITE})

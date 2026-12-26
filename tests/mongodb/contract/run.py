@@ -903,6 +903,8 @@ def execute(target, plans, deployment, report, adapter):
                     report["poolMessages"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.cmap_scripts.SUITE:
                     report["cmapPrograms"].append({"history": plan.name, "sample": actual})
+                if plan.suite == contract.srv_validators.SUITE:
+                    report["srvValidators"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.retry_budget.SUITE:
                     report["retryBudgets"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.budget_sessions.SUITE:
@@ -1508,6 +1510,20 @@ def deployment_groups(plans):
                 group = rest
             if unit:
                 yield profile, unit
+            if any(getattr(p, "suite", None) == contract.srv_validators.SUITE for p in group):
+                # The resolver is restored after each client. These programs
+                # only issue ping and need no server setup or fail point.
+                registered = {p.name: p for p in contract.srv_validators.histories()}
+                initial, rest = [], []
+                for p in group:
+                    if getattr(p, "suite", None) != contract.srv_validators.SUITE:
+                        rest.append(p)
+                    elif same_pattern(p, registered.pop(p.name, None)):
+                        initial.append(p)
+                    else:
+                        raise ValueError("invalid or repeated initial SRV program")
+                yield profile, initial
+                group = rest
             yield from enumeration_groups(profile, group)
             continue
         if profile == replica.X509:
@@ -1844,6 +1860,7 @@ def empty_counts():
             "searchCalls": [],
             "poolMessages": [],
             "cmapPrograms": [],
+            "srvValidators": [],
             "retryBudgets": [], "stalenessSamples": []}
 
 
@@ -1974,6 +1991,7 @@ def evaluate_groups(target, binary, groups, adapter):
                       "searchCalls",
                       "poolMessages",
                       "cmapPrograms",
+                      "srvValidators",
                       "retryBudgets", "selectionSamples", "stalenessSamples"):
             summary[field] += result[field]
         witnesses.update(result["passingWitnesses"])

@@ -14860,6 +14860,17 @@ Only the 26 unit schedules shared a process. The 33 scenarios took
 25.367 seconds. The report replayed, two manifests agreed and 4,017
 offline checks passed. No Mako run.
 
+**Distinguish the client host callback from the default domain and suffix checks**
+(`c97009408e85bf1f`, 23,527 histories, 5,756 rules, 2,810 documents).
+All 18 PyMongo cases passed. An isolated resolver supplied reserved
+names, mapped only the declared targets to a private server and
+recorded connection attempts, heartbeats and pings. The callback
+received normalized names. A raised exception kept its original
+cause. Conflicting settings, non-boolean results and mixed rejected
+answers never reached an endpoint. The shared server run took
+1.855 seconds. The report replayed, two manifests agreed and 4,022
+offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

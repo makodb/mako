@@ -40,6 +40,7 @@ import socket_budget_target
 import search_helper_target
 import pool_logging_target
 import cmap_target
+import srv_validator_target
 import retry_budget_target
 import timeout_stream_target
 import timeout_gridfs_target
@@ -445,6 +446,7 @@ def server_summary(plans, report, registry, sites=None, credits=None):
                 report.get("poolMessages", []), tasks, observed, report.get("publishedChecks", [])),
             "cmapPrograms": cmap_target.summarize(
                 report.get("cmapPrograms", []), tasks, observed, report.get("publishedChecks", [])),
+            "srvValidators": srv_validator_target.summarize(report.get("srvValidators", []), tasks, observed),
             "retryBudgets": retry_budget_target.summarize(report.get("retryBudgets", []), tasks, observed),
             "sessionBudgets": session_budget_target.summarize(report.get("sessionBudgets", []), tasks, observed),
             "inheritedBudgets": budget_target.summarize(

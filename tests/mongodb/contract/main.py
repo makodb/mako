@@ -135,6 +135,7 @@ def command_line():
                                           "search-helpers",
                                           "pool-logging",
                                           "cmap-programs",
+                                          "srv-validators",
                                           "retry-deadlines",
                                           "generic-commands",
                                           "dbrefs",

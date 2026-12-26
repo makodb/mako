@@ -274,6 +274,7 @@ from mongo80 import socket_deadlines
 from mongo80 import search_helpers
 from mongo80 import pool_logging
 from mongo80 import cmap_scripts
+from mongo80 import srv_validators
 from mongo80 import budget_options, budget_sessions, catalog_deadlines, read_deadlines, retry_budget
 from mongo80 import catalog_enumeration, enumerate_collections, ocsp_prose, scram_prose, secondary_seeds
 from mongo80 import description_times, server_choice
@@ -4292,6 +4293,7 @@ def _suites():
             search_helpers.SUITE: [p for p in helpers if p.suite == search_helpers.SUITE],
             pool_logging.SUITE: [p for p in helpers if p.suite == pool_logging.SUITE],
             cmap_scripts.SUITE: [p for p in helpers if p.suite == cmap_scripts.SUITE],
+            srv_validators.SUITE: [p for p in helpers if p.suite == srv_validators.SUITE],
             retry_budget.SUITE: [p for p in helpers if p.suite == retry_budget.SUITE],
             generic_commands.SUITE: [p for p in helpers if p.suite == generic_commands.SUITE],
             dbrefs.SUITE: [p for p in helpers if p.suite == dbrefs.SUITE],
