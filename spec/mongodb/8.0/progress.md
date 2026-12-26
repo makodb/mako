@@ -14101,6 +14101,16 @@ and retry count. The separate effects of execution matched in all six
 cases. Legal limits zero and one give the same outcome for this unique
 selector. Both selections replayed. No Mako run.
 
+**Strict API moves with an independent C observer**
+(`5b68bf67b332d201`, 21,793 histories, 5,263 rules, 2,771 documents).
+Both manifests agreed and all 3,798 offline checks passed. The
+[exclusion cases](interface.md#strict-api-and-database-ownership)
+matched 336 of 342 steps. The strict raw move and both strict C
+moves succeeded and the three catalog reads showed east. All six
+independent execution checks matched. The separate shard map check
+still differed. Strict enableSharding was refused with 323 on the
+same clients. The report replayed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

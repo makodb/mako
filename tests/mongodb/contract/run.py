@@ -568,6 +568,9 @@ def independent_tail(plan, index, *, sync_timeout=False, chaining=False):
     if type(plan) is ClientHistory:
         # The adapter has already completed and decoded the full batch.
         # None of these requests consumes an earlier callback or result.
+        if plan.name.startswith("driver-api_primary_"):
+            from mongo80 import api_primary
+            return api_primary.independent(plan, index)
         if plan.name.startswith(("driver-indexOfCP_", "driver-indexOfBytes_")) or plan.name == "driver-cp_slice_equivalence":
             return (index == 2 and step.command == "aggregate" and plan.steps[-1].command == "find"
                     and any(same_pattern(p, plan) for p in stable_client.ordinary(text_cases.clients())

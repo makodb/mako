@@ -198,6 +198,41 @@ row. Check its routing and the absence of a second copy. This is a
 case with two independent flushes. It excludes unacknowledged
 mutations, host power failure and multi-member rollback.
 
+### Strict API and database ownership
+
+Use `--suite api-exclusions` on two shards. The
+[version options](https://www.mongodb.com/docs/v8.0/reference/stable-api/)
+make strict mode opt-in. Neither
+[enableSharding](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/s/commands/cluster_commands.idl#L66-L77)
+nor [movePrimary](https://github.com/mongodb/mongo/blob/r8.0.38/src/mongo/s/request_types/move_primary.idl#L49-L60)
+declares a version. Require the router to list both commands and
+advertise empty arrays for supported and deprecated versions.
+
+The [two C clients](mongo80/api_primary.py) share a router URI.
+Give the application client version one before any command. Use
+four new deployments, with strict omitted, false, true or true with
+deprecation errors enabled. The second client has no version. Its
+events must omit all three fields. The application command body
+contains none of them. Require the driver's started event to include
+exactly the requested version options.
+
+The observer assigns the empty database to the config shard. The
+application repeats that request and then asks for a move to east.
+With strict enabled require server error 323 on both calls, including
+the code in the C error and the name in the command reply. Otherwise
+both commands must succeed. From the observer read the assignment
+before and after the move, then request the same move without a version
+and confirm east. No other operation can write to this database.
+
+For a strict move the [wire case](mongo80/api_exclusions.py) and the
+two strict C cases also test the consequences of execution. The
+[ordinary move](https://www.mongodb.com/docs/v8.0/reference/command/movePrimary/)
+must succeed and its new owner must be visible before the control.
+Check both independently of strict refusal and the unchanged owner.
+Only the two disputed positions may fail and still permit the rest
+of the frozen schedule. The next requests require no returned data.
+No successful transfer changes the advertised API membership.
+
 ### Empty database moves and draining
 
 The [ownership changes](mongo80/owners.py) use one independent

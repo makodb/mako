@@ -497,6 +497,42 @@
       ],
       "reason": "An encryption schema without the namespace has a release-specific rejection. Test schema validation before strict API field exclusion."
     },
+    "api.primary_execution": {
+      "kind": "interpretation",
+      "reason": "The manual, version list and declaration support strict refusal. A separate application of the ordinary move postcondition tests what happened if the command executed. It grants no admission to version one.",
+      "related": [
+        "api.primary",
+        "api.strict",
+        "owners.move_primary"
+      ]
+    },
+    "api.primary_moved": {
+      "kind": "interpretation",
+      "reason": "A projected read is the ownership test independently of command status. Keep the old assignment after refusal and test the new assignment under execution. The unversioned control and its read remain unconditional.",
+      "related": [
+        "api.unchanged",
+        "api.primary_execution",
+        "owners.primary"
+      ]
+    },
+    "client.primary_execution": {
+      "kind": "driver",
+      "reason": "Use the C event to verify the version and both flag values or omissions. The call and reply can meet ordinary move requirements while the primary strict exclusion still fails.",
+      "related": [
+        "client.primary_move",
+        "client.primary_enable",
+        "api.primary_execution"
+      ]
+    },
+    "client.primary_moved": {
+      "kind": "driver",
+      "reason": "The second client carries no API declaration. Its unchanged query can distinguish refusal from a completed transfer without using any part of the move reply.",
+      "related": [
+        "client.primary_read",
+        "client.primary_execution",
+        "api.primary_moved"
+      ]
+    },
     "option.limit_execution": {
       "kind": "interpretation",
       "reason": "The command requires integer zero or one. The IDL delegates the value to a custom reader and the published parser test rejects numeric examples. Keep the inferred binary rejection. Separately test the consequences if the operation executes. Both legal values have the same effect on a unique match. This comparison cannot establish a coercion rule.",

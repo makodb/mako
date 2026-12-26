@@ -191,7 +191,7 @@ from mongo80.bulk import histories as bulk_histories
 from mongo80.bulk_client import histories as bulk_client_histories
 from mongo80.aggregate_cases import histories as aggregate_histories
 from mongo80.atomic_client import histories as atomic_client_histories
-from mongo80 import api_continuations, api_exclusions, read_admission, result_cases
+from mongo80 import api_continuations, api_exclusions, api_primary, read_admission, result_cases
 from mongo80 import api_catalog_fields, api_cursor_fields, api_encrypted_fields, api_read_fields, api_write_fields
 from mongo80 import api_count_controls, api_cursor_controls, api_stable_catalog, api_stable_reads, api_stable_writes
 from mongo80 import api_stable_indexes
@@ -934,7 +934,8 @@ def paired_schedules(layer):
                shard_samples.client(),
                *partition_batches.clients(), interval_moves.client(), partition_growth.client(),
                partition_atomic.client(), partition_reduce.client(), owner_indexes.client(), index_removal.client()]
-    return (*transfer_cases(), *cursor_outage_client.histories(), *stable_client.ordinary(regular))
+    return (*transfer_cases(), *cursor_outage_client.histories(), *api_primary.histories(),
+            *stable_client.ordinary(regular))
 
 
 def published_collection_bulks():
@@ -1426,7 +1427,12 @@ def validate(plans, rules, layer="wire"):
             raise ValueError("invalid GridFS abort schedule")
         if session_method and not session_methods.approved(plan):
             raise ValueError("invalid session method schedule")
-        watch = layer == "client" and not (catalog_txn or count_view or qe or session_method or aborted_upload) and (
+        primary_move = layer == "client" and (plan.name.startswith(api_primary.PREFIX)
+                                             or any(api_primary.OBSERVER in s.rules for s in plan.steps))
+        if primary_move and not api_primary.registered(plan):
+            raise ValueError("invalid two-shard API primary move")
+        watch = layer == "client" and not (catalog_txn or count_view or qe or session_method
+                                           or aborted_upload or primary_move) and (
                                        plan.name.startswith("driver-stream_published_")
                                        or any(watch_rules.intersection(s.rules)
                                               or {"iterateWatch", "watchFault", "observeResume",
@@ -2271,6 +2277,9 @@ def validate(plans, rules, layer="wire"):
                 elif catalog_txn:
                     if type(slot) is not int or slot != 1 or runner_transactions.OBSERVER not in step.rules:
                         raise ValueError(f"invalid catalog observer in {plan.name}")
+                elif primary_move:
+                    if type(slot) is not int or slot != 1:
+                        raise ValueError("invalid primary observer")
                 elif watch:
                     if type(slot) is not int or slot != 1 or watch_scope.ACTOR not in step.rules:
                         raise ValueError(f"invalid watch writer in {plan.name}")
@@ -3528,6 +3537,8 @@ def _suites():
     clients.extend(bson_rotations)
     api_clients = list(stable_client.histories())
     clients.extend(api_clients)
+    primary_clients = list(api_primary.histories())
+    clients.extend(primary_clients)
     api_published = published_api_cases()
     clients.extend(api_published)
     api_pings = list(api_peer.histories())
@@ -4343,7 +4354,7 @@ def _suites():
             concern_rejections.SUITE: concern_rejections_wire,
             admission.SUITE: admission_wire,
             operational_options.SUITE: operational_wire,
-            api_exclusions.SUITE: api_exclusion_wire,
+            api_exclusions.SUITE: [*api_exclusion_wire, *primary_clients],
             monitored_admin.SUITE: admin_events,
             monitored_replica.SUITE: [replica.bootstrap(), replica_controls, replica_events],
             monitored_router.SUITE: [routing.bootstrap(), *router_events],

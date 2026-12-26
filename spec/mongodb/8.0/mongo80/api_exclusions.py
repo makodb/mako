@@ -7,7 +7,7 @@ from . import (admission, capped, concern_options, interval_moves, map_reduce, o
 from .histories import read_all
 from .model import Model
 from .roles import Roles
-from .terms import Contains, Elements, History, IfPresent, ok, require
+from .terms import Contains, Elements, History, IfPresent, SourceReview, ok, require
 from .users import Users
 
 SUITE = "api-exclusions"
@@ -181,8 +181,10 @@ def primary():
     original = owners.primary_row(db, donor)
     final = owners.primary_row(db, owners.SHARD)
     strict = version(control)
-    strict = replace(strict, rules=(*strict.rules, "api.primary"))
-    unchanged = replace(original, rules=(*original.rules, "api.unchanged"))
+    strict = replace(strict, rules=(*strict.rules, "api.primary"),
+                     review=SourceReview("api.primary_execution", control.expect))
+    unchanged = replace(original, rules=(*original.rules, "api.unchanged"),
+                        review=SourceReview("api.primary_moved", final.expect))
     return History("strict_primary", (selection, original, strict, unchanged, control, final), replica.SHARDS)
 
 
