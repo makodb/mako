@@ -14593,6 +14593,15 @@ lifetime checks matched 628 of 628 steps in 22 histories. The three
 reports replayed, two manifests agreed and 3,924 offline checks passed.
 No Mako run.
 
+**Apply inclusive unified numeric bounds to C cursor results**
+(`c2aa90b9c83c1078`, 23,237 histories, 5,461 rules, 2,776 documents).
+The specification tests `$$lte` and `$$gte` after an exact read,
+including the int64 neighbors of the binary64 consecutive integer
+limit. The pinned C test utility does not register either operator.
+The 36 runner programs matched 218 of 218 MongoDB steps. The report
+replayed, two manifests agreed and 3,928 offline checks passed.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

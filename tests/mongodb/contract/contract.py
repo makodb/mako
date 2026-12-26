@@ -88,6 +88,7 @@ from mongo80 import retry_clocks
 from mongo80 import idle_connection
 from mongo80 import stream_fallback
 from mongo80 import retry_selection
+from mongo80 import runner_bounds
 from mongo80 import commit_programs, transaction_catalog, transaction_faults, transaction_writes
 from mongo80 import legacy_hello
 from mongo80 import bson_time, client_compression, driver_runtime, library, socket_calls, tls_streams
@@ -3680,7 +3681,7 @@ def _suites():
     elections = primary_change.histories()
     clients.extend(elections)
     runner_programs = [*runner_cases.histories(), *runner_reads(), *runner_sessions.histories(),
-                       *runner_sensitive.histories()]
+                       *runner_sensitive.histories(), *runner_bounds.histories()]
     clients.extend(runner_programs)
     concern_clients = list(stable_client.ordinary(concerns.clients()))
     concern_methods = list(stable_client.ordinary(concern_helpers.clients()))

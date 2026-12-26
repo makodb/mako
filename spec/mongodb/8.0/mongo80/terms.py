@@ -576,6 +576,18 @@ class Number:
 
 
 @dataclass(frozen=True)
+class NumericBound:
+    """Unified test comparison on int32, int64 and double, excluding Decimal128."""
+    operator: str
+    value: int | float
+
+    def __post_init__(self):
+        require(self.operator in ("$$lte", "$$gte"), "unified numeric comparison operator")
+        require(type(self.value) in (int, Long, float), "unified comparison requires a numeric BSON operand")
+        require(type(self.value) is not int or -(2**31) <= self.value < 2**31, "use Long for int64")
+
+
+@dataclass(frozen=True)
 class HexObjectId:
     """Structured log string for the BSON ObjectId on this command."""
     reference: Ref
@@ -1770,6 +1782,11 @@ def _match(pattern, value, env, path):
         _match(pattern.text, value.text, env, path + ".code")
         _match(pattern.scope, value.scope, env, path + ".scope")
         return
+    elif type(pattern) is NumericBound:
+        if type(value) in (int, Long, float) and (type(value) is not int or -(2**31) <= value < 2**31):
+            # Do not round a BSON int64 through binary64 near 2**53.
+            if (value <= pattern.value if pattern.operator == "$$lte" else value >= pattern.value):
+                return
     elif type(pattern) is Number:
         types = (int, Long) if pattern.integral else (int, Long, float)
         if type(value) in types and value == pattern.value:
