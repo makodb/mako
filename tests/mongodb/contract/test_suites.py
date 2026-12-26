@@ -141,6 +141,7 @@ class SuiteTests(unittest.TestCase):
                             "trace-client": helpers,
                             "trace-fields": helpers,
                             "trace-errors": helpers,
+                            "trace-cursors": helpers,
                             "generic-commands": helpers,
                             "dbrefs": helpers,
                             "uuid-binary": helpers,

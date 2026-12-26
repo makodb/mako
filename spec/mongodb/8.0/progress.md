@@ -14676,6 +14676,15 @@ The three tracing suites matched 78 of 93 steps in total. All three
 reports replayed, two manifests agreed and 3,952 offline checks
 passed. No Mako run.
 
+**Check cursor lifetime and identity on exported spans**
+(`7740b488348cfb8b`, 23,303 histories, 5,512 rules, 2,776 documents).
+With two continuations the Java observer saw the sent id on
+both getMore commands. A separate early close omitted the id on
+killCursors. Eight cursor predictions differed on scope, finish time,
+identifiers or type. This includes the failed getMore before cleanup.
+The four tracing suites matched 80 of 103 steps. All reports replayed,
+two manifests agreed and 3,956 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

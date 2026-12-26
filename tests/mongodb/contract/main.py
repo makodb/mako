@@ -124,7 +124,7 @@ def command_line():
                                           "timeout-tailable",
                                           "timeout-key-vault",
                                           "oidc-human",
-                                          "trace-client", "trace-fields", "trace-errors",
+                                          "trace-client", "trace-fields", "trace-errors", "trace-cursors",
                                           "generic-commands",
                                           "dbrefs",
                                           "uuid-binary",

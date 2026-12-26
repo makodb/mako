@@ -262,7 +262,7 @@ from mongo80 import timeout_streams
 from mongo80 import timeout_tailable
 from mongo80 import timeout_vault
 from mongo80 import oidc_human
-from mongo80 import trace_errors, trace_fields, trace_prose
+from mongo80 import trace_cursors, trace_errors, trace_fields, trace_prose
 from mongo80 import generic_commands
 from mongo80 import dbrefs
 from mongo80 import uuid_binary
@@ -4267,6 +4267,7 @@ def _suites():
             trace_prose.SUITE: [p for p in helpers if p.suite == trace_prose.SUITE],
             trace_fields.SUITE: [p for p in helpers if p.suite == trace_fields.SUITE],
             trace_errors.SUITE: [p for p in helpers if p.suite == trace_errors.SUITE],
+            trace_cursors.SUITE: [p for p in helpers if p.suite == trace_cursors.SUITE],
             generic_commands.SUITE: [p for p in helpers if p.suite == generic_commands.SUITE],
             dbrefs.SUITE: [p for p in helpers if p.suite == dbrefs.SUITE],
             uuid_binary.SUITE: [p for p in helpers if p.suite == uuid_binary.SUITE],

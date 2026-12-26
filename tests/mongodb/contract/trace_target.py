@@ -3,7 +3,7 @@
 import secrets
 import socket
 
-from mongo80 import trace_errors, trace_fields, trace_prose as model, trace_samples, trace_tree
+from mongo80 import trace_cursors, trace_errors, trace_fields, trace_prose as model, trace_samples, trace_tree
 from mongo80.terms import same_pattern
 import java_observer
 import pool_target
@@ -14,7 +14,7 @@ def observe(port, req, java):
     if (java is None or type(port) is not int or not 0 < port < 65536
             or not any(same_pattern(req, p.steps[0].request)
                        for p in (*model.histories(), *trace_fields.histories(), *trace_tree.histories(),
-                                 *trace_errors.histories()))):
+                                 *trace_errors.histories(), *trace_cursors.histories()))):
         raise ValueError("unregistered tracing program")
     from pymongo import MongoClient
     action = req["action"]
@@ -55,7 +55,9 @@ def observe(port, req, java):
                 control.enable(False)
         else:
             raw = java_observer.execute(java, port, req, req["environment"])
-        if action.startswith("error_"):
+        if action.startswith("cursor_"):
+            sample = trace_cursors.measure(action.removeprefix("cursor_"), raw)
+        elif action.startswith("error_"):
             sample = trace_errors.measure(action.removeprefix("error_"), raw)
             if action == "error_sensitive":
                 users = db.command({"usersInfo": req["account"]})["users"]

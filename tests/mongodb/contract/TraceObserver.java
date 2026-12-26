@@ -48,6 +48,9 @@ public final class TraceObserver implements SpanExporter, CommandListener {
     volatile boolean compareFind;
     volatile BsonDocument publicFind;
     final List<String> failedTypes = new CopyOnWriteArrayList<>();
+    final List<String> requested = new ArrayList<>();
+    final List<String> returned = new ArrayList<>();
+    final List<List<Long>> finished = new ArrayList<>();
     volatile String marker;
     volatile boolean containsMarker;
 
@@ -133,6 +136,11 @@ public final class TraceObserver implements SpanExporter, CommandListener {
         }
         if (e.getCommandName().equals("getMore")) {
             result.put("request", e.getCommand().getInt64("getMore").getValue() + "");
+            requested.add(result.getString("request"));
+        }
+        if (e.getCommandName().equals("killCursors")) {
+            result.put("closed", e.getCommand().getArray("cursors").stream()
+                .map(v -> Long.toString(v.asInt64().getValue())).toList());
         }
     }
     @Override public void commandFailed(CommandFailedEvent e) {
@@ -141,8 +149,11 @@ public final class TraceObserver implements SpanExporter, CommandListener {
 
     @Override public void commandSucceeded(CommandSucceededEvent e) {
         if (e.getCommandName().equals("updateUser")) result.put("hiddenReply", e.getResponse().isEmpty());
+        if (e.getCommandName().equals("find") && e.getResponse().containsKey("cursor"))
+            result.put("created", Long.toString(e.getResponse().getDocument("cursor").getInt64("id").getValue()));
         if (e.getCommandName().equals("getMore")) {
             result.put("reply", e.getResponse().getDocument("cursor").getInt64("id").getValue() + "");
+            returned.add(result.getString("reply"));
         }
     }
 
@@ -193,10 +204,38 @@ public final class TraceObserver implements SpanExporter, CommandListener {
         }
     }
 
+    long exported(String operation) {
+        return spans.stream().filter(s -> operation.equals(s.get("db.operation.name"))).count();
+    }
+
+    void iterate(MongoCollection<Document> collection, int batch, int test) {
+        var iterable = collection.find().batchSize(batch);
+        if (test == 23) {
+            result.put("count", iterable.into(new ArrayList<>()).size());
+            return;
+        }
+        try (var cursor = iterable.cursor()) {
+            int count = 0;
+            try {
+                while (cursor.hasNext()) {
+                    cursor.next();
+                    if (count % batch == 0) finished.add(List.of(exported("find"), exported("getMore")));
+                    count++;
+                    if (test == 25) break;
+                }
+            } finally {
+                result.put("count", count);
+                result.put("beforeClose", exported("getMore"));
+            }
+        }
+    }
+
     void operate(MongoClient client, Document request) {
         int test = request.getInteger("case");
         MongoCollection<Document> c = client.getDatabase(request.getString("database")).getCollection(request.getString("collection"));
-        if (test == 22) {
+        if (test >= 23 && test <= 25) {
+            iterate(c, request.getInteger("batchSize"), test);
+        } else if (test == 22) {
             read(c.find().cursor());
             client.getDatabase(request.getString("database")).runCommand(
                 new Document("updateUser", request.getString("account"))
@@ -271,6 +310,7 @@ public final class TraceObserver implements SpanExporter, CommandListener {
             throw new IllegalStateException("missing started event for payload comparison");
         int count = result.getInteger("scopeEnd", spans.size());
         result.append("failedTypes", failedTypes).append("containsMarker", containsMarker);
+        result.append("requested", requested).append("returned", returned).append("finished", finished);
         return result.append("spans", spans.subList(0, count)).append("commands", commands).append("messages", messages);
     }
 

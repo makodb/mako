@@ -238,6 +238,9 @@ TOPICS = (
     ("Tracing and query text settings", "client.trace_off client.trace_on client.trace_registered "
      "client.trace_explicit client.trace_omitted client.trace_payload"),
     ("Cursor operation spans", "client.trace_cursor client.trace_command_cursor client.trace_siblings"),
+    ("Traced cursor iteration", "client.span_cursor_gather client.span_cursor_driven client.span_cursor_finish "
+     "client.span_cursor_command_ids client.span_cursor_operation_ids client.span_cursor_types client.span_cursor_close "
+     "client.span_cursor_sent client.span_cursor_sent_type client.span_cursor_error"),
     ("Trace exception types", "client.trace_network client.trace_server"),
     ("Trace error placement and redaction", "client.span_retry_clean client.span_retry_first "
      "client.span_server_code client.span_server_app client.span_server_record client.span_network_command "
