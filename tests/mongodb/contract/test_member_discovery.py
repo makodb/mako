@@ -12,7 +12,7 @@ from mongo80.terms import Long, Millis, Timestamp, Unsupported, Violation, check
 class MemberDiscovery(unittest.TestCase):
     def test_requires_its_complete_independent_topology(self):
         self.assertIn(members.SUITE, reference_report.SERVER)
-        plan, = group = run.selected(members.SUITE, None)
+        plan, = group = run.selected(members.SUITE, members.NAME)
         self.assertEqual(plan, members.history())
         self.assertEqual(list(run.deployments(group)), [(plan.profile, group)])
         self.assertTrue(voter_target.discovery_selection(group))

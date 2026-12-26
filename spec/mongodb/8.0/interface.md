@@ -2397,6 +2397,37 @@ two fresh connections between two post-negotiation pairs. Only
 the original one has negotiated. Read back the initial contents
 from the primary and the explicitly selected secondary.
 
+### Discovery from one or two replica seeds
+
+After those role checks, keep the same four processes. Run eight
+[single-threaded C clients](mongo80/member_scan.py) with fresh
+state and retries off. For replica discovery, use just the primary,
+the passive secondary, the arbiter, or the last two together. For
+direct mode, open a separate client for each member. Do not feed
+the list returned by the server back into the expected inventory.
+Bind addresses from the private process allocation.
+
+Each client must initially report zero known servers. Select and
+inspect the address, server type and nonnegative round trip time.
+On a replica-set URI the write selection must be the primary.
+Select the visible secondary with the secondary read preference.
+Before and after this read selection the known members must be the
+primary, the passive secondary and the arbiter, once each in any order.
+The [discovery rules](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-discovery-and-monitoring/server-discovery-and-monitoring.md#L916-L923)
+exclude the hidden secondary from the primary's advertised list.
+
+Direct mode has exactly one address before and after use. Expect
+`RSOther` for the hidden member and `RSArbiter` for the optional
+direct arbiter case. For each data member submit the same find
+with no explicit preference. Require the
+[OP_MSG preference](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/server-selection/server-selection.md#L792-L809)
+`primaryPreferred` in the event and the majority-fenced document in
+a closed cursor. Do not read user data from the arbiter. Release each
+selection and every inventory, including the initially empty one.
+These are snapshots after on-demand selection. They cannot establish
+the absence of all constructor I/O, a scan frequency or long-term
+monitoring after election or reconfiguration.
+
 ### Maintenance on a secondary
 
 On a private three-member set, let `q = 0` be the number of outstanding

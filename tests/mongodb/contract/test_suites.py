@@ -78,6 +78,7 @@ class SuiteTests(unittest.TestCase):
         self.assertCountEqual(helpers, [p.name for p in suites[driver_helpers.SUITE]])
         self.assertEqual(len(full), len(suites["all"]))
         separate = {m.SUITE: {p.name: p for p in contract.voter_cases(m)} for m in contract.VOTER_CONTROLS}
+        separate[contract.member_discovery.SUITE].update({p.name: p for p in contract.member_scan.histories()})
         api = contract.required_api
         separate[api.SUITE] = {p.name: p for p in (*api.histories(), api.authenticated())}
         separate[contract.sync_chaining.SUITE].update(

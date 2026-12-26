@@ -59,10 +59,11 @@ def record_selection(group):
 
 
 def discovery_selection(group):
-    if not any(p.name == member_discovery.NAME or any(isinstance(s, member_discovery.Greeting)
+    from mongo80 import member_scan
+    if not any(p.name == member_discovery.NAME or member_scan.selected(p) or any(isinstance(s, member_discovery.Greeting)
                                                      for s in p.steps) for p in group):
         return False
-    if not same_pattern(list(group), [member_discovery.history()]):
+    if not member_scan.selection(group):
         raise ValueError("unexpected member discovery fixture")
     return True
 

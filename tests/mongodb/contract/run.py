@@ -77,6 +77,8 @@ def selected(suite, case):
         plans = [h for h in plans if h.name == case]
     if not plans:
         raise ValueError(f"no such history {case}")
+    if suite == member_discovery.SUITE and case and case != member_discovery.NAME:
+        return [member_discovery.history(), *plans]
     if suite in (member_discovery.SUITE, initial_sync.SUITE, reshard_recovery.SUITE, retry_timeouts.SUITE,
                  ddl_backup.SUITE,
                  await_commit.SUITE, partition_source.SUITE, routed_isolation.SUITE):

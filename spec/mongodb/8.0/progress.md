@@ -14048,6 +14048,14 @@ All 24 focused tests passed. Replaying the previous audit against
 itself gave exactly 920 repeated MongoDB steps and 61 repeated C
 programs. No endpoint run.
 
+**Direct and discovered replica members in the C driver**
+(`dfbab94232f2036e`, 21,773 histories, 5,246 rules, 2,771 documents).
+Both manifests agreed and all 3,780 offline checks passed. All
+152 [member steps](interface.md#discovery-from-one-or-two-replica-seeds)
+matched including the eight new C clients. The raw sync-source
+comparison on the primary still differed. The four callback controls
+passed all 64 steps. Both selections replayed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

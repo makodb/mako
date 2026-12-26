@@ -49,7 +49,8 @@ class OptionalReplies(unittest.TestCase):
         suites = contract._suites()
         all_plans = suites["all"] + [p for s in contract.PRIVATE_SUITES for p in suites[s]]
         expected = {p.name: p for p in all_plans if any(observations.selected(s) for s in p.steps)}
-        plans = suites["reply-conditions"] + suites["member-discovery"]
+        member, = [p for p in suites["member-discovery"] if p.name == contract.member_discovery.NAME]
+        plans = [*suites["reply-conditions"], member]
         self.assertEqual({p.name for p in plans}, set(expected))
         self.assertTrue(all(expected[p.name] is p for p in plans))
         self.assertEqual(sum(len(observations.selected(s)) for p in plans for s in p.steps), 144)

@@ -135,7 +135,8 @@ bool invoke_description(mongoc_client_t *client, description_state_t *state,
             state->have_array = true;
             success = state->array != NULL || !state->count;
             BSON_APPEND_INT32(output, "count", (int32_t) state->count);
-            if (bson_has_field(req, "sampleRouters")) {
+            const bool sample_members = bson_has_field(req, "sampleMembers");
+            if (sample_members || bson_has_field(req, "sampleRouters")) {
                 bson_t routers = BSON_INITIALIZER;
                 for (size_t i = 0; i < state->count; ++i) {
                     description_t *sd = state->array[i];
@@ -143,10 +144,13 @@ bool invoke_description(mongoc_client_t *client, description_state_t *state,
                     bson_t row = BSON_INITIALIZER;
                     BSON_APPEND_UTF8(&row, "host", host->host_and_port);
                     BSON_APPEND_UTF8(&row, "type", mongoc_server_description_type(sd));
+                    if (sample_members) {
+                        BSON_APPEND_INT64(&row, "roundTrip", mongoc_server_description_round_trip_time(sd));
+                    }
                     append_doc(&routers, (uint32_t)i, &row);
                     bson_destroy(&row);
                 }
-                BSON_APPEND_ARRAY(output, "routers", &routers);
+                BSON_APPEND_ARRAY(output, sample_members ? "members" : "routers", &routers);
                 bson_destroy(&routers);
             }
         }

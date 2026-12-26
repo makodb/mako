@@ -794,6 +794,9 @@ def command_timeout(plan):
 
 def connection_string(port, plan, trust):
     import contract
+    from mongo80 import member_scan
+    if member_scan.selected(plan):
+        return member_scan.uri(port, plan, trust)
     if any("ocspFixture" in s.request for s in plan.steps):
         import ocsp_target
         return ocsp_target.uri(port, plan, trust)

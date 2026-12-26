@@ -154,7 +154,7 @@ from mongo80 import encrypted_catalog
 from mongo80 import auth_monitor, auth_retries, balanced, balanced_logs, key_vault, lb_programs, primary_catchup
 from mongo80 import crypt_commands, oidc, queryable
 from mongo80 import record_replication
-from mongo80 import await_commit, initial_sync, member_discovery, replica_options
+from mongo80 import await_commit, initial_sync, member_discovery, member_scan, replica_options
 from mongo80 import forced_stepdown, partition_source, reshard_recovery, retry_timeouts, sync_chaining
 from mongo80 import secondary_reconfiguration
 from mongo80 import ddl_backup, required_api
@@ -1496,6 +1496,8 @@ def validate(plans, rules, layer="wire"):
             if layer != "wire" or expected is None or canonical(term(plan)) != canonical(term(expected)):
                 raise ValueError(f"invalid transaction preparation in {plan.name}")
         paired = plan.profile == replica.ROUTERS
+        if layer == "client" and member_scan.selected(plan) and not member_scan.approved(plan):
+            raise ValueError("invalid replica member scan")
         if handoff:
             from mongo80.terms import same_pattern
             allowed = (plan in handoff_cases() if layer == "client" else
@@ -1780,6 +1782,7 @@ def validate(plans, rules, layer="wire"):
         elif layer == "client" and (type(plan) is descriptions.View
                                     or any(s.request["api"] in descriptions.APIS.values() for s in plan.steps)):
             if (not plan.name.startswith(transaction_selection.PREFIX)
+                    and not member_scan.approved(plan)
                     and plan not in descriptions.clients() and plan not in stable_client.ordinary(cursor_client.affinity())
                     and plan not in discovery_log_cases()):
                 raise ValueError(f"invalid description lifetime in {plan.name}")
@@ -2087,7 +2090,7 @@ def validate(plans, rules, layer="wire"):
                        *(p for m in VOTER_CONTROLS for p in voter_cases(m))) if layer == "wire" else (
                 *stable_client.ordinary([voters.client()]), *stream_members.histories(),
                 *session_preference.histories(), *session_preference.routers(),
-                *pooled_clients(replica.VOTERS), *isolation_client.histories())
+                *pooled_clients(replica.VOTERS), *isolation_client.histories(), *member_scan.histories())
             from mongo80.terms import same_pattern
             if not any(p.name == plan.name and same_pattern(p, plan) for p in allowed):
                 if plan.name == member_discovery.NAME:
@@ -2212,7 +2215,8 @@ def validate(plans, rules, layer="wire"):
         if type(plan) is descriptions.View:
             bound[descriptions.ADDRESS.name] = descriptions.ADDRESS.kind
         if plan.profile == replica.VOTERS:
-            refs = member_discovery.HOSTS if plan.name == member_discovery.NAME else (
+            discovery = plan.name == member_discovery.NAME or type(plan) is member_scan.Scan
+            refs = member_discovery.HOSTS if discovery else (
                 *voters.HOSTS, *voters.MEMBERS.values(), *voters.MEMBER_IDS.values())
             if plan.name == await_commit.NAME:
                 refs = await_commit.HOSTS
@@ -4018,6 +4022,8 @@ def _suites():
     clients.extend(decimal_clients)
     lag_clients = isolation_client.histories()
     private_controls[sync_chaining.SUITE].extend(lag_clients)
+    scans = list(member_scan.histories())
+    private_controls[member_discovery.SUITE].extend(scans)
     private_controls[balanced.SUITE].append(balanced.client())
     balanced_observers = balanced_logs.histories()
     private_controls[balanced_logs.SUITE] = balanced_observers
@@ -4036,7 +4042,7 @@ def _suites():
     authenticated_api = required_api.authenticated()
     private_controls[required_api.SUITE].append(authenticated_api)
     validate([*clients, *lag_clients, balanced.client(), *balanced_observers, *key_clients, *machine, *qe_clients,
-              authenticated_api],
+              authenticated_api, *scans],
              rules, "client")
     examples = published_examples(clients, programs, sources.rows("assertions"))
     guards = {c.name: ("versioned_api/" + c.suite + ".json", c.index, c.parameters)
