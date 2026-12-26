@@ -123,6 +123,32 @@ with TemporaryDirectory(dir=".") as root, TemporaryFile() as archive:
 CHECK_BACKOFF
 ```
 
+## Backoff across different retry errors
+
+The [five pairs](mixed-backoff.json) at `076f0d98e9` exercise the
+[read](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/retryable-reads/tests/README.md#L271-L319)
+and [write](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/retryable-writes/tests/README.md)
+sequences that mix overload and ordinary errors. On each private
+MongoDB 8.0.38 replica the initial code 91 includes the overload
+label. A second client switches the failure after the first reply.
+Both later attempts receive the ordinary retryable error. All five
+runs passed the 36 public steps per pair.
+
+The [observer](mixed_backoff.py) sets the application's jitter value
+to one through the C test hook. At the three command starts, the
+cumulative number of draws was 0, 1 and 1 for each of the ten
+operations. The first gap ranged from 500,791 to 501,157 microseconds
+and the second from 500,928 to 501,450. Both intervals include other
+work, including server selection. Timing alone cannot distinguish the
+two paths. This evidence places a draw after the overload and none
+after the ordinary error. The [separate branch counts](#retry-selection-and-backoff)
+check sleep and skip directly.
+
+Use the [paired duration procedure](#fixed-jitter-on-consecutive-inserts)
+with revision `076f0d98e9`, script `mixed_backoff.py` and input
+`mixed-backoff.json`. For a new sample use `--measure` in place of
+`--verify` and its filename.
+
 ## Retry selection and backoff
 
 The [first run](retry-paths.json) and [repeat](retry-paths-check.json)

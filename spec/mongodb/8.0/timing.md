@@ -1,4 +1,4 @@
-# MongoDB validation time through December 25, 2026
+# MongoDB validation time through December 26, 2026
 
 The first specification commit (`4debabeb9d`) was at 17:41 UTC on
 December 20. The first phase through `44b526e77f` took 48h 40m of
@@ -336,6 +336,49 @@ for 10,116 of 15,614 seconds of combined work. The longest three
 again involved data movement and cleanup on two shards. The groups
 overlap in time. The main suite took 39 minutes 14 seconds on
 the clock. Continue to use focused selections between full audits.
+
+## Two twelve-hour windows around the change in test schedule
+
+Use 17:22 UTC on December 25 as the boundary. Both columns use the
+same cutoff for saved reports, 05:40 UTC on December 26. This includes
+the part of the 04:45 full run before 05:22, even though the main
+selection saved its report later. Count intersecting selections and
+clip each interval at both ends. As above, each row adds only the
+time outside the rows above it. Round each result to the nearest second.
+
+| Measured activity | Dec 25, 05:22 to 17:22 | Dec 25, 17:22 to Dec 26, 05:22 |
+|---|---:|---:|
+| Full MongoDB selections | 10h 53m 47s | 2h 11m 20s |
+| Other MongoDB selections | 34m 43s | 2h 21m 38s |
+| Private C driver | 7m 08s | 10m 04s |
+| Selection and adapter setup recorded separately | 0s | 20m 07s |
+| Offline tests | 16m 26s | 1h 11m 31s |
+| Contract compilation and test discovery | 53s | 1h 13m 42s |
+| **Covered by a recorded phase** | **11h 52m 57s** | **7h 28m 23s** |
+| No recorded phase | 7m 03s | 4h 31m 37s |
+
+The first window intersects 18 full selections and the second four.
+Median selection duration rose from 39m 06s to 40m 23s. Repeating
+the full selection less often reduced its share by 8h 42m 27s (80%).
+After including focused validations and preparation, 4h 24m 34s less
+time overlapped at least one recorded phase (37%). Source review and
+writing continued while checks ran. These figures cannot establish
+how long the author waited or the change in total development time.
+
+The first column uses 1,514 reports with some inferred timestamps.
+The second uses 435 reports, 26 with inferred timestamps. The newer
+reports measure adapter setup separately. Phases also overlap more
+often in the first window. A larger contribution from compilation
+in the second column does not imply slower individual builds.
+
+```sh
+for window in 2026-12-25T05:22:00Z,2026-12-25T17:22:00Z \
+              2026-12-25T17:22:00Z,2026-12-26T05:22:00Z
+do
+  scripts/mongodb_container.sh bash scripts/test_mongodb.sh timings \
+    --since "${window%,*}" --until "${window#*,}" --saved-by 2026-12-26T05:40:00Z
+done
+```
 
 ## Reading historical checks
 
