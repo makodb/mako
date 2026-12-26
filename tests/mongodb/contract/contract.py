@@ -288,6 +288,7 @@ from mongo80 import stream_catalog, stream_client, streams, watch_failures, watc
 from mongo80 import cross_rename, routed_restart, stream_restart, stream_sharding
 from mongo80 import stream_expired, stream_members, stream_routed
 from mongo80 import stream_initial, stream_positions, watch_catalog, watch_changes, watch_resume
+from mongo80 import stream_deferred
 from mongo80 import stream_expanded, stream_image_client, stream_images, stream_transaction
 from mongo80 import session_atomic, session_catalog, session_commands, session_methods, session_namespaces
 from mongo80 import session_bulk, session_checkout, session_gridfs, session_watch
@@ -1366,6 +1367,10 @@ def validate(plans, rules, layer="wire"):
                 set(stream_initial.RULES).intersection(s.rules) for s in plan.steps)
                 ) and not stream_initial.registered(plan):
             raise ValueError(f"invalid initial change stream batch in {plan.name}")
+        if layer == "client" and (plan.name.startswith(stream_deferred.PREFIX) or any(
+                stream_deferred.SETTING in s.request or set(stream_deferred.RULES).intersection(s.rules)
+                for s in plan.steps)) and not stream_deferred.registered(plan):
+            raise ValueError(f"invalid change stream opening options in {plan.name}")
         if layer == "client" and not routed_stream and (plan.name.startswith(stream_positions.PREFIX) or any(
                 set(stream_positions.RULES).intersection(s.rules) for s in plan.steps)
                 ) and not stream_positions.registered(plan):
@@ -3885,6 +3890,8 @@ def _suites():
     position_clients.extend(stream_initial.histories())
     position_clients.extend(stream_expired.histories())
     event_clients.extend(position_clients)
+    deferred_streams = stream_deferred.histories()
+    event_clients.extend(deferred_streams)
     routed_streams = list(stream_routed.histories())
     event_clients.extend(routed_streams)
     split_clients = list(stable_client.ordinary(stream_split.clients()))
@@ -4503,6 +4510,7 @@ def _suites():
             "causal-programs": causal_examples,
             "streams": events + event_clients,
             "stream-positions": [rs[0], *position_clients],
+            stream_deferred.SUITE: [rs[0], *deferred_streams],
             "stream-members": [voter_wire[0], *member_clients],
             "stream-routed": [routing.bootstrap(), *routed_streams],
             "stream-restart": restarts,

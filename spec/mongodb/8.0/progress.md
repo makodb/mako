@@ -14390,6 +14390,15 @@ matched an empty document. The catalog matched 398 of 398 steps and
 none of four independent probes. Both reports replayed, both manifests
 agreed and 3,881 offline checks passed. No Mako run.
 
+**Test deferred change stream validation in each public watch helper**
+(`fb4f0b96b8a0af26`, 22,905 histories, 5,386 rules, 2,775 documents).
+The [driver review](driver-review.md) covers 1,764 of 3,857 flagged
+lines. The three watch scopes pass unknown image modes to the server,
+resolve inherited and explicit read concern and preserve the complete
+opening error across next. Both reports replayed with all 205 opening
+and 144 position steps matched. The two manifests agreed and 3,884
+offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

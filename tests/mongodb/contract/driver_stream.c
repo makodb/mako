@@ -15,6 +15,13 @@ bool invoke_stream(mongoc_client_t *client, mongoc_change_stream_t **stream,
         bson_t pipeline, opts;
         subdoc(req, "pipeline", &pipeline);
         subdoc(req, "opts", &opts);
+        mongoc_read_concern_t *concern = NULL;
+        if (bson_has_field(req, "watchConcern")) {
+            const char *level = text(req, "watchConcern");
+            if (strcmp(level, "majority") && strcmp(level, "local") && strcmp(level, "linearizable")) exit(2);
+            concern = mongoc_read_concern_new();
+            if (!mongoc_read_concern_set_level(concern, level)) exit(2);
+        }
         if (!strcmp(api, "mongoc_collection_watch")) {
             mongoc_collection_t *coll = mongoc_client_get_collection(client, "contract", text(req, "collection"));
             if (bson_has_field(req, "watchPreference")) {
@@ -28,15 +35,27 @@ bool invoke_stream(mongoc_client_t *client, mongoc_change_stream_t **stream,
                 mongoc_collection_set_read_prefs(coll, prefs);
                 mongoc_read_prefs_destroy(prefs);
             }
+            if (concern) mongoc_collection_set_read_concern(coll, concern);
             *stream = mongoc_collection_watch(coll, &pipeline, &opts);
             mongoc_collection_destroy(coll);
         } else if (!strcmp(api, "mongoc_database_watch")) {
             mongoc_database_t *db = mongoc_client_get_database(client, text(req, "database"));
+            if (concern) mongoc_database_set_read_concern(db, concern);
             *stream = mongoc_database_watch(db, &pipeline, &opts);
             mongoc_database_destroy(db);
         } else {
+            mongoc_read_concern_t *old = NULL;
+            if (concern) {
+                old = mongoc_read_concern_copy(mongoc_client_get_read_concern(client));
+                mongoc_client_set_read_concern(client, concern);
+            }
             *stream = mongoc_client_watch(client, &pipeline, &opts);
+            if (concern) {
+                mongoc_client_set_read_concern(client, old);
+                mongoc_read_concern_destroy(old);
+            }
         }
+        if (concern) mongoc_read_concern_destroy(concern);
         ok = *stream != NULL;
         bson_destroy(&opts);
         bson_destroy(&pipeline);

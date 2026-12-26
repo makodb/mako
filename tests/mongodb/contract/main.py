@@ -146,6 +146,7 @@ def command_line():
                                           "encryption-prose",
                                           "vault-names",
                                           "stream-positions", "stream-members", "stream-routed",
+                                          "stream-deferred",
                                           "aggregate", "client", "diagnostics",
                                           "command-directory", "explain",
                                           "vector-storage",

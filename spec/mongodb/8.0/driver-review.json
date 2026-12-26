@@ -17,6 +17,10 @@
     {"lines":[189,190,192],"status":"partial","rules":["client.vector_const_view","client.vector_write_packed","client.helper_vectors"],"note":"Separate invalid low bits in the encoded input from writing bytes to a preallocated vector. Zeroing on write is different from an encoder rejection."},
     {"lines":[194],"status":"design","rules":[],"note":"A recommendation for the next major release requires a separate release review."}
   ],
+  "bson-binary-vector/tests/README.md": [
+    {"lines":[49,62],"status":"case","rules":["client.vector_from_array","client.vector_const_view","client.vector_to_array"],"note":"Compare encoding, typed decoding and float32 rounding using the selected C APIs."},
+    {"lines":[91,96,118],"status":"design","rules":[],"note":"Optional vector wrapper equality and test selection depend on the presence of a comparison API. Typed C views are separate."}
+  ],
   "bson-corpus/bson-corpus.md": [
     {"lines":[14,15],"status":"context","rules":[],"note":"Apply the stated normative vocabulary for this corpus."},
     {"lines":[123,128],"status":"case","rules":["client.corpus_canonical","client.corpus_degenerate"],"note":"Compare normalized Extended JSON while preserving the specified type tags. Record C release skips separately."},
@@ -61,6 +65,39 @@
     {"lines":[269,270],"status":"partial","rules":["client.causal","client.noncausal"],"note":"Check causal commands on a session-capable deployment and the opt-out. Opt-out alone cannot demonstrate the deployment capability guard."},
     {"lines":[278],"status":"design","rules":["client.session_unack"],"note":"The limitation on unacknowledged causal writes concerns documentation. Check the separate explicit-session refusal rule on the C path."}
   ],
+  "change-streams/change-streams.md": [
+    {"lines":[20,21],"status":"context","rules":[],"note":"Defines how to read the normative keywords."},
+    {"lines":[28,29],"status":"partial","rules":["client.watch_reopen","client.watch_terminal","client.stream_member_resume"],"note":"Compare labeled errors, CursorNotFound and session re-selection. A wire version change between dispatch and classification remains open."},
+    {"lines":[73],"status":"design","rules":[],"note":"An implementation may provide additional event fields on a static type."},
+    {"lines":[94,117,605],"status":"case","rules":["client.watch_projection","client.watch_token_error"],"note":"Pass through unfamiliar operation values and namespace fields. Preserve a projected result and expose server rejection for a removed token."},
+    {"lines":[425,445],"status":"case","rules":["client.stream_future_mode","client.stream_open_reply"],"note":"Forward unknown modes and modes from the other option at all three watch scopes. Check failure at the server, including the same reply after next."},
+    {"lines":[527,529],"status":"partial","rules":["client.watch_comment"],"note":"Cover supported comment types on current servers. A pre-4.4 server is outside the bound."},
+    {"lines":[561,565,581,582],"status":"case","rules":["client.stream_watch","client.database_watch","client.cluster_watch","client.stream_bad_stage"],"note":"Check all scopes with empty pipelines and the initial stage even in the presence of a second change stage."},
+    {"lines":[562,583,586],"status":"design","rules":[],"note":"Method documentation, default arguments and optional overloads depend on language conventions."},
+    {"lines":[569,572],"status":"case","rules":["client.stream_concern","client.stream_open_reply"],"note":"Observe inherited and overridden levels, including rejected local and linearizable levels and accepted majority. All three helpers defer rejection."},
+    {"lines":[571],"status":"design","rules":[],"note":"Documents the server's read concern constraint for driver users."},
+    {"lines":[602,696],"status":"case","rules":["client.watch_open_error"],"note":"Require the server's unsupported-stage and standalone errors after a dispatched aggregate."},
+    {"lines":[611],"status":"open","rules":[],"note":"The ordinary aggregation helper needs a direct counterpart proving it has no special handling of this stage."},
+    {"lines":[645,664,666],"status":"case","rules":["client.database_watch","client.cluster_watch"],"note":"Select admin for cluster-wide watch and use the returned namespace to address cursor commands."},
+    {"lines":[672,673,675],"status":"partial","rules":["client.stream_close","client.stream_member_close"],"note":"Check disposal and the target cursor. Interface ownership and idiomatic disposal choices are design questions."},
+    {"lines":[678,783,784,800,842,843,847],"status":"case","rules":["client.stream_token","client.stream_position","client.stream_page_end","client.stream_routed_wait"],"note":"Check synchronous access to event and post-batch tokens during iteration and with repeated empty batches."},
+    {"lines":[681,682],"status":"partial","rules":["client.watch_token_error","client.stream_routed_fatal"],"note":"Real 8.0 rejects the removed token. Receiving a successful reply without an event token requires a separate peer."},
+    {"lines":[685,686,728,729,758,760,761],"status":"case","rules":["client.watch_reopen","client.watch_series","client.watch_terminal","client.stream_member_resume"],"note":"Observe single resumptions, new failures in succession, terminal errors and session continuity."},
+    {"lines":[688,689],"status":"case","rules":["client.stream_member_open","client.stream_member_resume"],"note":"Track the preference selected at initial open and observe the eligible server on resume."},
+    {"lines":[707,708,711],"status":"partial","rules":["client.stream_initial_open","stream.exclusive"],"note":"Check a logical timestamp and conflicting raw options. Direct helper transmission of every conflicting pair remains open."},
+    {"lines":[713,747,748,749,752,753],"status":"open","rules":[],"note":"The no-token alternatives require controlling initial reply fields independently of the 8.0 member. Include both saving operationTime and replaying without any time."},
+    {"lines":[735,736,737,738,740,741,743,744],"status":"case","rules":["client.expired_start","client.expired_resume","client.stream_routed_resume"],"note":"Check the exclusive position field on re-open before and after a delivered change."},
+    {"lines":[772,773],"status":"partial","rules":["client.watch_series","client.stream_member_resume"],"note":"Observe cleanup and the selected member. Need a separate failing killCursors during recovery to prove suppression."},
+    {"lines":[804,809,812,824],"status":"design","rules":[],"note":"Callback API design and the exclusion of the asynchronous callback alternative for synchronous drivers."},
+    {"lines":[850,852],"status":"design","rules":[],"note":"This concerns published iteration and token-storage guidance."},
+    {"lines":[857],"status":"partial","rules":["client.timeout_stream_block","client.timeout_stream_await","client.timeout_stream_resume"],"note":"Check await bounds and delayed iteration. An independent close-time budget needs additional coverage."}
+  ],
+  "change-streams/tests/README.md": [
+    {"lines":[127,128],"status":"design","rules":[],"note":"Legacy test runner prefix matching is distinct from stricter fixed schedules for public API calls."},
+    {"lines":[156,158],"status":"case","rules":["client.stream_routed_wait"],"note":"Account for intervening empty getMore replies while waiting for a queued event."},
+    {"lines":[165],"status":"partial","rules":["client.stream_page","client.stream_position","client.stream_initial_token","client.stream_member_resume"],"note":"Cover several prose scenarios for batches, saved tokens and member selection. A complete mapping of the numbered list is still required."},
+    {"lines":[231,232,234,235],"status":"case","rules":["client.expired_start","client.expired_resume"],"note":"Distinguish startAfter from resumeAfter on either side of the first delivered event."}
+  ],
   "client-backpressure/client-backpressure.md": [
     {"lines":[21,22],"status":"context","rules":[],"note":"Interpret the document's normative vocabulary."},
     {"lines":[119],"status":"case","rules":["client.fault_adaptive_default","client.fault_adaptive_one","client.fault_adaptive_zero"],"note":"Exercise the default adaptive retry maximum and explicit limits of one and zero."},
@@ -103,6 +140,10 @@
     {"lines":[365,373,375],"status":"partial","rules":["client.log_pair","client.log_driver_id"],"note":"Check the common log fields against event identities. Track driver and server connection identifiers separately."},
     {"lines":[381,386,397,402,403,415,420,421],"status":"case","rules":["client.log_pair","client.log_failed","client.log_unicode","client.log_secret"],"note":"Exercise command, reply or failure records, timing, formatting, truncation and redaction."},
     {"lines":[388,405,423],"status":"design","rules":[],"note":"The suggested unstructured strings do not prescribe that form for a structured C log handler."}
+  ],
+  "command-logging-and-monitoring/tests/README.md": [
+    {"lines":[10,17],"status":"partial","rules":["client.log_default","client.log_five","client.log_failure","client.log_unicode"],"note":"Exercise default and short limits and failure reporting. A per-test audit of the prescribed maximum across all published logging fixtures remains open."},
+    {"lines":[55,58],"status":"case","rules":["client.log_unicode"],"note":"Bound the UTF-8 truncation behavior when a byte limit splits a code point."}
   ],
   "compression/OP_COMPRESSED.md": [
     {"lines":[16,17],"status":"context","rules":[],"note":"Use the document's normative vocabulary for compression."},
@@ -202,6 +243,10 @@
     {"lines":[2465,2468,2472],"status":"partial","rules":["client.preferred_output"],"note":"Check inherited preference and concerns for a writing aggregate. Secondary choice, a single selection attempt and routing across all applicable topologies need separate evidence."},
     {"lines":[2495,2516],"status":"partial","rules":["client.explain_time","client.explain"],"note":"Exercise explain time limits through command APIs. This does not establish dedicated helper support or documentation for every option."}
   ],
+  "crud/tests/README.md": [
+    {"lines":[694],"status":"partial","rules":["client.name_command","client.name_routed","client.name_bucket"],"note":"BSON strings expose embedded zero bytes to commands. The null-terminated C name arguments cannot supply every input in the prose list."},
+    {"lines":[781],"status":"case","rules":["client.bulk_eager_append"],"note":"Append a replacement starting with a dollar-prefixed key. Observe the local rejection before dispatch."}
+  ],
   "dbref/dbref.md": [
     {"lines":[16,17],"status":"context","rules":[],"note":"Interpret the document's normative vocabulary."},
     {"lines":[29,31,34],"status":"case","rules":["client.dbref_basic","client.ejson_reference"],"note":"Identify required reference and identifier positions, then the optional database. Check a typed identifier and the key sequence."},
@@ -215,6 +260,9 @@
     {"lines":[171],"status":"case","rules":["client.dbref_extra"],"note":"Include nested fields, dollar-prefixed extras and dotted names in the typed observer."},
     {"lines":[184,250],"status":"case","rules":["client.dbref_reorder","client.ejson_reference_shape"],"note":"Check model reordering during encoding. Keep a control showing the original order when directly parsing an embedded document."},
     {"lines":[196,202,203,206,211,212],"status":"partial","rules":["client.dbref_missing","client.dbref_type","client.dbref_null_db","client.ejson_reference_shape"],"note":"Inspect implicit fallback and direct BSON treatment of missing and mistyped fields. No explicit model conversion error is claimed for the C document reader."}
+  ],
+  "driver-mantras.md": [
+    {"lines":[44],"status":"context","rules":[],"note":"Advice to authors of specifications on choosing normative terms."}
   ],
   "enumerate-collections/enumerate-collections.md": [
     {"lines":[14,15,23],"status":"context","rules":[],"note":"Interpret normative wording and the generic client label."},
@@ -631,6 +679,9 @@
     {"lines":[112],"status":"partial","rules":["client.uri_dedicated","client.uri_dns_options"],"note":"Observe implicit TLS for SRV and explicit overrides. The additional requirement concerns published documentation of defaults."},
     {"lines":[128],"status":"case","rules":["client.uri_sensitive_options","client.uri_disclosure"],"note":"Check both URI representations of three specified sensitive option values and the C certificate password alias on successful and rejected inputs."},
     {"lines":[144,145,204],"status":"design","rules":[],"note":"Require specification authors to maintain the sensitivity declarations and the shared name and semantics table."}
+  ],
+  "versioned-api/tests/README.md": [
+    {"lines":[14,22],"status":"partial","rules":["client.required_access","client.required_session"],"note":"The authenticated required-API profile exercises selected client paths. It does not run every suite with a version injected."}
   ],
   "versioned-api/versioned-api.md": [
     {"lines":[16,17,19],"status":"context","rules":[],"note":"The text explains the normative terms and use of recommendations."},

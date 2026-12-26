@@ -2258,6 +2258,7 @@
 {"source": "release/jstests/noPassthrough/change_stream_options.js", "lines": 202}
 {"source": "release/jstests/noPassthrough/change_stream_sharded_startafter_invalidate.js", "lines": 75}
 {"source": "release/jstests/noPassthrough/change_streams_per_shard_cursor.js", "lines": 203}
+{"source": "release/jstests/noPassthrough/change_streams_require_majority_read_concern.js", "lines": 84}
 {"source": "release/jstests/noPassthrough/collmod_index_noop.js", "lines": 230}
 {"source": "release/jstests/noPassthrough/compression_options.js", "lines": 38}
 {"source": "release/jstests/noPassthrough/create_indexes_return_on_start.js", "lines": 221}
