@@ -25,12 +25,8 @@ def invoke(client, method):
     raise ValueError("unknown enumeration or read")
 
 
-def observe(port, req):
-    if (type(port) is not int or not 0 < port < 65536
-            or not any(same_pattern(req, h.steps[0].request) for h in model.histories())):
-        raise ValueError("unregistered read budget")
-    from pymongo import MongoClient, monitoring
-    from pymongo.errors import PyMongoError
+def retry_events(command):
+    from pymongo import monitoring
 
     class Events(monitoring.CommandListener):
         def __init__(self):
@@ -39,7 +35,7 @@ def observe(port, req):
             self.requests = []
 
         def started(self, event):
-            if event.command_name == req["command"]:
+            if event.command_name == command:
                 cmd = dict(event.command)
                 limit = cmd.pop("maxTimeMS", None)
                 self.budgets.append(int(limit) if isinstance(limit, int) and not isinstance(limit, bool)
@@ -51,10 +47,20 @@ def observe(port, req):
             pass
 
         def failed(self, event):
-            if event.command_name == req["command"]:
+            if event.command_name == command:
                 self.failures.append(event.failure.get("code"))
 
-    events = Events()
+    return Events()
+
+
+def observe(port, req):
+    if (type(port) is not int or not 0 < port < 65536
+            or not any(same_pattern(req, h.steps[0].request) for h in model.histories())):
+        raise ValueError("unregistered read budget")
+    from pymongo import MongoClient
+    from pymongo.errors import PyMongoError
+
+    events = retry_events(req["command"])
     endpoint = {"directConnection": True, "serverSelectionTimeoutMS": 6000}
     with MongoClient("127.0.0.1", port, **endpoint) as admin:
         admin[model.DB][model.COLL].insert_one({"_id": 7})

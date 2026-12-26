@@ -32,6 +32,7 @@ import catalog_deadline_target
 import read_deadline_target
 import budget_target
 import session_budget_target
+import retry_budget_target
 import timeout_stream_target
 import timeout_gridfs_target
 import timeout_transaction_target
@@ -424,6 +425,7 @@ def server_summary(plans, report, registry, sites=None, credits=None):
             "streamDeadlines": timeout_stream_target.summarize(report.get("streamDeadlines", []), tasks, observed),
             "vaultDeadlines": timeout_vault_target.summarize(report.get("vaultDeadlines", []), tasks, observed),
             "catalogDeadlines": catalog_deadline_target.summarize(report.get("catalogDeadlines", []), tasks, observed),
+            "retryBudgets": retry_budget_target.summarize(report.get("retryBudgets", []), tasks, observed),
             "sessionBudgets": session_budget_target.summarize(report.get("sessionBudgets", []), tasks, observed),
             "inheritedBudgets": budget_target.summarize(
                 report.get("inheritedBudgets", []), tasks, observed, report.get("publishedChecks", [])),

@@ -92,6 +92,7 @@ def selected(suite, case):
                                "retry-cmap", "transaction-pool", contract.selection_prose.SUITE,
                                contract.heartbeat_prose.SUITE, contract.timeout_transactions.SUITE,
                                contract.budget_sessions.SUITE,
+                               contract.retry_budget.SUITE,
                                contract.timeout_gridfs.SUITE, contract.timeout_streams.SUITE,
                                contract.timeout_tailable.SUITE, contract.timeout_vault.SUITE,
                                contract.trace_prose.SUITE, contract.generic_commands.SUITE,
@@ -885,6 +886,8 @@ def execute(target, plans, deployment, report, adapter):
                     report["vaultDeadlines"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.server_choice.SUITE:
                     report["selectionSamples"].append({"history": plan.name, "sample": actual})
+                if plan.suite == contract.retry_budget.SUITE:
+                    report["retryBudgets"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.budget_sessions.SUITE:
                     report["sessionBudgets"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.budget_options.SUITE:
@@ -1800,7 +1803,7 @@ def empty_counts():
             "handshakeDeadlines": [], "selectionDeadlines": [], "transactionDeadlines": [], "gridfsDeadlines": [],
             "streamDeadlines": [], "tailDeadlines": [], "vaultDeadlines": [], "selectionSamples": [],
             "catalogDeadlines": [], "readDeadlines": [], "inheritedBudgets": [], "sessionBudgets": [],
-            "stalenessSamples": []}
+            "retryBudgets": [], "stalenessSamples": []}
 
 
 def private_replacement(plan):
@@ -1922,7 +1925,7 @@ def evaluate_groups(target, binary, groups, adapter):
                       "heartbeatSamples", "timeoutSamples", "handshakeDeadlines", "selectionDeadlines",
                       "transactionDeadlines", "gridfsDeadlines", "streamDeadlines", "tailDeadlines", "vaultDeadlines",
                       "catalogDeadlines", "readDeadlines", "inheritedBudgets", "sessionBudgets",
-                      "selectionSamples", "stalenessSamples"):
+                      "retryBudgets", "selectionSamples", "stalenessSamples"):
             summary[field] += result[field]
         witnesses.update(result["passingWitnesses"])
     summary["passingWitnesses"] = dict(witnesses)

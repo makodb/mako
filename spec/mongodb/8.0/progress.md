@@ -14752,6 +14752,18 @@ budget was refreshed and the separate client found no committed row.
 The report replayed, 564 of 567 steps passed including setup, both
 manifests agreed and 3,978 offline checks passed. No Mako run.
 
+**Bound retryable reads and writes by one operation deadline**
+(`62b1681ba67cb12b`, 23,401 histories, 5,621 rules, 2,777 documents).
+All 13 PyMongo trials matched. With a 500 ms deadline each operation
+reached a fifth attempt after four delayed transient errors. The last
+wire budgets were 57 and 58 ms and both operations timed out. The
+untimed controls stopped after two attempts. Separate trials covered
+zero, disabled retries, duplicate key and non-retryable failures.
+All 351 steps including setup passed. The 22 prior read cases repeated
+the four socket-limit differences with four matching controls. Both
+reports replayed, two manifests agreed and 3,981 offline checks passed.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

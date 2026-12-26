@@ -328,7 +328,7 @@ def histories():
     from . import heartbeat_prose, monitor_scenarios, selection_prose, timeout_gridfs, timeout_prose
     from . import timeout_streams, timeout_tailable, timeout_transactions, timeout_vault
     from . import budget_options, budget_sessions, catalog_deadlines, dbrefs, generic_commands, oidc_human
-    from . import read_deadlines, socks_prose
+    from . import read_deadlines, retry_budget, socks_prose
     from . import trace_cursors, trace_errors, trace_fields, trace_prose, trace_tree
     from . import background_auth, catalog_enumeration, lag_prose, ocsp_prose, scram_prose, secondary_seeds, uuid_binary
     return [*unified(), pool_retry(True), pool_retry(False), queued_read(True), queued_read(False),
@@ -344,6 +344,7 @@ def histories():
             *read_deadlines.histories(),
             *budget_options.histories(),
             *budget_sessions.histories(),
+            *retry_budget.histories(),
             *generic_commands.histories(), *dbrefs.histories(), *lag_prose.histories(), *uuid_binary.histories(),
             *catalog_enumeration.registered(), *ocsp_prose.histories(), *scram_prose.histories(),
             *background_auth.histories(),

@@ -278,6 +278,13 @@ TOPICS = (
      "client.session_budget_callback_operation_finite"),
     ("Transaction callback write after a pause", "client.session_budget_update_client "
      "client.session_budget_update_session client.session_budget_update_operation"),
+    ("Retry deadline exhaustion", "client.retry_budget_find_baseline client.retry_budget_find_success "
+     "client.retry_budget_find_zero client.retry_budget_find_timeout "
+     "client.retry_budget_find_disabled client.retry_budget_find_permanent "
+     "client.retry_budget_insert_baseline client.retry_budget_insert_success "
+     "client.retry_budget_insert_zero client.retry_budget_insert_timeout "
+     "client.retry_budget_insert_disabled client.retry_budget_insert_permanent "
+     "client.retry_budget_insert_duplicate"),
     ("Trace exception types", "client.trace_network client.trace_server"),
     ("Trace error placement and redaction", "client.span_retry_clean client.span_retry_first "
      "client.span_server_code client.span_server_app client.span_server_record client.span_network_command "
