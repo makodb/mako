@@ -623,6 +623,13 @@
         "client.bulk_null_id"
       ]
     },
+    "client.unack_delete_refusal": {
+      "kind": "driver",
+      "reason": "The DeleteManyModel hint text requires an error on unacknowledged OP_MSG without the older-server condition used on adjacent models. The driver tests from 4.4 onward instead expect dispatch. After successful queueing, check a local refusal at execution separately from the send and do not infer a deletion from the missing reply.",
+      "related": [
+        "client.unack_hint"
+      ]
+    },
     "api.primary_execution": {
       "kind": "interpretation",
       "reason": "The manual, version list and declaration support strict refusal. A separate application of the ordinary move postcondition tests what happened if the command executed. It grants no admission to version one.",

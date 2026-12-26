@@ -47,12 +47,14 @@ def locate(path, text, names):
 
 def scan(text):
     lines = text.splitlines()
-    headings, markers, links = [], [], []
+    headings, markers, fenced, links = [], [], [], []
     fence, history = None, 0
     for i, line in enumerate(lines, 1):
         if fence:
             if re.fullmatch(re.escape(fence) + re.escape(fence[0]) + r"*\s*", line.strip()):
                 fence = None
+            elif not history and TERMS.search(line):
+                fenced.append(i)
             continue
         if m := re.match(r"^\s*(`{3,}|~{3,})", line):
             fence = m[1]
@@ -79,7 +81,7 @@ def scan(text):
             # Some plans are document titles and have a subordinate change log.
             end = next((line for line, _, _, old in headings[j+1:] if old and line < stop), stop)
             plans.append({"lines": [i, end - 1], "links": sorted({link for line, link in links if i < line < end})})
-    return {"modalLines": markers, "prose": prose, "testPlans": plans}
+    return {"modalLines": markers, "fencedModalLines": fenced, "prose": prose, "testPlans": plans}
 
 
 def inventory(docs, origin):

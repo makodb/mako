@@ -934,11 +934,26 @@ Use the [source table](coverage.md#driver-specification-sources) for
 sections whose heading explicitly names prose tests. Inspect
 `driverSources.files` in the JSON `coverage` output for section
 boundaries, intersecting rule IDs and candidate lines for review.
-The line scan counts uppercase MUST, SHALL, SHOULD, MAY, REQUIRED,
+The prose scan counts uppercase MUST, SHALL, SHOULD, MAY, REQUIRED,
 RECOMMENDED and OPTIONAL outside Markdown headings, fenced code and
 change logs. It also checks the deprecated reStructuredText file for
 those terms. Each line contributes at most once. The inventory skips
 conversion notices and dependency metadata for this scan.
+
+The [requirement review](driver-review.md) also includes uppercase
+terms inside fenced examples and declarations. This adds 246 source
+lines, including 102 in the CRUD declarations. Inspect the
+[review ledger](driver-review.json) for each decision. Within a
+reviewed document, classify each candidate exactly once. Record
+remaining conditions and name the relevant rule IDs. The review
+checker validates these links, requires an independent rule for a
+dispute and rejects duplicate, missing or unrelated line numbers.
+The JSON coverage report includes a separate `driverReview` summary.
+Regenerate the table with the pinned inventory and rule registry.
+
+```sh
+scripts/mongodb_container.sh bash scripts/test_mongodb.sh driver-review > spec/mongodb/8.0/driver-review.md
+```
 
 The counts are a way to locate source text. One requirement may span
 several lines or lack a modal keyword. A single line may describe more

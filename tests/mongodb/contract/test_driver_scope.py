@@ -27,7 +27,9 @@ class DriverSources(unittest.TestCase):
         doc = "\n".join(["## Prose Tests", "Drivers MUST NOT.", "### Case A", "SHOULD", "~~~text",
                          "MUST", "## ignored", "~~~", " ```", "MAY", " ```", "## Other",
                          "REQUIRED", "## Changelog", "MAY", "### Another change", "MUST", "## New", "OPTIONAL"])
-        self.assertEqual(scope.scan(doc), {"prose": [[1, 11]], "modalLines": [2, 4, 13, 19], "testPlans": []})
+        self.assertEqual(scope.scan(doc), {"prose": [[1, 11]], "modalLines": [2, 4, 13, 19],
+                                           "fencedModalLines": [6, 10], "testPlans": []})
+        self.assertEqual(scope.scan("## Changelog\n```python\n# MUST\n```")["fencedModalLines"], [])
 
     def test_plan_boundaries_and_links(self):
         doc = "\n".join(["# Service test plan", "## Prose tests", "See [Suite](tests/README.md#run).",

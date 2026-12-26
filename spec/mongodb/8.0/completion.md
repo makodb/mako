@@ -335,6 +335,15 @@ claims that require an unavailable feature separately identified.
 Audit obligations outside named test sections as well. A missing
 citation needs review even if a related operation already passes.
 
+The [driver review queue](driver-review.md#review-queue) counts each
+document with uppercase normative language. It includes comments on
+types, method parameters and options inside code blocks. The ledger
+distinguishes executable cases, partial coverage, source disputes,
+open work, version exclusions, API design and context. The [scanner
+and review](README.md#driver-specification-sources) supplement source
+reading. Neither the number of classified lines nor the number of
+passing cases certifies a document.
+
 ## Iteration
 
 Work on one source family at a time. Start with the missing raw command

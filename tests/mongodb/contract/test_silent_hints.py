@@ -34,6 +34,23 @@ class SilentWrites(unittest.TestCase):
             with self.assertRaises(Unsupported):
                 model.published({**item, "outcome": []})
 
+    def test_unqualified_delete_many_refusal_is_independent_of_published_dispatch(self):
+        from mongo80.terms import Long, check
+        found = []
+        for name, plan in self.plans.items():
+            for step in plan.steps:
+                if not getattr(step, "review", None):
+                    continue
+                found.append(name)
+                self.assertEqual(step.command, "delete")
+                self.assertEqual(step.review.rule, model.REFUSAL)
+                self.assertEqual(step.expect.fields["events"][0]["name"], "delete")
+                local = {"events": [], "server": Long(0), "reply": {}, "code": 1, "message": "unsupported"}
+                check(step.review.expect, local, {})
+                with self.assertRaises(Violation):
+                    check(step.expect, local, {})
+        self.assertCountEqual(found, ["driver-silent_hint_bulkWrite-deleteMany_" + k for k in ("name", "key")])
+
     def test_each_peer_profile_has_a_deployment_check(self):
         for case in model.CASES:
             peer, script = case.compile()

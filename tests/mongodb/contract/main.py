@@ -61,6 +61,7 @@ def command_line():
     selection.add_argument("--prerequisites", action="store_true",
                            help="publish separate contracts requiring unavailable deployment preconditions")
     coverage = actions.add_parser("coverage", help="report the source inventory and open work")
+    actions.add_parser("driver-review", help="verify and render the driver requirement review")
     views = coverage.add_mutually_exclusive_group()
     views.add_argument("--details", action="store_true")
     views.add_argument("--matrix", action="store_true", help="emit a Markdown snapshot by deployment")
@@ -415,6 +416,10 @@ def main():
     args = command_line().parse_args()
     if args.action == "sources":
         sources.inventory(args.offline, args.write_inventory)
+    elif args.action == "driver-review":
+        import driver_review
+        sources.verify_inventory()
+        print(driver_review.render(driver_review.load(contract.rulebook())))
     elif args.action == "crud-report":
         import crud_report
         print(crud_report.render(args.report, args.revision))

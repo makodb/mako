@@ -22,6 +22,7 @@ import transaction_prose
 import retry_prose
 import adaptive_prose
 import driver_scope
+import driver_review
 import unified
 
 sys.path.insert(0, str(sources.SPEC))
@@ -4625,6 +4626,7 @@ def coverage(details=False, command=None):
               "prerequisites": reserved,
               "driverModel": driver_cases(registry),
               "driverSources": driver_scope.summarize(sources.rows("driver_scope"), registry),
+              "driverReview": driver_review.counts(driver_review.load(registry)),
               "crudSurface": crud_declarations.summarize(sources.rows("crud_declarations"),
                                                          sources.rows("crud_bindings"), sources.rows("crud_programs"),
                                                          [p for p in compile_plans(crud_pairs.SUITE)

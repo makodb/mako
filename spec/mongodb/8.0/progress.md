@@ -14272,6 +14272,18 @@ manifest when compiled under its original rule text and citations.
 All five reports replayed, both manifests agreed and all 3,843
 offline checks passed. No Mako run.
 
+**Review driver text inside and outside the declarations**
+(`a0a3ee8a6e584625`, 22,251 histories, 5,324 rules, 2,774 documents).
+The [review ledger](driver-review.md) classifies all 236 matching
+lines in the two CRUD documents and the find command specification.
+The complete inventory includes 3,857 candidates across 92 documents.
+On the unacknowledged collection bulk deleteMany path both hint forms
+were sent, contrary to a literal unconditional refusal. All 26 private
+C programs and their 56 calls passed. MongoDB matched all 108 hint,
+181 upsert and 1,612 argument steps. Separate predictions matched
+zero of two, two of 12 and zero of three. All four reports replayed,
+both manifests agreed and all 3,848 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

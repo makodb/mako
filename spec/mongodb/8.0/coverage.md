@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `9e55179b43e00d4d`. Regenerate with `coverage --matrix`.
+Snapshot `a0a3ee8a6e584625`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -262,6 +262,7 @@ Of 117 original questions, 117 have [recorded decisions](reviews.json) and 0 rem
 - `client.stats_action` has 2 independent public checks alongside `client.stats_stage`. The privilege catalog grants both read modes with queryStatsReadTransformed alone. The stage page also requires queryStatsRead. Keep both response predictions on the same two calls and check the other four grant sets independently.
 - `client.sunday_syntax` has 8 independent public checks alongside `client.directives`. An unrecognized format must fail the command. A fallback returned as a cursor row fails this separate interpretation, as does a client-side error.
 - `client.truncate_decimal` has 6 independent public checks alongside `client.round_decimal`. Test the two decimal modes on a C cursor. Compare complete rows under each reading while holding the request, events and stored text fixed.
+- `client.unack_delete_refusal` has 2 independent public checks alongside `client.unack_hint`. The DeleteManyModel hint text requires an error on unacknowledged OP_MSG without the older-server condition used on adjacent models. The driver tests from 4.4 onward instead expect dispatch. After successful queueing, check a local refusal at execution separately from the send and do not infer a deletion from the missing reply.
 - `client.unknown_zone_first` has 11 independent public checks alongside `client.zone_precedence`. The generic zone grammar omits the one-letter alias. Test whether validating the timezone argument precedes every parsing and null fallback. This includes a fresh copy of the three-column projection.
 - `client.week_invalid` has 3 independent public checks alongside `client.week_layout`. Test a server syntax error on collection cursor iteration independently of the database command comparison. Require the original server error document, the C error and no returned rows.
 - `client.z_alternative` has 42 independent public checks alongside `client.z_option`. The C command makes the same distinction between a successful UTC result and failure with server code 40485. Preserve the required monitored event on both readings.
@@ -867,6 +868,10 @@ Of 42 headings, 18 have an example that cites the plan directly, 22 point to a f
 | [transactions-convenient-api/transactions-convenient-api.md lines 319–322](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions-convenient-api/transactions-convenient-api.md#L319-L322) | linked via [README.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions-convenient-api/tests/README.md) | `client.callback_failure` | A failed callback is distinct from a failed commit. |
 | [transactions/transactions.md lines 818–823](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions/transactions.md#L818-L823) | linked via [README.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions/tests/README.md) | `client.transaction_two_routers` | Router tests need an independent routed deployment. |
 | [uri-options/uri-options.md lines 147–150](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/uri-options/uri-options.md#L147-L150) | linked via [README.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/uri-options/tests/README.md) | `client.uri_options` | Compare typed options as well as parse results. |
+
+### Driver requirement review
+
+The [line review](driver-review.md) accounts for 236 of 3,857 candidate lines in 3 of 92 documents containing these terms. The total includes 246 lines in code blocks. A line can contain more than one requirement or just part of one. Review status is separate from execution and pass rates.
 
 ### CRUD driver signatures
 

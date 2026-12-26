@@ -8,6 +8,7 @@ from mongo80.terms import CommandList, Contains, IfPresent, InterruptCommit, Num
 import c_headers
 import crud_declarations
 import driver_scope
+import driver_review
 import sources
 
 
@@ -614,6 +615,7 @@ def markdown(report):
            "separate histories. The public command table excludes this opt-in test interface.")
     yield ""
     yield from driver_scope.markdown(report["driverSources"])
+    yield from driver_review.summary(report["driverReview"])
     yield from crud_declarations.markdown(report["crudSurface"])
     yield "## Published C driver tests"
     yield ""

@@ -13595,6 +13595,16 @@ unacknowledged call, read the row with identifier 1, which the
 predicate excludes. The response must belong to this read. Leave
 the effect on matching rows unspecified.
 
+For the two collection bulk deleteMany cases, keep an independent
+reading of the [model comment](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L1499-L1509).
+The hint restriction there names OP_MSG without an explicit upper
+server version. After the append has succeeded, this reading requires
+execution to return zero, set an error and send no delete. The
+[C test cases for 4.4 and later](https://github.com/mongodb/mongo-c-driver/blob/2.6.1/src/libmongoc/tests/json/crud/unified/bulkWrite-deleteMany-hint-unacknowledged.json#L131-L267)
+expect dispatch. Evaluate the two predictions on the same invocation.
+The independent check makes no claim about an implementation that
+already rejected the append.
+
 ### Raw write error documents
 
 For a single insert, update or delete command rejected with code

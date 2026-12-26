@@ -3,8 +3,8 @@
 from dataclasses import dataclass
 
 from . import collection_bulk, estimated
-from .client import Call, Client, ClientHistory, event
-from .terms import Contains, IfPresent, Kind, require
+from .client import Call, Client, ClientHistory, ComparedCall, event
+from .terms import Contains, IfPresent, Kind, Long, require
 
 
 SUFFIX = "-hint-unacknowledged"
@@ -14,6 +14,7 @@ METHODS = (*ORDINARY, *ATOMIC, *("bulkWrite-" + m for m in ORDINARY))
 CONCERN = {"w": 0}
 EXECUTE = collection_bulk.PREFIX + "execute"
 MODIFY = "mongoc_collection_find_and_modify_with_opts"
+REFUSAL = "client.unack_delete_refusal"
 
 
 def api(method):
@@ -98,10 +99,15 @@ class Case:
         if change is not None:
             model["document"] = change
         done = Contains({**fields, "server": Kind.POSITIVE}, ("message", "code", "error"))
+        execute = Call(observed, verb, {"api": EXECUTE}, done)
+        if not peer and self.method == "bulkWrite-deleteMany":
+            refusal = Contains({"events": [], "reply": {}, "server": Long(0),
+                                "message": Kind.NONEMPTY, "code": Kind.POSITIVE})
+            execute = ComparedCall.alongside(execute, REFUSAL, refusal)
         return (local(collection_bulk.CREATE, {"created": True, "acknowledged": False},
                       collection=target, collectionWriteConcern=CONCERN, opts={}),
                 local(add, {"queued": True}, **model),
-                Call(observed, verb, {"api": EXECUTE}, done),
+                execute,
                 local(collection_bulk.PREFIX + "destroy", {}))
 
     def compile(self):
