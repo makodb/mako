@@ -14330,6 +14330,17 @@ decoder still accepted a null database as a typed reference. Both
 reports replayed, both manifests agreed and 3,859 offline checks passed.
 No Mako run.
 
+**Separate the retry request ID from the clocks carried by a read**
+(`6db4d62e576fa20c`, 22,756 histories, 5,349 rules, 2,774 documents).
+The [driver review](driver-review.md) covers 1,076 of 3,857 flagged
+lines, including retryable reads, writes and backpressure. The private
+C checks matched 152 of 166 retry-clock calls. The 14 differences
+were on the retry. The 14 corresponding 2.6.1 predictions matched,
+including the next operation and cleanup. All five implicit retry
+controls passed. MongoDB matched 74 of 76 retry-sequence steps and both
+independent error predictions. All three reports replayed, both manifests
+agreed and 3,863 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

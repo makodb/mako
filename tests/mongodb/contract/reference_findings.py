@@ -86,6 +86,7 @@ def specification(files, report):
 # Each title is paired with server or driver rules for the behavior.
 # A position without a recognized rule stays visible in its own group.
 TOPICS = (
+    ("Clocks on retryable reads", "client.retry_clock_refresh"),
     ("ObjectId process bytes after fork", "client.oid_fork"),
     ("Capped filter in collection name enumeration", "client.list_collections_capped"),
     ("Comments on listCollections continuation", "client.list_collections_pages"),

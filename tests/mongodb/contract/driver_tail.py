@@ -6,6 +6,7 @@ from functools import cache
 import contract
 from contract_export import canonical, term
 from mongo80 import client_metadata, grid_partial, grid_streams, socket_calls, uri_parser, uri_release
+from mongo80 import retry_clocks
 from mongo80.terms import Contains, Violation, check, same_pattern
 
 
@@ -86,7 +87,10 @@ def conditions():
     # The accepted late name only affects future handshakes. The next
     # ping must reuse the connection. The file and bucket are still
     # owned after a stream status or a short destination write.
-    for model, api in ((client_metadata, "mongoc_client_set_appname"),
+    # For retry clocks the first call returns a usable result and the next
+    # call checks whether the time on the earlier error was retained.
+    for model, api in ((retry_clocks, retry_clocks.FIND),
+                       (client_metadata, "mongoc_client_set_appname"),
                        (grid_partial, "mongoc_gridfs_bucket_download_to_stream"),
                        (grid_streams, "mongoc_stream_flush"), (grid_streams, "mongoc_stream_close")):
         cases = {case.name: case for case in model.CASES}

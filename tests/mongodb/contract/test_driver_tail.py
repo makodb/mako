@@ -39,7 +39,9 @@ class PrivateTail(unittest.TestCase):
         topology = {key for key in guards if key[0].startswith("driver-library-")}
         self.assertEqual(len(topology), 136)
         self.assertIn(("bson-objectid-cached", 2), guards)
-        self.assertEqual(sum(not g.missing_uri for key, g in guards.items() if key not in topology), 12)
+        retry = {key for key in guards if key[0].startswith("peer_retry_clock_")}
+        self.assertEqual(len(retry), 14)
+        self.assertEqual(sum(not g.missing_uri for key, g in guards.items() if key not in topology | retry), 12)
         plan, values = self.uri()
         self.assertIsNone(driver_tail.condition(plan, 2))
         bad = replace(plan.steps[0], expect=replace(plan.steps[0].expect,

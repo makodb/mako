@@ -82,6 +82,7 @@ from mongo80 import monitor_recovery, pool_events, pool_faults, primary_change, 
 from mongo80 import pool_settings, socket_timeouts, topology_snapshots
 from mongo80 import runner_crud, runner_sensitive, runner_sessions, runner_transactions, runner_watches
 from mongo80 import implicit_reads, retry_errors
+from mongo80 import retry_clocks
 from mongo80 import commit_programs, transaction_catalog, transaction_faults, transaction_writes
 from mongo80 import legacy_hello
 from mongo80 import bson_time, client_compression, driver_runtime, library, socket_calls, tls_streams
@@ -2575,6 +2576,7 @@ DRIVER_SUITES = {"insert_many": (client_batches, {"insert"}), "exhaust": (client
                  "heartbeat-outage": (heartbeat_outage, {"hello"}),
                  "concern-events": (monitored_concern, {"insert", "endSessions"}),
                  "implicit-reads": (implicit_reads, {"find", "endSessions"}),
+                 "retry-clocks": (retry_clocks, {"find", "endSessions"}),
                  "count": (estimated, {"count"}),
                  "bulk-errors": (bulk_failures, {"bulkWrite"}),
                  "write-errors": (retry_errors, {"insert", "delete", "update", "findAndModify", "endSessions"}),

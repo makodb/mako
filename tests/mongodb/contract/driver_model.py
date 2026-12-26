@@ -25,6 +25,7 @@ from mongo80 import session_sweep
 from mongo80 import client_errors, grid_partial, grid_removal, grid_streams, heartbeat_outage, private_logs, selection_outage
 from mongo80 import grid_rejection
 from mongo80 import implicit_reads, retry_errors, runner_cases
+from mongo80 import retry_clocks
 from mongo80.terms import Contains, Violation, check
 import run as deployments
 import sources
@@ -135,6 +136,33 @@ def verify_command(message, event, limits, bindings, names):
         raise Violation(f"expected {name} on peer socket")
     pattern = event["command"]
     check(Contains({**pattern.fields, "$db": event["database"]}, pattern.absent), body, bindings, name)
+    return body
+
+
+def clock_fields(body):
+    return {k: body[k] for k in ("$clusterTime", "readConcern") if k in body}
+
+
+def clock_exchange(peer, message, event):
+    # Keep both interpretations on identical inputs, replies and connections.
+    # Compare the disputed fields to their APM counterparts after all calls.
+    shape = event["command"]
+    fields = {k: v for k, v in shape.fields.items() if k not in ("$clusterTime", "readConcern")}
+    absent = tuple(k for k in shape.absent if k not in ("$clusterTime", "readConcern"))
+    observed = verify_command(message, {**event, "command": Contains(fields, absent)},
+                              peer.limits, peer.bindings, ("find", "endSessions"))
+    if event["name"] == "find":
+        peer.clock_reads.append((struct.unpack_from("<i", message, 4)[0], clock_fields(observed)))
+
+
+def clock_events(observations, reads):
+    from mongo80.terms import same_pattern
+    actual = [clock_fields(event["command"]) for row in observations
+              for event in row["events"] if event["name"] == "find"]
+    if len(reads) != 3 or len({request for request, _ in reads}) != 3:
+        raise Violation("expected separate request IDs for both attempts and the later read")
+    if not same_pattern(actual, [fields for _, fields in reads]):
+        raise Violation("retry clocks differ between requests and command events")
 
 
 def verify_transaction(message, event, limits, bindings):
@@ -253,6 +281,8 @@ class Peer(socketserver.BaseRequestHandler):
                         verify_command(message, event, limits, peer.bindings, ("listIndexes", "getMore"))
                     elif peer.retirement:
                         verify_command(message, event, limits, peer.bindings, ("ping", "endSessions"))
+                    elif peer.retry_clocks:
+                        clock_exchange(peer, message, event)
                     elif peer.bulk:
                         verify_bulk(message, event, limits, peer.bindings)
                     elif peer.grid:
@@ -385,6 +415,8 @@ def exercise(binary, case, plan, replies):
         peer.estimate = isinstance(case, estimated.Case)
         peer.index_pages = isinstance(case, index_controls.Case)
         peer.retirement = isinstance(case, session_sweep.Case)
+        peer.retry_clocks = isinstance(case, retry_clocks.Case)
+        peer.clock_reads = []
         peer.inspect_indices = case is grid_removal.DIAGNOSTIC
         if peer.inspect_indices:
             grid_indices.registered(plan, replies)
@@ -433,7 +465,13 @@ def exercise(binary, case, plan, replies):
     if (peer.connections != 1 + int(bool(peer.reconnect))
             or peer.received + peer.pushed != len(events) + int(peer.session_script)):
         raise Violation("incomplete driver conversation")
+    if peer.retry_clocks:
+        clock_events(observations, peer.clock_reads)
     bindings = check_calls(plan, observations)
+    if peer.retry_clocks:
+        if not bindings or peer.bindings != bindings:
+            raise Violation("logical session differs between the retry and command events")
+        return {"requests": peer.received, "attempts": 2, "reads": len(peer.clock_reads)}
     if peer.retirement:
         if not bindings or bindings != peer.bindings:
             raise Violation("session identifiers differ between the peer and the command events")
