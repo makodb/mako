@@ -85,10 +85,18 @@ class StrictEvidence(unittest.TestCase):
                 report.reconcile(self.audit, self.rows, self.cases, suites, cursor=True, count=True)
 
     def test_prior_audits_without_metadata_or_cursor_comparisons(self):
+        def snapshot(suites, *rules):
+            data = {"commandEvidence": {"strictEvidence": self.audit}, "suites": suites}
+            return report.snapshot(data, self.rows, set(self.cases), set(rules))
+
+        self.assertEqual(snapshot(self.suites, "api.more_closed", "api.count_metadata"), self.result())
+        with self.assertRaisesRegex(ValueError, "unexpected strict comparison"):
+            snapshot(self.suites, "api.more_closed")
         earlier = deepcopy(self.suites)
         old = [p for p in earlier[0]["publishedChecks"] if not p["rule"].endswith(("count_metadata", "count_schema"))]
         earlier[0]["publishedChecks"] = old
         previous = report.reconcile(self.audit, self.rows, set(self.cases), earlier, cursor=True)
+        self.assertEqual(snapshot(earlier, "api.more_closed"), previous)
         self.assertEqual(report.summary(previous)["alternates"], 16)
         with self.assertRaises(ValueError):
             report.reconcile(self.audit, self.rows, set(self.cases), earlier, cursor=True, count=True)
@@ -97,6 +105,7 @@ class StrictEvidence(unittest.TestCase):
         older = [p for p in earlier[0]["publishedChecks"] if "_cursor_field_" not in p["history"]]
         earlier[0]["publishedChecks"] = older
         historical = report.reconcile(self.audit, self.rows, set(self.cases), earlier)
+        self.assertEqual(snapshot(earlier), historical)
         self.assertEqual(report.summary(historical)["alternates"], 8)
         with self.assertRaises(ValueError):
             report.reconcile(self.audit, self.rows, set(self.cases), earlier, cursor=True)

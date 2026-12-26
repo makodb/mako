@@ -1,11 +1,20 @@
 from collections import Counter
 from copy import deepcopy
+from pathlib import Path
+import subprocess
+import sys
 import unittest
 
 import checkpoint_report as view
 
 
 class CheckpointTests(unittest.TestCase):
+    def test_option_resolution_from_import_without_spec_on_pythonpath(self):
+        subprocess.run([sys.executable, "-I", "-B", "-c",
+                        "import sys; sys.path.insert(0, sys.argv[1]); import checkpoint_report as view; "
+                        "assert view.option_report.cells([]) == {}", str(Path(__file__).resolve().parent)],
+                       check=True)
+
     def test_gap_totals_preserve_partial_credit(self):
         registry = {"a": {"layer": "wire"}, "b": {"layer": "wire"}, "c": {"layer": "client"}}
         missing = dict(planned=2, passed=1, channels={"steps": 1}, profiles={"standalone": 1})

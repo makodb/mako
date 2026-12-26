@@ -44,8 +44,9 @@ def refinements(source):
 
 def cells(commands, overrides=None):
     """Resolve included tables and repeated rows with the pinned type refinements."""
-    if __name__ == "__main__":
-        sys.path.insert(0, str(refs.ROOT / refs.PREFIX))
+    root = str(refs.ROOT / refs.PREFIX)
+    if root not in sys.path:
+        sys.path.insert(0, root)
     from mongo80 import fields
     if overrides is None:
         overrides = fields.REFINEMENTS

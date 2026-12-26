@@ -14056,6 +14056,15 @@ matched including the eight new C clients. The raw sync-source
 comparison on the primary still differed. The four callback controls
 passed all 64 steps. Both selections replayed. No Mako run.
 
+**Stable field and checkpoint readers**
+(`dfbab94232f2036e`, 21,773 histories, 5,246 rules, 2,771 documents, unchanged).
+The stable and strict reports now select the same comparisons from
+the frozen rule inventory. Withhold interrupted positions in every
+stable field projection. The checkpoint reader can resolve the current
+option definitions with no external Python path. All 28 focused tests
+passed. The two frozen revisions reconciled 3,376 and 3,386 stable
+sites respectively. No endpoint run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

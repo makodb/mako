@@ -67,6 +67,11 @@ def reconcile(recorded, rows, names, selections, suites):
     return {"fields": fields, "commands": sorted(candidates), "sites": results}
 
 
+def missed_positions(report):
+    return {(f["history"], f["step"]) for s in report["suites"] if s["target"] == "mongodb"
+            for f in refs.not_passed(s)}
+
+
 def inspect(report, revision, verify_plans=False):
     commit, files = refs.revision_files(revision)
     refs.collect(report, files)
@@ -78,13 +83,12 @@ def inspect(report, revision, verify_plans=False):
     data = reconcile(evidence["stableEvidence"], rows, names, evidence["suites"], report["suites"])
     require("client.stable_plain_greeting" not in rules or "stableVisibility" in evidence,
             "missing stable C comparisons")
-    missed = {(f["history"], f["step"]) for s in report["suites"] if s["target"] == "mongodb"
-              for f in s["failures"]}
+    missed = missed_positions(report)
     if "stableVisibility" in evidence:
         data["visibility"] = stable_visibility.reconcile(evidence["stableVisibility"], data["fields"],
                                                          data["sites"], names, missed)
     if "stableRestrictions" in evidence:
-        strict_report.reconcile(evidence["strictEvidence"], rows, names, report["suites"], cursor=True)
+        strict_report.snapshot(report, rows, names, rules)
         data.update(stable_restrictions.reconcile(evidence["stableRestrictions"], rows, data["sites"], names, missed))
     if verify_plans:
         verify_current(report, rows)
@@ -114,7 +118,7 @@ def verify_current(report, rows):
     import sources
     require(contract.contract_id() == report["specSHA256"] and contract.harness_id() == report["harnessSHA256"],
             "use the audited checkout to recompile programs")
-    missed = {(f["history"], f["step"]) for s in report["suites"] if s["target"] == "mongodb" for f in s["failures"]}
+    missed = missed_positions(report)
     programs = {h.name: (suite, h) for suite in ("all", *contract.PRIVATE_SUITES)
                 for h in contract.compile_plans(suite)}
     actual = contract_export.hashes((None, h, ()) for _, h in programs.values())

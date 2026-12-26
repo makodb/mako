@@ -66,6 +66,12 @@ def reconcile(recorded, rows, names, suites, *, cursor=False, count=False):
     return expected
 
 
+def snapshot(report, rows, names, rules):
+    """Check only the independent comparisons declared at the frozen revision."""
+    return reconcile(report["commandEvidence"]["strictEvidence"], rows, names, report["suites"],
+                     cursor="api.more_closed" in rules, count="api.count_metadata" in rules)
+
+
 def inspect(report, revision):
     commit, files = refs.revision_files(revision)
     refs.collect(report, files)
@@ -73,8 +79,7 @@ def inspect(report, revision):
     evidence = report["commandEvidence"]
     require("strictEvidence" in evidence, "audit predates strict API field evidence")
     rows, = assertion_evidence.read_inventory(commit, files, ("declarations",))
-    result = reconcile(evidence["strictEvidence"], rows, names, report["suites"],
-                       cursor="api.more_closed" in rules, count="api.count_metadata" in rules)
+    result = snapshot(report, rows, names, rules)
     origin = json.loads(files["origins.json"])["release"]
     result.update(revision=commit, contract=report["specSHA256"],
                   source="https://github.com/{repository}/blob/{revision}/".format(**origin))

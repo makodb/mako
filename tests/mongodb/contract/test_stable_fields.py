@@ -9,6 +9,14 @@ import stable_fields as stable
 import stable_report as report
 
 
+class StablePositions(unittest.TestCase):
+    def test_unchecked_is_never_positive_for_visibility_or_restrictions(self):
+        suites = [{"target": "mongodb", "failures": [{"history": "a", "step": 2}],
+                   "uncheckedPositions": [{"history": "a", "step": 3}]},
+                  {"target": "driver-model", "failures": [{"history": "b"}]}]
+        self.assertEqual(report.missed_positions({"suites": suites}), {("a", 2), ("a", 3)})
+
+
 class StableFields(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
