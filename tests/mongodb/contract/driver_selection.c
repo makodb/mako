@@ -67,14 +67,64 @@ static void candidates(bson_t *value, const char *key, int64_t threshold, mongoc
     _mongoc_array_destroy(&choices);
 }
 
+static void record_hello(mongoc_server_description_t *sd, int64_t sample, const int64_t *written) {
+    bson_t reply = BSON_INITIALIZER;
+    BSON_APPEND_DOUBLE(&reply, "ok", 1.0);
+    BSON_APPEND_BOOL(&reply, "isWritablePrimary", true);
+    if (written) {
+        bson_t last;
+        BSON_APPEND_DOCUMENT_BEGIN(&reply, "lastWrite", &last);
+        BSON_APPEND_DATE_TIME(&last, "lastWriteDate", *written);
+        bson_append_document_end(&reply, &last);
+    }
+    mongoc_server_description_handle_hello(sd, &reply, sample, NULL);
+    bson_destroy(&reply);
+}
+
+static void record_clock(mongoc_server_description_t *sd, const bson_t *data, bson_t *out) {
+    const int64_t delay = number(data, "delayUS");
+    const int64_t sample = number(data, "sampleMS");
+    const bool have_date = bson_has_field(data, "writtenMS");
+    const int64_t written = have_date ? number(data, "writtenMS") : 0;
+    if (delay < 0 || delay > 50000 || sample < 0 || sample > 100) exit(2);
+    /* A separate earlier response makes an uncleared lastWriteDate observable. */
+    const int64_t original = 123456789;
+    record_hello(sd, 4, &original);
+    BSON_APPEND_INT64(out, "start", bson_get_monotonic_time());
+    if (delay) mongoc_usleep_default_impl(delay, NULL);
+    BSON_APPEND_INT64(out, "before", bson_get_monotonic_time());
+    record_hello(sd, sample, have_date ? &written : NULL);
+    BSON_APPEND_INT64(out, "after", bson_get_monotonic_time());
+    BSON_APPEND_INT64(out, "value", mongoc_server_description_last_update_time(sd));
+    BSON_APPEND_INT64(out, "writtenMS", sd->last_write_date_ms);
+}
+
 bool selection_query(const char *api, const bson_t *req, bson_t *out) {
     bson_t data;
+    if (!strcmp(api, "mongoc_server_description_last_update_time")) {
+        subdoc(req, "clockFixture", &data);
+        mongoc_server_description_t *sd = bson_malloc0(sizeof(*sd));
+        mongoc_server_description_init(sd, "localhost:27017", 1);
+        record_clock(sd, &data, out);
+        mongoc_server_description_destroy(sd);
+        bson_destroy(&data);
+        return true;
+    }
     if (!strcmp(api, "mongoc_server_description_round_trip_time")) {
         subdoc(req, "rttFixture", &data);
         mongoc_server_description_t *sd = bson_malloc0(sizeof(*sd));
         mongoc_server_description_init(sd, "localhost:27017", 1);
-        if (bson_has_field(&data, "previous")) sd->round_trip_time_msec = number(&data, "previous");
-        mongoc_server_description_update_rtt(sd, number(&data, "sample"));
+        if (bson_has_field(&data, "disconnect")) {
+            record_hello(sd, number(&data, "previous"), NULL);
+            bson_error_t error = {0};
+            bson_set_error(&error, MONGOC_ERROR_STREAM, MONGOC_ERROR_STREAM_CONNECT, "test disconnect");
+            mongoc_server_description_handle_hello(sd, NULL, MONGOC_RTT_UNSET, &error);
+            if (bson_has_field(&data, "sample")) record_hello(sd, number(&data, "sample"), NULL);
+            if (bson_has_field(&data, "subsequent")) record_hello(sd, number(&data, "subsequent"), NULL);
+        } else {
+            if (bson_has_field(&data, "previous")) sd->round_trip_time_msec = number(&data, "previous");
+            mongoc_server_description_update_rtt(sd, number(&data, "sample"));
+        }
         BSON_APPEND_INT64(out, "value", mongoc_server_description_round_trip_time(sd));
         mongoc_server_description_destroy(sd);
         bson_destroy(&data);

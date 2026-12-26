@@ -265,7 +265,7 @@ from mongo80 import generic_commands
 from mongo80 import dbrefs
 from mongo80 import uuid_binary
 from mongo80 import catalog_enumeration, enumerate_collections, ocsp_prose, scram_prose, secondary_seeds
-from mongo80 import server_choice
+from mongo80 import description_times, server_choice
 from mongo80 import discovery_phases
 from mongo80 import discovery_roles
 from mongo80 import lag_prose
@@ -2649,6 +2649,7 @@ def local_cases():
     zone = {r["owner"]: r["answers"] for r in sources.rows("dns_zone")}
     return {driver_runtime.SUITE: [driver_runtime.program(sources.C_DRIVER["version"])],
             library.SUITE: [*library.histories(), *server_choice.histories(sources.rows("selection_fixtures")),
+                            *description_times.histories(),
                             *discovery_phases.histories(sources.rows("discovery_fixtures")),
                             *discovery_roles.histories(sources.rows("discovery_fixtures"))],
             bson_time.SUITE: bson_time.histories(sources.rows("oid_times")),

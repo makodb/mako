@@ -225,7 +225,8 @@ bool library_query(const char *api, const bson_t *req, bson_t *out) {
     if (bson_has_field(req, "discoveryFixture") || bson_has_field(req, "topologyProbe") ||
         bson_has_field(req, "initialSettings"))
         return discovery_query(api, req, out);
-    if (bson_has_field(req, "selectionFixture") || bson_has_field(req, "rttFixture"))
+    if (bson_has_field(req, "selectionFixture") || bson_has_field(req, "rttFixture") ||
+        bson_has_field(req, "clockFixture"))
         return selection_query(api, req, out);
     if (!strcmp(api, "mongoc_handshake_data_append")) {
         bool ok = mongoc_handshake_data_append(text(req, "driverName"), text(req, "driverVersion"),

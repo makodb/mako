@@ -195,6 +195,10 @@ def comparisons(entries, failed):
             base = name.removesuffix("_261").replace("uri_constraints_repeat_", "uri_constraints_", 1)
             require(base in entries, "missing public local program")
             relation = local_relation(entries[base], release)
+        elif suite == "library" and name.startswith("driver-library-rtt-") and name.endswith("_261"):
+            base = name.removesuffix("_261")
+            require(base in entries, "missing public RTT program")
+            relation = local_relation(entries[base], release)
         elif suite == "library" and name.endswith("_261"):
             from driver_tail import description_difference
             base = name.removesuffix("_261")

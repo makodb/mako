@@ -248,9 +248,10 @@ def invoke_runtime(binary, plan):
 @cache
 def _library_inputs():
     from contract_export import canonical, term
-    from mongo80 import discovery_phases, discovery_roles, library, server_choice
+    from mongo80 import description_times, discovery_phases, discovery_roles, library, server_choice
     import sources
     programs = [*library.histories(), *server_choice.histories(sources.rows("selection_fixtures")),
+                *description_times.histories(),
                 *discovery_phases.histories(sources.rows("discovery_fixtures")),
                 *discovery_roles.histories(sources.rows("discovery_fixtures"))]
     return {p.name: (p, canonical(term(p))) for p in programs}

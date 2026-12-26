@@ -3291,6 +3291,7 @@
 {"source": "libmongoc/src/libmongoc/src/mongoc/mongoc-scram.c", "lines": 1366}
 {"source": "libmongoc/src/libmongoc/src/mongoc/mongoc-server-api.c", "lines": 117}
 {"source": "libmongoc/src/libmongoc/src/mongoc/mongoc-server-api.h", "lines": 65}
+{"source": "libmongoc/src/libmongoc/src/mongoc/mongoc-server-description-private.h", "lines": 240}
 {"source": "libmongoc/src/libmongoc/src/mongoc/mongoc-server-description.c", "lines": 1330}
 {"source": "libmongoc/src/libmongoc/src/mongoc/mongoc-server-description.h", "lines": 61}
 {"source": "libmongoc/src/libmongoc/src/mongoc/mongoc-server-monitor.c", "lines": 1483}

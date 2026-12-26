@@ -14602,6 +14602,17 @@ The 36 runner programs matched 218 of 218 MongoDB steps. The report
 replayed, two manifests agreed and 3,928 offline checks passed.
 No Mako run.
 
+**Measure the server description clocks across disconnect and delayed hello**
+(`24311536b53ac933`, 23,261 histories, 5,469 rules, 2,776 documents).
+The selection test recommends a zero reset and the monitoring rule
+clears RTT. The C getter returned -1. A negative sample other than
+that sentinel entered the private C average. Four separate release
+predictions matched. The library suite matched 4,293 of 4,433 calls.
+The first offline check found four unregistered cleanup positions.
+After registering their exact alternative predicates all calls received
+verdicts. All 261 live steps passed. Both reports replayed, two
+manifests agreed and 3,931 offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

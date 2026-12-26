@@ -7,6 +7,7 @@ import contract
 from contract_export import canonical, term
 from mongo80 import client_metadata, grid_partial, grid_streams, socket_calls, uri_parser, uri_release
 from mongo80 import retry_clocks
+from mongo80 import description_times
 from mongo80.terms import Contains, Violation, check, same_pattern
 
 
@@ -18,9 +19,12 @@ class Condition:
     missing_uri: bool
 
 
+DESCRIPTIONS = ("driver-library-discovery-", "driver-library-availability-", description_times.PREFIX)
+
+
 def description_difference(original, release):
     """An owned snapshot, identical calls and one differing response predicate."""
-    if not (original.name.startswith(("driver-library-discovery-", "driver-library-availability-"))
+    if not (original.name.startswith(DESCRIPTIONS)
             and release.name == original.name + "_261"
             and same_pattern(replace(original, name=release.name, steps=release.steps), release)):
         raise ValueError("different topology programs")
@@ -28,8 +32,13 @@ def description_difference(original, release):
                if not same_pattern(s, t)]
     n, = changes
     left, right = original.steps[n - 1], release.steps[n - 1]
-    if not (1 < n < len(original.steps) and right.rules in (
-            ("client.sdam_diagnostic_261",), ("client.sdam_version_261",), ("client.sdam_incompatible",))
+    if original.name.startswith(description_times.PREFIX):
+        disputed = left.rules in ((description_times.DISCONNECT,), (description_times.NEGATIVE,)) and (
+            right.rules == (left.rules[0] + "_261",) and "rttFixture" in right.request)
+    else:
+        disputed = right.rules in (("client.sdam_diagnostic_261",), ("client.sdam_version_261",),
+                                   ("client.sdam_incompatible",))
+    if not (1 < n < len(original.steps) and disputed
             and same_pattern(replace(left, rules=right.rules, expect=right.expect), right)
             and not same_pattern(left.expect, right.expect)
             and all(s.request["api"] in ("mongoc_cleanup", "mongoc_topology_description_destroy")
@@ -66,7 +75,7 @@ def conditions():
     register(base, 2, release.name, alternate.expect)
     descriptions = {p.name: p for p in local[contract.library.SUITE]}
     for name, release in descriptions.items():
-        if name.startswith(("driver-library-discovery-", "driver-library-availability-")) and name.endswith("_261"):
+        if name.startswith(DESCRIPTIONS) and name.endswith("_261"):
             base = descriptions[name.removesuffix("_261")]
             n = description_difference(base, release)
             register(base, n, release.name, release.steps[n - 1].expect)

@@ -83,7 +83,8 @@ class DiscoveryRoles(unittest.TestCase):
             self.assertEqual(condition.expect, alternate.steps[n - 1].expect)
             groups[alternate.steps[n - 1].rules[0]] += 1
         self.assertEqual(groups, {"client.sdam_incompatible": 92, "client.sdam_version_261": 29,
-                                  "client.sdam_diagnostic_261": 15})
+                                  "client.sdam_diagnostic_261": 15, "client.rtt_negative_261": 2,
+                                  "client.rtt_disconnect_261": 2})
 
     def test_a_mismatched_or_changed_call_cannot_authorize_cleanup(self):
         alt = next(p for n, p in self.ps.items() if n.startswith("driver-library-availability-")
