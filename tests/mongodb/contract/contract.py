@@ -273,6 +273,7 @@ from mongo80 import monitor_deadlines
 from mongo80 import socket_deadlines
 from mongo80 import search_helpers
 from mongo80 import pool_logging
+from mongo80 import cmap_scripts
 from mongo80 import budget_options, budget_sessions, catalog_deadlines, read_deadlines, retry_budget
 from mongo80 import catalog_enumeration, enumerate_collections, ocsp_prose, scram_prose, secondary_seeds
 from mongo80 import description_times, server_choice
@@ -2901,6 +2902,7 @@ def monitoring_programs():
 
 def helper_programs():
     return [*driver_helpers.histories(), vector_helpers.program(sources.rows("bson_vectors")),
+            *cmap_scripts.histories(sources.rows("cmap_scripts")),
             *handshake_helpers.histories(), *metadata_updates.histories(sources.rows("handshake_updates")),
             *plain_validation.histories(), server_choice.window_program(sources.rows("selection_fixtures"))]
 
@@ -4289,6 +4291,7 @@ def _suites():
             socket_deadlines.SUITE: [p for p in helpers if p.suite == socket_deadlines.SUITE],
             search_helpers.SUITE: [p for p in helpers if p.suite == search_helpers.SUITE],
             pool_logging.SUITE: [p for p in helpers if p.suite == pool_logging.SUITE],
+            cmap_scripts.SUITE: [p for p in helpers if p.suite == cmap_scripts.SUITE],
             retry_budget.SUITE: [p for p in helpers if p.suite == retry_budget.SUITE],
             generic_commands.SUITE: [p for p in helpers if p.suite == generic_commands.SUITE],
             dbrefs.SUITE: [p for p in helpers if p.suite == dbrefs.SUITE],

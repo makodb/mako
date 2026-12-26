@@ -88,6 +88,11 @@ class DriverHelpers(unittest.TestCase):
                 for p in calls:
                     if p.suite == contract.secondary_seeds.SUITE:
                         self.assertTrue(contract.secondary_seeds.registered(p))
+                    elif p.suite == contract.cmap_scripts.SUITE:
+                        self.assertEqual(len(calls), 26)
+                        self.assertEqual({v.suite for v in calls}, {contract.cmap_scripts.SUITE})
+                        self.assertFalse(p.steps[0].request["integration"])
+                        self.assertNotIn("install", p.steps[0].request)
                     else:
                         self.assertIn(p.suite, contract.catalog_enumeration.SUITES)
             observed.extend(p.name for p in calls)

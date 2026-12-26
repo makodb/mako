@@ -901,6 +901,8 @@ def execute(target, plans, deployment, report, adapter):
                     report["searchCalls"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.pool_logging.SUITE:
                     report["poolMessages"].append({"history": plan.name, "sample": actual})
+                if plan.suite == contract.cmap_scripts.SUITE:
+                    report["cmapPrograms"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.retry_budget.SUITE:
                     report["retryBudgets"].append({"history": plan.name, "sample": actual})
                 if plan.suite == contract.budget_sessions.SUITE:
@@ -1490,6 +1492,22 @@ def deployment_groups(plans):
             yield profile, group
             continue
         if profile == fail_points.PROFILE:
+            # CMAP unit scripts create fresh driver pools. Their only server
+            # traffic is establishing connections. Fault scripts stay isolated.
+            unit = []
+            if any(getattr(p, "suite", None) == contract.cmap_scripts.SUITE for p in group):
+                registered = {p.name: p for p in contract.cmap_scripts.histories(contract.sources.rows("cmap_scripts"))}
+                rest = []
+                for p in group:
+                    if getattr(p, "suite", None) != contract.cmap_scripts.SUITE:
+                        rest.append(p)
+                        continue
+                    if not same_pattern(p, registered.pop(p.name, None)):
+                        raise ValueError("invalid or repeated CMAP program")
+                    (rest if p.steps[0].request["integration"] else unit).append(p)
+                group = rest
+            if unit:
+                yield profile, unit
             yield from enumeration_groups(profile, group)
             continue
         if profile == replica.X509:
@@ -1825,6 +1843,7 @@ def empty_counts():
             "socketClock": [],
             "searchCalls": [],
             "poolMessages": [],
+            "cmapPrograms": [],
             "retryBudgets": [], "stalenessSamples": []}
 
 
@@ -1954,6 +1973,7 @@ def evaluate_groups(target, binary, groups, adapter):
                       "socketClock",
                       "searchCalls",
                       "poolMessages",
+                      "cmapPrograms",
                       "retryBudgets", "selectionSamples", "stalenessSamples"):
             summary[field] += result[field]
         witnesses.update(result["passingWitnesses"])

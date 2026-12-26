@@ -14848,6 +14848,18 @@ network error, explicit settings and level checks retain their own
 evidence. The report replayed, two manifests agreed and 4,011 offline
 checks passed. No Mako run.
 
+**Execute the published pool schedules on a private MongoDB endpoint**
+(`7e0e39839d35c326`, 23,509 histories, 5,738 rules, 2,810 documents).
+The 26 unit and seven integration schedules describe 212 operations
+and 168 ordered events. PyMongo matched 30 of 33 primary predicates
+and four of four independent checks. Two timeout strings added the
+pool size and wait limit. On a failed background handshake, the
+connection closed before server discovery cleared the pool. This
+matches the procedural reading and conflicts with the event array.
+Only the 26 unit schedules shared a process. The 33 scenarios took
+25.367 seconds. The report replayed, two manifests agreed and 4,017
+offline checks passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

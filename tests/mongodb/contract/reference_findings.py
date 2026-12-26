@@ -331,6 +331,22 @@ TOPICS = (
      "client.pool_log_idle client.pool_log_stale client.pool_log_disconnect "
      "client.pool_log_timeout client.pool_log_zero_idle client.pool_log_zero_wait "
      "client.pool_log_zero_size client.pool_log_zero_minimum"),
+    ("Published CMAP event schedules",
+     "client.cmap_connection_must_have_id client.cmap_connection_must_order_ids "
+     "client.cmap_checkin_destroy_closed client.cmap_checkin_destroy_stale "
+     "client.cmap_checkin_make_available client.cmap_checkin client.cmap_checkout_connection "
+     "client.cmap_checkout_custom_max_connecting_is_enforced client.cmap_checkout_error_closed "
+     "client.cmap_checkout_max_connecting_is_enforced client.cmap_checkout_max_connecting_timeout "
+     "client.cmap_checkout_min_pool_size_connection_max_connecting client.cmap_checkout_multiple "
+     "client.cmap_checkout_no_idle client.cmap_checkout_no_stale "
+     "client.cmap_checkout_returned_connection_max_connecting client.cmap_clear_clears_waitqueue "
+     "client.cmap_clear_interrupting_pending_connections client.cmap_clear_min_size "
+     "client.cmap_clear_paused client.cmap_clear_ready "
+     "client.cmap_clear_schedule_run_interrupt_in_use_connections_false "
+     "client.cmap_close_destroy_conns client.cmap_close client.cmap_create_max_size "
+     "client.cmap_create_min_size_error client.cmap_create_min_size "
+     "client.cmap_create_with_options client.cmap_create client.cmap_ready_ready "
+     "client.cmap_ready client.cmap_wait_queue_fairness client.cmap_wait_queue_timeout"),
     ("Trace exception types", "client.trace_network client.trace_server"),
     ("Trace error placement and redaction", "client.span_retry_clean client.span_retry_first "
      "client.span_server_code client.span_server_app client.span_server_record client.span_network_command "

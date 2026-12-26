@@ -1112,6 +1112,7 @@ def inventory(offline, write):
         import published_logs
         import published_selection
         import published_topology
+        import published_cmap
         import published_pool_events
         import published_auth_retries
         import published_auth_monitor
@@ -1366,6 +1367,7 @@ def inventory(offline, write):
                    "encryption_prose": vault_cases.numbered(docs, vault_examples, qe_inputs),
                    "oidc_prose": oidc_cases.numbered(docs, root),
                    "trace_prose": trace_cases.numbered(docs),
+                   "cmap_scripts": published_cmap.rows(docs),
                    "socks_prose": socks_cases.rows(docs),
                    "generic_commands": generic_cases.rows(docs),
                    "dbrefs": dbref_cases.cases(docs),

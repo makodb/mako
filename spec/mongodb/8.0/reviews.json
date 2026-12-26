@@ -1084,6 +1084,34 @@
       ],
       "reason": "Check the sequence of logged pool operations, durations, reasons and connection identities independently from the prescribed wording of the stale reason."
     },
+    "client.cmap_checkout_error_closed_type": {
+      "kind": "driver",
+      "related": [
+        "client.cmap_checkout_error_closed"
+      ],
+      "reason": "The published case includes an error type and exact message. Keep the class and event comparison separately visible if the text differs in the driver."
+    },
+    "client.cmap_checkout_max_connecting_timeout_type": {
+      "kind": "driver",
+      "related": [
+        "client.cmap_checkout_max_connecting_timeout"
+      ],
+      "reason": "The published case includes an error type and exact message. Keep the class and event comparison separately visible if the text differs in the driver."
+    },
+    "client.cmap_wait_queue_timeout_type": {
+      "kind": "driver",
+      "related": [
+        "client.cmap_wait_queue_timeout"
+      ],
+      "reason": "The published case includes an error type and exact message. Keep the class and event comparison separately visible if the text differs in the driver."
+    },
+    "client.cmap_create_min_size_error_establish": {
+      "kind": "interpretation",
+      "related": [
+        "client.cmap_create_min_size_error"
+      ],
+      "reason": "The published event array puts clear before close. The establishment pseudocode closes before throwing and the caller delegates the thrown error to server discovery. Compare both orders on the same monitor and pool."
+    },
     "api.primary_execution": {
       "kind": "interpretation",
       "reason": "The manual, version list and declaration support strict refusal. A separate application of the ordinary move postcondition tests what happened if the command executed. It grants no admission to version one.",

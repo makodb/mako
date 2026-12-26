@@ -153,6 +153,7 @@ class SuiteTests(unittest.TestCase):
                             "socket-deadlines": helpers,
                             "search-helpers": helpers,
                             "pool-logging": helpers,
+                            "cmap-programs": helpers,
                             "retry-deadlines": helpers,
                             "generic-commands": helpers,
                             "dbrefs": helpers,

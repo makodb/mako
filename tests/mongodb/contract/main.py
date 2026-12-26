@@ -134,6 +134,7 @@ def command_line():
                                           "socket-deadlines",
                                           "search-helpers",
                                           "pool-logging",
+                                          "cmap-programs",
                                           "retry-deadlines",
                                           "generic-commands",
                                           "dbrefs",
