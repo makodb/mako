@@ -5,12 +5,16 @@ from itertools import product
 
 from . import dedicated, dedicated_auto as auto, dedicated_ranges, owners, partitions, placement, replica, routing
 from . import partition_distribution as stats, partition_moves as moves
-from .terms import Bind, History, Kind, OneOf, Ref, Step, WithinDelay, ok, require
+from .terms import Bind, History, Kind, OneOf, Ref, Step, WithinDelay, fail, ok, require
 
 
 SUITE = "partition-drain"
 WAIT = "partition.drain"
 ROWS = "partition.preserved"
+TASK = "partition.left_task"
+WINDOW = "partition.left_interval"
+WATCH = "partition_drain_left_indexed_cleanup"
+NAMESPACE = "route_partition_drain_left_indexed.items"
 LOCAL, EAST = routing.SHARD, owners.SHARD
 LAYOUTS = {"left": (LOCAL, EAST, EAST), "right": (EAST, EAST, LOCAL),
            "both": (LOCAL, EAST, LOCAL), "all": (LOCAL, LOCAL, LOCAL)}
@@ -61,6 +65,16 @@ def inspect(t, indexed):
         m.steps[-1] = replace(m.steps[-1], rules=(*m.steps[-1].rules, ROWS))
 
 
+def left_task(phase):
+    return auto.observe_task(phase, TASK, NAMESPACE, 0, 2)
+
+
+def short_wait():
+    # The deprecated starting key lies beyond every orphan in this schedule.
+    request = {"cleanupOrphaned": NAMESPACE, "startingFromKey": {"_id": 50}, "maxTimeMS": 1000}
+    return routing.admin("partition.left_wait", request, fail(50), member=True)
+
+
 def program(layout, *, indexed=False, restart=False, cleanup=False):
     require(type(cleanup) is bool and not (restart and cleanup), "one cleanup or recovery boundary")
     t = prepare(layout, indexed, restart)
@@ -73,6 +87,11 @@ def program(layout, *, indexed=False, restart=False, cleanup=False):
     m.steps.extend((dedicated_ranges.start(m.database), dedicated.listing("draining"),
                     *dedicated_ranges.pending(m.database)))
     start = Bind("beforeDrain", Kind.WALL_TIME)
+    watched = cleanup and indexed and layout == "left"
+    if watched:
+        require(t.ns == NAMESPACE and m.name + "_cleanup" == WATCH
+                and sorted(d["_id"] for d in retained) == [-7, -1], "indexed left donor range")
+        m.steps.append(left_task("absent"))
     if cleanup:
         m.steps.append(auto.donor_clock(before=True))
     else:
@@ -81,8 +100,14 @@ def program(layout, *, indexed=False, restart=False, cleanup=False):
     for point in (-7, 0, 20):
         if ranges.owner(point) == LOCAL:
             ranges.move(EAST, point=point)
+    if watched:
+        # A new owner in config.chunks does not establish that a delayed task is ready.
+        m.steps.extend((left_task("ready"), short_wait(), left_task("retained"),
+                        auto.check_window(auto.SECONDS, rule=WINDOW)))
     if cleanup:
         m.steps.extend(auto.cleanup(t.ns))
+        if watched:
+            m.steps.extend((left_task("absent"), auto.check_window(240, rule=WINDOW)))
         partitions.resident(m, ranges)
         retained = ()
     inspect(t, indexed)

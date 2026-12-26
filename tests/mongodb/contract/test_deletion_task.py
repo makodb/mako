@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import contract
-from mongo80 import dedicated_auto as m
+from mongo80 import dedicated_auto as m, partition_drain as drain
 from mongo80.terms import Binary, BsonLimit, Long, Millis, Violation, check
 import wire
 
@@ -85,6 +85,29 @@ class DeletionCases(unittest.TestCase):
             for ms in (1999, limit):
                 with self.assertRaises(Violation):
                     check(window, {"ok": 1, "localTime": Millis(ms)}, env)
+
+    def test_only_the_left_interval_is_pending_cleanup(self):
+        env = {m.UUID.name: COLLECTION}
+        record = {**task(), "nss": drain.NAMESPACE, "numOrphanDocs": Long(2),
+                  "range": {"min": {"_id": BsonLimit.MIN_KEY}, "max": {"_id": 0}}}
+        ready, retained, absent = map(drain.left_task, ("ready", "retained", "absent"))
+        check(ready.expect, reply(record), env)
+        check(retained.expect, reply(record), env)
+        for wrong in ({"_id": COLLECTION}, {"nss": m.NAMESPACE}, {"numOrphanDocs": 4},
+                      {"range": task()["range"]}, {"pending": True}):
+            with self.assertRaises(Violation):
+                check(retained.expect, reply({**record, **wrong}), env)
+        plan = drain.program("left", indexed=True, cleanup=True)
+        self.assertEqual([s for s in plan.steps if drain.TASK in s.rules], [absent, ready, retained, absent])
+        index = plan.steps.index(ready)
+        self.assertEqual(plan.steps[index-1], drain.migrated("left"))
+        self.assertEqual(plan.steps[index+1:index+4],
+                         (drain.short_wait(), retained, m.check_window(m.SECONDS, rule=drain.WINDOW)))
+        self.assertEqual(plan.steps[index+4].request[m.DELAY], 240)
+        self.assertEqual(plan.steps[index+10:index+12], (absent, m.check_window(240, rule=drain.WINDOW)))
+        changed = replace(plan, steps=tuple(m.deletion_task("ready") if s == ready else s for s in plan.steps))
+        with self.assertRaisesRegex(ValueError, "two-shard|wait"):
+            contract.validate([changed], contract.rulebook())
 
     def test_unregistered_wait_is_rejected(self):
         h = m.program("watched")

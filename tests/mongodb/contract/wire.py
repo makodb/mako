@@ -375,7 +375,7 @@ def exchange(connection, number, step, env, *, workload=None, moving=None, check
                     raise TimeoutError("empty donor remained registered after the forced migration for 30 seconds")
                 if "reshape.observe" in step.rules:
                     raise TimeoutError("no private resharding operation visible within 30 seconds")
-                if dedicated_auto.TASK in step.rules:
+                if {dedicated_auto.TASK, "partition.left_task"}.intersection(step.rules):
                     raise TimeoutError("no ready deletion task for the migrated UUID within 30 seconds")
                 if "reshape.local" in step.rules:
                     raise TimeoutError("no private unshard request visible within 30 seconds")

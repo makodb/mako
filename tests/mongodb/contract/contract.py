@@ -2461,6 +2461,7 @@ def validate(plans, rules, layer="wire"):
                                             or step == dedicated_auto.queued_completion()
                                             or step == dedicated_auto.moved()
                                             or plan.name == dedicated_auto.WATCH and step == dedicated_auto.deletion_task("ready")
+                                            or plan.name == partition_drain.WATCH and step == partition_drain.left_task("ready")
                                             or partition_drain.WAIT in step.rules and step in (
                                                 partition_drain.migrated(k) for k in partition_drain.LAYOUTS)
                                             or partition_pause.ROUND in step.rules and step in (

@@ -66,7 +66,10 @@ class PartitionDrainTests(unittest.TestCase):
         _, after, written = [metrics(s) for s in plan.steps if "distribution.uniform" in s.rules]
         self.assertEqual(set(after), {"east"})
         self.assertEqual(set(written), {"east"})
-        self.assertEqual(sum(step.command == "cleanupOrphaned" for step in plan.steps), 1)
+        first, second = [step for step in plan.steps if step.command == "cleanupOrphaned"]
+        self.assertEqual(first, model.short_wait())
+        self.assertNotIn("maxTimeMS", second.request)
+        self.assertEqual(second.request["cleanupOrphaned"], model.NAMESPACE)
         plan = model.recovery()
         boundary, = [i for i, s in enumerate(plan.steps) if s.reopen_before]
         self.assertEqual(plan.steps[boundary].preserve, ("partitionId",))

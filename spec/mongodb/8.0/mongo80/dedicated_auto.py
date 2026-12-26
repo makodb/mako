@@ -57,6 +57,10 @@ def donor_clock(*, before):
 
 
 def deletion_task(phase):
+    return observe_task(phase, TASK, NAMESPACE, BsonLimit.MAX_KEY, 4)
+
+
+def observe_task(phase, rule, namespace, maximum, count):
     """Observe the donor's record without changing or extending the migration."""
     require(phase in ("absent", "ready", "retained"), "one observed task phase")
     query = {"collectionUuid": UUID}
@@ -64,13 +68,13 @@ def deletion_task(phase):
         query["pending"] = {"$exists": False}
     request = {"find": "rangeDeletions", "filter": query, "$db": "config"}
     task = {"_id": Bind(TASK_ID.name, TASK_ID.kind) if phase == "ready" else TASK_ID,
-            "nss": NAMESPACE, "collectionUuid": UUID, "donorShardId": routing.SHARD,
-            "range": {"min": {"_id": BsonLimit.MIN_KEY}, "max": {"_id": BsonLimit.MAX_KEY}},
-            "whenToClean": "delayed", "numOrphanDocs": Number(4, True)}
+            "nss": namespace, "collectionUuid": UUID, "donorShardId": routing.SHARD,
+            "range": {"min": {"_id": BsonLimit.MIN_KEY}, "max": {"_id": maximum}},
+            "whenToClean": "delayed", "numOrphanDocs": Number(count, True)}
     ns = "config.rangeDeletions"
     empty = placement.cursor([], ns)
     found = placement.cursor([Contains(task, ("pending",))], ns)
-    return Step((*routing.WIRE, TASK), request, empty if phase == "absent" else found, on_member=True,
+    return Step((*routing.WIRE, rule), request, empty if phase == "absent" else found, on_member=True,
                 pending=empty if phase == "ready" else None)
 
 
@@ -79,10 +83,10 @@ def bounded_wait():
     return routing.admin(SHORT, request, fail(50), member=True)
 
 
-def check_window(seconds):
+def check_window(seconds, *, rule=EARLY):
     require(type(seconds) is int and seconds in (SECONDS, 240), "short or increased delay")
     interval = WithinDelay(Ref("beforeMigration", Kind.WALL_TIME), seconds * 1000)
-    return routing.admin(EARLY, {"hello": 1}, ok(localTime=interval), member=True)
+    return routing.admin(rule, {"hello": 1}, ok(localTime=interval), member=True)
 
 
 def cleanup(ns):

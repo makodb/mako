@@ -14729,6 +14729,18 @@ supply the ceiling. The type checks now preserve exact Decimal128 bounds.
 The report replayed, two manifests agreed and 3,973 offline checks passed.
 No Mako run.
 
+**Check the indexed donor task before changing the orphan retention delay**
+(`6a4ae9bebf98605e`, 23,367 histories, 5,587 rules, 2,777 documents).
+After a timeout in the full audit, the old partition suite passed
+708 of 708 steps on a separate repeat. The revised schedule observes
+the two orphans in the negative range and checks their task identity
+across a one-second cleanup timeout. Only then does the test raise the
+retention parameter. The task disappears before the longer delay.
+All 715 partition and 445 automatic migration steps passed. These
+observations do not establish the cause of the earlier timeout.
+Both reports replayed, two manifests agreed and 3,974 offline checks
+passed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
