@@ -13969,6 +13969,14 @@ exact bytes. Four private controls retained 14 differences. MongoDB
 passed 132 storage and 193 projection steps. All seven reports
 replayed. No Mako run.
 
+**Isolated validation switches and non-string collection names**
+(`a1b999e6fd677896`, 21,559 histories, 5,213 rules, 2,759 documents).
+Both manifests agreed and 3,749 tests passed. All 118
+[diagnostic value steps](interface.md#diagnostic-option-values)
+matched. The two controls retained ten binary option differences
+and three independent prediction differences across 448 steps.
+All three reports replayed. No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

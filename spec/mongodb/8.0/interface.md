@@ -13001,6 +13001,25 @@ event, reply, error domain and the code of each separate failure.
 | [compact](https://www.mongodb.com/docs/v8.0/reference/command/compact/) | Check the estimate and forbid a freed-byte count on a dry run. Require the same rows and index definitions before and after it. |
 | [profile](https://www.mongodb.com/docs/v8.0/reference/command/profile/) | Reject a rate of 1.5 as well as malformed types. Read back the old state before changing it. Require a shared sampling rate and threshold, database-local level and filter, and restored defaults. Keep the separate published note comparison on first filter installation. |
 
+### Diagnostic option values
+
+The [value controls](mongo80/diagnostic_values.py) hold one validation
+mode fixed and change only the other flag. For each pair, require
+successful validation with either mode enabled alone and a command
+error when both are enabled. Pair metadata with full, repair and
+explicit BSON conformance. Also pair repair with explicit conformance.
+Read back the UUID after every attempt, then verify all documents
+and both original indexes.
+
+For `dbHash.collections`, start with two existing names and replace
+the second name with a number, null, an object or another array.
+Require a command error without partial membership, UUIDs or a digest.
+Repeat the complete valid selection between errors. A final one-name
+selection checks filtering, followed by another full selection.
+Run the same checks through the C driver and compare the returned
+error code with its server reply. The separate tests of a binary
+value for the entire option retain their own predictions.
+
 ### Cursor and capped collection option types
 
 A [standalone cursor](mongo80/cursor_collection.py) over ten rows

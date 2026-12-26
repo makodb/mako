@@ -206,6 +206,7 @@ from mongo80 import monitored_admin, monitored_interrupt, monitored_replica, mon
 from mongo80 import applied_defaults, default_admission, default_propagation
 from mongo80.stable import histories as stable_histories
 from mongo80 import capped_option_pairs, catalog_option_pairs, diagnostic_option_pairs
+from mongo80 import diagnostic_values
 from mongo80 import identity_option_pairs, index_option_pairs, map_option_pairs, option_pairs
 from mongo80 import declared_find_documents
 from mongo80 import declared_boolean_writes, declared_routing_booleans
@@ -303,6 +304,7 @@ OPTION_TYPES = {"read_type_": option_pairs, "write_type_": write_option_pairs,
                 "catalog_type_": catalog_option_pairs, "identity_type_": identity_option_pairs,
                 "shape_type_": shape_option_pairs, "capped_type_": capped_option_pairs,
                 "diagnostic_type_": diagnostic_option_pairs, "map_type_": map_option_pairs,
+                diagnostic_values.PREFIX: diagnostic_values,
                 "route_type_": route_option_pairs, "range_type_": range_option_pairs,
                 "move_type_": move_option_pairs, "recipient_type_": recipient_option_pairs,
                 "registration_type_": registration_option_pairs, search_option_pairs.PREFIX: search_option_pairs,
