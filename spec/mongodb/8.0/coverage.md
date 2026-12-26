@@ -1,6 +1,6 @@
 # MongoDB 8.0 contract coverage
 
-Snapshot `c3dc06ea1552d30e`. Regenerate with `coverage --matrix`.
+Snapshot `f57a6ebcff920af9`. Regenerate with `coverage --matrix`.
 These counts describe generated checks. A verdict for an individual target requires a separate run.
 
 Of 161 command pages, 154 have a required successful reply, 0 lack a raw example and 3 were removed.
@@ -857,6 +857,47 @@ Of 42 headings, 18 have an example that cites the plan directly, 22 point to a f
 | [transactions-convenient-api/transactions-convenient-api.md lines 319–322](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions-convenient-api/transactions-convenient-api.md#L319-L322) | linked via [README.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions-convenient-api/tests/README.md) | `client.callback_failure` | A failed callback is distinct from a failed commit. |
 | [transactions/transactions.md lines 818–823](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions/transactions.md#L818-L823) | linked via [README.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/transactions/tests/README.md) | `client.transaction_two_routers` | Router tests need an independent routed deployment. |
 | [uri-options/uri-options.md lines 147–150](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/uri-options/uri-options.md#L147-L150) | linked via [README.md](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/uri-options/tests/README.md) | `client.uri_options` | Compare typed options as well as parse results. |
+
+### CRUD driver signatures
+
+Two [source files](inventory/crud_declarations.jsonl) contribute 20 method signatures, 236 fields and 5 enum values. Their declaration comments contain 102 lines with uppercase modal terms outside the prose scan.
+
+The [bindings](inventory/crud_bindings.jsonl) count an option separately for each receiver and method or write model. Later-version options and the updateMany sort error are separate. Submitted counts distinct option names in the final operations of 109 [published programs](inventory/crud_programs.jsonl), including their nested models. This column omits other programs and contains no execution verdicts. A C route may require additional arguments or a generic command.
+
+| Declaration | Current | Deprecated | Later | Error | Submitted | C route |
+|---|---:|---:|---:|---:|---:|---|
+| [`Collection.aggregate`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L148) | 9 | 0 | 2 | 0 | 4 | `mongoc_collection_aggregate` |
+| [`Collection.count`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L158) | 6 | 0 | 2 | 0 | 0 | `mongoc_collection_read_command_with_opts` |
+| [`Collection.countDocuments`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L168) | 6 | 0 | 2 | 0 | 1 | `mongoc_collection_count_documents` |
+| [`Collection.estimatedDocumentCount`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L176) | 2 | 0 | 1 | 0 | 0 | `mongoc_collection_estimated_document_count` |
+| [`Collection.distinct`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L186) | 4 | 0 | 2 | 0 | 0 | `mongoc_collection_read_command_with_opts` |
+| [`Collection.find`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L196) | 19 | 3 | 2 | 0 | 4 | `mongoc_collection_find_with_opts` |
+| [`Collection.findOne`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L203) | 15 | 3 | 2 | 0 | 0 | `mongoc_collection_find_with_opts`, `mongoc_cursor_next` |
+| [`Database.aggregate`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L218) | 9 | 0 | 2 | 0 | 0 | `mongoc_database_aggregate` |
+| [`Collection.bulkWrite`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L978) | 4 | 0 | 1 | 0 | 0 | `mongoc_collection_create_bulk_operation_with_opts`, `mongoc_bulk_operation_execute` |
+| [`Collection.insertOne`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L987) | 2 | 0 | 1 | 0 | 1 | `mongoc_collection_insert_one` |
+| [`Collection.insertMany`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L1002) | 3 | 0 | 1 | 0 | 1 | `mongoc_collection_insert_many` |
+| [`Collection.deleteOne`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L1010) | 4 | 0 | 1 | 0 | 3 | `mongoc_collection_delete_one` |
+| [`Collection.deleteMany`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L1018) | 4 | 0 | 1 | 0 | 3 | `mongoc_collection_delete_many` |
+| [`Collection.replaceOne`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L1026) | 7 | 0 | 1 | 0 | 4 | `mongoc_collection_replace_one` |
+| [`Collection.updateOne`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L1034) | 8 | 0 | 1 | 0 | 4 | `mongoc_collection_update_one` |
+| [`Collection.updateMany`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L1042) | 7 | 0 | 1 | 1 | 3 | `mongoc_collection_update_many` |
+| [`Collection.WriteModel.insertOne`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L1440) | 0 | 0 | 0 | 0 | 0 | `mongoc_bulk_operation_insert_with_opts` |
+| [`Collection.WriteModel.deleteOne`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L1450) | 2 | 0 | 0 | 0 | 0 | `mongoc_bulk_operation_remove_one_with_opts` |
+| [`Collection.WriteModel.deleteMany`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L1481) | 2 | 0 | 0 | 0 | 0 | `mongoc_bulk_operation_remove_many_with_opts` |
+| [`Collection.WriteModel.replaceOne`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L1512) | 4 | 0 | 0 | 0 | 0 | `mongoc_bulk_operation_replace_one_with_opts` |
+| [`Collection.WriteModel.updateOne`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L1568) | 5 | 0 | 0 | 0 | 0 | `mongoc_bulk_operation_update_one_with_opts` |
+| [`Collection.WriteModel.updateMany`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L1633) | 4 | 0 | 0 | 0 | 0 | `mongoc_bulk_operation_update_many_with_opts` |
+| [`Collection.findOneAndDelete`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L2044) | 7 | 0 | 1 | 0 | 3 | `mongoc_collection_find_and_modify_with_opts` |
+| [`Collection.findOneAndReplace`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L2053) | 10 | 0 | 1 | 0 | 3 | `mongoc_collection_find_and_modify_with_opts` |
+| [`Collection.findOneAndUpdate`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md#L2062) | 11 | 0 | 1 | 0 | 4 | `mongoc_collection_find_and_modify_with_opts` |
+| [`MongoClient.bulkWrite`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/bulk-write.md#L31) | 6 | 0 | 1 | 0 | 6 | `mongoc_client_bulkwrite_new`, `mongoc_bulkwrite_execute` |
+| [`MongoClient.WriteModel.insertOne`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/bulk-write.md#L46) | 0 | 0 | 0 | 0 | 0 | `mongoc_bulkwrite_append_insertone` |
+| [`MongoClient.WriteModel.updateOne`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/bulk-write.md#L53) | 5 | 0 | 0 | 0 | 5 | `mongoc_bulkwrite_append_updateone` |
+| [`MongoClient.WriteModel.updateMany`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/bulk-write.md#L103) | 4 | 0 | 0 | 0 | 3 | `mongoc_bulkwrite_append_updatemany` |
+| [`MongoClient.WriteModel.replaceOne`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/bulk-write.md#L145) | 4 | 0 | 0 | 0 | 4 | `mongoc_bulkwrite_append_replaceone` |
+| [`MongoClient.WriteModel.deleteOne`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/bulk-write.md#L188) | 2 | 0 | 0 | 0 | 2 | `mongoc_bulkwrite_append_deleteone` |
+| [`MongoClient.WriteModel.deleteMany`](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/bulk-write.md#L210) | 2 | 0 | 0 | 0 | 2 | `mongoc_bulkwrite_append_deletemany` |
 
 ## Published C driver tests
 

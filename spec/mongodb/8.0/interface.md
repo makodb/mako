@@ -17422,6 +17422,43 @@ then repeats recovery after removal. Arbitrary query forms, framework
 selection beyond classic, in-flight changes and cross-node propagation
 remain open.
 
+## Driver CRUD declarations
+
+The [CRUD](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/crud.md)
+and [client bulk write](https://github.com/mongodb/specifications/blob/49d9ac24315a5d4b3d0ab367bdc42b4374dd5e6d/source/crud/bulk-write.md)
+specifications use typed declarations inside code blocks. The
+[extractor](../../../tests/mongodb/contract/crud_declarations.py) records
+[types](inventory/crud_declarations.jsonl), including the two alternative
+verbose bulk result layouts, optionality, deprecation, introduction
+versions and line locations. Preserve the document as part of a type's
+identity. Only a collection interface can be reopened for another group
+of methods. Keep each result layout separately. A change to an example
+boundary, an unknown member syntax or a missing C symbol requires review.
+
+Resolve an [operation](inventory/crud_bindings.jsonl) by receiver and
+method. Its arguments combine all positional names with a subset of
+its declared options. A collection bulk request contains tagged models.
+A client bulk model also names its database and collection. Recur using
+the corresponding model declarations. Both kinds of bulk writes and
+insertMany default to ordered execution even when the caller leaves out
+the option. The [input check](mongo80/crud_surface.py) accepts the finite
+test representation, including a document or pipeline for update. The
+command and result predicates determine wire representations and effects.
+
+Expand FindOneOptions by removing batchSize, cursorType, limit and
+noCursorTimeout. Keep the deprecated count signature and find options
+visible. A shared update signature can express sort, which is invalid on
+updateMany. Exclude this case from positive programs. Likewise exclude
+rawData introduced for 8.2 and querySettings introduced for 9.0. A raw
+field of the same name in an 8.0 command declaration alone cannot grant a
+driver option.
+
+The [table](coverage.md#crud-driver-signatures) lists the C functions
+used to express each abstract operation, including generic commands and
+shared helpers. Count a submitted field only when it occurs on that
+receiver in a published program's final call. Other model histories,
+setup, command results and behavioral coverage are separate questions.
+
 ## Published CRUD programs
 
 The [extractor](../../../tests/mongodb/contract/published_crud.py) checks

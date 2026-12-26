@@ -14135,6 +14135,19 @@ were constructed. The latter ran in an isolated process with network
 access blocked. Neither submitted a find or invoked the callback.
 All three selections replayed. No Mako run.
 
+**Typed CRUD declarations and option bindings**
+(`f57a6ebcff920af9`, 21,802 histories, 5,274 rules, 2,771 documents).
+The two pinned [CRUD documents](interface.md#driver-crud-declarations)
+supply 20 method signatures, 236 fields, five enum values and 102
+lines with uppercase modal terms inside declarations. The
+[receiver table](coverage.md#crud-driver-signatures) distinguishes
+177 current option positions, six deprecated, 27 for later servers
+and one invalid sort. Final calls in 109 published programs
+exercise 20 of 32 bindings and 60 option positions, counting nested
+models. Both manifests agreed. All 3,813 offline checks and all
+345 steps in the CRUD program selection passed. Replay agreed.
+No Mako run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.

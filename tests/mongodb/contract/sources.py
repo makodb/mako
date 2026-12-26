@@ -1154,6 +1154,7 @@ def inventory(offline, write):
         import published_hints
         import published_output
         import published_crud
+        import crud_declarations
         import crud_prose
         import stream_prose
         import session_prose
@@ -1183,6 +1184,8 @@ def inventory(offline, write):
         mode_tables.attach(commands, docs)
         default_tables.attach(commands, docs)
         headers, functions = c_headers.inventory(root)
+        crud_types = crud_declarations.extract(docs)
+        crud_bindings = crud_declarations.bind(crud_types, functions)
         audited = list(examples.extract(root))
         crud_inputs = list(published_crud.promote(root, audited))
         api_inputs = list(published_api.promote(root, audited, list(stable_rows(docs))))
@@ -1389,6 +1392,8 @@ def inventory(offline, write):
                    "silent_hints": hint_inputs,
                    "preferred_outputs": output_inputs,
                    "crud_programs": crud_inputs,
+                   "crud_declarations": crud_types,
+                   "crud_bindings": crud_bindings,
                    "crud_prose": crud_prose.extract(docs[crud_prose.PROSE], (root / crud_prose.TEST).read_text()),
                    "stream_prose": stream_prose.extract(docs[stream_prose.PROSE], (root / stream_prose.TEST).read_text()),
                    "session_prose": session_prose.extract(docs[session_prose.PROSE],
