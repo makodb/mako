@@ -14039,6 +14039,15 @@ listing and continuation, per-call and inherited read concern, and
 ObjectId generation across a fork. Unknown rules keep their review
 marker. All 29 focused report tests passed. No endpoint run.
 
+**Changes between reference audits**
+(`f7c097da4be82bcd`, 21,765 histories, 5,242 rules, 2,771 documents, unchanged).
+The [comparison](../../../tests/mongodb/contract/reference_changes.py)
+checks both revisions against their own manifests. It separates new,
+removed, edited and identical histories, including withheld positions.
+All 24 focused tests passed. Replaying the previous audit against
+itself gave exactly 920 repeated MongoDB steps and 61 repeated C
+programs. No endpoint run.
+
 Open. Every declaration, option, operator and operational capability needs
 evidence and a disposition. Retired comparisons and internal test commands
 cannot fill these gaps.
