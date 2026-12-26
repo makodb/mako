@@ -28,6 +28,11 @@ use sto_core::protocol::journal::{self, Entry, Journal, Record, TransactionId};
 
 mod materialization;
 pub use materialization::Options as MaterializationOptions;
+#[path = "log_rebuild.rs"]
+mod rebuild;
+pub use rebuild::{
+    rebuild, rebuild_with, recovery_identity, recovery_identity_with_placement, RecoveryIdentity,
+};
 const _: () = assert!(raft_host::MAX_COMMAND_BYTES >= crate::wire::MAX_BYTES);
 
 #[derive(Serialize, Deserialize)]
@@ -247,6 +252,40 @@ struct State {
     schema: Arc<Schema>,
 }
 impl State {
+    /// Prepare the same state machine for a host or exclusive offline replay.
+    /// No new transaction is admitted until the caller starts a host.
+    fn prepare(
+        store: &Arc<Store>,
+        schema: Arc<Schema>,
+        identity: Vec<u8>,
+        persistent: Arc<dyn mako_storage_api::PersistentApplication>,
+        limits: MaterializationOptions,
+        sync_writes: bool,
+    ) -> Result<Arc<Self>> {
+        if persistent.durable() != sync_writes {
+            return Err(storage("data engine and log durability policies differ"));
+        }
+        persistent.bind_identity(&identity).map_err(engine)?;
+        let replay = Replay::start(store, schema.clone())?;
+        let state = Arc::new(State {
+            owner: store.owner,
+            durable_transactions: sync_writes,
+            index: Mutex::new(Index::default()),
+            identity,
+            accelerated: store.database.persistent().is_none(),
+            limits,
+            gate: Mutex::new(Gate::default()),
+            faulted: AtomicBool::new(false),
+            persistent,
+            replay,
+            schema,
+        });
+        if state.accelerated && state.persistent.position().map_err(engine)?.index == 0 {
+            state.replay.bootstrap(state.persistent.clone())?;
+        }
+        state.load_persistent()?;
+        Ok(state)
+    }
     fn load_persistent(&self) -> Result<()> {
         let application = &self.persistent;
         let index = Index::from_metadata(
@@ -533,6 +572,7 @@ impl Driver {
 }
 struct Binding {
     host: Driver,
+    recovery: rebuild::Source,
     state: Arc<State>,
     group: Option<u64>,
     flusher: Mutex<Option<materialization::Flusher>>,
@@ -608,7 +648,6 @@ impl<C: Into<Mode>> Log<C> {
             Mode::Raft(config) => config.sync_writes,
         };
         let limits = limits.validate()?;
-        let accelerated = store.database.persistent().is_none();
         let persistent = match backing.or_else(|| store.database.persistent()) {
             Some(application) => application,
             None => {
@@ -627,28 +666,8 @@ impl<C: Into<Mode>> Log<C> {
                     .map_err(engine)?
             }
         };
-        if persistent.durable() != sync_writes {
-            return Err(storage("data engine and log durability policies differ"));
-        }
-        persistent.bind_identity(&identity).map_err(engine)?;
-        let replay = Replay::start(store, schema.clone())?;
-        let state = Arc::new(State {
-            owner: store.owner,
-            durable_transactions: sync_writes,
-            index: Mutex::new(Index::default()),
-            identity,
-            accelerated,
-            limits,
-            gate: Mutex::new(Gate::default()),
-            faulted: AtomicBool::new(false),
-            persistent,
-            replay,
-            schema,
-        });
-        if state.accelerated && state.persistent.position().map_err(engine)?.index == 0 {
-            state.replay.bootstrap(state.persistent.clone())?;
-        }
-        state.load_persistent()?;
+        let recovery = rebuild::Source::new(&config);
+        let state = State::prepare(store, schema, identity, persistent, limits, sync_writes)?;
         let initial_state = state.persistent.initial_state_id().map_err(engine)?;
         let (host, group) = match config {
             Mode::Raft(mut config) => {
@@ -700,6 +719,7 @@ impl<C: Into<Mode>> Log<C> {
         self.binding
             .set(Binding {
                 host,
+                recovery,
                 state,
                 group,
                 flusher: Mutex::new(flusher),

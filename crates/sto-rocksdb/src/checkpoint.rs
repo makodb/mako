@@ -18,6 +18,44 @@ pub struct Checkpoint {
     pub path: PathBuf,
 }
 impl Database {
+    // The native capture verifies all files, families and the sequence. Also
+    // check the application cut through the ordinary local reader before the
+    // host is allowed to make this artifact its new trim boundary.
+    #[cfg(feature = "s3-sim")]
+    fn verify_portable(&self, path: &Path, position: Position, live: &RocksBlobs) -> Result<()> {
+        if matches!(self.placement, crate::Placement::Local) {
+            return Ok(());
+        }
+        validate_identity(
+            path,
+            self.group,
+            position,
+            self.sync_writes,
+            self.distributed,
+        )?;
+        let image = RocksBlobs::from_native(Arc::new(
+            mako_rocksdb_store::RocksBlobs::inspect_checkpoint(path)?,
+        ))?;
+        validate_contents(
+            &image,
+            self.group,
+            position,
+            self.sync_writes,
+            self.distributed,
+        )?;
+        if self.distributed
+            && (image.get(crate::distributed::IDENTITY)?
+                != live.get(crate::distributed::IDENTITY)?
+                || crate::distributed::read_metadata(&image)?
+                    != crate::distributed::read_metadata(live)?)
+        {
+            return Err(Error::Corruption(
+                "portable checkpoint protocol mismatch".into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub fn checkpoint(&self, destination: &Path) -> Result<Checkpoint> {
         self.ensure_serving()?;
         let _gate = mutex(&self.apply_gate);
@@ -32,6 +70,8 @@ impl Database {
             self.distributed,
         )?;
         sync_tree(destination)?;
+        #[cfg(feature = "s3-sim")]
+        self.verify_portable(destination, position, &rocks)?;
         self.reclaim_generations_locked()?;
         Ok(Checkpoint {
             group: self.group,
@@ -55,6 +95,8 @@ impl Database {
             self.distributed,
         )?;
         sync_tree(destination)?;
+        #[cfg(feature = "s3-sim")]
+        self.verify_portable(destination, expected, &rocks)?;
         self.reclaim_generations_locked().map(|_| ())
     }
     /// Copy and fsync a private generation, validating native recovery and its
@@ -170,6 +212,17 @@ impl Database {
                 return Err(Error::Corruption("checkpoint term mismatch".into()));
             }
             let name = self.stage_checkpoint_locked(source, expected)?;
+            #[cfg(feature = "s3-sim")]
+            let (name, rocks) = match &self.placement {
+                crate::Placement::Simulation(base) => {
+                    crate::directory::import_cloud(&self.root, &self.root.join(&name), base)?
+                }
+                crate::Placement::Local => {
+                    let rocks = Arc::new(open_image(&self.root.join(&name), self.sync_writes)?);
+                    (name, rocks)
+                }
+            };
+            #[cfg(not(feature = "s3-sim"))]
             let rocks = Arc::new(open_image(&self.root.join(&name), self.sync_writes)?);
             if read_position(&rocks)? != expected {
                 return Err(Error::Corruption("staged position changed".into()));
@@ -314,11 +367,20 @@ fn validate_native(
         ));
     }
     let rocks = open_image(path, sync_writes)?;
+    validate_contents(&rocks, group, position, sync_writes, distributed)
+}
+fn validate_contents(
+    rocks: &RocksBlobs,
+    group: u64,
+    position: Position,
+    sync_writes: bool,
+    distributed: bool,
+) -> Result<()> {
     let expected_format = format_bytes(group, sync_writes);
     if rocks.get(FORMAT)?.as_deref() != Some(expected_format.as_slice())
         || rocks.get(crate::distributed::PROFILE)?.as_deref()
             != distributed.then_some(crate::distributed::PROFILE_VALUE)
-        || read_position(&rocks)? != position
+        || read_position(rocks)? != position
     {
         return Err(Error::Corruption(
             "native checkpoint identity mismatch".into(),

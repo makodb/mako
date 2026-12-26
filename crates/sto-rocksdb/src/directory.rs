@@ -15,6 +15,15 @@ use std::{
     sync::Arc,
 };
 
+/// Placement applies to just this application. The journal never inherits it.
+#[derive(Clone, Debug, Default)]
+pub enum Placement {
+    #[default]
+    Local,
+    #[cfg(feature = "s3-sim")]
+    Simulation(crate::Simulator),
+}
+
 pub(crate) struct Opened {
     pub root: PathBuf,
     pub public: PathBuf,
@@ -89,6 +98,7 @@ pub(crate) fn open(
     durable: bool,
     distributed: bool,
     tables: Option<&[Table]>,
+    placement: &Placement,
 ) -> Result<Opened> {
     let public = std::path::absolute(path)?;
     let public = public
@@ -114,10 +124,20 @@ pub(crate) fn open(
 
     if root.join("CURRENT").exists() {
         let name = selector(&root)?;
-        let rocks = Arc::new(Store::open_existing_strict(
-            &root.join(&name),
-            durability(durable),
-        )?);
+        let rocks = Arc::new(match placement {
+            Placement::Local if name.starts_with("s3-") => {
+                return Err(Error::InvalidState(
+                    "cloud generation requires its explicit placement",
+                ));
+            }
+            Placement::Local => {
+                Store::open_existing_strict(&root.join(&name), durability(durable))?
+            }
+            #[cfg(feature = "s3-sim")]
+            Placement::Simulation(base) => {
+                Store::from_native(Arc::new(RocksBlobs::reopen_s3(&root, &name, base)?))?
+            }
+        });
         publish_link(&root, &public, &name)?;
         return Ok(Opened {
             root,
@@ -126,6 +146,11 @@ pub(crate) fn open(
             rocks,
             lock,
         });
+    }
+    if !matches!(placement, Placement::Local) && public.symlink_metadata().is_ok() {
+        return Err(Error::InvalidState(
+            "cloud creation requires a fresh path or explicit rebuild",
+        ));
     }
     let mut identity = format_bytes(group, durable);
     identity.push(u8::from(distributed));
@@ -252,6 +277,15 @@ pub(crate) fn open(
         rocks.write_batch(&ops)?;
         cut("ready");
     }
+    #[cfg(feature = "s3-sim")]
+    let (name, rocks) = match placement {
+        Placement::Local => (name, rocks),
+        Placement::Simulation(base) => {
+            drop(rocks);
+            drop(native);
+            import_cloud(&root, &generation, base)?
+        }
+    };
     publish(&root, &public, &name)?;
     // ADOPTING remains until the runtime has established durable log authority.
     // A restart may finish that operation, but may never recreate a lost log
@@ -389,4 +423,40 @@ fn cut(point: &str) {
     }
     #[cfg(not(feature = "test-hooks"))]
     let _ = point;
+}
+
+#[cfg(feature = "s3-sim")]
+pub(crate) fn import_cloud(
+    root: &Path,
+    source: &Path,
+    base: &crate::Simulator,
+) -> Result<(String, Arc<Store>)> {
+    let (name, db) = RocksBlobs::import_s3(root, source, base)?;
+    Ok((name, Arc::new(Store::from_native(Arc::new(db))?)))
+}
+
+/// Called only while the offline rebuild holds the journal and controller locks.
+#[cfg(feature = "s3-sim")]
+pub fn import_rebuilt_s3(
+    public: &Path,
+    image: &Path,
+    expected: crate::Position,
+    base: &crate::Simulator,
+) -> Result<()> {
+    let public = std::path::absolute(public)?;
+    let root = control_path(&public);
+    let name = selector(&root)?;
+    if root.join(&name) != image || name.starts_with("s3-") || !root.join("MAKO-REBUILT").is_file()
+    {
+        return Err(Error::InvalidState("expected a verified local rebuild"));
+    }
+    let (next, rocks) = import_cloud(&root, image, base)?;
+    if read_position(&rocks)? != expected {
+        return Err(Error::Corruption("cloud import position mismatch".into()));
+    }
+    drop(rocks);
+    if root.join(&next).with_extension("dirty").try_exists()? {
+        return Err(Error::InvalidState("cloud generation failed to close"));
+    }
+    publish(&root, &public, &next)
 }

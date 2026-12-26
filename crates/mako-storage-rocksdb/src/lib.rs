@@ -70,6 +70,32 @@ pub fn database_with_tables(
         sto::Database::open_distributed_with_tables(path, owner, durable, tables).map_err(error)?,
     )
 }
+pub fn database_with_placement(
+    path: impl AsRef<Path>,
+    owner: u64,
+    durable: bool,
+    tables: &[sto::Table],
+    placement: sto::Placement,
+) -> api::Result<api::Database> {
+    wrap_database(
+        sto::Database::open_with_placement(path, owner, durable, tables, placement)
+            .map_err(error)?,
+    )
+}
+
+pub fn backing_with_placement(
+    path: impl AsRef<Path>,
+    owner: u64,
+    durable: bool,
+    tables: &[sto::Table],
+    placement: sto::Placement,
+) -> api::Result<Arc<dyn api::PersistentApplication>> {
+    Ok(Arc::new(persistent::Application(
+        sto::Database::open_with_placement(path, owner, durable, tables, placement)
+            .map_err(error)?,
+    )))
+}
+
 fn wrap_database(db: Arc<sto::Database>) -> api::Result<api::Database> {
     let next_table = db
         .list_tables()

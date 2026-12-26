@@ -7,8 +7,12 @@ mod command;
 mod database;
 mod directory;
 mod layout;
-pub use directory::control_path;
+#[cfg(feature = "s3-sim")]
+pub use directory::import_rebuilt_s3;
+pub use directory::{control_path, Placement};
 pub use layout::META as METADATA_COLUMN_FAMILY;
+#[cfg(feature = "s3-sim")]
+pub use mako_rocksdb_store::Simulator;
 pub mod distributed;
 mod transaction;
 

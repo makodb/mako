@@ -384,8 +384,72 @@ pub struct RunningNode {
     pub schema: Arc<Schema>,
     pub network: Arc<Network>,
 }
+#[cfg(feature = "s3-sim")]
+pub fn simulation_scope(
+    config: &Config,
+    scope: sto_rocksdb::Simulator,
+) -> Result<sto_rocksdb::Simulator> {
+    let owner = config.owner;
+    let suffix = match (&config.persistence, &config.replication) {
+        (Some(c), None) if c.sync_writes => format!("shard-{owner}/local"),
+        (None, Some(c)) if c.sync_writes => format!("shard-{owner}/raft-{}-{}", c.group, c.id),
+        _ => {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "S3 simulation requires one synchronous journal",
+            ))
+        }
+    };
+    let scoped = scope
+        .child(&suffix)
+        .map_err(|s| Error::new(ErrorCode::Invalid, s))?;
+    Ok(scoped)
+}
+
+/// Reconstruct a stopped replica's working store in a fresh location. The log
+/// remains locked through publication of the verified cloud generation.
+#[cfg(feature = "s3-sim")]
+pub fn rebuild_s3(
+    config: &Config,
+    token: &crate::log::RecoveryIdentity,
+    destination: &std::path::Path,
+    scope: sto_rocksdb::Simulator,
+) -> Result<raft_host::Position> {
+    let base = simulation_scope(config, scope)?;
+    crate::log::rebuild_with(config, token, destination, |image, p| {
+        sto_rocksdb::import_rebuilt_s3(
+            destination,
+            image,
+            sto_rocksdb::Position {
+                index: p.index,
+                term: p.term,
+            },
+            &base,
+        )
+        .map_err(|e| Error::new(ErrorCode::Fatal, e.to_string()))
+    })
+}
+
 impl RunningNode {
-    pub fn start(mut config: Config) -> Result<Self> {
+    pub fn start(config: Config) -> Result<Self> {
+        Self::start_inner(
+            config,
+            #[cfg(any(feature = "logging", feature = "rocksdb-engine"))]
+            sto_rocksdb::Placement::Local,
+        )
+    }
+
+    #[cfg(feature = "s3-sim")]
+    pub fn start_s3(config: Config, scope: sto_rocksdb::Simulator) -> Result<Self> {
+        let scoped = simulation_scope(&config, scope)?;
+        Self::start_inner(config, sto_rocksdb::Placement::Simulation(scoped))
+    }
+
+    fn start_inner(
+        mut config: Config,
+        #[cfg(any(feature = "logging", feature = "rocksdb-engine"))]
+        placement: sto_rocksdb::Placement,
+    ) -> Result<Self> {
         crate::manager::configure(&mut config)?;
         let schema = config.schema()?;
         #[cfg(not(feature = "logging"))]
@@ -474,11 +538,12 @@ impl RunningNode {
                             "RocksDB data directory missing; creation must be explicit",
                         ));
                     }
-                    mako_storage_rocksdb::database_with_tables(
+                    mako_storage_rocksdb::database_with_placement(
                         directory,
                         u64::from(config.owner),
                         settings.is_some_and(|(_, sync)| sync),
                         &config.native_tables()?,
+                        placement.clone(),
                     )
                     .map_err(engine)?
                 }
@@ -584,11 +649,12 @@ impl RunningNode {
             let identity = config.storage_identity()?;
             let backing = match store.database.persistent() {
                 Some(application) => application,
-                None => mako_storage_rocksdb::backing_with_tables(
+                None => mako_storage_rocksdb::backing_with_placement(
                     data_path.as_ref().expect("persistent data path"),
                     u64::from(config.owner),
                     sync_writes,
                     &config.native_tables()?,
+                    placement,
                 )
                 .map_err(engine)?,
             };

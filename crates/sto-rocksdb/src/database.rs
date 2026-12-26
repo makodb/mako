@@ -43,6 +43,8 @@ pub struct Database {
     pub(crate) group: u64,
     pub(crate) sync_writes: bool,
     pub(crate) distributed: bool,
+    #[cfg(feature = "s3-sim")]
+    pub(crate) placement: crate::Placement,
     pub(crate) generation: RwLock<Generation>,
     pub(crate) retired: Mutex<Vec<Generation>>,
     pub(crate) apply_gate: Mutex<()>,
@@ -71,7 +73,14 @@ impl Database {
     /// writes on power/machine crash; reopening or installing the opposite mode
     /// is rejected rather than upgrading weak history to durable history.
     pub fn open(path: impl AsRef<Path>, group: u64, sync_writes: bool) -> Result<Arc<Self>> {
-        Self::open_mode(path.as_ref(), group, sync_writes, false, None)
+        Self::open_mode(
+            path.as_ref(),
+            group,
+            sync_writes,
+            false,
+            None,
+            crate::Placement::Local,
+        )
     }
     /// Separate format profile for externally decided distributed STO effects.
     pub fn open_distributed(
@@ -79,7 +88,14 @@ impl Database {
         group: u64,
         sync_writes: bool,
     ) -> Result<Arc<Self>> {
-        Self::open_mode(path.as_ref(), group, sync_writes, true, None)
+        Self::open_mode(
+            path.as_ref(),
+            group,
+            sync_writes,
+            true,
+            None,
+            crate::Placement::Local,
+        )
     }
     /// Open or adopt native families with stable application table identities.
     /// Adoption scans existing rows and initializes metadata without changing
@@ -90,9 +106,31 @@ impl Database {
         sync_writes: bool,
         tables: &[Table],
     ) -> Result<Arc<Self>> {
+        Self::open_with_placement(path, group, sync_writes, tables, crate::Placement::Local)
+    }
+
+    pub fn open_with_placement(
+        path: impl AsRef<Path>,
+        group: u64,
+        sync_writes: bool,
+        tables: &[Table],
+        placement: crate::Placement,
+    ) -> Result<Arc<Self>> {
+        if !sync_writes && !matches!(placement, crate::Placement::Local) {
+            return Err(Error::InvalidState(
+                "S3 simulation requires synchronous persistence",
+            ));
+        }
         let mut tables = tables.to_vec();
         tables.sort_by_key(|t| t.id);
-        let db = Self::open_mode(path.as_ref(), group, sync_writes, true, Some(&tables))?;
+        let db = Self::open_mode(
+            path.as_ref(),
+            group,
+            sync_writes,
+            true,
+            Some(&tables),
+            placement,
+        )?;
         for table in &tables {
             if db.lookup_table(&table.name)?.as_ref() != Some(table) {
                 return Err(Error::Corruption("column-family schema mismatch".into()));
@@ -107,6 +145,7 @@ impl Database {
         sync_writes: bool,
         distributed: bool,
         tables: Option<&[Table]>,
+        placement: crate::Placement,
     ) -> Result<Arc<Self>> {
         let crate::directory::Opened {
             root,
@@ -114,7 +153,7 @@ impl Database {
             name,
             rocks,
             lock: root_lock,
-        } = crate::directory::open(path, group, sync_writes, distributed, tables)?;
+        } = crate::directory::open(path, group, sync_writes, distributed, tables, &placement)?;
         let expected = format_bytes(group, sync_writes);
         let opposite = format_bytes(group, !sync_writes);
         let format = rocks.get(FORMAT)?.ok_or_else(|| {
@@ -178,6 +217,8 @@ impl Database {
             group,
             sync_writes,
             distributed,
+            #[cfg(feature = "s3-sim")]
+            placement,
             generation: RwLock::new(Generation { name, rocks }),
             retired: Mutex::new(Vec::new()),
             apply_gate: Mutex::new(()),

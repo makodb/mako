@@ -106,6 +106,45 @@ impl Log {
             term: self.term(index).expect("validated journal commit"),
         }
     }
+    /// The published snapshot boundary while this handle holds the journal
+    /// lock. Callers that lost their initial state must require a real image
+    /// here before constructing an empty application for `recover`.
+    pub fn checkpoint_position(&self) -> Option<Position> {
+        let state = &self.disk.journal.state;
+        state.image.as_ref().map(|_| Position {
+            index: state.snap_index,
+            term: state.snap_term,
+        })
+    }
+    /// Verify the published image without replaying it. A resumed installation
+    /// must still check its original source even if the destination is sealed.
+    pub fn verify_checkpoint(&self) -> Result<Position, String> {
+        self.load_checkpoint()?
+            .map(|image| image.reference.position)
+            .ok_or_else(|| "missing offline snapshot authority".into())
+    }
+    fn load_checkpoint(&self) -> Result<Option<snapshot::Image>, String> {
+        let state = &self.disk.journal.state;
+        let Some(name) = &state.image else {
+            if state.snap_index != 0 {
+                return Err("missing offline snapshot authority".into());
+            }
+            return Ok(None);
+        };
+        let bytes = raft_store::images::read(
+            &RealFs::with_sync_writes(true),
+            &self.mode.root().join("images"),
+            name,
+        )
+        .map_err(|e| e.to_string())?;
+        let reference: snapshot::Reference = crate::wire::decode(&bytes)?;
+        if Some(reference.position) != self.checkpoint_position()
+            || reference.group != self.mode.group()
+        {
+            return Err("offline snapshot authority mismatch".into());
+        }
+        snapshot::Image::load(self.mode.root(), reference).map(Some)
+    }
     fn term(&self, index: u64) -> Result<u64, String> {
         let state = &self.disk.journal.state;
         if index == state.snap_index {
@@ -122,22 +161,8 @@ impl Log {
     pub fn recover(&self, machine: &dyn StateMachine) -> Result<Position, String> {
         let state = &self.disk.journal.state;
         let mut applied = machine.applied_position()?;
-        if let Some(name) = &state.image {
-            let bytes = raft_store::images::read(
-                &RealFs::with_sync_writes(true),
-                &self.mode.root().join("images"),
-                name,
-            )
-            .map_err(|e| e.to_string())?;
-            let reference: snapshot::Reference = crate::wire::decode(&bytes)?;
-            let expected = Position {
-                index: state.snap_index,
-                term: state.snap_term,
-            };
-            if reference.position != expected || reference.group != self.mode.group() {
-                return Err("offline snapshot authority mismatch".into());
-            }
-            let image = snapshot::Image::load(self.mode.root(), reference)?;
+        if let Some(image) = self.load_checkpoint()? {
+            let expected = image.reference.position;
             if applied.index <= expected.index {
                 machine.validate_checkpoint(&image.directory, expected)?;
                 machine.publish_checkpoint(&image.directory, expected)?;
@@ -146,8 +171,6 @@ impl Log {
                     return Err("offline checkpoint publication mismatch".into());
                 }
             }
-        } else if state.snap_index != 0 {
-            return Err("missing offline snapshot authority".into());
         }
         if applied.index < state.snap_index
             || applied.index > state.hard.commit
